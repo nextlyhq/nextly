@@ -792,3 +792,109 @@ describe("comparing where the plugin shows in the admin", () => {
     ]);
   });
 });
+
+describe("the emails to the site's owners each side names", () => {
+  const email = {
+    event: "providers-changed",
+    label: "AI providers changed",
+    why: "Content may go to a new provider.",
+  };
+  const withEmail = (superAdminEmails: (typeof email)[]) =>
+    definition({
+      contributes: {
+        ...definition().contributes,
+        superAdminEmails,
+      },
+    });
+  const declaring = (superAdminEmails: (typeof email)[]) =>
+    declaration({
+      access: {
+        outbound: ["api.example.com"],
+        secrets: ["apiKey"],
+        superAdminEmails,
+      },
+    });
+
+  it("agree when both name the same emails in the same words", () => {
+    expect(
+      comparePluginPackageDeclaration(declaring([email]), withEmail([email]))
+    ).toEqual([]);
+  });
+
+  it("differ when only the definition declares one", () => {
+    expect(
+      comparePluginPackageDeclaration(declaration(), withEmail([email]))
+    ).toEqual([
+      expect.objectContaining({
+        kind: "access",
+        direction: "more",
+        message: expect.stringMatching(
+          /email to the site's owners "providers-changed", which the declaration does not list/
+        ),
+      }),
+    ]);
+  });
+
+  it("differ when only the declaration lists one", () => {
+    expect(
+      comparePluginPackageDeclaration(declaring([email]), definition())
+    ).toEqual([expect.objectContaining({ kind: "access", direction: "less" })]);
+  });
+
+  it("differ when the two describe one in other words", () => {
+    expect(
+      comparePluginPackageDeclaration(
+        declaring([{ ...email, why: "Something milder." }]),
+        withEmail([email])
+      )
+    ).toEqual([
+      expect.objectContaining({ kind: "access", direction: "other" }),
+    ]);
+  });
+});
+
+describe("the capabilities each side says the plugin provides", () => {
+  it("agree when both name the same capabilities", () => {
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ provides: ["page-metadata"] }),
+        definition({ provides: ["page-metadata"] })
+      )
+    ).toEqual([]);
+  });
+
+  it("differ when only the definition provides one, the declaration saying nothing", () => {
+    // A plugin's own declaration test holds the two to each other, so a
+    // declaration that leaves `provides` out disagrees with a definition that
+    // provides something.
+    expect(
+      comparePluginPackageDeclaration(
+        declaration(),
+        definition({ provides: ["page-metadata"] })
+      )
+    ).toEqual([
+      {
+        kind: "provides",
+        direction: "more",
+        message:
+          'The plugin\'s definition has the capability it provides "page-metadata", which the declaration does not list.',
+      },
+    ]);
+  });
+
+  it("differ when only the declaration lists one", () => {
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ provides: ["ai"] }),
+        definition()
+      )
+    ).toEqual([
+      {
+        kind: "provides",
+        direction: "less",
+        message:
+          'The declaration lists the capability it provides "ai", which the plugin\'s definition does not have.',
+      },
+    ]);
+  });
+});

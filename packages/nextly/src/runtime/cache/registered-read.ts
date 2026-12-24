@@ -27,6 +27,7 @@
  */
 import { cacheComponentsEnabled } from "../../cache-components";
 import { NextlyError } from "../../errors/nextly-error";
+import { markedUnavailable } from "../../errors/unavailable";
 import { getNextlyLogger } from "../../observability/logger";
 
 /** The app's `"use cache"` function: caches `runRegisteredRead(key)` under `key` and `tags`. */
@@ -55,7 +56,7 @@ export const DEFERRED_FILL_WINDOW_MS = 60_000;
 interface RegistryState {
   cachedRead: CachedRead | undefined;
   readers: Map<string, Registered>;
-  /** Whether the app's build has Cache Components on, as `createRegister` was told. */
+  /** Whether the app's build has Cache Components on, as `registerCachedRead` or `createRegister` was told. */
   cacheComponents: boolean;
   /** Whether a read under Cache Components without a registered function has been said. */
   unregisteredReported: boolean;
@@ -87,14 +88,18 @@ export function setCachedRead(cachedRead: CachedRead | undefined): void {
  * copy of the function is not a cached one. `cacheComponents` is the value
  * Next.js inlines into that module for `process.env.__NEXT_CACHE_COMPONENTS`;
  * the function is used only when it says Cache Components is on.
+ *
+ * The setting is kept as well: the root layout loads this module on every
+ * route, during `next build` too, where `register()` never runs, so it is the
+ * one place a prerender learns the app's setting before it reads.
  */
 export function registerCachedRead(
   cachedRead: CachedRead,
   cacheComponents: unknown
 ): void {
-  setCachedRead(
-    cacheComponentsEnabled(cacheComponents) ? cachedRead : undefined
-  );
+  const on = cacheComponentsEnabled(cacheComponents);
+  state().cacheComponents = on;
+  setCachedRead(on ? cachedRead : undefined);
 }
 
 /** Where the cached-read file and how to turn Cache Components on are described. */
@@ -104,11 +109,24 @@ const CACHED_READ_DOCS_URL =
 /**
  * Records whether the app's build has Cache Components on, from
  * `createRegister`. Each boot starts the once-only warning afresh.
+ * `undefined` is an `instrumentation.ts` that passed no setting: it cannot
+ * tell, so what the app's cached-read module said stands.
  */
-export function recordCacheComponents(on: boolean): void {
+export function recordCacheComponents(on: boolean | undefined): void {
   const current = state();
-  current.cacheComponents = on;
+  if (on !== undefined) current.cacheComponents = on;
   current.unregisteredReported = false;
+}
+
+/**
+ * Whether the app's build has Cache Components on, as the app told Nextly:
+ * through `registerCachedRead` from its cached-read module, or through
+ * `createRegister` from its `instrumentation.ts`. Nextly cannot read the
+ * setting itself: Next.js inlines it only into code it bundles, and an
+ * installed Nextly is a server-external package. Off until the app says so.
+ */
+export function cacheComponentsOn(): boolean {
+  return state().cacheComponents;
 }
 
 /**
@@ -149,33 +167,41 @@ export function cachedReadRegistered(): boolean {
 const UNREGISTERED = "unregistered-cached-read";
 
 /**
- * Whether `error` is the refusal `runRegisteredRead` throws. Matched by its
- * reason, and by its message, since an error can come back out of a
- * `"use cache"` function as a copy rather than the object thrown.
+ * Whether `error` is the refusal `runRegisteredRead` throws, matched by its
+ * digest: an error comes back out of a `"use cache"` function as a copy, which
+ * in production has the digest of the object thrown and nothing else of it.
  */
 function isUnregistered(error: unknown): boolean {
-  if (NextlyError.is(error) && error.logContext?.reason === UNREGISTERED) {
-    return true;
-  }
-  if (!(error instanceof Error)) return false;
-  const cause = error.cause instanceof Error ? error.cause.message : "";
-  return `${error.message} ${cause}`.includes(UNREGISTERED);
+  return (
+    error instanceof Error && "digest" in error && error.digest === UNREGISTERED
+  );
 }
 
 /**
  * Runs the reader registered under `key`. Called by the app's `"use cache"`
  * function on a miss. With none registered it throws, so the miss is never
  * cached, and the caller reads directly instead.
+ *
+ * A reader that fails because Nextly is unavailable fails with an error whose digest says so
+ * (`markedUnavailable`): a digest is all that leaves the cached function in production, and
+ * `isNextlyUnavailable` reads it there. Every other failure leaves as it was thrown.
  */
-export function runRegisteredRead(key: string): Promise<unknown> {
+export async function runRegisteredRead(key: string): Promise<unknown> {
   const entry = state().readers.get(key);
   if (entry === undefined) {
-    throw NextlyError.internal({
-      cause: new Error(`${UNREGISTERED}: no reader is registered for ${key}`),
-      logContext: { reason: UNREGISTERED, key },
-    });
+    throw Object.assign(
+      NextlyError.internal({
+        cause: new Error(`${UNREGISTERED}: no reader is registered for ${key}`),
+        logContext: { reason: UNREGISTERED, key },
+      }),
+      { digest: UNREGISTERED }
+    );
   }
-  return entry.reader();
+  try {
+    return await entry.reader();
+  } catch (error) {
+    throw markedUnavailable(error);
+  }
 }
 
 /**

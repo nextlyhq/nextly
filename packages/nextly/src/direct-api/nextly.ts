@@ -55,6 +55,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { passwordCredentialDeps } from "../auth/credentials/credential-deps";
 import type { CredentialDeps } from "../auth/credentials/verify-credentials";
 import { readSessionRoles } from "../auth/session/read-session-roles";
+import { boundedSurface } from "../database/transaction-bounds";
 import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
 import { onAIUsage } from "../domains/ai/ai-usage-events";
@@ -472,8 +473,16 @@ export class Nextly implements NextlyContext {
     // The instance its callers reach: only the collection and Single
     // operations may be made as a plugin-defined person, and every other
     // method and namespace refuses `principal` rather than ignore it and run
-    // as the server.
-    return guardPrincipalOperations(this);
+    // as the server. And every call made through it, from a route, a server
+    // action or a script, opens its transactions held to the site's
+    // transaction bounds, so a save whose process stops part way never keeps
+    // its collection's locks (`database/transaction-bounds`).
+    // The instance's settings are not a namespace and are handed out as
+    // they are, as the principal guard leaves them.
+    return boundedSurface(
+      guardPrincipalOperations(this),
+      new Set(["defaultConfig"])
+    );
   }
 
   /**
@@ -1345,6 +1354,7 @@ export const nextly = {
     embed: async args => (await requireNextlyOnceStarted()).ai.embed(args),
     checkBulkJob: async (args?) =>
       (await requireNextlyOnceStarted()).ai.checkBulkJob(args),
+    test: async (args?) => (await requireNextlyOnceStarted()).ai.test(args),
     onUsage: listener => onAIUsage(listener),
   } satisfies AINamespace,
 

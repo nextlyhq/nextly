@@ -277,17 +277,25 @@ function registriesToRead(
   );
 }
 
+/** One registry row, by its kind, as far as the readers below read it. */
+export interface RegistryEntityRow {
+  kind: EntityRef["kind"];
+  slug: string;
+  tableName: string;
+  fields: unknown;
+  /** Who the row is recorded for: `code`, `ui`, `builder` or `plugin:<name>`. */
+  source: unknown;
+}
+
 /**
- * The collections and Singles the database's registries record, read on the
- * run's own connection. An absent registry adds no entity. A registry that is
- * there but cannot be read makes the read cover no entity at all: from the
- * other registry alone, an entity could claim a table the unread one's entity
- * would have disputed. Every table is then covered only where it is named.
+ * Every row the database's registries hold, read on the run's own connection, with its kind. An
+ * absent registry adds no row. `undefined` where a registry that is there cannot be read: from the
+ * others alone, a reader could take an entity for absent that the unread registry records.
  */
-export async function readCoveredEntities(
+export async function readRegistryEntityRows(
   db: unknown,
   dialect: SupportedDialect
-): Promise<CoveredEntity[]> {
+): Promise<RegistryEntityRow[] | undefined> {
   let present: Set<string>;
   try {
     present = new Set(
@@ -300,9 +308,9 @@ export async function readCoveredEntities(
       ).map(name => name.toLowerCase())
     );
   } catch {
-    return [];
+    return undefined;
   }
-  const entities: CoveredEntity[] = [];
+  const out: RegistryEntityRow[] = [];
   for (const registry of registriesToRead(present, dialect)) {
     let rows: RegistryRow[];
     try {
@@ -312,22 +320,44 @@ export async function readCoveredEntities(
         sql`SELECT ${sql.identifier("slug")}, ${sql.identifier("table_name")}, ${sql.identifier("fields")}, ${sql.identifier("source")} FROM ${sql.identifier(registry.table)}`
       );
     } catch {
-      return [];
+      return undefined;
     }
     for (const row of rows) {
       if (typeof row.slug !== "string" || typeof row.table_name !== "string") {
         continue;
       }
-      entities.push(
-        coveredEntity({
-          kind: registry.kind,
-          slug: row.slug,
-          tableName: row.table_name,
-          fields: row.fields,
-          source: row.source,
-        })
-      );
+      out.push({
+        kind: registry.kind,
+        slug: row.slug,
+        tableName: row.table_name,
+        fields: row.fields,
+        source: row.source,
+      });
     }
   }
-  return entities;
+  return out;
+}
+
+/**
+ * The collections and Singles the database's registries record, read on the
+ * run's own connection (`readRegistryEntityRows`). An absent registry adds no
+ * entity. A registry that is there but cannot be read makes the read cover no
+ * entity at all: from the other registry alone, an entity could claim a table
+ * the unread one's entity would have disputed. Every table is then covered
+ * only where it is named.
+ */
+export async function readCoveredEntities(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<CoveredEntity[]> {
+  const rows = await readRegistryEntityRows(db, dialect);
+  return (rows ?? []).map(row =>
+    coveredEntity({
+      kind: row.kind,
+      slug: row.slug,
+      tableName: row.tableName,
+      fields: row.fields,
+      source: row.source,
+    })
+  );
 }

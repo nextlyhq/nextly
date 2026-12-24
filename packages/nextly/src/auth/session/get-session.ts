@@ -2,12 +2,20 @@ import { readAccessTokenCookie } from "../cookies/access-token-cookie";
 import { JWT_INTERNAL_CLAIMS, type NextlyJwtPayload } from "../jwt/claims";
 import { verifyAccessToken, type VerifyResult } from "../jwt/verify";
 
-import { sessionTokenIsCurrent } from "./session-standing";
+import { sessionTokenIsCurrent, tokenEpoch } from "./session-standing";
 import type { SessionUser } from "./session-types";
 
 export type GetSessionResult =
   | { authenticated: true; user: SessionUser }
   | { authenticated: false; reason: "no_token" | "expired" | "invalid" };
+
+/**
+ * A verified session as {@link readSession} answers it: the person, and the
+ * session epoch their token was signed at, read from the same verified claims.
+ */
+export type ReadSessionResult =
+  | { authenticated: true; user: SessionUser; sessionEpoch: number }
+  | Extract<GetSessionResult, { authenticated: false }>;
 
 /**
  * Extract and verify the session from a request.
@@ -24,6 +32,28 @@ export async function getSession(
   request: Request,
   secret: string
 ): Promise<GetSessionResult> {
+  // Derived from the one read below, so the two never judge a token apart;
+  // the epoch stays out of this published answer.
+  const session = await readSession(request, secret);
+  return session.authenticated
+    ? { authenticated: true, user: session.user }
+    : session;
+}
+
+/**
+ * {@link getSession}, also answering the session epoch the token was signed
+ * at, from the same verified claims the person is read from.
+ *
+ * For a caller that founds something on the session which must end with it:
+ * the account check above is cached for a few seconds, so within that window
+ * a token cut off on another instance is still admitted, and only the epoch it
+ * carries says which sessions it belongs to. Never a value from the client:
+ * read only after the signature and the account check hold.
+ */
+export async function readSession(
+  request: Request,
+  secret: string
+): Promise<ReadSessionResult> {
   const token = readAccessTokenCookie(request);
   if (!token) {
     return { authenticated: false, reason: "no_token" };
@@ -49,8 +79,15 @@ export async function getSession(
     return { authenticated: false, reason: "invalid" };
   }
 
+  // The account check above already refused a malformed epoch claim, so this
+  // answers a number; the guard costs nothing and keeps the type honest.
+  const sessionEpoch = tokenEpoch(result.payload);
+  if (sessionEpoch === undefined) {
+    return { authenticated: false, reason: "invalid" };
+  }
+
   const user = payloadToSessionUser(result.payload);
-  return { authenticated: true, user };
+  return { authenticated: true, user, sessionEpoch };
 }
 
 function payloadToSessionUser(payload: NextlyJwtPayload): SessionUser {

@@ -6,6 +6,7 @@
  * layout instead of its own.
  */
 .nx-inspector {
+  position: relative;
   /*
    * The CHROME's own axes, declared once because one thing needs to put them
    * back: the box of logical sides takes the EDITED ELEMENT's writing mode so

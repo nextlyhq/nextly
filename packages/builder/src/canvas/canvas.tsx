@@ -370,7 +370,7 @@ export function Canvas({
   const { drawn, page } = useDrawnPage({
     regions,
     rendered: entryDrawing.render,
-    sheet: siteStyles,
+    siteStyles,
     document: deviceHidden.document,
     environment,
     applied: conditionsApplied,

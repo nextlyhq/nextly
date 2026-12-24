@@ -141,7 +141,7 @@ The experimental `words` option gives your own, for any language code, word by w
 come first, then the plugin's. The words are `submit`, `choose`, `required` (said to a
 screen reader after a required field's label), `requiredNote` (after the `*` above a form),
 `sent`, `invalid` (also over the list of refused answers a page shows after a refused
-send), `closed`, `error`, `refused` (beside a refused field with no reason of its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
+send), `closed`, `error`, `botCheckFailed` and `botCheckRetry` (the message and button beside a form whose spam check couldn't finish), `refused` (beside a refused field with no reason of its own), `other`, `otherPlaceholder`, `otherEmpty` and `atLeastOne`. A word the plugin has
 no place for, or one that isn't text, stops the app at start-up with the option named.
 Words a form's author wrote (a placeholder, an Other choice's words, the button, the
 confirmation message) always come first, in each language the form is written in.
@@ -242,7 +242,7 @@ All 14 field types are enabled by default. Set any to `false` in the `fields` op
 | `file`     | File upload                          | `accept`, `multiple`, `maxFileSize`      |
 | `date`     | Date picker                          | `min`, `max`                             |
 | `time`     | Time picker                          | `defaultValue` (HH:mm format)            |
-| `hidden`   | Hidden value (not shown to users)    | `defaultValue`                           |
+| `hidden`   | Hidden value (not shown to users)    | `defaultValue`, `prefill`                |
 | `consent`  | Required box agreeing to a text      | `agreementText`                          |
 
 Every field supports these common properties: `name`, `label`, `placeholder`, `helpText`, `defaultValue`, `required`, `validation`, `conditionalLogic`, and `admin.width` (25% to 100%).
@@ -372,6 +372,52 @@ const contactFields = [
 The `option()` helper converts labels to slug values automatically (`'General Inquiry'` becomes `'general_inquiry'`). Pass a second argument for an explicit value: `option('United States', 'us')`.
 
 Additional field helpers: `number()`, `phone()`, `url()`, `radio()`, `file()`, `date()`, `time()`, `hidden()`, `consent()`.
+
+### Hidden fields filled from the page
+
+On a page builder page, a hidden field sends its `defaultValue` with every submission. Give it
+a `prefill` to fill it from the page the form is sent from instead, such as a campaign's `utm_source` for
+attribution. In the builder, a Hidden field's **Value from** offers the same choices, and its
+value becomes the **Fallback value**:
+
+| `prefill`                                   | Builder           | Filled with                                                                         |
+| ------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------- |
+| `{ source: "query", param: "utm_source" }`  | Address parameter | the parameter of the page's address (`newsletter` in `?utm_source=newsletter`)      |
+| `{ source: "path" }`                        | Page path         | the page's path (`/pricing`)                                                        |
+| `{ source: "title" }`                       | Page title        | the page's title                                                                    |
+| `{ source: "url" }`                         | Page address      | the page's whole address, without its `#` part                                      |
+| `{ source: "referrer" }`                    | Previous page     | the page that sent the visitor here, as the browser gives it (often only its site) |
+
+```typescript
+import { hidden } from "@nextlyhq/plugin-form-builder";
+
+hidden({
+  name: "utm_campaign",
+  label: "Campaign",
+  defaultValue: "direct", // sent when the address has no utm_campaign
+  prefill: { source: "query", param: "utm_campaign" },
+});
+```
+
+- On a page builder page the plugin's page script fills the field as the form is sent, so the
+  value is the page's as it is then. Where the source gives nothing (no such parameter), or
+  the visitor's browser runs no JavaScript, the field's `defaultValue` is sent.
+- A filled value keeps at most 2,000 characters.
+- The value is read from the address of the page the form is on. A visitor who lands on one
+  page with `?utm_source=…` and then moves to the page with the form arrives without it: carry
+  the parameters on your own links, or place the form on the landing page.
+- A hidden field with no `prefill` always sends its own value: on a page builder page, a value
+  posted for it is ignored, so a visitor can't change it.
+- A parameter's name holds 1 to 100 letters, digits or `_ - . [ ]`; another name, or a
+  `source` not listed here, is refused when the form is saved.
+- **Page address** and **Previous page** keep whatever those addresses hold, which can
+  include a token or someone's details in a query (a sign-in link, say). Prefer an
+  **Address parameter** naming exactly what you need.
+- The JSON route, `POST /api/forms/:slug/submit`, takes the hidden values your code sends as
+  they are: it fills no `defaultValue`, applies no `prefill` and keeps no value fixed. On a
+  page of your own code, read each field's `defaultValue` and `prefill` from the public read
+  of the form (`GET /api/forms/:slug`) and send the value yourself; a fixed value there is
+  one a visitor could change.
 
 ### Consent fields
 
@@ -961,10 +1007,12 @@ Setting a provider's `secretKey` also declares its verification host in the plug
 
 Render the provider's widget with that site key, and send its token inside `data` under `field`: `g-recaptcha-response` for reCAPTCHA or `cf-turnstile-response` for Turnstile, the names each provider's widget writes by default. It is never stored with the submission.
 
+Load the provider's script when the visitor first uses the form rather than with the page, as the plugin's own page script does: Google's reCAPTCHA script is a few hundred kilobytes, and most visitors to a page never touch its form. Start loading it on the form's first `focusin`, `pointerdown`, `keydown` or `submit` (a send can come first, from a script or a button outside the form), and hold a send made before the token is ready until it is, once, however many times it is pressed meanwhile. reCAPTCHA v3 scores what it sees after it loads, so loading it later gives it a little less to judge by; Turnstile is not affected.
+
 **What happens to a submission:**
 
 - **Token passes:** accepted as usual.
-- **Token fails or is missing:** stored flagged as spam (reason `recaptcha` or `turnstile`), as a honeypot hit is, so a false positive stays reviewable and the bot still sees a success.
+- **Token fails or is missing:** stored flagged as spam (reason `recaptcha` or `turnstile`), as a honeypot hit is, so a false positive stays reviewable and the bot still sees a success. Telling a bot it was caught helps it adapt. A real visitor doesn't reach this path silently: on a page the plugin draws, a check that can't finish stops the send in the browser and says so (below).
 - **Provider unreachable or answers something unexpected:** accepted unchecked and logged, so an outage does not send every real submission to spam.
 - **Check on but the provider has no `secretKey`:** accepted unchecked, as before checks were verified. The server logs a warning at start naming the option to set, Settings says so on the form, and a check without its keys cannot be newly chosen in Settings.
 
@@ -1033,7 +1081,9 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
 - A **closed** form shows its closed message on the page; a deleted one shows nothing.
 - Each field starts as its author set it: a dropdown or radio list on its `defaultValue`,
   checkboxes ticked, a text field filled. A consent box is never ticked for the visitor, and
-  a hidden field's value is read from the stored form when it is sent. A dropdown's empty
+  a hidden field's value is read from the stored form when it is sent, or filled from the
+  page where it has a `prefill` (see
+  [Hidden fields filled from the page](#hidden-fields-filled-from-the-page)). A dropdown's empty
   first choice reads its `placeholder`, and `startEmpty: false` leaves it out. An option's
   `description` is drawn under its label, in quieter text, and read by a screen reader as
   the choice's description. Its style parts are `choice-label` and `choice-description`.
@@ -1050,9 +1100,12 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   whose condition does not hold, as it does for every submission.
 - A form with a **bot check** loads one small script of this plugin's own on pages that
   draw it, which renders the Turnstile or reCAPTCHA widget, and holds a send until its
-  token is made. A token is used by one send: once a send goes, the script clears it and
+  token is made. Cloudflare's or Google's own script, the heavy part, loads only once a
+  visitor first uses such a form: focus moving into it, a press or a key inside it, or its
+  send. A page whose forms nobody touches never loads it, and a Turnstile widget appears
+  in the form at that moment. A token is used by one send: once a send goes, the script clears it and
   asks for a new one, so a send refused and answered on the page goes again with a fresh
-  token. Without JavaScript no token is sent, and the submission is kept as spam, as at the
+  token. When the check can't finish, because the provider's script is blocked or fails to load, the check errs, or no token comes within 20 seconds of a press on Send, nothing is sent. The form shows the visitor a message (`role="alert"`, said once) with a **Try again** button that loads the script again or runs the check again. The button takes focus only when the visitor pressed Send. Both words are `botCheckFailed` and `botCheckRetry` in **Forms → Visitor words**, per language; no form message is set per form. An expired Turnstile token is replaced on its own, and a send made meanwhile goes with the new one. Without JavaScript no token is sent, and the submission is kept as spam, as at the
   JSON address.
 - A form with a **file** field is sent with its files in one plain post, with or without
   JavaScript. Each file goes through the same checks as this plugin's upload route
@@ -1065,6 +1118,9 @@ same validation, storage, emails, honeypot, rate limit, bot check and one-respon
   Files are stored as private files, as the upload route stores them (see
   [Where visitors' files are kept](#where-visitors-files-are-kept)). On Vercel a
   request's body is capped at 4.5 MB, on this path and the upload route alike.
+- Once a send is accepted, the form sends a `nextly:form-sent` DOM event your analytics can
+  hook, with the picked form's `ref` in its detail (see
+  [Tracking a sent form](/docs/page-builder/forms#tracking-a-sent-form)).
 - A form taking **one response per browser** gets its browser token from the same script.
 - The script's address, like the page builder's form route, assumes Nextly's handler is
   mounted at `/admin/api`, as a scaffolded project mounts it.

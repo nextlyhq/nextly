@@ -14,9 +14,15 @@ const listEffectiveGrants = vi.fn(
   async (_userId: string) => [] as GrantedPermission[]
 );
 const listRoleSlugsForUser = vi.fn(async (_userId: string) => [] as string[]);
+// Whether the caller is a super-admin, and every permission that exists, which a field rule run
+// for a super-admin is handed whatever rows the role holds.
+const isSuperAdminOrRefuse = vi.fn(async (_userId: string) => false);
+const listEveryGrant = vi.fn(async () => [] as GrantedPermission[]);
 vi.mock("../../../services/lib/permissions", () => ({
   listEffectiveGrants: (userId: string) => listEffectiveGrants(userId),
   listRoleSlugsForUser: (userId: string) => listRoleSlugsForUser(userId),
+  isSuperAdminOrRefuse: (userId: string) => isSuperAdminOrRefuse(userId),
+  listEveryGrant: () => listEveryGrant(),
   // A caller with no user is a visitor, handed what the Public role grants:
   // nothing here, so an anonymous rule is judged on no permission, as before.
   listPublicGrants: async () => [] as GrantedPermission[],
@@ -51,6 +57,8 @@ afterEach(() => clearFieldFunctions());
 beforeEach(() => {
   listEffectiveGrants.mockReset().mockResolvedValue([]);
   listRoleSlugsForUser.mockReset().mockResolvedValue([]);
+  isSuperAdminOrRefuse.mockReset().mockResolvedValue(false);
+  listEveryGrant.mockReset().mockResolvedValue([]);
 });
 
 describe("field access can ask what the caller is granted", () => {
@@ -80,6 +88,27 @@ describe("field access can ask what the caller is granted", () => {
     // Silently stripped, not rejected: the rest of the write goes through and
     // whatever CSS is stored stays as it was.
     expect(data).toEqual({ title: "Home" });
+  });
+
+  it("keeps the field for a super-admin whose role holds no permission rows", async () => {
+    // The role made by code on an empty install holds no rows; a super-admin holds every
+    // permission there is, so the rule is handed them all.
+    listEffectiveGrants.mockResolvedValue([]);
+    isSuperAdminOrRefuse.mockResolvedValue(true);
+    listEveryGrant.mockResolvedValue([
+      grant("update", "pages"),
+      grant("write", "builder-custom-css"),
+    ]);
+    registerGated();
+    const data: Record<string, unknown> = { title: "Home", customCss: ".a{}" };
+    await applyFieldWriteAccess({
+      kind: "collection",
+      slug: "pages",
+      data,
+      operation: "update",
+      user: { id: "owner" },
+    });
+    expect(data).toEqual({ title: "Home", customCss: ".a{}" });
   });
 
   it("keeps the field when the caller has it", async () => {
@@ -943,29 +972,47 @@ describe("field-level registry", () => {
   });
 
   it("evaluates each access rule against a snapshot, so order does not matter", async () => {
-    // Rule on `b` reads `a`; rule on `a` denies. Whether `a` is deleted
-    // first must not change `b`'s outcome.
-    registerFieldFunctions("collection", "posts", [
-      { name: "a", type: "text", access: { update: () => false } },
-      {
-        name: "b",
-        type: "text",
-        access: {
-          update: ({ data }: { data: Record<string, unknown> }) =>
-            data.a === "present",
-        },
+    // Rule on `b` reads `a`; rule on `a` denies. The order the fields are
+    // registered in must not change `b`'s outcome. A refused `a` is not
+    // written, so `b` reads it as the write leaves it: at its stored value
+    // where the entry is given, and absent where it is not.
+    const a = { name: "a", type: "text", access: { update: () => false } };
+    const b = {
+      name: "b",
+      type: "text",
+      access: {
+        update: ({ data }: { data: Record<string, unknown> }) =>
+          data.a === "present",
       },
-    ]);
-    const data: Record<string, unknown> = { a: "present", b: "keep" };
-    await applyFieldWriteAccess({
-      kind: "collection",
-      slug: "posts",
-      data,
-      operation: "update",
-      user: { id: "u1" },
-    });
-    // `a` denied and removed; `b` allowed because the snapshot still had `a`.
-    expect(data).toEqual({ b: "keep" });
+    };
+    for (const fields of [
+      [a, b],
+      [b, a],
+    ]) {
+      clearFieldFunctions();
+      registerFieldFunctions("collection", "posts", fields);
+      const data: Record<string, unknown> = { a: "present", b: "keep" };
+      await applyFieldWriteAccess({
+        kind: "collection",
+        slug: "posts",
+        data,
+        operation: "update",
+        user: { id: "u1" },
+      });
+      // `a` refused, and absent once the write is made, so `b` is refused too.
+      expect(data).toEqual({});
+      const over: Record<string, unknown> = { a: "present", b: "keep" };
+      await applyFieldWriteAccess({
+        kind: "collection",
+        slug: "posts",
+        data: over,
+        operation: "update",
+        user: { id: "u1" },
+        entry: { a: "present" },
+      });
+      // `a` refused, and still "present" as stored, so `b` is allowed.
+      expect(over).toEqual({ b: "keep" });
+    }
   });
 
   it("enforces access rules for fields nested in groups and repeaters", async () => {

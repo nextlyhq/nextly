@@ -116,6 +116,11 @@ function menuLookCss(partClass: (name: string) => string): string {
     ...looks("current-link"),
     `${at("current-link")}{font-weight:${read("current-weight", "600")}}`,
     ...looks("current-area"),
+    // The current section's weight where the author sets one. Unset, the
+    // value falls back to `inherit`, so the link keeps the weight it took
+    // before this row existed: the current page's link alone has a built-in
+    // weight (600).
+    `${at("current-area")}{font-weight:${read("area-weight", "inherit")}}`,
     // A ring on every control as it takes keyboard focus, in the Menu's
     // focus ring colour, else its text's.
     `${[...controls, ...buttons].map(control => `${control}:focus-visible`).join(",")}{outline:2px solid ${read("focus-ring", "currentColor")};outline-offset:2px}`,

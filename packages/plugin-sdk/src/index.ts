@@ -294,6 +294,16 @@ export { resolvedCollectionView } from "nextly";
 export { PLUGIN_CATEGORIES, isPluginCategory, pluginAdminSlug } from "nextly";
 
 /**
+ * The AI settings summary's schema: the one shape Nextly reads the summary
+ * of the plugin that provides AI with, for that plugin to declare as its
+ * settings operation's output, so the two never drift apart.
+ *
+ * @experimental Intended to be stable once the AI contract is; until then
+ *   its fields may change.
+ */
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "nextly";
+
+/**
  * A plugin package's declaration: what the plugin needs, said in the `nextly`
  * key of its package.json so it can be read before any of its code runs.
  * `PluginPackageDeclaration` is its type and
@@ -368,6 +378,19 @@ export { isLocaleSelector } from "nextly";
  *   graduate per D55 once that ships in a release.
  */
 export { previewUrlFromTemplate, readableTitleText } from "nextly/config";
+
+/**
+ * The value a copy of a document is given where its source's would collide.
+ * @experimental `firstFreeCopyValue("Spring sale", isTaken)` answers the
+ *   first of "Spring sale (Copy)", "Spring sale (Copy 2)", … that `isTaken`
+ *   says is free, the same value the core's duplicate gives a required unique
+ *   text, so a plugin naming a copy apart from its siblings spells "a copy"
+ *   as the core does. `copyValue("Spring sale")` is the first of them, the
+ *   title a duplicate gives its copy. Intended to be stable;
+ *   `plugin-page-builder`'s template copies exercise both, and they graduate
+ *   per D55 once that ships in a release.
+ */
+export { copyValue, firstFreeCopyValue } from "nextly/config";
 
 /**
  * Whether a Single's own name is its author's.
@@ -485,6 +508,30 @@ export type {
   PluginCapabilities,
   PluginAuditDeclaration,
   PluginHookPointDeclaration,
+} from "nextly";
+
+/**
+ * The passes AI apps hold, for a plugin that opens a door for them.
+ * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
+ *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
+ *   `auth.aiAppPassPlugins`: register its door's
+ *   audience, begin a pass on the signed-in person's consent, exchange its
+ *   one-use code by the app it is bound to, check an access token for that
+ *   audience, renew for that client, revoke by token, end a connection),
+ *   what its calls
+ *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppConsent`,
+ *   `AiAppPassTokens`) and the pass a checked token belongs to
+ *   (`CheckedAiAppPass`). Core keeps every token and stores only hashes; the
+ *   plugin holds none. Held experimental until the AI apps' door is complete
+ *   (see STABILITY.md).
+ */
+export type {
+  AiAppConsent,
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  AiAppPassTokens,
+  CheckedAiAppPass,
 } from "nextly";
 
 /**
@@ -665,7 +712,9 @@ export type {
  *   the plugin declared (`contributes.schema`) and its dependencies' tables;
  *   `PluginTransaction` — the handle `ctx.db.transaction` passes its work;
  *   `PluginTransactionBounds` — what `ctx.db.withTransactionBounds` bounds
- *   each transaction by;
+ *   each transaction by, in place of the site's `db.transactionBounds`
+ *   (0 turns one off; intended to be stable, experimental until the
+ *   site-wide bounds have served a release);
  *   `PluginInsert` — what `ctx.db.insert` takes for a table;
  *   `PluginRawDatabase` — `ctx.db.raw`, the Drizzle fluent builder and a
  *   transaction, with no ownership check, or the live instance for a plugin
@@ -1502,6 +1551,24 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental Groups and pages a plugin hosts in the admin's Settings
+ * (`contributes.admin.settingsGroups` and `settingsPages`):
+ *
+ * - `PluginSettingsGroup` `{ id, label, after? }` is a heading in the
+ *   Settings menu and the segment of its pages' addresses. Groups are joined
+ *   by `id`: pages naming a group core's menu already has are listed after
+ *   core's own, and a group two plugins declare is headed by the first.
+ * - `PluginSettingsPage` `{ group, path, label, component, icon?, order?,
+ *   requiredPermission? }` is a page at `/admin/settings/<group>/<path>`,
+ *   listed in the menu, drawn in the trail and the Settings panel as core's
+ *   settings pages are. Its menu item and its route share one permission.
+ *
+ * Startup refuses a malformed group or page, a page in a group its own
+ * plugin does not declare, and two pages at one address. See `STABILITY.md`.
+ */
+export type { PluginSettingsGroup, PluginSettingsPage } from "nextly";
+
+/**
  * @experimental Where a plugin's own item goes (`contributes.admin.header`):
  * the top bar's right end (the default), the rail's foot above the Inbox, or
  * the person's menu.
@@ -1698,6 +1765,73 @@ export {
 } from "nextly";
 
 /**
+ * `noticeReaderFor(userId)` — the person a notice kind's `readable` or
+ * `visible` hook is asked about, as the read path judges them: a
+ * `PluginRouteIdentity` to read as, or `null` for an account that is gone or
+ * deactivated, who is told nothing. Core asks those hooks by user id alone;
+ * this turns the id into the reader core's own notices read as, the stored
+ * account with what a session's user carries, so a read made with it honours
+ * a field rule that reads a claim of the user, such as its role. It is core's
+ * own reader, not a second one: a read with it is judged by the same gate as
+ * any other. A claim only a live session's sign-in adds is not there, as it
+ * is not for core's notices either.
+ *
+ * This export is intended to be stable: its name, its parameter and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { noticeReaderFor } from "nextly";
+
+/**
+ * `withRenamedNoticeKind(plugin, declaredSlug, kindFor)` — `plugin`, whose
+ * `.rename()` also replaces its notice kind (matched by key) with
+ * `kindFor(servedSlug)`, the kind built for the slug the collection named
+ * `declaredSlug` is served under. Core checks a kind's audience against the
+ * renamed collections when the site starts, so a kind still naming the
+ * declared slug would stop a renamed site; the served slug is read by the
+ * same lookup core uses for every other renamed contribution. `kindFor`
+ * should answer the same kind for the same slug.
+ *
+ * This export is intended to be stable: its name, its parameters and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { withRenamedNoticeKind } from "nextly";
+
+/**
+ * @experimental `defineSuperAdminEmail(declaration)` — declare one email the
+ * plugin may send the site's owners (its super admins), and list it in
+ * `contributes.superAdminEmails`: its `event`, what happened (`label`), why
+ * owners must know (`why`) and how many may go in 24 hours (`perDay`, 1 to 3).
+ * Declaring one is what creates `ctx.notify` (`PluginNotifyApi`), whose
+ * `superAdmins` takes the declaration as its `event` (a bare event name does
+ * not compile; a declaration left out of `contributes.superAdminEmails` is
+ * refused when sent, as `invalid: undeclared-event`), with a plain-text
+ * `subject` and `body`, an
+ * optional `dedupeKey` and an optional `adminPath` (`SuperAdminEmailInput`).
+ * Core sends it to the owners only, in production only, never while the site
+ * is held; at most `perDay` per event and 5 per plugin in 24 hours; prefixed
+ * with the plugin's label; with no link but core's own admin link; and with
+ * one Activity log row per email. It never throws: every outcome is a
+ * `SuperAdminEmailResult`, `SuperAdminEmailSkipReason` and
+ * `SuperAdminEmailProblem` naming why nothing went. Owners can turn each
+ * event off through `/api/plugin-super-admin-emails`; its Settings screen
+ * follows in a later release. Held experimental until a first-party plugin uses it
+ * in production (see STABILITY.md).
+ */
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
+} from "nextly";
+
+/**
  * Event bus (D8/D51) — `ctx.events` surface + types. A plugin's `ctx.events`
  * is `PluginEvents`: the bus's methods, with an `emit` that waits for the
  * work that emitted it to commit (`PluginEmitOptions` names its transaction).
@@ -1888,7 +2022,7 @@ export type {
  * ships one — the release drain is core's, not a plugin's, so nothing has yet
  * exercised this from the outside.
  */
-export { defineJob, MAX_JOB_SLUG_LENGTH } from "nextly";
+export { defineJob, MAX_JOB_SLUG_LENGTH, UnrecoverableJobError } from "nextly";
 /** @experimental See `defineJob`. */
 export type {
   JobContext,

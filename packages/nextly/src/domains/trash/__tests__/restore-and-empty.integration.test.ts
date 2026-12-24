@@ -42,12 +42,17 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import {
+  getNextlyLogger,
+  setNextlyLogger,
+} from "../../../observability/logger";
 import { CONTENT_EVENTS_TABLE } from "../../../schemas/content-events";
 import { TRASH_TABLE } from "../../../schemas/trash";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import { pruneContentEventsSafely } from "../../content-events/prune";
 import { scheduleAsItStands } from "../../releases/__tests__/helpers/release-writes";
 import { ReleasesRepository } from "../../releases/releases-repository";
+import { RELEASES_RESOURCE } from "../../releases/releases-resource";
 import type { WebhookEvent } from "../../webhooks/types";
 import type { CacheRevalidator } from "../../../revalidation/types";
 import { createDynamicHandlers } from "../../../routeHandler";
@@ -411,6 +416,32 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     });
   });
 
+  it("a restore whose created event can't be sent still restores, and the log names the entry and none of its values", async () => {
+    const t = await boot(dialect);
+    const id = await post(t, "kept-quiet");
+    await t.nextly.delete({ collection: POSTS, id });
+    const warned: unknown[] = [];
+    const before = getNextlyLogger();
+    setNextlyLogger({ ...before, warn: entry => void warned.push(entry) });
+    const emit = vi.spyOn(getEventBus(), "emit").mockImplementation(() => {
+      throw new TypeError("Hello");
+    });
+    try {
+      expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
+    } finally {
+      emit.mockRestore();
+      setNextlyLogger(before);
+    }
+
+    const said = warned.filter(
+      entry => (entry as { kind?: unknown }).kind === "restore-event-not-sent"
+    );
+    expect(said).toEqual([
+      expect.objectContaining({ collection: POSTS, id, error: "TypeError" }),
+    ]);
+    expect(JSON.stringify(said)).not.toContain("Hello");
+  });
+
   it("a published entry comes back as a draft, announced in process as created", async () => {
     const t = await boot(dialect);
     const id = await post(t, "live", "published");
@@ -664,6 +695,99 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     await t.nextly.releases.publishNow({ id: release.id });
     expect(await stored(t, other)).toMatchObject({ status: "published" });
     expect(await stored(t, id)).toMatchObject({ status: "draft" });
+  });
+
+  it("names the releases a restore took the entry out of only to a person who may read releases", async () => {
+    const t = await boot(dialect);
+    const admin = await superAdminUser(
+      t,
+      `trashback-admin-${randomUUID().slice(0, 8)}`
+    );
+    const id = await post(t, "in-release-hidden");
+    const other = await post(t, "goes-live-hidden");
+    const release = await t.nextly.releases.create({ title: "Secret launch" });
+    for (const entryId of [id, other]) {
+      await t.nextly.releases.addMember({
+        releaseId: release.id,
+        scopeKind: "collection",
+        scopeSlug: POSTS,
+        entryId,
+        locale: null,
+        action: "publish",
+        userId: admin,
+      });
+    }
+    const repository = new ReleasesRepository(t.adapter);
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    expect(
+      await scheduleAsItStands(repository, release.id, tomorrow, "UTC")
+    ).toBe(true);
+    await t.nextly.delete({ collection: POSTS, id });
+    // May read and restore posts, and nothing about releases.
+    const restorer = await userWhoMay(t, "trashback-no-releases", "read", [
+      POSTS,
+    ]);
+    await grantTo(t, restorer, "restore", [POSTS]);
+
+    const answer = await restoreOf(t, {
+      id,
+      user: { id: restorer },
+      overrideAccess: false,
+    });
+    expect(answer).toMatchObject({ restored: true, id });
+    expect(answer).not.toHaveProperty("notPutBack");
+    // Taken out of the release all the same.
+    const members = await t.nextly.releases.listMembers({
+      releaseId: release.id,
+    });
+    expect(members.map(member => member.entryId)).toEqual([other]);
+  });
+
+  it("names the releases a restore took the entry out of to a person who may only create releases", async () => {
+    const t = await boot(dialect);
+    const admin = await superAdminUser(
+      t,
+      `trashback-admin-${randomUUID().slice(0, 8)}`
+    );
+    const id = await post(t, "in-release-creator");
+    const other = await post(t, "goes-live-creator");
+    const release = await t.nextly.releases.create({ title: "Their launch" });
+    for (const entryId of [id, other]) {
+      await t.nextly.releases.addMember({
+        releaseId: release.id,
+        scopeKind: "collection",
+        scopeSlug: POSTS,
+        entryId,
+        locale: null,
+        action: "publish",
+        userId: admin,
+      });
+    }
+    const repository = new ReleasesRepository(t.adapter);
+    const tomorrow = new Date(Date.now() + 86_400_000);
+    expect(
+      await scheduleAsItStands(repository, release.id, tomorrow, "UTC")
+    ).toBe(true);
+    await t.nextly.delete({ collection: POSTS, id });
+    // May read and restore posts, and create releases, which lets a person
+    // read them too: the releases service's own rule.
+    const restorer = await userWhoMay(t, "trashback-creates-releases", "read", [
+      POSTS,
+    ]);
+    await grantTo(t, restorer, "restore", [POSTS]);
+    await grantTo(t, restorer, "create", [RELEASES_RESOURCE]);
+
+    expect(
+      await restoreOf(t, { id, user: { id: restorer }, overrideAccess: false })
+    ).toMatchObject({
+      restored: true,
+      id,
+      notPutBack: {
+        releases: [
+          { releaseId: release.id, title: "Their launch", cancelled: false },
+        ],
+      },
+    });
   });
 
   it("cancels a single-document release of a restored entry, which keeps it", async () => {

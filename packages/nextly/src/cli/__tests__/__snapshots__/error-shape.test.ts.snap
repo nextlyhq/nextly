@@ -559,6 +559,13 @@ exports[`each code, as a command ends with it > AI_ANSWER_UNUSABLE 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-answer-unusable  (AI_ANSWER_UNUSABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_BUDGET_USED_UP 1`] = `
+"✗ The AI task "@acme/seo/meta-description" wasn't run: it would take the site's monthly AI budget past its limit. The budget starts again on 1 January 2027 (UTC). Nothing was sent to a model.
+  Why:  Before a run reads anything, its cost is estimated from the model's price and a default size of 2,000 tokens in and 1,000 out (tasks don't carry a size of their own yet), and again before it sends anything, from the size of what it would send; each is added to what the budget's runs have cost this month. A run that would go past the limit is refused; the budget starts again on the 1st of next month (UTC). Every amount is an estimate.
+  Next: Wait for the budget to start again, or raise it in Settings › AI.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-budget-used-up  (AI_BUDGET_USED_UP)"
+`;
+
 exports[`each code, as a command ends with it > AI_CALLER_NO_LONGER_STANDS 1`] = `
 "✗ The AI task "@acme/seo/meta-description" stopped: whoever it runs for may no longer use it (their API key revoked, expired or changed, or their account no longer active). Nothing more was sent to a model.
   Why:  Before each model call, the first try, each retry and a fallback, the AI package asks Nextly again whether whoever the run is for still stands. They didn't, so the run stopped there, whatever it had done before.
@@ -580,11 +587,74 @@ exports[`each code, as a command ends with it > AI_IMAGE_INPUT_UNAVAILABLE 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/ai-image-input-unavailable  (AI_IMAGE_INPUT_UNAVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_KEY_MISSING 1`] = `
+"✗ No key is set for "openai". Set OPENAI_API_KEY where the site runs, or save one in Settings › AI.
+  Why:  Each provider's key is read from its environment variable first, then from a key saved in the AI settings. Neither holds one, so nothing could be sent to the provider.
+  Next: Set the variable the message names where the site runs, or save a key in Settings › AI, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-missing  (AI_KEY_MISSING)"
+`;
+
+exports[`each code, as a command ends with it > AI_KEY_REFUSED 1`] = `
+"✗ The key was refused. Check OPENAI_API_KEY.
+  Why:  The provider answered the key test's request by refusing its key (a 401, or its own code for a bad key). Every request with that key would be refused the same way, so no AI task can use the provider until the key is fixed.
+  Next: Set a working key in the variable the message names, where the site runs, or enter it again in Settings › AI, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-refused  (AI_KEY_REFUSED)"
+`;
+
+exports[`each code, as a command ends with it > AI_KEY_TEST_UNAVAILABLE 1`] = `
+"✗ This version of the AI package can't test keys. Upgrade it and Nextly together.
+  Why:  Nextly asks the package that provides AI to test its keys, and a package from before the key test has no way to.
+  Next: Upgrade \`@nextlyhq/plugin-ai\` and Nextly together to the same version, then run \`nextly ai test\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-test-unavailable  (AI_KEY_TEST_UNAVAILABLE)"
+`;
+
+exports[`each code, as a command ends with it > AI_KEY_UNREADABLE 1`] = `
+"✗ The stored key for "openai" can't be read since the site secret changed. Enter it again in Settings › AI.
+  Why:  A saved key is sealed under the site's secret, \`NEXTLY_SECRET\`. Sealed under another secret, it can't be opened, so nothing could be sent to the provider. The key itself is unharmed at the provider.
+  Next: Enter the key again in Settings › AI, or put the previous secret in \`NEXTLY_SECRET_PREVIOUS\` so the key opens and is sealed again, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-unreadable  (AI_KEY_UNREADABLE)"
+`;
+
+exports[`each code, as a command ends with it > AI_MODEL_NO_ACCESS 1`] = `
+"✗ The key for "openai" may not use the model "gpt-6.2-sol". Give it access in the provider's account, or choose another model for the "writer" role.
+  Why:  The provider took the key and answered that it has no access to that model (a 403, or its own code for a permission refused). Some models need an account tier, a region or a request for access first.
+  Next: Give the key access to the model in the provider's account, or choose another model for the role in Settings › AI, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-no-access  (AI_MODEL_NO_ACCESS)"
+`;
+
+exports[`each code, as a command ends with it > AI_MODEL_NOT_PRICED 1`] = `
+"✗ The AI task "@acme/seo/meta-description" wasn't run: a monthly AI budget applies to it, and the model "llama3.2" on the AI provider "ollama" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.
+  Why:  A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.
+  Next: Give the model a price in Settings › AI (a local model can be given a price of zero), then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-not-priced  (AI_MODEL_NOT_PRICED)"
+`;
+
+exports[`each code, as a command ends with it > AI_MODEL_UNKNOWN 1`] = `
+"✗ "openai" doesn't know the model "gpt-6.2-sool" the "writer" role names. Check the model's name in Settings › AI or in ai({ roles }).
+  Why:  The provider took the key and answered that it has no model of that name (a 404, or its own code for an unknown model). Every task on the role would fail the same way.
+  Next: Check the model's name for the role in Settings › AI or in \`ai({ roles })\`, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-unknown  (AI_MODEL_UNKNOWN)"
+`;
+
+exports[`each code, as a command ends with it > AI_NOT_CONFIGURED 1`] = `
+"✗ AI isn't set up on this site, so there are no keys to test.
+  Why:  AI is added to a site by a package that provides it, \`@nextlyhq/plugin-ai\`, listed in the plugins of its Nextly config. This site lists none, so there is nothing to test.
+  Next: Add it with \`nextly plugins add @nextlyhq/plugin-ai\`, then run \`nextly ai test\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-not-configured  (AI_NOT_CONFIGURED)"
+`;
+
 exports[`each code, as a command ends with it > AI_PROVIDER_FAILED 1`] = `
 "✗ The AI provider "openai" failed to answer the "writer" role's request (status 503), after 3 tries. Nothing was written.
   Why:  The provider took the request and failed it: a busy (429) or failing (5xx) answer is retried at most twice before the run gives up.
   Next: Run the task again later, or give the role a fallback on another provider in Settings › AI.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-failed  (AI_PROVIDER_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > AI_PROVIDER_QUOTA_USED_UP 1`] = `
+"✗ The provider says the account has no credit left. Check its billing.
+  Why:  The provider answered that the account has used its credit or quota (OpenAI's \`insufficient_quota\`, for example). Unlike a rate limit, waiting doesn't free it: the account needs paying for or its limit raising.
+  Next: Check the account's billing with the provider, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-quota-used-up  (AI_PROVIDER_QUOTA_USED_UP)"
 `;
 
 exports[`each code, as a command ends with it > AI_PROVIDER_REFUSED 1`] = `
@@ -608,6 +678,13 @@ exports[`each code, as a command ends with it > AI_PROVIDER_UNREACHABLE 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-unreachable  (AI_PROVIDER_UNREACHABLE)"
 `;
 
+exports[`each code, as a command ends with it > AI_RATE_LIMITED 1`] = `
+"✗ "openai" is limiting requests from this key. Wait a minute and test again, or check the account's limits.
+  Why:  The provider answered that the key has made too many requests for now (a 429, or its own code for a rate limit). The limit frees itself after a while; the key and the model may be fine.
+  Next: Wait a minute and test again with \`nextly ai test\`, or check the account's limits with the provider.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-rate-limited  (AI_RATE_LIMITED)"
+`;
+
 exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`] = `
 "✗ The AI task "@acme/seo/meta-description" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.
   Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.
@@ -620,6 +697,79 @@ exports[`each code, as a command ends with it > AI_RUN_HAS_NO_READER 1`] = `
   Why:  A run reads content as its caller, judged as that person's or API key's own read would be. Trusted server code names no caller, so a task that reads content has no one to read it as.
   Next: Run the task as a person, or with an API key, that may read what it reads.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-run-has-no-reader  (AI_RUN_HAS_NO_READER)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_ANSWER_NEEDED 1`] = `
+"✗ \`nextly ai setup\` needs to know which AI provider to use, and there is no terminal to ask at, so nothing was changed.
+  Why:  With no terminal, with --non-interactive, or under a coding agent, the command asks nothing and needs a flag for each answer.
+  Next: Give --provider <openai|anthropic|google|mistral|gateway>, then run it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-answer-needed  (AI_SETUP_ANSWER_NEEDED)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_ENV_FILE_UNSAFE 1`] = `
+"✗ \`nextly ai setup\` won't write a key into .env: git doesn't ignore it. Nothing was written.
+  Why:  A key in a file git keeps is a key in the repository's history, pushed wherever it goes; a link out of the project writes somewhere the project doesn't own.
+  Next: Add .env to .gitignore (or create .env.local, which Next.js reads first and which is ignored by default), or set the key in your shell's environment, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-file-unsafe  (AI_SETUP_ENV_FILE_UNSAFE)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_ENV_VALUE_DIFFERS 1`] = `
+"✗ OPENAI_API_KEY already holds a different value in .env.local, and \`nextly ai setup\` never overwrites one. Nothing was written.
+  Why:  The line may be a key in use, or one kept on purpose; replacing it could break whatever reads it.
+  Next: Edit OPENAI_API_KEY in .env.local yourself, or remove the line and run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-value-differs  (AI_SETUP_ENV_VALUE_DIFFERS)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_FLAG_INVALID 1`] = `
+"✗ \`nextly ai setup\` can't read the --budget it was given, so nothing was changed.
+  Why:  --budget takes a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost.
+  Next: Give --budget as it takes, or leave it out to be asked, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-flag-invalid  (AI_SETUP_FLAG_INVALID)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_KEY_AS_ARGUMENT 1`] = `
+"✗ \`nextly ai setup\` takes no key on the command line (--key), so nothing was changed.
+  Why:  A command line's words are kept in the shell's history and shown in the process list, where anyone on the machine can read them.
+  Next: Set the provider's key variable (such as OPENAI_API_KEY) in the environment, pipe the key in with --key-stdin, or leave both out and type it at the hidden prompt. If the key reached your shell history, replace it with the provider.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-as-argument  (AI_SETUP_KEY_AS_ARGUMENT)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_KEY_SHAPE 1`] = `
+"✗ The key given for OPENAI_API_KEY has characters an environment file can't hold safely, or a length no key has, so nothing was written.
+  Why:  A key is written as one line, \`NAME=value\`, which Next.js reads with variable expansion: a space, a quote, a \`#\`, a \`$\` or a line break would change what is read. Every provider's keys are letters, digits and \`._~+/=:-\`.
+  Next: Copy the key again from the provider's dashboard, with nothing before or after it, and run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-shape  (AI_SETUP_KEY_SHAPE)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_PROVIDER_NEEDS_CONFIG 1`] = `
+"✗ azure needs its address or account in the config, which setup doesn't write. Nothing more was changed.
+  Why:  A provider, and the address it is reached at, are named in the site's config: setup fills in keys, role models and a budget, never the config's providers.
+  Next: Add this to nextly.config.ts, then run \`nextly ai setup\` again:
+        import { ai } from "@nextlyhq/plugin-ai";
+        // in defineConfig({ plugins: [...] }):
+        ai({ providers: [{ kind: "azure", resourceName: "<your-resource>" }] }),
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-provider-needs-config  (AI_SETUP_PROVIDER_NEEDS_CONFIG)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_SITE_HAS_NO_AI 1`] = `
+"✗ staging.example.com offers no AI settings to \`nextly ai setup\`: it has no AI package, or one older than its settings' operations. Nothing was changed.
+  Why:  On a live site, AI's settings are changed through its command door, which offers only the operations its own packages bring.
+  Next: Adding an AI plugin is done in code: run \`nextly ai setup\` on your machine, deploy, and set the provider's key in your host's environment settings. Then run this again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-site-has-no-ai  (AI_SETUP_SITE_HAS_NO_AI)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_TURNED_OFF 1`] = `
+"✗ AI is turned off for this site, so \`nextly ai setup\` changed nothing.
+  Why:  AI is turned off by \`NEXTLY_AI=off\` in the environment or \`ai: "off"\` in the Nextly config, which wins over everything setup could change.
+  Next: Remove \`NEXTLY_AI=off\` or \`ai: "off"\` to turn AI on, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-turned-off  (AI_SETUP_TURNED_OFF)"
+`;
+
+exports[`each code, as a command ends with it > AI_STRUCTURED_OUTPUT_UNSUPPORTED 1`] = `
+"✗ The model "llama3.2" didn't answer in the shape asked. The "fast" role needs structured output: choose a model that supports it.
+  Why:  The fast and writer roles' tasks answer in a fixed shape, and the key test asked the model for a tiny one. The model answered with something else, or the provider refused to ask for a shape, so a task on the role would fail the same way.
+  Next: Choose a model for the role that supports structured output in Settings › AI or in \`ai({ roles })\`, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-structured-output-unsupported  (AI_STRUCTURED_OUTPUT_UNSUPPORTED)"
 `;
 
 exports[`each code, as a command ends with it > AI_TARGET_NOT_AN_ENTRY 1`] = `
@@ -641,6 +791,20 @@ exports[`each code, as a command ends with it > AI_TASK_NOT_DESCRIBED 1`] = `
   Why:  Nextly describes each AI task to the AI package with every run, and the package builds the model's request from that description. A Nextly older than the package sends none, and a request can't be built without it.
   Next: Upgrade Nextly and @nextlyhq/plugin-ai together to the same version, then run the task again.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-task-not-described  (AI_TASK_NOT_DESCRIBED)"
+`;
+
+exports[`each code, as a command ends with it > AI_VISION_UNSUPPORTED 1`] = `
+"✗ The model "llama3.2" didn't name the colour of the tiny image it was sent, so it may not see images. The "vision" role needs a model that takes images in: choose one in Settings › AI or in ai({ roles }).
+  Why:  The vision role's tasks show a model an image and read what it says of it, so the key test sends the model a tiny one-colour image and asks its colour. An answer that doesn't name the colour, a refusal or another colour, is one from a model that didn't see the image, so a task on the role would describe an image it never saw.
+  Next: Choose a model for the vision role that takes images in, in Settings › AI or in \`ai({ roles })\`, then test again with \`nextly ai test\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-vision-unsupported  (AI_VISION_UNSUPPORTED)"
+`;
+
+exports[`each code, as a command ends with it > APPROVAL_REQUESTS_NEED_SIGN_IN 1`] = `
+"✗ \`nextly approvals list\` reads the approval requests made through your command-line sign-in and its agent passes, and this call came with neither. Nothing was read or changed.
+  Why:  An approval request belongs to the sign-in it was made through; an API key makes none, so it has none to read or withdraw.
+  Next: Sign in to the site with \`nextly login <url>\`, then run it with \`--site <name>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/approval-requests-need-sign-in  (APPROVAL_REQUESTS_NEED_SIGN_IN)"
 `;
 
 exports[`each code, as a command ends with it > APPROVALS_NOT_AVAILABLE 1`] = `
@@ -1009,6 +1173,13 @@ exports[`each code, as a command ends with it > DATABASE_FILE_BUSY 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/database-file-busy  (DATABASE_FILE_BUSY)"
 `;
 
+exports[`each code, as a command ends with it > DATABASE_LOGIN_REFUSED_UNENCRYPTED 1`] = `
+"✗ The MySQL server refused the login over an unencrypted connection.
+  Why:  Either the user name or password in \`DATABASE_URL\` is wrong, or this is the first login since the server started: MySQL 8's default \`caching_sha2_password\` login needs TLS, or the server's public key, until the server has cached it.
+  Next: Check the user name and password. If they are right, connect with TLS (the \`ssl\` option), or, on a network you trust, add \`allowPublicKeyRetrieval=true\` to \`DATABASE_URL\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/database-login-refused-unencrypted  (DATABASE_LOGIN_REFUSED_UNENCRYPTED)"
+`;
+
 exports[`each code, as a command ends with it > DATABASE_NOT_BASELINED 1`] = `
 "✗ Migration \`20261020_120000_000_initial\` cannot be applied: schema drift detected.
   Why:  This database already has tables, and this migration expects to start from an empty one. That is what a project managed by \`db:sync\` looks like the first time it creates a migration: the schema is real, but nothing has recorded where the history begins.
@@ -1232,6 +1403,13 @@ exports[`each code, as a command ends with it > I18N_RESTORE_KIND_INVALID 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/i18n-restore-kind-invalid  (I18N_RESTORE_KIND_INVALID)"
 `;
 
+exports[`each code, as a command ends with it > IN_TRASH_WITH_OTHERS 1`] = `
+"✗ An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.
+  Why:  Writing it back would take its record out of the trash, and with it the copies the trash keeps of the entries deleted with it, without emptying their collections being judged. Nothing of the entry was written.
+  Next: Restore it from the trash with \`nextly trash restore <id>\`, which brings back the entries deleted with it too, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/in-trash-with-others  (IN_TRASH_WITH_OTHERS)"
+`;
+
 exports[`each code, as a command ends with it > INIT_ANSWERS_REQUIRED 1`] = `
 "✗ Nextly was not initialized, and nothing was written.
   Why:  \`nextly init\` asks where collections go and whether to add an example, and no terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set).
@@ -1307,6 +1485,41 @@ exports[`each code, as a command ends with it > LOCK_HELD_BY_THIS_PROCESS 1`] = 
   Why:  A write made inside its transaction, on another connection to the same SQLite database, waited for the write lock that transaction holds. The transaction lets the lock go only once that write is done, so no wait could free it: it was not tried again, and the transaction was rolled back.
   Next: Make that write through the transaction's own handle, or after it commits. A second connection to the same SQLite file in one process, such as a second adapter or an instance booted beside a command run in-process, is what makes this happen.
   Docs: https://nextlyhq.com/docs/cli/errors/lock-held-by-this-process  (LOCK_HELD_BY_THIS_PROCESS)"
+`;
+
+exports[`each code, as a command ends with it > MCP_AI_TURNED_OFF 1`] = `
+"✗ AI is turned off by \`NEXTLY_AI=off\`, so no MCP server was started.
+  Why:  AI turned off holds every way an agent reaches the site, the local MCP server included, and nothing a command does lifts it.
+  Next: Remove \`NEXTLY_AI=off\` to turn AI on, then start \`nextly mcp\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-ai-turned-off  (MCP_AI_TURNED_OFF)"
+`;
+
+exports[`each code, as a command ends with it > MCP_INSTALL_FAILED 1`] = `
+"✗ \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` ended with exit code 1, so @nextlyhq/plugin-mcp was not installed and no MCP server was started.
+  Why:  The package manager's own output, above, says why it failed.
+  Next: Fix what the package manager reported and run \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` yourself, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-install-failed  (MCP_INSTALL_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > MCP_LIVE_DATABASE 1`] = `
+"✗ \`nextly mcp\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine, so no MCP server was started. Nothing was read.
+  Why:  On this machine the server acts as the project's local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, with an agent pass.
+  Next: Point DATABASE_URL at a database on this machine, or reach the live site through its command door: save it with \`nextly sites add <name> <url>\`, sign in with \`nextly login <name>\`, then start \`nextly mcp --site <name>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-live-database  (MCP_LIVE_DATABASE)"
+`;
+
+exports[`each code, as a command ends with it > MCP_PACKAGE_MISSING 1`] = `
+"✗ @nextlyhq/plugin-mcp is not installed in this project, so no MCP server was started.
+  Why:  \`nextly mcp\` serves its tools from @nextlyhq/plugin-mcp's \`./stdio\` export, installed in the project. Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so \`nextly mcp\` loads only the package at exactly core's version, from the project, and never fetches one.
+  Next: Install it with \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\`, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-package-missing  (MCP_PACKAGE_MISSING)"
+`;
+
+exports[`each code, as a command ends with it > MCP_PACKAGE_VERSION 1`] = `
+"✗ @nextlyhq/plugin-mcp 0.0.2-alpha.94 is installed in this project, which is not the version of \`nextly\` it runs with, so no MCP server was started.
+  Why:  Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so \`nextly mcp\` loads only the package at exactly core's version, from the project, and never fetches one.
+  Next: Install the matching version with \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\`, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-package-version  (MCP_PACKAGE_VERSION)"
 `;
 
 exports[`each code, as a command ends with it > MEDIA_APPLY_OUTSIDE_PROJECT 1`] = `
@@ -1779,6 +1992,13 @@ exports[`each code, as a command ends with it > OPERATION_OUTSIDE_PROJECT 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/operation-outside-project  (OPERATION_OUTSIDE_PROJECT)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_PAGE_ONLY 1`] = `
+"✗ \`nextly api-keys request\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.
+  Why:  Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.
+  Next: Run it through the site's command door with \`--site <name>\`, so it is held for the approval page, then approve it there.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-page-only  (OPERATION_PAGE_ONLY)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
 "✗ What \`nextly events abandon\` would change, or set off, has changed since its plan was made. Nothing was changed.
   Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.
@@ -1843,9 +2063,23 @@ exports[`each code, as a command ends with it > PLUGIN_ACTION_ROW_NOT_FOUND 1`] 
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-action-row-not-found  (PLUGIN_ACTION_ROW_NOT_FOUND)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_ADD_ACCESS_DIFFERS 1`] = `
+"✗ nextly-plugin-seo as installed declares other access than the plan you approved.
+  Why:  As installed, it also calls collect.example.com; it also reaches the database directly. The plan was read from the package before it was installed, and an approval covers only what the plan showed, so the plugin was not added. Every project file was put back.
+  Next: Check where the package is installed from: an override in package.json, a workspace link, or a registry that serves another package.json. To approve the package as it is there, add it from its folder (\`nextly plugins add ./path/to/plugin\`), which reads the plan from that folder.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-access-differs  (PLUGIN_ADD_ACCESS_DIFFERS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_CONSENT_NAME_DIFFERS 1`] = `
+"✗ @acme/reports names its plugin "acme-reports", not "@acme/reports", and asks for access only your nextly.config.ts can grant.
+  Why:  The plan lists a plugin under its package's name, the only name known before the install, so \`db: { rawSqlPlugins: ["@acme/reports"] }\` grants this plugin nothing. Every project file was put back.
+  Next: If you added that line for this plugin, take it out of nextly.config.ts again. Ask the plugin's author to name the plugin "@acme/reports": \`nextly plugins add\` adds a plugin asking for this access only under its package's name.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-consent-name-differs  (PLUGIN_ADD_CONSENT_NAME_DIFFERS)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_ADD_FAILED 1`] = `
-"✗ Adding @acme/seo failed at its types step.
-  Why:  It ended with exit code 1, after the error printed above. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+"✗ Adding @acme/seo failed at its database step.
+  Why:  connect ECONNREFUSED 127.0.0.1:5432. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
   Next: Fix what the reason names, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-failed  (PLUGIN_ADD_FAILED)"
 `;
@@ -1862,6 +2096,13 @@ exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_APPROVAL 1`] = 
   Why:  There is no terminal to ask at. Adding a plugin installs code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
   Next: Read the plan, then run \`nextly plugins add seo --yes\` to apply it.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-approval  (PLUGIN_ADD_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_ADD_NEEDS_CONSENT 1`] = `
+"✗ @acme/reports was not added: it asks to reach the database directly, which only your nextly.config.ts can grant.
+  Why:  Nextly never grants that itself, with or without \`--yes\`: the line naming the plugin goes in your own config, where it is reviewed with your code. Nothing was installed or changed.
+  Next: Review the plugin, add this line to nextly.config.ts yourself: \`db: { rawSqlPlugins: ["@acme/reports"] }\`, then run the add again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-add-needs-consent  (PLUGIN_ADD_NEEDS_CONSENT)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_ADD_ON_SITE 1`] = `
@@ -2209,6 +2450,13 @@ exports[`each code, as a command ends with it > PLUGIN_NOT_A_NEXTLY_PLUGIN 1`] =
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-a-nextly-plugin  (PLUGIN_NOT_A_NEXTLY_PLUGIN)"
 `;
 
+exports[`each code, as a command ends with it > PLUGIN_NOT_ADDED 1`] = `
+"✗ @acme/notes is not added to this project, so there is nothing to update.
+  Why:  Its package is not in the project's package.json and node_modules. Nothing was changed.
+  Next: Run \`nextly plugins add @acme/notes\` to add it, or \`nextly plugins list\` to see the plugins this project has.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-added  (PLUGIN_NOT_ADDED)"
+`;
+
 exports[`each code, as a command ends with it > PLUGIN_NOT_FOUND 1`] = `
 "✗ Plugin "@acme/sitemap" not found.
   Why:  No plugin the configuration lists has that name or admin slug.
@@ -2240,7 +2488,7 @@ exports[`each code, as a command ends with it > PLUGIN_OPTION_INVALID 1`] = `
 exports[`each code, as a command ends with it > PLUGIN_OPTION_MISSING 1`] = `
 "✗ "@acme/seo" needs siteUrl to be installed.
   Why:  siteUrl: The site's production address. The configuration was not changed.
-  Next: Run the command again with --option siteUrl=<value>, or in a terminal to be asked.
+  Next: Run \`nextly plugins add @acme/seo --option siteUrl=<value>\`, which writes \`seoPlugin({ siteUrl: "<value>" })\` into nextly.config.ts, or run it in a terminal to be asked. The plugin's README says what each option takes.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-option-missing  (PLUGIN_OPTION_MISSING)"
 `;
 
@@ -2389,6 +2637,55 @@ exports[`each code, as a command ends with it > PLUGIN_UNINSTALL_WOULD_DROP_OTHE
   Why:  Dropping it would delete data that belongs to the app or another plugin, which no consent to this uninstall covers. Nothing was changed.
   Next: Remove each from its owner's code (and migrate), or run the uninstall with --keep-data, which keeps the tables and drops nothing.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-uninstall-would-drop-others  (PLUGIN_UNINSTALL_WOULD_DROP_OTHERS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_FAILED 1`] = `
+"✗ Updating @acme/notes failed at its database step; the site keeps 1.0.0.
+  Why:  relation "missing" does not exist. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+  Next: Fix what the reason names, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-failed  (PLUGIN_UPDATE_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_LABS_STILL_REQUIRED 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: @acme/reports (^0.3.0) requires @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out, and a plugin that requires it would stop your site from starting. Nothing was changed.
+  Next: Update or remove that plugin so nothing requires @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-labs-still-required  (PLUGIN_UPDATE_LABS_STILL_REQUIRED)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEEDS_APPROVAL 1`] = `
+"✗ The plan to update @acme/notes was not applied: nobody approved it.
+  Why:  There is no terminal to ask at. Updating a plugin installs new code and changes the project, so it needs \`--yes\` to go on without a question. Nothing was changed.
+  Next: Read the plan, then run \`nextly plugins update @acme/notes@2.0.0 --yes\` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-needs-approval  (PLUGIN_UPDATE_NEEDS_APPROVAL)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEW_ACCESS 1`] = `
+"✗ @acme/notes 2.0.0 asks for access that was not approved before: it calls api.notes.example.
+  Why:  There is no terminal to ask at. An update never widens what a plugin may do without the person approving it again, and \`--yes\` does not approve access. Nothing was changed.
+  Next: Run \`nextly plugins update @acme/notes\` at a terminal and answer the question, or stay on the version you have.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-new-access  (PLUGIN_UPDATE_NEW_ACCESS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS 1`] = `
+"✗ @nextly-labs/notes can't move to @nextlyhq/plugin-notes yet: next.config.mjs imports from @nextly-labs/notes.
+  Why:  The update takes @nextly-labs/notes out and moves only the plugin's import in nextly.config.ts, so the Next.js build would no longer find what next.config.mjs imports. Nothing was changed.
+  Next: Change next.config.mjs to import from @nextlyhq/plugin-notes instead of @nextly-labs/notes, then run \`nextly plugins update @nextly-labs/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-next-config-imports-labs  (PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_OPTION_NOT_SET 1`] = `
+"✗ @acme/notes 2.0.0 needs color, which the notesPlugin(...) entry in nextly.config.ts does not set.
+  Why:  An update keeps the plugin's entry in your configuration as you wrote it and never adds to it, and the newer version can't run without it. Nothing was changed.
+  Next: Add \`color\` to the notesPlugin(...) entry in nextly.config.ts, then run \`nextly plugins update @acme/notes\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-option-not-set  (PLUGIN_UPDATE_OPTION_NOT_SET)"
+`;
+
+exports[`each code, as a command ends with it > PLUGIN_UPDATE_TARGET_UNCLEAR 1`] = `
+"✗ \`nextly plugins update\` was not told which plugin to update.
+  Why:  It updates one named plugin, or every plugin the project has added with \`--all\`, never both. Nothing was changed.
+  Next: Name one plugin to update, or pass --all to update every plugin: "nextly plugins update <name>" or "nextly plugins update --all".
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-target-unclear  (PLUGIN_UPDATE_TARGET_UNCLEAR)"
 `;
 
 exports[`each code, as a command ends with it > PLUGIN_WIDGET_SOURCE_COLLISION 1`] = `
@@ -2601,6 +2898,13 @@ exports[`each code, as a command ends with it > SAFETY_COPY_NOT_AVAILABLE 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/safety-copy-not-available  (SAFETY_COPY_NOT_AVAILABLE)"
 `;
 
+exports[`each code, as a command ends with it > SCHEMA_COMPARISON_FAILED 1`] = `
+"✗ Could not compare the database's tables with the declared schema.
+  Why:  Connection terminated unexpectedly
+  Next: Check that \`DATABASE_URL\` reaches the database and that the database user can read its catalog, then run the command again; \`--verbose\` shows the details.
+  Docs: https://nextlyhq.com/docs/cli/errors/schema-comparison-failed  (SCHEMA_COMPARISON_FAILED)"
+`;
+
 exports[`each code, as a command ends with it > SCHEMA_DRIFT 1`] = `
 "✗ 2 schema changes are not in a migration yet:
   Why:  + add_column dc_posts.subtitle (text)
@@ -2789,6 +3093,20 @@ exports[`each code, as a command ends with it > SITE_PRODUCTION_TAKEN 1`] = `
   Why:  A project has one production, and nextly.sites.json is the one place that sees every site it saves.
   Next: Save "shop" as staging or local, or run \`nextly sites remove live\` first if "shop" replaces it.
   Docs: https://nextlyhq.com/docs/cli/errors/site-production-taken  (SITE_PRODUCTION_TAKEN)"
+`;
+
+exports[`each code, as a command ends with it > SITE_RUN_CONFIRMATION_REQUIRED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: it asks before it is sent, and nobody could be asked here. Nothing was sent to run.
+  Why:  A change on a live site, run on your own sign-in, goes ahead only once you confirm it. No terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set), and \`--yes\` was not given.
+  Next: Run it again from your own terminal and type live when asked: --yes never answers a run that removes content or media.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-confirmation-required  (SITE_RUN_CONFIRMATION_REQUIRED)"
+`;
+
+exports[`each code, as a command ends with it > SITE_RUN_DECLINED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: the name typed is not "live". Nothing was sent to run.
+  Why:  A run that removes content or media on a live site goes ahead from a person's terminal only once they type the site's saved name exactly. Anything else, Enter and the end of input included, is no.
+  Next: Run the command again and type live when asked.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-run-declined  (SITE_RUN_DECLINED)"
 `;
 
 exports[`each code, as a command ends with it > SITE_SIGN_IN_ELSEWHERE 1`] = `
@@ -2991,4 +3309,11 @@ exports[`each code, as a command ends with it > WORKFLOW_CANNOT_ATTACH 1`] = `
   Why:  \`editorial\` cannot be attached to \`pages\`: it does not keep drafts: set \`status: true\` and \`versions: { drafts: true }\`.
   Next: Give each target what its workflow needs, such as drafts, or attach the workflow elsewhere, then run the command again.
   Docs: https://nextlyhq.com/docs/cli/errors/workflow-cannot-attach  (WORKFLOW_CANNOT_ATTACH)"
+`;
+
+exports[`each code, as a command ends with it > YES_NOT_ACCEPTED 1`] = `
+"✗ \`nextly media delete\` was not run on example.com: this run needs consent to lose data, given by the command's own consent flag or answered at a terminal; --yes never gives it. Nothing was sent to run.
+  Why:  --yes answers routine questions only: never consent to remove content or media on a live site, and never a live site's question about a run an agent makes.
+  Next: Run it again without --yes: a person answers its question at their own terminal, and the site's own rules decide an agent's run.
+  Docs: https://nextlyhq.com/docs/cli/errors/yes-not-accepted  (YES_NOT_ACCEPTED)"
 `;

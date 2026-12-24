@@ -70,6 +70,15 @@ const APPROVAL_PLACES = ["phone", "browser", "admin"] as const;
 
 export type ApprovalPlace = (typeof APPROVAL_PLACES)[number];
 
+/**
+ * Whether `value` is a place the rows record an approval at. Exported so a
+ * caller naming an approval from a stored decision passes only what a row
+ * could hold.
+ */
+export function isApprovalPlace(value: unknown): value is ApprovalPlace {
+  return (APPROVAL_PLACES as readonly unknown[]).includes(value);
+}
+
 /** What a person decided. */
 const APPROVAL_DECISIONS = ["approved", "refused"] as const;
 

@@ -264,7 +264,7 @@ describe("which runs get a row", () => {
     ]);
   });
 
-  it("records a held run with its plan and no reason", async () => {
+  it("records a held run with its plan, the request it waits in, and no reason", async () => {
     const approval = {
       id: "apr_1",
       link: "https://example.com/admin/approvals/apr_1",
@@ -283,6 +283,8 @@ describe("which runs get a row", () => {
         outcome: "held",
         plan: outcome.plan?.id,
         reason: null,
+        // The row leads to the request a person decides.
+        request: "apr_1",
       }),
     ]);
   });

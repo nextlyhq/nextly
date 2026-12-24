@@ -39,6 +39,7 @@ import {
 } from "../../api/response-shapes";
 import { nextlyValidationFromZod } from "../../api/zod-to-nextly-error";
 import { container } from "../../di/container";
+import { COLLECTION_DELETE_LIMIT } from "../../domains/collections/collection-delete-limit";
 import type {
   ConfirmedEntries,
   ReviewedEntries,
@@ -110,7 +111,6 @@ import { generateRuntimeSchema } from "../../domains/schema/services/runtime-sch
 import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-change-exclusion";
 import type { FieldResolution } from "../../domains/schema/services/schema-change-types";
 import { assertNoNewSiblingClashes } from "../../domains/schema/sibling-fields";
-import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors";
 import {
   applyPluginAdminViews,
@@ -212,6 +212,7 @@ import {
   respondTranslationUnits,
 } from "./translation-units-handlers";
 import {
+  discardSharedChangesForDocument,
   discardWorkingDraftForDocument,
   takeLiveSharedValuesForDocument,
   getVersionDiffForDocument,
@@ -378,7 +379,9 @@ function partsLifecycle(
 
 /**
  * The `together` query parameter of a collection delete: slugs separated by
- * commas, each spelled as a slug is. Absent or empty means none.
+ * commas, each spelled as a slug is. Absent or empty means none. At most
+ * {@link COLLECTION_DELETE_LIMIT} of them, the number the admin's collections
+ * list stops a selection at.
  */
 const TogetherParam = z
   .string()
@@ -396,7 +399,7 @@ const TogetherParam = z
           .string()
           .regex(SLUG_PATTERN, "Each collection must be named by its slug.")
       )
-      .max(500)
+      .max(COLLECTION_DELETE_LIMIT)
   );
 
 /**
@@ -431,7 +434,7 @@ const ConfirmedEntriesParam = z
           count: z.number().int().nonnegative(),
         })
       )
-      .max(500)
+      .max(COLLECTION_DELETE_LIMIT)
   );
 
 /** The dialog's confirmations as the change's `confirmedBeside`, where it sent any. */
@@ -682,6 +685,22 @@ export const COLLECTION_VERSION_METHODS: Record<
         version: versionInputOfQuery(p),
       });
       return respondMutation("Working draft discarded.", item);
+    },
+  },
+  discardSharedChanges: {
+    execute: async (_svc, p) => {
+      const item = await discardSharedChangesForDocument({
+        scopeKind: "collection",
+        slug: String(p.collectionName ?? ""),
+        entryId: String(p.entryId ?? ""),
+        user: requireAuthenticatedUser(),
+        // `?locale=` names the language whose pending work it is. An empty value is the same as
+        // none: the default language.
+        locale: typeof p.locale === "string" && p.locale ? p.locale : null,
+        // The version the pending work was read at, from the query: a DELETE carries no body.
+        version: versionInputOfQuery(p),
+      });
+      return respondMutation("Shared changes discarded.", item);
     },
   },
   takeLiveSharedValues: {
@@ -1086,7 +1105,7 @@ const COLLECTIONS_METHODS: Record<
       const { fields: sentFields } = body as { fields: unknown[] };
       if (!sentFields) throw new Error("fields is required in request body");
       const previewLocalized = readRequestLocalized(body);
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the collection already holds keeps working whatever its case.
@@ -1252,7 +1271,7 @@ const COLLECTIONS_METHODS: Record<
         throw new Error("Schema changes must be confirmed");
       }
       if (!sentFields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // The lifecycle the Builder's pending settings ask for, read (and a malformed value refused)
@@ -2527,15 +2546,15 @@ async function writerSaveOf(change: WriterChange): Promise<
     });
   }
   const logger = getLoggerFromDI() ?? consoleLogger;
+  const { definitionBeforeSave } = await import(
+    "../../domains/schema/builder-save/definition-before"
+  );
   const dynamic = new DynamicCollectionService(adapter, logger);
   const before = change.collection.fields ?? [];
   const { save, fields } = saveOfSchemaChange({
     slug: change.slug,
     table: change.collection.tableName,
-    definition: await loadUiSchema({
-      projectRoot: setup.projectRoot,
-      uiSchemaFile: setup.config.db.uiSchemaFile,
-    }),
+    definition: await definitionBeforeSave(setup),
     row: change.collection,
     fields: change.fields,
     localized: change.localized,

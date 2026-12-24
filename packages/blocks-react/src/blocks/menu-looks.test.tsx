@@ -251,6 +251,11 @@ describe("each of a Menu's style values reaches the element it is for", () => {
     expect(ruleFor(css, part("current-area"))).toContain(
       "color:var(--nx-pb-menu-area-color,var(--nx-pb-menu-link-color))"
     );
+    // The current section's weight, inherited where the author sets none, so
+    // a menu saved before the row existed draws its links as it did.
+    expect(ruleFor(css, part("current-area"))).toContain(
+      "font-weight:var(--nx-pb-menu-area-weight,inherit)"
+    );
     const dropdown =
       ruleFor(css, `.nx-pb-page:where(${part("dropdown")})`) +
       ";" +

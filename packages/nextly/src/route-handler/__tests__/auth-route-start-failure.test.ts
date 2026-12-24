@@ -18,6 +18,8 @@ import { consoleLogger } from "../../shared/types";
 let failure: unknown = null;
 
 vi.mock("../../di/register", () => ({
+  // Nothing is held for a development apply here, so nothing waits to run.
+  readyPluginsAfterBootApply: vi.fn(async () => {}),
   registerServices: vi.fn(() => Promise.reject(failure)),
   shutdownServices: vi.fn(async () => {}),
 }));

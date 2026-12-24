@@ -155,3 +155,29 @@ describe("text in a color the site defines", () => {
     }
   });
 });
+
+describe("a stored style whose quoted value a browser would end early", () => {
+  // The rendered HTML is what a visitor's browser parses, so it is asserted
+  // here rather than only the sanitizer: the attribute is escaped, but the
+  // browser decodes it before CSS reads the quote and the line break.
+  it("draws the words without that declaration, and keeps the others", () => {
+    const out = html({
+      style:
+        'color: #ff0000; font-family: "A\n; position: fixed; inset: 0; z-index: 2147483647; background-color: red; x: "',
+    });
+    expect(out).toContain('<span style="color:#ff0000">Hi</span>');
+    expect(out).not.toContain("position");
+  });
+
+  it("escapes markup a quoted family name carries", () => {
+    const out = html({ style: 'font-family: "A</style><script>x"' });
+    expect(out).not.toContain("</style>");
+    expect(out).not.toContain("<script");
+  });
+
+  it("still draws a quoted family name", () => {
+    expect(html({ style: 'font-family: "Times New Roman", serif' })).toContain(
+      '<span style="font-family:&quot;Times New Roman&quot;, serif">Hi</span>'
+    );
+  });
+});

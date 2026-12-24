@@ -30,6 +30,8 @@ import { warnAboutLateQueuedEmail } from "../domains/email/queued-email-warning"
 import { getEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { ownershipFromConfig } from "../domains/email/template-ownership";
 import { recordSiteFirstStarted } from "../domains/health/scheduled-work-times";
+import { announceSystemAlertsMovedAtStart } from "../domains/notices/system-alerts-moved-notice";
+import { catchUpSchemaChangeNotices } from "../domains/schema/journal/schema-change-notice";
 import { provisionUserFieldStorage } from "../domains/users/services/provision-user-field-storage";
 
 import { isProductionStart } from "./production-start";
@@ -397,5 +399,43 @@ export async function runPostInitTasks(): Promise<void> {
     await warnAboutLateQueuedEmail(getService("adapter"), getService("logger"));
   } catch {
     // The adapter or the logger is not registered; there is nothing to check.
+  }
+
+  // The super admins hear of schema changes applied to production's database
+  // while this site was not running to journal them, such as a deploy's
+  // `nextly migrate`. In the background, after the start: one stamp read on
+  // any other database, one indexed journal read on production's. Not in
+  // `next build`, which writes nothing.
+  if (!building) {
+    try {
+      await catchUpSchemaChangeNotices("start");
+    } catch {
+      // It never throws; a failure is its own to log.
+    }
+    // The steps that need the seeded permissions, which the request path's
+    // own boot runs too: see `runAfterSeedingTasks`.
+    await runAfterSeedingTasks();
+  }
+}
+
+/**
+ * The start's steps that need the seeded permissions and roles, run by both
+ * ways a site boots once its seeding is done: `getNextly`'s start, from
+ * {@link runPostInitTasks}, and a request to the route handlers that
+ * registers the services itself (`route-handler/auth-handler`), which never
+ * runs the post-init tasks. One list, so a step added here reaches a site
+ * however it booted. Each step is idempotent and never throws, so a process
+ * that boots both ways changes nothing the second time; none runs in
+ * `next build`, which writes nothing.
+ *
+ * - The super admins of an upgraded site hear, once, that system alerts now
+ *   reach only the people given "Receive system alerts".
+ */
+export async function runAfterSeedingTasks(): Promise<void> {
+  if (isNextBuildPhase()) return;
+  try {
+    await announceSystemAlertsMovedAtStart(getService("logger"));
+  } catch {
+    // The logger is not registered; the next start tries again.
   }
 }

@@ -17,7 +17,10 @@
  * @module operations/run/activity
  * @experimental
  */
-import type { AttributionDoor } from "../../domains/audit/attribution";
+import type {
+  ActorAttribution,
+  AttributionDoor,
+} from "../../domains/audit/attribution";
 import { recordSettingsActivity } from "../../domains/audit/record-settings-activity";
 import type { Door, RiskLevel, RunPerson } from "../definition";
 
@@ -73,6 +76,12 @@ export interface OperationRunRow {
   readonly level: RiskLevel;
   /** For a run that did not end `done` or `held`: the error's code, never its text. */
   readonly reason: string | null;
+  /**
+   * For a `held` run: the approval request it waits in, by its id, so the row
+   * leads to the request a person decides. Each operation of a plan held as one
+   * request names that one request.
+   */
+  readonly request?: string;
 }
 
 /**
@@ -99,12 +108,18 @@ export interface OperationRunActivity {
  * @experimental
  */
 export interface OperationRunCredential {
-  /** Its kind, a short fact: `cli-sign-in`, `agent-pass` or `api-key`. */
+  /** Its kind, a short fact: `cli-sign-in`, `agent-pass`, `agent-key` or `api-key`. */
   readonly kind: string;
   /** The credential's own id. */
   readonly id: string;
   /** The agent that made the call, and its session. */
   readonly agent?: { readonly name: string; readonly sessionId?: string };
+  /**
+   * The approval the call runs under: present only for the server's run of a
+   * request its person approved on the approval page, so the row says which
+   * request, who approved it and where.
+   */
+  readonly approval?: ActorAttribution["approval"];
 }
 
 /**
@@ -147,6 +162,7 @@ async function recordOperationRun(
       outcome: row.outcome,
       level: row.level,
       ...(row.reason === null ? {} : { reason: row.reason }),
+      ...(row.request === undefined ? {} : { request: row.request }),
       ...(credential === undefined ? {} : { credential: credential.kind }),
     },
     actor: {
@@ -161,6 +177,9 @@ async function recordOperationRun(
               ...(credential.agent === undefined
                 ? {}
                 : { agent: credential.agent }),
+              ...(credential.approval === undefined
+                ? {}
+                : { approval: credential.approval }),
             }),
       },
     },

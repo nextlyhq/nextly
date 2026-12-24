@@ -7,11 +7,11 @@
       "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.92",
+        "core": ">=0.0.2-alpha.106.1",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "seoPlugin", "call": true },
         "plugins": {
-          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.92" }
+          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.106.1" }
         },
         "access": {
           "outbound": [
@@ -44,6 +44,24 @@
         ],
         "singles": ["seo-settings"],
         "extends": [{ "every": ["collection", "single"] }],
+        "files": [
+          { "from": "project-files/proxy.ts", "to": "src/proxy.ts" },
+          {
+            "edit": "wrap",
+            "to": "next.config.ts",
+            "wrapper": { "import": "nextly/next", "export": "withNextly" }
+          }
+        ],
+        "conflictingFiles": [
+          {
+            "path": "src/middleware.ts",
+            "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+          },
+          {
+            "path": "middleware.ts",
+            "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+          }
+        ],
         "steps": { "install": true, "uninstall": true },
         "admin": {
           "pages": [
@@ -60,7 +78,7 @@
           "main": "overview",
           "settings": "settings",
           "setup": "overview",
-          "icon": "Search",
+          "icon": "Globe",
           "tint": "blue"
         }
       }
@@ -100,9 +118,10 @@
       "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.92",
+        "core": ">=0.0.2-alpha.106.1",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "pageBuilder", "call": true },
+        "companions": { "@nextlyhq/blocks-react": "0.0.2-alpha.106.1" },
         "access": { "outbound": ["api.fontsource.org", "cdn.jsdelivr.net"] },
         "tables": [
           "usage_runs",
@@ -139,6 +158,34 @@
           "page-builder-settings",
           "page-builder-site-code"
         ],
+        "files": [
+          {
+            "from": "project-files/pages-route.tsx",
+            "to": "src/app/(frontend)/[[...slug]]/page.tsx"
+          }
+        ],
+        "conflictingFiles": [
+          {
+            "path": "src/app/page.tsx",
+            "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+          },
+          {
+            "path": "src/app/(frontend)/page.tsx",
+            "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+          },
+          {
+            "path": "src/app/[...slug]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          },
+          {
+            "path": "src/app/[[...slug]]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          },
+          {
+            "path": "src/app/(frontend)/[...slug]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          }
+        ],
         "steps": { "install": true, "uninstall": false },
         "admin": {
           "pages": [
@@ -163,7 +210,7 @@
         "core": ">=0.0.2-alpha.65",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "mcpPlugin", "call": true },
-        "admin": { "tint": "teal" }
+        "admin": { "icon": "Bot", "tint": "teal" }
       }
     },
     {
@@ -173,9 +220,19 @@
       "nextly": {
         "format": 1,
         "displayName": "AI",
-        "core": ">=0.0.2-alpha.92",
+        "core": ">=0.0.2-alpha.106.1",
         "databases": ["postgresql", "mysql", "sqlite"],
-        "plugin": { "export": "ai", "call": true },
+        "plugin": {
+          "export": "ai",
+          "call": true,
+          "options": {
+            "provider": {
+              "description": "The provider to set up, named by its kind: openai, anthropic, google, mistral or gateway. Its key is read from the kind's usual variable or saved in the AI settings. Left out, the plugin is added but not set up.",
+              "required": false
+            }
+          }
+        },
+        "provides": ["ai"],
         "access": {
           "outbound": [
             "api.openai.com",
@@ -184,7 +241,14 @@
             "api.mistral.ai",
             "ai-gateway.vercel.sh"
           ],
-          "timeoutSeconds": 75
+          "timeoutSeconds": 75,
+          "superAdminEmails": [
+            {
+              "event": "providers-changed",
+              "label": "AI providers changed in the config",
+              "why": "Content may now be sent to an AI provider or address it was not sent to before."
+            }
+          ]
         },
         "tables": [
           "settings",
@@ -192,8 +256,10 @@
           "usage_monthly",
           "suggestions",
           "cache",
-          "keys"
+          "keys",
+          "spend"
         ],
+        "collections": ["ai-instructions"],
         "env": [
           {
             "name": "OPENAI_API_KEY",

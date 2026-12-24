@@ -44,10 +44,23 @@ import {
   pluginRegistryUnreachable,
   pluginAddOnSite,
   pluginAddNeedsApproval,
+  pluginAddAccessDiffers,
+  pluginAddConsentNameDiffers,
+  pluginAddNeedsConsent,
   pluginHasInstallScript,
   pluginDeclarationDisagrees,
   pluginAddFailed,
 } from "../../errors/areas/plugins";
+import {
+  pluginNotAdded,
+  pluginUpdateFailed,
+  pluginUpdateLabsStillRequired,
+  pluginUpdateNextConfigImportsLabs,
+  pluginUpdateOptionNotSet,
+  pluginUpdateNeedsApproval,
+  pluginUpdateNewAccess,
+  updateTargetUnclear,
+} from "../../errors/areas/plugins-update";
 import { CliError } from "../../errors/cli-error";
 
 import type { CliErrorCode } from "../../errors";
@@ -204,6 +217,19 @@ export const PLUGIN_CASES = {
       "nextly plugins add seo --yes",
       "no-terminal"
     ),
+  PLUGIN_ADD_ACCESS_DIFFERS: () =>
+    pluginAddAccessDiffers("nextly-plugin-seo", [
+      "it also calls collect.example.com",
+      "it also reaches the database directly",
+    ]),
+  PLUGIN_ADD_CONSENT_NAME_DIFFERS: () =>
+    pluginAddConsentNameDiffers("@acme/reports", "acme-reports", [
+      'db: { rawSqlPlugins: ["@acme/reports"] }',
+    ]),
+  PLUGIN_ADD_NEEDS_CONSENT: () =>
+    pluginAddNeedsConsent("@acme/reports", [
+      { kind: "rawSql", line: 'db: { rawSqlPlugins: ["@acme/reports"] }' },
+    ]),
   PLUGIN_HAS_INSTALL_SCRIPT: () =>
     pluginHasInstallScript("@acme/seo", "1.0.0", ["postinstall"]),
   PLUGIN_DECLARATION_DISAGREES: () =>
@@ -213,10 +239,54 @@ export const PLUGIN_CASES = {
   PLUGIN_ADD_FAILED: () =>
     pluginAddFailed({
       name: "@acme/seo",
-      step: "types",
-      reason: "It ended with exit code 1, after the error printed above.",
+      step: "database",
+      reason: "connect ECONNREFUSED 127.0.0.1:5432",
       restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
       reinstalled: true,
+    }),
+  PLUGIN_NOT_ADDED: () => pluginNotAdded("@acme/notes"),
+  PLUGIN_UPDATE_TARGET_UNCLEAR: () => updateTargetUnclear(undefined),
+  PLUGIN_UPDATE_NEEDS_APPROVAL: () =>
+    pluginUpdateNeedsApproval(
+      "@acme/notes",
+      "nextly plugins update @acme/notes@2.0.0 --yes",
+      "no-terminal"
+    ),
+  PLUGIN_UPDATE_NEW_ACCESS: () =>
+    pluginUpdateNewAccess(
+      "@acme/notes",
+      "2.0.0",
+      ["calls api.notes.example"],
+      "no-terminal"
+    ),
+  PLUGIN_UPDATE_FAILED: () =>
+    pluginUpdateFailed({
+      name: "@acme/notes",
+      from: "1.0.0",
+      step: "database",
+      reason: 'relation "missing" does not exist',
+      restored: ["nextly.config.ts", "package.json", "pnpm-lock.yaml"],
+      packages: "reinstalled",
+    }),
+  PLUGIN_UPDATE_LABS_STILL_REQUIRED: () =>
+    pluginUpdateLabsStillRequired({
+      from: "@nextly-labs/notes",
+      to: "@nextlyhq/plugin-notes",
+      by: ["@acme/reports (^0.3.0)"],
+    }),
+  PLUGIN_UPDATE_NEXT_CONFIG_IMPORTS_LABS: () =>
+    pluginUpdateNextConfigImportsLabs({
+      file: "next.config.mjs",
+      from: "@nextly-labs/notes",
+      to: "@nextlyhq/plugin-notes",
+    }),
+  PLUGIN_UPDATE_OPTION_NOT_SET: () =>
+    pluginUpdateOptionNotSet({
+      name: "@acme/notes",
+      version: "2.0.0",
+      file: "nextly.config.ts",
+      local: "notesPlugin",
+      options: ["color"],
     }),
   PLUGIN_DECLARATION_MALFORMED: () =>
     pluginDeclarationMalformed(PLUGIN, [
@@ -240,9 +310,14 @@ export const PLUGIN_CASES = {
       "It has no `nextly.plugin` declaration, and its entry exports no plugin definition as it is; a function that makes one is not called to find out"
     ),
   PLUGIN_OPTION_MISSING: () =>
-    pluginOptionMissing(PLUGIN, [
-      { name: "siteUrl", description: "The site's production address" },
-    ]),
+    pluginOptionMissing(
+      PLUGIN,
+      [{ name: "siteUrl", description: "The site's production address" }],
+      {
+        command: `nextly plugins add ${PLUGIN} --option siteUrl=<value>`,
+        entry: 'seoPlugin({ siteUrl: "<value>" })',
+      }
+    ),
   PLUGIN_OPTION_INVALID: () =>
     pluginOptionInvalid(
       PLUGIN,

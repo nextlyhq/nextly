@@ -63,18 +63,6 @@
     "count": 1,
     "digests": ["845ab2f96f9874fe"]
   },
-  "packages/admin/src/lib/builder/to-manifest-entity.test.ts": {
-    "count": 1,
-    "digests": ["84404c4f29f8bc78"]
-  },
-  "packages/admin/src/lib/builder/to-manifest-entity.ts": {
-    "count": 1,
-    "digests": ["15e5ef0115f09e35"]
-  },
-  "packages/admin/src/lib/builder/ui-schema-mode.ts": {
-    "count": 1,
-    "digests": ["ef94d21f7c9d8bbb"]
-  },
   "packages/admin/src/services/schemaApi.ts": {
     "count": 4,
     "digests": [
@@ -83,10 +71,6 @@
       "7ccd6d6fbb622ae9",
       "9d78fd9200a9a8b9"
     ]
-  },
-  "packages/admin/src/services/schemaFileApi.ts": {
-    "count": 1,
-    "digests": ["409164596183ac6b"]
   },
   "packages/admin/src/types/entities.ts": {
     "count": 1,
@@ -185,14 +169,13 @@
     "count": 1,
     "digests": ["736602a7e7e37941"]
   },
-  "packages/nextly/src/di/register.ts": {
-    "count": 4,
-    "digests": [
-      "7e5c57aa1fbd7a0f",
-      "c37909a17b34d363",
-      "c4704b07cd3f3890",
-      "ee95597826b5b80e"
-    ]
+  "packages/nextly/src/di/boot/boot-schema.ts": {
+    "count": 1,
+    "digests": ["ee95597826b5b80e"]
+  },
+  "packages/nextly/src/di/boot/register-services-once.ts": {
+    "count": 3,
+    "digests": ["7e5c57aa1fbd7a0f", "c37909a17b34d363", "c4704b07cd3f3890"]
   },
   "packages/nextly/src/di/registrations/register-collections.ts": {
     "count": 2,
@@ -298,7 +281,7 @@
     "digests": ["d5997ab8d4023315"]
   },
   "packages/nextly/src/domains/collections/services/collection-mutation-service.ts": {
-    "count": 16,
+    "count": 15,
     "digests": [
       "03f5b83d5dd2242f",
       "09e9b38cef55f0e2",
@@ -308,7 +291,6 @@
       "6b8890b87c096b79",
       "6e6b410ca569dace",
       "782632344c273aa0",
-      "7a25779e8c95e2a4",
       "ae0e8c63b61d167c",
       "b67d14159302a0e8",
       "b82bd8ca2524f55c",
@@ -317,6 +299,10 @@
       "d6e13c0d15edf168",
       "e08787490dbf8ff1"
     ]
+  },
+  "packages/nextly/src/domains/collections/services/collection-mutation/write-params.ts": {
+    "count": 1,
+    "digests": ["7a25779e8c95e2a4"]
   },
   "packages/nextly/src/domains/collections/services/collection-registry-service.ts": {
     "count": 1,
@@ -343,18 +329,29 @@
     "digests": ["3aeb04f7ce6d720e"]
   },
   "packages/nextly/src/domains/i18n/companion-join.ts": {
-    "count": 10,
+    "count": 1,
+    "digests": ["d4f9d337768fb5fd"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/populate.ts": {
+    "count": 2,
+    "digests": ["88293b7c069e8708", "c1601a9cf27e02b6"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/sort-and-search.ts": {
+    "count": 1,
+    "digests": ["6d5c98fd3fc0f4f0"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/status-filter.ts": {
+    "count": 1,
+    "digests": ["ccac34e6d47b2674"]
+  },
+  "packages/nextly/src/domains/i18n/companion-join/translation-status.ts": {
+    "count": 5,
     "digests": [
       "0d4b21019308f77a",
       "4350e6b19094d805",
-      "6d5c98fd3fc0f4f0",
       "805793fb95b222ad",
       "8070b982b5e044ec",
-      "86574fc7cdfc7c6b",
-      "88293b7c069e8708",
-      "c1601a9cf27e02b6",
-      "ccac34e6d47b2674",
-      "d4f9d337768fb5fd"
+      "86574fc7cdfc7c6b"
     ]
   },
   "packages/nextly/src/domains/i18n/migration/__tests__/companion-lifecycle.integration.test.ts": {
@@ -431,13 +428,8 @@
     "digests": ["e8838f11906c806e"]
   },
   "packages/nextly/src/domains/schema/migrate-create/generate.ts": {
-    "count": 4,
-    "digests": [
-      "17f0655986bf0777",
-      "22bdeef8b108fa89",
-      "40a73a66250cbdba",
-      "90205d6af96dc8ee"
-    ]
+    "count": 3,
+    "digests": ["17f0655986bf0777", "22bdeef8b108fa89", "40a73a66250cbdba"]
   },
   "packages/nextly/src/domains/schema/migrate-create/prompt-renames.ts": {
     "count": 1,
@@ -699,10 +691,6 @@
     "count": 1,
     "digests": ["29f0e17c9ffe8940"]
   },
-  "packages/nextly/src/domains/schema/ui-schema/mutate.ts": {
-    "count": 1,
-    "digests": ["c3ad016d6780f2be"]
-  },
   "packages/nextly/src/domains/schema/ui-schema/to-snapshot.test.ts": {
     "count": 1,
     "digests": ["58a9c63621a5428e"]
@@ -824,21 +812,25 @@
     "count": 1,
     "digests": ["cc8b8d9dc919ac1d"]
   },
-  "packages/nextly/src/route-handler/dev-schema-handler.test.ts": {
+  "packages/nextly/src/route-handler/request/direct-dispatch.ts": {
     "count": 1,
-    "digests": ["ad704353796fe3d6"]
-  },
-  "packages/nextly/src/route-handler/dev-schema-handler.ts": {
-    "count": 1,
-    "digests": ["75133300085c5b1d"]
+    "digests": ["c2df31454df025bd"]
   },
   "packages/nextly/src/route-handler/route-parser.ts": {
-    "count": 3,
-    "digests": ["618413b00a8fa802", "d1938ae75e12cb5f", "f5ffbbe2b158e4dd"]
+    "count": 1,
+    "digests": ["618413b00a8fa802"]
+  },
+  "packages/nextly/src/route-handler/routes/collections.ts": {
+    "count": 1,
+    "digests": ["f5ffbbe2b158e4dd"]
+  },
+  "packages/nextly/src/route-handler/routes/schema.ts": {
+    "count": 1,
+    "digests": ["d1938ae75e12cb5f"]
   },
   "packages/nextly/src/routeHandler.ts": {
-    "count": 2,
-    "digests": ["88cc9af4e10532f7", "c2df31454df025bd"]
+    "count": 1,
+    "digests": ["88cc9af4e10532f7"]
   },
   "packages/nextly/src/runtime/notifications/__tests__/build-event.test.ts": {
     "count": 1,

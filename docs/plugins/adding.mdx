@@ -93,8 +93,12 @@ In order, it shows:
   your database first: for now the command doesn't take the backup itself.
 - **The install step** it runs on the database, if it has one.
 - **Commands and agent tools** it adds.
-- **Access**: what it may read and write, the public addresses it adds, the hosts it calls, the
-  secrets it keeps, and whether it reaches the database directly or decides who is signed in.
+- **Access**: what it may read and write, the public addresses and admin screens it adds, the hosts
+  it calls, the secrets it keeps, and whether it reaches the database directly or decides who is
+  signed in. A package that declares none of it says "does not declare what it may access".
+- **Your line**, for a plugin that reaches the database directly or decides who is signed in, when
+  `nextly.config.ts` does not list it yet: the line to add yourself. See
+  [Access only your config grants](#access-only-your-config-grants).
 - **The build step** that applies it when your site is built.
 
 ## Reading the plan without adding
@@ -116,9 +120,10 @@ to standard error.
 
 ## Applying the plan
 
-Without `--plan`, the command shows the plan, then asks once: `Apply this plan?`. The answer
-defaults to Yes for Nextly's own plugins, and to No for a Community package, so Enter alone
-changes nothing. With `--yes` it applies the plan without asking. With no terminal to ask at (a
+Without `--plan`, the command shows the plan, then asks once: `Apply this plan?`. For a Labs or
+Community plugin the question names what it may access again, beside it:
+`Apply this plan? This Community plugin calls collect.example.com.` The answer defaults to Yes for
+Nextly's own plugins, and to No for a Community package, so Enter alone changes nothing. With `--yes` it applies the plan without asking. With no terminal to ask at (a
 script, a CI runner, a coding agent), or with `--json`, it asks nothing: without `--yes` it is
 refused ([`PLUGIN_ADD_NEEDS_APPROVAL`](/docs/cli/errors/plugin-add-needs-approval)), with exit
 code 2, nothing changed, and the command that applies it.
@@ -135,23 +140,32 @@ than another installed in its place.
 
 Once approved, the command takes a copy of every project file the plan may touch, then, in order:
 
-1. installs the packages at the versions the plan shows. Nextly's own packages (`nextly` and every
-   `@nextlyhq/*` package) are recorded in `package.json` at exactly that version, as a new project
-   declares them, since they are released together; any other package is recorded as your package
-   manager records it by default, usually a caret range;
+1. installs the packages at the versions the plan shows, and records each one the plan shows as
+   "(exact)" in `package.json` at exactly that version: Nextly's own packages (`nextly` and every
+   `@nextlyhq/*` package), which are released together, and any plugin or companion read from the
+   registry. A later install without the lockfile then can't move to a version the fit and access
+   checks never saw. A companion read without the registry, which the plan shows with its range, is
+   recorded as your package manager records it by default, and a folder by its path;
 2. reads the plugin's declaration again from the installed package and checks it against the
    plugin's own definition: where they disagree it is refused, each difference named
-   ([`PLUGIN_DECLARATION_DISAGREES`](/docs/cli/errors/plugin-declaration-disagrees));
+   ([`PLUGIN_DECLARATION_DISAGREES`](/docs/cli/errors/plugin-declaration-disagrees)). It also
+   checks it against the plan: an installed package that declares other access than the one the
+   plan was read from (an override or a workspace link can install another package.json) is
+   refused, each difference named
+   ([`PLUGIN_ADD_ACCESS_DIFFERS`](/docs/cli/errors/plugin-add-access-differs)), since you approved
+   only what the plan showed;
 3. registers it in `nextly.config.ts`;
 4. adds its env vars to your env files;
 5. adds its project files, and wraps `next.config` where it can do so safely;
-6. adds its step to the build script;
-7. generates the types;
-8. loads the config with the plugin in it;
-9. applies the plugin's schema and its install step to your database, as
-   `nextly plugins install` does, or leaves that to the build on a database `nextly migrate` has
-   not prepared yet;
-10. runs a health check: the config loads and registers the plugin and every plugin it requires,
+6. records the access approved in `nextly.plugins.json` (see
+   [The record of the access approved](#the-record-of-the-access-approved));
+7. adds its step to the build script;
+8. generates the types;
+9. loads the config with the plugin in it;
+10. applies the plugin's schema and its install step to your database, as
+    `nextly plugins install` does, or leaves that to the build on a database `nextly migrate` has
+    not prepared yet;
+11. runs a health check: the config loads and registers the plugin and every plugin it requires,
     the types are current, and, where it applied the plugin to the database, no migration is
     pending there and the plugin is recorded installed. It also names each file of yours the
     plugin says stops it working, as a warning: the check still passes.
@@ -173,6 +187,33 @@ the build script and the generated types, and every file it added is removed aga
 `nextly.plugins.json`. When the install had run, `node_modules` is installed again from the
 restored lockfile. The result names the step that failed and why. What the database step had
 already applied is not undone by the command yet.
+
+### Access only your config grants
+
+Three kinds of access reach beyond a plugin's own data: reaching the database directly
+(`capabilities.db.rawSql`), deciding who is signed in (`capabilities.auth.login`), and letting AI
+apps act for the people who connect them (`capabilities.auth.aiAppPasses`). Your site starts a
+plugin that asks for any of them only once `nextly.config.ts` lists it, under `db.rawSqlPlugins`,
+`auth.loginPlugins` or `auth.aiAppPassPlugins`. That line is your approval, in your own code where
+it is reviewed, so the command never writes it, with or without `--yes`.
+
+When the config does not list the plugin, the plan shows the line, marked `!`:
+
+```text
+    access       reaches the database directly
+  ! your line    add to nextly.config.ts: db: { rawSqlPlugins: ["@acme/reports"] }
+      Nextly never adds this line itself. Add it, then run the add again.
+```
+
+and the run is refused before anything is installed
+([`PLUGIN_ADD_NEEDS_CONSENT`](/docs/cli/errors/plugin-add-needs-consent)), with exit code 2 and
+nothing changed. Review the plugin, add the line yourself (it keeps every plugin you list already),
+and run the add again: it then applies the plan in full.
+
+The line lists the plugin by its package's name, the only name known before the install. A plugin
+asking for this access whose definition names it otherwise is refused once installed, with every
+file put back ([`PLUGIN_ADD_CONSENT_NAME_DIFFERS`](/docs/cli/errors/plugin-add-consent-name-differs)):
+the line you added grants it nothing, so take it out again.
 
 ### Install scripts
 
@@ -232,7 +273,9 @@ the path it names in your project. It never overwrites a file:
   as it is, and the plan prints the lines to add. A file wrapped already is left alone.
 - **A file of yours that stops the plugin working.** For example, your own `app/sitemap.ts` keeps
   the SEO plugin's sitemap from being served. The plan and the health check name the file and the
-  reason. The command never deletes it: you decide.
+  reason. The command never deletes it: you decide. While it is there, the command copies none of
+  the plugin's files, since a file beside yours could stop the build (two routes for `/`, or a
+  `middleware.ts` beside a `proxy.ts`); the plan says to copy each once yours is moved or removed.
 
 Nothing is written outside your project folder: a declaration naming a path that climbs out of it
 (`../x`) or an absolute one is refused, and a path that leads out through a link, or into `.git` or
@@ -266,9 +309,109 @@ was added. Commit it with the rest of the change.
 A file that was already there, and so kept, is never recorded: removing the plugin never takes a
 file of yours. Keys the record holds that this Nextly doesn't know are kept as they are.
 
+### The record of the access approved
+
+The same file records, for each plugin added, what it was approved to access, for which version,
+and by whom, so the approval is reviewed with the change and a later update can tell what access
+is new:
+
+```json
+{
+  "format": 1,
+  "plugins": {
+    "@nextlyhq/plugin-seo": {
+      "files": [],
+      "access": {
+        "version": "0.0.2-alpha.81",
+        "approved": [
+          "reads every collection and single",
+          "adds /sitemap.xml and /robots.txt"
+        ],
+        "declared": {
+          "access": {
+            "content": { "reads": [{ "every": ["collection", "single"] }] },
+            "publicAddresses": ["/sitemap.xml", "/robots.txt"]
+          },
+          "adminPages": []
+        },
+        "approvedBy": {
+          "person": "Ada Lovelace <ada@example.com>",
+          "from": "local owner",
+          "agent": null,
+          "how": "answered at the terminal"
+        }
+      }
+    }
+  }
+}
+```
+
+- `approved`: the access in the words the plan showed; `declared`: the same as the plugin's
+  declaration names it, and the admin screens it adds.
+- `approvedBy.person`: who the command line acts as on your project's database (`nextly whoami`), or, where
+  the database has no administrator yet, your git user (`from` says which).
+- `approvedBy.agent`: the coding agent that ran the command for that person, when one did, so the
+  result reads "agent X for person Y"; `null` for your own run.
+- `approvedBy.how`: `answered at the terminal`, `--yes` (the question skipped at a terminal), or
+  `--yes, no terminal` (a script, a CI runner or `--json`).
+- `access` is written from the package as installed, which the apply has checked against the plan.
+
+The record is never a grant: what a plugin may do when your site starts is decided by its own
+definition and your `nextly.config.ts` alone.
+
+## Update a plugin
+
+`nextly plugins update <name>` moves a plugin you've added to a newer version, with the same plan
+and the same way back as `nextly plugins add`. `nextly plugins update --all` updates every plugin
+your project has added, one after another, each with its own plan and question. Answering
+No to one leaves it as it is and goes on to the next; the run stops at the first that fails or is
+refused.
+
+```bash
+nextly plugins update @acme/notes            # the plan of what changes, then one question
+nextly plugins update @acme/notes --plan     # the plan only; nothing changes
+nextly plugins update @acme/notes@2.0.0 --yes
+nextly plugins update --all
+```
+
+- **What it moves to.** The newest version that fits your site (its Nextly version, database and
+  plugins), or the version you name. A newer version that doesn't fit is named with the reasons,
+  and nothing changes.
+- **The plan shows what changes**: the version it moves from and to, config changes, new env vars
+  and project files, new tables with their migrations (back up your database first), the commands
+  and agent tools it adds, and any access the record in `nextly.plugins.json` doesn't hold.
+- **Your config entry stays as you wrote it.** A plugin that takes options keeps its entry, such as
+  `notesPlugin({ color: "blue" })` or `notesPlugin({ color: process.env.NOTES_COLOR })`, and the
+  newer version runs with what it sets. If the newer version needs an option the entry doesn't set
+  at all, the update is refused before anything is installed and names what to add
+  ([`PLUGIN_UPDATE_OPTION_NOT_SET`](/docs/cli/errors/plugin-update-option-not-set)).
+- **New access is asked about again.** If the newer version may access something you haven't
+  approved, such as a new outside host, a new secret, direct database access or deciding who is
+  signed in, the plan marks it as new and the command asks you at a terminal. `--yes` doesn't
+  approve access. With no terminal, or with `--json`, the update is refused with nothing changed
+  ([`PLUGIN_UPDATE_NEW_ACCESS`](/docs/cli/errors/plugin-update-new-access)). Without `--yes` and
+  without a terminal, any update is refused
+  ([`PLUGIN_UPDATE_NEEDS_APPROVAL`](/docs/cli/errors/plugin-update-needs-approval)).
+- **Applied as one step.** The newer version is installed and checked against the access you
+  approved. Then the add's own steps run on it: the declaration check, the config, env vars and
+  files, the access record, types, the config loaded, the new version's migrations on your
+  database, and the health check. If anything fails, or you stop it, every project file goes back
+  as it was, `node_modules` is installed again from the restored lockfile, and your site keeps the
+  version it had ([`PLUGIN_UPDATE_FAILED`](/docs/cli/errors/plugin-update-failed)). A migration
+  that fails runs in its own transaction and leaves nothing behind. A migration a plugin marks to
+  run outside a transaction, or a table MySQL creates before a later statement fails, can stay
+  in place.
+- **Official plugins move with Nextly.** An Official plugin is released with Nextly and pinned to
+  your Nextly version, so `nextly plugins update seo` changes nothing and tells you to run
+  `nextly upgrade`, which updates Nextly and its Official plugins together.
+- **A Labs plugin that graduated moves to its Official package.** When a Labs plugin becomes
+  Official, the update says so and moves your site to the Official package in the same plan. The
+  Labs package comes out, the Official one goes in, and your config's import moves to it. The
+  plugin keeps its name, so its tables and rows stay its own.
+
 ## Plugins are added in code
 
 A plugin changes your packages, your config and your build, so it is added on your machine.
-`nextly plugins add --site <name>` is refused
-([`PLUGIN_ADD_ON_SITE`](/docs/cli/errors/plugin-add-on-site)): run it in your project, commit the
-change, and deploy it. The deploy's build applies the plugin to the site's database.
+`nextly plugins add --site <name>` and `nextly plugins update --site <name>` are refused
+([`PLUGIN_ADD_ON_SITE`](/docs/cli/errors/plugin-add-on-site)): run them in your project, commit
+the change, and deploy it. The deploy's build applies the plugin to the site's database.

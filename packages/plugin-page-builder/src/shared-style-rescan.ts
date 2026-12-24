@@ -37,6 +37,7 @@
  */
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 
+import type { StoredDocumentForm } from "./class-usage-runtime";
 import { SHARED_STYLE_IN_USE_CODE } from "./library-contract";
 import { walkPages } from "./paged-walk";
 import type { BuilderDocumentType } from "./site-style-route";
@@ -97,16 +98,66 @@ export interface StoredDocuments {
     after: string | undefined
   ): Promise<{ items: readonly unknown[]; hasNext: boolean }>;
   /**
-   * A row's stored forms beyond the listed one: its document in each of the
-   * site's languages, and its pending working draft in each. A form the row
-   * does not have is left out; one that cannot be read throws.
+   * Some rows' stored forms beyond the listed one, by id: each one's document
+   * in each of the site's languages, and its pending working draft in each.
+   * Asked for a page of rows at once, so a reader can answer a form for all of
+   * them in one read where it can. A form a row does not have is left out;
+   * one that cannot be read throws.
    */
-  rowForms(type: BuilderDocumentType, id: string): Promise<readonly unknown[]>;
+  rowsForms(
+    type: BuilderDocumentType,
+    ids: readonly string[]
+  ): Promise<ReadonlyMap<string, readonly unknown[]>>;
   /**
    * A Single's stored forms: its document and its pending draft, in each of
    * the site's languages.
    */
   singleForms(type: BuilderDocumentType): Promise<readonly unknown[]>;
+}
+
+/**
+ * Some rows' stored forms beyond the listed one, by id, as {@link StoredDocuments.rowsForms}
+ * answers them: for each form, its published copy of every row at once (`published`, one read
+ * for the lot), and its working draft row by row (`draft`), since only a read by id overlays one.
+ * `forms` are those to read: the listed one, the row already in hand, is left out by the caller.
+ */
+export async function formsOfRows(
+  ids: readonly string[],
+  forms: readonly StoredDocumentForm[],
+  read: {
+    readonly published: (
+      form: StoredDocumentForm
+    ) => Promise<readonly unknown[]>;
+    readonly draft: (id: string, form: StoredDocumentForm) => Promise<unknown>;
+  }
+): Promise<ReadonlyMap<string, readonly unknown[]>> {
+  const found = new Map<string, unknown[]>(ids.map(id => [id, []]));
+  for (const form of forms) {
+    if (form.variant === "draft") {
+      for (const id of ids) {
+        const draft = await read.draft(id, form);
+        if (draft !== undefined) found.get(id)?.push(draft);
+      }
+      continue;
+    }
+    for (const row of await read.published(form)) {
+      const id = (row as { id?: unknown } | null)?.id;
+      found.get(String(id))?.push(row);
+    }
+  }
+  return found;
+}
+
+/**
+ * `documents`, read only until `signal` is aborted where a caller gave one
+ * ({@link stoppedBy}), and unchanged where it gave none: what each
+ * {@link StillUsed} reads its walk through.
+ */
+export function stoppedByIfGiven(
+  documents: StoredDocuments,
+  signal: AbortSignal | undefined
+): StoredDocuments {
+  return signal === undefined ? documents : stoppedBy(documents, signal);
 }
 
 /**
@@ -133,7 +184,7 @@ export function stoppedBy(
     collections: () => reading(() => documents.collections()),
     singles: () => reading(() => documents.singles()),
     rowsAfter: (type, after) => reading(() => documents.rowsAfter(type, after)),
-    rowForms: (type, id) => reading(() => documents.rowForms(type, id)),
+    rowsForms: (type, ids) => reading(() => documents.rowsForms(type, ids)),
     singleForms: type => reading(() => documents.singleForms(type)),
   };
 }
@@ -165,31 +216,39 @@ function rowId(row: unknown): string | undefined {
 }
 
 /**
- * Whether any other stored form of a listed row references one of `ids`.
- * A form that cannot be read is refused, so the removal fails closed rather
- * than passing over a use it could not see.
+ * Which of some listed rows any other stored form of references one of `ids`,
+ * the forms of all of them read at once. A form that cannot be read is
+ * refused, so the removal fails closed rather than passing over a use it
+ * could not see.
  */
-async function otherFormsReference(
+async function otherFormsReferencing(
   type: BuilderDocumentType,
-  id: string,
+  rows: readonly string[],
   ids: ReadonlySet<string>,
   documents: StoredDocuments,
   referencesOf: ReferencesOf
-): Promise<boolean> {
-  let forms: readonly unknown[];
+): Promise<ReadonlySet<string>> {
+  if (rows.length === 0) return new Set();
+  let forms: ReadonlyMap<string, readonly unknown[]>;
   try {
-    forms = await documents.rowForms(type, id);
+    forms = await documents.rowsForms(type, rows);
   } catch (error) {
     throw NextlyError.internal({
       ...(error instanceof Error ? { cause: error } : {}),
       logContext: {
         reason: "shared-style-rescan-form-unreadable",
         collection: type.slug,
-        id,
+        ids: rows,
       },
     });
   }
-  return forms.some(form => referencesAny(form, type.paths, ids, referencesOf));
+  return new Set(
+    rows.filter(id =>
+      (forms.get(id) ?? []).some(form =>
+        referencesAny(form, type.paths, ids, referencesOf)
+      )
+    )
+  );
 }
 
 /**
@@ -213,6 +272,7 @@ async function collectionUses(
       return { items: [...page.items], meta: { hasNext: page.hasNext } };
     },
     onPage: async items => {
+      const listed: { id: string; uses: boolean }[] = [];
       for (const row of items) {
         const id = rowId(row);
         // A row with no id cannot move the cursor or be named, and skipping
@@ -226,13 +286,24 @@ async function collectionUses(
             },
           });
         }
-        if (
-          referencesAny(row, type.paths, ids, referencesOf) ||
-          (await otherFormsReference(type, id, ids, documents, referencesOf))
-        ) {
-          uses.push({ kind: "collection", slug: type.slug, id });
+        listed.push({
+          id,
+          uses: referencesAny(row, type.paths, ids, referencesOf),
+        });
+      }
+      // The other forms only of the rows whose listed form names none, all of the page's at once.
+      const others = await otherFormsReferencing(
+        type,
+        listed.filter(row => !row.uses).map(row => row.id),
+        ids,
+        documents,
+        referencesOf
+      );
+      for (const row of listed) {
+        if (row.uses || others.has(row.id)) {
+          uses.push({ kind: "collection", slug: type.slug, id: row.id });
         }
-        after = id;
+        after = row.id;
       }
     },
     maxPages: RESCAN_PAGES_MAX,
@@ -319,8 +390,15 @@ function stillUsedWords(
  * is named; without `firstReadable`, no document is named.
  */
 export interface StillUsed {
-  /** Every stored document still referencing any of the ids, read past access. */
-  uses(ids: readonly string[]): Promise<readonly StoredUse[]>;
+  /**
+   * Every stored document still referencing any of the ids, read past access.
+   * `signal`, when given, is aborted once the caller stops waiting: a walk
+   * reads through {@link stoppedBy} with it, so it stops at its next read.
+   */
+  uses(
+    ids: readonly string[],
+    signal?: AbortSignal
+  ): Promise<readonly StoredUse[]>;
   /** The title of the first of these the caller may open, if any. */
   firstReadable?(uses: readonly StoredUse[]): Promise<string | undefined>;
 }
@@ -354,11 +432,36 @@ export async function firstReadableWithin(
 }
 
 /**
+ * The words a removal is refused in when its walk of the stored pages ran out
+ * of time: nothing was removed, and it can be tried again. A conflict, as every
+ * removal refused for a reason other than a use is (`removalRefusalOf`), so
+ * the in-use code never marks a removal no page was found to use.
+ */
+export const USES_NOT_CHECKED_MESSAGE =
+  "Nothing was removed. The site's pages could not all be checked in time. Try again shortly.";
+
+function usesNotCheckedRefusal(
+  ids: readonly string[],
+  logKey: string
+): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message: USES_NOT_CHECKED_MESSAGE,
+    logContext: { [logKey]: ids, cause: "stored-uses-timed-out" },
+  });
+}
+
+/**
  * Refuse, with the in-use refusal, when a stored document still references
  * any of the ids: the stored documents' own answer, read past the index,
  * which every removal of a shared style or a variable asks. One
  * implementation for both, so the two refusals cannot drift. `logKey` names
  * what the ids are in the server log (`classIds`, `variableIds`).
+ *
+ * The walk itself is held to {@link REMOVAL_COUNT_MS}, the removal's time box,
+ * as the uncovered pages' reads are: past it the removal is refused, nothing
+ * removed, and the walk is told to stop, since an answer nobody waits for is
+ * not worth the rest of the reads. A walk that fails fails as before.
  *
  * The first use is named within {@link REMOVAL_COUNT_MS}; past it the uses
  * are counted, as for a write whose author cannot be asked, so the refusal
@@ -370,7 +473,12 @@ export async function refuseStoredUses(
   stillUsed: StillUsed,
   logKey: string
 ): Promise<void> {
-  const uses = await stillUsed.uses(ids);
+  const stop = new AbortController();
+  const uses = await within(stillUsed.uses(ids, stop.signal), REMOVAL_COUNT_MS);
+  if (uses === TIMED_OUT) {
+    stop.abort();
+    throw usesNotCheckedRefusal(ids, logKey);
+  }
   if (uses.length === 0) return;
   const named = await firstReadableWithin(stillUsed, uses, REMOVAL_COUNT_MS);
   const message = stillUsedWords(

@@ -57,7 +57,7 @@ const CHANGES_THE_DOCUMENT: Record<
   updateSettings: c => c.updateSettings({ submitButtonText: "Changed" }),
   addNotification: c => c.addNotification(createNotification()),
   duplicateNotification: c => c.duplicateNotification("n1"),
-  updateNotification: c => c.updateNotification("n1", { subject: "Changed" }),
+  updateNotification: c => c.updateNotification("n1", { name: "Changed" }),
   deleteNotification: c => c.deleteNotification("n1"),
   seedNotifications: c => c.seedNotifications([createNotification()]),
   // Takes the last change back, which changes the document as much as making

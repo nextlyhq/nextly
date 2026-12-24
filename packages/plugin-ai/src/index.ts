@@ -10,9 +10,29 @@ export {
   type AIProviderKind,
   type AIProviderOptions,
   type AIRoleModel,
+  type AIShorthandProviderKind,
 } from "./options";
 export type { AIProviderWarning } from "./providers/warnings";
+/** @experimental The code a failed Test my key check carries, each with a docs page. */
+export type { AITestCode } from "./test-my-key/codes";
+/** @experimental The package's plugin name, which owns its permissions, tables and tasks. */
 export { AI_PLUGIN_NAME } from "./name";
+/**
+ * @experimental The owner's instructions: the collection they are kept in,
+ * and the limits a screen counts against as the owner types, with the same
+ * count the server holds them to.
+ */
+export { AI_INSTRUCTIONS_SLUG } from "./instructions/collection";
+/**
+ * @experimental The instructions' limits, and the count they are held to:
+ * in Unicode code points.
+ */
+export {
+  AI_INSTRUCTION_MAX_LENGTH,
+  AI_PROTECTED_TERM_MAX_LENGTH,
+  AI_PROTECTED_TERMS_MAX_LENGTH,
+  characterCount as aiInstructionCharacterCount,
+} from "./instructions/limits";
 
 /**
  * @experimental Adds AI to a site: one entry in the Nextly config's `plugins`.
@@ -40,7 +60,11 @@ export { AI_PLUGIN_NAME } from "./name";
  * from the one its `apiKeyEnv` names, else from a key saved in the AI
  * settings, sealed under the site's secret (`storedKeys: false` turns saving
  * off); never from the config itself.
+ *
+ * `ai()` with no providers is the plugin added but not set up, which is how
+ * `nextly plugins add @nextlyhq/plugin-ai` writes it: the site starts, AI is
+ * off and every run is refused until a provider is named.
  */
-export function ai(options: AIOptions): PluginDefinition {
+export function ai(options?: AIOptions): PluginDefinition {
   return aiPlugin(options);
 }

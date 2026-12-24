@@ -1596,6 +1596,15 @@ layout:
   to it, as margins do in CSS: the same block sits 60px below its neighbour. To change
   the spacing of a container, set its **Gap** rather than a margin on each block.
 
+Both sides say so in normal flow. The container's **Gap** names the blocks whose own
+margin overrides it, and the block's **Margin** names the gap it overrides: "This
+block's own margin overrides the 20 px gap from Section." The size is read from another
+block the gap spaces, and is left out where that block's font, font size or line height
+differs, as for a heading beside text, or where there is no such block: "This block's
+own margin overrides the gap from Section." Where the gap reaches a block, **Custom…** on
+its top margin starts from the gap's size, so a margin of its own starts from the space
+the block has now.
+
 A block hidden on a device still counts as a block above the next one. When every
 block above it is hidden, the first block shown in a normal-flow container keeps the
 gap above it; give that block a top margin of 0 on that device to remove it.
@@ -1860,10 +1869,20 @@ binding belongs to this placement only, and fills the component's block the sett
 feeds. Unbinding keeps the value the placement already had for the setting.
 
 **Make this a property of the component.** Below a placement's settings, this section
-lists the component's text, link and image blocks that aren't properties yet. Pick a field
-for one, and it becomes a new property of the component, bound to that field on this
-placement only; the canvas shows the field's data at once. The component's draft gets
-the new setting with the page's next **Save**, or when you open the page as a form.
+lists the component's text, link and image blocks that aren't properties yet, each with
+two buttons:
+
+- **Let each page change** (the component icon) makes it a new property of the
+  component, with no field. This placement keeps its own copy of what it shows now, so a
+  later change to that text, link or image in the component won't reach it; reset the
+  property here to follow the component again. Other pages keep following the component.
+  Words with bold, links or colours can't be kept as a page's own copy: open the
+  component and make them a property there.
+- **Connect to a field** (the database icon) opens the field list. Pick a field, and it
+  becomes a new property of the component, named after the field and bound to that
+  field on this placement only; the canvas shows the field's data at once.
+
+Either way, the component's draft gets the new setting with the page's next **Save**, or when you open the page as a form.
 When you **Publish** a page whose component is live without the setting, the editor
 first asks whether to publish the component too, since its other unpublished changes
 go live with it (see
@@ -1896,6 +1915,16 @@ varies a block's look through its block style only: a color is never a property 
 own. A copy of a component with no variants says **No variants yet · Add one in the
 component** to anyone who may edit the component. Code that switches over a component's
 property types (`ExposedPropertyType`) meets a seventh, `"style"`.
+
+**A part each page can hide.** In the component's own view, select a block and open
+**Advanced**: on its **Shown** row, **Let each page hide** makes whether the block shows a
+property of the component (**Show intro**, say). Under its name, **Shown by default** says
+what a copy shows when neither it nor its variant chooses: untick it, and the block is
+hidden until a copy or a variant ticks it. The same box is on the property's row in the
+component's list of properties, with nothing selected. The component's own view still
+draws the block, so you can edit it, with a **Hidden by default** tag on its outline. A
+component saved before this box existed shows the block by default, as before. In the
+stored component the default is the property's `shown` field, set only to `false`.
 
 **Format.** A date or a number shows as text only through a format, so a text prop bound
 to one has a **Format** under its fallback. The picker names the format a date or a number

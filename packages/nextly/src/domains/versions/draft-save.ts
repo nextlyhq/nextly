@@ -17,12 +17,23 @@
  * @module domains/versions/draft-save
  */
 
+import type { FieldConfig } from "../../collections/fields/types";
+import { getService } from "../../di";
 import type { SystemColumnEntity } from "../../lib/system-columns";
+import { isDecimalField, sameDecimal } from "../../shared/lib/decimal-text";
+import type { ShapeDefinitions } from "../../shared/lib/denied-change";
+import { anyFieldGroupHasAccessRule } from "../../shared/lib/field-level-registry";
+import { fieldsOfRow } from "../field-groups/decimals-by-value";
+import { fieldGroupOfInstance } from "../field-groups/field-group-instances";
+import { holdsOneOfSeveral } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
+import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
+import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 
 import { NO_PART, type ChangedParts } from "./changed-parts";
 import type { VersionsDbApi } from "./db-api";
 import { draftSlotParts } from "./part-drafts";
+import { resolveComponentSchemas } from "./restore-version";
 import { sourcesHeld, type FieldSources } from "./restored-from";
 import { documentSystemKeys } from "./snapshot-system-keys";
 import type { VersionCaptureService } from "./version-capture-service";
@@ -119,14 +130,13 @@ export async function storeDraftSave(
       parts: draftSlotParts(input.locale),
     });
   }
-  const entity = input.ref.scopeKind === "single" ? "single" : "collection";
   const isRestore = typeof input.sourceVersionNo === "number";
   // A save that changes nothing captures no version, a restore included. A
   // restore's version is one retention keeps whatever the cap, so a repeated
   // restore of what the draft holds would otherwise keep a row each time. It
   // still leaves its trace: the save's event records every restore, naming its
   // version, with or without a version of its own (`recordSaveEvent`).
-  if (sameContent(input.snapshot, input.replaces, entity)) {
+  if (await holdsSameContent(tx, input.ref, input.snapshot, input.replaces)) {
     return { versionNo: null };
   }
 
@@ -204,6 +214,257 @@ export function sameContent(
     canonicalJson(contentOf(a, ignored)) ===
     canonicalJson(contentOf(b, ignored))
   );
+}
+
+/**
+ * Whether two snapshots of the document `ref` names hold the same content ({@link sameContent}),
+ * where the schema says two ways of writing a value are one:
+ *
+ * - a decimal in a field group, compared by the number it writes: read as `"1.250000"` and sent
+ *   back as `1.25`, a value has not changed;
+ * - the one instance a field offering several field groups holds, in the list a read gives it in
+ *   or by itself. Anywhere else, a JSON value among them, an object and a list of one differ.
+ *
+ * The definitions are read only where the two differ in nothing but such spellings, so a save that
+ * changes anything else, as nearly every one does, reads nothing more.
+ */
+export async function holdsSameContent(
+  tx: VersionsDbApi,
+  ref: VersionRef,
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): Promise<boolean> {
+  const entity = ref.scopeKind === "single" ? "single" : "collection";
+  if (sameContent(a, b, entity)) return true;
+  const ignored = documentSystemKeys(entity);
+  const spellings = spelledOtherwise(
+    contentOf(a, ignored),
+    contentOf(b, ignored)
+  );
+  if (spellings === null) return false;
+  const groups = new Map<string, Promise<readonly FieldConfig[]>>();
+  const fieldsOf = (group: string | undefined) => {
+    const key = group ?? "";
+    let fields = groups.get(key);
+    if (fields === undefined) {
+      fields =
+        group === undefined
+          ? documentFields(tx, ref)
+          : fieldsOfGroup(tx, group);
+      groups.set(key, fields);
+    }
+    return fields;
+  };
+  for (const spelling of spellings) {
+    // Each object it was read inside as a field group's instance must be held by a field that holds
+    // field groups, and be of the field group it was read as, as the write judges it
+    // (`fieldGroupOfInstance`): inside a JSON value, one that names a field group is the JSON's, and
+    // a type an instance names that its field does not decide is not what its fields are.
+    for (const place of spelling.within) {
+      const holder = fieldAt(await fieldsOf(place.owner), place.path);
+      if (
+        holder === undefined ||
+        !isFieldGroupFieldType(holder.type) ||
+        fieldGroupOfInstance(holder, place.instance) !== place.group
+      ) {
+        return false;
+      }
+    }
+    const field = fieldAt(await fieldsOf(spelling.owner), spelling.path);
+    const alike =
+      spelling.kind === "decimal"
+        ? // A text that happens to be digits has changed with any character of it.
+          isDecimalField(field)
+        : holdsOneOfSeveral(field);
+    if (!alike) return false;
+  }
+  return true;
+}
+
+/** Where a value sits: the field group whose instance holds it, or none, and the field's name. */
+interface Place {
+  /** The field group whose instance holds the field, or none for the document's own fields. */
+  readonly owner: string | undefined;
+  /** The field's name, through the plain groups and repeaters around it, rows left out. */
+  readonly path: readonly string[];
+}
+
+/** Two ways of writing one value, for the schema to confirm. */
+interface Spelling extends Place {
+  readonly kind: "decimal" | "instance";
+  /**
+   * The fields holding each object it was read inside as a field group's instance, outermost
+   * first: the schema confirms each holds field groups, and holds that object as `group`'s.
+   */
+  readonly within: readonly Within[];
+}
+
+/** A field an object was read inside as the instance of `group`. */
+interface Within extends Place {
+  readonly instance: Record<string, unknown>;
+  readonly group: string;
+}
+
+/**
+ * Where two copies of a document differ only in how values are written: a decimal directly in a
+ * field group's instance written another way, or an instance given in a list of one on one side
+ * and by itself on the other. Null where anything else differs, which is every save that changes
+ * something.
+ */
+function spelledOtherwise(a: unknown, b: unknown): readonly Spelling[] | null {
+  const found: Spelling[] = [];
+  // The type an object names only proposes where to look: the schema confirms each instance's
+  // field group below (`fieldGroupOfInstance`), and a spelling it does not confirm is a change.
+  const instanceIn = (value: unknown): Record<string, unknown> | undefined => {
+    const held = Array.isArray(value) && value.length === 1 ? value[0] : value;
+    return isRecord(held) && readFieldGroupType(held) !== undefined
+      ? held
+      : undefined;
+  };
+  const same = (
+    one: unknown,
+    other: unknown,
+    owner: string | undefined,
+    path: readonly string[],
+    within: readonly Within[]
+  ): boolean => {
+    if (Array.isArray(one) !== Array.isArray(other)) {
+      const [left, right] = [instanceIn(one), instanceIn(other)];
+      if (left === undefined || right === undefined) return false;
+      found.push({ kind: "instance", owner, path, within });
+      return same(left, right, owner, path, within);
+    }
+    if (Array.isArray(one) && Array.isArray(other)) {
+      return (
+        one.length === other.length &&
+        one.every((item, index) =>
+          same(item, other[index], owner, path, within)
+        )
+      );
+    }
+    if (isRecord(one) && isRecord(other)) {
+      const left = new Map(componentRowContentEntries(one));
+      const right = new Map(componentRowContentEntries(other));
+      const group = readFieldGroupType(one);
+      // Read as that group's instance, for the schema to confirm its field holds field groups.
+      const inside =
+        group === undefined
+          ? within
+          : [...within, { owner, path, instance: one, group }];
+      return [...new Set([...left.keys(), ...right.keys()])].every(name =>
+        same(
+          left.get(name),
+          right.get(name),
+          group ?? owner,
+          group === undefined ? [...path, name] : [name],
+          inside
+        )
+      );
+    }
+    if (JSON.stringify(one) === JSON.stringify(other)) return true;
+    if (owner === undefined || path.length !== 1 || !sameDecimal(one, other)) {
+      return false;
+    }
+    found.push({ kind: "decimal", owner, path, within });
+    return true;
+  };
+  return same(a, b, undefined, [], []) ? found : null;
+}
+
+/** A plain object, and not a date, which is compared as the text it is stored as. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    !(value instanceof Date)
+  );
+}
+
+/** The field `path` names among `fields`, through plain groups and repeaters, or none. */
+function fieldAt(
+  fields: readonly FieldConfig[],
+  path: readonly string[]
+): FieldConfig | undefined {
+  let level = fieldsOfRow(fields);
+  for (const [index, name] of path.entries()) {
+    const field = level.find(each => each.name === name);
+    if (field === undefined || index === path.length - 1) return field;
+    const inner = (field as { fields?: unknown }).fields;
+    if (isFieldGroupFieldType(field.type) || !Array.isArray(inner)) {
+      return undefined;
+    }
+    level = fieldsOfRow(inner as FieldConfig[]);
+  }
+  return undefined;
+}
+
+/**
+ * What the definitions say of the field at `path` of the field group `owner`, or of the document
+ * where there is none: whether it offers several field groups and holds one, and whether it holds
+ * field groups at all. For the rules of a publish, which line up the one instance's two shapes only
+ * in the first, and read a value naming a field group as its instance only in the second.
+ */
+export function shapeDefinitionsIn(
+  fields: readonly FieldConfig[],
+  groupFields: (slug: string) => readonly FieldConfig[] | undefined
+): ShapeDefinitions {
+  const at = (owner: string | undefined, path: readonly string[]) =>
+    fieldAt(owner === undefined ? fields : (groupFields(owner) ?? []), path);
+  return {
+    judgesInstances: (["read", "create", "update"] as const).some(
+      anyFieldGroupHasAccessRule
+    ),
+    oneOfSeveral: (owner, path) => holdsOneOfSeveral(at(owner, path)),
+    holdsGroups: (owner, path) => {
+      const field = at(owner, path);
+      return field !== undefined && isFieldGroupFieldType(field.type);
+    },
+    groupOf: (owner, path, value) => {
+      const field = at(owner, path);
+      return field !== undefined && isFieldGroupFieldType(field.type)
+        ? fieldGroupOfInstance(field, value)
+        : undefined;
+    },
+  };
+}
+
+/** The fields of the document `ref` names, read on the save's connection. */
+async function documentFields(
+  tx: VersionsDbApi,
+  ref: VersionRef
+): Promise<readonly FieldConfig[]> {
+  const executor = (tx as { getDrizzle?: () => unknown }).getDrizzle?.();
+  const record =
+    ref.scopeKind === "single"
+      ? await getService("singleRegistryService").getSingleBySlug(
+          ref.scopeSlug,
+          executor
+        )
+      : ref.scopeKind === "collection"
+        ? await getService("collectionRegistryService").getCollectionBySlug(
+            ref.scopeSlug,
+            executor
+          )
+        : null;
+  return ((record as { fields?: unknown[] } | null)?.fields ??
+    []) as FieldConfig[];
+}
+
+/** The fields one field group's instance holds, read on the save's connection. */
+async function fieldsOfGroup(
+  tx: VersionsDbApi,
+  slug: string
+): Promise<readonly FieldConfig[]> {
+  const executor = (tx as { getDrizzle?: () => unknown }).getDrizzle?.();
+  const schemas = await resolveComponentSchemas(
+    [{ name: slug, type: "fieldGroup", component: slug }] as never,
+    executor
+  );
+  const schema = schemas.get(slug);
+  return schema === undefined || schema.resolved === false
+    ? []
+    : fieldsOfRow(schema.fields);
 }
 
 function contentOf(

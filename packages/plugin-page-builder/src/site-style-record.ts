@@ -52,8 +52,10 @@ import {
   tokenIdentity,
   tokenLabelIssue,
   usableNamedClasses,
+  usableWordStyles,
   validateFontFace,
   validateStyleValues,
+  wordStylesIssues,
   type BreakpointDef,
   type BreakpointSet,
   type FontFaceDef,
@@ -239,7 +241,7 @@ function readStoredToken(
     ? { token }
     : {
         token,
-        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap or any.`,
+        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap, any or width.`,
       };
 }
 
@@ -371,6 +373,20 @@ const SETTING_READERS: readonly ((
     return {
       kept: read.value === undefined ? {} : { siteText: read.value },
       issues: read.issues,
+    };
+  },
+  // Style by style, by the engine's own rule: a refused style is left out
+  // and the others are kept, so one bad style never takes the rest off a
+  // page; a save is refused on any.
+  ({ wordStyles }) => {
+    if (wordStyles === undefined) return NOTHING;
+    return {
+      kept: Array.isArray(wordStyles)
+        ? { wordStyles: usableWordStyles(wordStyles) }
+        : {},
+      issues: wordStylesIssues(wordStyles).map(
+        issue => `Word styles: ${issue.message}`
+      ),
     };
   },
 ];

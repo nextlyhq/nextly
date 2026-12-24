@@ -12,8 +12,11 @@
 
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
+import { addressableFields } from "../../shared/addressable-fields";
 import { openNestedContainer } from "../../shared/lib/field-level-registry";
+import { isTextByInstance } from "../i18n/shared-structure";
 
+import { COMPONENT_META_KEYS } from "./services/field-group-utils";
 import {
   extractFieldGroupReferences,
   fieldGroupSlugList,
@@ -69,22 +72,47 @@ export function nameOf(field: FieldConfig): string | undefined {
  * zone is judged by its own type only when the zone allows that type; one with
  * no type, or one the zone does not allow, has no rules that can judge it, so
  * its `slug` is `null` and it is withheld whole. A version keeps the type it
- * was captured under, so there the type decides.
+ * was captured under, so there the type decides; an instance a version holds
+ * with no type is judged by every type its field offers (`judgeByEveryOffered`).
  */
 export function componentInstances(
   field: FieldConfig,
   value: unknown,
-  declaredComponentDecides: boolean
+  declaredComponentDecides: boolean,
+  /** Whether a dynamic zone's block is judged by the types the zone allows now; by default, as above. */
+  liveZone: boolean = declaredComponentDecides
 ): { slug: string | null; instance: Record<string, unknown> }[] {
   const { single, many } = extractFieldGroupReferences(field);
   const allowed = fieldGroupSlugList(field);
   return rowsOf(value).flatMap(instance =>
     judgingSlugs(readFieldGroupType(instance), {
       single,
-      zone: declaredComponentDecides && many !== undefined ? allowed : null,
+      zone: liveZone && many !== undefined ? allowed : null,
       declaredComponentDecides,
     }).map(slug => ({ slug, instance }))
   );
+}
+
+/**
+ * The field group an instance `field` holds is of, as a live write judges it
+ * ({@link componentInstances} with `declaredComponentDecides`): the group the
+ * field declares, or for a field that offers several, the one of those the
+ * instance is; none otherwise. The one answer every walk that pairs, lines up
+ * or judges an instance takes, so each tells an instance as the write judges
+ * it.
+ */
+export function fieldGroupOfInstance(
+  field: FieldConfig,
+  instance: unknown
+): string | undefined {
+  if (!isRecord(instance)) return undefined;
+  const { single, many } = extractFieldGroupReferences(field);
+  const [slug] = judgingSlugs(readFieldGroupType(instance), {
+    single,
+    zone: many !== undefined ? fieldGroupSlugList(field) : null,
+    declaredComponentDecides: true,
+  });
+  return slug ?? undefined;
 }
 
 /**
@@ -112,6 +140,18 @@ function judgingSlugs(
   return slug ? [slug] : [];
 }
 
+/** The types a field's instances may be of: the one it declares, or each its zone offers. */
+function typesOffered(field: FieldConfig): readonly string[] {
+  const { single, many } = extractFieldGroupReferences(field);
+  return single === undefined ? (many ?? []) : [single];
+}
+
+/** Whether an instance names no field group of its own. */
+export function namesNoType(instance: Record<string, unknown>): boolean {
+  const own = readFieldGroupType(instance);
+  return own === undefined || own === "";
+}
+
 /** One instance the walk reaches. */
 export interface FieldGroupInstanceVisit {
   instance: Record<string, unknown>;
@@ -123,6 +163,11 @@ export interface FieldGroupInstanceVisit {
    * whatever id the instance is sent with; a list or a zone matches its instances by id.
    */
   single: boolean;
+  /**
+   * Whether that field holds at most one instance, of one field group or of several: one sent under
+   * no id is its stored one where it is of that one's field group (`isStoredOne`).
+   */
+  alone: boolean;
   /**
    * Whether the instance sits inside a container's value (a group or a repeater
    * row, or anything held in one) rather than in a field-group field of the
@@ -157,6 +202,21 @@ export async function forEachFieldGroupInstance(
      * the save, which refuses it as invalid.
      */
     withholdMalformed?: boolean;
+    /**
+     * Whether a dynamic zone's block is judged by the types the zone allows now, withheld whole
+     * where it allows none of them; by default where `declaredComponentDecides`. A version's block
+     * keeps the type it was captured under, which may be one the zone no longer offers.
+     */
+    liveZones?: boolean;
+    /**
+     * Set for a read of a version, and for nothing else: it withholds values, so a walk over what
+     * a save writes never sets it. An instance that names no type is judged by every type its
+     * field offers (`judgeByEveryOffered`); without it, a dynamic zone's is not visited. A
+     * list's text a language kept by row id is judged row by row. The field-group instances held
+     * inside an instance whose own fields `componentFields` does not hold are withheld (see
+     * {@link withholdHeldInstances}); its other values are judged by its own rules alone.
+     */
+    versionRead?: boolean;
   }
 ): Promise<void> {
   await walkLevel(entry, fields, false, new WeakSet(), undefined);
@@ -235,22 +295,22 @@ export async function forEachFieldGroupInstance(
     inline: boolean,
     outer: Record<string, unknown> | undefined
   ): Promise<void> {
-    for (const { slug, instance } of componentInstances(
-      field,
-      rows,
-      options.declaredComponentDecides
-    )) {
-      if (slug === null) {
-        withholdWhole(instance);
-        continue;
-      }
+    // A field that isn't repeatable holds one instance, whichever field groups it offers.
+    const alone = (field as { repeatable?: unknown }).repeatable !== true;
+    // A language's held draft keeps such a field's text by the id of the instance it was written
+    // for (`heldOverlayOf`), and a list's by its row's: each entry is an instance's text, judged
+    // as that instance.
+    const instances =
+      alone || options.versionRead === true
+        ? rows.flatMap(row => heldTextByInstance(row) ?? [row])
+        : rows;
+    const judgeAs = async (slug: string, instance: Record<string, unknown>) => {
       await visit({
         instance,
         slug,
         field: nameOf(field) ?? "",
-        single:
-          (field as { repeatable?: unknown }).repeatable !== true &&
-          extractFieldGroupReferences(field).many === undefined,
+        single: alone && extractFieldGroupReferences(field).many === undefined,
+        alone,
         inline,
         outer,
       });
@@ -265,8 +325,73 @@ export async function forEachFieldGroupInstance(
           new WeakSet(),
           inline ? outer : instance
         );
+      } else if (options.versionRead === true) {
+        withholdHeldInstances(instance);
+      }
+    };
+    for (const row of instances) {
+      if (options.versionRead === true && namesNoType(row)) {
+        await judgeByEveryOffered(row, typesOffered(field), judgeAs);
+        continue;
+      }
+      for (const { slug, instance } of componentInstances(
+        field,
+        row,
+        options.declaredComponentDecides,
+        options.liveZones ?? options.declaredComponentDecides
+      )) {
+        if (slug === null) withholdWhole(instance);
+        else await judgeAs(slug, instance);
       }
     }
+  }
+
+  /**
+   * Judge a version's instance that names no type by every type its field offers, in place: each
+   * judges a copy of its own of the instance as the version holds it, and what any of them
+   * withholds is withheld. So is a value under a name none of them declares, which no rule could
+   * speak for; the keys every instance is stored with stay. With an offered type whose fields are
+   * not known, the instance is withheld whole.
+   */
+  async function judgeByEveryOffered(
+    instance: Record<string, unknown>,
+    offered: readonly string[],
+    judgeAs: (slug: string, instance: Record<string, unknown>) => Promise<void>
+  ): Promise<void> {
+    const declared = new Set<string>(COMPONENT_META_KEYS);
+    const copies: Record<string, unknown>[] = [];
+    for (const slug of offered) {
+      const own = componentFields.get(slug);
+      if (own === undefined) {
+        withholdWhole(instance);
+        return;
+      }
+      // Those a group with no name lays out are stored on the instance too.
+      for (const { name } of addressableFields(own)) {
+        if (typeof name === "string") declared.add(name);
+      }
+      const copy = structuredClone(instance);
+      await judgeAs(slug, copy);
+      copies.push(copy);
+    }
+    keepWhatAllKept(instance, copies);
+    for (const key of Object.keys(instance)) {
+      if (!declared.has(key)) delete instance[key];
+    }
+  }
+
+  /**
+   * The entries of `row` where it is a language's held text kept by instance id rather than an
+   * instance: told by the one test its writer's keys meet (`isTextByInstance`), and naming no field
+   * group of its own. Undefined otherwise, so the value is judged as it is.
+   */
+  function heldTextByInstance(
+    row: Record<string, unknown>
+  ): Record<string, unknown>[] | undefined {
+    if (readFieldGroupType(row) !== undefined || !isTextByInstance(row)) {
+      return undefined;
+    }
+    return Object.values(row).filter(isRecord);
   }
 }
 
@@ -310,10 +435,103 @@ function instancesOnly(value: unknown): unknown {
 }
 
 /**
+ * Withhold each field-group instance `holder` holds, at any depth, in place, where no schema says
+ * which of its values are: told by the type a version records on each. One in a list keeps its
+ * place, left empty; one a field holds by itself is removed. A container held as JSON text is
+ * opened, and written back as text where something in it was withheld.
+ */
+function withholdHeldInstances(holder: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(holder)) {
+    const container = openNestedContainer(value);
+    if (container === null) continue;
+    const held = container.rows.filter(
+      row => readFieldGroupType(row) !== undefined
+    );
+    held.forEach(withholdWhole);
+    container.rows.forEach(withholdHeldInstances);
+    if (typeof value !== "string" && isRecord(value) && held.length > 0) {
+      delete holder[key];
+    } else {
+      holder[key] = container.serialize();
+    }
+  }
+}
+
+/**
  * Remove every field of an instance no rules can judge, in place: judged by
  * several types in turn, one's removals would hide from the next the stored
  * value its rule reads.
  */
 function withholdWhole(instance: Record<string, unknown>): void {
   for (const key of Object.keys(instance)) delete instance[key];
+}
+
+/**
+ * Remove from `value`, in place and at every depth, each field one of `copies` lacks: copies of
+ * it, each judged by read rules that remove fields and nothing else. A container held as JSON text
+ * is opened to be compared, and written back as text where something in it was removed. The
+ * objects themselves are kept, since a caller may follow them (a release's link check does).
+ */
+export function keepWhatAllKept(
+  value: Record<string, unknown>,
+  copies: readonly Record<string, unknown>[]
+): void {
+  for (const key of Object.keys(value)) {
+    if (copies.every(copy => Object.hasOwn(copy, key))) {
+      value[key] = keptOf(
+        value[key],
+        copies.map(copy => copy[key])
+      );
+    } else {
+      delete value[key];
+    }
+  }
+}
+
+/**
+ * `value` with what any of `copies` had removed from it removed too (`keepWhatAllKept`). A
+ * container with a copy that is not the same kind of container, or a list with one that is not as
+ * long, can't be compared with it, so it is withheld: left empty, in its place.
+ */
+function keptOf(value: unknown, copies: readonly unknown[]): unknown {
+  if (typeof value === "string") {
+    const opened = openedText(value);
+    if (opened === undefined) return value;
+    // Taken first: what is removed is removed from the opened container itself.
+    const before = JSON.stringify(opened);
+    const kept = JSON.stringify(keptOf(opened, copies));
+    return kept === before ? value : kept;
+  }
+  // A copy may hold a container opened where the document holds its text, or the other way round.
+  const opened = copies.map(openedText);
+  if (Array.isArray(value)) {
+    const lists = opened.filter(
+      (copy): copy is unknown[] =>
+        Array.isArray(copy) && copy.length === value.length
+    );
+    if (lists.length !== copies.length) return [];
+    return value.map((item: unknown, index) =>
+      keptOf(
+        item,
+        lists.map(list => list[index])
+      )
+    );
+  }
+  if (isRecord(value)) {
+    const records = opened.filter(isRecord);
+    if (records.length !== copies.length) return {};
+    keepWhatAllKept(value, records);
+  }
+  return value;
+}
+
+/** A container held as JSON text, opened; undefined for text that holds none. */
+function openedText(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    const opened: unknown = JSON.parse(value);
+    return Array.isArray(opened) || isRecord(opened) ? opened : undefined;
+  } catch {
+    return undefined;
+  }
 }

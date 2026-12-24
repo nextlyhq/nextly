@@ -40,15 +40,6 @@ interface ReferencingColumn {
   onDelete: "cascade" | "set null" | "set default" | "refuse";
 }
 
-/**
- * `table` as PostgreSQL's catalogue lookup (`to_regclass`) reads a relation name: quoted, so a name
- * with capitals is found as written rather than folded to lower case, and one with a hyphen is
- * read whole.
- */
-function quotedRelation(table: string): string {
-  return `"${table.replaceAll('"', '""')}"`;
-}
-
 /** A SQLite `on_delete` spelling as a key's action. */
 function sqliteAction(action: string): ReferencingColumn["onDelete"] {
   const upper = action.toUpperCase();
@@ -102,9 +93,9 @@ async function referencingColumns(
         : []
     );
   }
-  const keys = await readReferencingKeys(db, dialect, {
-    table: dialect === "postgresql" ? quotedRelation(table) : table,
-  });
+  // By the table's stored name, which the read quotes on PostgreSQL (`pgRelationOf`), so a name
+  // with capitals is found as written and one with a hyphen is read whole.
+  const keys = await readReferencingKeys(db, dialect, { table });
   return keys.flatMap(key =>
     key.columns.length === 1
       ? [
@@ -137,9 +128,11 @@ async function refusingKeys(
 
 /**
  * The single-column keys referencing `table` that delete their rows with the row they point at
- * (`cascade`): what a delete of one of its rows takes with it.
+ * (`cascade`): what a delete of one of its rows takes with it, which the trash keeps.
+ *
+ * @experimental
  */
-async function cascadingKeys(
+export async function cascadingKeys(
   db: unknown,
   dialect: SupportedDialect,
   table: string
@@ -245,116 +238,6 @@ function listed(parts: readonly string[]): string {
   return parts.length <= 1
     ? (parts[0] ?? "")
     : `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`;
-}
-
-/** Entries of one collection that a delete would take with it. */
-export interface EntryTakenWith {
-  /** The collection's plural label, else its name. */
-  collection: string;
-  count: number;
-}
-
-/**
- * The entries of other collections, and of this one, that deleting `entryId` in `table` would
- * delete with it: rows of a collection's table whose relationship to it deletes them with the
- * entry it points at (`onDelete: "cascade"`). A row is counted once however many of its fields
- * point at the entry, and the entry itself is not counted where it points at itself. A key on a
- * table that is not a collection (a translation, a join table, a field group's rows) is left out:
- * those rows are the entry's own, and the trash keeps them with it.
- *
- * Read on the delete's transaction once the entry's row is locked, so an entry linked to it while
- * the delete runs waits for the delete and is not missed. On MySQL the counts are locking reads,
- * which answer the rows as they stand rather than the transaction's first snapshot.
- *
- * @param db - The Drizzle handle every read goes through: the delete's transaction's
- */
-export async function entriesDeletedWith(
-  db: unknown,
-  dialect: SupportedDialect,
-  table: string,
-  entryId: string
-): Promise<EntryTakenWith[]> {
-  const keys = await cascadingKeys(db, dialect, table);
-  if (keys.length === 0) return [];
-  const byTable = await collectionsByTable(db, dialect);
-  const taken: EntryTakenWith[] = [];
-  for (const [child, columns] of columnsByTable(keys)) {
-    const collection = byTable.get(child);
-    if (collection === undefined) continue;
-    const count = await countTaken(db, dialect, {
-      child,
-      columns,
-      table,
-      entryId,
-    });
-    if (count === 0) continue;
-    const labels = parsed<{ plural?: string }>(collection.labels);
-    taken.push({ collection: labels?.plural ?? collection.slug, count });
-  }
-  return taken;
-}
-
-/** The keys' columns by the table that holds them, so a table is read once. */
-function columnsByTable(keys: readonly RefusingKey[]): Map<string, string[]> {
-  const columns = new Map<string, string[]>();
-  for (const key of keys) {
-    columns.set(key.table, [...(columns.get(key.table) ?? []), key.column]);
-  }
-  return columns;
-}
-
-/**
- * How many rows of `child` any of `columns` points at `entryId` with, each counted once, leaving
- * out the entry itself where `child` is its own table. A locking read on MySQL; see
- * `entriesDeletedWith`.
- */
-async function countTaken(
-  db: unknown,
-  dialect: SupportedDialect,
-  of: {
-    child: string;
-    columns: readonly string[];
-    table: string;
-    entryId: string;
-  }
-): Promise<number> {
-  const pointing = sql.join(
-    of.columns.map(column => sql`${sql.identifier(column)} = ${of.entryId}`),
-    sql` OR `
-  );
-  const notItself =
-    of.child === of.table
-      ? sql` AND ${sql.identifier("id")} <> ${of.entryId}`
-      : sql``;
-  const lock = dialect === "mysql" ? sql` FOR SHARE` : sql``;
-  const [row] = await querySqlRows<{ n: number | string }>(
-    db,
-    dialect,
-    sql`SELECT COUNT(*) AS n FROM ${sql.identifier(of.child)}
-        WHERE (${pointing})${notItself}${lock}`
-  );
-  return Number(row?.n ?? 0);
-}
-
-/**
- * The refusal of a delete that would take other entries with it, naming how many and where: for
- * example `This entry has 3 linked entries in Books that would be deleted with it. Delete or
- * unlink them first.` The trash keeps only the entry deleted, so a delete that also removes the
- * entries linked to it could not be undone whole; it is refused, and nothing is changed.
- */
-export function entryDeletesOthers(
-  taken: readonly EntryTakenWith[],
-  logContext: Record<string, unknown>
-): NextlyError {
-  const each = taken.map(
-    (t, index) =>
-      `${t.count} ${index === 0 ? (t.count === 1 ? "linked entry " : "linked entries ") : ""}in ${t.collection}`
-  );
-  return NextlyError.conflict({
-    reason: "state",
-    message: `This entry has ${listed(each)} that would be deleted with it. Delete or unlink them first.`,
-    logContext: { ...logContext, reason: "entry-deletes-others", taken },
-  });
 }
 
 /**

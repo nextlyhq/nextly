@@ -16,6 +16,7 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -369,7 +370,7 @@ describe("how many devices are buttons", () => {
       "Laptop · up to 1199px · previewed at 1199px",
       "Tablet · up to 991px · previewed at 820px",
     ]);
-    expect(openMore().map(item => item.textContent)).toEqual([
+    expect(names(openMore())).toEqual([
       "Phone L · up to 767px · previewed at 767px",
     ]);
   });
@@ -377,7 +378,7 @@ describe("how many devices are buttons", () => {
   it("lists every breakpoint past the third in the menu, widest first, for seven", () => {
     mount({ breakpoints: devicesFor(7) });
     expect(options()).toHaveLength(3);
-    expect(openMore().map(item => item.textContent)).toEqual([
+    expect(names(openMore())).toEqual([
       "Phone L · up to 767px · previewed at 767px",
       "Phone · up to 575px · previewed at 390px",
       "Phone S · up to 375px · previewed at 375px",
@@ -406,7 +407,9 @@ describe("a device chosen from the menu", () => {
   it("emits the breakpoint's id", () => {
     const { onSelect } = mount({ breakpoints: devicesFor(7) });
     const phone = openMore().find(
-      item => item.textContent === "Phone · up to 575px · previewed at 390px"
+      item =>
+        item.getAttribute("aria-label") ===
+        "Phone · up to 575px · previewed at 390px"
     );
     if (phone === undefined) throw new Error("no Phone item");
     fireEvent.click(phone);
@@ -445,7 +448,7 @@ describe("a device chosen from the menu", () => {
     const marked = openMore().filter(
       item => item.getAttribute("aria-checked") === "true"
     );
-    expect(marked.map(item => item.textContent)).toEqual([
+    expect(marked.map(item => item.getAttribute("aria-label"))).toEqual([
       "Phone S · up to 375px · previewed at 375px",
     ]);
   });
@@ -490,6 +493,47 @@ describe("the menu's button while a device in it is styled", () => {
     expect(await tooltipOf(trigger)).toBe(
       "Phone · up to 575px · previewed at 390px"
     );
+  });
+});
+
+describe("each device in the menu, one alone included", () => {
+  it("reads as a choice: its glyph and name, its range set apart, named in full", () => {
+    // Four devices put one in the menu, where a lone line of the tooltip's
+    // words read as a tooltip rather than something to choose.
+    mount({ breakpoints: devicesFor(4) });
+    const [item, ...rest] = openMore();
+    expect(rest).toEqual([]);
+    expect(item?.querySelector("svg:not([data-indicator] svg)")).not.toBeNull();
+    expect(item?.querySelector("[data-device-name]")?.textContent).toBe(
+      "Phone L"
+    );
+    expect(item?.querySelector("[data-device-range]")?.textContent).toBe(
+      "up to 767px · previewed at 767px"
+    );
+    // Named as its button would be, so a screen reader hears it whole.
+    expect(item?.getAttribute("aria-label")).toBe(
+      "Phone L · up to 767px · previewed at 767px"
+    );
+  });
+
+  it("is named by its name and then its detail, the words it shows, for every device", () => {
+    mount({ breakpoints: devicesFor(7) });
+    for (const item of openMore()) {
+      const shown = [
+        item.querySelector("[data-device-name]")?.textContent,
+        item.querySelector("[data-device-range]")?.textContent,
+      ].join(" · ");
+      expect(item.getAttribute("aria-label")).toBe(shown);
+    }
+  });
+
+  it("hides the button's tooltip while its menu is open", async () => {
+    mount({ breakpoints: devicesFor(4) });
+    const trigger = moreDevices();
+    if (trigger === null) throw new Error("no More devices button");
+    expect(await tooltipOf(trigger)).toBe("More devices");
+    openMore();
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
   });
 });
 

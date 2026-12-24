@@ -160,6 +160,7 @@ async function rest(
       method,
       headers: {
         cookie: `nextly_session=${token}`,
+        origin: "http://localhost",
         "content-type": "application/json",
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -511,6 +512,40 @@ describe.each(getConfiguredTestDialects())(
           "?locale=de"
         )
       ).toBe(403);
+    });
+
+    it("matches a discard of the shared changes against the filter in its language", async () => {
+      const SLUG = "restfilter_discard_shared_language";
+      current = await createTestNextly({
+        dialect,
+        localization: LANGUAGES,
+        collections: [
+          defineCollection({
+            slug: SLUG,
+            localized: true,
+            status: true,
+            versions: { drafts: true },
+            access: { read: () => true, update: ownEntries },
+            fields: translatedOwner,
+          }),
+        ],
+      });
+      const t = current;
+      await userWhoMay(t, AUTHOR, "read", [SLUG]);
+      await grantTo(t, AUTHOR, "update", [SLUG]);
+      const id = await ownedInEnglishOnly(t, SLUG);
+      const discard = (query: string) =>
+        rest(
+          "DELETE",
+          [...entry(SLUG, id), "versions", "working-draft", "shared-changes"],
+          undefined,
+          `${query}&_overwrite=true`
+        );
+
+      // German's pending work is another's in German: refused, though the entry is the
+      // author's in English.
+      expect(await discard("?locale=de")).toBe(403);
+      expect(await discard("?locale=en")).toBe(200);
     });
 
     it("matches an autosave against the filter in the language it saves", async () => {

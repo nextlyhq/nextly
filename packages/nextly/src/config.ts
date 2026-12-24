@@ -213,7 +213,14 @@ export {
   isPluginCategory,
   type PluginCategory,
 } from "./plugins/plugin-categories";
-export { pluginAdminSlug, pluginPageAddress } from "./plugins/plugin-slug";
+export {
+  pluginAdminSlug,
+  pluginPageAddress,
+  pluginSettingsPageAddress,
+} from "./plugins/plugin-slug";
+// The Settings addresses core's own pages use, which a plugin's settings
+// group may not take: start-up refuses one, and the admin routes none.
+export { CORE_SETTINGS_SEGMENTS } from "./plugins/settings-segments";
 // The eight tints a plugin's tile can take, from the module the declaration's
 // format and the plugin's admin config read: import-free, so the admin draws
 // exactly the palette a declaration may name. @experimental.
@@ -470,6 +477,13 @@ export {
   entryTitleField,
   readableTitleText,
 } from "./domains/collections/entry-title";
+// The value a copy is given where its source's would collide ("X (Copy)",
+// "X (Copy 2)", ...): the one spelling a duplicate and a plugin naming a copy
+// share, so a second copy never collides with the first.
+export {
+  copyValue,
+  firstFreeCopyValue,
+} from "./domains/collections/copy-value";
 // Which of a Single's `title` and `slug` are its author's own fields rather
 // than the ones Nextly keeps beside every Single, read from its definition as
 // the admin's editor and the save path read it, so a plugin naming a Single's
@@ -597,6 +611,9 @@ export type { AcceptedFormat } from "./services/upload-validation/mime";
 // The most media items one delete may name: the admin refuses a larger
 // selection before asking, from the number the endpoint enforces.
 export { MEDIA_DELETE_LIMIT } from "./domains/media/media-delete-limit";
+// The most collections one delete may name: the admin's collections list stops
+// a selection there, from the number the endpoint enforces.
+export { COLLECTION_DELETE_LIMIT } from "./domains/collections/collection-delete-limit";
 export type { WebFontFormat } from "./services/upload-validation/web-fonts";
 
 // The API-key authorization policy. Exported here so the admin's route guards

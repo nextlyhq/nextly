@@ -49,13 +49,13 @@ import { runStatementsInTries } from "../../domains/schema/busy-table/run-on-ses
 import type { Deletion } from "../../domains/schema/migrate/data-loss-consent";
 import { pluginEntitySources } from "../../domains/schema/migrate/plugin/plugin-collection-sources";
 import { splitSqlStatements } from "../../domains/schema/migrate/split-sql";
-import { keepsMigrationFiles } from "../../domains/schema/migrate-create/snapshot-io";
 import { refuseFieldGroupSwitches } from "../../domains/schema/pipeline/companion-shape-switches";
 import { registryRows } from "../../domains/schema/pipeline/recorded-fields";
 import { withSchemaChangeExcluded } from "../../domains/schema/services/schema-change-exclusion";
 import {
   deleteEntityRegistryRow,
   mediaUsageTablePresent,
+  recentItemsPresent,
 } from "../../domains/versions/entity-teardown";
 // Resolve the versioning config so `db:sync` persists it (parity with boot/HMR).
 import { resolveVersionsConfig } from "../../domains/versions/resolve-config";
@@ -183,18 +183,9 @@ async function runSyncStatements(
 
 /** What the three syncs' kept lines are written with (`reportKeptPluginEntities`). */
 function keptReport(
-  config: LoadConfigResult["config"],
-  options: ResolvedDevOptions,
   logger: CommandContext["logger"]
 ): Parameters<typeof reportKeptPluginEntities>[3] {
-  return {
-    logger,
-    keepsMigrationFiles: async () =>
-      keepsMigrationFiles({
-        cwd: options.cwd,
-        migrationsDir: config.db.migrationsDir,
-      }),
-  };
+  return { logger };
 }
 
 // ============================================================================
@@ -360,11 +351,11 @@ export async function syncCollections(
   }
 
   // From the rows read above: the sync writes only what the configuration declares.
-  await reportKeptPluginEntities(
+  reportKeptPluginEntities(
     "collection",
     recordedCollections,
     config.collections,
-    keptReport(config, options, logger)
+    keptReport(logger)
   );
 
   // Display sync results
@@ -495,11 +486,11 @@ export async function syncSingles(
     }
   }
 
-  await reportKeptPluginEntities(
+  reportKeptPluginEntities(
     "single",
     await singleRegistry.getAllSingles(),
     config.singles,
-    keptReport(config, options, logger)
+    keptReport(logger)
   );
 
   // Display sync results
@@ -629,11 +620,11 @@ export async function syncComponents(
     }
   }
 
-  await reportKeptPluginEntities(
+  reportKeptPluginEntities(
     "component",
     await componentRegistry.getAllComponents(),
     config.fieldGroups,
-    keptReport(config, options, logger)
+    keptReport(logger)
   );
 
   // Display sync results
@@ -1131,6 +1122,7 @@ async function handleRemovedSingles(
       const tables = {
         dashboardPinsPresent: await dashboardPinsPresent(adapter),
         mediaUsagePresent: await mediaUsageTablePresent(adapter),
+        recentItemsPresent: await recentItemsPresent(adapter),
       };
       await adapter.transaction(tx =>
         deleteEntityRegistryRow(tx, "single", slug, tables, dialect)

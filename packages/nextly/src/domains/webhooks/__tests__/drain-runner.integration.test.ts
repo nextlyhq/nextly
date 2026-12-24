@@ -301,6 +301,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       previewLinks: 0,
       contentEvents: 0,
       cacheTagExpiries: 0,
+      cacheTagStaleMarks: 0,
     });
   });
 
@@ -331,6 +332,7 @@ describe("runWebhookDrain (real SQLite)", () => {
       previewLinks: 0,
       contentEvents: 0,
       cacheTagExpiries: 0,
+      cacheTagStaleMarks: 0,
     });
   });
 

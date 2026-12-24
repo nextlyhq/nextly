@@ -11,12 +11,15 @@
  * @module site-text-uses
  */
 import {
+  customPropertiesReferenced,
   isPlainRecord,
+  isTokenRef,
   resolveTokenPrefix,
   SITE_TEXT_LABELS,
   SITE_TEXT_ROLES,
   siteTextUses,
   tokenCustomProperty,
+  usableWordStyles,
   type SiteTextRole,
 } from "@nextlyhq/blocks-engine";
 
@@ -66,7 +69,61 @@ export function siteTextReasons(
   removable: readonly { readonly id: string; readonly name: string }[],
   section: unknown
 ): SiteTextReason[] {
-  return rowReasons(removable, siteTextRowsUsing(section));
+  return [
+    ...rowReasons(removable, siteTextRowsUsing(section)),
+    ...wordStyleReasons(removable, section),
+  ];
+}
+
+/**
+ * The site's word styles whose color is a variable, by its identity:
+ * pointed at by its identity, or read through `var()` of its custom property
+ * under the set's prefix. A word style's color sits beside the site's text,
+ * so a removal hears from both, in the same words.
+ */
+function wordStylesUsing(section: unknown): (id: string) => readonly string[] {
+  const read = isPlainRecord(section) ? section : {};
+  const styles = usableWordStyles(read.wordStyles);
+  const { prefix } = resolveTokenPrefix(
+    typeof read.prefix === "string" ? read.prefix : undefined
+  );
+  return id => {
+    const property = tokenCustomProperty(id, prefix);
+    // Each custom property a color reads, by the engine's own parser, so a
+    // `var()` with a fallback is read as using its property too.
+    return styles
+      .filter(({ color }) =>
+        isTokenRef(color)
+          ? color.$token === id
+          : typeof color === "string" &&
+            (customPropertiesReferenced(color) ?? []).includes(property)
+      )
+      .map(style => style.name);
+  };
+}
+
+/**
+ * The reasons the site's word styles give against removing each variable,
+ * naming them ("Brand is used by Word styles: Accent."): once the variable is
+ * gone, the words wearing those styles lose their color on every page.
+ */
+function wordStyleReasons(
+  removable: readonly { readonly id: string; readonly name: string }[],
+  section: unknown
+): SiteTextReason[] {
+  const using = wordStylesUsing(section);
+  return removable.flatMap(({ id, name }) => {
+    const names = using(id);
+    return names.length === 0
+      ? []
+      : [
+          {
+            id,
+            message: `${name} is used by Word styles: ${names.join(", ")}.`,
+            used: true as const,
+          },
+        ];
+  });
 }
 
 /**

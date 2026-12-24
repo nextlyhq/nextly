@@ -1,6 +1,7 @@
 import { TooltipProvider } from "@nextlyhq/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
+  act,
   render,
   screen,
   fireEvent,
@@ -18,6 +19,7 @@ import {
   $createParagraphNode,
   $createTextNode,
   $getRoot,
+  $getSelection,
   $isElementNode,
   $isTextNode,
   $nodesOfType,
@@ -35,7 +37,7 @@ import {
   type SerializedLexicalNode,
 } from "lexical";
 import type { RichTextFieldConfig } from "nextly/config";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { describe, it, expect, beforeAll, vi } from "vitest";
 
@@ -556,6 +558,91 @@ describe("RichTextInput — undo and redo", () => {
     fireEvent.click(screen.getByText("switch-identical"));
     await waitFor(() => expect(undo).toBeDisabled());
     expect(editable.textContent).toBe("Edited copy");
+  });
+});
+
+describe("RichTextInput — while another field is edited", () => {
+  /**
+   * The editor beside another field whose every change draws the form again,
+   * as the entry form is drawn again when a field's value changes.
+   */
+  function BesideAnotherField() {
+    const form = useForm<{ body: unknown }>({
+      defaultValues: { body: doc("Body copy") },
+    });
+    const [when, setWhen] = useState("");
+    return (
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <RichTextInput name="body" field={FIELD} control={form.control} />
+          <input
+            aria-label="when"
+            value={when}
+            onChange={event => setWhen(event.target.value)}
+          />
+        </TooltipProvider>
+      </QueryClientProvider>
+    );
+  }
+
+  /** Whether the page's selection, where the next key goes, is in `element`. */
+  const selectionIsIn = (element: HTMLElement): boolean =>
+    element.contains(window.getSelection()?.anchorNode ?? null);
+
+  it("leaves the focus in the other field when the form is drawn again", async () => {
+    render(<BesideAnotherField />);
+    const editable = await screen.findByLabelText("body");
+    const editor = editorOn(editable);
+
+    // The author has been in the body: the editor still holds the caret it
+    // had there after the focus moves on, and would put it back, taking the
+    // focus with it, on any update that touches its text.
+    act(() => {
+      editor.update(() => $getRoot().selectEnd(), { discrete: true });
+    });
+    const when = screen.getByLabelText<HTMLInputElement>("when");
+    act(() => when.focus());
+    // The controls: the editor still holds its caret, and the page's own
+    // selection has left it for the other field.
+    expect(editor.getEditorState().read(() => $getSelection())).not.toBeNull();
+    expect(selectionIsIn(editable)).toBe(false);
+
+    fireEvent.change(when, { target: { value: "2026-01-01" } });
+    // The editor commits what a re-render asks of it in a microtask.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(when.value).toBe("2026-01-01");
+    // Read off the page's selection as well as the focus: a browser focuses
+    // an editable its selection is put into, and jsdom does not.
+    expect(selectionIsIn(editable)).toBe(false);
+    expect(when).toHaveFocus();
+  });
+
+  it("makes no update of its own after a paste, once another field is filled", async () => {
+    render(<BesideAnotherField />);
+    const editor = editorOn(await screen.findByLabelText("body"));
+    fireEvent.change(screen.getByLabelText("when"), {
+      target: { value: "2026-01-01" },
+    });
+
+    const updates: string[][] = [];
+    const stop = editor.registerUpdateListener(({ tags }) => {
+      updates.push([...tags]);
+    });
+    const article = Array.from(
+      { length: 40 },
+      (_, i) => `Paragraph ${i}, see https://example.com/${i} for more.`
+    ).join("\n");
+    pasteOverAll(editor, "Body copy", article);
+    // Long enough for the form to take the paste in and draw the field again.
+    await act(async () => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    });
+    stop();
+    // The paste is the last thing the editor did. An update the redraw asked
+    // for would follow it, be reported as an edit, and redraw the form again.
+    expect(updates.at(-1)).toContain("paste");
   });
 });
 

@@ -390,7 +390,10 @@ in `optionalDependsOn`.
 
 The plugin serves the site's `/sitemap.xml` and `/robots.txt` at the root. `withNextly()`
 rewrites both addresses to Nextly's API handler, where the plugin answers them, so there is
-no route file to write. A site that ships its own `public/robots.txt`, `app/robots.ts`,
+no route file to write. `nextly plugins add @nextlyhq/plugin-seo` wraps your `next.config`
+in `withNextly()` where it isn't, and adds `src/proxy.ts`, which serves
+[redirects](#running-redirects), where the project has none; where either can't be done
+safely, its plan says what to add by hand. A site that ships its own `public/robots.txt`, `app/robots.ts`,
 `public/sitemap.xml` or `app/sitemap.ts`, or rewrites one of them itself, keeps serving its
 own: see [Answering a file at the site root](/docs/plugins/routes#answering-a-file-at-the-site-root).
 
@@ -702,8 +705,11 @@ import config from "../nextly.config";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const nextly = await getNextly({ config });
+  // A trusted read, so `status` keeps drafts out of the sitemap.
   const { items: posts } = await nextly.find({
     collection: "posts",
+    overrideAccess: true,
+    status: "published",
     limit: 500,
   });
   const dates = await seoLastChanged({ collection: "posts", entries: posts });
@@ -721,19 +727,28 @@ import { seoLastChanged } from "@nextlyhq/plugin-seo";
 import config from "../nextly.config";
 
 const nextly = await getNextly({ config });
-const home = await nextly.findSingle({ slug: "home" });
+const home = await nextly.findSingle({ slug: "home", overrideAccess: true });
 export const homeChanged = await seoLastChanged({
   single: "home",
   entry: home,
 });
 
 // A post's head: `openGraph: { type: "article", modifiedTime }`.
-const post = await nextly.findByID({ collection: "posts", id: "post-id" });
+const post = await nextly.findByID({
+  collection: "posts",
+  id: "post-id",
+  overrideAccess: true,
+  status: "published",
+});
 export const modifiedTime =
   post === null
     ? undefined
     : await seoLastChanged({ collection: "posts", entry: post });
 ```
+
+The reads above are trusted (`overrideAccess: true`), as reads for a public sitemap or head can be;
+without it a read naming no `user` is judged as a signed-out visitor. The other way, letting visitors
+read the collection, is in [Build your front end in code](/docs/guides/build-your-front-end-in-code#a-list-page).
 
 Where the SEO plugin isn't running, each entry is dated by its own `updatedAt`. Where Nextly is
 unavailable while a page renders for production, `next build` included, it throws, as the page's
@@ -1851,6 +1866,7 @@ Google, the rest describe the page without one:
 | --------------------- | --------------------- | ---------------------------------------- | ---------------------------------- |
 | Article               | `article`             | author, date published, image            | Yes                                |
 | Blog post             | `blogPosting`         | author, date published, image            | Yes                                |
+| News article          | `newsArticle`         | author, date published, image            | Yes                                |
 | Technical article     | `techArticle`         | none                                     | Yes                                |
 | Web page              | `webPage`             | none                                     | No                                 |
 | About page            | `aboutPage`           | none                                     | No                                 |
@@ -1865,6 +1881,7 @@ Google, the rest describe the page without one:
 | Video                 | `videoObject`         | video file, upload date, image           | Yes                                |
 | Review                | `review`              | author, item reviewed, item type, rating | Yes                                |
 | Local business        | `localBusiness`       | street address, opening hours            | Yes                                |
+| Service               | `service`             | none                                     | No                                 |
 
 What each type states beyond what it needs, where the page has it:
 
@@ -1883,7 +1900,13 @@ What each type states beyond what it needs, where the page has it:
   page gives one, and a rating only where the page gives one with its count. Google shows an app as
   a rich result only with both a price and a rating; without them the app is still described, and
   no rating is ever made up to earn one;
-- **source code** states its repository (an absolute address), programming language and licence.
+- **source code** states its repository (an absolute address), programming language and licence;
+- a **local business** states its address, opening hours, phone, map location and image, and is
+  written as its kind of business where one is given. See
+  [A local business](#a-local-business);
+- a **service** states its name, description, page address and image, provided by the organisation (the
+  person, on a person's site). Google shows no rich result for a service; search and answer engines
+  still read what it is.
 
 The image is the page's share image unless a field is mapped to it. A rating is read out of 5, as
 search engines read one with no scale; a content type rating out of 10 maps `bestRating`, such as
@@ -1987,6 +2010,54 @@ own name, from the settings or these options, before the site's name, and descri
 default description only where neither gives a description. A content type's choice kept in the
 settings wins over the one given here. Whatever the settings leave empty, the options still answer,
 and the Organization tab shows each such value in its field, marked as set in the site's code.
+
+### A local business
+
+A place of business, such as a branch, a store or an office, is described from its fields, in the
+shapes content models keep them in:
+
+- **street address**: text, or a group with `street` (and `street2`), `city`, `state` (or
+  `region`), `postalCode` (or `zipCode`, `zip`) and `country`;
+- **opening hours**: text in schema.org's form (`Mo-Fr 09:00-17:00`), one line or a list, or rows
+  of days with an opening and a closing time, such as a repeater of
+  `{ days: ["Mon", "Tue"], opens: "08:00", closes: "17:00" }`. A row's days may be written as
+  `Mon`, `Monday`, `mo` or the day's schema.org address, and its times as `8:00`, `08:00`,
+  `08:00:00` or a time field (`date()` with `pickerAppearance: "timeOnly"`). `24:00` is closing at
+  midnight. Rows are stated as `openingHoursSpecification`, which Google reads for a business's
+  hours; a row with no day, or a time it cannot read, is left out;
+- **phone**: a field named `telephone`, `phone` or `phoneNumber`;
+- **map location**: a group named `geo`, `geoPoint`, `coordinates` or `mapLocation`, with
+  `latitude` and `longitude` (or `lat` and `lng`, `lon` or `long`), as numbers or numbers written as text. A point outside the
+  globe, or missing half, is left out;
+- **kind of business**: one of schema.org's
+  [kinds of LocalBusiness](https://schema.org/LocalBusiness), such as `Store`, `AutoDealer` or
+  `Dentist`, which the business is then written as. Every place of a type is usually one kind, so
+  give it as a fixed value. Any other value is ignored, and the business stays a `LocalBusiness`.
+  A fixed value that is none of them is named in a warning when the site starts, so check the
+  log for a misspelling; a kind read from a page's own field is not checked.
+
+```ts
+seoPlugin({
+  collections: ["locations"],
+  baseUrl: "https://example.com",
+  structuredData: {
+    types: {
+      locations: {
+        type: "localBusiness",
+        details: {
+          localBusiness: {
+            streetAddress: "address",
+            openingHours: "openingHours",
+            telephone: "phone",
+            geo: "geo",
+            businessType: { value: "Store" },
+          },
+        },
+      },
+    },
+  },
+});
+```
 
 ### People: one person on every page
 
@@ -2192,6 +2263,98 @@ or `questions`. A page that declares a section but shows no questions gets none,
 at it. A Questions and answers page needs no section: its questions are already its subject, so a
 declaration there adds nothing. Google no longer shows FAQ rich results, so the section is for other
 search engines and AI tools that read the page's structured data.
+
+### Your own nodes in the graph
+
+Some of what a page describes comes from outside Nextly, such as a product and its price read from a
+catalogue the site keeps elsewhere. `structuredData.nodes` adds the site's own nodes to the page's
+graph, so the page still has one JSON-LD script, and its nodes name the plugin's by `@id`. It is
+asked for each page the plugin writes a graph for, with:
+
+- `path`, `url` and `locale`: where the route served the page, its absolute address (where it has a
+  canonical) and its language;
+- `source`: the entry or Single the route resolved the page to;
+- `ids`: the `@id`s of the plugin's own nodes, to link to: `page` (`<address>#webpage`), `website`
+  (`<home>#website`), `owner` (the organisation, or on a person's site the person) and `mainEntity`
+  (what the plugin describes the page as being about), each where the page has it;
+- `graph`: the plugin's own nodes, to read. Changing them changes nothing.
+
+```ts
+import { seoPlugin } from "@nextlyhq/plugin-seo";
+
+// Your own read of a product from your catalogue.
+declare function productAt(
+  path: string
+): Promise<{ name: string; price: number; sku: string } | undefined>;
+
+seoPlugin({
+  baseUrl: "https://example.com",
+  structuredData: {
+    nodes: async ({ path, url, ids }) => {
+      const product = path?.startsWith("/shop/")
+        ? await productAt(path)
+        : undefined;
+      if (product === undefined || url === undefined) return [];
+      return [
+        {
+          "@type": "Product",
+          "@id": `${url}#product`,
+          mainEntityOfPage: { "@id": ids.page },
+          name: product.name,
+          sku: product.sku,
+          brand: ids.owner === undefined ? undefined : { "@id": ids.owner },
+          offers: {
+            "@type": "Offer",
+            price: product.price,
+            priceCurrency: "USD",
+            url,
+          },
+        },
+      ];
+    },
+  },
+});
+```
+
+The plugin's own nodes are the ones every page agrees on, so they always win:
+
+- a node that describes an `@id` the page's graph already describes, or an earlier node of yours
+  does, is left out, at any depth and with each `@id` resolved against the page's address as a
+  reader resolves it (`/#organization` is the organisation): `{ "@id": ids.owner, "name": "..." }` inside your node describes
+  the organisation, while a bare `{ "@id": ids.owner }` only names it, which any node may do. `id`
+  is read as `@id` too, as schema.org's context reads it;
+- a node that sets an `@context` of its own, anywhere in it, is left out: a context can rename
+  `@id` or change what addresses resolve against, and the graph's schema.org context is enough;
+- a node JSON cannot state the same way back (a `Date` object, an instance of a class, a number that
+  is not finite, a list holding `undefined`, a node that holds itself, or one nested more than 32
+  levels deep) is left out. A key holding `undefined` is dropped, as `JSON.stringify` drops it, so
+  optional values can be written inline;
+- a function that throws, or answers something other than a list, adds nothing. A redirect, a
+  not-found or dynamic data thrown through it by Next.js is passed on, as anywhere else in a render.
+
+Each of these is logged, and the page is served with the rest. The nodes are written into the page
+by the same code as the plugin's, which escapes every character that could end the script element
+(`<`, `>`, `&` and the two line separators), so a value read from outside, a product name holding
+`</script>` included, stays text.
+
+Code `nodes` reaches is loaded with `nextly.config.ts`, an `await import()` inside the function
+included. The Nextly commands that read the config, `nextly generate:types` among them, compile it
+with every file of yours it reaches into one module, so a file you import inside `nodes`, and
+each package that file imports, is loaded when the config is, not when the function runs. Keep what
+it reaches loadable in plain Node: a module that runs only inside Next.js, one that imports
+`next/cache` or `server-only` for example, makes those commands fail. Read such data where the page
+is rendered instead, and hand the function what it needs, for example through a module of your own
+that the route fills.
+
+The function runs each time the plugin works out a page's answer. A route that gives
+[structured data hints](#what-a-route-tells-structured-data) has its head and its structured data
+worked out apart, so it is asked for both. The answer, your nodes included, is kept until the page
+or the SEO settings change, or the route's revalidation time passes, so give a page whose nodes
+come from outside Nextly a revalidation time to bring a price change to it. An answer worked out
+while the function threw is kept the same way, without your nodes: where that matters, answer from
+your own last good copy rather than throwing. The nodes are added to the served graph only: the SEO
+tab and the problem list judge the plugin's own description of the page, and a page whose site has
+no address (`baseUrl`) has no graph to add to.
 
 ## Redirects
 
@@ -2769,6 +2932,15 @@ the build's own reads of content do; a build with no database records nothing, a
 lists from the prerender manifest alone. The plugin's table for it (`seo__code_addresses`) is
 created by its migration: run `nextly migrate` after upgrading. Rows of other builds are
 dropped once they are 90 days old.
+
+A record that fails for any reason but Nextly being unavailable costs only the record: the page
+is still built with its SEO, and each build process logs one warning saying so, however many
+pages it misses. Nextly being unavailable fails the build, as below. With Cache Components on, the record
+runs inside a cached read keyed by the build process and the page's address, so `next build` can
+wait for it: each build process leaves one small cache entry per page it renders, under a key no
+later build reads. Nextly's cache handlers keep entries in each process's memory, so these go
+with the build. A cache handler of your own that keeps entries elsewhere, such as in Redis, keeps
+them until its own expiry drops them.
 
 The prerender manifest stays the cross-check where it is there: an address it says answered not
 found is left out, however else it is known, and so is an address no route of the build serves.

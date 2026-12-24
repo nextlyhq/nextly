@@ -40,6 +40,7 @@
 import type { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../operations/run/activity";
 import type { AI_ACCESS_ACTIVITY_COLLECTION } from "../command-door/ai-access-activity";
 import type { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../email/address-search-activity";
+import type { PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION } from "../email/plugin-super-admin-email";
 import type { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../email/provider-activity";
 import type { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../email/template-activity";
 import type { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../plugins/settings-activity";
@@ -76,7 +77,8 @@ export type SettingsActivityNamespace =
   | typeof SYSTEM_RUN_ACTIVITY_COLLECTION
   | typeof BACKGROUND_JOB_ACTIVITY_COLLECTION
   | typeof OPERATION_RUN_ACTIVITY_COLLECTION
-  | typeof AI_ACCESS_ACTIVITY_COLLECTION;
+  | typeof AI_ACCESS_ACTIVITY_COLLECTION
+  | typeof PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION;
 
 /** The field names a settings change touched, which every namespace may carry. */
 const CHANGED_FIELDS = "changedFields";
@@ -244,16 +246,26 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // (`operations/run/activity`): which operation, the plan it ran or was
   // refused on (none for a run refused before it was planned), how it ended
   // (`done`, `refused`, `out-of-date`, `held`, `failed`), its level, for one
-  // that did not go ahead the error's code as `reason`, and for a call made
-  // with a credential that credential's kind (`cli-sign-in`, `agent-pass`,
-  // `api-key`) as `credential`. Never its input or anything its plan read.
+  // that did not go ahead the error's code as `reason`, for one held for
+  // approval the request it waits in, by its id, as `request`, and for a call
+  // made with a credential that credential's kind (`cli-sign-in`,
+  // `agent-pass`, `api-key`) as `credential`. Never its input or anything its
+  // plan read.
   // The door it came through, the credential's id and the agent are the
   // row's attribution, not facts. Read by whoever may read the site's
   // settings, as the system runs are.
   "operation-runs": {
     type: "data",
     label: "Operation runs",
-    facts: ["operation", "plan", "outcome", "level", "reason", "credential"],
+    facts: [
+      "operation",
+      "plan",
+      "outcome",
+      "level",
+      "reason",
+      "request",
+      "credential",
+    ],
     readWith: "read-settings",
   },
   // One row per change of the site's AI access setting: who changed it, and
@@ -266,6 +278,18 @@ export const SETTINGS_ACTIVITY_KINDS = {
     label: "AI access",
     facts: ["from", "to", CHANGED_FIELDS],
     readWith: "read-settings",
+  },
+  // One row per email a plugin sent the site's owners, written by the
+  // System: which plugin (its boot name), which of its declared events, and
+  // to how many owners; and one per owner turning a plugin's event off or on
+  // (`enabled`). Never the email's subject or body, which are the plugin's
+  // words and could carry anything, and never an address. Owners alone read
+  // it, as they alone receive the emails.
+  "plugin-super-admin-emails": {
+    type: "settings",
+    label: "Plugin emails to owners",
+    readWith: null,
+    facts: ["plugin", "event", "recipients", "enabled", CHANGED_FIELDS],
   },
 } as const satisfies Record<
   SettingsActivityNamespace,

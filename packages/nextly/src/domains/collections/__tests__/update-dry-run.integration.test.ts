@@ -137,7 +137,9 @@ async function heldDraft(
 ): Promise<string> {
   const created = await entries.createEntry(
     { collectionName: POSTS, overrideAccess: true },
-    { body: "live", status: "published" }
+    // A title too: publishing is refused by the title's required rule since
+    // an untitled draft stays untitled (#6010).
+    { title: "live", body: "live", status: "published" }
   );
   expect(created.success, JSON.stringify(created)).toBe(true);
   const id = (created.data as { id: string }).id;

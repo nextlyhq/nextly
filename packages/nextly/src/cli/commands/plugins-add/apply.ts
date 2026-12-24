@@ -4,7 +4,8 @@
  *
  * The order: a copy of every project file the plan may touch, then the
  * install, the declaration checked against the plugin's own definition, the
- * config, the env vars, the project files, the build step, the types, the
+ * config, the env vars, the project files, the record of the access
+ * approved, the build step, the types, the
  * config loaded with the plugin in it, and only then the database, and the
  * health check last. Every file step
  * comes before the first database change, so most failures need no database
@@ -18,14 +19,38 @@
  *
  * @module cli/commands/plugins-add/apply
  */
-import { resolve } from "node:path";
+import { relative } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginPackageDeclaration } from "../../../plugins/declaration/format";
+import { readPluginPackageDeclaration } from "../../../plugins/declaration/read";
+import { NO_PLUGIN_CONSENT } from "../../../plugins/plugin-consent";
 import type { CommandContext } from "../../context";
-import { environmentFolder } from "../../environment";
+import {
+  pluginAddAccessDiffers,
+  pluginAddConsentNameDiffers,
+} from "../../errors/areas/plugins";
+import { CliError } from "../../errors/cli-error";
+import { forTerminal } from "../../errors/messages";
+import { onCliErrorReported } from "../../errors/report";
 
+import {
+  accessDifferences,
+  CONSENT_KINDS,
+  consentLines,
+  declarationIn,
+  type DeclaredAccess,
+} from "./access";
+import {
+  accessRecordOf,
+  approvedByText,
+  whoApproves,
+  writeAccessRecord,
+  type ApprovalWay,
+  type ApproverSources,
+} from "./access-record";
 import { addEnvVars } from "./env-vars";
+import { environmentReadElsewhere } from "./environment-elsewhere";
 import {
   takeFileSnapshot,
   type FileSnapshot,
@@ -84,12 +109,51 @@ export class HealthCheckFailed extends Error {
  * A step's code that ended the process (`process.exit`), as the commands the
  * steps reuse do on a failure. Caught as the step's failure, so the way back
  * still runs; the run then ends with the same code.
+ *
+ * `reported` is the error that code printed before it exited (a reused command
+ * prints its error and exits, so the exit alone says nothing of why): the
+ * run's own summary and its `--json` document name it, not only the code.
  */
 class StepEndedRun extends Error {
-  constructor(readonly code: number) {
-    super(`It ended with exit code ${code}, after the error printed above.`);
+  constructor(
+    readonly code: number,
+    readonly reported?: CliError
+  ) {
+    super(
+      reported === undefined
+        ? `It ended with exit code ${code}.`
+        : `${reported.what} ${reported.why}`
+    );
     this.name = "StepEndedRun";
   }
+}
+
+/**
+ * The errors a step printed and that became its failure, as `failureOf` redacted them: the
+ * command prints each once, where the step printed it, and not again when the run ends on it.
+ */
+const printedByStep = new WeakSet<CliError>();
+
+/** Whether `error` is one a step already printed, which the run ends on without printing again. */
+export function wasPrintedByStep(error: unknown): boolean {
+  return error instanceof CliError && printedByStep.has(error);
+}
+
+/**
+ * `error` with its words as a terminal may show them (`forTerminal`): the run's summary and its
+ * `--json` document repeat them, and a reused command's error can quote a database address or a
+ * path from the configuration it read.
+ */
+function redacted(error: CliError): CliError {
+  return new CliError(
+    error.code,
+    {
+      what: forTerminal(error.what),
+      why: forTerminal(error.why),
+      next: forTerminal(error.next),
+    },
+    error
+  );
 }
 
 /** The exit code of an interrupt: 128 + SIGINT. */
@@ -127,6 +191,11 @@ function holdRun(): ApplyGuard {
   let stopped = false;
   let endStep: ((error: Error) => void) | undefined;
   let stopsAtOnce = false;
+  // The error the step under way printed last, which an exit after it ends the step with.
+  let reported: CliError | undefined;
+  const stopListening = onCliErrorReported(error => {
+    reported = error;
+  });
   const onSignal = (): void => {
     stopped = true;
     if (stopsAtOnce) endStep?.(new ApplyStopped());
@@ -148,7 +217,10 @@ function holdRun(): ApplyGuard {
     });
   };
   process.exit = (code?: string | number | null): never => {
-    const ended = new StepEndedRun(Number(code ?? process.exitCode ?? 0));
+    const ended = new StepEndedRun(
+      Number(code ?? process.exitCode ?? 0),
+      reported
+    );
     endStep?.(ended);
     throw ended;
   };
@@ -162,6 +234,9 @@ function holdRun(): ApplyGuard {
         endStep = reject;
       });
       stopsAtOnce = atOnce;
+      // Each step starts with nothing printed: an error a step before it
+      // printed is not this one's.
+      reported = undefined;
       try {
         return await Promise.race([work(), ended]);
       } finally {
@@ -171,9 +246,15 @@ function holdRun(): ApplyGuard {
     },
     release() {
       for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+      stopListening();
       putBack();
     },
   };
+}
+
+/** A failure's reason, with what the person does when `node_modules` could not be installed again. */
+export function reinstallFailedReason(reason: string): string {
+  return `${reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`;
 }
 
 /** A failure's reason, in words. */
@@ -237,11 +318,22 @@ function failureOf(
     };
   }
   const ended = error instanceof StepEndedRun && error.code !== 0;
+  // A reused command that printed its error and exited fails the step with that error.
+  const reported =
+    error instanceof StepEndedRun && error.reported !== undefined
+      ? redacted(error.reported)
+      : undefined;
+  if (reported !== undefined) printedByStep.add(reported);
   return {
     step,
-    reason: reasonOf(error),
+    // With its code, so a reader of the result alone can look it up.
+    reason: forTerminal(
+      reported === undefined
+        ? reasonOf(error)
+        : `${reasonOf(reported)} (${reported.code})`
+    ),
     exitCode: ended ? error.code : 1,
-    error,
+    error: reported ?? error,
   };
 }
 
@@ -357,7 +449,7 @@ async function finish(
       failedStep: failure.step,
       reason:
         reinstall === "failed"
-          ? `${failure.reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`
+          ? reinstallFailedReason(failure.reason)
           : failure.reason,
       packages: [],
       health,
@@ -386,8 +478,8 @@ export async function runDatabaseStep(
   context: CommandContext
 ): Promise<StepDone> {
   const project = options.cwd ?? process.cwd();
-  const environment = environmentFolder();
-  if (environment !== undefined && resolve(environment) !== resolve(project)) {
+  const environment = environmentReadElsewhere(project);
+  if (environment !== undefined) {
     return {
       outcome: "left-to-build",
       detail: `the environment files were read from ${environment}, not this project, so its build applies it`,
@@ -499,4 +591,120 @@ export async function runFilesStep(input: {
     outcome: added.length + wrapped.length > 0 ? "done" : "skipped",
     detail: parts.length === 0 ? "nothing to add" : parts.join("; "),
   };
+}
+
+/**
+ * Refuses a record file that leads out of the project, or into `.git` or
+ * `node_modules`, before anything is written to it: the files writer's own
+ * check of the record, run with no files to add, so the access step holds
+ * the record to the same rule whether or not the plugin adds any.
+ */
+async function checkRecordDestination(
+  cwd: string,
+  recordFile: string
+): Promise<void> {
+  const { parse } = await import("@babel/parser");
+  await addProjectFiles({
+    cwd,
+    packageName: "",
+    packageDir: cwd,
+    declaration: {},
+    parser: parse,
+    recordFile,
+  });
+}
+
+/**
+ * The access step: what the plugin was approved to access, for the version
+ * installed, and who approved it, recorded beside the config in the record
+ * file the files step keeps. The file is in the copy the apply took, so a
+ * later failure puts it back as it was.
+ */
+export async function runAccessStep(input: {
+  cwd: string;
+  /** The config `--config` names, read for the database the person is looked up in. */
+  config?: string;
+  packageName: string;
+  /**
+   * The declaration as the installed package has it, checked against the
+   * plan's by the declaration step; undefined for a package without one.
+   */
+  declaration: DeclaredAccess | undefined;
+  /** How the plan was approved. */
+  how: ApprovalWay;
+  /** The record file, from `pluginRecordFile`. */
+  recordFile: string;
+  /** Where who approved is read from: this machine's, unless a test stands in. */
+  sources?: ApproverSources;
+}): Promise<StepDone> {
+  await checkRecordDestination(input.cwd, input.recordFile);
+  const installed = await findInstalledPackage(input.cwd, input.packageName);
+  const version = installed?.manifest.version;
+  const by = await whoApproves(
+    { cwd: input.cwd, config: input.config },
+    input.sources
+  );
+  await writeAccessRecord(
+    input.recordFile,
+    input.packageName,
+    accessRecordOf(
+      typeof version === "string" ? version : null,
+      input.declaration,
+      { ...by, how: input.how }
+    )
+  );
+  return {
+    outcome: "done",
+    detail: `recorded in ${relative(input.cwd, input.recordFile)}, approved by ${approvedByText(by)} (${input.how})`,
+  };
+}
+
+/**
+ * Refuses the installed package where its declaration names other access
+ * than the one the plan was read from and the person approved: an override,
+ * a workspace link or another registry can install another package.json.
+ * Read from that package.json on disk, before anything imports the plugin,
+ * so none of its code runs, at import or in its factory, for access nobody
+ * approved. A package that is not installed, or whose declaration cannot be
+ * read, is refused by the registration's own reader, which also runs before
+ * any import, in its own words.
+ */
+export async function checkInstalledAccess(input: {
+  cwd: string;
+  packageName: string;
+  planned: DeclaredAccess | undefined;
+}): Promise<void> {
+  const found = await findInstalledPackage(input.cwd, input.packageName);
+  if (found === undefined) return;
+  const reading = readPluginPackageDeclaration(found.manifest);
+  if (reading.kind === "invalid" || reading.kind === "newer-format") return;
+  const differences = accessDifferences(input.planned, declarationIn(reading));
+  if (differences.length > 0) {
+    throw pluginAddAccessDiffers(input.packageName, differences);
+  }
+}
+
+/**
+ * Refuses the installed package where it asks for access only the app's
+ * config grants under a plugin name other than its package's, the name the
+ * plan's consent line lists. The name is the one the plugin's own definition
+ * gives it, so this runs once the plugin is read, after `checkInstalledAccess`.
+ */
+export function checkConsentName(input: {
+  packageName: string;
+  /** The name the plugin's own definition gives it, as the config's loader lists it. */
+  pluginName: string;
+  installed: DeclaredAccess | undefined;
+}): void {
+  const asked = CONSENT_KINDS.filter(
+    kind => input.installed?.access?.[kind] === true
+  );
+  if (asked.length > 0 && input.pluginName !== input.packageName) {
+    // The lines the plan named, or would have, for the package's name alone.
+    throw pluginAddConsentNameDiffers(
+      input.packageName,
+      input.pluginName,
+      consentLines(asked, input.packageName, NO_PLUGIN_CONSENT)
+    );
+  }
 }

@@ -6,7 +6,7 @@
  * - Off, and the AI lock with Full stored: 404 for every verb and path under
  *   the door, before anything is started or read.
  * - Open: a browser request from another site is 403; a call with no bearer,
- *   or a cookie alone, is 401 with a bare bearer challenge; a chat-app pass
+ *   or a cookie alone, is 401 with a bare bearer challenge; an AI-app pass
  *   is 401 with `invalid_token`; an expired one asks to be renewed.
  * - Only an authenticated call learns the door's shape: another path is 404,
  *   another verb 405, and `POST /command` runs the operation its body names.
@@ -15,6 +15,13 @@
  * - The body is parsed at the boundary; an operation without the `site` door
  *   gets the very answer an unknown ID gets; one with it runs through the
  *   run path and is answered with its outcome.
+ * - A plan's body is the second form: 2 to 20 operations, the cap answered
+ *   before any is looked up; one without the `site` door makes the whole plan
+ *   an unknown ID's not-found, and a read is refused with its place in the
+ *   error's data alone. Each operation of a plan's answer states what it
+ *   declares that a person's question reads: content, and its permission.
+ *   An API key's plan holding a page-only operation, and an agent's holding
+ *   an act kept for a person, are refused whole, nothing run.
  * - The limits: per address before authentication, the failed-authentication
  *   wait, per credential and per person, each 429 with `Retry-After`, and
  *   503 whenever the limit store cannot answer.
@@ -28,8 +35,11 @@ import {
   memoryCliCredentialStore,
   signedIn,
 } from "../../../auth/cli-credentials/__tests__/memory-store";
+import {
+  CLIENT as AI_APP_CLIENT,
+  EXCHANGE as AI_APP_EXCHANGE,
+} from "../../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../../auth/cli-credentials/service";
-import { signAccessToken } from "../../../auth/jwt/sign";
 import { createErrorResponse } from "../../../auth/middleware/error-response";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
@@ -42,7 +52,11 @@ import {
   type LimitStore,
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
-import { readOperation } from "../../../operations/__tests__/fixtures";
+import type { ApprovalRequests } from "../../../domains/agent-access/approvals/approval-requests";
+import {
+  readOperation,
+  writeOperation,
+} from "../../../operations/__tests__/fixtures";
 import {
   queuedStubRun,
   STUB_EXPORT,
@@ -67,7 +81,6 @@ import type { SiteEnvironment } from "../../../domains/environments/environments
 // A fixture signing key: long enough for HS256, plainly not a real one.
 const SECRET = "fixture-".repeat(6);
 const SITE = "https://site.example";
-const CHAT_APP_PASS_ID = "ncc_00000000000000000000000000000c4a";
 /** An API key the stand-in key authentication accepts, and one it refuses. */
 const GOOD_KEY = "nx_live_fixture_good";
 const BAD_KEY = "nx_live_fixture_bad";
@@ -118,7 +131,7 @@ interface Door {
   siteReadWarnings: string[];
   signIn: string;
   pass: string;
-  chatAppPass: string;
+  aiAppPass: string;
 }
 
 async function doorAt(
@@ -140,6 +153,8 @@ async function doorAt(
     core?: readonly OperationDefinition[];
     /** The site's run record; one holding a single queued run unless said. */
     runs?: OperationRunRecord;
+    /** The site's approval requests, where the test holds runs for approval. */
+    approvals?: () => ApprovalRequests;
   } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
@@ -154,29 +169,23 @@ async function doorAt(
     machine: null,
   });
   if (!pass.ok) throw new Error("pass refused");
-  // Nothing issues chat-app passes yet: a standing row of that purpose, and a
-  // token signed for it, stand in for one the chat-app door will make, so
+  // A real AI-app pass, begun on consent and exchanged for its tokens, so
   // only the door it is for can refuse it.
-  const now = Date.now();
-  await credentialStore.insert({
-    id: CHAT_APP_PASS_ID,
-    purpose: "chat-app-pass",
+  const consent = await credentials.beginAiAppConsent({
     userId: "u1",
-    familyId: CHAT_APP_PASS_ID,
-    parentId: null,
-    agentName: "a chat app",
-    door: "chat-app",
-    machine: null,
-    refreshTokenHash: null,
-    refreshGeneration: 0,
+    connectionId: "connection-1",
+    appName: "An AI app",
+    audience: "https://site.example/admin/api/mcp",
+    ...AI_APP_CLIENT,
     sessionEpoch: 0,
-    createdAt: now,
-    lastUsedAt: null,
-    idleEndsAt: null,
-    endsAt: now + 60 * 60 * 1000,
-    revokedAt: null,
-    revokedReason: null,
   });
+  if (!consent.ok) throw new Error("consent refused");
+  const aiApp = await credentials.issueAiAppPass(
+    consent.grantCode,
+    AI_APP_EXCHANGE,
+    ["https://site.example/admin/api/mcp"]
+  );
+  if (!aiApp.ok) throw new Error("AI-app pass refused");
   const limits = createCommandDoorLimits({
     store: options.store ?? createMemoryLimitStore(),
     secret: SECRET,
@@ -216,6 +225,7 @@ async function doorAt(
     roles: [],
     keyHoldsSuperAdmin: false,
     apiKeyId: "k1",
+    forAgent: false,
   };
   let started = 0;
   let siteStateReads = 0;
@@ -262,6 +272,9 @@ async function doorAt(
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
       runs: () => options.runs ?? runRecord(),
+      ...(options.approvals === undefined
+        ? {}
+        : { approvals: options.approvals }),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
       actorFor: caller =>
@@ -325,12 +338,7 @@ async function doorAt(
     siteReadWarnings,
     signIn: signIn.accessToken,
     pass: pass.accessToken,
-    chatAppPass: await signAccessToken(
-      { sub: "u1", cid: CHAT_APP_PASS_ID },
-      SECRET,
-      900,
-      "chatAppPass"
-    ),
+    aiAppPass: aiApp.accessToken,
   };
 }
 
@@ -448,9 +456,9 @@ describe("the command door while it is open", () => {
     }
   });
 
-  it("refuses a chat-app pass and a token it never issued, 401 with invalid_token", async () => {
+  it("refuses an AI-app pass and a token it never issued, 401 with invalid_token", async () => {
     const door = await doorAt("full");
-    for (const token of [door.chatAppPass, "not-a-token"]) {
+    for (const token of [door.aiAppPass, "not-a-token"]) {
       const response = await door.call("POST", bearer(token));
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toBe(
@@ -538,16 +546,14 @@ describe("the command door's limits", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const door = await doorAt("full");
     for (let i = 0; i < 9; i++) {
-      expect((await door.call("POST", bearer(door.chatAppPass))).status).toBe(
+      expect((await door.call("POST", bearer(door.aiAppPass))).status).toBe(
         401
       );
     }
     // A call with no bearer is no authentication attempt, and counts nothing.
     expect((await door.call("POST")).status).toBe(401);
     expect((await door.call("POST", bearer(door.signIn))).status).toBe(404);
-    expect((await door.call("POST", bearer(door.chatAppPass))).status).toBe(
-      401
-    );
+    expect((await door.call("POST", bearer(door.aiAppPass))).status).toBe(401);
     const waiting = await door.call("POST", bearer(door.signIn));
     expect(waiting.status).toBe(429);
     expect(waiting.headers.get("retry-after")).toBe("1");
@@ -819,6 +825,336 @@ describe("the command door's runs", () => {
   });
 });
 
+/** A change the site door offers, with a plan, answering the id it was given. */
+const SITE_PUBLISH = writeOperation({
+  id: "fixture.publish",
+  command: ["fixture", "publish"],
+  input: z.object({ id: z.string() }),
+  output: z.object({ id: z.string() }),
+  examples: [{ summary: "Publish one", input: { id: "1" } }],
+  plan: () => Promise.resolve({ steps: ["Publish"], triggers: [], target: {} }),
+  run: (_context, input) =>
+    Promise.resolve({ id: (input as { id: string }).id }),
+});
+
+/** A plan's body of `count` publishes. */
+const publishes = (count: number) => ({
+  plan: Array.from({ length: count }, (_, index) => ({
+    operation: SITE_PUBLISH.id,
+    input: { id: String(index) },
+  })),
+});
+
+describe("the command door's plans", () => {
+  it("takes a plan's body beside the single form, and refuses a body mixing the two or an item of another shape, 400", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const ran = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      publishes(2)
+    );
+    expect(ran.status).toBe(200);
+    expect(await ran.json()).toMatchObject({
+      status: "done",
+      exitCode: 0,
+      results: [
+        { operation: SITE_PUBLISH.id, status: "done", result: { id: "0" } },
+        { operation: SITE_PUBLISH.id, status: "done", result: { id: "1" } },
+      ],
+    });
+    expect(door.rows.map(row => row.outcome)).toEqual(["done", "done"]);
+
+    // Two valid operations, one of them carrying a field an item does not
+    // take: refused for that field alone, as the same plan without it runs.
+    const withExtra = publishes(2);
+    const extra = {
+      plan: [withExtra.plan[0], { ...withExtra.plan[1], dryRun: true }],
+    };
+    for (const body of [
+      { ...publishes(2), operation: SITE_PUBLISH.id },
+      extra,
+    ]) {
+      const response = await door.call(
+        "POST",
+        bearer(door.signIn),
+        undefined,
+        body
+      );
+      expect(response.status, JSON.stringify(body)).toBe(400);
+      expect((await errorOf(response)).code).toBe("INVALID_INPUT");
+    }
+    const without = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      withExtra
+    );
+    expect(without.status).toBe(200);
+  });
+
+  it("refuses a plan of one or of twenty-one operations naming the cap, before any operation is looked up", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    for (const count of [1, 21]) {
+      const body = publishes(count);
+      // An unknown ID among them: the cap answers first, never its not-found.
+      body.plan[0] = { operation: "fixture.nothing", input: { id: "0" } };
+      const response = await door.call(
+        "POST",
+        bearer(door.signIn),
+        undefined,
+        body
+      );
+      expect(response.status, String(count)).toBe(400);
+      const error = await errorOf(response);
+      expect(error.code).toBe("INVALID_INPUT");
+      expect(error.message).toMatch(/20 operations/);
+    }
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers a plan holding an operation without the site door exactly as an unknown ID, naming no place in the plan", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const plan = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: LOCAL_ONLY, input: {} },
+      ],
+    });
+    const unknown = await door.call("POST", bearer(door.signIn));
+    expect(plan.status).toBe(404);
+    const strip = (error: Record<string, unknown>) => ({
+      ...error,
+      requestId: undefined,
+    });
+    expect(strip(await errorOf(plan))).toEqual(strip(await errorOf(unknown)));
+    expect(door.rows).toEqual([]);
+  });
+
+  it("refuses a read in a plan as invalid input, its place only in the error's data", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: SITE_READ, input: {} },
+      ],
+    });
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as {
+      error: { code: string; message: string; data?: unknown };
+    };
+    expect(body.error.code).toBe("INVALID_INPUT");
+    expect(body.error.data).toEqual({ planItems: [1] });
+    expect(body.error.message).toContain("`nextly fixture read`");
+    expect(body.error.message).not.toMatch(/\d/);
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers each operation of a plan with what it declares that a person's question reads: content, and its permission", async () => {
+    // A delete of content: the one a person's own run types the site's name for, which the
+    // command line can tell only from what the site states, holding no declaration of it.
+    const contentDelete = writeOperation({
+      id: "fixture.delete",
+      command: ["fixture", "delete"],
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string() }),
+      examples: [{ summary: "Delete one", input: { id: "1" } }],
+      effects: {
+        destroys: true,
+        idempotent: true,
+        outside: false,
+        spendsAi: false,
+      },
+      content: "write",
+      permission: { kind: "permission", name: "delete-posts" },
+      plan: () =>
+        Promise.resolve({
+          steps: ["Delete"],
+          triggers: [],
+          target: {},
+          removesForGood: false,
+        }),
+      run: (_context, input) =>
+        Promise.resolve({ id: (input as { id: string }).id }),
+    });
+    const door = await doorAt("full", { core: [SITE_PUBLISH, contentDelete] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: contentDelete.id, input: { id: "2" } },
+      ],
+      dryRun: true,
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      items: {
+        operation: string;
+        declared?: unknown;
+        plan: { effects?: { destroys?: boolean } };
+      }[];
+    };
+    expect(body.items.map(each => [each.operation, each.declared])).toEqual([
+      [
+        SITE_PUBLISH.id,
+        { permission: { kind: "permission", name: "publish-posts" } },
+      ],
+      [
+        contentDelete.id,
+        {
+          content: "write",
+          permission: { kind: "permission", name: "delete-posts" },
+        },
+      ],
+    ]);
+    expect(body.items.map(each => each.plan.effects?.destroys)).toEqual([
+      false,
+      true,
+    ]);
+    expect(door.rows).toEqual([]);
+  });
+
+  it("refuses an API key's whole plan holding an operation that runs only once approved on the page, which a key's run never waits for", async () => {
+    // Page-only: critical, the site's door alone, run only from the page's decision.
+    const pageOnly = writeOperation({
+      id: "fixture.page-only",
+      command: ["fixture", "page-only"],
+      level: "critical",
+      doors: ["site"],
+      pageOnly: true,
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string() }),
+      examples: [{ summary: "Ask once", input: { id: "1" } }],
+      plan: () => Promise.resolve({ steps: ["Ask"], triggers: [], target: {} }),
+      run: (_context, input) =>
+        Promise.resolve({ id: (input as { id: string }).id }),
+    });
+    const door = await doorAt("full", { core: [SITE_PUBLISH, pageOnly] });
+    const response = await door.call("POST", bearer(GOOD_KEY), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: pageOnly.id, input: { id: "2" } },
+      ],
+    });
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as {
+      error: { code: string; data?: unknown };
+    };
+    expect(body.error.code).toBe("APPROVALS_NOT_AVAILABLE");
+    expect(body.error.data).toEqual({ planItems: [1] });
+    // The publish planned before it never ran: the refused operation's own row alone.
+    expect(door.rows.map(row => row.outcome)).toEqual(["refused"]);
+  });
+
+  it("refuses an agent's whole plan holding an act kept for a person, and runs the same plan for the person's own sign-in", async () => {
+    const personOnly = writeOperation({
+      id: "fixture.approve",
+      command: ["fixture", "approve"],
+      personOnly: true,
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string() }),
+      examples: [{ summary: "Approve one", input: { id: "1" } }],
+      plan: () =>
+        Promise.resolve({ steps: ["Approve"], triggers: [], target: {} }),
+      run: (_context, input) =>
+        Promise.resolve({ id: (input as { id: string }).id }),
+    });
+    const door = await doorAt("full", { core: [SITE_PUBLISH, personOnly] });
+    const plan = {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: personOnly.id, input: { id: "2" } },
+      ],
+    };
+    const agent = await door.call("POST", bearer(door.pass), undefined, plan);
+    expect(agent.status).toBe(403);
+    const body = (await agent.json()) as {
+      error: { code: string; data?: unknown };
+    };
+    expect(body.error.code).toBe("OPERATION_KEPT_FOR_PERSON");
+    expect(body.error.data).toEqual({ planItems: [1] });
+    expect(door.rows.map(row => row.outcome)).toEqual(["refused"]);
+
+    const person = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      plan
+    );
+    expect(person.status).toBe(200);
+    expect(await person.json()).toMatchObject({ status: "done" });
+    expect(door.rows.map(row => row.outcome)).toEqual([
+      "refused",
+      "done",
+      "done",
+    ]);
+  });
+});
+
+/** An obviously fake key: never a real provider's. */
+const FAKE_KEY = "FAKE-door-key-0000000000000000";
+
+/** An operation that takes a secret input, at `level`, answering only that it ran. */
+function secretSave(level: "change" | "critical") {
+  return writeOperation({
+    id: "fixture.keys-save",
+    command: ["fixture", "keys-save"],
+    input: z.object({ provider: z.string(), key: z.string().min(8) }),
+    output: z.object({ saved: z.boolean() }),
+    examples: [
+      {
+        summary: "Save a key",
+        input: { provider: "openai", key: "YOUR-KEY-HERE" },
+      },
+    ],
+    level,
+    secretInputs: [{ field: "key", env: "FIXTURE_KEY" }],
+    run: () => Promise.resolve({ saved: true }),
+  });
+}
+
+describe("the command door and a secret input", () => {
+  it("runs it and answers without echoing it, keeping it out of the Activity row", async () => {
+    const door = await doorAt("full", { core: [secretSave("change")] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: FAKE_KEY },
+    });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(JSON.parse(text)).toMatchObject({ result: { saved: true } });
+    expect(text).not.toContain(FAKE_KEY);
+    expect(JSON.stringify(door.rows)).not.toContain(FAKE_KEY);
+  });
+
+  it("refuses bad input naming the field, never what was sent", async () => {
+    const door = await doorAt("full", { core: [secretSave("change")] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: "FAKE" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain('"FAKE"');
+  });
+
+  it("never holds such a run for approval, so no request keeps the secret", async () => {
+    const hold = vi.fn(() => Promise.reject(new Error("must not be held")));
+    // Only `hold` is reached by a run; the rest of the requests' service is never asked here.
+    const approvals = { hold } as unknown as ApprovalRequests;
+    const door = await doorAt("full", {
+      core: [secretSave("critical")],
+      siteState: { ...STAGING_SITE, environment: "production" },
+      approvals: () => approvals,
+    });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: FAKE_KEY },
+    });
+    expect(response.status).toBe(403);
+    expect(hold).not.toHaveBeenCalled();
+    expect(await response.text()).not.toContain(FAKE_KEY);
+  });
+});
+
 describe("the command door's discovery document", () => {
   /** The document a GET answers with, the site's version read as written. */
   async function documentOf(response: Response) {
@@ -842,6 +1178,7 @@ describe("the command door's discovery document", () => {
       {
         "limits": {
           "files": "none",
+          "planOperations": 20,
           "requestBytes": 1048576,
         },
         "nextly": {

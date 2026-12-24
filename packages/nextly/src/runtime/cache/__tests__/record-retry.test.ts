@@ -16,6 +16,7 @@ import {
 import {
   FIRST_RETRY_DELAY_MS,
   holdFailedRecord,
+  holdFailedStaleMark,
   MAX_RETRY_DELAY_MS,
   READ_RETRY_WAIT_MS,
   retryFailedRecordsAtRead,
@@ -410,6 +411,34 @@ describe("a record the ledger refused", () => {
       await vi.advanceTimersByTimeAsync(MAX_RETRY_DELAY_MS);
     }
     expect(refusals().size).toBe(0);
+  });
+
+  it("keeps a refused expiry for the next ledger when the ledger is withdrawn as a retry begins", async () => {
+    ledgerThat(() => "refuse");
+    holdFailedRecord(["posts"]);
+    // Due, without the timer firing: a read starts the retry.
+    vi.setSystemTime(Date.now() + FIRST_RETRY_DELAY_MS);
+    const reading = retryFailedRecordsAtRead();
+    // Withdrawn while that retry waits on its first step.
+    withdrawTagExpiryLedger();
+    await reading;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(takePendingExpiries()).toContain("posts");
+  });
+
+  it("keeps a stale mark given up as an expiry for the next ledger when the ledger is withdrawn as its retry resumes", async () => {
+    ledgerThat(() => "ok");
+    // A refused one-second mark whose window ended before any retry.
+    holdFailedStaleMark(["posts"], 1, Date.now() - 5_000);
+    vi.setSystemTime(Date.now() + FIRST_RETRY_DELAY_MS);
+    const reading = retryFailedRecordsAtRead();
+    // Withdrawn after the mark was given up, before its expiry is recorded.
+    withdrawTagExpiryLedger();
+    await reading;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(takePendingExpiries()).toContain("posts");
   });
 
   it("does not let a stuck call of a withdrawn ledger hold back the one installed after it", async () => {

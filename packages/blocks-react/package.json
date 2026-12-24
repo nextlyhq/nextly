@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/blocks-react",
-  "version": "0.0.2-alpha.92",
+  "version": "0.0.2-alpha.106.1",
   "description": "The React Server Component renderer for Nextly block documents, usable with or without the CMS.",
   "license": "MIT",
   "repository": {
@@ -46,6 +46,11 @@
       "types": "./dist/form-send.d.ts",
       "import": "./dist/form-send.mjs",
       "default": "./dist/form-send.mjs"
+    },
+    "./soft-link": {
+      "types": "./dist/soft-link.d.ts",
+      "import": "./dist/soft-link.mjs",
+      "default": "./dist/soft-link.mjs"
     },
     "./icons/lucide": {
       "types": "./dist/icons/lucide.d.ts",

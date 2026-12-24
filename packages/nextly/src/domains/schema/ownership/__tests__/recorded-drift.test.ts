@@ -241,11 +241,17 @@ describe("withoutRecordedPluginElements", () => {
     });
   });
 
-  it.each([
-    ["the file does not describe the table before it", { before: snapshot() }],
-    ["the file does not describe the table after it", { target: snapshot() }],
-  ])("keeps the parts where %s", (_why, overrides) => {
-    expect(namesOf(leftOut(overrides))).toEqual(KEPT_WHOLE);
+  it("keeps the parts where the file does not describe the table after it", () => {
+    expect(namesOf(leftOut({ target: snapshot() }))).toEqual(KEPT_WHOLE);
+  });
+
+  it("leaves the parts out of a table the file brings into the history, as an adopting file does", () => {
+    // A Schema Builder save's adopting file describes the table after it only, without the
+    // plugin's parts; on a database that already holds the table they are not the file's drift.
+    expect(namesOf(leftOut({ before: snapshot() }))).toEqual({
+      columns: ["id", "title"],
+      indexes: ["title_idx"],
+    });
   });
 
   it("keeps the part a statement names, in any case, and leaves the other out", () => {

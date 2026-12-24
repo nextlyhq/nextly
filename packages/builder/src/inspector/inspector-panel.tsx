@@ -115,6 +115,7 @@ import { PanelFoldsProvider } from "./panel-folds-context";
 import { PanelOptionItems } from "./panel-options";
 import {
   advancedEntries,
+  arrangeEntries,
   contentEntries,
   styleEntries,
 } from "./settings-entries";
@@ -140,10 +141,12 @@ import {
   type SettingsFilter,
   type StoredStyles,
 } from "./settings-index";
+import { arrangeCssProperties } from "./style-inspector/css-properties";
 import { blockStyleEntries } from "./style-inspector/look-tiles-view";
 import { stateLabel } from "./style-inspector/state-switcher";
 import { inspectStyle } from "./style-inspector/style-inspector";
 import { breakpointLabel } from "./style-inspector/style-provenance-indicators";
+import { textStyleEntries } from "./style-inspector/text-style-picker";
 import { placedDefinition } from "./variant-picker";
 
 // What the panel takes, the style state it edits, the Content and Style tabs,
@@ -1097,27 +1100,49 @@ function blockEntries(
 ): SettingEntry[] {
   const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
+  const shared = at.reported?.shared === true;
+  // The sections as the Style tab draws them, placed by the one rule it
+  // places them by: where Arrange and the Text style picker are drawn.
+  const drawn = arrangeCssProperties(sections, {
+    blockType: shared ? undefined : node?.type,
+    arranges: at.reported?.arranges,
+    added: at.reported?.added,
+    kept: at.reported?.kept,
+  }).sections;
+  const style = styleEntries(
+    sections,
+    block,
+    shortcutsAt(node, at),
+    parent,
+    at.flow,
+    // Whether Arrange owns the space rows, as the open Style tab reads it.
+    at.reported?.arranges,
+    // What the author added there, and what stays where it was drawn.
+    { added: at.reported?.added, kept: at.reported?.kept },
+    // Where the open Style tab draws the Width field.
+    at.reported?.widthPlace,
+    family
+  );
   return [
     ...contentEntries(block, node, at.breakpoints),
-    ...styleEntries(
-      sections,
-      block,
-      shortcutsAt(node, at),
-      parent,
-      at.flow,
-      // Whether Arrange owns the space rows, as the open Style tab reads it.
-      at.reported?.arranges,
-      // What the author added there, and what stays where it was drawn.
-      { added: at.reported?.added, kept: at.reported?.kept },
-      // Where the open Style tab draws the Width field.
-      at.reported?.widthPlace,
-      family
+    // Arrange, drawn above Layout's rows.
+    ...arrangeEntries(drawn, sections, node?.type),
+    ...style,
+    // The Text section's "Text style", drawn above its rows.
+    ...textStyleEntries(
+      node,
+      at.library,
+      drawn.find(section => section.key === TEXT_SECTION),
+      shared
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
     // The "Applied style" row, drawn under the Style tab's bar.
     ...blockStyleEntries(at.editor, at.library),
   ];
 }
+
+/** The Style tab's Text section, whose lead is the Text style picker. */
+const TEXT_SECTION = "typography";
 
 /** Where the selected block is edited, for what the filter keeps of it. */
 /** What the panel holds that a block's settings are read against. */

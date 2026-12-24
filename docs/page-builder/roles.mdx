@@ -41,6 +41,35 @@ A block placed from a saved section, a duplicate of a block the page already hol
 copy of a page bring their design whole: placing them needs only **Build with approved
 sections and components**.
 
+## In the editor
+
+The page editor reads the same permissions when it opens, and holds what a role may not
+change instead of letting the save refuse it. A held control stays where it is, disabled,
+with a line that says why and who to ask, such as "Your role can change words and images.
+Ask your designer to change the layout."
+
+| Without                                         | What the editor holds                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Change words, images and links**              | A block's Content tab and the settings it puts on its Advanced tab and **Never quote in search results**                                         |
+| **Build with approved sections and components** | Adding, moving, duplicating or removing a block, by any way, is refused with the reason                                                          |
+| **Change layout and spacing**                   | **Hide on**                                                                                                                                      |
+| **Use custom values**                           | Nothing is disabled: a value typed in place of one of the site's named values is refused as it's entered, with the reason, and named values stay |
+| **Edit the design system**                      | The Design panel, read-only with the reason                                                                                                      |
+| **Edit code**                                   | The block's HTML id, classes and attributes; custom CSS and page code don't show                                                                 |
+
+Style controls stay usable wherever a role may set some of what they set. Picking one of
+the site's named values, a spacing step included, is changing words and images, so a
+client role can still pick one; a value of its own for spacing or layout is refused as
+it's entered, with the reason. A Style section is disabled only where the role may set
+none of it.
+
+A block that brings its own inspector follows the same rule: it's disabled only where the
+role may change none of the settings the block declares, and each change made in it is
+judged as it's made.
+
+An edit no control covers, such as a key, a paste or a drag, is refused the same way, with
+the reason, before it reaches the page.
+
 ## Publishing
 
 Publishing is not a seventh permission: it is each collection's own **Can publish** level,
@@ -59,8 +88,16 @@ before.
 
 On the first start, or `nextly migrate`, after upgrading, every existing role that may create or
 update a collection with a Page Builder field gets all six, so nobody can do less, or more, than
-before. Admin, Editor and Author hold them as part of their presets; Viewer holds none. Take
-one away from a role and it stays away: the grant happens once.
+before. Admin and Editor hold all six as part of their presets, so either can change the site's
+design and publish a design change; a new Author holds five — **Edit the design system** is not
+among its presets, so a new Author reads Design read-only and cannot publish a design change;
+Viewer holds none. An Author role from before this change keeps the design system it had: a
+preset role that holds **Edit the design system** keeps it when the presets are re-applied, and
+taking it away by hand keeps it away. The grant to whoever may change the site's design happens
+once, on the boot that first creates the permission. A role that should hold the design system
+and doesn't gets it granted by an administrator, or starts from a copy of Author — and a copy
+made from Author starts without **Edit the design system**, so enable it on the copy before
+saving.
 
 ## Roles you make afterwards
 

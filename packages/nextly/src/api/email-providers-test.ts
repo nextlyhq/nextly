@@ -22,6 +22,7 @@ import { testSendRecipientOf } from "../domains/email/test-send-recipient";
 import type { UserService } from "../domains/users/services/user-service";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { EmailProviderService } from "../services/email/email-provider-service";
 
 import { respondAction } from "./response-shapes";
@@ -73,7 +74,7 @@ const testProviderSchema = z.object({
  *
  * Response: `{ "data": { "success": boolean, "error"?: string } }`
  */
-export const POST = withErrorHandler(
+const handlePost = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.emailProviders.sendTest.anyOf,
@@ -133,3 +134,6 @@ export const POST = withErrorHandler(
     return respondAction("Test email dispatched.", { result });
   }
 );
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);

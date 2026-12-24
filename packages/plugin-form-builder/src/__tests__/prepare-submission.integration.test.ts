@@ -53,7 +53,7 @@ describe("a submission written straight to the collection", () => {
         status: "published",
       },
     });
-    const formId = (form as { item: { id: string } }).item.id;
+    const formId = (form as unknown as { item: { id: string } }).item.id;
 
     // The write `nextly.forms.submit()` performs, with markup, an undeclared
     // key and a value needing coercion. Core's own sanitizer cannot reach any
@@ -72,7 +72,7 @@ describe("a submission written straight to the collection", () => {
       },
     });
 
-    const id = (created as { item: { id: string } }).item.id;
+    const id = (created as unknown as { item: { id: string } }).item.id;
     const stored = (await current.nextly.findByID({
       collection: "form-submissions",
       id,
@@ -106,7 +106,7 @@ describe("a submission written straight to the collection", () => {
         status: "published",
       },
     });
-    const formId = (form as { item: { id: string } }).item.id;
+    const formId = (form as unknown as { item: { id: string } }).item.id;
     const row = () => ({
       form: formId,
       data: { email: "not-an-email" },
@@ -118,7 +118,9 @@ describe("a submission written straight to the collection", () => {
       collection: "form-submissions",
       data: asPluginSubmission(row(), { keepAsEvidence: true }),
     });
-    expect((created as { item: { id: string } }).item.id).toBeTruthy();
+    expect(
+      (created as unknown as { item: { id: string } }).item.id
+    ).toBeTruthy();
 
     // The control: the same row, unmarked, is refused. Without it the test
     // would pass on a collection that never validated anything.
@@ -142,7 +144,7 @@ describe("a submission written straight to the collection", () => {
         status: "published",
       },
     });
-    const formId = (form as { item: { id: string } }).item.id;
+    const formId = (form as unknown as { item: { id: string } }).item.id;
 
     await expect(
       current.nextly.create({

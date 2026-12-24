@@ -56,6 +56,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
+import { startSchemaChangeCatchUp } from "../domains/schema/journal/catch-up-in-flight";
 import {
   markSchemaChanged,
   SCHEMA_VERSION_READ_INTERVAL_MS,
@@ -279,10 +280,20 @@ export interface VersionBeforeLoading {
  * what it reads, since the read is fresh.
  */
 export async function versionBeforeLoading(
-  adapter: DrizzleAdapter
+  adapter: DrizzleAdapter,
+  /**
+   * `newDatabase`: the start found the database empty and sets it up itself
+   * (`init/new-database-at-start`). Its version's table is not there yet, so
+   * nothing is read and the version is unknown, as a failed read leaves it,
+   * without the failure a read would report.
+   */
+  options: { newDatabase?: boolean } = {}
 ): Promise<VersionBeforeLoading> {
   const marks = served().marks;
-  const seq = await storedSchemaSeq(adapter, { fresh: true });
+  const seq =
+    options.newDatabase === true
+      ? undefined
+      : await storedSchemaSeq(adapter, { fresh: true });
   return { seq, marks };
 }
 
@@ -343,6 +354,19 @@ export async function withCurrentSchema<T>(
 }
 
 /**
+ * When a version this copy did not load from moved the schema, maybe by a
+ * deploy's `nextly migrate`, the super admins hear of it, in the background
+ * so no request waits. The first read of a process counts as its start,
+ * caught up once per process however the site was started.
+ */
+function catchUpWhenMoved(seq: number, known: number | undefined): void {
+  if (seq === known) return;
+  // In the background, kept alive past the response and tracked: the
+  // notices it writes are no part of serving a request.
+  startSchemaChangeCatchUp(known === undefined ? "start" : "version-moved");
+}
+
+/**
  * Read the stored version and, where it is not the one the definitions were
  * loaded at, load them again; the version is advanced only once they loaded.
  * Always settles `readAt` and `database`, so a failure (a read, or a reload)
@@ -382,6 +406,7 @@ async function followStoredVersion(
       state.inSync = await loadDefinitionsAgain();
       if (state.inSync) state.seq = seq;
       else if (state.database !== adapter) state.seq = undefined;
+      catchUpWhenMoved(seq, known);
     } catch {
       // The reload could not run at all: kept as a failed read, served as
       // before and tried again after the interval.

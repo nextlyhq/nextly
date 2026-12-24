@@ -35,6 +35,7 @@ import { Input, Tabs, TabsContent, TabsList, TabsTrigger } from "@nextlyhq/ui";
 import { Search } from "lucide-react";
 import * as React from "react";
 
+import { DesignHeldForRoleContext } from "../editor-rights";
 import { useDesignFolds, type FirstGroup } from "../shared/group-folds";
 
 import {
@@ -438,6 +439,8 @@ export function DesignPanel({
   frame?: (tabs: React.ReactNode) => React.ReactNode;
 }): React.JSX.Element {
   const fontsOpen = fonts !== undefined && view.current === FONTS_SCREEN_VIEW;
+  // Why the panel is read-only for the person's role, said under its title.
+  const designHeld = React.useContext(DesignHeldForRoleContext);
   // The screen opens from Type, so Type is the tab under it and the one the
   // way back returns to.
   const current = fontsOpen ? "type" : designViewOf(view.current);
@@ -542,6 +545,11 @@ export function DesignPanel({
               />
             </div>
           </div>
+          {/* Why the panel is read-only, for a role that can't change the
+              site's design. */}
+          {designHeld === undefined ? null : (
+            <p className="nx-pb-design__held-reason">{designHeld}</p>
+          )}
           <div ref={setChangesSlot} style={CHANGES_ROW} />
           <TabsList
             aria-label={EDITOR_WORDS.design}

@@ -4,8 +4,11 @@
  * @module cli/errors/messages
  */
 
+import { homedir } from "node:os";
+
 import { immediateMessage } from "../../errors/describe-error";
-import type { NextlyError } from "../../errors/nextly-error";
+import { NextlyError } from "../../errors/nextly-error";
+import { redactCredentialsInText } from "../../observability/mask-emails";
 
 /** How far a cause chain is followed: the database path alone nests four deep. */
 const MAX_DEPTH = 5;
@@ -33,7 +36,7 @@ export function deepestMessage(cause: unknown): string | undefined {
  * For an error no code anticipated: the message says where it failed and the cause what failed,
  * and a cause that repeats the message, or is part of it, is dropped.
  */
-export function messageWithCause(message: string, cause: unknown): string {
+function messageWithCause(message: string, cause: unknown): string {
   const deepest = deepestMessage(cause);
   if (deepest === undefined || message.includes(deepest)) return message;
   if (deepest.includes(message)) return deepest;
@@ -104,4 +107,70 @@ export function contextParts(
     typeof next === "string"
     ? { what, why, next }
     : undefined;
+}
+
+/**
+ * The codes whose public message is generic on purpose ("Server configuration error.", "An
+ * unexpected error occurred."): what to change is in their `logMessage`, which the person running
+ * a command is the one to read.
+ */
+const OPERATOR_WORDED_CODES: ReadonlySet<string> = new Set([
+  "INTERNAL_ERROR",
+  "CONFIGURATION_ERROR",
+]);
+
+/**
+ * The headline a terminal gives `error`: an internal or configuration error's `logMessage`, and
+ * any other error's own message, which for every other code is the sentence written for its
+ * reader.
+ */
+function operatorHeadline(error: unknown): string {
+  if (
+    NextlyError.is(error) &&
+    OPERATOR_WORDED_CODES.has(error.code) &&
+    error.logMessage
+  ) {
+    return error.logMessage;
+  }
+  return immediateMessage(error);
+}
+
+/**
+ * `text` as a terminal may print it: every credential redacted as a log line's are
+ * (`redactCredentialsInText`), and the home folder shortened to `~`, so a path keeps its meaning
+ * without naming the account.
+ */
+export function forTerminal(text: string, home: string = homedir()): string {
+  const redacted = redactCredentialsInText(text);
+  if (home === "" || home === "/") return redacted;
+  const folder = home.replace(/[/\\]+$/, "");
+  // The folder itself, not the start of a longer name: `/Users/adam` is not under `/Users/ada`.
+  return redacted.replace(
+    new RegExp(`${escapeForRegExp(folder)}(?![\\w.-])`, "g"),
+    "~"
+  );
+}
+
+/** `text` with every character a regular expression reads specially escaped. */
+function escapeForRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * What a terminal says a failure was: its operator headline (`operatorHeadline`) with the deepest
+ * cause after it, through {@link forTerminal}. A thrown value's `message` alone is a
+ * `NextlyError`'s public message, which for a configuration error is only "Server configuration
+ * error.", so a hook stopped by a Next.js outside its range said nothing of what to install.
+ */
+export function operatorMessage(
+  error: unknown,
+  options: { home?: string } = {}
+): string {
+  return forTerminal(
+    messageWithCause(
+      operatorHeadline(error),
+      error instanceof Error ? error.cause : undefined
+    ),
+    options.home
+  );
 }

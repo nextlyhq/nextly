@@ -32,6 +32,13 @@ import { addOperationCommands, builtOperationOf } from "../render/build";
  */
 const REGISTERED_BY_HAND: readonly string[] = [
   "add",
+  // Moves onto the list once an operation's run can end with its result and
+  // exit 2, as a test whose checks failed does; it keeps the ID `ai.test`.
+  "ai test",
+  // Each runs more than one operation, or reads core's AI status beside the AI package's
+  // settings, so neither is one operation; their IDs are `ai.setup` and `ai.status`.
+  "ai setup",
+  "ai status",
   "build",
   "codemods run",
   "db:sync",
@@ -46,6 +53,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "init",
   "login",
   "logout",
+  // A server for coding tools that serves many operations over one connection, so not one.
+  "mcp",
   "media make-thumbnails",
   "media move-uploads",
   "media orphans",
@@ -61,13 +70,16 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "migrate:resolve",
   "migrate:status",
   "permissions:cleanup",
+  // Sends several operations in one call, so not one operation itself.
+  "plan run",
   "plugins add",
-  "plugins info",
   "plugins install",
-  "plugins list",
   "plugins uninstall",
+  // Moves onto the list with `plugins add`, whose plan and apply it runs.
+  "plugins update",
   "prune",
   "repair-columns",
+  "setup token",
   "setup-token",
   "sync",
   // Judged per collection by the trash, which needs a permission named from the collection each
@@ -75,7 +87,6 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "trash empty",
   "trash list",
   "trash restore",
-  "upgrade",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",

@@ -404,6 +404,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     "each row is a command-line sign-in waiting to be approved, for ten minutes"
   ),
   nextly_cache_tag_expiries: RUNTIME("cache invalidation marks"),
+  nextly_cache_tag_stale_marks: RUNTIME("cache stale-while-revalidate marks"),
   nextly_spent_challenges: RUNTIME("sign-in challenges already used"),
   nextly_schema_owners: RUNTIME(
     "which plugin owns which table or column on this database"
@@ -801,6 +802,9 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
   nextly_held_writes: RUNTIME(
     "what a running data run's writes held back until it ends, removed when it does"
   ),
+  nextly_approval_requests: RUNTIME(
+    "runs held for a person's approval, with the inputs they would run with until they end, so no backup or copy carries a pending request"
+  ),
   nextly_events: RUNTIME(
     "the event outbox, with plugins' own payloads, which core cannot read"
   ),
@@ -836,6 +840,17 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "target_slug",
       "entry_id",
       "pinned_at",
+    ]),
+  },
+  nextly_recent_items: {
+    why: "what each person opened last",
+    columns: each("personal", [
+      "id",
+      "user_id",
+      "target_type",
+      "target_slug",
+      "entry_id",
+      "opened_at",
     ]),
   },
   nextly_dashboard_preferences: {

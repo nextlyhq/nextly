@@ -27,6 +27,7 @@ function Controlled(props: {
   initial: BuilderField;
   kind?: BuilderKind;
   readOnly?: boolean;
+  uniqueChangeable?: boolean;
   onChange?: (next: BuilderField) => void;
 }) {
   const [field, setField] = useState<BuilderField>(props.initial);
@@ -35,6 +36,7 @@ function Controlled(props: {
       field={field}
       kind={props.kind ?? "collection"}
       readOnly={props.readOnly}
+      uniqueChangeable={props.uniqueChangeable}
       onChange={next => {
         setField(next);
         props.onChange?.(next);
@@ -51,6 +53,94 @@ describe("FieldEditorSheet — AdvancedTab", () => {
     await user.click(screen.getByRole("switch", { name: /^unique$/i }));
     const last = onChange.mock.lastCall?.[0] as BuilderField;
     expect(last.advanced?.unique).toBe(true);
+  });
+
+  // A collection's slug is unique through an index its table is made with, whatever the field
+  // says, so its switch shows that and cannot be turned off. Its title's Unique is the person's.
+  it("shows a collection's built-in slug as always unique, and leaves its title switchable", () => {
+    const slug: BuilderField = {
+      ...f,
+      id: "system_slug",
+      name: "slug",
+      label: "Slug",
+      isSystem: true,
+    };
+    const { unmount } = render(<Controlled initial={slug} />);
+    const sw = screen.getByRole("switch", { name: /^unique$/i });
+    expect(sw).toBeChecked();
+    expect(sw).toBeDisabled();
+    expect(
+      screen.getByText("Every entry's slug is unique.")
+    ).toBeInTheDocument();
+    unmount();
+
+    const title: BuilderField = {
+      ...f,
+      id: "system_title",
+      name: "title",
+      label: "Title",
+      isSystem: true,
+    };
+    render(<Controlled initial={title} />);
+    const titleSwitch = screen.getByRole("switch", { name: /^unique$/i });
+    expect(titleSwitch).not.toBeChecked();
+    expect(titleSwitch).not.toBeDisabled();
+  });
+
+  // A read-only field whose Unique is still the person's (a collection's built-in title): Unique
+  // alone changes, and Translatable stays held with the rest.
+  it("leaves Unique changeable on a read-only field only where it is said to be", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { unmount } = render(
+      <Controlled initial={f} readOnly uniqueChangeable onChange={onChange} />
+    );
+    expect(
+      screen.getByRole("switch", { name: /^translatable$/i })
+    ).toBeDisabled();
+    await user.click(screen.getByRole("switch", { name: /^unique$/i }));
+    expect((onChange.mock.lastCall?.[0] as BuilderField).advanced?.unique).toBe(
+      true
+    );
+    unmount();
+
+    render(<Controlled initial={f} readOnly />);
+    expect(screen.getByRole("switch", { name: /^unique$/i })).toBeDisabled();
+  });
+
+  it("keeps the slug always unique even where Unique is said to be changeable", () => {
+    const slug: BuilderField = {
+      ...f,
+      id: "system_slug",
+      name: "slug",
+      label: "Slug",
+      isSystem: true,
+    };
+    render(<Controlled initial={slug} readOnly uniqueChangeable />);
+    const sw = screen.getByRole("switch", { name: /^unique$/i });
+    expect(sw).toBeChecked();
+    expect(sw).toBeDisabled();
+  });
+
+  it("holds only a collection's slug always unique, not a Single's or a field group's own slug", () => {
+    const builtIn: BuilderField = {
+      ...f,
+      id: "system_slug",
+      name: "slug",
+      label: "Slug",
+      isSystem: true,
+    };
+    const { unmount } = render(<Controlled initial={builtIn} kind="single" />);
+    expect(
+      screen.getByRole("switch", { name: /^unique$/i })
+    ).not.toBeDisabled();
+    unmount();
+
+    const own: BuilderField = { ...f, name: "slug", label: "Slug" };
+    render(<Controlled initial={own} kind="field-group" />);
+    expect(
+      screen.getByRole("switch", { name: /^unique$/i })
+    ).not.toBeDisabled();
   });
 
   it("does NOT render the Index switch (removed in PR E1)", () => {

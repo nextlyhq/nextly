@@ -123,8 +123,12 @@ import {
   stripPasswordFieldValues,
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
-import { readLocksRows } from "../../../shared/lib/read-transaction-scope";
+import {
+  pooledAdapterOf,
+  readLocksRows,
+} from "../../../shared/lib/read-transaction-scope";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
+import { refusedWrite } from "../../../shared/lib/write-refusal";
 import type { Logger } from "../../../shared/types";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
 import { entryDetails } from "../../collections/services/entry-details";
@@ -244,6 +248,10 @@ import { readSingleForCreation } from "./single-first-row";
 import { recordSingleProvenance } from "./single-provenance";
 import { singleReadPlan, tableProjection } from "./single-read-plan";
 import { applyReadShape } from "./single-read-shape";
+import {
+  creationRefused,
+  rememberRefusedCreation,
+} from "./single-refused-creation";
 import type { SingleRegistryService } from "./single-registry-service";
 import {
   assertNoNestedPasswordDefault,
@@ -664,6 +672,19 @@ export type SingleDraftPromotionRefused = (args: {
   authenticatedScope?: AuthenticatedScope;
 }) => Promise<boolean>;
 
+/**
+ * Whether a language's change kept whole edits values every language of the
+ * Single shares: `SinglePublishAllService.wholeChangeEditsShared`, handed in by
+ * the service that holds both, so the editor read asks the judgement a publish
+ * of that language alone is refused by (`SHARED_EDITS_PENDING`).
+ */
+export type SingleWholeChangeEditsShared = (args: {
+  slug: string;
+  singleMeta: DynamicSingleRecord;
+  entryId: string;
+  snapshot: unknown;
+}) => Promise<boolean>;
+
 export class SingleQueryService extends BaseService {
   /** Persists version snapshots; used when a versioned Single is auto-created. */
   private readonly versionCapture = new VersionCaptureService();
@@ -757,7 +778,14 @@ export class SingleQueryService extends BaseService {
      * change to a caller who may publish and not update only where this says
      * no; absent, it shows them none.
      */
-    private readonly draftPromotionRefused?: SingleDraftPromotionRefused
+    private readonly draftPromotionRefused?: SingleDraftPromotionRefused,
+    /**
+     * Whether a language's change kept whole edits shared values, from the
+     * service that refuses a publish of that language alone over them. The
+     * editor read of the language is told the answer; absent, it is told
+     * nothing.
+     */
+    private readonly wholeChangeEditsShared?: SingleWholeChangeEditsShared
   ) {
     super(adapter, logger);
   }
@@ -986,8 +1014,10 @@ export class SingleQueryService extends BaseService {
         : undefined;
     // The shared part's pending change concerns every language, so each
     // language's editor read says whether there is one.
+    // Told only on a translated Single: an untranslated one has no shared part to publish apart
+    // from a language, so it has no shared changes to wait or to be discarded.
     const withSharedSignal = (document: SingleDocument): SingleDocument =>
-      parts
+      parts && singleMeta.localized === true
         ? {
             ...document,
             _sharedChangesPending: parts.shared !== undefined,
@@ -1090,12 +1120,68 @@ export class SingleQueryService extends BaseService {
       overlaid = { ...doc, ...shown };
     }
     (overlaid as Record<string, unknown>)._isWorkingDraft = true;
+    // Kept whole, whether this language's change edits shared values (`keptWholeSignal`).
+    Object.assign(
+      overlaid,
+      await this.keptWholeSignal({
+        slug,
+        singleMeta,
+        live: doc,
+        entryId,
+        draftLocale: view.draftLocale,
+        snapshot: workingDraft.snapshot,
+      })
+    );
     return {
       doc: withSharedSignal(overlaid),
       ...(typeof view.draftLocale === "string"
         ? { pending: { locale: view.draftLocale, values: shown } }
         : {}),
     };
+  }
+
+  /**
+   * What the editor read of a language is told about its change kept whole: the change holds the
+   * whole Single, its shared values too, and a publish of that language alone is refused while they
+   * differ from the live ones. Told by that refusal's own judgement (`wholeChangeEditsShared`),
+   * asked only where it can matter: a translated Single with something live, under the layout that
+   * keeps a language's change whole, for a change this read has just shown. Beside it, that the
+   * change is kept whole, so a discard is worded for this language's held shared values rather than
+   * for a shared draft every language saves into. Booleans, so no value of the change reaches the
+   * caller beyond what the read showed; nothing where the question does not arise. Told even where
+   * the only shared field the change edits is one the caller may not read: it names no field, and
+   * without it a caller would be refused the language's publish with no word of why.
+   */
+  private async keptWholeSignal(args: {
+    slug: string;
+    singleMeta: DynamicSingleRecord;
+    /** The live document the change is laid over. */
+    live: SingleDocument;
+    entryId: string;
+    draftLocale: string | null;
+    snapshot: unknown;
+  }): Promise<{
+    _sharedChangesPending?: boolean;
+    _sharedChangesKeptWhole?: true;
+  }> {
+    if (
+      draftsKeptByPart() ||
+      typeof args.draftLocale !== "string" ||
+      args.singleMeta.localized !== true ||
+      args.live.status !== "published" ||
+      this.wholeChangeEditsShared === undefined
+    ) {
+      return {};
+    }
+    const edited = await this.wholeChangeEditsShared({
+      slug: args.slug,
+      singleMeta: args.singleMeta,
+      entryId: args.entryId,
+      snapshot: args.snapshot,
+    });
+    return edited
+      ? { _sharedChangesPending: true, _sharedChangesKeptWhole: true }
+      : { _sharedChangesPending: false };
   }
 
   /**
@@ -3168,14 +3254,41 @@ export class SingleQueryService extends BaseService {
   > {
     const answered = await this.answerWithoutCreating(slug, options);
     if (answered !== null) return { answer: answered };
-    if (options.createIfMissing === false) {
+    // Built and not stored where the caller asked not to create it, and
+    // where this login already refused to store it (`single-refused-creation`).
+    // Keyed on the pooled adapter, not a read scope's view of it, so a read
+    // inside a transaction sees what one outside remembered.
+    const pooled = pooledAdapterOf(this.adapter);
+    if (
+      options.createIfMissing === false ||
+      creationRefused(pooled, singleMeta.tableName)
+    ) {
       return this.unstoredDefaultDocument(slug, singleMeta, options);
     }
+    // A creation that joins a caller's transaction can be refused by that
+    // transaction alone, one opened to read only, which says nothing about
+    // the login. That refusal is the caller's to handle, as any failure of
+    // work joining its transaction: on MySQL, with no savepoint for the
+    // joined part, the transaction can no longer commit.
+    const joinsCallersTransaction = pooled.inTransaction();
     this.logger.info("Auto-creating Single document", { slug });
-    return {
-      doc: await this.createDefaultDocumentOnce(singleMeta),
-      translations: undefined,
-    };
+    try {
+      return {
+        doc: await this.createDefaultDocumentOnce(singleMeta),
+        translations: undefined,
+      };
+    } catch (error) {
+      // A login that may only read refuses the creation: the read still
+      // answers, with the defaults built and not stored, and says so once.
+      if (joinsCallersTransaction || !refusedWrite(error)) throw error;
+      if (rememberRefusedCreation(pooled, singleMeta.tableName)) {
+        this.logger.warn(
+          `Could not store the default document of the Single "${slug}": the database login may not write. Its defaults are answered and nothing is stored until someone saves it, or a login that may write reads it.`,
+          { slug }
+        );
+      }
+      return this.unstoredDefaultDocument(slug, singleMeta, options);
+    }
   }
 
   /**

@@ -14,6 +14,8 @@ import {
   type BlockDocument,
   type BlockNode,
   type BreakpointSet,
+  type NamedClass,
+  type NodeStyles,
   type StyleState,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
@@ -100,14 +102,37 @@ const PAGE: BlockDocument = {
       styles: { base: { base: { gridTemplateColumns: "1fr 2fr" } } },
       slots: { children: [] },
     }),
+    nodeOf("box", "core/box", {
+      props: { as: "div" },
+      slots: { children: [] },
+    }),
+    nodeOf("heading", "core/heading", { props: { text: "Hi" } }),
   ],
 } as BlockDocument;
+
+/** The site's class library: one text style, for the Text style picker. */
+const TEXT_STYLES: readonly NamedClass[] = [
+  {
+    id: "t-eyebrow",
+    slug: "eyebrow",
+    label: "Eyebrow",
+    orderIndex: 0,
+    role: "text",
+    styles: {
+      base: { [BASE_BREAKPOINT]: { fontSize: "12px" } },
+    } as unknown as NodeStyles,
+  },
+];
 
 let editorRef: EditorState | null = null;
 const editor = (): EditorState => editorRef!;
 const onState = vi.fn<(state: StyleState) => void>();
 
-function Host(): React.JSX.Element {
+function Host({
+  classLibrary,
+}: {
+  classLibrary?: readonly NamedClass[];
+}): React.JSX.Element {
   const state = useEditorState({ initialDocument: PAGE });
   editorRef = state;
   return (
@@ -116,12 +141,13 @@ function Host(): React.JSX.Element {
       breakpoints={BREAKPOINTS}
       breakpoint={BASE_BREAKPOINT}
       styleState={{ state: "base", onChange: onState }}
+      {...(classLibrary === undefined ? {} : { classLibrary })}
     />
   );
 }
 
-function mount(id = "button"): void {
-  render(<Host />);
+function mount(id = "button", classLibrary?: readonly NamedClass[]): void {
+  render(<Host {...(classLibrary === undefined ? {} : { classLibrary })} />);
   act(() => editor().select(id));
 }
 
@@ -432,6 +458,57 @@ describe("the controls the builder draws itself", () => {
         .getByRole("switch", { name: "Reverse when stacked", hidden: true })
         .closest("[hidden]")
     ).not.toBeNull();
+  });
+});
+
+describe("the layout and text controls drawn above a section's rows", () => {
+  /** Whether a control is drawn and not hidden by the filter. */
+  const shown = (element: HTMLElement): boolean =>
+    element.closest("[hidden]") === null;
+
+  it("finds a container's Arrange by its name and its choices", () => {
+    mount("box");
+    openTab("Style");
+    // "gap" is the positive control: Gap is drawn inside Arrange, and
+    // found today; Arrange's own name and choices must find it too.
+    for (const word of ["gap", "arrange", "row"]) {
+      type(word);
+      expect(
+        shown(
+          screen.getByRole("radiogroup", { name: "Arrange", hidden: true })
+        ),
+        word
+      ).toBe(true);
+    }
+  });
+
+  it("finds Arrange's Align, and hides Arrange for a word it doesn't say", () => {
+    mount("box");
+    openTab("Style");
+    type("align");
+    expect(
+      shown(screen.getByRole("radiogroup", { name: "Align", hidden: true }))
+    ).toBe(true);
+    // A word Arrange doesn't say hides it with its section.
+    type("opacity");
+    const arrange = screen.queryByRole("radiogroup", {
+      name: "Arrange",
+      hidden: true,
+    });
+    expect(arrange === null || !shown(arrange)).toBe(true);
+  });
+
+  it("finds a text block's Text style by its name and by a style's name", () => {
+    mount("heading", TEXT_STYLES);
+    openTab("Style");
+    for (const word of ["text style", "eyebrow"]) {
+      type(word);
+      const picker = shownPanel().querySelector<HTMLElement>(
+        '[data-control="text-style"]'
+      );
+      expect(picker, word).not.toBeNull();
+      expect(shown(picker!), word).toBe(true);
+    }
   });
 });
 

@@ -15,6 +15,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { openEditorWith } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { canvasFrame } from "./support/canvas-frame";
@@ -83,7 +84,7 @@ async function openDraftPage(page: Page): Promise<string> {
 async function unpublish(page: Page, id: string): Promise<void> {
   await end(page).getByRole("button", { name: "More ways to publish" }).click();
   await page.getByRole("menuitem", { name: "Unpublish" }).click();
-  const unpublished = pageWrite(page, id);
+  const unpublished = entryWrite(page, id);
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: "Unpublish" })
@@ -121,16 +122,6 @@ async function arrowRows(page: Page, arrow: string): Promise<string[]> {
   return rows;
 }
 
-/** The write of this page, and not the other requests under its path. */
-function pageWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 test.describe("the top bar's far end", () => {
   test.describe.configure({ timeout: 240_000 });
 
@@ -163,16 +154,13 @@ test.describe("the top bar's far end", () => {
     await expect(saveButton(page)).toHaveText("Save");
     await expect(publishButton(page)).toHaveText("Publish");
 
-    const saved = pageWrite(page, id);
+    const saved = entryWrite(page, id);
     await saveButton(page).click();
     await saved;
     await expect(saveButton(page)).toHaveText("Saved");
     await expect(status(page)).toHaveText("Page status: Draft");
 
-    const published = pageWrite(page, id);
-    await publishButton(page).click();
-    await published;
-    await expect(publishButton(page)).toHaveText("Published");
+    await publishFromBar(page, id);
     await expect(status(page)).toHaveText("Page status: Published");
 
     // Unpublished with nothing saved beside it: Publish, and Draft.
@@ -181,13 +169,10 @@ test.describe("the top bar's far end", () => {
     await expect(status(page)).toHaveText("Page status: Draft");
 
     // Published again, then an edit saved beside the live page.
-    const again = pageWrite(page, id);
-    await publishButton(page).click();
-    await again;
-    await expect(publishButton(page)).toHaveText("Published");
+    await publishFromBar(page, id);
     await removeBlock(page, "bar-first");
     await expect(publishButton(page)).toHaveText("Publish changes");
-    const kept = pageWrite(page, id);
+    const kept = entryWrite(page, id);
     await saveButton(page).click();
     await kept;
     await expect(saveButton(page)).toHaveText("Saved");
@@ -197,6 +182,51 @@ test.describe("the top bar's far end", () => {
     await unpublish(page, id);
     await expect(publishButton(page)).toHaveText("Publish");
     await expect(status(page)).toHaveText("Page status: Draft");
+  });
+
+  test("Save, then Publish with the mouse as soon as Save reads Saved, publishes", async ({
+    page,
+  }) => {
+    // A live page's Publish kept its words only once the page had been read
+    // again after a save, and a press in between was lost with nothing said.
+    const id = await openDraftPage(page);
+    const live = await page.request.patch(`${ENTRIES}/${id}`, {
+      data: { status: "published", _overwrite: true },
+    });
+    expect(live.ok(), await live.text()).toBe(true);
+    await page.reload();
+    await expect(block(page, "bar-second")).toBeVisible({ timeout: 60_000 });
+    await removeBlock(page, "bar-second");
+    await expect(publishButton(page)).toHaveText("Publish changes");
+    const publishes: unknown[] = [];
+    page.on("request", request => {
+      if (
+        request.method() === "PATCH" &&
+        new URL(request.url()).pathname === `${ENTRIES}/${id}` &&
+        (request.postDataJSON() as { status?: unknown }).status === "published"
+      ) {
+        publishes.push(request);
+      }
+    });
+    const box = (await publishButton(page).boundingBox())!;
+    const saved = entryWrite(page, id);
+    await saveButton(page).click();
+    await saved;
+    // Until then the Save is still running, and a press meanwhile is ignored.
+    await expect(saveButton(page)).toHaveText("Saved");
+    // By the pointer alone, where the button stood before the save: a
+    // locator's own click would first wait until the button takes one.
+    await page.mouse.click(box.x + box.width - 8, box.y + box.height / 2);
+
+    await expect(publishButton(page)).toHaveText("Published", {
+      timeout: 30_000,
+    });
+    expect(publishes).toHaveLength(1);
+    const read = await page.request.get(`${ENTRIES}/${id}`);
+    const { content } = (await read.json()) as {
+      content: { nodes: { id: string }[] };
+    };
+    expect(content.nodes.map(node => node.id)).toEqual(["bar-first"]);
   });
 
   test("a save the network refuses reads Retry save with the reason, and Retry save saves", async ({
@@ -227,7 +257,7 @@ test.describe("the top bar's far end", () => {
     );
 
     await page.unroute(write);
-    const saved = pageWrite(page, id);
+    const saved = entryWrite(page, id);
     await saveButton(page).click();
     await saved;
     await expect(saveButton(page)).toHaveText("Saved");

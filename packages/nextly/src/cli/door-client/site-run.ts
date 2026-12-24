@@ -279,6 +279,21 @@ async function credentialFor(
   };
 }
 
+/**
+ * The access token of the person's own sign-in to `saved`, renewed when due: for a call made
+ * long after the run reached the site, such as following a held run's request for up to its
+ * hour, past the token's own life.
+ *
+ * @experimental
+ */
+export async function personTokenFor(
+  saved: SavedSite,
+  deps: SiteDoorDeps
+): Promise<string> {
+  const { store } = await deps.openStore();
+  return (await signedInTo(saved, store, deps)).accessToken;
+}
+
 /** The person's sign-in to `saved`, renewed when due, or the refusal saying why there is none. */
 async function signedInTo(
   saved: SavedSite,
@@ -323,8 +338,10 @@ function errorCodeOf(answer: SiteAnswer): string | null {
  * site's with its own code and message. A 404 here is the site's own (an
  * entry the operation could not find): only the discovery document's 404
  * says the door is shut (`readDiscovery`).
+ *
+ * @internal
  */
-function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
+export function doorRefusal(saved: SavedSite, answer: SiteAnswer): CliError {
   if (answer.status === 401) {
     return siteNotSignedIn(saved.name, saved.url, true);
   }
@@ -395,24 +412,53 @@ async function callerOrRefused(
  *
  * @experimental
  */
-export async function reachSite(
+export function reachSite(
   name: string,
   deps: SiteDoorDeps,
   operation?: { readonly id: string; readonly command: readonly string[] }
 ): Promise<ReachedSite> {
+  return reachSiteChecked(name, deps, (discovery, saved) => {
+    if (
+      operation !== undefined &&
+      !discovery.operations.some(offered => offered.id === operation.id)
+    ) {
+      throw siteOperationNotOffered(
+        operation.command,
+        saved.url,
+        getCoreVersion()
+      );
+    }
+  });
+}
+
+/**
+ * What a run checks of a saved site's discovery document before anything else is asked of the
+ * site: no credential is read, renewed or asked for, and nothing is sent for the run, until it
+ * passes. It throws the refusal that ends the run there.
+ *
+ * @experimental
+ */
+export type DiscoveryCheck = (
+  discovery: DiscoveryDocument,
+  saved: SavedSite
+) => void;
+
+/**
+ * The saved site `name`, reached and ready to take a run once `check` passes on its discovery
+ * document (`reachSite`'s steps, with `check` as step 3), or the refusal that says why not, before
+ * anything is sent for the run. For a run that checks more than one operation, such as a plan.
+ *
+ * @experimental
+ */
+export async function reachSiteChecked(
+  name: string,
+  deps: SiteDoorDeps,
+  check: DiscoveryCheck
+): Promise<ReachedSite> {
   const saved = await savedSiteNamed(name, deps.projectFolder);
   // A door shut (AI access Off) ends the run here: nothing else is tried.
   const discovery = await readDiscovery(saved.url, deps.fetch);
-  if (
-    operation !== undefined &&
-    !discovery.operations.some(offered => offered.id === operation.id)
-  ) {
-    throw siteOperationNotOffered(
-      operation.command,
-      saved.url,
-      getCoreVersion()
-    );
-  }
+  check(discovery, saved);
   const credential = await credentialFor(saved, deps);
   let token = credential.token;
   let answered = await callerOrRefused(saved, token, deps);
@@ -493,6 +539,49 @@ const SiteJobSchema = z.object({
 });
 
 /**
+ * A plan as a site's door answers with one, bounded as every other answer from a site is: the
+ * parts this command line shows, and nothing more. Read for one operation's run and for each
+ * operation of a plan.
+ *
+ * @experimental
+ */
+export const SitePlanSchema = z.object({
+  id: z.string().max(100),
+  fingerprint: z.string().max(200),
+  level: z.enum(RISK_LEVELS),
+  steps: z.array(z.string().max(2000)).max(500),
+  triggers: z
+    .array(
+      z.object({
+        kind: z.enum(["webhook", "email", "search"]),
+        count: z.number().int().min(0).optional(),
+        detail: z.string().max(500).optional(),
+      })
+    )
+    .max(500),
+});
+
+/**
+ * The approval request a held run waits in, as a site's door answers it: for one operation's run
+ * and for a plan held as one request.
+ *
+ * @experimental
+ */
+export const SiteApprovalRefSchema = z.object({
+  id: z.string().max(100),
+  link: z.string().max(2048),
+  expiresAt: z.string().max(64),
+  state: z.literal("waiting"),
+  // What it asks in one line; a site before it sent one sends none. A long one is cut to show,
+  // never a reason to lose the request it names.
+  summary: z
+    .string()
+    .max(20_000)
+    .transform(text => text.slice(0, 500))
+    .optional(),
+});
+
+/**
  * A run's answer from the door, for a run that went ahead, was planned, is held, or started a
  * long operation's background run, whose job it hands back.
  */
@@ -501,31 +590,8 @@ const RunAnswerSchema = z
     status: z.enum(["done", "planned", "held", "started"]),
     exitCode: z.number().int().min(0).max(255),
     result: z.unknown().optional(),
-    plan: z
-      .object({
-        id: z.string().max(100),
-        fingerprint: z.string().max(200),
-        level: z.enum(RISK_LEVELS),
-        steps: z.array(z.string().max(2000)).max(500),
-        triggers: z
-          .array(
-            z.object({
-              kind: z.enum(["webhook", "email", "search"]),
-              count: z.number().int().min(0).optional(),
-              detail: z.string().max(500).optional(),
-            })
-          )
-          .max(500),
-      })
-      .optional(),
-    approval: z
-      .object({
-        id: z.string().max(100),
-        link: z.string().max(2048),
-        expiresAt: z.string().max(64),
-        state: z.literal("waiting"),
-      })
-      .optional(),
+    plan: SitePlanSchema.optional(),
+    approval: SiteApprovalRefSchema.optional(),
     job: SiteJobSchema.optional(),
     // A list's page: the cursor goes back to the site as `--after`, so it is bounded like any
     // other text a site sends.
