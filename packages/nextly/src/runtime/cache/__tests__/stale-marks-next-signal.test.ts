@@ -236,6 +236,7 @@ describe('"use cache: remote" under next start', () => {
     // a `"use cache: remote"` read is never cached under `next start`.
     registerAsNextStart(["default"]);
     const remote = getCacheHandler("remote");
+    expect(remote).toBeDefined();
     expect(remote).not.toBe(useCacheHandler);
     if (remote === undefined) return;
 

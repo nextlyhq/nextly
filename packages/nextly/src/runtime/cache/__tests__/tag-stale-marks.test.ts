@@ -43,16 +43,17 @@ describe("a new stale mark joining a tag's row", () => {
     );
   });
 
-  it("moves the stale point on within an open window, and keeps the earlier end", () => {
-    expect(mergeStaleMark(mark(100, 1000), 200, 5000)).toEqual(mark(200, 1000));
+  it("moves the stale point on within an open window, and extends it to the later mark's end", () => {
+    expect(mergeStaleMark(mark(100, 1000), 200, 5000)).toEqual(mark(200, 5200));
   });
 
   it("shortens an open window to a later mark's shorter one", () => {
     expect(mergeStaleMark(mark(100, 1000), 200, 100)).toEqual(mark(200, 300));
   });
 
-  it("never moves the stale point back, on a clock that stepped back", () => {
-    expect(mergeStaleMark(mark(500, 1000), 400, 100)).toEqual(mark(500, 500));
+  it("never moves the stale point back, nor the end, for a mark stamped by a clock that stepped back", () => {
+    expect(mergeStaleMark(mark(500, 1000), 400, 100)).toEqual(mark(500, 1000));
+    expect(mergeStaleMark(mark(500, 1000), 400, 5000)).toEqual(mark(500, 1000));
   });
 });
 

@@ -190,6 +190,34 @@ describe("the read rules for another instance's mark", () => {
   });
 });
 
+describe('an hourly "max" mark', () => {
+  it("keeps the window open past its first end, as Next.js's own handler does, so an entry unread since the last mark is still served stale", async () => {
+    publishTagExpiryLedger(memoryLedger().ledger, memoryStaleMarks().store);
+    const hour = 60 * 60 * 1000;
+    // A cron marks the tag every hour, from the first mark on.
+    await useCacheHandler.updateTags(["posts"], MAX);
+    for (let i = 1; i < 167; i += 1) {
+      vi.advanceTimersByTime(hour);
+      await useCacheHandler.updateTags(["posts"], MAX);
+    }
+    // Filled an hour and a half before the first mark's window ends, and
+    // not read again: the marks after it come at 23:00 and at midnight, as
+    // the seven days run out.
+    vi.advanceTimersByTime(hour / 2);
+    await HANDLERS["use cache"].fill("page", ["posts"]);
+    vi.advanceTimersByTime(hour / 2);
+    await useCacheHandler.updateTags(["posts"], MAX);
+    vi.advanceTimersByTime(hour);
+    await useCacheHandler.updateTags(["posts"], MAX);
+    // Just past the seven days the first mark's window ran to.
+    vi.advanceTimersByTime(10 * 60 * 1000);
+
+    expect(await useCacheRead("page")).toBe("stale");
+    // Nothing is gone, so Next.js discards no entry for these marks.
+    expect(await useCacheHandler.getExpiration(["posts"])).toBe(0);
+  });
+});
+
 describe("getExpiration and stale marks", () => {
   it("answers no expiry for a mark whose window is open, and the mark once it has ended", async () => {
     publishTagExpiryLedger(memoryLedger().ledger, memoryStaleMarks().store);

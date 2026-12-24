@@ -90,11 +90,14 @@ export function staleWindowMs(expireSeconds: number): number {
 
 /**
  * A mark made at `at` with a window of `windowMs`, joined to the mark the tag
- * already has. While the earlier window is open, the later mark moves the
- * stale point on and may only shorten the window, never lengthen it: the
- * earlier mark promised its entries would be gone by its end, and one row
- * cannot hold two windows. Once the earlier window has ended, its entries are
- * gone for good, which `goneBefore` keeps, and the new window starts afresh.
+ * already has. The later mark moves the stale point on and sets the window's
+ * end, longer or shorter, as Next.js's own handler does (it sets `expired`
+ * to the mark's time plus its `expire` on every mark): an hourly `"max"`
+ * keeps the window open rather than letting it end a week after the first
+ * mark, with every entry not read since then gone at once. A mark stamped
+ * before the row's stale point, by a clock that stepped back, leaves the end
+ * as it is. A window that had ended before the mark keeps its entries gone
+ * for good, which `goneBefore` holds, and the new window starts afresh.
  *
  * The upsert in {@link createTagStaleMarks} applies this same rule in SQL; a
  * process applies it here to its own marks.
@@ -108,19 +111,29 @@ export function mergeStaleMark(
   if (existing === undefined) {
     return { staleAt: at, staleExpiresAt, goneBefore: 0 };
   }
-  const staleAt = Math.max(existing.staleAt, at);
-  if (existing.staleExpiresAt <= at) {
-    return {
-      staleAt,
-      staleExpiresAt,
-      goneBefore: Math.max(existing.goneBefore, existing.staleAt),
-    };
-  }
   return {
-    staleAt,
-    staleExpiresAt: Math.min(existing.staleExpiresAt, staleExpiresAt),
-    goneBefore: existing.goneBefore,
+    staleAt: Math.max(existing.staleAt, at),
+    staleExpiresAt:
+      at >= existing.staleAt ? staleExpiresAt : existing.staleExpiresAt,
+    goneBefore:
+      existing.staleExpiresAt <= at
+        ? Math.max(existing.goneBefore, existing.staleAt)
+        : existing.goneBefore,
   };
+}
+
+/**
+ * Before when `mark` has made entries gone, at `now`, on the mark's clock: an
+ * entry begun at or before it is not served. Its ended windows, and the
+ * latest mark's own once its window has ended; 0 for none. The one answer to
+ * "what is gone" for a mark, which {@link staleVerdict} judges an entry by and
+ * the handlers' `getExpiration` reports.
+ */
+export function markGoneBefore(mark: StaleMark, now: number): number {
+  return Math.max(
+    mark.goneBefore,
+    now >= mark.staleExpiresAt ? mark.staleAt : 0
+  );
 }
 
 /**
@@ -144,9 +157,9 @@ export function staleVerdict(
 ): StaleVerdict {
   const after = (at: number) =>
     at > 0 && (sameInstant ? at >= begunAt : at > begunAt);
-  if (after(mark.goneBefore)) return "gone";
-  if (!after(mark.staleAt)) return "fresh";
-  return now < mark.staleExpiresAt ? "stale" : "gone";
+  if (after(markGoneBefore(mark, now))) return "gone";
+  // Not gone: the latest mark's window is open, or did not reach the entry.
+  return after(mark.staleAt) ? "stale" : "fresh";
 }
 
 /** The marks of the tags a lookup asked for. */
@@ -265,35 +278,36 @@ export function createTagStaleMarks(
       // `mergeStaleMark` in one statement for every tag. MySQL applies its
       // assignments in order, each seeing the ones before it, so `gone_before`
       // and `stale_expires_at` are set before `stale_at` and read only columns
-      // not yet changed: both ask whether the window had ended by the old
-      // `stale_expires_at`, which each reads before it is replaced. Drizzle
-      // writes the assignments in the table's column order, not this
-      // object's, so that order is the MySQL table's (`schemas/
-      // cache-tag-stale-marks/mysql.ts` declares the columns so).
+      // not yet changed: `gone_before` asks whether the window had ended by
+      // the old `stale_expires_at`, and `stale_expires_at` whether the mark
+      // comes at or after the old `stale_at`. Drizzle writes the assignments
+      // in the table's column order, not this object's, so that order is the
+      // MySQL table's (`schemas/cache-tag-stale-marks/mysql.ts` declares the
+      // columns so).
       if (dialect === "mysql") {
         const ended = sql`${table.staleExpiresAt} <= values(${table.staleAt})`;
+        const later = sql`values(${table.staleAt}) >= ${table.staleAt}`;
         await insert.onDuplicateKeyUpdate({
           set: {
             goneBefore: sql`if(${ended}, greatest(${table.goneBefore}, ${table.staleAt}), ${table.goneBefore})`,
-            staleExpiresAt: sql`if(${ended}, values(${table.staleExpiresAt}), least(${table.staleExpiresAt}, values(${table.staleExpiresAt})))`,
+            staleExpiresAt: sql`if(${later}, values(${table.staleExpiresAt}), ${table.staleExpiresAt})`,
             staleAt: sql`greatest(${table.staleAt}, values(${table.staleAt}))`,
           },
         });
       } else {
         // Every assignment reads the row as it was, on both. SQLite spells
-        // the two-argument greatest and least `max` and `min`.
+        // the two-argument greatest `max`.
         const greatest = (a: SQL | SQLWrapper, b: SQL | SQLWrapper): SQL =>
           dialect === "sqlite"
             ? sql`max(${a}, ${b})`
             : sql`greatest(${a}, ${b})`;
-        const least = (a: SQL | SQLWrapper, b: SQL | SQLWrapper): SQL =>
-          dialect === "sqlite" ? sql`min(${a}, ${b})` : sql`least(${a}, ${b})`;
         const ended = sql`${table.staleExpiresAt} <= excluded.stale_at`;
+        const later = sql`excluded.stale_at >= ${table.staleAt}`;
         await insert.onConflictDoUpdate({
           target: table.id,
           set: {
             goneBefore: sql`case when ${ended} then ${greatest(table.goneBefore, table.staleAt)} else ${table.goneBefore} end`,
-            staleExpiresAt: sql`case when ${ended} then excluded.stale_expires_at else ${least(table.staleExpiresAt, sql`excluded.stale_expires_at`)} end`,
+            staleExpiresAt: sql`case when ${later} then excluded.stale_expires_at else ${table.staleExpiresAt} end`,
             staleAt: greatest(table.staleAt, sql`excluded.stale_at`),
           },
         });

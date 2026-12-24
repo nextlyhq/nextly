@@ -6,7 +6,7 @@
  *   each dialect: an open window moves its stale point on and keeps the
  *   earlier, shorter end; an ended window folds into `gone_before`, which on
  *   MySQL holds only if its assignments are made in the right order; and
- *   twenty concurrent marks end in one row with the shortest window;
+ *   twenty concurrent marks end in one row, its end set by a mark at its stale point;
  * - a prune removes only rows older than its age, in batches, keeping one
  *   marked again after the prune found it;
  * - both handlers end to end on a booted nextly: one instance marks a tag
@@ -86,7 +86,7 @@ describeEachDialect("the cache tag stale marks", dialect => {
     expect(mark?.goneBefore).toBe(0);
   });
 
-  it("keeps an open window's earlier end against a longer later mark", async () => {
+  it("extends an open window to a later mark's longer one", async () => {
     await marks.record(["posts"], 1_000);
     const first = await markOf("posts");
     await pause(20);
@@ -95,7 +95,7 @@ describeEachDialect("the cache tag stale marks", dialect => {
 
     expect(second?.staleAt).toBeGreaterThan(first?.staleAt ?? Infinity);
     expect(second).toEqual(mergeStaleMark(first, second?.staleAt ?? 0, 60_000));
-    expect(second?.staleExpiresAt).toBe(first?.staleExpiresAt);
+    expect(second?.staleExpiresAt).toBe((second?.staleAt ?? 0) + 60_000);
   });
 
   it("shortens an open window to a later mark's shorter one", async () => {
@@ -121,13 +121,12 @@ describeEachDialect("the cache tag stale marks", dialect => {
     expect(second?.staleExpiresAt).toBe((second?.staleAt ?? 0) + 60_000);
   });
 
-  it("ends twenty concurrent marks in one row with the shortest window", async () => {
+  it("ends twenty concurrent marks in one row, its end set by a mark at its stale point", async () => {
     const before = (await marks.marksOf(["clock"]))?.now;
     await marks.record(["clock"], 60_000);
     const start = (await marks.marksOf(["clock"]))?.now ?? 0;
     expect(before === undefined || before <= start).toBe(true);
-    // The shortest window first in the list, so a merge that kept whichever
-    // write committed last would end with one of the longer ones.
+    // Each a window of its own, so the end tells which mark set it.
     const windows = Array.from({ length: 20 }, (_, i) => 60_000 + i * 60_000);
     await Promise.all(
       windows.map(windowMs => marks.record(["posts"], windowMs))
@@ -138,8 +137,9 @@ describeEachDialect("the cache tag stale marks", dialect => {
     expect(row?.goneBefore).toBe(0);
     expect(row?.staleAt).toBeGreaterThanOrEqual(start);
     expect(row?.staleAt).toBeLessThanOrEqual(end);
-    expect(row?.staleExpiresAt).toBeGreaterThanOrEqual(start + 60_000);
-    expect(row?.staleExpiresAt).toBeLessThanOrEqual(end + 60_000);
+    // Set by a mark stamped at the stale point the row ended with: a mark
+    // stamped before it, committed after, leaves the end alone.
+    expect(windows).toContain((row?.staleExpiresAt ?? 0) - (row?.staleAt ?? 0));
   });
 
   it("prunes only the rows older than its age, on the database's clock, in batches", async () => {

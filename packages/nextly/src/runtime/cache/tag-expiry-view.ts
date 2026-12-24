@@ -30,6 +30,7 @@ import {
   type TagExpiryLedger,
 } from "./tag-expiry-ledger";
 import {
+  markGoneBefore,
   mergeStaleMark,
   staleVerdict,
   staleWindowMs,
@@ -1053,9 +1054,10 @@ export function latestExpiry(tags: Iterable<string>): number {
 function staleGoneBefore(view: ViewState, tag: string): number {
   const now = Date.now();
   const offset = offsetOf(view);
+  // Judged on the mark's own clock, as `staleVerdict` judges an entry, and
+  // brought back to this process's.
   const goneBefore = (mark: StaleMark, clockOffset: number): number => {
-    const ended = now + clockOffset >= mark.staleExpiresAt ? mark.staleAt : 0;
-    const before = Math.max(mark.goneBefore, ended);
+    const before = markGoneBefore(mark, now + clockOffset);
     return before > 0 ? before - clockOffset : 0;
   };
   const recorded = view.lookups.get(tag)?.stale;
