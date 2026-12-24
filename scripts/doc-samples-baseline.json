@@ -28,6 +28,10 @@
       "samples": 49,
       "compiled": 48
     },
+    "docs/api-reference/nextjs-entry-points.mdx": {
+      "samples": 2,
+      "compiled": 2
+    },
     "docs/api-reference/rest-api.mdx": {
       "samples": 3,
       "compiled": 2
@@ -373,8 +377,8 @@
       "compiled": 5
     },
     "docs/plugins/testing.mdx": {
-      "samples": 4,
-      "compiled": 4
+      "samples": 5,
+      "compiled": 5
     },
     "docs/preview/index.mdx": {
       "samples": 5,
@@ -758,7 +762,9 @@
     "docs/plugins/testing.mdx": {
       "reader-file @37fb78ae0c97 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
       "reader-file @b7cbdfaa7455 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
-      "reader-file @f25cc0ac17b7 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
+      "reader-file @f25cc0ac17b7 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
+      "reader-file @9fa01f856e84 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
+      "reader-file @9fa01f856e84 error TS2307: Cannot find module './fixtures/previous-release' or its corresponding type declarations.": 1
     },
     "docs/preview/index.mdx": {
       "reader-file @045ac98a0089 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1

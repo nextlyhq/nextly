@@ -91,6 +91,10 @@ import type { PluginDefinition } from "./plugin-context";
 import { resetPluginRouteRegistry } from "./routes/route-registry";
 import { clearPluginServices } from "./services/plugin-services-registry";
 import { clearPluginSubscriptions } from "./subscription-tracker";
+import {
+  migrateForTest,
+  rememberStartedPlugins,
+} from "./test-plugin-migrations";
 
 type TestAdapter = Awaited<ReturnType<typeof createAdapter>>;
 
@@ -955,7 +959,6 @@ export async function createTestNextly(
     const dirs = await instanceDirs(opts.basePath);
     active.scratchDir = dirs.scratchDir;
     if (opts.pluginMigrations !== undefined) {
-      const { migrateForTest } = await import("./test-plugin-migrations");
       const through =
         opts.pluginMigrations === true
           ? undefined
@@ -980,6 +983,9 @@ export async function createTestNextly(
     // that counts or watches what follows the boot meets none of that warm-up's reads among its
     // own, landing there or not by the machine's timing.
     await companionReadinessWarmedForTests();
+    // The plugins it started with, which `applyPluginMigrations` sorts a
+    // plugin among, as `nextly migrate` sorts it among the configuration's.
+    rememberStartedPlugins(booted, opts.plugins ?? []);
     return booted;
   } catch (error) {
     // Two different failures reach here, and each needs a different half.

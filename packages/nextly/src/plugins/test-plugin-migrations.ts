@@ -53,22 +53,70 @@ export interface PluginMigrationTarget {
 }
 
 /**
- * Each plugin's modules up to the one named for it, refused before anything
- * is applied when a name is not one of that plugin's modules.
- *
- * @internal Shared by `applyPluginMigrations` and the harness option that
- * lays a database down before a start.
+ * The plugins each test instance started with, by instance: what
+ * `applyPluginMigrations` sorts a plugin among, as `nextly migrate` sorts it
+ * among the configuration's. Weak, so an instance's entry goes with it.
  */
-export async function stoppedSets(
+const startedWith = new WeakMap<object, readonly PluginDefinition[]>();
+
+/**
+ * Remember the plugins `instance` started with.
+ *
+ * @internal Called by `createTestNextly` on the instance it returns.
+ */
+export function rememberStartedPlugins(
+  instance: object,
+  plugins: readonly PluginDefinition[]
+): void {
+  startedWith.set(instance, plugins);
+}
+
+/**
+ * The plugins a run is configured with: those it applies, and the others
+ * they are sorted among (`alongside`), an earlier definition of a plugin it
+ * applies left out for the one given.
+ */
+function configuredWith(
   plugins: readonly PluginDefinition[],
+  alongside: readonly PluginDefinition[]
+): PluginDefinition[] {
+  const applying = new Set(plugins.map(plugin => plugin.name));
+  return [
+    ...alongside.filter(plugin => !applying.has(plugin.name)),
+    ...plugins,
+  ];
+}
+
+/**
+ * The arguments `migrateCore` takes about plugin migrations, as `nextly
+ * migrate` derives them from the configuration (`pluginMigrationArgs`), for
+ * applying the plugins named in `applying`. Every configured plugin is
+ * sorted, so a plugin's required dependency is found where it is configured,
+ * but only `applying`'s modules are applied and only their histories judged,
+ * as `nextly plugins install` applies a plugin's modules without its
+ * dependencies'. Each set stops at the module `through` names for it; a name
+ * that is not one of that plugin's modules is refused before anything is
+ * applied.
+ *
+ * Each plugin applied stays declared, one whose modules a release removed
+ * included, so the history check finds a module the ledger records applied
+ * for it that the release no longer ships.
+ */
+async function migrationArgsFor(
+  configured: readonly PluginDefinition[],
+  applying: ReadonlySet<string>,
   through: ReadonlyMap<string, string>
 ) {
-  const { pluginMigrationSetsFrom } = await import(
+  const { pluginMigrationArgs } = await import(
     "../domains/schema/migrate/plugin/run-plugin-migrations"
   );
   // Sorted as `nextly migrate` sorts them, which also orders each plugin's
-  // modules by name and refuses a list declared out of that order.
-  const sets = await pluginMigrationSetsFrom([...plugins]);
+  // modules by name and refuses a list declared out of that order, or a
+  // plugin whose required dependency is not configured.
+  const args = await pluginMigrationArgs(configured);
+  const sets = args.pluginMigrationSets.filter(set =>
+    applying.has(set.pluginName)
+  );
   for (const [pluginName, last] of through) {
     const set = sets.find(candidate => candidate.pluginName === pluginName);
     if (set === undefined) {
@@ -85,12 +133,18 @@ export async function stoppedSets(
       });
     }
   }
-  return sets.map(set => {
-    const last = through.get(set.pluginName);
-    if (last === undefined) return set;
-    const at = set.migrations.findIndex(module => module.name === last);
-    return { ...set, migrations: set.migrations.slice(0, at + 1) };
-  });
+  return {
+    ...args,
+    pluginMigrationSets: sets.map(set => {
+      const last = through.get(set.pluginName);
+      if (last === undefined) return set;
+      const at = set.migrations.findIndex(module => module.name === last);
+      return { ...set, migrations: set.migrations.slice(0, at + 1) };
+    }),
+    declaredPlugins: new Set(
+      [...args.declaredPlugins].filter(name => applying.has(name))
+    ),
+  };
 }
 
 /**
@@ -98,10 +152,11 @@ export async function stoppedSets(
  * stopping where `through` says: core's tables reconciled, the ledger made,
  * then the plugin phase. No app migration files: a plugin's test has none.
  *
- * A plugin's first modules reach a database through `nextly plugins install`,
- * which records the plugin as installed; a production start refuses a plugin
- * with modules and no such record. So each plugin given is recorded as
- * installed here when it is not yet, as that command records it.
+ * A plugin reaches a database through `nextly plugins install`, which records
+ * it as installed, whether it ships modules or none; a production start
+ * refuses an enabled plugin with no such record. So each enabled plugin given
+ * is recorded as installed here when it is not yet, as that command records
+ * it, and a disabled one is not, as that command skips it.
  *
  * @internal Shared by `applyPluginMigrations` and the harness option.
  */
@@ -109,14 +164,30 @@ export async function migrateForTest(
   adapter: PluginMigrationTarget["adapter"],
   plugins: readonly PluginDefinition[],
   through: ReadonlyMap<string, string>,
-  /**
-   * Before a start, the adapter resolves no table by name yet, so it is given
-   * the core tables' resolver the command installs (`installRegistryResolver`).
-   * A started instance already has its own, which covers more, and keeps it.
-   */
-  { beforeStart = false }: { beforeStart?: boolean } = {}
+  {
+    beforeStart = false,
+    alongside = [],
+  }: {
+    /**
+     * Before a start, the adapter resolves no table by name yet, so it is given
+     * the core tables' resolver the command installs (`installRegistryResolver`).
+     * A started instance already has its own, which covers more, and keeps it.
+     */
+    beforeStart?: boolean;
+    /**
+     * The other plugins the configuration holds: sorted with `plugins`, so a
+     * dependency of theirs is found, and compiled with them, as an install
+     * compiles every configured plugin; their modules are not applied.
+     */
+    alongside?: readonly PluginDefinition[];
+  } = {}
 ): Promise<AppliedPluginMigrations> {
-  const sets = await stoppedSets(plugins, through);
+  const configured = configuredWith(plugins, alongside);
+  const args = await migrationArgsFor(
+    configured,
+    new Set(plugins.map(plugin => plugin.name)),
+    through
+  );
   const [
     { migrateCore },
     { createLogger },
@@ -126,6 +197,8 @@ export async function migrateForTest(
     { recordPluginLifecycle, pluginLifecycleKey },
     { qualifiedFilename },
     { installRegistryResolver },
+    { appliedPluginShas },
+    { newestEventsByFilename },
   ] = await Promise.all([
     import("../cli/commands/migrate"),
     import("../cli/utils/logger"),
@@ -135,6 +208,8 @@ export async function migrateForTest(
     import("../domains/schema/ownership/plugin-lifecycle-state"),
     import("../domains/schema/migrate/plugin/plugin-migration"),
     import("../cli/utils/registry-resolver"),
+    import("../domains/schema/migrate/plugin/run-plugin-migrations"),
+    import("../domains/schema/events/newest-event"),
   ]);
   type CoreDeps = Parameters<typeof migrateCore>[0];
   const runner = adapter as unknown as CoreDeps["adapter"] & {
@@ -148,11 +223,12 @@ export async function migrateForTest(
   }
   const dialect = adapter.dialect as CoreDeps["dialect"];
   const db = adapter.getDrizzle();
-  // The plugins' declared schema, compiled as the command compiles it, so the
-  // phase judges prefixes and the server's constructs as an install's does.
+  // The configured plugins' declared schema, compiled as the command compiles
+  // it, so the phase judges prefixes and the server's constructs as an
+  // install's does.
   const extensionSchema = await compileExtensionSchema({
     dialect,
-    plugins,
+    plugins: configured,
     config: {},
     ...(typeof runner.getCapabilities === "function"
       ? {
@@ -168,19 +244,23 @@ export async function migrateForTest(
   const migrationsDir = await mkdtemp(
     join(tmpdir(), "nextly-plugin-migrations-")
   );
-  const events = new SchemaEventsRepository(db as never, dialect);
-  // The ledger's applied rows before the run, read only once it exists: what
-  // the run adds to them is what it applied.
-  const appliedRows = async (): Promise<string[]> => {
+  const events = new SchemaEventsRepository(db, dialect);
+  // The plugin modules the ledger holds applied, read only once it exists, in
+  // the order they were applied. Applied as the runner judges it
+  // (`appliedPluginShas`): by each module's newest event, so one applied and
+  // since rolled back is not applied, and a run that applies it again has
+  // applied it.
+  const appliedModules = async (): Promise<string[]> => {
     if (!(await runner.tableExists("nextly_schema_events"))) return [];
-    return (await events.listFileApplies())
-      .filter(row => row.status === "applied" && row.filename !== null)
-      .sort(
-        (x, y) => Number(new Date(x.startedAt)) - Number(new Date(y.startedAt))
-      )
-      .map(row => row.filename as string);
+    const rows = await events.listFileApplies();
+    const newest = newestEventsByFilename(rows);
+    const startedAt = (name: string): number =>
+      Number(new Date(newest.get(name)?.startedAt ?? 0));
+    return [...appliedPluginShas(rows).keys()].sort(
+      (x, y) => startedAt(x) - startedAt(y)
+    );
   };
-  const before = new Set(await appliedRows());
+  const before = new Set(await appliedModules());
   try {
     await migrateCore({
       extensionSchema,
@@ -189,8 +269,7 @@ export async function migrateForTest(
       adapter: runner,
       migrationsDir,
       logger: createLogger({ quiet: true }),
-      pluginMigrationSets: sets,
-      pluginsWithMigrations: new Set(sets.map(set => set.pluginName)),
+      ...args,
       lockMode: "wait",
       lockCommand: "applyPluginMigrations",
       ensureLedger: () =>
@@ -201,21 +280,22 @@ export async function migrateForTest(
     const recorded = new Set(
       (await events.listPluginLifecycle()).map(row => row.filename)
     );
-    for (const set of sets) {
-      if (recorded.has(pluginLifecycleKey(set.pluginName))) continue;
-      await recordPluginLifecycle(events, set.pluginName, {
+    for (const plugin of plugins) {
+      if (plugin.enabled === false) continue;
+      if (recorded.has(pluginLifecycleKey(plugin.name))) continue;
+      await recordPluginLifecycle(events, plugin.name, {
         state: "installed",
       });
     }
     const ours = new Set(
-      sets.flatMap(set =>
+      args.pluginMigrationSets.flatMap(set =>
         set.migrations.map(module =>
           qualifiedFilename(set.pluginName, module.name)
         )
       )
     );
     return {
-      applied: (await appliedRows()).filter(
+      applied: (await appliedModules()).filter(
         name => ours.has(name) && !before.has(name)
       ),
     };
@@ -234,6 +314,13 @@ export async function migrateForTest(
  * that names none of the plugin's modules is refused before anything is
  * applied, naming the modules it has.
  *
+ * Given an instance from `createTestNextly`, the plugin is sorted among the
+ * plugins the instance started with, in place of its own earlier release
+ * there, so a dependency it declares is found as `nextly migrate` finds it
+ * in the configuration; only this plugin's modules are applied. Given an
+ * adapter of the test's own, it is sorted alone, and a required dependency
+ * is refused as not registered.
+ *
  * To start an instance on what the modules made, with the development push
  * off as production starts, give `createTestNextly` its `pluginMigrations`
  * option instead: it lays the database down this way before the start.
@@ -247,5 +334,7 @@ export async function applyPluginMigrations(
 ): Promise<AppliedPluginMigrations> {
   const through = new Map<string, string>();
   if (options.through !== undefined) through.set(plugin.name, options.through);
-  return migrateForTest(target.adapter, [plugin], through);
+  return migrateForTest(target.adapter, [plugin], through, {
+    alongside: startedWith.get(target) ?? [],
+  });
 }
