@@ -403,10 +403,22 @@ createTestNextly(opts: {
   serverUrl?: string;                           // else TEST_POSTGRES_URL / TEST_MYSQL_URL
   pluginConsent?: { rawSql: readonly string[] }; // @experimental; the test's db.rawSqlPlugins
   basePath?: string;                            // where generated files go; else a temporary folder
+  pluginMigrations?: true | { through?: Record<string, string> }; // @experimental; lay the database down
+                                                // through the plugins' modules, then start as production
 }): Promise<{ nextly; getService; hooks; events; adapter; basePath; destroy }>;
 
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
+
+// @experimental: a plugin's own migration modules applied through `nextly migrate`'s runner,
+// all of them or up to and including `through`; again without it, only the rest.
+applyPluginMigrations(
+  t: { adapter },                 // the instance whose database takes them
+  plugin: PluginDefinition,
+  options?: { through?: string }, // a module's name, as the module declares it
+): Promise<{ applied: readonly string[] }>; // ledger names, `plugin:<name>/<module>`
 ```
+
+See [Testing your plugin](/docs/plugins/testing#test-the-upgrade-your-migration-modules-make).
 
 `nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
 

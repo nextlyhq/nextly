@@ -130,6 +130,21 @@ describe.each(getConfiguredTestDialects())("a plugin's migration modules in its 
     expect(refused).toMatchObject({ code: "PLUGIN_SCHEMA_BEHIND" });
   });
 
+  it("starts on an earlier release's modules, then takes the rest as the upgrade's run does", async () => {
+    // The plugin as the first release declared it: the version its first module ends at.
+    current = await createTestNextly({
+      ...on(dialect),
+      plugins: [{ ...shelfPlugin, schemaVersion: 1 }],
+      pluginMigrations: { through: { [SHELF_PLUGIN]: first } },
+    });
+    expect(await current.adapter.tableExists("shelf__books")).toBe(true);
+    expect(await current.adapter.tableExists("shelf__labels")).toBe(false);
+
+    const rest = await applyPluginMigrations(current, shelfPlugin);
+    expect(rest.applied).toEqual([`plugin:${SHELF_PLUGIN}/${second}`]);
+    expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+  });
+
   it("starts once every module is applied", async () => {
     current = await createTestNextly({ ...on(dialect), plugins: [shelfPlugin], pluginMigrations: true });
     expect(await current.adapter.tableExists("shelf__labels")).toBe(true);

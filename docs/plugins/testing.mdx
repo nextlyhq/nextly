@@ -102,6 +102,65 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
 - **Uninstall:** removing the plugin orphans its tables and `nextly prune` would drop
   only `plugin:*` provenance (see [Schema & data lifecycle](/docs/plugins/schema)).
 
+## Test the upgrade your migration modules make
+
+A plugin with tables of its own ships them in migration modules
+(`contributes.schema.migrations`), and every install reaches its tables through those
+modules: `nextly plugins install` applies the first ones, and each later release's
+`nextly migrate` applies the rest. By default `createTestNextly` creates your tables
+with the development push instead, which never runs a module, so a module that does
+not create what the plugin declares still passes every test. Two `@experimental`
+helpers test the path an install takes:
+
+- `applyPluginMigrations(t, plugin, { through })` applies the plugin's modules to the
+  instance's database through the runner `nextly migrate` uses, recording each as
+  applied the way an install's run does: all of them, or up to and including the one
+  `through` names. Call it again without `through` and it applies only the modules not
+  yet applied, as the next release's `nextly migrate` would. A `through` that names
+  none of your modules is refused before anything is applied, and the refusal lists
+  the modules the plugin has.
+- `createTestNextly`'s `pluginMigrations` option lays the database down first:
+  core's tables, then each plugin's modules through the same runner (stopping where
+  `through` says, keyed by plugin name), with the plugin recorded as installed. Then
+  it starts the instance as a production start does. The development push is off, so
+  the instance runs on the tables your modules made and nothing else. A plugin whose
+  `schemaVersion` is ahead of its applied modules is refused with
+  `PLUGIN_SCHEMA_BEHIND`, just as an install's start would refuse it.
+
+```ts
+import {
+  applyPluginMigrations,
+  createTestNextly,
+  getConfiguredTestDialects,
+} from "@nextlyhq/plugin-sdk/testing";
+import { describe, expect, it } from "vitest";
+import { shopPlugin } from "../src";
+
+describe.each(getConfiguredTestDialects())("an install's upgrade (%s)", dialect => {
+  it("starts on the previous release's modules, then takes this release's", async () => {
+    // The previous release's modules, and a production start on them, with
+    // the plugin declaring the version that release declared.
+    const t = await createTestNextly({
+      ...(dialect === "sqlite" ? {} : { dialect }),
+      plugins: [{ ...shopPlugin, schemaVersion: 1 }],
+      pluginMigrations: { through: { [shopPlugin.name]: "20261014_081712_081_create_carts" } },
+    });
+    expect(await t.adapter.tableExists("shop__carts")).toBe(true);
+
+    // This release's modules, applied as the upgrade's `nextly migrate` would.
+    const { applied } = await applyPluginMigrations(t, shopPlugin);
+    expect(applied).toEqual([`plugin:${shopPlugin.name}/20261014_095849_966_create_orders`]);
+    expect(await t.adapter.tableExists("shop__orders")).toBe(true);
+
+    await t.destroy();
+  });
+});
+```
+
+A collection your plugin contributes belongs to the app: the app's own migrations
+create its table, and these helpers do not write them. Test that path through the
+app's commands.
+
 ## Add at least one real-database test
 
 The in-memory SQLite harness is fast and great for logic, but **SQLite does not enforce
