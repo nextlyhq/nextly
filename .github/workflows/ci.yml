@@ -2715,7 +2715,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Save pnpm store
-        if: github.event_name == 'push'
+        if: steps.scope.outputs.run == 'true' && github.event_name == 'push'
         uses: ./.github/actions/pnpm-store
         with:
           save: "true"
