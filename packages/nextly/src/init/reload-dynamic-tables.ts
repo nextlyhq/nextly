@@ -161,12 +161,14 @@ interface ReloadDeps {
  */
 async function runReload(label: string, creates: boolean): Promise<boolean> {
   // A reload follows a change to the registry made outside the registry
-  // services (a migration, a schema apply), so the cached rows go first, and
-  // with them every remembered translation-table verdict: the change may have
-  // made or dropped one, which a production process otherwise remembers until
-  // it learns of a schema change.
+  // services (a migration, a schema apply), so the cached rows go first. In
+  // production every remembered translation-table verdict goes with them: the
+  // change may have made or dropped one, which a production process otherwise
+  // remembers until it learns of a schema change. They are resolved again
+  // below, before the reload answers. A development process trusts a verdict
+  // for its time limit only, so it keeps them.
   clearRegistryRowCache();
-  forgetEveryCompanionReadiness();
+  if (isProductionStart()) forgetEveryCompanionReadiness();
   try {
     const deps = await resolveDeps(label, creates);
     if (!deps) return false;
@@ -220,6 +222,7 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
     if (deps.createMissingCompanions) {
       await provisionFieldGroupCompanions(deps, failures);
     }
+    if (isProductionStart()) await resolveReadinessAgain(label);
 
     if (failures.length > 0) {
       consoleLogger.warn(
@@ -242,6 +245,34 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
     );
     return false;
   }
+}
+
+/**
+ * Every translated entity's translation table resolved again, from one listing of the tables,
+ * once a production reload has forgotten their verdicts: a write inside a caller's own
+ * transaction reads only a remembered verdict (`cachedCompanionReadiness`), and with none it
+ * refuses as it would for a missing table, so the reload answers only once they are back. The
+ * registries it lists are read once each, into the cache their next lookups read anyway. Never
+ * throws: a failure is logged, and the tables resolve on use.
+ */
+async function resolveReadinessAgain(label: string): Promise<void> {
+  const [{ getService }, { resolveEveryCompanionReadiness }] =
+    await Promise.all([
+      import("../di/service-access"),
+      import("./warm-companion-readiness"),
+    ]);
+  await resolveEveryCompanionReadiness({
+    adapter: getService("adapter"),
+    registries: {
+      collections: getService("collectionRegistryService"),
+      singles: getService("singleRegistryService"),
+      fieldGroups: getService("fieldGroupRegistryService"),
+    },
+    logger: {
+      warn: (message, meta) => consoleLogger.warn(`${label} ${message}`, meta),
+    },
+    when: "after a schema reload",
+  });
 }
 
 /** The console logger, each line led by the reload's `label`. */

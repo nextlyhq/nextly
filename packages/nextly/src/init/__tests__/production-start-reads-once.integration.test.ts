@@ -50,10 +50,13 @@ import { createAdapter } from "../../database/factory";
 import { TIMESTAMP_REPAIR_META_KEY } from "../../database/repair-sqlite-timestamps";
 import { schemaVersionStoreSql } from "../../domains/schema/schema-version";
 import { shutdownServices } from "../../di/register";
+import { getService } from "../../di/service-access";
+import { cachedCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { recordPluginLifecycle } from "../../domains/schema/ownership/plugin-lifecycle-state";
 import { getNextly, shutdownNextly, startSettled } from "../../init";
+import { reloadDynamicTables } from "../reload-dynamic-tables";
 import { definePlugin } from "../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -70,6 +73,8 @@ const MISSING = "prso_posts";
 /** A translated collection whose per-language table is kept. */
 const KEPT = "prso_pages";
 const companionOf = (slug: string): string => `dc_${slug}_locales`;
+/** A collection's main table, as the registry names it. */
+const mainOf = (slug: string): string => `dc_${slug}`;
 
 const LOCALIZATION = { locales: ["en", "es"], defaultLocale: "en" };
 
@@ -158,6 +163,13 @@ const READS_REGISTRY =
  * timestamp stored as text.
  */
 const REPAIR_SCAN = /\btypeof\(\s*["`]?\w+["`]?\s*\)\s*=\s*'text'/i;
+
+/**
+ * A statement of the SQLite repair of registry timestamps stored in
+ * milliseconds (`repairSqliteRegistryTimestamps`): it compares a timestamp
+ * with the line above which a stored value is milliseconds.
+ */
+const REPAIR_SCAN_MS = /\b(created_at|updated_at)["`]?\s*>\s*100000000000\b/i;
 
 /** A database of the test's own, and how to remove it. */
 interface OwnDatabase {
@@ -335,12 +347,14 @@ describe.each(getConfiguredTestDialects())(
           calls.filter(call => asksAbout(table, call)).map(call => call.text)
         ).toEqual([]);
       }
-      // The missing one's main table read for its columns at most once:
-      // whether its values can still live there is remembered once known,
-      // where it was read again on every request.
+      // The missing one's main table read for its columns once, on the first
+      // request in Spanish, and not again: whether its values can still live
+      // there is remembered once known, where it was read again on every
+      // request. Exactly once, so the count is also the control that this
+      // recorder sees that read at all.
       expect(
-        calls.filter(call => asksAbout(MISSING, call)).length
-      ).toBeLessThanOrEqual(1);
+        calls.filter(call => asksAbout(mainOf(MISSING), call)).length
+      ).toBe(1);
     }, 180_000);
 
     it("reads the registries at the start, and none of them once it has finished, through the work it leaves and ten requests", async () => {
@@ -414,6 +428,61 @@ describe.each(getConfiguredTestDialects())(
         { timeout: 4_000, interval: 250 }
       );
     }, 180_000);
+
+    it("resolves each per-language table's readiness again within a schema reload, for a write inside a transaction", async () => {
+      await productionStart(await deployed());
+      const adapter = getService("adapter");
+      // The control: the start left the kept table's verdict remembered.
+      expect(cachedCompanionReadiness(adapter, companionOf(KEPT))).toBe(
+        "ready"
+      );
+
+      // A reload, as a schema change another process made brings about: it
+      // forgets every verdict, and answers once they are resolved again.
+      expect(await reloadDynamicTables("[reads-once]")).toBe(true);
+
+      // What a write inside a caller's own transaction reads, the only
+      // readiness it may read there: with none, it refuses a Spanish value as
+      // if the table were missing.
+      expect(cachedCompanionReadiness(adapter, companionOf(KEPT))).toBe(
+        "ready"
+      );
+    }, 180_000);
+
+    it.runIf(dialect === "sqlite")(
+      "serves a registry's timestamps as the start's one-time repair leaves them",
+      async () => {
+        const url = await deployed();
+        // A registry row stored in milliseconds, as an earlier release's
+        // migration statement wrote it, and the mark the repair leaves set
+        // back to its first form (a date alone), which owes that repair, so
+        // the measured start makes it after keeping its own registry reads.
+        const setup = await adapterFor(url);
+        await setup.executeQuery(
+          `UPDATE "dynamic_collections" SET "created_at" = "created_at" * 1000 WHERE "slug" = '${KEPT}'`
+        );
+        await new MetaService(setup, consoleLogger).set(
+          TIMESTAMP_REPAIR_META_KEY,
+          new Date().toISOString()
+        );
+        await setup.disconnect().catch(() => undefined);
+
+        await productionStart(url);
+        // The control: the measured start made the repair.
+        expect(texts(() => true).some(text => REPAIR_SCAN_MS.test(text))).toBe(
+          true
+        );
+        const collection = await getService(
+          "collectionRegistryService"
+        ).getCollection(KEPT);
+        // Read as the repair left it, not the date from before it, which as
+        // seconds lies tens of thousands of years ahead.
+        expect(new Date(collection.createdAt).getUTCFullYear()).toBeLessThan(
+          3000
+        );
+      },
+      180_000
+    );
 
     it("serves a per-language table another process migrated into place, within five seconds, without a restart", async () => {
       const nextly = await productionStart(await deployed({ holdAside: true }));

@@ -85,7 +85,8 @@ function inRegistryOrder(
  * says: for a production start, while its shared reads are still open, with
  * `seq` the stored count it read before they began. Does nothing where no
  * start's reads are open, or where the count could not be read (a listing
- * with no count would be served for a moment only).
+ * with no count would be served for a moment only). Never throws: what it
+ * cannot keep, it leaves to be read as it was before anything was kept.
  */
 export async function keepStartReads(
   adapter: DrizzleAdapter,
@@ -97,32 +98,49 @@ export async function keepStartReads(
     ? container.get<SchemaRegistry>("schemaRegistry")
     : undefined;
   if (schemas === undefined) return;
-  const tables = [
+  // The field-group registry's name is the database's to decide, so it is
+  // asked inside the guard below, as each registry's read is.
+  const tables: Array<string | (() => Promise<string>)> = [
     "dynamic_collections",
     "dynamic_singles",
-    await resolveFieldGroupRegistryName(adapter),
+    () => resolveFieldGroupRegistryName(adapter),
   ];
-  for (const name of tables) {
-    const read = await reads.read(name);
-    const table = schemas.getTable(name);
-    if (!read.exists || table === undefined || table === null) continue;
-    const rows = await Promise.all(
-      (await read.rows()).map(raw => asDrizzleRow(table, raw))
-    );
-    seedRegistryListing(adapter, name, rows.sort(inRegistryOrder), seq);
+  for (const named of tables) {
+    try {
+      const name = typeof named === "string" ? named : await named();
+      const read = await reads.read(name);
+      const table = schemas.getTable(name);
+      if (!read.exists || table === undefined || table === null) continue;
+      const rows = await Promise.all(
+        (await read.rows()).map(raw => asDrizzleRow(table, raw))
+      );
+      seedRegistryListing(adapter, name, rows.sort(inRegistryOrder), seq);
+    } catch {
+      // A registry the start could not read keeps no listing, and the start
+      // goes on: its lookups read it as they do with nothing kept, as the
+      // start's own loader goes on past a registry it cannot read and names
+      // it (`unreadRegistries`). Keeping reads is never a start's
+      // precondition.
+    }
   }
-  // From the listings just kept, so nothing is read; then each entity's
-  // translation table as the start's catalogue lists it.
-  const entities = await storedLocalizableEntities({
-    collections: getService("collectionRegistryService"),
-    singles: getService("singleRegistryService"),
-    fieldGroups: getService("fieldGroupRegistryService"),
-  });
-  for (const entity of entities) {
-    recordStartReadiness(
-      adapter,
-      entity.companionTable,
-      await tableExistsAtStart(adapter, entity.companionTable)
-    );
+  try {
+    // From the listings just kept, so nothing is read; then each entity's
+    // translation table as the start's catalogue lists it.
+    const entities = await storedLocalizableEntities({
+      collections: getService("collectionRegistryService"),
+      singles: getService("singleRegistryService"),
+      fieldGroups: getService("fieldGroupRegistryService"),
+    });
+    for (const entity of entities) {
+      recordStartReadiness(
+        adapter,
+        entity.companionTable,
+        await tableExistsAtStart(adapter, entity.companionTable)
+      );
+    }
+  } catch {
+    // With a registry unread, nothing of the translation tables is recorded:
+    // each resolves on use, and the readiness warm-up after the start
+    // resolves them and logs a failure of its own.
   }
 }
