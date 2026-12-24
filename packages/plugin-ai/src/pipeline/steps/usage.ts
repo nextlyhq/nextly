@@ -10,6 +10,7 @@ import { newRunId } from "../../ledger/run-id";
 import { ledgerOf, type LedgerSite } from "../../ledger/started";
 import { runStartOf } from "../../ledger/started-by";
 import type { AIRuntime } from "../../runtime";
+import { settleRunOf } from "../../suggestions/store";
 import type { RecordedRun, RunRecord } from "../types";
 
 import type { StepDeps } from "./deps";
@@ -42,7 +43,8 @@ function errorName(error: unknown): string {
 }
 
 /**
- * Records what a run or an embedding spent: its estimated cost at the price
+ * Records what a run or an embedding spent, under `givenId` where the run
+ * made its id when it began (a new one otherwise): its estimated cost at the price
  * in effect that day (null when its model has no price, or the prices can't
  * be read), its ledger row made by `rowOf` and written with its spend
  * counters, then an alert for each budget mark the write took a budget
@@ -57,10 +59,11 @@ export async function recordSpend(
   ledger: LedgerSite,
   runtime: AIRuntime,
   spent: Spent,
-  rowOf: (at: Date, costMicroUsd: number | null) => LedgerRow | null
+  rowOf: (at: Date, costMicroUsd: number | null) => LedgerRow | null,
+  givenId?: string
 ): Promise<RecordedRun> {
   const at = new Date();
-  const runId = newRunId(at.getTime());
+  const runId = givenId ?? newRunId(at.getTime());
   try {
     const cost = await runCostMicroUsd(
       ledger.db,
@@ -110,7 +113,7 @@ export async function recordUsage(
   if (ledger === undefined || record.result === "refused") {
     return NOTHING_RECORDED;
   }
-  return recordSpend(
+  const recorded = await recordSpend(
     ledger,
     deps.runtime,
     {
@@ -122,6 +125,32 @@ export async function recordUsage(
       owner: record.task.owner,
       name: record.task.name,
     },
-    (at, cost) => ledgerRowOf(record, at, cost, runStartOf(deps))
+    (at, cost) => ledgerRowOf(record, at, cost, runStartOf(deps)),
+    // The id the run was given when it began, which a suggestion it kept
+    // already names.
+    record.runId
   );
+  // A suggestion decided before its run's row existed (replaced by a newer
+  // run's, or accepted) had its decision fall on no row: the row, written
+  // waiting, is brought in line with the suggestion as it is now.
+  if (
+    recorded.runId !== null &&
+    record.awaitsReview &&
+    record.suggestionId !== null
+  ) {
+    try {
+      await settleRunOf(ledger.db, record.suggestionId, recorded.runId);
+    } catch (error) {
+      // The row is written, and the run is answered with it. The row stays
+      // waiting until its suggestion's next decision settles it; where that
+      // decision already came, the log names the row left waiting.
+      ledger.logger.error("An AI run's row could not be settled", {
+        kind: "ai-run-row-not-settled",
+        runId: recorded.runId,
+        suggestionId: record.suggestionId,
+        error: errorName(error),
+      });
+    }
+  }
+  return recorded;
 }

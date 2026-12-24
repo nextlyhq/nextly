@@ -1,4 +1,4 @@
-import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import type { PluginInsert } from "@nextlyhq/plugin-sdk/schema";
 
@@ -43,6 +43,13 @@ export function ledgerRowOf(
   start: RunStart
 ): LedgerRow | null {
   if (record.result === "refused") return null;
+  // An answered run whose result waits for a person's review (a suggestion)
+  // waits too, until they accept or dismiss it. A cached one stays cached:
+  // the suggestion holds the decision.
+  const result: LedgerResult =
+    record.result === "answered" && record.awaitsReview
+      ? "waiting"
+      : RESULT_OF[record.result];
   return {
     at,
     month: monthOf(at),
@@ -59,7 +66,7 @@ export function ledgerRowOf(
     agentId: record.agentId,
     startedBy: start.startedBy,
     jobId: start.jobId,
-    result: RESULT_OF[record.result],
+    result,
   };
 }
 
@@ -147,7 +154,8 @@ export async function writeLedgerRow(
  * discarded, so a decision changes neither the month's spend nor its runs.
  */
 export async function updateRunResult(
-  db: PluginContext["db"],
+  // A transaction where the decision is written beside what it settles.
+  db: PluginContext["db"] | PluginTransaction,
   runId: string,
   result: Extract<LedgerResult, "kept" | "discarded">
 ): Promise<boolean> {

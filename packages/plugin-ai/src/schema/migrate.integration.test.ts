@@ -62,7 +62,7 @@ describe("the AI package's migration, by nextly migrate", () => {
       );
       // One module for the first tables, one for the keys table, one for
       // the spend counters.
-      expect(stdout).toContain("Plugin migrations: 3 applied");
+      expect(stdout).toContain("Plugin migrations: 4 applied");
 
       // Read the file the command wrote, through an adapter of this test's own.
       const adapter = createSqliteAdapter({ url: database });

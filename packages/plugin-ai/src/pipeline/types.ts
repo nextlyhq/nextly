@@ -29,6 +29,12 @@ export interface PipelineRun {
   readonly role: ResolvedRole;
   /** When the run began (`Date.now()`): the call's deadline counts from here. */
   readonly startedAt: number;
+  /**
+   * The run's id, made when it began: its ledger row's id once it is
+   * recorded, and what a result kept for review (a suggestion) names its run
+   * by, before the record is written.
+   */
+  readonly runId: string;
 }
 
 /**
@@ -99,6 +105,28 @@ export interface HandedAnswer {
 }
 
 /**
+ * Who answered a run, as the result step is told: the provider and model
+ * that answered (the role's own for a cached answer, which only the role's
+ * model's answers are kept for), and whether the cache did.
+ */
+export interface AnsweredBy {
+  readonly provider: string;
+  readonly model: string;
+  readonly cached: boolean;
+}
+
+/**
+ * What the result step kept for a person's review: the suggestion, by its
+ * id, or null where it kept none (a result for the caller, or a draft).
+ */
+export interface ResultKept {
+  readonly suggestionId: string | null;
+}
+
+/** What a result step that kept nothing for review answers. */
+export const NOTHING_KEPT: ResultKept = Object.freeze({ suggestionId: null });
+
+/**
  * What core's check said of the model's answer: it fits the task's output
  * shape (with the value core made of it), it doesn't, or there was no check
  * to call.
@@ -139,6 +167,18 @@ export interface RunRecord {
   readonly leftOutFields: number;
   readonly personId: string | null;
   readonly agentId: string | null;
+  /** The run's id, made when it began; the ledger row is written under it. */
+  readonly runId: string;
+  /**
+   * Whether the run left its result waiting for a person's review (a
+   * suggestion), so its row says it waits until they accept or dismiss it.
+   */
+  readonly awaitsReview: boolean;
+  /**
+   * The suggestion the run kept, by its id, where it kept one: recorded so
+   * the row can say what has become of it by the time it is written.
+   */
+  readonly suggestionId: string | null;
 }
 
 /**
@@ -197,8 +237,15 @@ export interface PipelineSteps {
     handed: HandedAnswer,
     answer: ModelAnswer
   ): Promise<void>;
-  /** Hands the result where the task says; answers what goes back to core. */
-  result(run: PipelineRun, handed: HandedAnswer): Promise<unknown>;
+  /**
+   * Hands the result where the task says, told who answered; answers what it
+   * kept for a person's review.
+   */
+  result(
+    run: PipelineRun,
+    handed: HandedAnswer,
+    answeredBy: AnsweredBy
+  ): Promise<ResultKept>;
   /** Records the run, however it ended; answers what the record made of it. */
   usage(record: RunRecord): Promise<RecordedRun>;
 }

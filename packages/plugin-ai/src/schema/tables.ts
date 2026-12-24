@@ -15,7 +15,7 @@ import { TASK_NAME_MAX } from "../task-name";
 export const SCHEMA_PREFIX = "ai";
 
 /** Bumped with every migration, so a production start knows it is current. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** A person's or a role's id, as core stores them. */
 const PERSON_ID = 36;
@@ -29,6 +29,18 @@ const PROVIDER_ID = 40;
 const MODEL = 200;
 /** A monthly total's group key: a SHA-256, as 64 hex digits. */
 const GROUP_KEY = 64;
+/** An agent's id, as the ledger keeps it. */
+const AGENT_ID = 64;
+/** An agent's display name, as core's activity attribution keeps it. */
+const AGENT_NAME = 191;
+/** How a run started (`admin`, `cli`, `agent`, `bulk`, `api`). */
+const STARTED_BY = 20;
+/** A collection's slug, as the site's registry allows it. */
+const COLLECTION = 100;
+/** An entry's id, as a content table keys it. */
+const ENTRY_ID = 64;
+/** A language code, as the site's languages allow it. */
+const LANGUAGE = 35;
 
 type Timestamps = {
   readonly createdAt: ColumnBuilder<Date, false, true>;
@@ -230,14 +242,29 @@ type SuggestionsColumns = Id &
     readonly state: ColumnBuilder<string, false, false>;
     readonly reviewerId: ColumnBuilder<string, true, false>;
     readonly reviewedAt: ColumnBuilder<Date, true, false>;
+    readonly taskVersion: ColumnBuilder<number, true, false>;
+    readonly provider: ColumnBuilder<string, true, false>;
+    readonly model: ColumnBuilder<string, true, false>;
+    readonly personId: ColumnBuilder<string, true, false>;
+    readonly agentId: ColumnBuilder<string, true, false>;
+    readonly agentName: ColumnBuilder<string, true, false>;
+    readonly startedBy: ColumnBuilder<string, true, false>;
+    readonly madeByKeyId: ColumnBuilder<string, true, false>;
+    readonly openKey: ColumnBuilder<string, true, false>;
   };
 
 /**
  * AI suggestions for tasks whose owner keeps no suggestion store of its own:
  * where it goes (collection, entry, field, language), the proposed value, the
- * target's content hash when the task ran, the run, and its review.
+ * target's content hash when the task ran, the run, and its review; and what
+ * made it: the task and its version, the provider and model that answered,
+ * the person it ran for, the agent where one acted, how the run started and
+ * the API key it came on (attribution only, never authority).
+ *
+ * The attribution columns came after the table and are nullable for that
+ * reason alone: every suggestion is written with them.
  */
-const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
+export const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
   defineTable<"suggestions", SuggestionsColumns>(
     "suggestions",
     {
@@ -255,14 +282,91 @@ const suggestions: TableDefinition<"suggestions", SuggestionsColumns> =
       reviewerId: col.varchar(PERSON_ID, { nullable: true }),
       reviewedAt: col.timestamp({ nullable: true }),
       ...col.timestamps(),
+      taskVersion: col.integer({ nullable: true }),
+      provider: col.varchar(PROVIDER_ID, { nullable: true }),
+      model: col.varchar(MODEL, { nullable: true }),
+      personId: col.varchar(PERSON_ID, { nullable: true }),
+      agentId: col.varchar(AGENT_ID, { nullable: true }),
+      agentName: col.varchar(AGENT_NAME, { nullable: true }),
+      startedBy: col.varchar(STARTED_BY, { nullable: true }),
+      madeByKeyId: col.varchar(PERSON_ID, { nullable: true }),
+      // The target's key while the suggestion is open, null once accepted:
+      // unique, so the database holds one open suggestion per target. Null
+      // never clashes, on every dialect.
+      openKey: col.varchar(GROUP_KEY, { nullable: true }),
     },
     {
       indexes: [
         { columns: ["collection", "entryId"] },
         { columns: ["state", "createdAt"] },
+        { columns: ["openKey"], unique: true },
       ],
     }
   );
+
+type VersionOriginsColumns = Id & {
+  readonly collection: ColumnBuilder<string, false, false>;
+  readonly entryId: ColumnBuilder<string, false, false>;
+  readonly language: ColumnBuilder<string, true, false>;
+  readonly versionNo: ColumnBuilder<number, true, false>;
+  readonly via: ColumnBuilder<string, false, false>;
+  readonly suggestionId: ColumnBuilder<string, true, false>;
+  readonly reviewerId: ColumnBuilder<string, true, false>;
+  readonly taskOwner: ColumnBuilder<string, false, false>;
+  readonly taskName: ColumnBuilder<string, false, false>;
+  readonly taskVersion: ColumnBuilder<number, true, false>;
+  readonly provider: ColumnBuilder<string, false, false>;
+  readonly model: ColumnBuilder<string, false, false>;
+  readonly personId: ColumnBuilder<string, true, false>;
+  readonly agentId: ColumnBuilder<string, true, false>;
+  readonly agentName: ColumnBuilder<string, true, false>;
+  readonly startedBy: ColumnBuilder<string, false, false>;
+  readonly madeByKeyId: ColumnBuilder<string, true, false>;
+  readonly runId: ColumnBuilder<string, true, false>;
+  readonly at: ColumnBuilder<Date, false, false>;
+};
+
+/**
+ * What AI made, recorded against the version of the entry it was written in:
+ * a draft a run saved, or a suggestion a person accepted. Keyed by the entry,
+ * its language and the version's number, so a document's history can say of
+ * each version whether AI made it, with the task, the provider and model, the
+ * person it ran for, the agent where one acted and, for an accepted
+ * suggestion, who accepted it. `versionNo` is null where the save recorded no
+ * version (a collection that keeps none). Holds no content.
+ */
+export const versionOrigins: TableDefinition<
+  "version_origins",
+  VersionOriginsColumns
+> = defineTable<"version_origins", VersionOriginsColumns>(
+  "version_origins",
+  {
+    id: col.id(),
+    collection: col.varchar(COLLECTION),
+    entryId: col.varchar(ENTRY_ID),
+    language: col.varchar(LANGUAGE, { nullable: true }),
+    versionNo: col.integer({ nullable: true }),
+    // `draft` for a run's own save, `accepted` for an accepted suggestion.
+    via: col.varchar(20),
+    suggestionId: col.varchar(36, { nullable: true }),
+    reviewerId: col.varchar(PERSON_ID, { nullable: true }),
+    taskOwner: col.varchar(TASK_OWNER),
+    taskName: col.varchar(TASK_NAME),
+    taskVersion: col.integer({ nullable: true }),
+    provider: col.varchar(PROVIDER_ID),
+    model: col.varchar(MODEL),
+    personId: col.varchar(PERSON_ID, { nullable: true }),
+    agentId: col.varchar(AGENT_ID, { nullable: true }),
+    agentName: col.varchar(AGENT_NAME, { nullable: true }),
+    startedBy: col.varchar(STARTED_BY),
+    madeByKeyId: col.varchar(PERSON_ID, { nullable: true }),
+    runId: col.varchar(36, { nullable: true }),
+    at: col.timestamp(),
+  },
+  {
+    indexes: [{ columns: ["collection", "entryId", "versionNo"] }],
+  }
+);
 
 type CacheColumns = Id &
   Timestamps & {
@@ -339,9 +443,9 @@ export const keys: TableDefinition<"keys", KeysColumns> = defineTable<
 
 /**
  * Every table the package owns, in the order a migration creates them.
- * `settings`, `keys` and the ledger's tables are exported on their own, for
- * the folders that read and write them; the others are reached through this
- * list until a folder does.
+ * `settings`, `keys`, the ledger's and the suggestions' tables are exported
+ * on their own, for the folders that read and write them; the others are
+ * reached through this list until a folder does.
  */
 export const AI_TABLES: readonly TableDefinition[] = [
   settings,
@@ -351,4 +455,5 @@ export const AI_TABLES: readonly TableDefinition[] = [
   cache,
   keys,
   spend,
+  versionOrigins,
 ];

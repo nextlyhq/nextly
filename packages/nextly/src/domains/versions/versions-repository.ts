@@ -36,6 +36,7 @@ import {
 } from "./document-revision";
 import type { RecordedVersionStatus } from "./recorded-status";
 import type { PrunableVersion } from "./retention";
+import { noteVersionRecorded } from "./version-watch";
 import { workingDraftKey } from "./working-draft-key";
 
 /** A plain object: the shape a document snapshot has. */
@@ -567,6 +568,14 @@ export class VersionsRepository {
       // or re-read on a capture.
       { returning: [] }
     );
+    // Told to a write watching its own document's versions, so it knows the
+    // version it recorded rather than guessing the newest, once this insert's
+    // transaction commits.
+    await noteVersionRecorded(input.ref, {
+      versionNo: input.versionNo ?? null,
+      isAutosave: input.isAutosave,
+      locale: input.locale ?? null,
+    });
   }
 
   /**

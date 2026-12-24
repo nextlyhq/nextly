@@ -211,6 +211,7 @@ async function everythingStored(site: TestNextly): Promise<string> {
     "ai__suggestions",
     "ai__cache",
     "ai__keys",
+    "ai__version_origins",
     "audit_log",
     "nextly_plugin_settings",
   ]) {
@@ -614,9 +615,11 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
       const params: Record<string, string> = {
         provider: "stub",
         role: "vision",
+        id: "0190a7f0-0000-7000-8000-000000000000",
       };
       const bodies: Record<string, unknown> = {
         "PUT /keys/:provider": { key: SAVED_KEY },
+        "POST /suggestions/:id/accept": {},
         "PUT /roles/:role": { provider: "openai", model: "gpt-6.1-terra" },
         "PUT /never-send": {
           fields: [{ collection: "posts", field: "notes" }],
@@ -655,6 +658,9 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         // Clearing the kept answers sends nothing to a provider, and this
         // site keeps none, so nothing needs doing first.
         "POST /cache/clear": () => Promise.resolve(),
+        // An accept as a key is refused before anything is read: no
+        // suggestion is needed, and none is decided.
+        "POST /suggestions/:id/accept": () => Promise.resolve(),
       };
       const answers: string[] = [];
       const routes = definition.contributes?.routes ?? [];

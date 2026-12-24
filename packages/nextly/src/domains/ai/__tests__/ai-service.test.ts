@@ -235,6 +235,7 @@ describe("the AI contract against a stub provider", () => {
         agent: { id: "agent-7", name: "Claude Desktop" },
         startedBy: "agent",
         jobId: null,
+        apiKeyId: null,
         recheckCaller: expect.any(Function),
       },
     ]);
@@ -913,6 +914,115 @@ describe("the target a run is admitted for", () => {
     });
   });
 });
+
+describe("the field and language a run's target names", () => {
+  const args = (target: AIRunTarget) => ({
+    task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
+    input: {},
+    target,
+  });
+
+  it.each([
+    ["a language the site doesn't have", { locale: "xx" }],
+    ["a language on a site with none", { locale: "fr", noLanguages: true }],
+    ["an empty field name", { field: "" }],
+    ["a field name over 200 characters", { field: "f".repeat(201) }],
+  ])("refuses %s before the target's rights are asked", async (_what, over) => {
+    const provider = stubProvider();
+    const { service, authorizeTarget } = createAIServiceWithLanguages(
+      provider,
+      "noLanguages" in over ? null : new Set(["en", "fr"])
+    );
+    const target: AIRunTarget = {
+      collection: "posts",
+      id: "p1",
+      ...("field" in over ? { field: over.field } : {}),
+      ...("locale" in over ? { locale: over.locale } : {}),
+    };
+    const refused = await refusal(service.run(person(), args(target)));
+    expect(refused.code).toBe("INVALID_INPUT");
+    expect(authorizeTarget).not.toHaveBeenCalled();
+    expect(provider.asked).toHaveLength(0);
+  });
+
+  it("names the default language on a result's target that names none, and leaves a caller's target as it is", async () => {
+    const provider = stubProvider();
+    const { service } = createAIServiceWithLanguages(
+      provider,
+      new Set(["en", "fr"]),
+      "en"
+    );
+    await service.run(
+      person(),
+      args({ collection: "posts", id: "p1", field: "alt" })
+    );
+    await service.run(person(), args({ collection: "posts", id: "p1" }));
+    expect(provider.asked.map(request => request.target)).toEqual([
+      { collection: "posts", id: "p1", field: "alt", locale: "en" },
+      { collection: "posts", id: "p1" },
+    ]);
+  });
+
+  it("hands a run in a configured language its field and language", async () => {
+    const provider = stubProvider();
+    const { service } = createAIServiceWithLanguages(
+      provider,
+      new Set(["en", "fr"])
+    );
+    await service.run(
+      person(),
+      args({ collection: "posts", id: "p1", field: "alt", locale: "fr" })
+    );
+    expect(provider.asked[0]?.target).toEqual({
+      collection: "posts",
+      id: "p1",
+      field: "alt",
+      locale: "fr",
+    });
+  });
+});
+
+describe("the API key a run names, attribution only", () => {
+  it("is the key the caller came on, and null for a session", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider });
+    const args = {
+      task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
+      input: {},
+    };
+    await service.run(person(), args);
+    await service.run(keyCaller(), args);
+    expect(provider.asked.map(request => request.apiKeyId)).toEqual([
+      null,
+      "key-1",
+    ]);
+  });
+});
+
+/** A service whose site configures `locales`, every target right held. */
+function createAIServiceWithLanguages(
+  provider: AIProvider,
+  locales: ReadonlySet<string> | null,
+  defaultLocale: string | null = null
+) {
+  const authorizeTarget = vi.fn(async () => undefined);
+  const service = createAIService({
+    provider: () => provider,
+    turnedOff: () => false,
+    quietPlugins: () => [],
+    tasks: () => [ALT_TEXT, SUMMARY],
+    holds: async () => true,
+    requirePermission: async () => undefined,
+    authorizeTarget,
+    mayTarget: async () => true,
+    emit: async () => undefined,
+    now: () => new Date("2026-11-27T10:00:00Z"),
+    callerStanding: callerStanding().standing,
+    locales: () => locales,
+    defaultLocale: () => defaultLocale,
+  });
+  return { service, authorizeTarget };
+}
 
 describe("an admission that breaks rather than refuses", () => {
   it("records the run as failed when a check cannot be answered", async () => {
@@ -1870,6 +1980,7 @@ describe("the declaration a provider is handed", () => {
     // declaration a provider could read through it.
     expect(Object.keys(request ?? {}).sort()).toEqual([
       "agent",
+      "apiKeyId",
       "checkAnswer",
       "declaration",
       "input",

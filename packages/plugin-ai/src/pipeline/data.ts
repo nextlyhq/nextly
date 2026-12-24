@@ -1,6 +1,8 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
+import { admittedEditorView } from "../suggestions/write";
+
 import { runHasNoReader, targetNotAnEntry, targetNotFound } from "./errors";
 import {
   declaredFieldsToSend,
@@ -56,6 +58,16 @@ async function readTarget(
   if (facts.kind !== (isSingle ? "single" : "collection")) {
     throw targetNotFound(task, target.collection);
   }
+  // A suggestion or draft run is sent the target as its caller could edit
+  // it when the run was admitted: for a suggestion, the read its baseline is
+  // hashed from; for a draft, read beside the check whose version the draft
+  // is saved against. Either way the result is judged against what its
+  // model read.
+  const admitted =
+    run.task.resultGoesTo === "suggestion" || run.task.resultGoesTo === "draft"
+      ? admittedEditorView(run)
+      : undefined;
+  if (admitted !== undefined) return admitted;
   const entry = await site
     .readTarget(run.request, target.collection, target.id)
     .catch((error: unknown) => {

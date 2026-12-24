@@ -9,7 +9,7 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { pipelineRunner } from "../runner";
-import type { RunRecord } from "../types";
+import { NOTHING_KEPT, type RunRecord } from "../types";
 
 import {
   altTextTask,
@@ -44,7 +44,7 @@ function runOver(
     steps: {
       result: (_run, answer) => {
         handed.push(answer);
-        return Promise.resolve(answer.answer);
+        return Promise.resolve(NOTHING_KEPT);
       },
       usage: record => {
         records.push(record);

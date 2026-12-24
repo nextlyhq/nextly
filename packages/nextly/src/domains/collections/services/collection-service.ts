@@ -1144,6 +1144,11 @@ export class CollectionService extends BaseService {
       // seam every facade method spreads: a list or a write has no first
       // published language to answer in.
       wholeDocumentFallback: context.wholeDocumentFallback,
+      // An editor's view: the working draft where the caller may edit it,
+      // which the read gates on that right itself, with relationships as ids.
+      ...(context.withWorkingDraft === true
+        ? { includeWorkingDraft: true, depth: 0 }
+        : {}),
     });
 
     if (!result.success) {

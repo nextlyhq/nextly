@@ -147,6 +147,300 @@ export interface AIRunTarget {
   collection: string;
   /** The entry, when the run is about one. */
   id?: string;
+  /**
+   * @experimental The field the run's result is for, by its name, where the
+   * task's result is written beside or into one field (a suggestion or a
+   * draft). Core carries it to the provider and decides nothing on it: the
+   * caller's right to edit the target is checked whatever field is named, and
+   * the write itself is judged by the field's own rules.
+   */
+  field?: string;
+  /**
+   * @experimental The language the run reads and writes in, one of the
+   * site's configured languages: the run's reader reads the target in it, and
+   * its draft writer writes into it. Absent, the site's default language. A
+   * language the site doesn't configure is refused before the run starts.
+   */
+  locale?: string;
+}
+
+/** @experimental The longest field name a run's target may name. */
+export const AI_RUN_TARGET_FIELD_MAX = 200;
+
+/**
+ * @experimental Whether a save kept back part of a proposed value: at some
+ * leaf the proposal changes (`proposed` differs there from `previous`, the
+ * value as it stood before the save), the stored value is the previous one
+ * exactly. A save's field rules put a value they refuse back at its stored
+ * value, while a hook that normalises a value (trims it, say) leaves one of
+ * its own, so a leaf the proposal changed that comes back unchanged is
+ * judged refused. Compared at every depth: an object's keys (a key the
+ * previous value held that the proposal leaves out is a removal, as a save
+ * stores a group as sent), and a list's rows of objects matched by their
+ * `id`, occurrence by occurrence where rows share one (by position where a
+ * row has none);
+ * and at every container, as a whole, so a container the proposal changes
+ * (a key or a row removed, or cleared) that comes back exactly as it was is
+ * judged refused too. A list of plain values (tags, ids) is judged only as
+ * a whole, and as the values it holds whatever their order, so one read or
+ * sorted in another order isn't taken for one put back.
+ *
+ * A normalisation that lands exactly on the previous value is judged the
+ * same way, and refused though it changed nothing: the safe reading where
+ * the two can't be told apart.
+ *
+ * TODO: precise per-field write refusals from core (`entryWriteRefusals`)
+ * replace this inference.
+ */
+export function savedKeptBack(
+  proposed: unknown,
+  previous: unknown,
+  stored: unknown
+): boolean {
+  return keptBackAt(proposed, previous, stored, "value");
+}
+
+/**
+ * Where a value sits: a field's value or a group's (`value`), or a row of a
+ * list (`row`), whose `id` is the store's.
+ */
+type Place = "value" | "row";
+
+/** {@link savedKeptBack} for a value at `place`. */
+function keptBackAt(
+  proposed: unknown,
+  previous: unknown,
+  stored: unknown,
+  place: Place
+): boolean {
+  // Stored exactly as proposed: nothing kept back.
+  if (sameValue(stored, proposed)) return false;
+  // Changed, and stored exactly as it was: a leaf, or a container whole.
+  if (!sameValue(proposed, previous) && sameValue(stored, previous)) {
+    return true;
+  }
+  if (Array.isArray(proposed)) return rowKeptBack(proposed, previous, stored);
+  if (isPlainRecord(proposed)) {
+    return keyKeptBack(proposed, previous, stored, place);
+  }
+  return false;
+}
+
+/** Whether any row of a proposed list was kept back, each against its own. */
+function rowKeptBack(
+  proposed: readonly unknown[],
+  previous: unknown,
+  stored: unknown
+): boolean {
+  // Plain values have no row of their own to put back: the whole list,
+  // judged as a whole, is all there is to judge. An emptied list proposes
+  // no row, and its dropped rows are still judged below.
+  if (proposed.length > 0 && proposed.every(isPlainLeaf)) return false;
+  const before = Array.isArray(previous) ? previous : [];
+  const after = Array.isArray(stored) ? stored : [];
+  return (
+    proposed.some((row, index) =>
+      keptBackAt(
+        row,
+        rowMatching(row, proposed, index, before),
+        rowMatching(row, proposed, index, after),
+        "row"
+      )
+    ) || droppedRowKeptBack(proposed, before, after)
+  );
+}
+
+/**
+ * Whether a row the previous list held, by its id, that no proposed row
+ * stands for (by its id, or by its place where it sends none) is still
+ * stored: a save stores a list as sent, and puts back a row whose removal
+ * its rules refuse (one holding a value the caller may not change). Rows
+ * sharing an id are counted: one is put back where the stored list holds
+ * more rows with the id than the proposal's rows stand for. A row with no id
+ * has none to be found by.
+ */
+function droppedRowKeptBack(
+  proposed: readonly unknown[],
+  before: readonly unknown[],
+  after: readonly unknown[]
+): boolean {
+  const paired = new Set(
+    proposed.map((row, index) => rowMatching(row, proposed, index, before))
+  );
+  const withId = (rows: Iterable<unknown>, id: unknown) =>
+    [...rows].filter(each => rowIdOf(each) === id).length;
+  return before.some(row => {
+    const id = rowIdOf(row);
+    return (
+      id !== undefined &&
+      !paired.has(row) &&
+      withId(after, id) > withId(paired, id)
+    );
+  });
+}
+
+/** A list row's id, or undefined where it holds none. */
+function rowIdOf(row: unknown): unknown {
+  return isPlainRecord(row) ? (row["id"] ?? undefined) : undefined;
+}
+
+/**
+ * The timestamps a field-group instance's own row carries beside its values,
+ * in both spellings: read back with it, never sent by an editor.
+ */
+const STORE_OWN_TIMESTAMPS: ReadonlySet<string> = new Set([
+  "created_at",
+  "updated_at",
+  "createdAt",
+  "updatedAt",
+]);
+
+/**
+ * Whether a stored object is a field-group instance as its own row reads
+ * back: its id beside both of its row's timestamps, in one spelling.
+ */
+function isFieldGroupInstance(stored: Record<string, unknown>): boolean {
+  const has = (key: string) => Object.hasOwn(stored, key);
+  return (
+    has("id") &&
+    ((has("created_at") && has("updated_at")) ||
+      (has("createdAt") && has("updatedAt")))
+  );
+}
+
+/**
+ * Whether a key of a stored object at `place` is the store's own rather than
+ * authored content: a system key (`_`, such as an instance's type and its
+ * place in its parent) anywhere; a list row's id; and a field-group
+ * instance's id and its row's timestamps. A field named `id` or `createdAt`
+ * in a plain group is authored, and counts. Core's own list of an instance's
+ * keys is `COMPONENT_META_KEYS`; this contract imports nothing, so a test
+ * holds the two together.
+ */
+function isStoreOwnKey(
+  key: string,
+  stored: Record<string, unknown>,
+  place: Place
+): boolean {
+  if (key.startsWith("_")) return true;
+  if (key === "id" && place === "row") return true;
+  return (
+    (key === "id" || STORE_OWN_TIMESTAMPS.has(key)) &&
+    isFieldGroupInstance(stored)
+  );
+}
+
+/** Whether any key of a proposed object was kept back. */
+function keyKeptBack(
+  proposed: Record<string, unknown>,
+  previous: unknown,
+  stored: unknown,
+  place: Place
+): boolean {
+  const before = isPlainRecord(previous) ? previous : {};
+  const after = isPlainRecord(stored) ? stored : {};
+  // The keys proposed, and those the previous value held that the proposal
+  // leaves out, each a removal: a save stores a group as sent, and puts a
+  // refused removal back as it was. A key the store keeps of its own is
+  // never a proposal's to remove.
+  const removed = Object.keys(before).filter(
+    key => !Object.hasOwn(proposed, key) && !isStoreOwnKey(key, before, place)
+  );
+  return [...Object.keys(proposed), ...removed].some(key =>
+    keptBackAt(proposed[key], before[key], after[key], "value")
+  );
+}
+
+/**
+ * The row of `rows` that the proposal's row at `index` stands for: the one
+ * with its id, occurrence by occurrence where rows share an id (the second
+ * proposed row with an id against the second row holding it), else the one
+ * at its place.
+ */
+function rowMatching(
+  row: unknown,
+  proposedRows: readonly unknown[],
+  index: number,
+  rows: readonly unknown[]
+): unknown {
+  const id = isPlainRecord(row) ? row["id"] : undefined;
+  if (typeof id !== "string" && typeof id !== "number") return rows[index];
+  const occurrence = proposedRows
+    .slice(0, index)
+    .filter(each => isPlainRecord(each) && each["id"] === id).length;
+  return rows.filter(each => isPlainRecord(each) && each["id"] === id)[
+    occurrence
+  ];
+}
+
+/**
+ * Whether `value` is an object with keys: not a list, and not a date, which
+ * is one value judged by its instant (`sameInstant`), never by keys it
+ * hasn't got.
+ */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Date)
+  );
+}
+
+/** Whether a value is a plain one: no object or list of its own. */
+function isPlainLeaf(value: unknown): boolean {
+  return value === null || typeof value !== "object";
+}
+
+/** Whether two lists of plain values hold the same values, whatever their order. */
+function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
+  const key = (value: unknown) => `${typeof value}:${String(value)}`;
+  const sortedA = a.map(key).sort();
+  const sortedB = b.map(key).sort();
+  return sortedA.every((each, index) => each === sortedB[index]);
+}
+
+/**
+ * Whether two values are the same, none and null alike, at every depth:
+ * lists of objects row by row, lists of plain values whatever their order,
+ * and objects key by key whatever their order.
+ */
+function sameValue(left: unknown, right: unknown): boolean {
+  const a = left ?? null;
+  const b = right ?? null;
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) return sameList(a, b);
+  if (isPlainRecord(a) && isPlainRecord(b)) return sameRecord(a, b);
+  return sameInstant(a, b);
+}
+
+/** Whether two values are dates of the same instant. */
+function sameInstant(a: unknown, b: unknown): boolean {
+  return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+}
+
+/** Whether two values are the same list: plain values in any order, else row by row. */
+function sameList(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+    return false;
+  }
+  // Lists of plain values are compared as multisets: relationship, many-value
+  // select and tag storage may hand a list back in another order than it was
+  // saved in. The cost is that an ORDERED list (a JSON array) whose reorder a
+  // refused rewrite lost reads as unchanged.
+  // TODO(entryWriteRefusals): judge from the save's own per-field refusals,
+  // which detect that lost reorder, and drop this comparison.
+  if (a.every(isPlainLeaf) && b.every(isPlainLeaf)) return sameValues(a, b);
+  return a.every((row, index) => sameValue(row, b[index]));
+}
+
+/** Whether two objects hold the same values, key by key, whatever their order. */
+function sameRecord(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every(key => sameValue(a[key], b[key]));
 }
 
 /** @experimental An agent acting for the person, recorded with the run. */
@@ -292,6 +586,15 @@ export interface AIRunEntryPage {
 }
 
 /**
+ * @experimental How a run's read of one entry may ask for it: `withWorkingDraft`
+ * for an editor's view, its editable working draft in place of the live row
+ * where the caller may edit it, with relationships as ids.
+ */
+export interface AIRunEntryReadOptions {
+  withWorkingDraft?: boolean;
+}
+
+/**
  * @experimental What a run's list of entries may ask: which entries, in what
  * order, how many, and which of their fields.
  */
@@ -329,7 +632,11 @@ export interface AIRunContentReader {
     options?: AIRunListOptions
   ): Promise<AIRunEntryPage>;
   /** One entry the caller may read; refused as missing where they may not. */
-  findEntryById(collection: string, id: string): Promise<AIRunDocument>;
+  findEntryById(
+    collection: string,
+    id: string,
+    options?: AIRunEntryReadOptions
+  ): Promise<AIRunDocument>;
   /** How many entries of `collection` the caller may read match. */
   count(
     collection: string,
@@ -345,6 +652,70 @@ export interface AIRunContentReader {
     slug: string,
     options?: { depth?: number }
   ): Promise<AIRunDocument>;
+}
+
+/**
+ * @experimental What a run's draft writer is asked to say of a value it
+ * writes for a field that holds a value per language: that a machine wrote
+ * it, and which engine, as the site's value provenance records it.
+ */
+export interface AIRunDraftSaveOptions {
+  /** The engine to record, such as `openai:gpt-5-mini`. At most 191 characters. */
+  machineEngine?: string;
+}
+
+/** @experimental What a run's draft writer answers once a save is held. */
+export interface AIRunDraftSaved {
+  /** The entry written. */
+  readonly id: string;
+  /** The entry's version after the save, as a read answers it (`_rev`). */
+  readonly rev: string | null;
+  /**
+   * The durable versions the save recorded (number and language), as it
+   * recorded them: what is attributed to this save names exactly these.
+   * Empty where the collection keeps no versions or nothing changed.
+   */
+  readonly versions: readonly {
+    readonly versionNo: number;
+    readonly locale: string | null;
+  }[];
+}
+
+/**
+ * @experimental Saves into the run's target, as the run's caller, held as a
+ * draft: the write a person's own save of those fields would be, through the
+ * ordinary save path with its access, field rules, hooks and versions, judged
+ * as the caller (the person, their API key's own scope, their claims), never
+ * as a key's owner. Bound to the run's target entry and language: it writes
+ * nowhere else.
+ *
+ * It never publishes and never changes a live document. A save is refused
+ * unless it would be held: on an entry whose collection keeps drafts beside
+ * its published copy, or on an entry not yet published. A collection with no
+ * drafts, whose every save goes live, is always refused, as is a lifecycle
+ * field (`status`) or a system field (one beginning with `_`, `id`) among the
+ * values.
+ *
+ * For one run only, as the reader is: once the run ends every save is
+ * refused, and each first asks again whether the caller still stands.
+ */
+export interface AIRunDraftWriter {
+  /**
+   * Refuses, writing nothing, when a save to the target couldn't be held as a
+   * draft now: the check {@link save} makes first, for a provider to ask
+   * before it spends anything on a result it couldn't write.
+   */
+  check(): Promise<void>;
+  /**
+   * Saves `values` (fields by name) into the target, held as a draft, after
+   * {@link check}'s refusal and against the version read for it, so a target
+   * published or changed between the check and the write is refused rather
+   * than written live.
+   */
+  save(
+    values: Readonly<Record<string, unknown>>,
+    options?: AIRunDraftSaveOptions
+  ): Promise<AIRunDraftSaved>;
 }
 
 /**
@@ -385,6 +756,15 @@ export interface AIProviderRunRequest {
    */
   jobId: string | null;
   /**
+   * @experimental The API key the run's caller came on, by its id, or null
+   * for a session, trusted server code or a caller with no key.
+   *
+   * Attribution only, never authority, as {@link startedBy} is: core decides
+   * no permission on it, and neither may a provider. Reads and writes are
+   * judged by the key's scope core captured, never by this id.
+   */
+  apiKeyId?: string | null;
+  /**
    * @experimental The caller asked for a new result rather than a reused
    * one. Absent, or false, when they didn't. Core only passes it on.
    */
@@ -403,6 +783,13 @@ export interface AIProviderRunRequest {
    * no reader, the provider reads nothing.
    */
   content?: AIRunContentReader;
+  /**
+   * @experimental Saves into the run's target as this run's caller, held as a
+   * draft, for this run only. Present where the run has a caller, a target
+   * entry and a task whose result is written there; absent otherwise, and
+   * for trusted server code, which names no caller to write as.
+   */
+  drafts?: AIRunDraftWriter;
   /**
    * @experimental Core's own check of an answer against this run's task's
    * output shape: the parsed answer, as `value`, or the refusal core gives

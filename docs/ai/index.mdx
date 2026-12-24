@@ -7,7 +7,7 @@ description: Add AI to a site with the @nextlyhq/plugin-ai package, choose the p
 
 A Nextly site has no AI until you add the `@nextlyhq/plugin-ai` package. The package holds the providers your site may call, which of their models serves each kind of work, and the permissions that decide who may use AI. Plugins that offer AI features, such as alt text or a summary, declare [AI tasks](/docs/plugins/ai-tasks) and leave the calling to this package, so your keys and your spending stay in one place.
 
-Every task's run goes through one pipeline in the package, which sends the model the task's instructions and the site's content as data, never what the site holds back: [How an AI run works](/docs/ai/runs). A run hands its answer back to the caller; streaming a task's text, and saving a result as a suggestion or a draft, come in a later version.
+Every task's run goes through one pipeline in the package, which sends the model the task's instructions and the site's content as data, never what the site holds back: [How an AI run works](/docs/ai/runs). A run hands its answer back to the caller, and keeps it as a suggestion or saves it as a draft where its task says so, never published: [AI suggestions and drafts](/docs/ai/suggestions). Streaming a task's text comes in a later version.
 
 AI needs your own key from a provider and nothing from Nextly: no account, no license, and nothing sent to Nextly. See [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly).
 

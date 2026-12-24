@@ -346,11 +346,6 @@ describe("a start refuses a task whose declaration is malformed", () => {
     ["blank instructions", { instructions: "  " }, "ai-task-no-instructions"],
     ["reads that are text", { reads: "image" as never }, "ai-task-bad-reads"],
     ["reads holding a number", { reads: [1] as never }, "ai-task-bad-reads"],
-    [
-      "a result target it can't have",
-      { resultGoesTo: "publish" as never },
-      "ai-task-bad-result-target",
-    ],
   ])("with %s, naming the plugin and the task", (_what, over, reason) => {
     expect(
       refusalOf(() =>
@@ -359,6 +354,48 @@ describe("a start refuses a task whose declaration is malformed", () => {
         ])
       )
     ).toEqual({ reason, plugin: "@test/media", task: "alt-text" });
+  });
+});
+
+describe("a start refuses a task whose result would go anywhere but a suggestion, a draft or its caller", () => {
+  it.each(["publish", "unpublish", "delete", "email", "settings"])(
+    'refuses "%s", naming the plugin, the task and the target declared',
+    declared => {
+      let refusal: NextlyError | undefined;
+      try {
+        collectAITasks([
+          plugin("@test/media", [task({ resultGoesTo: declared as never })]),
+        ]);
+      } catch (error) {
+        if (!NextlyError.is(error)) throw error;
+        refusal = error;
+      }
+      expect(refusal?.logContext).toEqual({
+        reason: "ai-task-bad-result-target",
+        plugin: "@test/media",
+        task: "alt-text",
+        resultGoesTo: `"${declared}"`,
+      });
+      expect(refusal?.logMessage).toContain(`goes to "${declared}"`);
+    }
+  );
+
+  it("names a target that isn't text by its type, and cuts a long one", () => {
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/media", [task({ resultGoesTo: 7 as never })]),
+        ])
+      )?.["resultGoesTo"]
+    ).toBe("a number");
+    const long = "p".repeat(500);
+    expect(
+      refusalOf(() =>
+        collectAITasks([
+          plugin("@test/media", [task({ resultGoesTo: long as never })]),
+        ])
+      )?.["resultGoesTo"]
+    ).toBe(`"${"p".repeat(64)}"`);
   });
 });
 

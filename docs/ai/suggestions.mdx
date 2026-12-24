@@ -1,0 +1,129 @@
+---
+title: AI suggestions and drafts
+description: Where an AI task's result goes, how a suggestion waits beside its field until a person accepts or dismisses it, how a draft is saved, what is recorded of what AI made, and how long suggestions are kept.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The suggestion routes and their answers may change between alpha releases. There is no review screen in the admin yet: it comes with the first AI feature.
+
+**AI never publishes.** A task's result goes to one of three places, and nowhere else:
+
+- **back to the caller** (`resultGoesTo: "caller"`), which writes nothing;
+- **a suggestion** (`"suggestion"`), kept beside one field of one entry until a person accepts or dismisses it;
+- **a draft** (`"draft"`), saved into one field of one entry as the run's caller, held as a draft and never published.
+
+A task that declares anything else (`"publish"`, `"delete"`, `"email"`, `"settings"` or any other value) stops the site from starting, with a message that names the plugin, the task and what it declared.
+
+A suggestion or draft task's run names the entry and the field its result is for, and the language where the field holds one per language:
+
+```ts
+import type { Nextly } from "nextly";
+
+export async function suggestAltText(
+  nextly: Nextly,
+  personId: string,
+  postId: string
+) {
+  await nextly.ai.run({
+    user: { id: personId },
+    task: { owner: "@acme/media", name: "alt-text" },
+    input: {},
+    target: {
+      collection: "posts",
+      id: postId,
+      field: "imageAlt",
+      locale: "fr",
+    },
+  });
+}
+```
+
+The task's answer, as its output shape checked it, is the value proposed for that field, whole: a task whose output is `z.string()` proposes text for a text field. The field must be one of the entry's own top-level fields; the entry's id, status and timestamps, fields held back from AI and fields inside a group or a component are refused before anything is sent. A language must be one of the site's languages: the run reads the entry in it, and a suggestion or draft goes into it. Suggestions and drafts go on collection entries; a Single is refused for now.
+
+A result in a language other than the site's default may set only that language's own values. A field every language shares (one that isn't translated, such as a number, a relationship, a field group with no text, or a text field marked `localized: false`) would change every language at once, so a run in another language naming one is refused before anything is sent, and so is a draft in another language that saves one. A list, a group or a field group keeps one structure in every language, so for now AI can't make a result for one of them in another language either, even for the text inside it: run it in the default language.
+
+## Suggestions
+
+A suggestion keeps:
+
+- where it goes: the collection, the entry, the field and the language;
+- the value proposed;
+- the field's **content hash** when the run started, before a model was asked: a SHA-256 of the field's value as the run's caller could edit it, so an edit to another field never affects it, and an edit made while the model was answering leaves the suggestion outdated;
+- the run, by its usage ledger id;
+- its state: `waiting`, `outdated` once the field changed since (`waiting` again if it changes back), `accepting` while a person's accept is saving it, `accepted` once that save is done, or dismissed, which removes it;
+- what made it (below).
+
+There is one open suggestion per field and language: a newer one replaces the one waiting, and the older run's ledger row says its result was discarded. Making a suggestion writes nothing to the entry.
+
+### Who accepts
+
+**Only a signed-in person accepts a suggestion.** An API key, an agent and a plugin's own signed-in people may make suggestions, but an accept from any of them is refused with "Only a signed-in person can accept an AI suggestion.", whatever their permissions. The accept is the person's review of what AI made.
+
+An accept is written into the field **as that person's own save**, through the ordinary save: their permissions, the field's rules, the collection's hooks and its versions all apply, and it is one save, so one version in the entry's history and one step to undo. Where the collection keeps drafts beside its published copy, the accepted value is held in the draft, as the person's own edit would be; in a collection with no drafts, the save is live, as their own save there is. The person is recorded as the suggestion's reviewer, with the time, and the run's ledger row says its result was kept.
+
+A person who could edit the entry when the suggestion was made but no longer can is refused, and the suggestion still waits. Accepting needs no AI permission: it is the person's own edit, judged by their right to edit the content. Two accepts at once write once; the second is told the suggestion was already decided.
+
+The save and the accept stand or fall together: the person's save, the suggestion marked accepted, the run's ledger row and the record of what made the version are written in one transaction, so an accept that fails part-way leaves nothing saved and the suggestion still open.
+
+### When the field changed
+
+When the field changed after the run started, including while the model was answering, the suggestion is **outdated**, and is accepted only once the person has seen the field's current value beside it. `GET /suggestions/:id` answers the suggestion with the field's current value and that value's hash (`currentHash`); the accept then hands back the hash the person was shown:
+
+```http
+POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
+{ "seenHash": "<currentHash>" }
+```
+
+An accept of an outdated suggestion with no hash, or with a stale one, is refused (`409`), and the refusal doesn't include the current hash. The accept is also made against the entry version the person read, so a save made in between is refused (`409`, "This entry changed while the suggestion was being accepted, so nothing was saved.") rather than written over. Where a person's view of the entry doesn't show a pending edit held as its draft (a collection whose read rule limits the rows they read shows them the published copy), the accept is refused (`409`) rather than written over an edit they haven't seen.
+
+### Dismissing
+
+A suggestion is dismissed by a signed-in person who may read its entry and edit it, both in the suggestion's language, or by an API key for the suggestions made for its owner. A dismissed suggestion is removed at once, and its run's ledger row says its result was discarded. An accepted suggestion is the record of a review, and isn't dismissed.
+
+### The routes
+
+Under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project. Each checks in the route that the caller may read the suggestion's entry; one they may not read is answered as if it weren't there.
+
+The two lists answer a page at a time, as `{ items, meta }`: ask for `?page=` (from 1) and `?limit=` (50 when left out, at most 100), and `meta` gives the whole list's `total`, `totalPages`, `hasNext` and `hasPrev`, counting only what the caller may see.
+
+| Route                                         | What it does                                                                      |
+| --------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GET /suggestions?collection=&entry=`         | A document's open suggestions, newest first (accepted ones too with `&all=true`). |
+| `GET /suggestions/:id`                        | One suggestion, beside the field's current value and its hash.                    |
+| `POST /suggestions/:id/accept`                | Accepts it, as the signed-in person. `{ "seenHash" }` where the field changed.    |
+| `DELETE /suggestions/:id`                     | Dismisses it.                                                                     |
+| `GET /suggestions/origins?collection=&entry=` | What AI made the entry's versions with, by version (below).                       |
+
+## Drafts
+
+A draft task's run saves its answer into the field as the run's caller, through the same save a person makes: their permissions (an API key's own, never its owner's), the field's rules, hooks and versions apply. The save is only ever held as a draft: on an entry whose collection keeps drafts beside its published copy, or on an entry not yet published. A run on a collection whose saves go live (one with no draft lifecycle, or one that keeps no draft beside a published entry) is refused before anything is sent to a model, and so is one the caller may not edit.
+
+A draft never changes what is live, whatever the collection's hooks do to the save. A save a hook would publish, or one that isn't held and would change a published entry's live row, is refused with nothing written. So is one that would change a value every language shares while some language is published. The refusal names the shared fields. This covers the draft's own entry only: a hook that writes another entry while the draft is saved writes it as any hook does.
+
+### Fields AI can't fill yet
+
+A field group whose own fields declare edit rules (`access.create` or `access.update`), at any depth, or a group or list holding one, can't be filled by AI yet: the save applies those rules by itself, part by part, and the checks before it don't. A draft into such a field, and an accept of a suggestion for one, is refused before anything is written ("AI can't fill this field yet, because some of its parts have their own edit rules."), and a suggestion stays open. A run for such a field is refused before any model is asked. A field group whose fields have no rules of their own, or only rules written as `true`, is filled as any field is. The check is the plugin SDK's experimental `fieldPartsHaveEditRules`, which may go away once core judges those rules for each part itself.
+
+## What is recorded
+
+Every suggestion, and every version written from an AI result (a run's draft, or an accepted suggestion), records:
+
+- that AI made it;
+- the task and its version;
+- the provider and model that answered;
+- the person it ran for;
+- the agent, where one acted for them;
+- how the run started, and the API key it came on, which is a record and never decides who may do anything.
+
+For a version, the record is kept against its number and language, with how it got there (`draft` or `accepted`) and, for an accepted suggestion, who accepted it: `GET /suggestions/origins` answers it to a caller who may read the entry in any of the site's languages, for the languages they may read it in. Where the field holds a value per language, the value is also recorded as a machine's, with the provider and model as its engine, as the site's translation provenance reads it.
+
+The activity log has a row for each suggestion made, draft written, suggestion accepted and suggestion dismissed. Its actor is the person (the one the run was for, or who accepted or dismissed), and its facts say what made it, which reads as **"AI (alt-text, gpt-5-mini) for Sara Malik"**, or **"Docs Agent for Sara Malik, using the site's AI"** where an agent acted. A row never holds the value proposed or anything from the entry.
+
+## How long suggestions are kept
+
+- **Dismissed:** removed at once.
+- **Waiting or outdated:** removed 30 days after they were made; the run's ledger row then says its result was discarded.
+- **Accepted:** kept 13 months after they were accepted, as the usage ledger keeps its rows, then removed.
+
+Suggestions and the record of what AI made each version with go into the site's own backups, so a restore brings them back, and never into an export to another site.
+
+A nightly job (`ai:suggestions-cleanup`) removes them. While AI is turned off nothing is removed and the days keep counting; the first pass once AI is back removes what has expired.

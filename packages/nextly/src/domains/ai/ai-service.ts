@@ -22,16 +22,11 @@ import type { AuthContext } from "../../auth/middleware";
 import { accountIsActive } from "../../auth/session/session-standing";
 import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors/nextly-error";
-import {
-  createAITaskContext,
-  type AITaskRunDeclaration,
-  type AITaskSinglesSource,
-} from "../../plugins/ai-tasks/registry";
 import type {
-  AITaskClaims,
-  AITaskContentReader,
-  AITaskPerson,
-} from "../../plugins/ai-tasks/types";
+  AITaskRunDeclaration,
+  AITaskSinglesSource,
+} from "../../plugins/ai-tasks/registry";
+import type { AITaskClaims, AITaskPerson } from "../../plugins/ai-tasks/types";
 import { pluginRouteScope } from "../../plugins/routes/route-caller";
 import type { PluginCollectionService } from "../../plugins/service-opts";
 import { consoleLogger } from "../../shared/types";
@@ -52,7 +47,6 @@ import {
   type AIProvider,
   type AIProviderRunRequest,
   type AIProviderStream,
-  type AIRunContentReader,
   type AIRunResult,
   type AIRunStartedBy,
   type AIRunTarget,
@@ -62,6 +56,9 @@ import {
   type AITaskStatus,
   type AIUsageEvent,
 } from "./ai-contract";
+// A run's reader and writer, and its target's check, in files beside it.
+import { runAccessOf, type RunAccess } from "./ai-run-access";
+import { checkRunTarget, withEffectiveLanguage } from "./ai-run-target";
 // How a run started, kept in a file of its own: attribution only, never
 // authority, decided in that one place.
 import { askedOfRun, type AIRunFreshness } from "./run-asked";
@@ -134,6 +131,10 @@ export interface AIServiceDeps {
    * nothing can read, and the run's request then carries no reader.
    */
   contentSources?(): AIRunContentSources;
+  /** The site's languages (null for none), one of which a target may name. */
+  locales?(): ReadonlySet<string> | null;
+  /** The site's default language, null where it has none. */
+  defaultLocale?(): string | null;
   /**
    * Where a run asks again whether its caller still stands, before each read
    * and each model call. Absent, the process's own: the key service and the
@@ -565,13 +566,14 @@ function admissionResult(admission: Admission, error: unknown): AIRunResult {
 /**
  * A run's arguments with its own copy of the target, taken once: the target
  * the checks admit is then the one the provider is handed, whatever the
- * caller does to its object while the run is admitted.
+ * caller does to its object while the run is admitted. A result's target
+ * names its language, the site's default where it names none.
  */
-function fixedArgs(args: AIRunArgs): AIRunArgs {
+function fixedArgs(args: AIRunArgs, defaultLocale: string | null): AIRunArgs {
   const target =
     args.target === undefined || args.target === null
       ? null
-      : Object.freeze({ ...args.target });
+      : Object.freeze(withEffectiveLanguage(args.target, defaultLocale));
   return { ...args, target };
 }
 
@@ -836,20 +838,27 @@ function providerRequest(
     );
     stillRunning(lease);
   };
-  const content =
-    asked === null ? undefined : reader(asked, recheckAsked, lease);
+  const target = args.target ?? null;
   const { shapes } = admitted;
+  // A draft writer only for a run whose task's result is a draft.
+  const writes =
+    kind === "run" && shapes?.providerDeclaration.resultGoesTo === "draft";
+  const { content, drafts } =
+    asked === null ? {} : reader(asked, recheckAsked, lease, target, writes);
   return {
     task: { ...admitted.task },
     input: admitted.input,
-    target: args.target ?? null,
+    target,
     personId: asked === null ? null : String(asked.person.id),
     agent: args.agent ?? null,
     ...askedOfRun(args, admitted.attribution),
+    // Attribution only: reads and writes are judged by the captured scope.
+    apiKeyId: asked?.captured.apiKeyId ?? null,
     ...(shapes === undefined
       ? {}
       : { declaration: shapes.providerDeclaration }),
     ...(content === undefined ? {} : { content }),
+    ...(drafts === undefined ? {} : { drafts }),
     recheckCaller: recheckAsked,
     // A stream's text is not checked against the output shape, so it has no
     // answer to check.
@@ -871,8 +880,10 @@ function providerRequest(
 type RunReader = (
   asked: AskedCaller,
   recheckCaller: () => Promise<void>,
-  lease: RunLease
-) => AIRunContentReader | undefined;
+  lease: RunLease,
+  target: AIRunTarget | null,
+  writes: boolean
+) => RunAccess;
 
 /**
  * How long a stopped or broken stream's usage is waited for. The provider
@@ -900,36 +911,14 @@ export function createAIService(deps: AIServiceDeps): AIService {
   const recheck = (caller: AuthContext): Promise<void> =>
     recheckCaller(caller, standing);
 
-  /**
-   * A run's reader: the task reader made as the caller the run was asked for
-   * (`createAITaskContext`), each read refused once the run has ended.
-   */
-  const runReader: RunReader = (asked, recheck, lease) => {
-    const sources = deps.contentSources?.();
-    if (sources === undefined) return undefined;
-    const { person, scope, claims } = asked;
-    const { content } = createAITaskContext({
-      ...sources,
-      person,
-      scope,
-      claims,
-      recheckCaller: recheck,
-    });
-    const reader: AITaskContentReader = {
-      listEntries: (collection, options) =>
-        whileRunning(lease, () => content.listEntries(collection, options)),
-      findEntryById: (collection, id) =>
-        whileRunning(lease, () => content.findEntryById(collection, id)),
-      count: (collection, options) =>
-        whileRunning(lease, () => content.count(collection, options)),
-      findSingle: (slug, options) =>
-        whileRunning(lease, () => content.findSingle(slug, options)),
-    };
-    // The task reader's own type, held by the compiler to what the contract
-    // tells a provider it is handed.
-    const forProvider: AIRunContentReader = Object.freeze(reader);
-    return forProvider;
-  };
+  /** A run's reader, and its writer where it writes a draft, as its caller. */
+  const runReader: RunReader = (asked, recheck, lease, target, writes) =>
+    runAccessOf(
+      deps.contentSources?.(),
+      { asked, recheck, guard: work => whileRunning(lease, work) },
+      target,
+      writes
+    );
 
   /** Why AI is not configured, or undefined when it is. */
   function notConfigured(): AINotConfiguredReason | undefined {
@@ -1048,6 +1037,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
     const task = findTask(args.task);
     await requirePermission(caller, "use", provider);
     const target = args.target ?? null;
+    // What the target names, checked before who may reach it is asked.
+    checkRunTarget(target, deps.locales?.() ?? null);
     if (caller !== null && target !== null) {
       await deps.authorizeTarget(caller, "read", target);
       if (task.writesToTarget) {
@@ -1376,7 +1367,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
     },
 
     run(caller, given) {
-      const args = fixedArgs(given);
+      const args = fixedArgs(given, deps.defaultLocale?.() ?? null);
       const lease = openLease();
       const checked: CheckedAnswers = new Map();
       let asked: AskedCaller | null = null;
@@ -1431,7 +1422,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
     },
 
     async stream(caller, given) {
-      const args = fixedArgs(given);
+      const args = fixedArgs(given, deps.defaultLocale?.() ?? null);
       // A stream nobody reads to its end or stops never ends, so its reader
       // is closed after its longest life whatever happens to the stream.
       const lease = openLease();

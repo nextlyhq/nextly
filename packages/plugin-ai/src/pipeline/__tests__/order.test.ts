@@ -11,11 +11,12 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { runPipeline } from "../run";
-import type {
-  HandedAnswer,
-  PipelineRun,
-  PipelineSteps,
-  RunRecord,
+import {
+  NOTHING_KEPT,
+  type HandedAnswer,
+  type PipelineRun,
+  type PipelineSteps,
+  type RunRecord,
 } from "../types";
 
 import { altTextTask, noTracer, requestFor } from "./fixtures";
@@ -34,6 +35,7 @@ const RUN: PipelineRun = {
     setIn: "config",
   },
   startedAt: 0,
+  runId: "0190a7f0-0000-7000-8000-000000000001",
 };
 
 const HANDED: HandedAnswer = {
@@ -77,7 +79,7 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
     check: () =>
       Promise.resolve({ verdict: "passed", output: { alt: "A red bicycle." } }),
     cacheKeep: () => Promise.resolve(),
-    result: (_run, handed) => Promise.resolve(handed.answer),
+    result: () => Promise.resolve(NOTHING_KEPT),
     usage: record => {
       records.push(record);
       return Promise.resolve(NOTHING_RECORDED);
@@ -145,6 +147,54 @@ describe("the order a run takes its steps in", () => {
     ]);
     expect(outcome.usage).toMatchObject({ tokensIn: 0, tokensOut: 0 });
     expect(records).toMatchObject([{ result: "cached" }]);
+  });
+
+  it("tells the result step who answered, and records a suggestion's run under its own id as waiting for review", async () => {
+    const told: unknown[] = [];
+    const suggesting: PipelineRun = {
+      ...RUN,
+      task: { ...RUN.task, resultGoesTo: "suggestion" },
+    };
+    const fresh = recording({
+      result: (_run, _handed, answeredBy) => {
+        told.push(answeredBy);
+        return Promise.resolve(NOTHING_KEPT);
+      },
+    });
+    await runPipeline(suggesting, fresh.steps, noTracer);
+    const cached = recording({
+      cacheLook: () => Promise.resolve(HANDED),
+      result: (_run, _handed, answeredBy) => {
+        told.push(answeredBy);
+        return Promise.resolve(NOTHING_KEPT);
+      },
+    });
+    await runPipeline(suggesting, cached.steps, noTracer);
+
+    expect(told).toEqual([
+      { provider: "box", model: "m1", cached: false },
+      { provider: "box", model: "m1", cached: true },
+    ]);
+    expect([...fresh.records, ...cached.records]).toMatchObject([
+      { runId: RUN.runId, awaitsReview: true, result: "answered" },
+      { runId: RUN.runId, awaitsReview: true, result: "cached" },
+    ]);
+  });
+
+  it("records a suggestion's run whose result step failed as waiting for nobody", async () => {
+    const { steps, records } = recording({
+      result: () => Promise.reject(new Error("the store is down")),
+    });
+    await expect(
+      runPipeline(
+        { ...RUN, task: { ...RUN.task, resultGoesTo: "suggestion" } },
+        steps,
+        noTracer
+      )
+    ).rejects.toThrow("the store is down");
+    expect(records).toMatchObject([
+      { result: "failed", awaitsReview: false, runId: RUN.runId },
+    ]);
   });
 
   it.each(["permissions", "budget"] as const)(

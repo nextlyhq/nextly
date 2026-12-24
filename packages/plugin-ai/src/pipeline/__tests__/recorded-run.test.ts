@@ -9,7 +9,12 @@ import { describe, expect, it } from "vitest";
 
 import { runPipeline } from "../run";
 import { NOTHING_RECORDED } from "../steps/usage";
-import type { PipelineRun, PipelineSteps, RecordedRun } from "../types";
+import {
+  NOTHING_KEPT,
+  type PipelineRun,
+  type PipelineSteps,
+  type RecordedRun,
+} from "../types";
 
 import { altTextTask, requestFor } from "./fixtures";
 import { recordingProvider } from "./recording-tracer";
@@ -27,6 +32,7 @@ const RUN: PipelineRun = {
     setIn: "config",
   },
   startedAt: 0,
+  runId: "0190a7f0-0000-7000-8000-000000000001",
 };
 
 /** Steps that answer, check and hand on, recording the run as `recorded` answers. */
@@ -56,7 +62,7 @@ function steps(
     check: () =>
       Promise.resolve({ verdict: "passed", output: { alt: "A red bicycle." } }),
     cacheKeep: () => Promise.resolve(),
-    result: (_run, handed) => Promise.resolve(handed.answer),
+    result: () => Promise.resolve(NOTHING_KEPT),
     usage: () =>
       typeof recorded === "function" ? recorded() : Promise.resolve(recorded),
   };

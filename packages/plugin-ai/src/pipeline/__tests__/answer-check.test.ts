@@ -10,7 +10,7 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
 import { pipelineRunner } from "../runner";
-import type { PipelineSteps, RunRecord } from "../types";
+import { NOTHING_KEPT, type PipelineSteps, type RunRecord } from "../types";
 
 import {
   altTextTask,
@@ -46,9 +46,9 @@ async function runWith(
       onKeep(handed);
       return Promise.resolve();
     },
-    result: (_run, handed) => {
+    result: () => {
       reached.push("result");
-      return Promise.resolve(handed.answer);
+      return Promise.resolve(NOTHING_KEPT);
     },
     usage: record => {
       records.push(record);

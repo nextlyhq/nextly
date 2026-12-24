@@ -8,6 +8,11 @@
 import { z } from "zod";
 
 import {
+  registeredReadLanguagesFor,
+  registeredWriteLanguagesFor,
+  withRuleLanguage,
+} from "../../auth/access/rule-language";
+import {
   type AuthContext,
   authorizeCaller,
   authorizeCallerForAny,
@@ -24,6 +29,7 @@ import {
 } from "../../plugins/capabilities";
 import { wrapCollectionsForPlugin } from "../../plugins/service-opts";
 import { buildPluginServicesNamespace } from "../../plugins/services/plugin-services-registry";
+import { appLocalization, configuredLocales } from "../i18n/configured-locales";
 
 import {
   AI_CAPABILITY,
@@ -31,6 +37,8 @@ import {
   type AIProvider,
   type AIRunTarget,
 } from "./ai-contract";
+import { refuseRuledFieldParts } from "./ai-run-field-parts";
+import { refuseSharedInLanguage } from "./ai-run-language";
 import { createAIService, type AIService } from "./ai-service";
 import { aiQuietPluginsOfBoot, aiTurnedOff } from "./ai-switch";
 import { recordedAITasks } from "./ai-task-list";
@@ -102,17 +110,30 @@ function startedProvider(): AIProvider | undefined {
   return service;
 }
 
-/** The content routes' decision on one target, for a run or a status. */
+/**
+ * The content routes' decision on one target, for a run or a status, asked
+ * in the language the target names as a read or a save in it is asked: a
+ * rule that allows a translator one language answers for that language.
+ * A target naming none is asked as before.
+ */
 function targetDecision(
   caller: AuthContext,
   action: "read" | "update",
   target: AIRunTarget
 ) {
-  return authorizeCaller(
-    caller,
-    action,
-    target.collection,
-    target.id === undefined ? "all" : "one"
+  const decide = () =>
+    authorizeCaller(
+      caller,
+      action,
+      target.collection,
+      target.id === undefined ? "all" : "one"
+    );
+  if (target.locale === undefined) return decide();
+  return withRuleLanguage(
+    action === "read"
+      ? registeredReadLanguagesFor(target.locale)
+      : registeredWriteLanguagesFor(target.locale),
+    decide
   );
 }
 
@@ -141,6 +162,20 @@ export function aiService(): AIService {
     authorizeTarget: async (caller, action, target) => {
       const decision = await targetDecision(caller, action, target);
       if (isErrorResponse(decision)) throw toNextlyAuthError(decision);
+      // A result written beside one field in one language may set only that
+      // language's part: one for a field every language shares is refused
+      // before the provider is asked.
+      if (action === "update" && target.field !== undefined) {
+        await refuseSharedInLanguage(
+          wrapCollectionsForPlugin(getService("collectionService")),
+          target,
+          [target.field]
+        );
+        // A result for a field whose parts have edit rules of their own
+        // couldn't be stored whole: refused before the provider is asked,
+        // for a suggestion as for a draft.
+        await refuseRuledFieldParts(target.collection, [target.field]);
+      }
     },
     // The same decision, read as yes or no: a status asks it for every task
     // and refuses nobody, so nothing is recorded as a refusal.
@@ -154,6 +189,9 @@ export function aiService(): AIService {
     // pass the gate a plugin's reads as a person pass, and the Singles
     // service, resolved on a run's first Single read. Asked per run, so a
     // process that has restarted its services reads through the new ones.
+    // The site's languages as they are now, which a run's target may name.
+    locales: configuredLocales,
+    defaultLocale: () => appLocalization()?.defaultLocale ?? null,
     contentSources: () => ({
       content: wrapCollectionsForPlugin(getService("collectionService")),
       singles: () => getService("singleEntryService"),

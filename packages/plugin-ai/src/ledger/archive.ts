@@ -8,7 +8,12 @@ import {
 import { asc, eq, gt, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
-import type { cache, settings } from "../schema/tables";
+import type {
+  cache,
+  settings,
+  suggestions,
+  versionOrigins,
+} from "../schema/tables";
 import { TASK_NAME } from "../task-name";
 
 import { MONTH } from "./month";
@@ -75,7 +80,9 @@ export async function pageById(
     | typeof usageTable
     | typeof usageMonthlyTable
     | typeof settings
-    | typeof cache,
+    | typeof cache
+    | typeof suggestions
+    | typeof versionOrigins,
   page: PluginArchivePage
 ): Promise<PluginArchiveRows> {
   const columns = ctx.db.table(table);
