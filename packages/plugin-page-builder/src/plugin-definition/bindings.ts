@@ -15,6 +15,7 @@ import type {
 
 import { bindingFieldsRoute } from "../binding-fields-route";
 import {
+  alertFollowsPass,
   bindingsToFixKind,
   reportBindingsToFix,
 } from "../bindings-report/alert";
@@ -269,7 +270,9 @@ export function bindingReportParts(def: Definition): BindingReportParts {
     );
     // Once counted, the Inbox alert follows the report: recorded while it
     // holds a broken binding, fixed once it holds none. The kind is the one
-    // this site declared, addressed by its pages collection as installed.
+    // this site declared, addressed by its pages collection as installed. A
+    // pass that paused, or ran to its deadline, leaves it to the next pass.
+    if (!alertFollowsPass(outcome, deadline)) return outcome;
     await followWithAlert(
       ctx,
       bindingsToFixKind(

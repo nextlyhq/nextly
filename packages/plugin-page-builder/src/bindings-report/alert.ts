@@ -33,6 +33,7 @@ import { z } from "nextly/zod";
 import { PAGES_SLUG } from "../collections/pages";
 
 import { BINDINGS_TO_FIX_PAGE_HREF } from "./contract";
+import type { FullCheckOutcome } from "./scan";
 import type { StoredDocumentReport } from "./store";
 
 /** The kind's key, in this plugin's own namespace. */
@@ -178,6 +179,21 @@ export type BindingsToFixRecorder = Pick<
   NonNullable<PluginContext["notices"]>,
   "record" | "resolve"
 >;
+
+/**
+ * Whether the alert follows a report pass: only one that finished within its
+ * time. A pass that paused at its deadline has spent its budget, and the jobs
+ * runner waits for it, so recording for every person the alert reaches would
+ * hold up the jobs due after it; the next pass that finishes reports instead,
+ * with the rows as they then stand.
+ */
+export function alertFollowsPass(
+  outcome: FullCheckOutcome,
+  deadline: Date,
+  now: number = Date.now()
+): boolean {
+  return outcome !== "paused" && now < deadline.getTime();
+}
 
 /**
  * Record the alert while the report holds any broken binding, and fix it once

@@ -22,6 +22,7 @@ vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
 }));
 
 import {
+  alertFollowsPass,
   BINDINGS_TO_FIX_KIND_KEY,
   BINDINGS_TO_FIX_OCCURRENCE,
   BINDINGS_TO_FIX_SUBJECT,
@@ -213,6 +214,26 @@ describe("following the report", () => {
       ["resolve", { subjectId: BINDINGS_TO_FIX_SUBJECT }],
       ["resolve", { subjectId: BINDINGS_TO_FIX_SUBJECT }],
     ]);
+  });
+});
+
+describe("which passes the alert follows", () => {
+  const deadline = new Date("2026-12-24T10:00:00Z");
+  const before = deadline.getTime() - 1;
+
+  it("follows a pass that finished within its time, complete or current", () => {
+    expect(alertFollowsPass("complete", deadline, before)).toBe(true);
+    expect(alertFollowsPass("current", deadline, before)).toBe(true);
+  });
+
+  it("leaves a paused pass, and one that ran to its deadline, to the next pass", () => {
+    expect(alertFollowsPass("paused", deadline, before)).toBe(false);
+    expect(alertFollowsPass("complete", deadline, deadline.getTime())).toBe(
+      false
+    );
+    expect(alertFollowsPass("current", deadline, deadline.getTime() + 1)).toBe(
+      false
+    );
   });
 });
 
