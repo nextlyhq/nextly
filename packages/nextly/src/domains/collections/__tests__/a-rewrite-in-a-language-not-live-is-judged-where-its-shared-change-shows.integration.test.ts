@@ -3,8 +3,10 @@
  * it is written in. While English alone is live and French holds an unpublished translation, a
  * rewrite of the banner in French that changes its shared tone changes what English shows: it is
  * judged as a publish of the shared part is, the person's publish told every language, and
- * English's field rules are asked of it. One changing only French's own caption is French's alone,
- * and a rewrite in the one language that is live is judged by its own checks, as a save of it is.
+ * English's field rules are asked of it. One changing only French's own caption is French's alone.
+ * A rewrite in French is judged as shared even while French alone is live, as a French save of a
+ * shared value is held and its publish asks every language; a rewrite in English, the default,
+ * while English alone is live is judged by its own checks, as a save of it is.
  *
  * Three languages, so a language neither written nor live is configured too. Entries and Singles,
  * through the Direct API's rewrite. Run on per-language storage, every installation's layout, so
@@ -32,7 +34,7 @@ type Doc = Record<string, unknown>;
 
 const PAGES = "rnl_pages";
 /** Singles are one document each, so every case gets a Single of its own. */
-const SINGLE_CASES = 5;
+const SINGLE_CASES = 6;
 const singleSlug = (slot: number) => `rnl_home${slot}`;
 const SINGLES = Array.from({ length: SINGLE_CASES }, (_, slot) =>
   singleSlug(slot)
@@ -199,6 +201,59 @@ describe.each(getConfiguredTestDialects())(
       return doc;
     }
 
+    /** A document live in French alone, English and German holding no published copy. */
+    async function liveInFrenchAlone(
+      kind: "collection" | "single"
+    ): Promise<Held> {
+      let doc: Held;
+      if (kind === "collection") {
+        const created = await handler().createEntry(
+          { collectionName: PAGES, overrideAccess: true },
+          { title: "Title" }
+        );
+        doc = { kind, slug: PAGES, id: String((created.data as Doc).id) };
+      } else {
+        if (nextSingle >= SINGLE_CASES) throw new Error("out of Singles");
+        const slug = singleSlug(nextSingle++);
+        await t.nextly.updateSingle({
+          slug: slug as never,
+          data: { title: "Title", _overwrite: true },
+          locale: "en",
+        } as never);
+        const read = (await t.nextly.findSingle({
+          slug: slug as never,
+          status: "all",
+        } as never)) as Doc;
+        doc = { kind, slug, id: String(read.id) };
+      }
+      await writeIn(doc, "fr", {
+        title: "Titre",
+        banner: { caption: "fr caption", tone: "live" },
+        status: "published",
+      });
+      return doc;
+    }
+
+    /** The banner as stored in `locale`, whatever its status. */
+    async function storedBannerIn(doc: Held, locale: string): Promise<Doc> {
+      const read = (await (doc.kind === "collection"
+        ? t.nextly.findByID({
+            collection: doc.slug as never,
+            id: doc.id,
+            status: "all",
+            locale,
+            fallbackLocale: false,
+          } as never)
+        : t.nextly.findSingle({
+            slug: doc.slug as never,
+            status: "all",
+            locale,
+            fallbackLocale: false,
+          } as never))) as Doc;
+      const banner = (read.banner ?? {}) as Doc;
+      return { caption: banner.caption, tone: banner.tone };
+    }
+
     /** The banner a reader of `locale` sees live, or null where nothing is live there. */
     async function bannerIn(doc: Held, locale: string): Promise<Doc | null> {
       const read = (await (
@@ -302,6 +357,27 @@ describe.each(getConfiguredTestDialects())(
           tone: "live",
         });
         expect(await bannerIn(doc, "en")).toEqual(ENGLISH_LIVE);
+      });
+
+      it("the French-only publisher's French rewrite changing the shared tone is refused while French alone is live", async () => {
+        const doc = await liveInFrenchAlone(kind);
+        expect(await bannerIn(doc, "fr")).toEqual({
+          caption: "fr caption",
+          tone: "live",
+        });
+        await expect(
+          rewriteBanner(doc, FR_ONLY, "fr", {
+            caption: "fr caption",
+            tone: "changed",
+          })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await bannerIn(doc, "fr")).toEqual({
+          caption: "fr caption",
+          tone: "live",
+        });
+        for (const locale of ["en", "de"]) {
+          expect((await storedBannerIn(doc, locale)).tone).not.toBe("changed");
+        }
       });
 
       it("control: the English-only publisher rewrites the shared tone in English, the one language live", async () => {

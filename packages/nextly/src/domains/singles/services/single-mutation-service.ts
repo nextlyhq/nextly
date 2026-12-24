@@ -673,10 +673,10 @@ interface SingleRewriteInTx {
   /** The Single's row, once locked, for an out-of-date refusal's answer. */
   locked: { id?: string };
   /**
-   * For a rewrite of a shared field of a translated Single, how it is judged while a language
-   * other than the one it is written in is live, the default included: the person's update and
-   * publish told every language, asked before the transaction (null where they allow it, or for
-   * the system). Absent for a translated field, or a Single that keeps no translations.
+   * For a rewrite of a shared field of a translated Single, how it is judged while it is live
+   * (`sharedRewriteJudgedIn` says when): the person's update and publish told every language,
+   * asked before the transaction (null where they allow it, or for the system). Absent for a
+   * translated field, or a Single that keeps no translations.
    */
   sharedRewrite?: { refusal: SingleResult | null };
 }
@@ -10327,6 +10327,7 @@ export class SingleMutationService extends BaseService {
             // The language the rewrite's own checks are told: a translated field's own, the
             // default for a shared one's.
             rewrittenIn: translatedIn ?? this.localization?.defaultLocale,
+            defaultLocale: this.localization?.defaultLocale,
             refusal: args.sharedRewrite.refusal,
           })
         : null;
