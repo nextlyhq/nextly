@@ -324,6 +324,12 @@ function readyConditions() {
   for (const element of document.querySelectorAll("[data-forms-condition]")) {
     const form = element.form || element.closest("form");
     if (!form || conditionForms.has(form)) continue;
+    // A form drawn from an older description (a page cached before this
+    // script judged conditions) doesn't say how to read its answers: it is
+    // judged by none, every field shown and the server asking, as with no
+    // script.
+    const conditional = [...form.querySelectorAll("[data-forms-condition]")];
+    if (conditional.some(each => each.dataset.formsAnswerTypes === undefined)) continue;
     conditionForms.add(form);
     const judge = () => judgeConditions(form);
     form.addEventListener("input", judge);

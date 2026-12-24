@@ -1149,6 +1149,37 @@ describe("a condition reading a hidden field filled from the page", () => {
   });
 });
 
+describe("a page drawn before the page judged conditions", () => {
+  it("judges none: every field shows and asks for nothing, as with no script", async () => {
+    // Drawn from an older description, cached: its fields carry their
+    // conditions but not the kinds of answer the script reads them by.
+    const { fields } = await described(ORDER);
+    const older = fields.map(field => {
+      const {
+        "forms-answer-types": _types,
+        "forms-name": _name,
+        ...rest
+      } = field.provider ?? {};
+      return { ...field, provider: rest };
+    });
+    const document = browser(drawForm(older));
+    await runModule();
+    const form = document.querySelector("form")!;
+    expect(document.querySelectorAll("[data-forms-condition]")).toHaveLength(5);
+    expect(adopted).toEqual([]);
+    document
+      .querySelector<HTMLInputElement>('input[value="delivery"]')!
+      .click();
+    type(
+      document.querySelector<HTMLInputElement>('input[name="name"]')!,
+      "Ada"
+    );
+    // Shown and empty, the shipping fields are the server's to ask for.
+    expect(form.checkValidity()).toBe(true);
+    expect(adopted).toEqual([]);
+  });
+});
+
 describe("a page that can't adopt the script's styles", () => {
   it("judges no condition: every field shows and asks for nothing, as with no script", async () => {
     const order = await page(ORDER, { styles: false });
