@@ -252,7 +252,8 @@ describe("a site's command door", () => {
     expect(served.scope).toEqual({ kind: "site" });
     // Core's background-run commands are served on a site too, so a run started there can be
     // followed, stopped and resumed through the same door; and the caller's own approval
-    // requests, which only a site keeps, are read and taken back there.
+    // requests, which only a site keeps, are read and taken back there. The media library is
+    // read and deleted from there too; an upload reads a file on the person's disk, so it is not.
     expect(
       served.commands.map(entry => entry.kind === "operation" && entry.id)
     ).toEqual([
@@ -264,6 +265,9 @@ describe("a site's command door", () => {
       "approvals.get",
       "approvals.reject",
       "api-keys.request",
+      "media.list",
+      "media.get",
+      "media.delete",
       "pages.export",
       "pages.import",
       "pages.schedule",

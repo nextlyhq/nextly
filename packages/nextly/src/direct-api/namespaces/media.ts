@@ -239,6 +239,9 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
             mimeType: args.file.mimetype,
             size: args.file.size,
             altText: args.altText,
+            // Stored in the same insert, under the upload's own permission.
+            caption: args.caption,
+            tags: args.tags,
             folderId: args.folder ?? null,
           },
           writeContext(args),

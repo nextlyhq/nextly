@@ -35,6 +35,8 @@ const EXPECTED_GROUPS: Readonly<Record<string, ApprovalGroup>> = {
   "releases.schedule": "publishing",
   // Things that can't be undone.
   "trash.empty": "cannot-be-undone",
+  // Removes the item and its files, with no media trash to bring them back.
+  "media.delete": "cannot-be-undone",
   "backups.restore": "cannot-be-undone",
   "data.push": "cannot-be-undone",
   "data.copy": "cannot-be-undone",

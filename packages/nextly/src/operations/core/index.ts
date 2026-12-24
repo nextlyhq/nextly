@@ -16,6 +16,7 @@ import { API_KEYS_OPERATIONS } from "./api-keys";
 import { APPROVALS_OPERATIONS } from "./approvals";
 import { DISCOVER_OPERATIONS } from "./discover";
 import { JOBS_OPERATIONS } from "./jobs";
+import { MEDIA_OPERATIONS } from "./media";
 import { PLUGINS_OPERATIONS } from "./plugins";
 import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
@@ -28,4 +29,5 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...SITES_OPERATIONS,
   ...TELEMETRY_OPERATIONS,
   ...PLUGINS_OPERATIONS,
+  ...MEDIA_OPERATIONS,
 ];

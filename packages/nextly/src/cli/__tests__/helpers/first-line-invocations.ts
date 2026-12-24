@@ -68,11 +68,16 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     // Stopped at its first line, before the server would read standard input.
     mcp: [],
     media: [],
+    // An item's ID and a file's name: the run is stopped before anything reads either.
+    "media delete": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "media get": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+    "media list": [],
     "media make-thumbnails": [],
     "media move-uploads": [],
     "media orphans": [],
     "media reindex-usage": [],
     "media remove-sizes": [],
+    "media upload": ["photo.jpg"],
     migrate: [],
     "migrate:baseline": [],
     "migrate:check": [],
