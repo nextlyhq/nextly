@@ -37,6 +37,7 @@ import {
 } from "../../domains/webhooks/recording-activation";
 import { WebhookDeliveryQueryService } from "../../domains/webhooks/services/webhook-delivery-query-service";
 import { WebhookEndpointService } from "../../domains/webhooks/services/webhook-endpoint-service";
+import { awaitStartInFlight } from "../../init/start-in-flight";
 import { container } from "../container";
 
 import type { RegistrationContext } from "./types";
@@ -73,9 +74,8 @@ export function registerWebhookServices(ctx: RegistrationContext): void {
   // Publish the outbox recording gate inputs so the recording choke point can
   // skip events no endpoint would receive. Audit forces recording regardless;
   // endpoint presence is refreshed from the shared registry on a POOLED
-  // connection (never a content transaction) at boot, on endpoint CRUD, and on a
-  // stale background reload. Prime it now, non-awaited so registration is not
-  // blocked on the read; the flag fails open until it lands.
+  // connection (never a content transaction) after the start, on endpoint CRUD,
+  // and on a stale background reload. The flag fails open until it lands.
   setWebhookAuditEnabled(ctx.config.webhookAuditEnabled ?? false);
   setEndpointPresenceRefresher(() =>
     container
@@ -84,7 +84,16 @@ export function registerWebhookServices(ctx: RegistrationContext): void {
       // read from the outbox when it is turned back on.
       .hasEndpointsToRecordFor()
   );
-  void refreshEndpointPresence();
+  // The first read is begun once the start in flight, if any, has handed its
+  // instance over, and then after that turn, as the other work after a start
+  // is (`warm-companion-readiness`). Registration runs part way through a
+  // start, and a read begun here held a pooled connection while the start's
+  // own reads went on. Nothing the start does needs the flag, and an event
+  // recorded before the read lands is recorded, the gate failing open, and
+  // begins the read itself.
+  void awaitStartInFlight()
+    .then(() => new Promise<void>(resolve => setImmediate(resolve)))
+    .then(refreshEndpointPresence);
 
   container.registerSingleton<WebhookEndpointService>(
     "webhookEndpointService",
