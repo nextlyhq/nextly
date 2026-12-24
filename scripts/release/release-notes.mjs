@@ -145,15 +145,36 @@ function paragraphsOf(text) {
     .filter(paragraph => paragraph.length > 0);
 }
 
+/** A Markdown link, as the changelog writer renders a pull request, commit or user. */
+const LINK = String.raw`\[[^\]\n]*\]\([^)\s]*\)`;
+
+/**
+ * What the changelog writer (`@changesets/changelog-github`) puts before a
+ * changeset's first line: the bullet, then, where it has them, the pull
+ * request's link, the commit's link and `Thanks <users>!`, then ` - `. Only
+ * that shape counts, so a summary whose own words come first never has its
+ * later text read as the start of a paragraph.
+ */
+const ENTRY_LEAD = new RegExp(
+  String.raw`^-(?:(?: ${LINK}| Thanks ${LINK}(?:, ${LINK})*!)+ -)? `
+);
+
 /**
  * The upgrade step a changelog entry or a changeset carries: every paragraph
  * that starts with {@link UPGRADE_STEP_MARKER}, in order, or `null` when it
  * carries none.
+ *
+ * A changeset that opens with its step has that paragraph written onto the
+ * entry's bullet, after its links and attribution, so an entry's first
+ * paragraph is read from past that lead. Any later paragraph, a list item
+ * among them, is read as it stands.
  */
 export function upgradeStepOf(text) {
-  const steps = paragraphsOf(text).filter(paragraph =>
-    paragraph.startsWith(UPGRADE_STEP_MARKER)
-  );
+  const steps = paragraphsOf(text)
+    .map((paragraph, index) =>
+      index === 0 ? paragraph.replace(ENTRY_LEAD, "") : paragraph
+    )
+    .filter(paragraph => paragraph.startsWith(UPGRADE_STEP_MARKER));
   return steps.length === 0 ? null : steps.join("\n\n");
 }
 

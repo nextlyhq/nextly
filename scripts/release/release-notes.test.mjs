@@ -1,3 +1,5 @@
+import { createRequire } from "node:module";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -508,6 +510,94 @@ describe("upgradeStepOf", () => {
     ].join("\n");
 
     expect(upgradeStepOf(entry)).toBeNull();
+  });
+});
+
+// The changelog writer the release uses, loaded as the release loads it, with
+// its GitHub lookup stubbed: a changeset's first paragraph is rendered onto the
+// bullet, after the links and the attribution, exactly as a release writes it.
+const changelogWriter = createRequire(import.meta.url)("./changelog.cjs");
+
+async function releasedEntry(summary, links) {
+  const real = changelogWriter.upstream.getInfo;
+  changelogWriter.upstream.getInfo = async () => ({ links });
+  changelogWriter.byCommit.clear();
+  try {
+    const line = await changelogWriter.getReleaseLine(
+      { summary, commit: "abc1234def" },
+      "patch",
+      { repo: "nextlyhq/nextly" }
+    );
+    return line.trim();
+  } finally {
+    changelogWriter.upstream.getInfo = real;
+    changelogWriter.byCommit.clear();
+  }
+}
+
+const ATTRIBUTED = {
+  pull: `[#701](${REPO_URL}/pull/701)`,
+  commit: `[\`abc1234\`](${REPO_URL}/commit/abc1234def)`,
+  user: "[@author](https://github.com/author)",
+};
+
+describe("upgradeStepOf on an entry the release wrote", () => {
+  it("reads a step that opens the changeset, after the bullet's links and attribution", async () => {
+    const entry = await releasedEntry(
+      "**Compatibility:** run `nextly plugins install <name>` once before the new version boots.\n\nInstalling again is safe.",
+      ATTRIBUTED
+    );
+    expect(entry.startsWith("- [#701]")).toBe(true);
+
+    expect(upgradeStepOf(entry)).toBe(
+      "**Compatibility:** run `nextly plugins install <name>` once before the new version boots."
+    );
+  });
+
+  it("reads it when the entry carries no links or attribution at all", async () => {
+    const entry = await releasedEntry(
+      "**Compatibility:** run the step first.",
+      {
+        pull: null,
+        commit: null,
+        user: null,
+      }
+    );
+
+    expect(upgradeStepOf(entry)).toBe("**Compatibility:** run the step first.");
+  });
+
+  it("does not read the marker later on the first line, after the summary's own words", async () => {
+    const entry = await releasedEntry(
+      "Fixes the boot - **Compatibility:** nothing to do.",
+      ATTRIBUTED
+    );
+
+    expect(upgradeStepOf(entry)).toBeNull();
+  });
+
+  it('puts such an entry first, under "Before you upgrade"', async () => {
+    const entry = await releasedEntry(
+      "**Compatibility:** run the step first.\n\nMore about it.",
+      ATTRIBUTED
+    );
+    const notes = buildReleaseNotes({
+      version: VERSION,
+      packages: [
+        {
+          name: "nextly",
+          changelog: changelogFor("nextly", [MIGRATE_ENTRY, entry]),
+        },
+      ],
+      repoUrl: REPO_URL,
+    });
+
+    expect(notes.indexOf("run the step first")).toBeGreaterThan(
+      notes.indexOf("## Before you upgrade")
+    );
+    expect(notes.indexOf("run the step first")).toBeLessThan(
+      notes.indexOf("## What's changed")
+    );
   });
 });
 
