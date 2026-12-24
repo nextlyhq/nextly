@@ -111,8 +111,8 @@ export const AGENT_HOMES = {
 };
 
 /**
- * The folders the guide's command installs into, derived from its own
- * `--agent` list, or null for a command this cannot check: one without
+ * The folders the guide's command installs into, derived from its own agent
+ * groups ({@link agentsIn}), or null for a command this cannot check: one without
  * `--copy`, which links the skills rather than copying them, one naming no
  * agents, or one naming an agent outside {@link AGENT_HOMES}.
  *
@@ -126,14 +126,27 @@ export function installedHomes(args) {
   return [...new Set(agents.map(agent => AGENT_HOMES[agent]))].sort();
 }
 
-/** The words after `--agent`, up to the next option. */
-function agentsIn(args) {
-  const start = args.indexOf("--agent") + 1;
-  if (start === 0) return [];
-  const end = args.findIndex(
-    (arg, index) => index >= start && arg.startsWith("-")
-  );
-  return args.slice(start, end === -1 ? args.length : end);
+/** The pinned installer's options that name agents: its long and its short spelling. */
+const AGENT_OPTIONS = new Set(["--agent", "-a"]);
+
+/**
+ * The agents the guide's command names, read as the pinned installer reads
+ * them: the words after each `--agent` or `-a`, up to the next option, every
+ * group added together. Each agent is listed once, in the order first named.
+ * Reading only the first group would check none of a guide that writes `-a`,
+ * and only part of one that names agents in several groups.
+ *
+ * @param {string[]} args the guide's arguments
+ * @returns {string[]}
+ */
+export function agentsIn(args) {
+  const agents = new Set();
+  let inGroup = false;
+  for (const arg of args) {
+    if (arg.startsWith("-")) inGroup = AGENT_OPTIONS.has(arg);
+    else if (inGroup) agents.add(arg);
+  }
+  return [...agents];
 }
 
 /**
@@ -285,7 +298,11 @@ function verdict(findings, expected, homes) {
   return 1;
 }
 
-function main(base = root) {
+/**
+ * Runs the check on the checkout at `base`, and returns its exit status.
+ * Exported so a test can run it on a checkout of its own.
+ */
+export function main(base = root) {
   const args = guideArguments(readFileSync(join(base, GUIDE), "utf8"));
   if (args === null) {
     return notChecked(

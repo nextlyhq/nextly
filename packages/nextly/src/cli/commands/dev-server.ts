@@ -93,6 +93,7 @@ import {
 import { resolveSingleTableName } from "../../domains/singles/services/resolve-single-table-name";
 import { describeError, immediateMessage } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
+import { strandedDropReason } from "../../init/underscored-single-columns";
 import { getProductionNotifier } from "../../runtime/notifications/index";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
@@ -852,7 +853,11 @@ export async function performAutoSync(
         executor: new DrizzleStatementExecutor(dialect, db),
         renameDetector: new RegexRenameDetector(),
         classifier: new RealClassifier(),
-        promptDispatcher: new ClackTerminalPromptDispatcher(),
+        // A drop of a Single's column an earlier release made under the wrong name is named as
+        // such in the listing and the refusal, as the development push names it.
+        promptDispatcher: new ClackTerminalPromptDispatcher(undefined, {
+          dropReason: strandedDropReason(config.singles, dialect),
+        }),
         preRenameExecutor: noopPreRenameExecutor,
         preCleanupExecutor: new RealPreCleanupExecutor(),
         migrationJournal: cliMigrationJournal,
