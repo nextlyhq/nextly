@@ -163,7 +163,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     // instances put back, as `keepDeniedAtStored` below judges it: one they remove whole is not
     // written, so nothing in it is refused, and the save and each guard take one verdict.
     const left = detachData(params.data);
-    await params.ownRules(left);
+    await params.ownRules(left, params.entry ?? params.stored);
     const written = new Set(Object.keys(left));
     // The create rules' guard first, so a list both kinds of rule judge is named by it.
     if (create) {
