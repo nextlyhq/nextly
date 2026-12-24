@@ -147,22 +147,29 @@ const t = await createTestNextly({
   dialect: "postgresql",
 });
 
-const release = await holdTheRow(t); // a transaction that keeps the row's lock
-const save = saveTheRow(t); // the write that has to wait behind it
 try {
-  await untilSomeoneWaitsOnALock(t); // the save is now blocked on that lock
+  const release = await holdTheRow(t); // a transaction that keeps the row's lock
+  const save = saveTheRow(t); // the write that has to wait behind it
+  try {
+    await untilSomeoneWaitsOnALock(t); // the save is now blocked on that lock
+  } finally {
+    release(); // let the held transaction go, even when the barrier failed
+    await Promise.allSettled([save]); // and let the save finish before the teardown
+  }
+  await save; // fails here when the save itself failed
+  // …assert on what the two writes left behind
 } finally {
-  release(); // let the held transaction go, even when the barrier failed
+  await t.destroy();
 }
-await save;
-await t.destroy();
 ```
 
 - **PostgreSQL and MySQL only.** SQLite has one writer at a time and no view of a writer
   waiting, so the barrier refuses there. Skip the test on SQLite, for example with
   `it.skipIf(dialect === "sqlite")` inside `describe.each(getConfiguredTestDialects())`.
-- **Release in a `finally`.** A barrier that fails would otherwise leave the held
-  transaction open, and the teardown waiting on it would hang and hide the failure.
+- **Release, then settle the save, in a `finally`.** A barrier that fails would otherwise
+  leave the held transaction open, and the teardown waiting on it would hang and hide the
+  failure. `Promise.allSettled` waits for the save without throwing, so the barrier's own
+  error is the one the test reports.
 - **To assert on the barrier after releasing**, turn it into a value first:
   `const waited = await untilSomeoneWaitsOnALock(t).then(() => true, () => false);`.
 
