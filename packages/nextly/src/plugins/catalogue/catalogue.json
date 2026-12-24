@@ -7,11 +7,13 @@
       "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.105",
+        "core": ">=0.0.2-alpha.105.1",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "seoPlugin", "call": true },
         "plugins": {
-          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.105" }
+          "worksWith": {
+            "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.105.1"
+          }
         },
         "access": {
           "outbound": [
@@ -118,10 +120,10 @@
       "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
       "nextly": {
         "format": 1,
-        "core": ">=0.0.2-alpha.105",
+        "core": ">=0.0.2-alpha.105.1",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "pageBuilder", "call": true },
-        "companions": { "@nextlyhq/blocks-react": "0.0.2-alpha.105" },
+        "companions": { "@nextlyhq/blocks-react": "0.0.2-alpha.105.1" },
         "access": { "outbound": ["api.fontsource.org", "cdn.jsdelivr.net"] },
         "tables": [
           "usage_runs",
@@ -220,7 +222,7 @@
       "nextly": {
         "format": 1,
         "displayName": "AI",
-        "core": ">=0.0.2-alpha.105",
+        "core": ">=0.0.2-alpha.105.1",
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": {
           "export": "ai",

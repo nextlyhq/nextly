@@ -20,7 +20,10 @@
  * - a reconcile run while a Builder registry could not be read, removing the states of entities
  *   it could not see as though their workflows had been taken away, where a start holds back;
  * - a Builder collection renamed since the workflows in force were judged, its states removed
- *   because they name it by its earlier slug;
+ *   because they name it by its earlier slug; and one renamed with the workflows judged again
+ *   since, its states left unfollowed as though they had not been;
+ * - a Builder collection the judgement names as fallen back from its workflow, or whose workflow
+ *   was really removed, its states kept as though the judgement had not seen it;
  * - a reconcile written beside a restore that is then refused, left behind by the rollback.
  *
  * @module domains/trash/__tests__/trash-review-states.integration.test
@@ -61,9 +64,14 @@ import {
   publishWorkflowJudgement,
   publishWorkflows,
   type RegisteredWorkflow,
+  type WorkflowFallback,
   workflowAttachedTo,
 } from "../../workflows/registry";
-import type { ReviewApproval } from "../../workflows/review-state-repository";
+import {
+  type ReviewApproval,
+  type ReviewStatesDb,
+  updateReviewState,
+} from "../../workflows/review-state-repository";
 import { takeWorkflowStep, type WorkflowCaller } from "../../workflows/steps";
 import { WORKFLOW_PIN_HOLDER } from "../../workflows/workflow-pins";
 import {
@@ -315,6 +323,22 @@ function deployUnreadBuilder(...entries: RegisteredWorkflow[]): void {
   booted ??= previous.registered;
 }
 
+/**
+ * Registers `entries` as a start does that found `fallbacks`: Builder entities whose workflow could
+ * not be used, so none is attached to them.
+ */
+function deployWithFallbacks(
+  fallbacks: readonly WorkflowFallback[],
+  ...entries: RegisteredWorkflow[]
+): void {
+  const previous = publishWorkflowJudgement({
+    ...currentWorkflowJudgement(),
+    registered: new Map(entries.map(entry => [entry.workflow.slug, entry])),
+    fallbacks,
+  });
+  booted ??= previous.registered;
+}
+
 /** A collection made in the Schema Builder; in development it applies at once. */
 async function builderCollection(
   name: string,
@@ -426,6 +450,60 @@ async function made(
   data: Record<string, unknown>
 ): Promise<string> {
   return String((await t.nextly.create({ collection, data })).item.id);
+}
+
+/**
+ * A Schema Builder collection of jots on the built-in Review workflow, named in the Builder, and
+ * one jot holding an approval given under an earlier definition, deleted to the trash: its id and
+ * its state as the trash kept it.
+ */
+async function jotInTrash(
+  t: TestNextly
+): Promise<{ jot: string; before: Awaited<ReturnType<typeof stateOf>> }> {
+  await builderCollection(JOTS, [{ name: "body", type: "text" }], {
+    status: true,
+    versions: true,
+    workflow: "review",
+  });
+  expect(workflowAttachedTo("collection", JOTS)?.workflow.slug).toBe("review");
+  const jot = await made(t, JOTS, { body: "Hello" });
+  const part = partOf(JOTS, jot, null);
+  // Approved under an earlier definition, through the repository a step writes with: a state the
+  // save left is moved there, else one is seeded there.
+  const saved = await stateOf(t, part);
+  const change = {
+    stage: "approved",
+    definitionHash: "an-earlier-definition",
+    approval: APPROVAL,
+  };
+  if (saved === null) {
+    await seedState(t, part, change.stage, change);
+  } else {
+    expect(
+      await updateReviewState(
+        t.adapter as unknown as ReviewStatesDb,
+        part,
+        saved.revision,
+        change,
+        "review"
+      )
+    ).toBe(true);
+  }
+  const before = await stateOf(t, part);
+  expect(before).toMatchObject({
+    stage: "approved",
+    approval: expect.objectContaining({ digest: "seeded" }),
+  });
+  await t.nextly.delete({ collection: JOTS, id: jot });
+  return { jot, before };
+}
+
+/** Renames the jots through the collection registry, as the exported collections service does. */
+async function renameJots(t: TestNextly): Promise<void> {
+  await new DynamicCollectionRegistryService(
+    t.adapter,
+    SILENT
+  ).updateCollectionMetadata(JOTS, { slug: JOTS_RENAMED });
 }
 
 /** The kinds of a page's workflow events, oldest first. */
@@ -793,28 +871,13 @@ describe.each(getConfiguredTestDialects())(
     it("keeps the state of an entry whose Builder collection was renamed since, while the workflows in force name it by its earlier slug", async () => {
       vi.stubEnv("NODE_ENV", "development");
       const t = await boot(dialect);
-      // Jots go through the built-in Review workflow, named in the Schema Builder.
-      await builderCollection(JOTS, [{ name: "body", type: "text" }], {
-        status: true,
-        versions: true,
-        workflow: "review",
-      });
-      const review = workflowAttachedTo("collection", JOTS);
-      expect(review?.workflow.slug).toBe("review");
-      const jot = await made(t, JOTS, { body: "Hello" });
-      if ((await stateOf(t, partOf(JOTS, jot, null))) === null) {
-        await seedState(t, partOf(JOTS, jot, null), "inReview", {
-          definitionHash: review?.definitionHash ?? "",
-        });
-      }
-      const before = await stateOf(t, partOf(JOTS, jot, null));
-      await t.nextly.delete({ collection: JOTS, id: jot });
-      // Renamed while the jot is in the trash, through the registry: the workflows in force still
-      // name the collection by its earlier slug until a start or a Builder save judges them again.
-      await new DynamicCollectionRegistryService(
-        t.adapter,
-        SILENT
-      ).updateCollectionMetadata(JOTS, { slug: JOTS_RENAMED });
+      const { jot, before } = await jotInTrash(t);
+      // Renamed while the jot is in the trash, through the registry, with the workflows in force
+      // put back as they stood before it: as where judging them again after the rename did not
+      // run, so they still name the collection by its earlier slug.
+      const judged = currentWorkflowJudgement();
+      await renameJots(t);
+      publishWorkflowJudgement(judged);
       expect(workflowAttachedTo("collection", JOTS_RENAMED)).toBeUndefined();
 
       expect(await t.nextly.trash.restore({ id: jot })).toMatchObject({
@@ -825,10 +888,89 @@ describe.each(getConfiguredTestDialects())(
       expect(await stateOf(t, partOf(JOTS_RENAMED, jot, null))).toMatchObject({
         stage: before?.stage,
         workflow: "review",
+        approval: expect.objectContaining({ digest: "seeded" }),
       });
       expect(
         (await workflowEvents(t, JOTS_RENAMED, jot)).map(event => event.kind)
       ).not.toContain("workflow-detached");
+    });
+
+    it("follows the workflow of an entry whose Builder collection was renamed since, the rename having judged the workflows again", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const t = await boot(dialect);
+      const { jot } = await jotInTrash(t);
+
+      await renameJots(t);
+      expect(
+        workflowAttachedTo("collection", JOTS_RENAMED)?.workflow.slug
+      ).toBe("review");
+      expect(await t.nextly.trash.restore({ id: jot })).toMatchObject({
+        item: { restored: true },
+      });
+
+      // Followed under the new slug as a start would follow it: still Review's, with the approval
+      // given under an earlier definition withdrawn, since Review keeps no approvals.
+      expect(await stateOf(t, partOf(JOTS_RENAMED, jot, null))).toMatchObject({
+        workflow: "review",
+        approval: null,
+      });
+      expect(
+        (await workflowEvents(t, JOTS_RENAMED, jot)).map(event => event.kind)
+      ).not.toContain("workflow-detached");
+    });
+
+    it("removes the state of an entry whose Builder collection the judgement names as fallen back from its workflow", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const t = await boot(dialect);
+      const { jot } = await jotInTrash(t);
+      // A start that judged the jots' row found Review could not be used: none is attached, and
+      // the jots are named as fallen back from it.
+      deployWithFallbacks(
+        [
+          {
+            kind: "collection",
+            slug: JOTS,
+            workflow: "review",
+            reason: "cannot-attach",
+            why: "it does not keep drafts.",
+          },
+        ],
+        registered(gated)
+      );
+
+      expect(await t.nextly.trash.restore({ id: jot })).toMatchObject({
+        item: { restored: true },
+      });
+
+      // Judged under its slug and attached to nothing: detached, as a start detaches it.
+      expect(await stateOf(t, partOf(JOTS, jot, null))).toBeNull();
+      expect(
+        (await workflowEvents(t, JOTS, jot)).map(event => event.kind)
+      ).toContain("workflow-detached");
+    });
+
+    it("removes the state of an entry whose Builder collection's workflow was removed while it was in the trash", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const t = await boot(dialect);
+      const { jot } = await jotInTrash(t);
+      // Removed in the Schema Builder, which judges the workflows again: the row names none now.
+      await dispatchCollections(
+        {} as ServiceContainer,
+        "updateCollection",
+        { collectionName: JOTS },
+        { workflow: null }
+      );
+      expect(workflowAttachedTo("collection", JOTS)).toBeUndefined();
+
+      expect(await t.nextly.trash.restore({ id: jot })).toMatchObject({
+        item: { restored: true },
+      });
+
+      // Not kept as though the judgement had not seen it: detached, as a start detaches it.
+      expect(await stateOf(t, partOf(JOTS, jot, null))).toBeNull();
+      expect(
+        (await workflowEvents(t, JOTS, jot)).map(event => event.kind)
+      ).toContain("workflow-detached");
     });
   }
 );

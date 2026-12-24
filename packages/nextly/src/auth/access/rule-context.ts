@@ -104,7 +104,8 @@ function languageOf(
             question.locales ??
             (question.locale !== undefined ? [question.locale] : []),
         }
-      : currentRuleLanguage()
+      : currentRuleLanguage(),
+    question.operation
   );
   return {
     ...(locale !== undefined ? { locale } : {}),

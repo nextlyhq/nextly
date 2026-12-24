@@ -428,13 +428,8 @@
     "digests": ["e8838f11906c806e"]
   },
   "packages/nextly/src/domains/schema/migrate-create/generate.ts": {
-    "count": 4,
-    "digests": [
-      "17f0655986bf0777",
-      "22bdeef8b108fa89",
-      "40a73a66250cbdba",
-      "90205d6af96dc8ee"
-    ]
+    "count": 3,
+    "digests": ["17f0655986bf0777", "22bdeef8b108fa89", "40a73a66250cbdba"]
   },
   "packages/nextly/src/domains/schema/migrate-create/prompt-renames.ts": {
     "count": 1,

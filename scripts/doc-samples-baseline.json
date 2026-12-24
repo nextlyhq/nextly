@@ -193,8 +193,8 @@
       "compiled": 1
     },
     "docs/jobs/index.mdx": {
-      "samples": 7,
-      "compiled": 7
+      "samples": 8,
+      "compiled": 8
     },
     "docs/localization/index.mdx": {
       "samples": 9,
@@ -281,8 +281,8 @@
       "compiled": 21
     },
     "docs/plugins/ai-tasks.mdx": {
-      "samples": 1,
-      "compiled": 1
+      "samples": 3,
+      "compiled": 2
     },
     "docs/plugins/api-reference.mdx": {
       "samples": 43,
@@ -731,6 +731,9 @@
     },
     "docs/page-builder/starter-pages.mdx": {
       "reader-file @b278b0cee5c2 error TS2307: Cannot find module './app/starter-pages' or its corresponding type declarations.": 1
+    },
+    "docs/plugins/ai-tasks.mdx": {
+      "reader-file @0faa8a14fdad error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/api-reference.mdx": {
       "reader-file @8f57f23c7980 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1

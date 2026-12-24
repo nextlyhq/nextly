@@ -98,9 +98,7 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
       await run(before, "one", 0);
       const written = (await readdir(dir, { recursive: true })).sort();
       await expect(run(after, "two", 1)).rejects.toMatchObject(AMBIGUOUS);
-      expect((await readdir(dir, { recursive: true })).sort()).toEqual(
-        written
-      );
+      expect((await readdir(dir, { recursive: true })).sort()).toEqual(written);
     }
 
     it("refuses two text fields removed and two added, writing nothing", async () => {
@@ -187,8 +185,7 @@ describe("renames applied to a SQLite database", () => {
                   candidate,
                   accepted: renames.answers.some(
                     ([from, to]) =>
-                      candidate.fromColumn === from &&
-                      candidate.toColumn === to
+                      candidate.fromColumn === from && candidate.toColumn === to
                   ),
                 }))
               ),

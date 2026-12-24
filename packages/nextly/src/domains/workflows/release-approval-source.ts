@@ -7,7 +7,10 @@
  * parts a run publishes are those a document-wide publish moves: each language kept with a status
  * of its own that holds something (stored, or a pending draft), and the shared part; a part with
  * nothing to publish (live, with no pending draft) is not asked about, as `partStage` puts it in
- * no stage. A member coming down, and a document no workflow is attached to, is never held.
+ * no stage. A member coming down, and a document no workflow is attached to, is never held,
+ * unless its collection's or Single's own Schema Builder row names a workflow the judgement in force
+ * has not judged under its slug (`unjudgedBuilderWorkflow`): the publish gate refuses every part of
+ * such a document, so the member is held whole, its finding naming that workflow (`workflow`).
  *
  * What it reads, for a batch: each scope's review states, stored statuses and pending drafts once
  * for the whole batch, in runs of ids no statement binds too many of; for a Single's part that is
@@ -47,13 +50,18 @@ import { entityOf, partStage, pendingPartsOf } from "./implicit-stage";
 import { partApproved } from "./part-approval";
 import { documentTableOn, type DocumentTable } from "./part-versions";
 import { partsWaitingFor, type PartWaitingFor } from "./part-waits-for";
-import { workflowAttachedTo, type RegisteredWorkflow } from "./registry";
+import {
+  currentWorkflowJudgement,
+  type RegisteredWorkflow,
+  workflowAttachedTo,
+} from "./registry";
 import { keepReleaseRecheck } from "./release-recheck-signal";
 import {
   readScopeReviewStates,
   type ReviewDocument,
   type ReviewState,
 } from "./review-state-repository";
+import { unjudgedBuilderWorkflow } from "./unjudged-builder-workflow";
 import { stillApprovedOn } from "./workflow-publish-gate";
 
 /** The one code this check reports. */
@@ -69,12 +77,17 @@ interface HeldPart {
   state: ReviewState | null;
 }
 
-/** A document held back, with the parts held and the workflow they are held by. */
-interface HeldDocument {
-  registered: RegisteredWorkflow;
-  document: ReviewDocument;
-  parts: HeldPart[];
-}
+/**
+ * A document held back, with the parts held and the workflow they are held by; or, where the
+ * judgement has not judged its entity, held whole by the workflow its row names.
+ */
+type HeldDocument =
+  | {
+      registered: RegisteredWorkflow;
+      document: ReviewDocument;
+      parts: HeldPart[];
+    }
+  | { registered: null; workflow: string; document: ReviewDocument };
 
 /** What one part of a document holds: whether it is live, and whether a draft is pending. */
 interface PartContent {
@@ -134,6 +147,7 @@ async function scopeContent(
     ownStatuses,
     pendingByEntry,
     perLanguage,
+    localized: entity.localized === true,
     defaultLocale: localization?.defaultLocale ?? null,
   };
   return {
@@ -217,6 +231,8 @@ interface StoredParts {
   ownStatuses: ReadonlyMap<string, ReadonlyMap<string, string | null>>;
   pendingByEntry: ReadonlyMap<string, ReadonlySet<string | null>>;
   perLanguage: boolean;
+  /** Whether the scope keeps translations, as `pendingPartsOf` needs to place a draft's slot. */
+  localized: boolean;
   defaultLocale: string | null;
 }
 
@@ -244,7 +260,7 @@ function partContentOf(
     });
   // Pending as the publish gate reads the same drafts (`pendingPartsOf`): the shared part only
   // where a draft's slot holds it, which a language's draft kept by part does not.
-  return { live, pending: pendingPartsOf(pending)(part) };
+  return { live, pending: pendingPartsOf(pending, stored.localized)(part) };
 }
 
 /**
@@ -312,34 +328,70 @@ async function heldPartsOf(
   return held;
 }
 
-/** The documents of one scope with a workflow attached, among those asked about. */
-interface AttachedScope {
-  registered: RegisteredWorkflow;
+/**
+ * The documents of one scope a workflow governs, among those asked about: the one attached, or
+ * the one its row names where the judgement has not judged it (`unjudged`).
+ */
+type AttachedScope = {
   scope: Pick<ReviewDocument, "scopeKind" | "scopeSlug">;
   documents: GoingLiveDocument[];
-}
+} & (
+  | { registered: RegisteredWorkflow; unjudged: null }
+  | { registered: null; unjudged: string }
+);
 
-/** `documents` grouped by scope, keeping only those of a collection or Single with a workflow. */
-function attachedScopes(
+/**
+ * `documents` grouped by scope, keeping only those of a collection or Single a workflow governs
+ * (`governedScope`, asked once per scope, of one judgement).
+ */
+async function attachedScopes(
   documents: readonly GoingLiveDocument[]
-): AttachedScope[] {
-  const byScope = new Map<string, AttachedScope>();
+): Promise<AttachedScope[]> {
+  const judgement = currentWorkflowJudgement();
+  const byScope = new Map<string, AttachedScope | null>();
   for (const document of documents) {
     const { scopeKind, scopeSlug } = document;
     // A page, and a document no workflow governs, are never held.
     if (scopeKind !== "collection" && scopeKind !== "single") continue;
-    const registered = workflowAttachedTo(scopeKind, scopeSlug);
-    if (registered === undefined) continue;
     const key = JSON.stringify([scopeKind, scopeSlug]);
-    const entry = byScope.get(key) ?? {
-      registered,
-      scope: { scopeKind, scopeSlug },
-      documents: [],
-    };
-    entry.documents.push(document);
-    byScope.set(key, entry);
+    if (!byScope.has(key)) {
+      byScope.set(
+        key,
+        await governedScope(judgement, { scopeKind, scopeSlug })
+      );
+    }
+    byScope.get(key)?.documents.push(document);
   }
-  return [...byScope.values()];
+  return [...byScope.values()].filter(
+    (entry): entry is AttachedScope => entry !== null
+  );
+}
+
+/**
+ * The workflow governing one scope, as the publish gate judges it: the one attached in
+ * `judgement`, else the one a row the judgement has not judged names (`unjudgedBuilderWorkflow`);
+ * null where neither does. Its documents are added by the caller.
+ */
+async function governedScope(
+  judgement: ReturnType<typeof currentWorkflowJudgement>,
+  scope: { scopeKind: "collection" | "single"; scopeSlug: string }
+): Promise<AttachedScope | null> {
+  const { scopeKind, scopeSlug } = scope;
+  const registered = workflowAttachedTo(
+    scopeKind,
+    scopeSlug,
+    judgement.registered
+  );
+  if (registered !== undefined) {
+    return { registered, unjudged: null, scope, documents: [] };
+  }
+  const unjudged = await unjudgedBuilderWorkflow(judgement, {
+    kind: scopeKind,
+    slug: scopeSlug,
+  });
+  return unjudged === null
+    ? null
+    : { registered: null, unjudged, scope, documents: [] };
 }
 
 /**
@@ -351,9 +403,20 @@ async function heldForApproval(
   documents: readonly GoingLiveDocument[]
 ): Promise<Map<string, HeldDocument>> {
   const held = new Map<string, HeldDocument>();
-  for (const { registered, scope, documents: inScope } of attachedScopes(
-    documents
-  )) {
+  for (const entry of await attachedScopes(documents)) {
+    const { scope, documents: inScope } = entry;
+    // Not judged under its slug: the gate refuses every part of each document, so each is held.
+    if (entry.registered === null) {
+      for (const document of inScope) {
+        held.set(document.id, {
+          registered: null,
+          workflow: entry.unjudged,
+          document: { ...scope, entryId: document.entryId },
+        });
+      }
+      continue;
+    }
+    const { registered } = entry;
     const content = await scopeContent(
       adapter,
       scope,
@@ -378,7 +441,12 @@ async function heldForApproval(
  * for is read here, for a finding alone: the run and a reader's projection need only whether a
  * document is held.
  */
-async function detailOf(adapter: DrizzleAdapter, held: HeldDocument) {
+async function detailOf(
+  adapter: DrizzleAdapter,
+  held: HeldDocument
+): Promise<NonNullable<ReleaseCheckFinding["detail"]>> {
+  // Held whole, by a workflow not in effect yet: no stage or reviewer to name, only the workflow.
+  if (held.registered === null) return { workflow: held.workflow };
   const waiting = await partsWaitingFor(
     adapter,
     held.registered,

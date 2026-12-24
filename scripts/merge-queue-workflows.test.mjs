@@ -428,7 +428,7 @@ describe("a draft pull request, and the advisory checks", () => {
   });
 
   const HEAVY = [
-    ["ci.yml", ci, ["e2e", "e2e-postgres", "e2e-mysql", "e2e-cache-components-off"]],
+    ["ci.yml", ci, ["e2e", "e2e-postgres", "e2e-mysql", "e2e-cache-components-off", "e2e-production"]],
     ["integration.yml", integration, Object.keys(integration.jobs)],
     ["multi-instance-cache.yml", read(".github/workflows/multi-instance-cache.yml"), ["changes"]],
   ];
@@ -2359,3 +2359,125 @@ function scriptsNamedIn(text) {
   const viaPackage = rootScriptsNamedIn(text);
   return [...[text, ...viaPackage].flatMap(source => [...source.matchAll(SCRIPT_PATH)].map(match => match[0])), ...(viaPackage.length > 0 ? ["package.json"] : [])];
 }
+
+describe("the production browser tests before merge", () => {
+  /*
+   * They run on every push to `main` and `dev`, and on a pull request only when
+   * it changes what they test or how it is built and started, or carries the
+   * label. Each part is read from the job itself: the paths through the same
+   * function `change-scope.mjs` runs them through, and the conditions through
+   * the evaluator above, for every event they meet.
+   */
+  const ci = read(".github/workflows/ci.yml");
+  const job = ci.jobs["e2e-production"];
+  const LABEL = "ci:production-e2e";
+  const decide = (condition, known) =>
+    String(
+      evaluate(conditionTokens(String(condition)), String(condition), known)
+    );
+  const stepNamed = name => job.steps.find(step => step.name === name);
+  /** The expression the scope step writes, unwrapped from its shell line. */
+  const runExpression = /\$\{\{([\s\S]*?)\}\}/.exec(
+    stepNamed("Whether to run").run
+  )[1];
+  const context = ({
+    event = "pull_request",
+    draft = false,
+    inert = "false",
+    labels = [],
+  } = {}) => ({
+    "github.event_name": event,
+    "github.event.pull_request.draft": event === "pull_request" ? draft : null,
+    "github.event.pull_request.labels.*.name":
+      event === "pull_request" ? labels : null,
+    "steps.decide.outputs.inert": inert,
+  });
+
+  it("runs on every push, and on a pull request once it is out of draft", () => {
+    expect(decide(job.if, context({ event: "push" }))).toBe("true");
+    expect(decide(job.if, context({ draft: false }))).toBe("true");
+    expect(decide(job.if, context({ draft: true }))).toBe("false");
+    // Nothing else changes: the queue, a dispatch and the schedule skip it, as before.
+    for (const event of ["merge_group", "workflow_dispatch", "schedule"]) {
+      expect(decide(job.if, context({ event })), event).toBe("false");
+    }
+  });
+
+  it("asks the scope only on a pull request, from a checkout that holds the merge base", () => {
+    const step = stepNamed("Decide");
+    expect(step.if).toBe("github.event_name == 'pull_request'");
+    expect(step.run).toBe("node scripts/change-scope.mjs");
+    expect(stepNamed("Checkout").with["fetch-depth"]).toBe(0);
+  });
+
+  // The step's own pattern, read by the function `change-scope.mjs` runs it
+  // through: each kind of path asks for the tests on its own, and a pull request
+  // of other product code, other browser tests or docs asks for none.
+  it("is asked for by each path that can break the tests, and by no other", () => {
+    const inert = new RegExp(stepNamed("Decide").env.INERT_PATHS);
+    const running = files => filesThatRun(files, { inert });
+    const affecting = [
+      "e2e/tests/production/composition-exit.spec.ts",
+      "e2e/playwright.production.config.ts",
+      "e2e/production-server.mjs",
+      "e2e/support/empty-install.ts",
+      "e2e/package.json",
+      "apps/playground/next.config.ts",
+      "apps/playground/instrumentation.ts",
+      "apps/playground/package.json",
+      "packages/nextly/src/next.ts",
+      "packages/nextly/src/next-runtime-includes.ts",
+      "packages/nextly/src/cache-handler.ts",
+      "packages/nextly/src/cache-handlers.ts",
+      ".github/workflows/ci.yml",
+    ];
+    for (const file of affecting) expect(running([file]), file).toEqual([file]);
+    const elsewhere = [
+      "packages/admin/src/components/Button.tsx",
+      "packages/nextly/src/next-helpers.ts",
+      "e2e/tests/builder/insert.spec.ts",
+      "e2e/playwright.config.ts",
+      "apps/playground/src/app/page.tsx",
+      "docs/guides/deploy.mdx",
+      ".github/workflows/integration.yml",
+      "pnpm-lock.yaml",
+    ];
+    expect(running(elsewhere)).toEqual([]);
+  });
+
+  it("runs on a push, on an affected pull request, on the label, and when the scope could not answer", () => {
+    expect(decide(runExpression, context({ event: "push", inert: "" }))).toBe(
+      "true"
+    );
+    expect(decide(runExpression, context({ inert: "false" }))).toBe("true");
+    expect(decide(runExpression, context({ inert: "true" }))).toBe("false");
+    expect(
+      decide(runExpression, context({ inert: "true", labels: [LABEL] }))
+    ).toBe("true");
+    expect(
+      decide(runExpression, context({ inert: "true", labels: ["ci:all-os"] }))
+    ).toBe("false");
+    // A Decide that failed writes nothing, and nothing is not `true`.
+    expect(decide(runExpression, context({ inert: "" }))).toBe("true");
+  });
+
+  it("has every step after the decision read it, or run only on a push", () => {
+    const after = job.steps.slice(
+      job.steps.indexOf(stepNamed("Whether to run")) + 1
+    );
+    // A floor, so a reader that found no steps cannot pass by checking nothing.
+    expect(after.length).toBeGreaterThanOrEqual(8);
+    for (const step of after) {
+      expect(String(step.if), step.name).toMatch(
+        /steps\.scope\.outputs\.run == 'true'|github\.event_name == 'push'/
+      );
+    }
+  });
+
+  it("names a label the repository declares", () => {
+    expect(runExpression).toContain(`'${LABEL}'`);
+    expect(read(".github/labels.yml").map(label => label.name)).toContain(
+      LABEL
+    );
+  });
+});
