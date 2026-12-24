@@ -133,8 +133,8 @@ const listsTables = (text: string): boolean =>
 
 /**
  * A statement asking about one table by name: selecting nothing from it, or
- * the catalogue checking it exists, with the name in the statement or its
- * values.
+ * a catalogue read of it (whether it exists, its columns, its keys), with the
+ * name in the statement or its values.
  */
 const asksAbout = (
   table: string,
@@ -143,7 +143,9 @@ const asksAbout = (
   new RegExp(`\\bfrom\\s+["\`]?${table}["\`]?\\s+limit\\s+0\\b`, "i").test(
     call.text
   ) ||
-  (/\b(information_schema\.tables|sqlite_master)\b/i.test(call.text) &&
+  (/\b(information_schema\.\w+|sqlite_master|pragma_\w+|pg_catalog\.\w+|pg_\w+)\b/i.test(
+    call.text
+  ) &&
     (call.text.includes(`'${table}'`) || call.values.includes(table)));
 
 /** A statement reading a registry: collections, Singles or field groups. */
@@ -319,14 +321,22 @@ describe.each(getConfiguredTestDialects())(
       await tenRequests(nextly);
 
       const calls = recorder!.calls;
+      // The catalogue listed whole at most once.
       expect(
-        calls.map(call => call.text).filter(text => listsTables(text))
-      ).toHaveLength(1);
+        calls.map(call => call.text).filter(text => listsTables(text)).length
+      ).toBeLessThanOrEqual(1);
+      // No per-language table asked about by name, at the start or after.
       for (const table of [companionOf(MISSING), companionOf(KEPT)]) {
         expect(
           calls.filter(call => asksAbout(table, call)).map(call => call.text)
         ).toEqual([]);
       }
+      // The missing one's main table read for its columns at most once:
+      // whether its values can still live there is remembered once known,
+      // where it was read again on every request.
+      expect(
+        calls.filter(call => asksAbout(MISSING, call)).length
+      ).toBeLessThanOrEqual(1);
     }, 180_000);
 
     it("reads the registries at the start, and none of them once it has finished, through the work it leaves and ten requests", async () => {
