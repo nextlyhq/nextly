@@ -691,15 +691,23 @@ export async function bumpEpoch(): Promise<string> {
     // row's lock is held to the end of the core transaction, which is short.
     // Written as a part that can fail alone (`onFlowTransactionPart`): a bump
     // that fails (the row's lock held past the bound, a store not yet known
-    // degraded) neither fails the change nor goes unmade. It is owed instead,
-    // as a failed bump outside a transaction is, and the read made once the
-    // transaction commits writes it (`persistPendingBumps`), so other
-    // instances learn of the change right after the commit. On MySQL a
-    // deadlock ends the whole transaction, the change with it, and is thrown.
+    // degraded) neither fails the change nor goes unmade. It is made once the
+    // transaction commits, as a plugin transaction's bump is, so other
+    // instances learn of the change right after the commit, and not at all if
+    // it rolls back. It is not owed to the process meanwhile: another
+    // request's read would then publish it (`persistPendingBumps`) before the
+    // change commits, and another instance could cache the old answers under
+    // the moved epoch, with nothing left to move it again once the change
+    // commits. The bump made after the commit is owed, as any bump outside a
+    // transaction is, only if it fails too. On MySQL a deadlock ends the whole
+    // transaction, the change with it, and is thrown.
     const bumped = await onFlowTransactionPart(adapter(), tx =>
-      raiseSharedRevision(1, tx.getDrizzle() as EpochExecutor)
+      raiseSharedRevision(1, tx.getDrizzle<EpochExecutor>())
     );
-    if (!bumped.ok) state.pendingBumps += 1;
+    if (!bumped.ok) {
+      void afterCommit(adapter(), () => bumpEpoch());
+      return refreshEpoch();
+    }
     return refreshEpoch({ force: true });
   }
   state.pendingBumps += 1;
