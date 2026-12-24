@@ -15,7 +15,13 @@
  * An edit of the live card stays an edit, judged by path: a shared value German keeps, left as it
  * is, changes nothing, and changed, it is refused. The replacement is asked so whether the save
  * puts it live at once or a held change of it is published (the publish writes the document it
- * judged). Entries and Singles, in both storage layouts.
+ * judged).
+ *
+ * A new card carrying a shared `seal` its writer may not set on a new instance (in any language)
+ * is stored as the field-group save stores a new instance: without it, and with nothing of the
+ * card it replaces. Every language showing it is asked of that card, so none refuses the old
+ * card's seal as if the writer created it. Asked on the document's own card and on one held by a
+ * row of a list of field groups. Entries and Singles, in both storage layouts.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -69,12 +75,29 @@ const card = defineFieldGroup({
     text({ name: "code", localized: false, access: { update: keptInGerman } }),
     text({ name: "label", localized: false }),
     checkbox({ name: "enabled", localized: false }),
+    text({
+      name: "seal",
+      localized: false,
+      access: {
+        // The writer sets no seal on a new card, in any language; the maker may.
+        create: ({ user }: { user?: { id?: string } | null }) =>
+          user?.id !== WRITER,
+      },
+    }),
   ],
 });
 // The second kind, so `lead` offers several field groups and holds one instance.
 const tile = defineFieldGroup({
   slug: "rpl_tile",
   fields: [text({ name: "words" })],
+});
+// A row of a list of field groups, holding a card of its own.
+const deck = defineFieldGroup({
+  slug: "rpl_deck",
+  fields: [
+    text({ name: "words" }),
+    fieldGroup({ name: "lead", components: ["rpl_card", "rpl_tile"] }),
+  ],
 });
 
 const CASES = [
@@ -83,7 +106,16 @@ const CASES = [
   "an edit leaving a kept value alone",
   "an edit changing a kept value",
   "a held replacement German allows, published",
+  "a replacement carrying a seal its writer may not set",
+  "a held replacement carrying a seal its writer may not set, published",
+  "a replacement in a list row carrying a seal its writer may not set",
 ] as const;
+/** The cases whose card holds its flag on: German keeps its note and code. */
+const FLAG_ON: ReadonlySet<string> = new Set([
+  "a replacement German refuses",
+  "an edit leaving a kept value alone",
+  "an edit changing a kept value",
+]);
 const HOLDERS = ["an entry", "a Single"] as const;
 const singleOf = (n: number) => `rpl_home_${String(n)}`;
 
@@ -94,6 +126,8 @@ const shape = {
   fields: [
     text({ name: "title" }),
     fieldGroup({ name: "lead", components: ["rpl_card", "rpl_tile"] }),
+    // A list of field groups, each row holding a card of its own.
+    fieldGroup({ name: "decks", component: "rpl_deck", repeatable: true }),
   ],
 };
 
@@ -107,7 +141,7 @@ describeEachDialectAndStorage(
         dialect,
         perLanguageStorage,
         localization: { locales: [...LOCALES], defaultLocale: "en" },
-        fieldGroups: [card, tile],
+        fieldGroups: [card, tile, deck],
         collections: [defineCollection({ slug: "rpl_pages", ...shape })],
         singles: CASES.map((_, n) =>
           defineSingle({ slug: singleOf(n), ...shape })
@@ -135,12 +169,28 @@ describeEachDialectAndStorage(
           note: held.note ?? null,
           code: held.code ?? null,
           label: held.label ?? null,
+          seal: held.seal ?? null,
         };
       }
       return out;
     }
 
-    /** A published document whose card holds a note in each language, its flag at `enabled`. */
+    /** The card in the list's first row as each language holds it, live: its id and its seal. */
+    async function rowCards(path: string) {
+      const trusted = await documentRequests(t, MAKER);
+      const out: Record<string, Doc | undefined> = {};
+      for (const locale of LOCALES) {
+        const rows = (await trusted.read(path, locale)).decks as Doc[] | null;
+        const held = one(rows?.[0]?.lead);
+        out[locale] = held && { id: held.id, seal: held.seal ?? null };
+      }
+      return out;
+    }
+
+    /**
+     * A published document whose card holds a note in each language and a seal, its flag at
+     * `enabled`, and whose list's one row holds a card with a seal too.
+     */
     async function made(
       holder: (typeof HOLDERS)[number],
       n: number,
@@ -154,27 +204,26 @@ describeEachDialectAndStorage(
         code: "c",
         label: "l",
         enabled: false,
+        seal: "s",
+      };
+      const content = {
+        title: "one",
+        status: "published",
+        lead: [first],
+        decks: [{ words: "r", lead: [{ ...first, words: "row" }] }],
       };
       let path = `singles/${singleOf(n)}`;
       if (holder === "an entry") {
         const created = await maker.ok(
-          maker.send("POST", "collections/rpl_pages/entries?locale=en", {
-            title: "one",
-            status: "published",
-            lead: [first],
-          })
+          maker.send("POST", "collections/rpl_pages/entries?locale=en", content)
         );
         path = `collections/rpl_pages/entries/${String(created.id)}`;
       } else {
-        await maker.ok(
-          maker.save(path, "en", {
-            title: "one",
-            status: "published",
-            lead: [first],
-          })
-        );
+        await maker.ok(maker.save(path, "en", content));
       }
-      const id = one((await maker.read(path, "en")).lead)?.id;
+      const read = await maker.read(path, "en");
+      const id = one(read.lead)?.id;
+      const row = (read.decks as Doc[])[0];
       for (const [locale, title] of [
         ["fr", "un"],
         ["de", "eins"],
@@ -204,7 +253,7 @@ describeEachDialectAndStorage(
           })
         );
       }
-      return { path, id };
+      return { path, id, row };
     }
 
     const issuesOf = (json: Doc) =>
@@ -220,13 +269,19 @@ describeEachDialectAndStorage(
       HOLDERS.flatMap(holder => CASES.map((which, n) => ({ holder, which, n })))
     )("$which, on $holder", async ({ holder, which, n }) => {
       const replaces = which.includes("replacement");
-      const enabled =
-        which !== "a replacement German allows" && !which.startsWith("a held");
-      const { path, id } = await made(holder, n, enabled);
+      const inRow = which.includes("list row");
+      const sealed = which.includes("seal");
+      const { path, id, row } = await made(holder, n, FLAG_ON.has(which));
       const before = await cards(path);
+      const rowsBefore = await rowCards(path);
       const writer = await documentRequests(t, WRITER);
       const instance = replaces
-        ? { id: randomUUID(), _componentType: "rpl_card", words: "new" }
+        ? {
+            id: randomUUID(),
+            _componentType: "rpl_card",
+            words: "new",
+            ...(sealed ? { seal: "x" } : {}),
+          }
         : {
             id,
             _componentType: "rpl_card",
@@ -235,21 +290,27 @@ describeEachDialectAndStorage(
             code: which === "an edit changing a kept value" ? "c2" : "c",
             label: "l2",
             enabled: true,
+            seal: "s",
           };
+      // The card sent on the document, or in the list's row, the row as it is but for its card.
+      // A card carrying a seal is sent as the instance itself, as a form sends it; the others in
+      // a list of one, as a read gives it. Both are the field's one instance.
+      const sentCard = sealed ? instance : [instance];
+      const sent = inRow
+        ? { title: "two", decks: [{ id: row.id, words: "r", lead: sentCard }] }
+        : { title: "two", lead: sentCard };
       let answer: Awaited<ReturnType<typeof writer.save>>;
       if (which.startsWith("a held")) {
-        await writer.ok(
-          writer.save(path, "en", { title: "two", lead: [instance] })
-        );
+        await writer.ok(writer.save(path, "en", sent));
         answer = await writer.save(path, "en", { status: "published" });
       } else {
         answer = await writer.save(path, "en", {
-          title: "two",
+          ...sent,
           status: "published",
-          lead: [instance],
         });
       }
       const after = await cards(path);
+      const rowsAfter = await rowCards(path);
 
       if (which === "a replacement German refuses") {
         // German's note may not go while the flag is on: the removal is refused, whatever the
@@ -267,6 +328,23 @@ describeEachDialectAndStorage(
         return;
       }
       expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+      if (inRow) {
+        // The row's new card in every language, stored as a new instance is: without the seal its
+        // writer may not set, and without the old card's. The document's own card is as it was.
+        const newRowId = rowsAfter.en?.id;
+        expect(newRowId).not.toBe(rowsBefore.en?.id);
+        for (const locale of LOCALES) {
+          expect(rowsAfter[locale], locale).toEqual({
+            id: newRowId,
+            seal: null,
+          });
+          expect(after[locale], locale).toEqual({
+            ...before[locale],
+            title: locale === "en" ? "two" : before[locale]?.title,
+          });
+        }
+        return;
+      }
       if (which === "an edit leaving a kept value alone") {
         // The same card, its shared label changed in every language; the code German keeps, and
         // each language's own note, as they were.
@@ -280,8 +358,9 @@ describeEachDialectAndStorage(
         }
         return;
       }
-      // The new card in every language, holding only what the writer sent: the old card's notes
-      // went with it, German's among them, and nothing of the old card is carried into the new.
+      // The new card in every language, holding only what the writer sent, less the seal it may not
+      // set: the old card's notes went with it, German's among them, and nothing of the old card
+      // (its seal included) is carried into the new.
       const newId = after.en?.id;
       expect(newId).not.toBe(id);
       for (const locale of LOCALES) {
@@ -293,6 +372,7 @@ describeEachDialectAndStorage(
           note: null,
           code: null,
           label: null,
+          seal: null,
         });
       }
     });

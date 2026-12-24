@@ -8319,6 +8319,10 @@ export class CollectionMutationService extends BaseService {
     ) {
       return args.save.components;
     }
+    const definitions = shapeDefinitionsIn(
+      args.fields as unknown as FieldConfig[],
+      slug => args.componentSchemas?.get(slug)?.fields
+    );
     const { kept } = await keepDeniedAtStored({
       update: args.save.components,
       stored,
@@ -8336,11 +8340,11 @@ export class CollectionMutationService extends BaseService {
       // A judgement of what the save changes, never a refusal of its own: the save's own gate
       // refuses a row sent without its id where it must.
       idlessCopies: "keep",
-      // A field's one instance sent without its id is the stored one, as the save pairs it.
-      definitions: shapeDefinitionsIn(
-        args.fields as unknown as FieldConfig[],
-        slug => args.componentSchemas?.get(slug)?.fields
-      ),
+      // A field's one instance sent without its id is the stored one, as the save pairs it; one
+      // sent in place of the stored one is a new instance, as the field-group save writes it,
+      // with nothing of the stored instance kept in it.
+      definitions,
+      replacedAsNew: definitions,
     });
     return kept;
   }

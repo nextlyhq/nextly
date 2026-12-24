@@ -350,6 +350,14 @@ export async function keepDeniedAtStored(input: {
    * than kept beside it or refused.
    */
   definitions?: ShapeDefinitions;
+  /**
+   * Where given, the definitions that tell which fields hold one of several field groups: an
+   * instance the update puts in place of a field's stored one (`newInstancesIn`) is then kept as
+   * the field-group save writes it, a new row judged on its own, so a value the rules deny in it
+   * is left out rather than taken from the stored instance at the same path. Without it, every
+   * instance is paired by path.
+   */
+  replacedAsNew?: ShapeDefinitions;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -395,13 +403,18 @@ export async function keepDeniedAtStored(input: {
   const permittedStored = detachData(isRecord(asLeft) ? asLeft : stored);
   await input.applyRules(permittedStored);
   const putBack: RowsPutBack = new WeakMap();
+  const fresh =
+    input.replacedAsNew === undefined
+      ? undefined
+      : newInstancesIn(update, stored, input.replacedAsNew);
   const out = restoreDenied(
     update,
     permitted,
     stored,
     permittedStored,
     input.settled,
-    putBack
+    putBack,
+    fresh
   ) as Record<string, unknown>;
   for (const key of Object.keys(update)) {
     if (!hasOwn(permitted, key)) delete out[key];
@@ -1139,20 +1152,14 @@ function deniedAndReplaced(
   ]);
   const deniedLive = collectDenied(judged, [[judged.live, permitted.live]]);
   const at = new Set<string>();
-  const fresh = new WeakSet<object>();
   const { definitions } = input;
   if (definitions !== undefined) {
     eachReplacedInstance(judged.pending ?? judged.before, judged.live, {
       definitions,
       visit: path => at.add(path),
     });
-    eachReplacedInstance(input.before, input.live, {
-      definitions,
-      visit: (_, value) => {
-        if (isRecord(value)) fresh.add(value);
-      },
-    });
   }
+  const fresh = newInstancesIn(input.before, input.live, definitions);
   return {
     denied: new Set([...deniedBefore, ...deniedLive]),
     replaced: {
@@ -1166,6 +1173,28 @@ function deniedAndReplaced(
     },
     fresh,
   };
+}
+
+/**
+ * The instances of `document` put in place of a field's one instance in `live`
+ * (`eachReplacedInstance`), each one new: written as the field-group save writes a new instance,
+ * it pairs with nothing `live` holds, so no value of the instance it replaces is kept in it. None
+ * where no definitions say which fields hold one of several field groups.
+ */
+function newInstancesIn(
+  document: unknown,
+  live: unknown,
+  definitions: ShapeDefinitions | undefined
+): WeakSet<object> {
+  const fresh = new WeakSet<object>();
+  if (definitions === undefined) return fresh;
+  eachReplacedInstance(document, live, {
+    definitions,
+    visit: (_, value) => {
+      if (isRecord(value)) fresh.add(value);
+    },
+  });
+  return fresh;
 }
 
 /**

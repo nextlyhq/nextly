@@ -3139,3 +3139,60 @@ describe("resolvePromotedDocument, a field's one instance replaced by another", 
     expect(pathsOf(refused)).toEqual(["lead.note"]);
   });
 });
+
+describe("keepDeniedAtStored, a field's one instance replaced by another", () => {
+  // The rules deny `seal` on a new instance (one live does not hold), as a create rule does.
+  const denySealOnNew = (document: Record<string, unknown>): Promise<void> => {
+    const lead = document.lead as Record<string, unknown> | undefined;
+    if (lead !== undefined && lead.id !== "first") delete lead.seal;
+    return Promise.resolve();
+  };
+  const stored = {
+    lead: { id: "first", _componentType: "gem", words: "old", seal: "s" },
+  };
+  const update = {
+    lead: { id: "second", _componentType: "gem", words: "new", seal: "x" },
+  };
+  const several = severalAt([undefined, "lead"]);
+
+  it("keeps the new instance as the field-group save writes it: a denied value left out, none of the stored one's", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update,
+      stored,
+      applyRules: denySealOnNew,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new" },
+    });
+  });
+
+  it("pairs it with the stored one by path where it is not asked to", async () => {
+    // A judgement of a write that keeps a denied value at the row's, as an inline container's is.
+    const { kept } = await keepDeniedAtStored({
+      update,
+      stored,
+      applyRules: denySealOnNew,
+    });
+    expect(kept).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new", seal: "s" },
+    });
+  });
+
+  it("keeps an edit of the stored instance paired with it, a denied value kept at the row's", async () => {
+    const denySeal = (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined) delete lead.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: { lead: { ...update.lead, id: "first" } },
+      stored,
+      applyRules: denySeal,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "first", _componentType: "gem", words: "new", seal: "s" },
+    });
+  });
+});

@@ -5233,6 +5233,10 @@ export class SingleMutationService extends BaseService {
           // writer may not set kept at its value in `stored` (`keepContainersAtStored`), every
           // field group's own rules asked. The one step every check of what this save changes in
           // the shared part reads, so a value the save keeps is no change, and one it writes is.
+          const savedShapes = shapeDefinitionsIn(
+            fieldConfigs,
+            slug => singleComponentSchemas?.get(slug)?.fields
+          );
           const fieldGroupsAsSaved = async (
             components: Record<string, unknown>,
             stored: Record<string, unknown>
@@ -5258,11 +5262,10 @@ export class SingleMutationService extends BaseService {
                     // own gate refuses a row sent without its id where it must.
                     idlessCopies: "keep",
                     // A field's one instance sent without its id is the stored one, as the save
-                    // pairs it.
-                    definitions: shapeDefinitionsIn(
-                      fieldConfigs,
-                      slug => singleComponentSchemas?.get(slug)?.fields
-                    ),
+                    // pairs it; one sent in place of the stored one is a new instance, as the
+                    // field-group save writes it, with nothing of the stored instance kept in it.
+                    definitions: savedShapes,
+                    replacedAsNew: savedShapes,
                   })
                 ).kept;
           // Judged on the whole document, its field groups and links included, and only where a
