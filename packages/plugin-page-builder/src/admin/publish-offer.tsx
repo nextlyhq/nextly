@@ -81,12 +81,12 @@ import {
   DependencyRows,
   keyOf,
   listedOrder,
-  publishChosen,
-  reportLeftUnpublished,
+  publishWithPage,
   STYLE_PART_WORDS,
   StylePart,
   stylesChosen,
   withheldParts,
+  type ChosenWithPage,
   type PublishSubject,
 } from "./publish-offer-parts";
 import { PUBLISHING_ACTIONS } from "./publishing-actions";
@@ -96,7 +96,6 @@ import { useTemplatePublishQuestion } from "./template-publish-question";
 export {
   askReadiness,
   publishChosen,
-  reportLeftUnpublished,
   type PublishSubject,
 } from "./publish-offer-parts";
 
@@ -224,7 +223,10 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
         // Compared before any part is published, so a draft asked about
         // again, or refused, has put nothing live without its page.
         if (!unchanged()) continue;
-        await publishWithPage(choice, readiness, styles, subject);
+        await publishWithPage(
+          chosenWithPage(choice, readiness, styles),
+          subject
+        );
         // Made again just before the write, after the steps that run after
         // this one and the writes the store waits for: a change in that time
         // runs this again, about the draft as it is.
@@ -245,27 +247,19 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
   );
 }
 
-/**
- * Puts live what the author chose to go with the page, before it goes: the
- * design changes first, as listed, where someone changed one since, the
- * refusal says who and nothing goes live, the page included, since the
- * author asked for them together; then the parts chosen.
- */
-async function publishWithPage(
+/** What `choice` puts live with the page, as one publish puts it. */
+function chosenWithPage(
   choice: PublishChoice | null,
   readiness: PublishReadinessResponse | null,
-  styles: PageStyleChanges | null,
-  subject: PublishSubject
-): Promise<void> {
-  if (choice === null || choice.kind === "cancel") return;
-  const chosenStyles = choice.styles ?? [];
-  if (styles !== null && chosenStyles.length > 0) {
-    await styles.publish(chosenStyles);
-  }
-  if (choice.kind === "with" && readiness !== null) {
-    const result = await publishChosen(choice.dependencies);
-    reportLeftUnpublished(result, readiness, subject);
-  }
+  styles: PageStyleChanges | null
+): ChosenWithPage {
+  const answered = choice === null || choice.kind === "cancel" ? null : choice;
+  return {
+    styles,
+    styleItems: answered?.styles ?? [],
+    parts: answered?.kind === "with" ? answered.dependencies : [],
+    readiness,
+  };
 }
 
 /**
@@ -383,10 +377,7 @@ export function usePublishQuestion(subject: PublishSubject): PublishQuestion {
           `This ${subject} can no longer be published from here, so nothing it uses was published either.`
         );
       }
-      if (choice?.kind === "with" && readiness !== null) {
-        const result = await publishChosen(choice.dependencies);
-        reportLeftUnpublished(result, readiness, subject);
-      }
+      await publishWithPage(chosenWithPage(choice, readiness, null), subject);
     },
     [ask, subject]
   );

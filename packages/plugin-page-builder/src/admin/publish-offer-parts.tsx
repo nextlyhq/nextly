@@ -113,8 +113,48 @@ export async function publishChosen(
   return { published, refused };
 }
 
-/** Say which documents the author asked for stayed unpublished, and why. */
-export function reportLeftUnpublished(
+/** What the author chose to go live with a page, as one publish puts it. */
+export interface ChosenWithPage {
+  /** The design changes on the styles the page draws with, where any wait. */
+  readonly styles: PageStyleChanges | null;
+  /** Those of them chosen to go too. */
+  readonly styleItems: readonly DesignChangeItem[];
+  /** The parts chosen to go too, in the order they are published. */
+  readonly parts: readonly UnpublishedDependency[];
+  /** The answer that named the parts. */
+  readonly readiness: PublishReadinessResponse | null;
+}
+
+/**
+ * Puts live what the author chose to go with a page, before it goes, in the
+ * one order every publish question uses, once every check has been made:
+ * the design changes first, as listed, so a refusal (someone changed one
+ * since, which it names) leaves nothing live, the parts and the page
+ * included; then the parts, each as the author. Called off between them,
+ * nothing more is published.
+ */
+export async function publishWithPage(
+  chosen: ChosenWithPage,
+  subject: PublishSubject,
+  signal?: AbortSignal
+): Promise<void> {
+  if (chosen.styles !== null && chosen.styleItems.length > 0) {
+    if (signal?.aborted === true) {
+      throw new DOMException("The publish was called off.", "AbortError");
+    }
+    await chosen.styles.publish(chosen.styleItems);
+  }
+  if (chosen.parts.length > 0 && chosen.readiness !== null) {
+    const result = await publishChosen(chosen.parts, signal);
+    reportLeftUnpublished(result, chosen.readiness, subject);
+  }
+}
+
+/**
+ * Say which documents the author asked for stayed unpublished, and why: the
+ * one report every publish of the parts chosen makes (`publishWithPage`).
+ */
+function reportLeftUnpublished(
   result: PublishDependenciesResult,
   readiness: PublishReadinessResponse,
   subject: PublishSubject

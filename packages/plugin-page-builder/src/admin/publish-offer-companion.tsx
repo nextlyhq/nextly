@@ -75,7 +75,6 @@ export function PublishOfferCompanion({
   const identity = useDocumentIdentity();
   const input = useRef<OfferSectionInput>({
     fields: () => [],
-    documents: () => [],
     control,
     identity,
     subject: "page",
@@ -86,7 +85,6 @@ export function PublishOfferCompanion({
     const stored = () => (read === null ? [] : read({ saved: true }));
     input.current = {
       fields: stored,
-      documents: () => stored().map(field => field.value),
       control,
       identity,
       // A component's own content is a component's document; any other is

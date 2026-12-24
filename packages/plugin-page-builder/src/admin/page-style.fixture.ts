@@ -42,6 +42,15 @@ export const CARD: NamedClass = {
   styles: { base: { base: { fontSize: CARD_SIZE } } },
 };
 
+/** Another style the site made since it last published. */
+export const BANNER: NamedClass = {
+  id: "s-banner",
+  slug: "hero-banner",
+  label: "Hero banner",
+  orderIndex: 2,
+  styles: { base: { base: { fontSize: "2.0625rem" } } },
+};
+
 /** A style the site published and has not changed since. */
 export const NOTE: NamedClass = {
   id: "s-note",
@@ -64,8 +73,13 @@ export function pageWearing(style: string): BlockDocument {
 
 /** The site once Feature card was made: Quiet note was published before. */
 export function siteWithNewCard(): EditorSiteStyle {
+  return siteWithNew([CARD]);
+}
+
+/** The site once `made` were made: Quiet note was published before. */
+export function siteWithNew(made: readonly NamedClass[]): EditorSiteStyle {
   const published = { tokens: null, fonts: null, classes: [NOTE] };
-  const sections = { tokens: null, fonts: null, classes: [NOTE, CARD] };
+  const sections = { tokens: null, fonts: null, classes: [NOTE, ...made] };
   return {
     ...sections,
     breakpoints: null,

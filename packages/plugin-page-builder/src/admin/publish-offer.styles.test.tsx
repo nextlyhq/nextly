@@ -53,6 +53,12 @@ const site = vi.hoisted(() => ({
   designPublishes: [] as string[][],
   /** Each readiness question, in order. */
   readinessAsked: 0,
+  /** The parts the readiness check names as not live. */
+  dependencies: [] as unknown[],
+  /** Each components publish, by the ids it named. */
+  partPublishes: [] as string[][],
+  /** Why the design changes publish refuses, where it does. */
+  designRefusal: null as string | null,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => {
@@ -78,9 +84,17 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => {
     writePluginRoute: async (args: { path: string; body: unknown }) => {
       if (args.path === "/publish-readiness") {
         site.readinessAsked += 1;
-        return { dependencies: [], missing: 0 };
+        return { dependencies: site.dependencies, missing: 0 };
+      }
+      if (args.path === "/publish-dependencies") {
+        const { dependencies } = args.body as {
+          dependencies: { kind: string; id: string }[];
+        };
+        site.partPublishes.push(dependencies.map(part => part.id));
+        return { item: { published: dependencies, refused: [] } };
       }
       if (args.path === "/site/style/changes/publish") {
+        if (site.designRefusal !== null) throw new Error(site.designRefusal);
         const marks = (args.body as { changes: DesignChangeMark[] }).changes;
         const after = afterDesignPublish(site.stored as EditorSiteStyle, marks);
         site.designPublishes.push(after.keys);
@@ -186,6 +200,9 @@ beforeEach(() => {
   site.mayDesign = true;
   site.designPublishes = [];
   site.readinessAsked = 0;
+  site.dependencies = [];
+  site.partPublishes = [];
+  site.designRefusal = null;
 });
 
 afterEach(() => {
@@ -280,6 +297,30 @@ describe("the page's Publish, with a style it wears waiting to be published", ()
     );
     await act(() => going);
     expect(site.designPublishes).toEqual([["style:s-card"]]);
+  });
+});
+
+describe("the page's Publish, with a component and a style waiting", () => {
+  it("publishes the design changes before the component, so a refused one leaves the component unpublished", async () => {
+    site.dependencies = [
+      { kind: "component", id: "c1", title: "Pricing card", mayPublish: true },
+    ];
+    site.designRefusal =
+      "Feature card was changed by Ana Ruiz after you opened this list, so nothing was published.";
+    drawEditor(pageWearing(CARD.id));
+    const going = startPublish();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Publish both with design changes",
+      })
+    );
+    await act(async () => {
+      await expect(going).rejects.toThrow(
+        "Feature card was changed by Ana Ruiz"
+      );
+    });
+    expect(site.partPublishes).toEqual([]);
   });
 });
 

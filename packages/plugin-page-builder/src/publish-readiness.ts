@@ -912,12 +912,12 @@ export function publishReadinessRoute(setup: PublishReadinessSetup): {
       // What the editor holds, sent; or what is stored, read as the caller.
       // A stored read is bounded by what the site stores, each document
       // already within the site's limits.
-      const documents =
-        "stored" in body
-          ? (await storedDocuments(await ctx.caller.identity(), body))
-              .map(asDocument)
-              .filter(document => document !== null)
-          : documentsWithin(body.documents, limits);
+      const stored = "stored" in body;
+      const documents = stored
+        ? (await storedDocuments(await ctx.caller.identity(), body))
+            .map(asDocument)
+            .filter(document => document !== null)
+        : documentsWithin(body.documents, limits);
       const stores = storesOf(ctx, setup.store);
       const nextly = requireNextly() as unknown as Reader;
       const plan = await planPublishReadiness(
@@ -940,7 +940,11 @@ export function publishReadinessRoute(setup: PublishReadinessSetup): {
         },
         systemReads(nextly, stores, limits)
       );
-      return Response.json(await describePlan(ctx, nextly, stores, plan));
+      const answer = await describePlan(ctx, nextly, stores, plan);
+      // The documents a stored request read go back with the answer: the
+      // editor reads the shared styles they draw with from this one read
+      // rather than from what its open form holds.
+      return Response.json(stored ? { ...answer, documents } : answer);
     },
   };
 }
