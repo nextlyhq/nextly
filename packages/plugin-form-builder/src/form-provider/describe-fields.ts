@@ -435,8 +435,8 @@ function requiredWhileShown(
  * The kind of answer a field gives a condition, as the server reads a post
  * of it (`transformFormData`): a number, a ticked box, a consent with the
  * words agreed to, several picks or files, a trimmed text, or the value as
- * sent. `stored` for a hidden field whose value is the stored form's, which
- * a page never has.
+ * sent. `stored` for a hidden field whose value is, or may be, the stored
+ * form's, which a page never has.
  */
 export type AnswerType =
   | { readonly kind: "number" | "checkbox" | "many" | "files" | "text" }
@@ -451,6 +451,18 @@ const TRIMMED: ReadonlySet<string> = new Set([
   "url",
   "textarea",
 ]);
+
+/**
+ * Whether a hidden field has a stored value its post falls back to, as the
+ * server reads one (`storedHiddenOf`). An empty one reads as no answer.
+ */
+function storedFallback(raw: Record<string, unknown>): boolean {
+  const value = raw.defaultValue;
+  return (
+    (typeof value === "number" && Number.isFinite(value)) ||
+    (typeof value === "string" && value.trim() !== "")
+  );
+}
 
 /** {@link AnswerType} for one stored field. */
 function answerTypeOf(field: AnyFormField): AnswerType {
@@ -471,7 +483,14 @@ function answerTypeOf(field: AnyFormField): AnswerType {
     case "file":
       return { kind: raw.multiple === true ? "files" : "plain" };
     case "hidden":
-      return { kind: hiddenPrefillOf(field) === undefined ? "stored" : "text" };
+      // Filled from the page with nothing to fill it from, a field takes its
+      // stored value too, which the page is never given.
+      return {
+        kind:
+          hiddenPrefillOf(field) === undefined || storedFallback(raw)
+            ? "stored"
+            : "text",
+      };
     default:
       return { kind: TRIMMED.has(field.type) ? "text" : "plain" };
   }

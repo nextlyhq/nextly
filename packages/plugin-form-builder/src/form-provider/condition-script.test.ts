@@ -883,6 +883,48 @@ const SHAPES: [string, object[], ((on: Page) => void | Promise<void>)[]][] = [
   ],
 ];
 
+describe("a condition the page can't judge alone", () => {
+  it("is left to the server where it reads a filled hidden field with a stored fallback", async () => {
+    // With nothing to fill it from (no ?ref= here), the server sends the
+    // stored "direct", which the page must not be given.
+    const row = formOf([
+      {
+        type: "hidden",
+        name: "source",
+        label: "Source",
+        defaultValue: "direct",
+        prefill: { source: "query", param: "ref" },
+      },
+      {
+        type: "text",
+        name: "code",
+        label: "Code",
+        required: true,
+        conditionalLogic: when([
+          { field: "source", comparison: "equals", value: "direct" },
+        ]),
+      },
+    ]);
+    const on = await page(row);
+    const server = await serverJudges(row, on.form);
+    // Must-be-found: the server shows the field, and asks for it.
+    expect(server.hidden).toEqual(new Set());
+    expect(server.refused).toEqual(["code"]);
+    // The page shows it too, as with no script, and leaves the asking to
+    // the server, never holding the send for a field it may have wrong.
+    expect(on.hidden()).toEqual(new Set());
+    expect(on.form.checkValidity()).toBe(true);
+    // The stored value is not put on the page for the script.
+    const code = on.fields.find(field => field.name === "code");
+    expect(code?.provider?.["forms-answer-types"]).not.toContain("direct");
+    expect(
+      windowOf().document.querySelector<HTMLInputElement>(
+        'input[name="source"]'
+      )?.value
+    ).toBe("");
+  });
+});
+
 describe("the page and the server", () => {
   it.each(SHAPES)("hide the same fields: %s", async (_, fields, answers) => {
     const row = formOf(fields);
