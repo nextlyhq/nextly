@@ -11,14 +11,17 @@
  * file is written against holds it, another may not. The way down makes it again once its column is
  * back.
  *
- * `nextly migrate`'s drift check leaves out an index such a drop names (`recorded-drift.ts`), so the
- * file also runs on a second database that holds the index.
+ * `nextly migrate` on SQLite trusts a file to drop such an index first only where the file is this
+ * text, unedited, with the drop exactly as written here or the index recorded in the history it was
+ * written from (`going-indexes.ts`): the same test, `recordedIn`, decides both. Its drift check
+ * leaves out an index such a drop names (`recorded-drift.ts`), so the file also runs on a second
+ * database that holds the index.
  *
  * @module domains/schema/migrate-create/going-index-drops
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
-import type { GoingWithColumn } from "../ownership/removed-elements";
+import { recordedIn, type GoingWithColumn } from "../ownership/going-indexes";
 import type {
   IndexSpec,
   NextlySchemaSnapshot,
@@ -38,23 +41,6 @@ function specOf(going: GoingWithColumn): IndexSpec {
 }
 
 /**
- * Whether `snapshot` records the index on its table. Names are compared without case, where a wider
- * match is the safe side: a file whose history records an index of that name drops it already, and
- * a guarded drop of one that is gone does nothing.
- */
-function recorded(
-  snapshot: NextlySchemaSnapshot,
-  going: GoingWithColumn
-): boolean {
-  const table = snapshot.tables.find(
-    each => each.name.toLowerCase() === going.table.toLowerCase()
-  );
-  return (table?.indexes ?? []).some(
-    index => index.name.toLowerCase() === going.name.toLowerCase()
-  );
-}
-
-/**
  * The statements that drop, before the file's own, each index in `going` the history before the
  * file (`previous`) does not record, and those that make each again on the way down, once its
  * column is back. `tablesBefore` is the schema the way down leads to.
@@ -66,7 +52,7 @@ export function goingIndexStatements(args: {
   tablesBefore: readonly TableSpec[];
 }): { up: string[]; down: string[] } {
   const unrecorded = args.going.filter(
-    going => !recorded(args.previous, going)
+    going => !recordedIn(args.previous, going)
   );
   return {
     up: unrecorded.flatMap(going =>

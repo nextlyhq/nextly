@@ -316,6 +316,11 @@ import {
   readLiveTables,
   tablesDroppedIn,
 } from "../../domains/schema/ownership/drop-guard";
+import { fileDeletionsNamingGoingIndexes } from "../../domains/schema/ownership/going-index-consent";
+import {
+  isGeneratedText,
+  runFileHistories,
+} from "../../domains/schema/ownership/going-indexes";
 import type { ContributedElement } from "../../domains/schema/ownership/kept-elements";
 import {
   carriedByPlugin,
@@ -326,11 +331,9 @@ import {
 import { withoutRecordedPluginElements } from "../../domains/schema/ownership/recorded-drift";
 import type { KeptPluginElement } from "../../domains/schema/ownership/recorded-plugins";
 import {
-  indexesGoingWithRemoval,
   readingOthersElements,
   refuseRunRemovingOthersElements,
   removedElementsSourcesOn,
-  withIndexesGoingWith,
 } from "../../domains/schema/ownership/removed-elements";
 import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
 import {
@@ -4714,14 +4717,19 @@ async function judgeFileDeletions(
     true
   )) {
     const source = deletionSource(unit.label, unit.text);
-    for (const deletion of await withIndexesGoingWithFile(
-      deps,
-      unit,
-      deletions,
-      fileUnits
-    )) {
-      sources.set(deletion, source);
-    }
+    // An app file's removed column names the departed plugins' indexes it takes; a plugin
+    // module's deletions are its own plugin's (`going-index-consent.ts`).
+    const named = fileUnits.includes(unit)
+      ? await fileDeletionsNamingGoingIndexes({
+          deletions,
+          label: unit.label,
+          db: deps.db,
+          dialect: deps.dialect,
+          extensionSchema: deps.extensionSchema ?? null,
+          configuredPlugins: deps.declaredPlugins,
+        })
+      : deletions;
+    for (const deletion of named) sources.set(deletion, source);
   }
   // A refusal, or a no at the terminal (`DATA_LOSS_DECLINED`, exit 1),
   // throws before anything changes.
@@ -4742,42 +4750,6 @@ async function judgeFileDeletions(
     fileUnits.map(unit => [unit.label, textDigest(unit.text)])
   );
   return { agreement, files, leftovers: leftovers.map(left => left.table) };
-}
-
-/**
- * An app file's deletions, each removed column that takes an index of a plugin no longer in the
- * configuration saying so, so the consent names the index and its plugin. Read against the
- * database before the run's plugin modules have run, so it refuses nothing: an element the change
- * would take does not stop the naming (`indexesGoingWithRemoval`), since a module may remove it
- * first, and the run's own check, made once the modules have applied and before the first app file
- * (`refuseRunRemovingOthersElements`), decides. Where the record cannot be read, the deletions are
- * returned as they are, and that check refuses. A plugin module's deletions are its own plugin's,
- * and are returned as they are.
- */
-async function withIndexesGoingWithFile(
-  deps: MigrateCoreDeps,
-  unit: RunUnit,
-  deletions: readonly Deletion[],
-  appFiles: readonly RunUnit[]
-): Promise<readonly Deletion[]> {
-  if (!appFiles.includes(unit) || deletions.length === 0) return deletions;
-  const going = await indexesGoingWithRemoval({
-    deletions,
-    dialect: deps.dialect,
-    entity: `Migration ${unit.label}`,
-    sources: removedElementsSourcesOn({
-      db: deps.db,
-      dialect: deps.dialect,
-      extensions: deps.extensionSchema ?? null,
-      configuredPlugins: deps.declaredPlugins,
-      rows: undefined,
-    }),
-    // A file has the fields' columns, not their definitions: each column names its field.
-    fieldOf: (_table, column) => column,
-  }).catch(() => undefined);
-  return going === undefined
-    ? deletions
-    : withIndexesGoingWith(deletions, going);
 }
 
 /** The database's default language, as the run was given it or as Settings stores it. */
@@ -6540,12 +6512,20 @@ export async function runFileMigrations(args: {
   // index, foreign key or check on a column one drops, anything on a table one drops
   // (`removed-elements.ts`). Every file is judged before the first runs, each as the files before
   // it leave the database, so a refused file leaves none of them applied.
+  // On SQLite, what the history says of each file decides whether it drops a going index first.
+  const histories =
+    dialect === "sqlite"
+      ? await runFileHistories(all, plan.runs, name =>
+          loadTargetSnapshot(metaDir, name)
+        )
+      : undefined;
   await refuseRunRemovingOthersElements({
     files: all
       .filter(m => plan.runs.has(m))
       .map(m => ({
         name: m.name,
         statements: splitSqlStatements(m.upSql, dialect, m),
+        history: histories?.get(m),
       })),
     db,
     dialect,
@@ -6731,6 +6711,7 @@ export async function runFileMigrations(args: {
             before,
             target,
             statements: upStatements,
+            generated: isGeneratedText(m.content, targetFile?.migrationHash),
             dialect,
           }),
           contributions: mergeContributions(

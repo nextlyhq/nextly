@@ -10,6 +10,7 @@ import type {
 } from "../../pipeline/diff/types";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { splitSqlStatements } from "../../migrate/split-sql";
 import { guardedIndexDropStatements } from "../../migrate-create/leftover-unique-indexes";
 import { ownerRowsToRecord, type ContributedElement } from "../kept-elements";
 import { withoutRecordedPluginElements } from "../recorded-drift";
@@ -66,6 +67,7 @@ const leftOut = (
     before: snapshot(described()),
     target: snapshot(described()),
     statements: ['ALTER TABLE "dc_posts" ADD COLUMN "extra" text'],
+    generated: false,
     dialect: "postgresql",
     ...overrides,
   }).tables[0]!;
@@ -288,7 +290,7 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
     foreignKeys: [],
     checks: [],
   });
-  const rows = ownerRowsToRecord(
+  const owned = ownerRowsToRecord(
     [
       {
         table: "dc_posts",
@@ -305,74 +307,82 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
   const judged = (
     dialect: SupportedDialect,
     statements: string[],
-    over: { before?: TableSpec; target?: TableSpec; live?: TableSpec } = {}
+    over: {
+      before?: TableSpec;
+      target?: TableSpec;
+      live?: TableSpec;
+      generated?: boolean;
+      rows?: typeof owned;
+    } = {}
   ) =>
     (
       withoutRecordedPluginElements({
         live: snapshot(over.live ?? live()),
-        rows,
+        rows: over.rows ?? owned,
         before: snapshot(over.before ?? before),
         target: snapshot(over.target ?? target),
         statements,
+        generated: over.generated ?? true,
         dialect,
       }).tables[0]?.indexes ?? []
     ).map(index => index.name);
-  /** The file's statements: the generated file's drop of the index, then the column's. */
+  /**
+   * The file's statements as the run splits them: the generator's drop of the index where the
+   * history does not record it, then the column's.
+   */
   const dropped = (dialect: SupportedDialect) => [
-    ...guardedIndexDropStatements(dialect, "dc_posts", {
-      name: "plugin_title_idx",
-      columns: ["title"],
-      unique: true,
-    }).flatMap(statement => statement.split(/;\s+/)),
+    ...splitSqlStatements(
+      guardedIndexDropStatements(dialect, "dc_posts", {
+        name: "plugin_title_idx",
+        columns: ["title"],
+        unique: true,
+      })
+        .map(statement => `${statement};`)
+        .join("\n"),
+      dialect
+    ),
     'ALTER TABLE "dc_posts" DROP COLUMN "title"',
   ];
 
   it.each<SupportedDialect>(["postgresql", "mysql", "sqlite"])(
-    "leaves it out where the file drops it as a generated file does, on %s",
+    "leaves it out where the generator's own file drops it exactly as the generator does, on %s",
     dialect => {
       expect(judged(dialect, dropped(dialect))).toEqual([]);
     }
   );
 
+  it.each<SupportedDialect>(["postgresql", "mysql", "sqlite"])(
+    "keeps it where the same statements are in a file that is not the generator's text, on %s",
+    dialect => {
+      expect(
+        judged(dialect, dropped(dialect), { generated: false })
+      ).toEqual(["plugin_title_idx"]);
+    }
+  );
+
   it("leaves it out with no owner row too, as after the file's DOWN made it again, and keeps an unowned index a statement written by hand drops", () => {
-    const unowned = (statements: string[]) =>
-      (
-        withoutRecordedPluginElements({
-          live: snapshot(live()),
-          rows: [],
-          before: snapshot(before),
-          target: snapshot(target),
-          statements,
-          dialect: "sqlite",
-        }).tables[0]?.indexes ?? []
-      ).map(index => index.name);
-    expect(unowned(dropped("sqlite"))).toEqual([]);
+    expect(judged("sqlite", dropped("sqlite"), { rows: [] })).toEqual([]);
     expect(
-      unowned([
-        'DROP INDEX "plugin_title_idx"',
-        'ALTER TABLE "dc_posts" DROP COLUMN "title"',
-      ])
+      judged(
+        "sqlite",
+        [
+          'DROP INDEX "plugin_title_idx"',
+          'ALTER TABLE "dc_posts" DROP COLUMN "title"',
+        ],
+        { rows: [] }
+      )
     ).toEqual(["plugin_title_idx"]);
   });
 
-  it("keeps an unowned index the file does not drop at all, though the file drops its column", () => {
-    const unowned = (statements: string[]) =>
-      (
-        withoutRecordedPluginElements({
-          live: snapshot(live()),
-          rows: [],
-          before: snapshot(before),
-          target: snapshot(target),
-          statements,
-          dialect: "sqlite",
-        }).tables[0]?.indexes ?? []
-      ).map(index => index.name);
-    expect(unowned(['ALTER TABLE "dc_posts" DROP COLUMN "title"'])).toEqual([
-      "plugin_title_idx",
-    ]);
+  it("keeps an unowned index the generator's file does not drop at all, though the file drops its column", () => {
+    expect(
+      judged("sqlite", ['ALTER TABLE "dc_posts" DROP COLUMN "title"'], {
+        rows: [],
+      })
+    ).toEqual(["plugin_title_idx"]);
   });
 
-  it("keeps it where a statement written by hand names it", () => {
+  it("keeps it where the drop the file holds is written by hand, though the file is the generator's", () => {
     expect(
       judged("postgresql", [
         'DROP INDEX "plugin_title_idx"',

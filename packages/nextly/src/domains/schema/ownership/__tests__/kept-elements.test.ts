@@ -606,17 +606,36 @@ describe("keptThroughRenames", () => {
     tableName: POSTS,
     index: codeIndex,
   };
+  /** The answer that `code` was renamed to `renamed`, from one type to another. */
+  const renameCode = (fromType: string, toType: string): Operation => ({
+    type: "rename_column",
+    tableName: POSTS,
+    fromColumn: "code",
+    toColumn: "renamed",
+    fromType,
+    toType,
+  });
+  /** The refusal `work` throws, or none. */
+  const refusalOf = (work: () => unknown): string | undefined => {
+    try {
+      work();
+    } catch (error) {
+      return (
+        (
+          error as {
+            publicData?: { errors?: { message: string }[] };
+          }
+        ).publicData?.errors?.[0]?.message ?? String(error)
+      );
+    }
+    return undefined;
+  };
 
   it("keeps the index, on the column's new name, where the answers renamed its column", () => {
     const renamed = keptThroughRenames({
       operations: [
         dropIndex,
-        {
-          type: "rename_column",
-          tableName: POSTS,
-          fromColumn: "code",
-          toColumn: "renamed",
-        } as Operation,
+        renameCode("integer", "integer"),
       ],
       desired: renamedTo,
       owners: { rows, declaring: new Set(["app"]) },
@@ -648,6 +667,61 @@ describe("keptThroughRenames", () => {
 
     expect(kept.operations).toEqual(operations);
     expect(kept.desired).toBe(renamedTo);
+  });
+
+  it("refuses a rename that also changes the column's type, as a type change of a column the index stands on", () => {
+    const said = refusalOf(() =>
+      keptThroughRenames({
+        operations: [dropIndex, renameCode("text", "jsonb")],
+        desired: renamedTo,
+        owners: { rows, declaring: new Set(["app"]) },
+        live: liveWithCode,
+      })
+    );
+
+    expect(said).toContain(
+      `change the index "idx_code" that the plugin "@t/gone" added to the table "${POSTS}" by changing the type of the column "code"`
+    );
+    expect(said).toContain("renames to \"renamed\"");
+  });
+
+  it("does not take a spelling of the same type for a type change", () => {
+    const renamed = keptThroughRenames({
+      operations: [dropIndex, renameCode("varchar(255)", "VARCHAR(100)")],
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app"]) },
+      live: liveWithCode,
+    });
+
+    expect(renamed.desired.tables[0].indexes).toEqual([
+      { ...codeIndex, columns: ["renamed"] },
+    ]);
+  });
+
+  it("refuses carrying a partial index through the rename of the column its condition names, rather than keep the old name in it", () => {
+    const partial = { ...codeIndex, where: '"code" IS NOT NULL' };
+    const said = refusalOf(() =>
+      keptThroughRenames({
+        operations: [
+          { ...dropIndex, index: partial } as Operation,
+          renameCode("integer", "integer"),
+        ],
+        desired: renamedTo,
+        owners: { rows, declaring: new Set(["app"]) },
+        live: {
+          tables: [
+            { name: POSTS, columns: [headline, code], indexes: [partial] },
+          ],
+        },
+      })
+    );
+
+    expect(said).toContain(
+      'by renaming the column "code" its condition names, which Nextly does not rewrite'
+    );
+    expect(said).toContain(
+      'Drop the index by hand first, or answer that "code" was dropped and "renamed" added'
+    );
   });
 
   it("leaves a still-configured plugin's drop as planned", () => {

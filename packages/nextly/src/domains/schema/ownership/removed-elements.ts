@@ -28,6 +28,9 @@
  * its owner is not there to remove it first. The caller names each one where it asks for the
  * data-loss consent. One that also stands on another column is still refused, and so is a key from
  * the plugin's own table into a removed column, which is on a table the change does not touch.
+ * SQLite cannot drop a column while an index stands on it, so there a migration file must also be
+ * one the history vouches for to drop the index first, and anything else is refused
+ * (`going-indexes.ts`).
  *
  * An element another owner keeps elsewhere on a table the change keeps does not stop it.
  *
@@ -45,8 +48,6 @@ import {
 } from "../extension/active-schema";
 import type { SchemaOwner } from "../extension/types";
 import type { Deletion } from "../migrate/data-loss-consent";
-import { readStatement } from "../migrate/file-deletions/read-statement";
-import { statementTokens } from "../migrate/split-sql";
 import type {
   NextlySchemaSnapshot,
   Operation,
@@ -77,7 +78,12 @@ import {
   type ExtensionSchemaRecord,
   type RecordedElementsAdapter,
 } from "./dependent-elements";
-import { rebuiltTables } from "./drop-guard";
+import {
+  refuseCompanionGoingIndexes,
+  refuseUnhandledGoingIndexes,
+  type FileHistory,
+  type GoingWithColumn,
+} from "./going-indexes";
 import type { OwnerRecord } from "./owner-registry";
 import {
   SchemaOwnersRepository,
@@ -453,24 +459,6 @@ interface Taken {
   onOwnersTable?: true;
 }
 
-/**
- * An index of a plugin no longer in the configuration that a change takes with the columns it
- * removes: the index stands on that column alone, and it is another owner's. Named where the change
- * asks for the data-loss consent (`withIndexesGoingWith`).
- */
-export interface GoingWithColumn {
-  /** The table the index is on, as the owner record or the compiled schema names it. */
-  table: string;
-  /** The index. */
-  name: string;
-  /** The plugin that added it. */
-  plugin: string;
-  /** The removed column it stands on, alone. */
-  columns: readonly string[];
-  /** Whether it holds its column unique, as the database has it: a way back makes it so again. */
-  unique: boolean;
-}
-
 /** What a check of a change's deletions is asked with (`refuseRemovingOthersElements`). */
 export interface RemovalCheck {
   deletions: readonly Deletion[];
@@ -643,52 +631,6 @@ function removalRefusal(entity: string, taken: readonly Taken[]): NextlyError {
   });
 }
 
-/**
- * `deletions` with each removed column that takes an index of a plugin no longer in the
- * configuration saying so (`reason`), so the data-loss consent names the index, its plugin and
- * that it goes. Each index is named once, at the first deletion of its column.
- */
-export function withIndexesGoingWith(
-  deletions: readonly Deletion[],
-  going: readonly GoingWithColumn[]
-): Deletion[] {
-  if (going.length === 0) return [...deletions];
-  const named = new Set<GoingWithColumn>();
-  return deletions.map(deletion => {
-    if (deletion.kind !== "column" || deletion.core === true) return deletion;
-    const here = going.filter(
-      index =>
-        !named.has(index) &&
-        fold(index.table) === fold(deletion.table) &&
-        index.columns.some(column => fold(column) === fold(deletion.column))
-    );
-    if (here.length === 0) return deletion;
-    for (const index of here) named.add(index);
-    const said = describeGoingWith(here);
-    return {
-      ...deletion,
-      reason:
-        deletion.reason === undefined ? said : `${deletion.reason}; ${said}`,
-    };
-  });
-}
-
-/**
- * The indexes of plugins no longer in the configuration that a change takes with the columns it
- * removes, as one clause: "also removes the index "x" that the plugin "p" added, which is no longer
- * in the configuration".
- */
-export function describeGoingWith(going: readonly GoingWithColumn[]): string {
-  return `also removes ${going
-    .map(
-      index =>
-        `the index "${index.name}" that the plugin "${index.plugin}" added to ${index.table}`
-    )
-    .join(
-      ", "
-    )}, ${going.length === 1 ? "whose plugin is" : "whose plugins are"} no longer in the configuration`;
-}
-
 /** How one table the change names is spelled, for the lookups each reads it by. */
 interface TableSpellings {
   /** Every spelling an owner record or the compiled schema may give it. */
@@ -747,8 +689,15 @@ async function tableSpellings(
  * comes up would leave the earlier ones applied and recorded when a later one is refused.
  */
 export async function refuseRunRemovingOthersElements(args: {
-  /** The run's files, in run order: each one's name, and its statements. */
-  files: readonly { name: string; statements: readonly string[] }[];
+  /**
+   * The run's files, in run order: each one's name, its statements, and what the history says of
+   * it, which on SQLite decides whether it drops a going index first (`going-indexes.ts`).
+   */
+  files: readonly {
+    name: string;
+    statements: readonly string[];
+    history?: FileHistory;
+  }[];
   db: unknown;
   dialect: SupportedDialect;
   sources: RemovedElementsSources;
@@ -763,194 +712,26 @@ export async function refuseRunRemovingOthersElements(args: {
     args.dialect,
     await readDeletionFacts(args.db, args.dialect, runStatements(lists))
   );
-  // Every statement of the files before the one being judged, in run order.
-  const earlier: string[] = [];
   for (const [at, file] of args.files.entries()) {
+    const entity = `Migration ${file.name}.sql`;
     const going = await refuseRemovingOthersElements({
       deletions: perFile[at] ?? [],
       dialect: args.dialect,
-      entity: `Migration ${file.name}.sql`,
+      entity,
       sources: args.sources,
       // A file has the fields' columns, not their definitions: each column names its field.
       fieldOf: (_table, column) => column,
     });
-    refuseGoingIndexesLeftStanding({
+    // On SQLite a going index must be gone before its column's drop, which only a file the
+    // history vouches for is trusted to see to; judged from its hash and snapshots, never its SQL.
+    refuseUnhandledGoingIndexes({
       dialect: args.dialect,
-      entity: `Migration ${file.name}.sql`,
-      earlier,
-      statements: file.statements,
+      entity,
       going,
-      next: "Write the file again with `nextly migrate:create` where it can read a database that holds the index: it drops the index first.",
+      statements: file.statements,
+      history: file.history,
     });
-    earlier.push(...file.statements);
   }
-}
-
-/**
- * The indexes in `going` that SQLite still holds when their column's drop runs, from the run's earlier
- * statements (`earlier`) and `statements` up to that drop, read in order (`standsAfter`). SQLite
- * refuses to drop a column an index stands on. A drop that comes after the column's is too late, and
- * one followed by a create of the index puts it back. Where `statements` drop the column with no statement of its own
- * (a rebuild of its table), every one of them counts. Elsewhere none is left: PostgreSQL and MySQL
- * drop the index with its column.
- */
-export function indexesLeftStanding(args: {
-  dialect: SupportedDialect;
-  earlier: readonly string[];
-  statements: readonly string[];
-  going: readonly GoingWithColumn[];
-}): GoingWithColumn[] {
-  if (args.dialect !== "sqlite") return [];
-  return args.going.filter(index => {
-    const at = args.statements.findIndex(statement =>
-      dropsColumn(statement, index.table, index.columns[0] ?? "", args.dialect)
-    );
-    const before = [
-      ...args.earlier,
-      ...(at === -1 ? args.statements : args.statements.slice(0, at)),
-    ];
-    return standsAfter(before, index, args.dialect);
-  });
-}
-
-/**
- * Whether the index still stands once `statements` have run, read in their order: it stands at the
- * start, a drop of it or a rebuild of its table takes it away, and a create of an index of its name
- * puts it back. The last of them decides.
- */
-function standsAfter(
-  statements: readonly string[],
-  index: GoingWithColumn,
-  dialect: SupportedDialect
-): boolean {
-  let stands = true;
-  for (const [at, statement] of statements.entries()) {
-    // A rebuild is a block of statements; one starting here takes the table's indexes with it.
-    const rebuilt = rebuiltTables(statements.slice(at, at + 4), dialect);
-    if (rebuilt.some(table => fold(table) === fold(index.table))) {
-      stands = false;
-    } else {
-      const act = indexStatement(statement, index.name, dialect);
-      if (act === "drop") stands = false;
-      if (act === "create") stands = true;
-    }
-  }
-  return stands;
-}
-
-/**
- * The forms of statement that drop or create an index by name, each as its leading words, the
- * longer of two alike first: the index's name follows them.
- */
-const INDEX_FORMS: readonly {
-  act: "drop" | "create";
-  words: readonly string[];
-}[] = [
-  { act: "drop", words: ["DROP", "INDEX", "IF", "EXISTS"] },
-  { act: "drop", words: ["DROP", "INDEX"] },
-  {
-    act: "create",
-    words: ["CREATE", "UNIQUE", "INDEX", "IF", "NOT", "EXISTS"],
-  },
-  { act: "create", words: ["CREATE", "UNIQUE", "INDEX"] },
-  { act: "create", words: ["CREATE", "INDEX", "IF", "NOT", "EXISTS"] },
-  { act: "create", words: ["CREATE", "INDEX"] },
-];
-
-/**
- * Whether `statement` drops or creates an index named `name` (`INDEX_FORMS`), read with the one
- * statement tokenizer (`statementTokens`), which skips comments and reads quoted names as the
- * server does; undefined for any other statement.
- */
-function indexStatement(
-  statement: string,
-  name: string,
-  dialect: SupportedDialect
-): "drop" | "create" | undefined {
-  const tokens = statementTokens(statement, dialect).filter(
-    token => token !== ";"
-  );
-  const form = INDEX_FORMS.find(each =>
-    each.words.every((word, at) => wordAt(tokens, at) === word)
-  );
-  if (form === undefined) return undefined;
-  return nameAt(tokens, form.words.length)?.toUpperCase() === name.toUpperCase()
-    ? form.act
-    : undefined;
-}
-
-/** The word at `at`, upper-cased; undefined where the token there is quoted or absent. */
-function wordAt(
-  tokens: ReturnType<typeof statementTokens>,
-  at: number
-): string | undefined {
-  const token = tokens[at];
-  return typeof token === "string" ? token.toUpperCase() : undefined;
-}
-
-/** The name at `at`, the part after the dot of a schema-qualified one; undefined where none is. */
-function nameAt(
-  tokens: ReturnType<typeof statementTokens>,
-  at: number
-): string | undefined {
-  const token = tokens[tokens[at + 1] === "." ? at + 2 : at];
-  if (typeof token === "string") return token;
-  return token?.kind === "name" ? token.name : undefined;
-}
-
-/**
- * Refuse, before anything runs, a change that removes a column a removed plugin's index goes with
- * where SQLite would still hold the index when the column's drop runs (`indexesLeftStanding`), and
- * the change would stop part way. A file `nextly migrate:create` writes where it can read the
- * database drops the index first (`going-index-drops.ts`); one written where none could be read
- * cannot know of an index its history does not record, and a per-language table's reconcile drops
- * only its columns. `next` says what to do instead.
- */
-function refuseGoingIndexesLeftStanding(args: {
-  dialect: SupportedDialect;
-  /** How the refusal names what it refuses: "Migration x.sql", "Collection 'posts'". */
-  entity: string;
-  earlier: readonly string[];
-  statements: readonly string[];
-  going: readonly GoingWithColumn[];
-  next: string;
-}): void {
-  const standing = indexesLeftStanding(args);
-  if (standing.length === 0) return;
-  throw NextlyError.conflict({
-    message:
-      `${args.entity}: removing its column ${describeGoingWith(standing)}, ` +
-      `but nothing drops the index before the column, which SQLite needs before the column can go, so nothing was changed. ` +
-      args.next,
-    // Named as a refusal over another owner's element (`FOREIGN_ELEMENT_REMOVED`): the change would
-    // take the plugin's index in a way the database cannot.
-    logContext: {
-      reason: "field-change-removes-others-elements",
-      indexes: standing.map(({ table, name, plugin }) => ({
-        table,
-        name,
-        plugin,
-      })),
-    },
-  });
-}
-
-/**
- * Whether `statement` drops `column` from `table`, as the data-loss consent's reader reads it
- * (`readStatement`): comments, quoting and a multi-clause `ALTER TABLE` as the server reads them.
- */
-function dropsColumn(
-  statement: string,
-  table: string,
-  column: string,
-  dialect: SupportedDialect
-): boolean {
-  return readStatement(statement, dialect).some(
-    step =>
-      step.kind === "drop-column" &&
-      fold(step.table) === fold(table) &&
-      fold(step.column) === fold(column)
-  );
 }
 
 /** Who a removed table or column belongs to, as the check compares it with an element's owner. */
@@ -1537,14 +1318,7 @@ export async function refuseCompanionPlanTakingOthersElements(args: {
   // A removed plugin's index going with a per-language column: the reconcile drops the column
   // alone, so on SQLite, which refuses that while the index stands, the change is refused here,
   // before the entity's own table changes.
-  refuseGoingIndexesLeftStanding({
-    dialect,
-    entity,
-    earlier: [],
-    statements,
-    going,
-    next: "Drop that index by hand first, then make the change again.",
-  });
+  refuseCompanionGoingIndexes({ dialect, entity, going });
 }
 
 /** The field the caller names for a removed table or column, where it names one. */

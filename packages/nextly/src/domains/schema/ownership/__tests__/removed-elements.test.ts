@@ -21,12 +21,10 @@ import type {
   ElementOnTable,
   ExtensionSchemaRecord,
 } from "../dependent-elements";
+import { withIndexesGoingWith, type GoingWithColumn } from "../going-indexes";
 import {
   indexesGoingWithRemoval,
-  indexesLeftStanding,
   refuseRemovingOthersElements,
-  withIndexesGoingWith,
-  type GoingWithColumn,
   type KeyInto,
   type RemovedElementsSources,
 } from "../removed-elements";
@@ -735,73 +733,5 @@ describe("an index of a plugin no longer in the configuration, on a column the a
       undefined,
       undefined,
     ]);
-  });
-});
-
-describe("indexesLeftStanding: a SQLite run that drops a going index's column", () => {
-  const going: GoingWithColumn[] = [
-    {
-      table: TABLE,
-      name: "idx_code",
-      plugin: PLUGIN.id,
-      columns: ["code"],
-      unique: false,
-    },
-  ];
-  const dropColumn = `ALTER TABLE "${TABLE}" DROP COLUMN "code"`;
-  const dropIndex = 'DROP INDEX IF EXISTS "idx_code"';
-  const standing = (
-    statements: string[],
-    earlier: string[] = [],
-    dialect: "sqlite" | "postgresql" = "sqlite"
-  ) =>
-    indexesLeftStanding({ dialect, earlier, statements, going }).map(
-      index => index.name
-    );
-
-  it("leaves none where the index is dropped before its column, in the file or an earlier one", () => {
-    expect(standing([dropIndex, dropColumn])).toEqual([]);
-    expect(standing([dropColumn], [dropIndex])).toEqual([]);
-  });
-
-  it("leaves the index where its drop comes after its column's, or nowhere", () => {
-    expect(standing([dropColumn, dropIndex])).toEqual(["idx_code"]);
-    expect(standing([dropColumn])).toEqual(["idx_code"]);
-  });
-
-  it("reads drops and creates in order: an index dropped and made again stands, one made and then dropped does not", () => {
-    const createIndex = `CREATE INDEX "idx_code" ON "${TABLE}" ("code")`;
-    expect(standing([dropColumn], [dropIndex, createIndex])).toEqual([
-      "idx_code",
-    ]);
-    expect(standing([dropColumn], [createIndex, dropIndex])).toEqual([]);
-    expect(standing([dropIndex, createIndex, dropColumn])).toEqual([
-      "idx_code",
-    ]);
-  });
-
-  it("reads a statement past a comment before it: a late drop is still late, an early one still early", () => {
-    expect(
-      standing([`/* remove obsolete column */ ${dropColumn}`, dropIndex])
-    ).toEqual(["idx_code"]);
-    expect(
-      standing([`-- remove obsolete column\n${dropColumn}`, dropIndex])
-    ).toEqual(["idx_code"]);
-    expect(
-      standing([`/* the plugin is gone */ ${dropIndex}`, dropColumn])
-    ).toEqual([]);
-    expect(
-      standing(
-        [dropColumn],
-        [
-          `/* made again */ CREATE INDEX "idx_code" ON "${TABLE}" ("code")`,
-          dropIndex,
-        ]
-      )
-    ).toEqual([]);
-  });
-
-  it("leaves none on PostgreSQL, which drops the index with its column", () => {
-    expect(standing([dropColumn], [], "postgresql")).toEqual([]);
   });
 });

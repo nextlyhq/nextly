@@ -12,7 +12,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { parseSqlSections } from "../../migrate/sql-sections";
-import type { GoingWithColumn } from "../../ownership/removed-elements";
+import type { GoingWithColumn } from "../../ownership/going-indexes";
 import { generateMigration, type MinimalConfigEntity } from "../generate";
 
 const DIALECTS: SupportedDialect[] = ["postgresql", "mysql", "sqlite"];

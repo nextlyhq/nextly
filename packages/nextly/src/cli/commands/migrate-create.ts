@@ -104,7 +104,7 @@ import {
   publishHeld,
 } from "../../domains/schema/migrate-create/writer-hold";
 import { formatWrittenFiles } from "../../domains/schema/migrate-create/written-files";
-import type { GoingWithColumn } from "../../domains/schema/ownership/removed-elements";
+import type { GoingWithColumn } from "../../domains/schema/ownership/going-indexes";
 import type {
   ContributedElements,
   TableSpec,
@@ -1190,7 +1190,7 @@ export async function runMigrateCreate(
             configuredPluginNames(configResult.config.plugins ?? [])
           );
           const { withIndexesGoingWith } = await import(
-            "../../domains/schema/ownership/removed-elements"
+            "../../domains/schema/ownership/going-indexes"
           );
           // The file drops each of those indexes that its history does not record, before the
           // column (`going-index-drops.ts`).

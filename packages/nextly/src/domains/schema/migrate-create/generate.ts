@@ -115,7 +115,7 @@ import { coveredEntity, type CoveredEntity } from "../migrate/entity-coverage";
 import { mergedBy } from "../migrate/history-line";
 import { compareMigrationBaseNames } from "../migrate/migration-order";
 import { storedNamesDroppedIn } from "../migrate/stored-names";
-import type { GoingWithColumn } from "../ownership/removed-elements";
+import type { GoingWithColumn } from "../ownership/going-indexes";
 import {
   nothingToWrite,
   pendingChangesOf,

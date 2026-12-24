@@ -36,10 +36,12 @@ import type { ExtensionSchema } from "../extension/build-extension-schema";
 import { resolveIndexName } from "../extension/compile";
 import { enumChecks } from "../extension/enum-check";
 import type { ExtensionColumn, SchemaOwner } from "../extension/types";
+import { normalizeType } from "../pipeline/diff/normalize-type";
 import type {
   IndexSpec,
   NextlySchemaSnapshot,
   Operation,
+  RenameColumnOp,
   TableSpec,
 } from "../pipeline/diff/types";
 
@@ -49,10 +51,8 @@ import {
   ownerRecordKey,
   type OwnerRecord,
 } from "./owner-registry";
-import {
-  standsOnRemovedColumnAlone,
-  type GoingWithColumn,
-} from "./removed-elements";
+import type { GoingWithColumn } from "./going-indexes";
+import { standsOnRemovedColumnAlone } from "./removed-elements";
 
 /** The kinds of element one owner can add to another's table. */
 export type ElementKind = "column" | "index" | "fk" | "check";
@@ -454,7 +454,9 @@ function changeOf(op: Operation): Change | undefined {
 function keptElementRefusal(
   change: Change,
   ownerId: string,
-  why?: string
+  why?: string,
+  /** What to do instead, where keeping the column the element stands on is not the answer. */
+  next?: string
 ): NextlyError {
   const noun = ELEMENT_NOUNS[change.kind];
   return NextlyError.validation({
@@ -465,7 +467,8 @@ function keptElementRefusal(
         message:
           `This schema change would ${change.act} the ${noun} "${change.name}" that the plugin "${ownerId}" added to the table "${change.table}"${why ?? ""}. ` +
           `"${ownerId}" is no longer in the configuration, so its ${noun} is kept as it is and nothing was applied. ` +
-          `Change the app's schema so that it leaves the ${noun} as it is: keep the column it stands on.`,
+          (next ??
+            `Change the app's schema so that it leaves the ${noun} as it is: keep the column it stands on.`),
       },
     ],
     logContext: {
@@ -625,6 +628,14 @@ function goesWithDroppedColumns(
  * and its values, and the index follows the column through the rename on every dialect, so its drop
  * is taken out of the plan and the index is kept in the desired state on the column's new name. An
  * index whose column the answered plan still drops goes with it.
+ *
+ * Two renames are refused instead, before anything runs (`refuseRenameCarrying`), since the index
+ * cannot be carried as it stands:
+ * - one that also changes the column's type: that is a type change of a column a removed plugin's
+ *   index stands on, refused as any such change is, on every dialect (MySQL, for one, refuses to
+ *   make an indexed column JSON, after the rename has committed);
+ * - one of a column a partial or expression index names: its condition or expression names the old
+ *   column, and Nextly does not rewrite SQL it did not write.
  */
 export function keptThroughRenames(input: {
   operations: readonly Operation[];
@@ -643,7 +654,7 @@ export function keptThroughRenames(input: {
   const operations = input.operations.filter(op => {
     if (op.type !== "drop_index") return true;
     const table = op.tableName.toLowerCase();
-    const departed = removed.some(
+    const departed = removed.find(
       element =>
         element.kind === "index" &&
         element.name === op.index.name &&
@@ -653,19 +664,20 @@ export function keptThroughRenames(input: {
       .get(table)
       ?.indexes?.find(each => each.name === op.index.name);
     if (
-      !departed ||
+      departed === undefined ||
       liveIndex === undefined ||
       goesWithDroppedColumns(live.get(table), op.index.name, dropped.get(table))
     ) {
       return true;
     }
-    const renamed = renamesOn(input.operations, table);
+    const renames = renameOpsOn(input.operations, table);
+    refuseRenameCarrying(op.tableName, liveIndex, departed.ownerId, renames);
     keptIndexes.set(table, [
       ...(keptIndexes.get(table) ?? []),
       {
         ...liveIndex,
         columns: liveIndex.columns.map(
-          column => renamed.get(column.toLowerCase()) ?? column
+          column => renames.get(column.toLowerCase())?.toColumn ?? column
         ),
       },
     ]);
@@ -690,15 +702,50 @@ export function keptThroughRenames(input: {
   };
 }
 
-/** The columns `operations` rename on `table` (lower-cased), from their old name to their new. */
-function renamesOn(
+/**
+ * Refuse carrying a removed plugin's `index` through the answered renames of the columns it stands
+ * on (`renames`, by old name lower-cased), where it cannot be carried as it stands: a rename that
+ * changes its column's type too, which is a type change of a column the index stands on, by the
+ * diff's own comparison of types (`normalizeType`); or any rename where the index is partial or
+ * an expression, whose SQL names the old column.
+ */
+function refuseRenameCarrying(
+  table: string,
+  index: IndexSpec,
+  ownerId: string,
+  renames: ReadonlyMap<string, RenameColumnOp>
+): void {
+  const change = { table, kind: "index" as const, name: index.name };
+  for (const column of index.columns) {
+    const rename = renames.get(column.toLowerCase());
+    if (rename === undefined) continue;
+    if (normalizeType(rename.fromType) !== normalizeType(rename.toType)) {
+      throw keptElementRefusal(
+        { ...change, act: "change" },
+        ownerId,
+        ` by changing the type of the column "${rename.fromColumn}" it stands on, which this change renames to "${rename.toColumn}"`
+      );
+    }
+    if (index.where !== undefined || index.expression !== undefined) {
+      throw keptElementRefusal(
+        { ...change, act: "change" },
+        ownerId,
+        ` by renaming the column "${rename.fromColumn}" its ${index.where === undefined ? "expression" : "condition"} names, which Nextly does not rewrite`,
+        `Drop the index by hand first, or answer that "${rename.fromColumn}" was dropped and "${rename.toColumn}" added, which takes the index with the column.`
+      );
+    }
+  }
+}
+
+/** The renames `operations` make on `table` (lower-cased), by the column's old name lower-cased. */
+function renameOpsOn(
   operations: readonly Operation[],
   table: string
-): Map<string, string> {
+): Map<string, RenameColumnOp> {
   return new Map(
     operations.flatMap(op =>
       op.type === "rename_column" && op.tableName.toLowerCase() === table
-        ? [[op.fromColumn.toLowerCase(), op.toColumn] as const]
+        ? [[op.fromColumn.toLowerCase(), op] as const]
         : []
     )
   );

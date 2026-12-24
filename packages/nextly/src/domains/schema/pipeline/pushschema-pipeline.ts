@@ -85,11 +85,13 @@ import {
   type PushElementOwners,
 } from "../ownership/kept-elements";
 import {
-  deletionsOfOperations,
   describeGoingWith,
+  type GoingWithColumn,
+} from "../ownership/going-indexes";
+import {
+  deletionsOfOperations,
   refuseRemovingOthersElements,
   removedElementsSourcesOn,
-  type GoingWithColumn,
 } from "../ownership/removed-elements";
 import { generateRuntimeSchema } from "../services/runtime-schema-generator";
 
