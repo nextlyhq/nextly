@@ -650,6 +650,57 @@ describe("one instance of several component types, live in a list", () => {
     ]);
   });
 
+  it.each([
+    ["on the document", (level: Record<string, unknown>) => level],
+    ["in another group", (level: Record<string, unknown>) => ({ deep: level })],
+  ])(
+    "shows a plain group %s as the change holds it, over its live text, whatever type key either holds",
+    async (_where, inside) => {
+      const words = [
+        { type: "text", name: "words" },
+        { type: "text", name: "more" },
+        { type: "number", name: "size" },
+      ];
+      const meta = {
+        type: "group",
+        name: "meta",
+        fields: [...words, { type: "group", name: "deep", fields: words }],
+      };
+      const keys = await partKeysOf([meta], { components });
+      const shown = (
+        waiting: Record<string, unknown>,
+        text: Record<string, unknown> | undefined
+      ) =>
+        combinedDraft(
+          {},
+          {
+            shared: row({ meta: inside(waiting) }),
+            ...(text ? { language: row({ meta: inside(text) }) } : {}),
+          },
+          {
+            keys,
+            live: {
+              meta: inside({
+                _componentType: "one",
+                words: "Hola",
+                more: "Mas",
+                size: 1,
+              }),
+            },
+          }
+        ).meta;
+      expect(shown({ _componentType: "two" }, undefined)).toMatchObject(
+        inside({ words: "Hola", more: "Mas" })
+      );
+      expect(
+        shown({ _componentType: "two" }, { words: "Nuevo" })
+      ).toMatchObject(inside({ words: "Nuevo", more: "Mas" }));
+      // A value the change took out of the group stays out of it.
+      const same = shown({ _componentType: "one" }, undefined);
+      expect(JSON.stringify(same)).not.toContain('"size"');
+    }
+  );
+
   it("lays a live row's text on a plain repeater's row whatever type key either holds", async () => {
     const lines = {
       type: "repeater",

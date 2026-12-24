@@ -2,7 +2,7 @@
  * A key no field declares, sent inside a group or inside a repeater's row, changes nothing of how
  * the rows of a list are told apart, though it is the key a field group's instance names its kind
  * by: only where a field holds field groups does it name one. Sent beside a document's own fields,
- * it is refused, and nothing is saved.
+ * it is refused, and nothing is saved. A group held with one shows every language its own text.
  *
  * By request and through the Direct API, on entries and Singles.
  */
@@ -60,6 +60,7 @@ const blocks = () =>
     repeatable: true,
   });
 const shape = {
+  localized: true,
   status: true,
   versions: { drafts: true },
   fields: [
@@ -84,9 +85,10 @@ describeEachDialect("a key no field declares", dialect => {
   beforeAll(async () => {
     t = await createTestNextly({
       dialect,
+      localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
       fieldGroups,
       collections: [defineCollection({ slug: "knf_pages", ...shape })],
-      singles: CASES.map(({ n }) =>
+      singles: [...CASES, ...HOLDERS].map((_, n) =>
         defineSingle({ slug: singleOf(n), ...shape })
       ),
     });
@@ -195,6 +197,44 @@ describeEachDialect("a key no field declares", dialect => {
         id: stored.id,
         buttons: [{ url: "kept" }],
       });
+    }
+  );
+
+  it.each(HOLDERS)(
+    "takes no language's text from the group it waits in, on %s",
+    async holder => {
+      const maker = await documentRequests(t, MAKER);
+      const box = (kind: string, words: string) => ({
+        box: { _componentType: kind, words, blocks: [] },
+      });
+      const live = { title: "en", status: "published", ...box("one", "en") };
+      let path = `singles/${singleOf(CASES.length)}`;
+      if (holder === "an entry") {
+        const { id } = await maker.ok(
+          maker.send("POST", "collections/knf_pages/entries?locale=en", live)
+        );
+        path = `collections/knf_pages/entries/${String(id)}`;
+      } else {
+        await maker.ok(maker.save(path, "en", live));
+      }
+      for (const locale of ["fr", "de"]) {
+        await maker.ok(
+          maker.save(path, locale, {
+            title: locale,
+            status: "published",
+            ...box("one", locale),
+          })
+        );
+      }
+      await maker.ok(maker.save(path, "en", box("two", "en two")));
+      for (const [locale, words] of [
+        ["en", "en two"],
+        ["fr", "fr"],
+        ["de", "de"],
+      ]) {
+        const waiting = await maker.read(path, locale, "&draft=1");
+        expect((waiting.box as Doc).words, locale).toBe(words);
+      }
     }
   );
 });

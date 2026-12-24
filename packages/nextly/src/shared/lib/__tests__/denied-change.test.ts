@@ -3666,9 +3666,81 @@ describe("the id a row of another kind is given", () => {
     expect(namedApart(card, { rows }, definitions)).toEqual(named);
   });
 
+  it("is none another row of the list is sent under, and the same for one sent again", () => {
+    const own = idForKind("a", "card");
+    const hero = { id: "a", [type]: "hero" };
+    const kept = { id: own, [type]: "card", words: "kept" };
+    const both = { rows: [...card.rows, kept] };
+    const named = namedApart(both, { rows: [hero, kept] }, definitions);
+    const [added, same] = named.rows as Record<string, unknown>[];
+    expect(same).toBe(kept);
+    expect(added.id).toBe(idForKind(own, "card"));
+    // Whichever of the two is sent first.
+    const turned = namedApart(
+      { rows: [...both.rows].reverse() },
+      { rows: [hero, kept] },
+      definitions
+    );
+    expect(turned.rows).toEqual([kept, added]);
+    // Sent again as before, each is the row the save before stored it as.
+    const stored = { rows: [hero, added, kept] };
+    expect(namedApart(both, stored, definitions)).toEqual(named);
+    // Two sent under one id stay two under one, for the write to refuse or to tell apart.
+    const twice = { rows: [...card.rows, ...card.rows] };
+    const ids = (
+      namedApart(twice, { rows: [hero] }, definitions).rows as Record<
+        string,
+        unknown
+      >[]
+    ).map(row => row.id);
+    expect(ids).toEqual([own, own]);
+  });
+
+  it("is one of its own for each row sent under another id, in whichever order they are sent", () => {
+    const next = idForKind("a", "card");
+    const stored = {
+      rows: ["a", next].map(id => ({ id, [type]: "hero" })),
+    };
+    const sent = ["a", next].map(id => ({ id, [type]: "card", words: id }));
+    const byWords = (document: Record<string, unknown>) =>
+      Object.fromEntries(
+        (document.rows as Record<string, string>[]).map(row => [
+          row.words,
+          row.id,
+        ])
+      );
+    const named = namedApart({ rows: sent }, stored, definitions);
+    const ids = byWords(named);
+    expect(new Set([...Object.values(ids), "a", next]).size).toBe(4);
+    const turned = namedApart(
+      { rows: [...sent].reverse() },
+      stored,
+      definitions
+    );
+    expect(byWords(turned)).toEqual(ids);
+    // Sent again as before, over what that save stored.
+    const after = {
+      rows: [...stored.rows, ...(named.rows as Record<string, unknown>[])],
+    };
+    expect(byWords(namedApart({ rows: sent }, after, definitions))).toEqual(
+      ids
+    );
+  });
+
   it("is refused, naming the row, where each it could be given is another row's", () => {
     expect(() =>
       namedApart(card, { rows: heroes(20).rows }, definitions)
+    ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    // Another row it is sent beside counts as one stored.
+    const beside = heroes(20)
+      .rows.slice(1)
+      .map(row => ({ ...row, [type]: "card" }));
+    expect(() =>
+      namedApart(
+        { rows: [...card.rows, ...beside] },
+        { rows: heroes(0).rows },
+        definitions
+      )
     ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
     // One sent under an id of its own keeps it, whatever the ids derived from it name.
     const free = { rows: heroes(20).rows.slice(1) };

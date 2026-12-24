@@ -2008,8 +2008,9 @@ function refuseNoOwnId(path: string, id: string): never {
  * from the one it was sent under and its kind (`idForKind`), so a change held, saved again and
  * published names one row, and the stored row keeps its id, the values and the text of every
  * language kept by it. Any other list, and a list with no such row, is given back as it is. An id
- * a stored row of another kind has is never given: the next derived from it is, and the save is
- * refused where none of the first {@link OWN_IDS_TRIED} is free.
+ * a stored row of another kind has, another row is sent under or another was given is never given
+ * (`ownIdsOf`): the next derived from it is, and the save is refused where none of the first
+ * {@link OWN_IDS_TRIED} is free. Two rows sent under one id are given one, as they were sent.
  */
 function rowsUnderOwnIds(
   rows: unknown[],
@@ -2029,31 +2030,84 @@ function rowsUnderOwnIds(
     else under.push(row);
   }
   if (storedUnder.size === 0) return rows;
-  const named = rows.map((row, index) => {
-    const id = rowId(row);
-    if (id === undefined || !isRecord(row)) return row;
-    /** Whether the stored rows under `at` are of `row`'s kind; undefined where there are none. */
-    const isStoredAt = (at: string) =>
-      storedUnder.get(at)?.some(held => sameKindAt(where, row, held));
-    const sentAs = isStoredAt(id);
-    if (sentAs === true) return row;
-    const kind = groupAt(where, row) ?? readFieldGroupType(row) ?? "";
-    let own = id;
-    for (let tried = 0; tried < OWN_IDS_TRIED; tried += 1) {
-      own = idForKind(own, kind);
-      const taken = isStoredAt(own);
-      // Stored under its own id already, where an earlier save gave it one.
-      if (taken === true) return { ...row, id: own };
-      // Free: the row's where the id it is sent under is another's, and otherwise it keeps that.
-      if (taken === undefined) {
-        return sentAs === undefined ? row : { ...row, id: own };
-      }
-    }
-    // Its own id is free, whatever those derived from it name.
-    if (sentAs === undefined) return row;
-    return refuseNoOwnId(`${path.join(".")}[${String(index)}]`, id);
+  const ownIds = ownIdsOf(rows, storedUnder, where);
+  if (ownIds.size === 0) return rows;
+  return rows.map(row => {
+    const own = ownIds.get(sentUnder(row, where));
+    return own === undefined || !isRecord(row) ? row : { ...row, id: own };
   });
-  return named.some((row, index) => row !== rows[index]) ? named : rows;
+}
+
+/** What a row is sent under: its id and its kind; nothing for one without an id. */
+function sentUnder(row: unknown, where: ShapePlace): string | undefined {
+  const id = rowId(row);
+  return id === undefined
+    ? undefined
+    : JSON.stringify([id, groupAt(where, row) ?? readFieldGroupType(row)]);
+}
+
+/**
+ * The id each row of {@link rowsUnderOwnIds} that takes one is given, by what it is sent under
+ * (`sentUnder`). Told in the order of that, never of the list, so the same rows sent in another
+ * order are given the same ids. None is an id another row is sent under or was given here.
+ */
+function ownIdsOf(
+  rows: readonly unknown[],
+  storedUnder: ReadonlyMap<string, readonly unknown[]>,
+  where: ShapePlace
+): Map<string | undefined, string> {
+  const sent = new Set(rows.map(rowId));
+  const given = new Set<string>();
+  const ownIds = new Map<string | undefined, string>();
+  /** Whether the stored rows under `at` are of `row`'s kind; undefined where there are none. */
+  const storedAt = (at: string, row: unknown) =>
+    storedUnder.get(at)?.some(held => sameKindAt(where, row, held));
+  const bySent = new Map<string, { row: unknown; id: string; index: number }>();
+  for (const [index, row] of rows.entries()) {
+    const id = rowId(row);
+    const key = sentUnder(row, where);
+    if (id === undefined || key === undefined || storedAt(id, row)) continue;
+    bySent.set(key, { row, id, index });
+  }
+  const inOrder = [...bySent].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const [key, { row, id, index }] of inOrder) {
+    // The id it is sent under is a row's of another kind, or no stored row's.
+    const isAnothers = storedAt(id, row) === false;
+    const taken = (at: string) =>
+      sent.has(at) || given.has(at) || storedAt(at, row) === false;
+    const own = firstOwnId(
+      id,
+      groupAt(where, row) ?? readFieldGroupType(row) ?? "",
+      taken
+    );
+    if (own === undefined && isAnothers) {
+      refuseNoOwnId(`${where.path.join(".")}[${String(index)}]`, id);
+    }
+    // One whose sent id is free keeps it, unless an earlier save stored it under its own.
+    if (own === undefined || (!isAnothers && !storedAt(own, row))) {
+      continue;
+    }
+    given.add(own);
+    ownIds.set(key, own);
+  }
+  return ownIds;
+}
+
+/**
+ * The first of the ids derived in turn from `id` and `kind` that is not `taken`; none where each
+ * of the first {@link OWN_IDS_TRIED} is.
+ */
+function firstOwnId(
+  id: string,
+  kind: string,
+  taken: (at: string) => boolean
+): string | undefined {
+  let own = id;
+  for (let tried = 0; tried < OWN_IDS_TRIED; tried += 1) {
+    own = idForKind(own, kind);
+    if (!taken(own)) return own;
+  }
+  return undefined;
 }
 
 /**

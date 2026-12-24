@@ -57,6 +57,7 @@ import {
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
+  holdsInstances,
   rowKeys,
   sameShare,
   sameStructure,
@@ -781,7 +782,10 @@ function heldOver(
     };
   }
   return {
-    structure: withUnnamedFromLive(structure, live.structure),
+    // An ordinary group is shown as the change holds it: it is no instance to fill from live's.
+    structure: holdsInstances(shape)
+      ? withUnnamedFromLive(structure, live.structure)
+      : structure,
     text: liveTextOnHeld(live.overlay, structure, live.structure, shape),
   };
 }
@@ -801,7 +805,7 @@ function liveTextOnHeld(
 ): unknown {
   if (!isPlainObject(overlay)) return overlay;
   if (shape.kind === "group") {
-    if (isAnother(held, live)) return undefined;
+    if (holdsInstances(shape) && isAnother(held, live)) return undefined;
     return liveLevelOnHeld(
       overlay,
       instanceHeld(held),
@@ -816,7 +820,7 @@ function liveTextOnHeld(
     const heldRow = heldRows.get(key);
     const liveRow = liveRows.get(key);
     // A field group's row of another kind under the live one's id takes none of its text either.
-    if (shape.fieldGroup === true && isAnother(heldRow, liveRow)) continue;
+    if (holdsInstances(shape) && isAnother(heldRow, liveRow)) continue;
     out[key] = isPlainObject(entry)
       ? liveLevelOnHeld(entry, heldRow, liveRow, shape)
       : entry;
