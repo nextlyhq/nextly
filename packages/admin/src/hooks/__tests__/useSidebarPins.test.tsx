@@ -5,10 +5,11 @@
  * A pin the server refuses (the limit, a request that never arrived) is said
  * in a toast naming what was not saved, the limit's offering "View all pins",
  * where one can be unpinned; the panel goes on showing the pins as the server
- * has them, with no state of its own on the row. Once this device's old pins
- * have been moved to the server, the dashboard's cards are asked again as
- * well as the pins: Continue where you left off draws the pins from its own
- * answer, which may have been read before the move.
+ * has them, with no state of its own on the row. Once any of this device's
+ * old pins is saved on the server, the move finished or not, the dashboard's
+ * cards are asked again as well as the pins: Continue where you left off
+ * draws the pins from its own answer, and either may have been read before
+ * the move. A move that saved nothing asks for neither.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -162,5 +163,54 @@ describe("moving this device's old pins to the server", () => {
       expect(asked()).toContain(JSON.stringify(["dashboard", "pins"]))
     );
     expect(asked()).toContain(JSON.stringify(WIDGET_QUERIES_KEY));
+  });
+
+  it("asks both again when the move saved a pin and then stopped, keeping the rest for a later load", async () => {
+    window.localStorage.setItem(
+      SINGLES,
+      JSON.stringify(["homepage", "settings"])
+    );
+    // The first pin is saved; the second never arrives.
+    const writes = vi
+      .fn<() => Promise<unknown>>()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error("Failed to fetch"));
+    server.write = writes;
+    const client = newClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+
+    await renderPins(SINGLES, client);
+
+    const asked = () =>
+      invalidate.mock.calls.map(([filters]) =>
+        JSON.stringify(filters?.queryKey)
+      );
+    // Fails against reading again only after a finished move.
+    await waitFor(() =>
+      expect(asked()).toContain(JSON.stringify(["dashboard", "pins"]))
+    );
+    expect(asked()).toContain(JSON.stringify(WIDGET_QUERIES_KEY));
+    expect(writes).toHaveBeenCalledTimes(2);
+    // The device keeps its pins for the retry.
+    expect(window.localStorage.getItem(SINGLES)).toBe(
+      JSON.stringify(["homepage", "settings"])
+    );
+  });
+
+  it("asks for neither when the move saved nothing", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const writes = vi
+      .fn<() => Promise<unknown>>()
+      .mockRejectedValue(new Error("Failed to fetch"));
+    server.write = writes;
+    const client = newClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+
+    await renderPins(SINGLES, client);
+
+    await waitFor(() => expect(writes).toHaveBeenCalled());
+    // Past the move's own answer.
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });

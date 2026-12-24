@@ -128,15 +128,21 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
   const setPinned = useSetPinned();
   const queryClient = useQueryClient();
 
-  // This device's old pins, moved to the server once, then read again, with
-  // the dashboard's cards: Continue where you left off draws pins from its
-  // own answer, which may have been read before the move.
+  // This device's old pins, moved to the server once. Once any of them is
+  // saved, finished or not, the pins are read again with the dashboard's
+  // cards: Continue where you left off draws pins from its own answer, and
+  // either may have been read before the move.
   React.useEffect(() => {
-    moving ??= moveDevicePinsOnce(pinOnServer).then(result => {
-      if (result === "moved") return invalidatePins(queryClient);
+    if (moving !== null) return;
+    let saved = false;
+    moving = moveDevicePinsOnce(async target => {
+      const answer = await pinOnServer(target);
+      if (answer === "kept") saved = true;
+      return answer;
+    }).then(result => {
       // Tried again on the next load, when the server could not answer.
       if (result === "later") moving = null;
-      return undefined;
+      return saved ? invalidatePins(queryClient) : undefined;
     });
   }, [queryClient]);
 
