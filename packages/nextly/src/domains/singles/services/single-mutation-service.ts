@@ -6453,7 +6453,15 @@ export class SingleMutationService extends BaseService {
             // its text is kept by that id in every copy. One instance of a field group held with no
             // id takes the id of the one the save replaced, where it is that instance, as below.
             if (singleParts) {
-              pending = withRowIds(pending, fieldConfigs, undefined, replaces);
+              pending = withRowIds(
+                pending,
+                fieldConfigs,
+                undefined,
+                replaces,
+                // Saved again, the held change's instances are also matched to the live ones, as
+                // its publish pairs them.
+                existingDraft ? await liveDocument() : replaces
+              );
             }
             // Every value the writer may not change inside a container, kept
             // as this draft's predecessor holds it: the pass before this
