@@ -1,3 +1,8 @@
+import {
+  coreAnswersFirst,
+  coreHoldsAddressOf,
+} from "../../api/rest-operations/plugin-operations";
+import { getNextlyLogger } from "../../observability/logger";
 import type { PluginDefinition } from "../plugin-context";
 import { collectPrincipalKinds } from "../principals/registry";
 
@@ -45,6 +50,45 @@ interface ClaimedPattern {
   segments: string[];
   literals: number;
   owner: string;
+}
+
+/** The root routes already warned of in this process, so each is said once. */
+const warnedShadowed = new Set<string>();
+
+/**
+ * Warns, once a route, of a root route the REST API's document leaves out though the route is
+ * kept: one whose every request core answers first (`coreAnswersFirst`), which is never reached;
+ * and one at an address a core operation of its method holds on another mount
+ * (`coreHoldsAddressOf`), which is reached but cannot be listed. A warning, not a refusal: a
+ * plugin may declare it ahead of a core route it means to replace.
+ */
+function warnIfCoreAnswersFirst(
+  pluginName: string,
+  method: PluginRoute["method"],
+  fullPath: string,
+  mount: PluginRouteMount
+): void {
+  const key = `${pluginName} ${method} ${fullPath}`;
+  if (warnedShadowed.has(key)) return;
+  const answered = coreAnswersFirst({ method, fullPath, mount });
+  const held =
+    answered === undefined
+      ? coreHoldsAddressOf({ method, fullPath, mount })
+      : undefined;
+  if (answered === undefined && held === undefined) return;
+  warnedShadowed.add(key);
+  const declared = `Plugin "${pluginName}" declares a root route ${method} ${fullPath}`;
+  getNextlyLogger().warn(
+    answered === undefined
+      ? {
+          kind: "plugin-route-unlisted",
+          message: `${declared}, which the REST API's document cannot list: core's ${held} holds that method and path, on another mount.`,
+        }
+      : {
+          kind: "plugin-route-shadowed-by-core",
+          message: `${declared}, which core answers first (${answered}), so it is never reached.`,
+        }
+  );
 }
 
 /**
@@ -163,6 +207,7 @@ export function collectPluginRoutes(
       // registry will file it under.
       const mount = route.mount ?? "plugin";
       const fullPath = pluginRouteFullPath(plugin.name, route.path, mount);
+      warnIfCoreAnswersFirst(plugin.name, route.method, fullPath, mount);
       const segments = splitPath(fullPath);
       const claim: ClaimedPattern = {
         method: route.method,

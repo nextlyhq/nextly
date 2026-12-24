@@ -22,9 +22,13 @@ import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
 
 import { apiKeyPermissionSlugsFor } from "../../../domains/auth/api-key-policy";
+import { NextlyError } from "../../../errors/nextly-error";
 import { buildOpenApiDocument, openApiPath } from "../openapi";
+import { pluginOperationsOf, type DocumentedRoute } from "../plugin-operations";
 import type { RestEnvelope } from "../operation";
+import type { PluginRoute } from "../../../plugins/routes/route-types";
 import { DECLARED_OPERATIONS } from "../declared";
+import { isValueSegment } from "../match";
 import { REST_OPERATIONS } from "../table";
 
 /**
@@ -373,7 +377,8 @@ describe("the REST operations' OpenAPI document", () => {
   it("asks a handler-judged route for no credential, and says how its write is held to this site", () => {
     const refresh = documented("POST", ["auth", "refresh"]);
     expect(refresh?.security).toEqual([{}]);
-    expect(refresh?.["x-nextly-checked-by-handler"]).toBe(true);
+    // Listed, as every route whose handler judges the caller is, as checked when called.
+    expect(refresh?.["x-nextly-permission"]).toBe("checked when called");
     expect(refresh?.["x-nextly-csrf"]).toBe("origin");
     const signIn = documented("POST", ["auth", "login"]);
     expect(signIn?.["x-nextly-csrf"]).toBe("token");
@@ -387,5 +392,348 @@ describe("the REST operations' OpenAPI document", () => {
         expect(responses["5XX"]?.$ref).toBe("#/components/responses/Failed");
       }
     }
+  });
+});
+
+describe("the plugin routes in the document", () => {
+  const handler = () => new Response("ok");
+
+  /** A route of the `acme` plugin, at the path it is served at. */
+  function acme(
+    fullPath: string,
+    route: Partial<PluginRoute> & Pick<PluginRoute, "method">,
+    mount: "plugin" | "root" = "plugin"
+  ): DocumentedRoute {
+    return {
+      pluginName: "acme",
+      method: route.method,
+      fullPath,
+      mount,
+      route: { path: fullPath, handler, ...route },
+    };
+  }
+
+  const ROUTES: DocumentedRoute[] = [
+    acme("/plugins/acme/items", { method: "GET", public: true }),
+    acme("/plugins/acme/items", {
+      method: "POST",
+      requiredPermission: "create-acme-items",
+      describe: {
+        summary: "Add an item to the catalogue.",
+        body: {
+          type: "object",
+          required: ["name"],
+          properties: { name: { type: "string" } },
+        },
+        response: {
+          type: "object",
+          properties: { id: { type: "string" } },
+        },
+      },
+    }),
+    acme("/plugins/acme/items/:id", {
+      method: "GET",
+      requiredPermission: () => "read-acme-items",
+      // An item and its children, each an item: a reference to the schema's own root.
+      describe: {
+        response: {
+          type: "object",
+          properties: { children: { type: "array", items: { $ref: "#" } } },
+        },
+      },
+    }),
+    acme("/plugins/acme/items/:id", {
+      method: "PATCH",
+      checksAccess: true,
+      csrf: true,
+      // A reference to a definition of the schema's own, on a path with a value in it.
+      describe: {
+        body: {
+          $defs: {
+            Child: {
+              type: "object",
+              required: ["label"],
+              properties: { label: { type: "string" } },
+            },
+          },
+          type: "object",
+          properties: { child: { $ref: "#/$defs/Child" } },
+        },
+      },
+    }),
+    acme("/plugins/acme/items/:id", { method: "DELETE", siteWide: false }),
+    acme("/plugins/acme/me", {
+      method: "GET",
+      principal: { kind: "acme:member" },
+    }),
+    acme("/plugins/acme/welcome", {
+      method: "GET",
+      principal: { kind: "acme:member", required: false },
+    }),
+    // Declares nothing of what reaching it takes, so every caller is refused it.
+    acme("/plugins/acme/hidden", { method: "GET" }),
+    // Two methods of one path, each naming its value as it likes.
+    acme("/plugins/acme/parts/:partId", { method: "GET", public: true }),
+    acme("/plugins/acme/parts/:id", {
+      method: "DELETE",
+      requiredPermission: "delete-acme-parts",
+    }),
+    // Fixed permissions the parts of a slug cannot say alone: a resource named `entity`, and none.
+    acme("/plugins/acme/entity", {
+      method: "GET",
+      requiredPermission: "read-entity",
+    }),
+    acme("/plugins/acme/export", {
+      method: "POST",
+      requiredPermission: "export",
+    }),
+    // Refuses a write carrying a cookie: a key is the only way to write.
+    acme("/plugins/acme/imports", {
+      method: "POST",
+      requiredPermission: "create-acme-items",
+      csrf: false,
+    }),
+    acme("/feeds/acme", { method: "GET", public: true }, "root"),
+    // The general router's roles branch answers it, with no operation rows of its own.
+    acme("/roles", { method: "GET", public: true }, "root"),
+    // The router's webhooks branch takes every id but its reserved words, which decline a PATCH:
+    // `/webhooks/drain` reaches this route.
+    acme("/webhooks/:id", { method: "PATCH", checksAccess: true }, "root"),
+    // Core's health check holds `GET /health`, on the site's public API alone.
+    acme("/health", { method: "GET", public: true }, "root"),
+    // A value where core has a word (`/collections/schema/…`): it takes words core declines.
+    acme("/collections/:x/stats", { method: "GET", public: true }, "root"),
+    // Core reads every collection name here first, so this is never asked.
+    acme(
+      "/collections/special/entries",
+      { method: "GET", public: true },
+      "root"
+    ),
+  ];
+  const operations = pluginOperationsOf(ROUTES);
+  const withPlugins = buildOpenApiDocument(
+    [...DECLARED_OPERATIONS, ...operations],
+    { version: "0.0.0" }
+  );
+  const pluginPaths = withPlugins.paths as Operations;
+  const at = (verb: string, path: string) =>
+    pluginPaths[path]?.[verb.toLowerCase()];
+
+  it("is a valid OpenAPI 3.1 document with every plugin route in it", () => {
+    expect(validate(withPlugins) ? [] : validate.errors).toEqual([]);
+  });
+
+  it("lists each route with its method, path, plugin and mount as declared, and nothing more", () => {
+    // Four are left out: the route every caller is refused, the two root routes core answers, and
+    // the root route at core's health check.
+    expect(operations).toHaveLength(ROUTES.length - 4);
+    for (const [verb, path, mount] of [
+      ["GET", "/plugins/acme/items", "plugin"],
+      ["POST", "/plugins/acme/items", "plugin"],
+      ["GET", "/plugins/acme/items/{id}", "plugin"],
+      ["PATCH", "/plugins/acme/items/{id}", "plugin"],
+      ["DELETE", "/plugins/acme/items/{id}", "plugin"],
+      ["GET", "/plugins/acme/me", "plugin"],
+      ["GET", "/plugins/acme/welcome", "plugin"],
+      ["GET", "/feeds/acme", "root"],
+      ["GET", "/collections/{x}/stats", "root"],
+      ["PATCH", "/webhooks/{id}", "root"],
+      ["POST", "/plugins/acme/imports", "plugin"],
+    ] as const) {
+      const entry = at(verb, path);
+      expect(entry?.tags, `${verb} ${path}`).toEqual(["acme"]);
+      expect(entry?.["x-nextly-mount"], `${verb} ${path}`).toBe(mount);
+    }
+    expect(
+      (
+        at("GET", "/plugins/acme/items/{id}")?.parameters as { name: string }[]
+      ).map(parameter => parameter.name)
+    ).toEqual(["id"]);
+    // A root route core answers every request of is not in the document, from an operation row or
+    // from a branch of the general router that has none; nor is a route every caller is refused.
+    expect(at("GET", "/collections/special/entries")).toBeUndefined();
+    expect(at("GET", "/roles")).toBeUndefined();
+    expect(at("GET", "/plugins/acme/hidden")).toBeUndefined();
+    // Core's health check keeps its place, as it is served.
+    expect(at("GET", "/health")?.tags).toBeUndefined();
+    expect(at("GET", "/health")?.servers).toEqual(
+      documented("GET", ["health"])?.servers
+    );
+  });
+
+  it("documents each route's auth mode as declared", () => {
+    expect(at("GET", "/plugins/acme/items")?.security).toEqual([{}]);
+    // A fixed permission, written back exactly as declared.
+    expect(at("POST", "/plugins/acme/items")?.["x-nextly-permission"]).toBe(
+      "create-acme-items"
+    );
+    // A permission decided when called, and a route that checks its caller itself: both behind a
+    // signed-in caller, and both listed as checked when called.
+    for (const verb of ["GET", "PATCH"]) {
+      const entry = at(verb, "/plugins/acme/items/{id}");
+      expect(entry?.security, verb).toEqual([{ session: [] }, { apiKey: [] }]);
+      expect(entry?.["x-nextly-permission"], verb).toBe("checked when called");
+    }
+    expect(at("DELETE", "/plugins/acme/items/{id}")?.security).toEqual([
+      { session: [] },
+      { apiKey: [] },
+    ]);
+  });
+
+  it("names a plugin's kind of person beside no credential, since no security scheme can name it", () => {
+    // Recognised by its plugin's own resolver from whatever of the request it reads: none is
+    // listed, and the kind is named beside it.
+    for (const [path, required] of [
+      ["/plugins/acme/me", true],
+      ["/plugins/acme/welcome", false],
+    ] as const) {
+      expect(at("GET", path)?.security, path).toEqual([{}]);
+      expect(at("GET", path)?.["x-nextly-principal"], path).toEqual({
+        kind: "acme:member",
+        required,
+      });
+    }
+    const schemes = (withPlugins.components as { securitySchemes: object })
+      .securitySchemes as Record<string, unknown>;
+    expect(Object.keys(schemes).sort()).toEqual(["apiKey", "session"]);
+  });
+
+  it("carries what a plugin describes of a route, and only names the answer of one it does not", () => {
+    const described = at("POST", "/plugins/acme/items");
+    expect(described?.summary).toBe("Add an item to the catalogue.");
+    expect(described?.requestBody).toEqual({
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            required: ["name"],
+            properties: { name: { type: "string" } },
+          },
+        },
+      },
+    });
+    const answer = (
+      described?.responses as Record<string, { content?: unknown }>
+    )["2XX"];
+    expect(answer?.content).toEqual({
+      "application/json": {
+        schema: { type: "object", properties: { id: { type: "string" } } },
+      },
+    });
+    const undescribed = (
+      at("GET", "/plugins/acme/items")?.responses as Record<
+        string,
+        { content?: unknown }
+      >
+    )["2XX"];
+    expect(undescribed?.content).toBeUndefined();
+    expect(at("GET", "/plugins/acme/items")?.requestBody).toBeUndefined();
+  });
+
+  it("writes a plugin route's fixed permission back exactly as it declares it", () => {
+    // Not core's `{entity}`, the collection or Single a path names, and not `export-`.
+    expect(at("GET", "/plugins/acme/entity")?.["x-nextly-permission"]).toBe(
+      "read-entity"
+    );
+    expect(at("POST", "/plugins/acme/export")?.["x-nextly-permission"]).toBe(
+      "export"
+    );
+  });
+
+  it("places paths alike but for their values' names in one path item, named as the first", () => {
+    expect(
+      Object.keys(pluginPaths["/plugins/acme/parts/{partId}"] ?? {})
+    ).toEqual(["get", "delete"]);
+    expect(pluginPaths["/plugins/acme/parts/{id}"]).toBeUndefined();
+    const removal = at("DELETE", "/plugins/acme/parts/{partId}");
+    expect(
+      (removal?.parameters as { name: string; in: string }[]).map(
+        parameter => `${parameter.in} ${parameter.name}`
+      )
+    ).toEqual(["path partId"]);
+    // No two of the document's paths are alike but for their values' names.
+    const shapes = Object.keys(pluginPaths).map(path =>
+      path.replace(/\{[^}]+\}/g, "{}")
+    );
+    expect(new Set(shapes).size).toBe(shapes.length);
+  });
+
+  it("holds a plugin route's writes carrying a cookie to this site as the route says", () => {
+    // A token, an origin, or refused: then a key is the only way to write, and no session is
+    // offered beside it.
+    expect(at("PATCH", "/plugins/acme/items/{id}")?.["x-nextly-csrf"]).toBe(
+      "token"
+    );
+    expect(at("POST", "/plugins/acme/items")?.["x-nextly-csrf"]).toBe("origin");
+    const imports = at("POST", "/plugins/acme/imports");
+    expect(imports?.["x-nextly-csrf"]).toBe("refuse");
+    expect(imports?.security).toEqual([{ apiKey: [] }]);
+    // A read is never checked.
+    expect(at("GET", "/plugins/acme/items")?.["x-nextly-csrf"]).toBeUndefined();
+  });
+
+  it("refuses two operations of one method at one path, whatever their values are named", () => {
+    const entries = DECLARED_OPERATIONS.find(
+      operation =>
+        operation.internal !== true &&
+        operation.verb === "GET" &&
+        operation.path.some(isValueSegment)
+    );
+    if (entries === undefined) throw new Error("no core read with a value");
+    const renamed = {
+      ...entries,
+      id: "renamed",
+      path: entries.path.map(part => (isValueSegment(part) ? ":other" : part)),
+    };
+    // The one operation alone is placed; the second at its address is refused, by name.
+    expect(() =>
+      buildOpenApiDocument([entries], { version: "0.0.0" })
+    ).not.toThrow();
+    let refusal: unknown;
+    try {
+      buildOpenApiDocument([entries, renamed], { version: "0.0.0" });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(NextlyError);
+    expect((refusal as NextlyError).logContext).toMatchObject({
+      reason: "openapi-address-held-twice",
+      operations: [entries.id, "renamed"],
+    });
+  });
+
+  it("keeps a plugin schema's own references naming its own parts, where it sits in the document", () => {
+    // The document as a schema resource, so each place in it can be compiled as one, its
+    // references resolved as any consumer resolves them.
+    const resolver = new Ajv2020({ strict: false, validateSchema: false });
+    resolver.addSchema(withPlugins, "document");
+    const schemaAt = (...place: string[]) =>
+      resolver.compile({
+        $ref: `document#/${place.map(part => encodeURIComponent(part.replaceAll("/", "~1"))).join("/")}`,
+      });
+    const item = "/plugins/acme/items/{id}";
+    const body = schemaAt(
+      "paths",
+      item,
+      "patch",
+      "requestBody",
+      "content",
+      "application/json",
+      "schema"
+    );
+    expect(body({ child: { label: "shelf" } })).toBe(true);
+    expect(body({ child: { label: 3 } })).toBe(false);
+    const answer = schemaAt(
+      "paths",
+      item,
+      "get",
+      "responses",
+      "2XX",
+      "content",
+      "application/json",
+      "schema"
+    );
+    expect(answer({ children: [{ children: [] }] })).toBe(true);
+    expect(answer({ children: [{ children: 3 }] })).toBe(false);
   });
 });

@@ -17,7 +17,9 @@
 import { z, type ZodType } from "zod";
 
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
+import { NextlyError } from "../../errors/nextly-error";
 
+import { embeddedSchema, pointerTo } from "./embedded-schema";
 import { isValueSegment } from "./match";
 import type {
   DeclaredOperation,
@@ -44,8 +46,8 @@ const DEFAULT_SERVER_URL = "/admin/api";
 /** The public API's mount, which serves visitors' reads (media) and the health check. */
 const PUBLIC_SERVER_URL = "/api";
 
-/** The envelopes answered as JSON: every one but a file's bytes and an empty answer. */
-type JsonEnvelope = Exclude<RestEnvelope, "bytes" | "empty">;
+/** The envelopes answered as JSON: every one but a file's bytes, an empty answer, and a route's own. */
+type JsonEnvelope = Exclude<RestEnvelope, "bytes" | "empty" | "unspecified">;
 
 /** A reference to a component schema. */
 function ref(name: string): { $ref: string } {
@@ -158,10 +160,54 @@ function securityOf(auth: RestAuth): {
     case "permission":
       return permissionSecurityOf(auth);
     case "checked-when-called":
-      // The handler judges the caller (a sign-in's credentials, a one-time token, a session
-      // cookie): the router asks for no credential of its own.
+      return checkedWhenCalledSecurityOf(auth);
+    case "principal":
+      // A plugin's kind of person is recognised by its own resolver, from whatever of the request
+      // it reads (its own session cookie, as a rule), which no security scheme can name: no
+      // credential the document can list, and the kind named beside it (`authExtensionsOf`).
       return { security: [{}] };
   }
+}
+
+/**
+ * A route whose handler judges the caller: the router asks for no credential of its own, or for
+ * a session or an API key where it admits only a signed-in caller first; listed, as every such
+ * route is, as checked when called.
+ */
+function checkedWhenCalledSecurityOf(
+  auth: Extract<RestAuth, { kind: "checked-when-called" }>
+): { security: Record<string, string[]>[]; permission: string } {
+  return {
+    security: auth.signedIn === true ? [{ session: [] }, { apiKey: [] }] : [{}],
+    permission: CHECKED_WHEN_CALLED,
+  };
+}
+
+/** How the document names a permission decided at request time, which it cannot list ahead. */
+const CHECKED_WHEN_CALLED = "checked when called";
+
+/**
+ * What the document adds of an operation's auth beyond its security: the permission it asks for,
+ * how a handler-judged write is held to this site, and a plugin's kind of person it serves.
+ */
+function authExtensionsOf(
+  auth: RestAuth,
+  permission: string | undefined
+): Record<string, unknown> {
+  return {
+    ...(permission === undefined ? {} : { "x-nextly-permission": permission }),
+    ...(auth.kind === "checked-when-called" && auth.csrf !== undefined
+      ? { "x-nextly-csrf": auth.csrf }
+      : {}),
+    ...(auth.kind === "principal"
+      ? {
+          "x-nextly-principal": {
+            kind: auth.principal,
+            required: auth.required,
+          },
+        }
+      : {}),
+  };
 }
 
 /**
@@ -180,7 +226,9 @@ function permissionSecurityOf(
       { session: [] },
       ...(auth.person === true ? [] : [{ apiKey: [] }]),
     ],
-    permission: actions.map(action => `${action}-${target}`).join(" or "),
+    permission:
+      auth.declared ??
+      actions.map(action => `${action}-${target}`).join(" or "),
   };
 }
 
@@ -198,6 +246,38 @@ export function openApiPath(path: readonly string[]): string {
   return `/${path
     .map(part => (isValueSegment(part) ? `{${part.slice(1)}}` : part))
     .join("/")}`;
+}
+
+/**
+ * Where an operation sits in the document: its method at its path, each value as any value. Two
+ * paths alike but for their values' names are one path to OpenAPI, which holds one operation of
+ * a method at a path.
+ */
+export function documentAddressOf(
+  operation: Pick<DeclaredOperation, "verb" | "path">
+): string {
+  return `${operation.verb} ${pathShapeOf(operation.path)}`;
+}
+
+/** A path with each value as any value: the paths OpenAPI reads as one. */
+function pathShapeOf(path: readonly string[]): string {
+  return `/${path.map(part => (isValueSegment(part) ? "{}" : part)).join("/")}`;
+}
+
+/**
+ * The path an operation is placed at: the first one placed of its shape. OpenAPI forbids two
+ * paths alike but for their values' names (`/items/{id}` and `/items/{itemId}`), so such
+ * operations share one path item, each one's parameters named as that path names them.
+ */
+function placedPathOf(
+  operation: DeclaredOperation,
+  byShape: Map<string, readonly string[]>
+): readonly string[] {
+  const shape = pathShapeOf(operation.path);
+  const placed = byShape.get(shape);
+  if (placed !== undefined) return placed;
+  byShape.set(shape, operation.path);
+  return operation.path;
 }
 
 /** The parameters of an operation: its path's values, then its declared query's properties. */
@@ -240,10 +320,20 @@ function successSchemaOf(
  * where they are, or a note that the copy held is still current; or nothing at all.
  */
 function successResponsesOf(
-  operation: DeclaredOperation
+  operation: DeclaredOperation,
+  at: readonly string[]
 ): Record<string, unknown> {
   if (operation.envelope === "empty") {
     return { "2XX": { description: "The request was carried out." } };
+  }
+  if (operation.envelope === "unspecified") {
+    return {
+      "2XX": unspecifiedAnswerOf(operation.answerSchema, [
+        ...at,
+        "responses",
+        "2XX",
+      ]),
+    };
   }
   if (operation.envelope === "bytes") {
     return {
@@ -276,6 +366,85 @@ function successResponsesOf(
   };
 }
 
+/**
+ * A route's own answer, at `at` in the document: described by its schema where one is declared,
+ * else only named.
+ */
+function unspecifiedAnswerOf(
+  schema: Readonly<Record<string, unknown>> | undefined,
+  at: readonly string[]
+): Record<string, unknown> {
+  return {
+    description: "The route's answer.",
+    ...(schema === undefined ? {} : { content: jsonContentOf(schema, at) }),
+  };
+}
+
+/**
+ * A plugin's JSON Schema as the JSON content of the request body or answer at `at`, its local
+ * references rebased onto where it now sits.
+ */
+function jsonContentOf(
+  schema: Readonly<Record<string, unknown>>,
+  at: readonly string[]
+): Record<string, unknown> {
+  const place = [...at, "content", "application/json", "schema"];
+  return {
+    "application/json": { schema: embeddedSchema(schema, pointerTo(place)) },
+  };
+}
+
+/**
+ * The request body of an operation: its zod schema, required unless it accepts no body at all
+ * (as a version body does: no body is the same as an empty one), or a JSON Schema object a plugin
+ * declared for its route, which says nothing of whether the body may be left out.
+ */
+function requestBodyOf(
+  operation: DeclaredOperation,
+  at: readonly string[]
+): Record<string, unknown> | undefined {
+  if (operation.body !== undefined) {
+    return {
+      required: !operation.body.safeParse(undefined).success,
+      content: { "application/json": { schema: jsonSchemaOf(operation.body) } },
+    };
+  }
+  if (operation.bodySchema !== undefined) {
+    return {
+      content: jsonContentOf(operation.bodySchema, [...at, "requestBody"]),
+    };
+  }
+  return undefined;
+}
+
+/**
+ * What a plugin's route adds: its plugin as its tag, the mount it is served on, and how a write
+ * carrying a cookie is held to this site, where any check applies.
+ */
+function pluginPartsOf(operation: DeclaredOperation): Record<string, unknown> {
+  if (operation.plugin === undefined) return {};
+  return {
+    tags: [operation.plugin.name],
+    "x-nextly-mount": operation.plugin.mount,
+    ...(operation.plugin.csrf === undefined
+      ? {}
+      : { "x-nextly-csrf": operation.plugin.csrf }),
+  };
+}
+
+/**
+ * Who may call an operation as it is served: a plugin route refusing a write that carries a
+ * cookie (`csrf: false`) takes no session, so the session is not offered beside a key.
+ */
+function securityAsServed(
+  operation: DeclaredOperation,
+  security: Record<string, string[]>[]
+): Record<string, string[]>[] {
+  return operation.plugin?.csrf === "refuse"
+    ? security.filter(requirement => !("session" in requirement))
+    : security;
+}
+
 /** The servers of an operation served on other mounts than the admin's API alone, or none. */
 function serversOf(
   mounts: readonly RestMount[] | undefined,
@@ -289,45 +458,29 @@ function serversOf(
   };
 }
 
-/** One operation as an OpenAPI operation object. */
+/** One operation as an OpenAPI operation object, at `at` in the document. */
 function operationObject(
   operation: DeclaredOperation,
-  gatedUrl: string
+  gatedUrl: string,
+  at: readonly string[]
 ): Record<string, unknown> {
   const { security, permission } = securityOf(operation.auth);
   const parameters = parametersOf(operation);
+  const requestBody = requestBodyOf(operation, at);
   return {
     operationId: operation.id,
     summary: operation.summary,
     ...(parameters.length === 0 ? {} : { parameters }),
-    ...(operation.body === undefined
-      ? {}
-      : {
-          requestBody: {
-            // Required unless the body's schema accepts none at all, as a version body's
-            // does: no body is the same as an empty one there.
-            required: !operation.body.safeParse(undefined).success,
-            content: {
-              "application/json": { schema: jsonSchemaOf(operation.body) },
-            },
-          },
-        }),
+    ...(requestBody === undefined ? {} : { requestBody }),
     responses: {
-      ...successResponsesOf(operation),
+      ...successResponsesOf(operation, at),
       "4XX": { $ref: "#/components/responses/Refused" },
       "5XX": { $ref: "#/components/responses/Failed" },
     },
     ...serversOf(operation.mounts, gatedUrl),
-    security,
-    ...(permission === undefined ? {} : { "x-nextly-permission": permission }),
-    ...(operation.auth.kind === "checked-when-called"
-      ? {
-          "x-nextly-checked-by-handler": true,
-          ...(operation.auth.csrf === undefined
-            ? {}
-            : { "x-nextly-csrf": operation.auth.csrf }),
-        }
-      : {}),
+    security: securityAsServed(operation, security),
+    ...authExtensionsOf(operation.auth, permission),
+    ...pluginPartsOf(operation),
     "x-nextly-stability": operation.stability,
   };
 }
@@ -342,12 +495,35 @@ export function buildOpenApiDocument(
 ): OpenApiDocument {
   const gatedUrl = options.serverUrl ?? DEFAULT_SERVER_URL;
   const paths: Record<string, Record<string, unknown>> = {};
+  const placed = new Map<string, string>();
+  const byShape = new Map<string, readonly string[]>();
   for (const operation of operations) {
     if (operation.internal === true) continue;
-    const path = openApiPath(operation.path);
+    // One operation of a method at a path: a second would replace the first without a word.
+    const address = documentAddressOf(operation);
+    const holder = placed.get(address);
+    if (holder !== undefined) {
+      throw NextlyError.internal({
+        logContext: {
+          reason: "openapi-address-held-twice",
+          address,
+          operations: [holder, operation.id],
+        },
+      });
+    }
+    placed.set(address, operation.id);
+    const placedPath = placedPathOf(operation, byShape);
+    const path = openApiPath(placedPath);
+    const verb = operation.verb.toLowerCase();
     paths[path] = {
       ...(paths[path] ?? {}),
-      [operation.verb.toLowerCase()]: operationObject(operation, gatedUrl),
+      [verb]: operationObject(
+        placedPath === operation.path
+          ? operation
+          : { ...operation, path: placedPath },
+        gatedUrl,
+        ["paths", path, verb]
+      ),
     };
   }
   const errorContent = {

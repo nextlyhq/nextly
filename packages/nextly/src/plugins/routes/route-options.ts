@@ -97,7 +97,20 @@ export function routeCsrfMode(
   request: Request,
   credential: CallerCredential
 ): RouteCsrfMode {
-  if (!isUnsafeMethod(request.method)) return "none";
+  return routeCsrfModeOf(route, request.method, credential);
+}
+
+/**
+ * The cross-site rule for a request of `method` carrying `credential`: {@link routeCsrfMode}'s
+ * whole decision, which reads nothing else of the request, so the REST API's document can ask it
+ * of a route ahead of any request.
+ */
+export function routeCsrfModeOf(
+  route: PluginRoute,
+  method: string,
+  credential: CallerCredential
+): RouteCsrfMode {
+  if (!isUnsafeMethod(method)) return "none";
   // A browser never attaches a Bearer token by itself, so a cross-site page
   // cannot make this request on someone else's behalf.
   if (credential === "bearer") return "none";
@@ -397,6 +410,8 @@ export function validateRouteOptions(route: PluginRoute): string | null {
   if (declarationProblem !== null) return declarationProblem;
   const limitKeyProblem = limitKeyOptionProblem(route);
   if (limitKeyProblem !== null) return limitKeyProblem;
+  const describeProblem = describeOptionProblem(route.describe);
+  if (describeProblem !== null) return describeProblem;
   // The union is a TYPESCRIPT guarantee, and an unchecked JavaScript plugin
   // has none: a typo like "authn" parsed happily, made `rateLimitKey` answer
   // null, and the route then ran with no limiter at all — silently losing the
@@ -411,6 +426,35 @@ export function validateRouteOptions(route: PluginRoute): string | null {
     !isRouteAllowance(route.rateLimit)
   ) {
     return `rateLimit must be "auth", "general" or { max, windowMs } with positive integers, not ${JSON.stringify(route.rateLimit)}`;
+  }
+  return null;
+}
+
+/** The keys a route's `describe` may hold. */
+const DESCRIBE_KEYS = new Set(["summary", "body", "response"]);
+
+/**
+ * What is wrong with a route's `describe`, or null: it must be a plain object of `summary` (a
+ * string), `body` and `response` (each a JSON Schema object), any of them left out. An unchecked
+ * JavaScript plugin has no type to hold it to that, and a description the document cannot hold
+ * is refused here, at collection, rather than written into the document wrong.
+ */
+function describeOptionProblem(describe: unknown): string | null {
+  if (describe === undefined) return null;
+  if (!isPlainObject(describe)) {
+    return "describe must be an object of summary, body and response";
+  }
+  const unknownKey = Object.keys(describe).find(key => !DESCRIBE_KEYS.has(key));
+  if (unknownKey !== undefined) {
+    return `describe may hold summary, body and response, not ${JSON.stringify(unknownKey)}`;
+  }
+  if (describe.summary !== undefined && typeof describe.summary !== "string") {
+    return "describe.summary must be a string";
+  }
+  for (const key of ["body", "response"] as const) {
+    if (describe[key] !== undefined && !isPlainObject(describe[key])) {
+      return `describe.${key} must be a JSON Schema object`;
+    }
   }
   return null;
 }
