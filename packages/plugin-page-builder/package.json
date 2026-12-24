@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-page-builder",
-  "version": "0.0.2-alpha.105",
+  "version": "0.0.2-alpha.106",
   "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
   "license": "MIT",
   "type": "module",
@@ -50,7 +50,7 @@
   ],
   "nextly": {
     "format": 1,
-    "core": ">=0.0.2-alpha.105",
+    "core": ">=0.0.2-alpha.106",
     "databases": [
       "postgresql",
       "mysql",
@@ -61,7 +61,7 @@
       "call": true
     },
     "companions": {
-      "@nextlyhq/blocks-react": "0.0.2-alpha.105"
+      "@nextlyhq/blocks-react": "0.0.2-alpha.106"
     },
     "access": {
       "outbound": [

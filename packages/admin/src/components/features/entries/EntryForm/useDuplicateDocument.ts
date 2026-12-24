@@ -19,7 +19,7 @@ import { useCallback } from "react";
 import { toast } from "@admin/components/ui";
 import { refreshAfterCreate } from "@admin/hooks/queries/useCreateEntry";
 import { useCan } from "@admin/hooks/useCan";
-import { getErrorMessage } from "@admin/lib/errors/error-types";
+import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import { navigateTo } from "@admin/lib/navigation";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { entryApi } from "@admin/services/entryApi";
@@ -69,7 +69,9 @@ export function useDuplicateDocument(
       );
       return { ok: true, item: { id: String(copy.id) } };
     } catch (error) {
-      const message = getErrorMessage(error);
+      // The refused field's own words where the server names one ("…already
+      // has a template named …"), rather than "Validation failed." alone.
+      const message = apiErrorMessage(error, "The copy couldn't be made.");
       toast.error("Couldn't duplicate", { description: message });
       // Said already, in the toast.
       return { ok: false, reason: "failed", message, reported: true };

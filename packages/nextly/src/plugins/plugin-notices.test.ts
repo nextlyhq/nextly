@@ -14,6 +14,8 @@ import { z } from "zod";
 const fakes = vi.hoisted(() => ({
   holders: new Set<string>(),
   recorded: [] as Array<{ userId: string; tx: unknown }>,
+  /** What each record asked of a repeat, as core's service was handed it. */
+  repeats: [] as unknown[],
   resolved: [] as Array<{ subjectId: string; occurrence?: string }>,
   emailed: [] as string[],
   failRecordFor: null as string | null,
@@ -61,11 +63,15 @@ vi.mock("../di/service-access", () => ({
           if (fakes.probeError !== null) throw fakes.probeError;
           return true;
         },
-        record: async (input: { userId: string }, tx: unknown) => {
+        record: async (
+          input: { userId: string; onRepeat?: unknown },
+          tx: unknown
+        ) => {
           if (fakes.failRecordFor === input.userId) {
             throw new Error("the database went away");
           }
           fakes.recorded.push({ userId: input.userId, tx });
+          fakes.repeats.push(input.onRepeat);
           return { created: true, id: `notice-${input.userId}` };
         },
         resolve: async (input: { subjectId: string; occurrence?: string }) => {
@@ -138,6 +144,7 @@ const warned: Array<Record<string, unknown>> = [];
 beforeEach(() => {
   fakes.holders = new Set(["ana", "ben"]);
   fakes.recorded = [];
+  fakes.repeats = [];
   fakes.resolved = [];
   fakes.emailed = [];
   fakes.failRecordFor = null;
@@ -392,6 +399,51 @@ describe("recording an alert", () => {
       "ben",
     ]);
     expect(result).toEqual({ recorded: 2 });
+  });
+
+  it("asks core to open a fixed alert again on an unchanged repeat when it says `reopen`", async () => {
+    await notices().record(FAILING, {
+      subjectId: "stripe",
+      occurrence: "standing",
+      data: { gateway: "Stripe" },
+      onRepeat: "reopen",
+    });
+    // Handed to core's own repeat rule for each person, which opens a fixed
+    // alert again when the same report comes back.
+    expect(fakes.repeats).toEqual(["reopen", "reopen"]);
+  });
+
+  it("leaves a repeat to core's default when it says nothing", async () => {
+    await notices().record(FAILING, {
+      subjectId: "stripe",
+      occurrence: "standing",
+      data: { gateway: "Stripe" },
+    });
+    // Nothing asked: core's default, which leaves a fixed alert fixed.
+    expect(fakes.repeats).toEqual([undefined, undefined]);
+  });
+
+  it("refuses a repeat rule for a For-you item, or one an alert may not ask, writing nothing", async () => {
+    const forYou = await rejection(
+      notices().record(PAID, {
+        to: ["ana"],
+        subjectId: "inv-1",
+        occurrence: "paid",
+        data: { number: "1" },
+        onRepeat: "reopen",
+      } as never)
+    );
+    expect(forYou.publicMessage).toContain('takes "onRepeat" only as an alert');
+    const kept = await rejection(
+      notices().record(FAILING, {
+        subjectId: "stripe",
+        occurrence: "standing",
+        data: { gateway: "Stripe" },
+        onRepeat: "keep",
+      } as never)
+    );
+    expect(kept.publicMessage).toContain('only "replace" or "reopen"');
+    expect(fakes.recorded).toEqual([]);
   });
 
   it("refuses people named for an alert, writing nothing", async () => {

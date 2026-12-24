@@ -156,6 +156,7 @@ describe.each(getConfiguredTestDialects())(
           method: init.method,
           headers: {
             cookie: `nextly_session=${token}`,
+            origin: "http://localhost",
             ...(init.body === undefined
               ? {}
               : { "Content-Type": "application/json" }),

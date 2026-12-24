@@ -895,6 +895,8 @@ const OPERATION_LANGUAGES: ReadonlyMap<string, OperationLanguage> = new Map([
   ["discardWorkingDraft", "as-named"],
   ["takeLiveSharedValues", "as-named"],
   ["takeLiveSingleSharedValues", "as-named"],
+  ["discardSharedChanges", "as-named"],
+  ["discardSingleSharedChanges", "as-named"],
   ["autosaveEntry", "as-named"],
   ["updateSingleDocument", "write"],
   ["autosaveSingle", "as-named"],
