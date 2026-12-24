@@ -1313,13 +1313,15 @@ function replacedRefusal(
  * A field holding field groups, or a row of a list of them, as {@link eachReplacedInstance} meets
  * it.
  */
-interface ReplacedPlace {
+export interface ReplacedPlace {
   readonly path: string;
   /** Its value in the document walked. */
   readonly value: unknown;
   /** Its value in the document walked against, and the record or list that holds it there. */
   readonly other: unknown;
   readonly holder: Record<string, unknown> | readonly unknown[];
+  /** The record or list that holds it in the document walked. */
+  readonly within: Record<string, unknown> | readonly unknown[];
   readonly key: string;
   /** Where the field sits, as the definitions are asked of it. */
   readonly at: ShapePlace;
@@ -1335,6 +1337,8 @@ interface ReplacedWalk {
   readonly definitions: ShapeDefinitions;
   readonly visit: (place: ReplacedPlace) => void;
   readonly same?: (place: ReplacedPlace) => void;
+  /** A field holding one instance that the document walked holds none in, where the other does. */
+  readonly cleared?: (place: ReplacedPlace) => void;
 }
 
 /**
@@ -1399,6 +1403,7 @@ function replacedInRows(
         value: row,
         other: liveRows[at],
         holder: liveRows,
+        within: rows,
         key: String(at),
         at: where,
       });
@@ -1436,6 +1441,7 @@ function replacedInFields(
       value: promoted[key],
       other: live[key],
       holder: live,
+      within: promoted,
       key,
       at,
     };
@@ -1463,6 +1469,19 @@ function toldAtField(walk: ReplacedWalk, place: ReplacedPlace): boolean {
   const several = walk.definitions.oneOfSeveral(owner, path);
   if (several && isAnother(place.value, place.other)) {
     walk.visit(place);
+    return true;
+  }
+  // A field holding one instance that the document holds none in: the instance stored there is
+  // taken away with it.
+  const holdsOne =
+    several ||
+    (walk.definitions.holdsGroups(owner, path) && !Array.isArray(place.other));
+  if (
+    holdsOne &&
+    instanceHeld(place.value) === null &&
+    isRecord(instanceHeld(place.other))
+  ) {
+    walk.cleared?.(place);
     return true;
   }
   const single =
@@ -1502,6 +1521,32 @@ export function instancesAgainstStored(
     },
   });
   return { same, replaced };
+}
+
+/**
+ * Each field-group instance `stored` holds that `document` takes away at its place: a field holding
+ * one instance that `document` clears, or that holds another instance of a field of several field
+ * groups there (`eachReplacedInstance`, the walk that tells a replaced instance). Each is given
+ * with the record of `document` that holds the field (`within`) and its key there; `stored` is
+ * lined up with `document` first, and each instance taken away (`other`) is of that lined copy,
+ * which is given back too.
+ */
+export function instancesTakenAway(
+  document: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  definitions: ShapeDefinitions
+): {
+  stored: Record<string, unknown>;
+  taken: readonly ReplacedPlace[];
+} {
+  const lined = inShapeOf(stored, document, { definitions, path: [] });
+  const taken: ReplacedPlace[] = [];
+  eachReplacedInstance(document, lined, {
+    definitions,
+    visit: place => taken.push(place),
+    cleared: place => taken.push(place),
+  });
+  return { stored: isRecord(lined) ? lined : stored, taken };
 }
 
 /** Add `value`, where it is a record, and every record it holds at any depth, to `into`. */

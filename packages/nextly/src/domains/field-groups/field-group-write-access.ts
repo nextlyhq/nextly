@@ -18,6 +18,7 @@ import {
 } from "../../shared/addressable-fields";
 import {
   instancesAgainstStored,
+  instancesTakenAway,
   isRecord,
   keepDeniedAtStored,
   refuseIdlessBesideKept,
@@ -142,6 +143,13 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       translations: params.storedIn
         ? translationsOf(params.storedIn, params.fields, fieldGroupFields)
         : undefined,
+    });
+    await keepProtectedInlineInstances({
+      data: params.data,
+      stored: params.stored,
+      fields: params.fields,
+      fieldGroupFields,
+      access: withGrants(params.access, params.executor),
     });
   }
   const create =
@@ -1009,6 +1017,52 @@ async function keepProtectedStoredInstances(params: {
   if (guards.length === 0) return;
   const written = await params.written?.(params.data);
   for (const guard of guards) guard(written);
+}
+
+/**
+ * Put back, in place, each inline instance an update takes away (`instancesTakenAway`: a field
+ * holding one that the update clears, or puts another instance in place of) that holds a value the
+ * writer may not change, by its field group's update rules: removing it would change that value,
+ * and no save of its own judges an instance stored inline. The inline counterpart of
+ * {@link keepProtectedStoredInstances}: put back as stored, it is updated in place, its denied
+ * values kept. An inline instance is stored in its container's column for the language that column
+ * holds, so the stored document of the write's language is the one that holds it.
+ */
+async function keepProtectedInlineInstances(params: {
+  data: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  fields: readonly FieldConfig[];
+  fieldGroupFields: FieldGroupFieldsBySlug;
+  access: FieldGroupWriteAccess;
+}): Promise<void> {
+  const { stored, taken } = instancesTakenAway(
+    params.data,
+    params.stored,
+    shapeDefinitionsIn(params.fields, slug => params.fieldGroupFields.get(slug))
+  );
+  if (taken.length === 0) return;
+  // Each inline instance the stored document holds, by its field group.
+  const slugOf = new WeakMap<object, string>();
+  await forEachFieldGroupInstance(
+    stored,
+    params.fields,
+    params.fieldGroupFields,
+    reached => {
+      if (reached.inline) slugOf.set(reached.instance, reached.slug);
+      return Promise.resolve();
+    },
+    { declaredComponentDecides: true }
+  );
+  for (const place of taken) {
+    const instance = instanceHeld(place.other);
+    const within = place.within;
+    if (!isRecord(instance) || !isRecord(within)) continue;
+    const slug = slugOf.get(instance);
+    if (slug === undefined) continue;
+    if (await holdsProtectedValue(instance, slug, params)) {
+      within[place.key] = detachData(place.other);
+    }
+  }
 }
 
 /** A field's refusal of instances sent without ids, asked once the fields `written` are known. */
