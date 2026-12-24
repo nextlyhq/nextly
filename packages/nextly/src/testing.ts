@@ -17,6 +17,17 @@ export {
 } from "./plugins/test-nextly";
 
 /**
+ * A database for a test, apart from any instance's: its address, an adapter on
+ * it, and a release that removes it. A `nextly` command and a production start
+ * (`createTestNextly({ database })`) can both run on it. @experimental
+ */
+export {
+  provisionTestDatabase,
+  type ProvisionTestDatabaseOptions,
+  type TestDatabase,
+} from "./plugins/test-nextly";
+
+/**
  * One card of a widget answered for a given person, exactly as the dashboard
  * answers it. @experimental
  */

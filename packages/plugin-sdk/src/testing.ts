@@ -40,6 +40,34 @@ export {
 } from "nextly/testing";
 
 /**
+ * `provisionTestDatabase`: a database for a test on a dialect, apart from any
+ * instance `createTestNextly` makes: its address (`url`), an adapter on it,
+ * and a `release` that removes it. A `nextly` command run in another process
+ * reaches it through `url`, and `createTestNextly({ database })` starts an
+ * instance on it, as production starts on a database the commands prepared.
+ *
+ * ```ts
+ * import { createTestNextly, provisionTestDatabase } from "@nextlyhq/plugin-sdk/testing";
+ *
+ * const database = await provisionTestDatabase("postgresql");
+ * try {
+ *   // e.g. `nextly plugins install` with DATABASE_URL=database.url
+ *   const t = await createTestNextly({ database, plugins: [myPlugin] });
+ *   await t.destroy();
+ * } finally {
+ *   await database.release();
+ * }
+ * ```
+ *
+ * @experimental Until a second plugin has used it.
+ */
+export {
+  provisionTestDatabase,
+  type ProvisionTestDatabaseOptions,
+  type TestDatabase,
+} from "nextly/testing";
+
+/**
  * `applyPluginMigrations`: the plugin's own migration modules applied to a
  * test's database through the runner `nextly migrate` uses, recording each as
  * an install's run does: all of them, or up to and including the one `through`
