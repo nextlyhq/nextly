@@ -21,9 +21,10 @@ import { useRouter } from "@admin/hooks/useRouter";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { cn } from "@admin/lib/utils";
 
-import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
 import { type OpenedRecent, recentRows } from "./lib/recent-rows";
 import { PanelGhostRow } from "./RailColumn";
+
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
 
 /** How many of the person's items the panel lists: its list stays short. */
 const RECENT_IN_PANEL = 3;

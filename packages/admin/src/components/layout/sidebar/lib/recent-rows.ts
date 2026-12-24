@@ -3,6 +3,7 @@
  * first the document they are opening, whose place is kept from the first
  * draw so the menu below never moves as its title arrives.
  */
+import { ROUTES } from "@admin/constants/routes";
 import {
   type RecentItem,
   type RecentTarget,
@@ -16,7 +17,6 @@ import {
   useOpenedOutcome,
 } from "@admin/lib/navigation/opened-document";
 import type { RouteResult } from "@admin/lib/routing";
-import { ROUTES } from "@admin/constants/routes";
 
 /** The document the address opens, and what became of it once that is known. */
 export interface OpenedRecent {
