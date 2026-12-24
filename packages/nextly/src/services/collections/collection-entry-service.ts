@@ -962,6 +962,24 @@ export class CollectionEntryService extends BaseService {
   }
 
   /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone. See the mutation service.
+   *
+   * @experimental
+   */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async discardSharedChanges(
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0]
+  ): ReturnType<CollectionMutationService["discardSharedChanges"]> {
+    // A write to one language's pending work: its rules see that language, as a save of it does.
+    return withRuleLanguage(
+      writeLanguagesFor(this.localization, params.locale ?? undefined),
+      () => this.mutationService.discardSharedChanges(params)
+    );
+  }
+
+  /**
    * Bring a language's pending change up to date with the shared values
    * someone else published since it began. See the mutation service.
    *

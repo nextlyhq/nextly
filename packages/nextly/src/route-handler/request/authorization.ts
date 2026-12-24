@@ -84,6 +84,7 @@ const FILTERED_WRITE_METHODS: ReadonlySet<string> = new Set([
   "restoreEntryVersion",
   "discardWorkingDraft",
   "takeLiveSharedValues",
+  "discardSharedChanges",
   "autosaveEntry",
   "keepEntryTranslation",
   "acceptEntrySuggestion",
@@ -147,6 +148,9 @@ export const COLLECTION_ENTRY_METHODS = new Set([
   // Taking the live shared values rewrites the pending change, as a discard
   // does, so it is authorized as an update of the entry too.
   "takeLiveSharedValues",
+  // Discarding the shared changes in a language's pending work only removes
+  // pending work: an update of the entry, as a discard is.
+  "discardSharedChanges",
   // Storing a recovery point writes the entry's content into history, so it is
   // authorized as an update of the entry like a discard is.
   "autosaveEntry",
@@ -210,6 +214,8 @@ export const SINGLE_DOCUMENT_METHODS = new Set([
   "discardSingleWorkingDraft",
   // Taking the live shared values rewrites the pending change: an update too.
   "takeLiveSingleSharedValues",
+  // Discarding the shared changes in a language's pending work: an update too.
+  "discardSingleSharedChanges",
   // A read, named in the read branch below; keeping a translation is an update.
   "getSingleSourceChange",
   "keepSingleTranslation",
