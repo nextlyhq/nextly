@@ -91,10 +91,10 @@ function mostBytes(): number {
   return Math.min(resolveUploadPolicy().maxSize, MOST_READABLE);
 }
 
-/** The refusal of a file larger than `most`. */
+/** The refusal of a file larger than `most`, its path printable: a file's name is anyone's text. */
 function tooLarge(path: string, size: number, most: number): NextlyError {
   return NextlyError.invalidInput({
-    message: `The file at ${path} is larger than this site accepts for an upload (${String(size)} bytes; at most ${String(most)}).`,
+    message: `The file at ${printable(path)} is larger than this site accepts for an upload (${String(size)} bytes; at most ${String(most)}).`,
     logContext: { reason: "media-upload-file-too-large" },
   });
 }
@@ -111,10 +111,10 @@ function tagsOf(tags: string | undefined): string[] | undefined {
     .filter(tag => tag.length > 0);
 }
 
-/** The refusal of a path that names no file this machine can read. */
+/** The refusal of a path that names no file this machine can read, the path printable. */
 function noFileAt(path: string): NextlyError {
   return NextlyError.invalidInput({
-    message: `There is no file to upload at ${path}. Give the file's path, absolute or from the folder the command runs in.`,
+    message: `There is no file to upload at ${printable(path)}. Give the file's path, absolute or from the folder the command runs in.`,
     logContext: { reason: "media-upload-file-missing" },
   });
 }
@@ -196,7 +196,8 @@ async function headOf(handle: FileHandle, size: number): Promise<Buffer> {
 }
 
 /**
- * The plan's steps for an upload: the file, its folder, and the fields stored with it.
+ * The plan's steps for an upload: the file, its folder, and the fields stored with it. The file's
+ * name is printable, since the plan is shown on the terminal; the file is still read by its own.
  */
 function uploadSteps(
   input: z.infer<typeof UPLOAD_INPUT>,
@@ -214,7 +215,7 @@ function uploadSteps(
   const withFields =
     fields.length === 0 ? "" : `, with its ${fields.join(", ")}`;
   return [
-    `Upload ${file.name} (${String(file.size)} bytes, ${file.mimeType || "type not recognized"}) ${into}${withFields}.`,
+    `Upload ${printable(file.name)} (${String(file.size)} bytes, ${file.mimeType || "type not recognized"}) ${into}${withFields}.`,
   ];
 }
 
@@ -286,7 +287,7 @@ const mediaUploadOperation = defineOperation({
           action: "Upload",
           count: 1,
           unit: MEDIA_UNIT,
-          detail: name,
+          detail: printable(name),
         },
       };
     }),
@@ -302,11 +303,11 @@ const mediaUploadOperation = defineOperation({
       }
       const data = await wholeFile(chunks());
       // Read once here, and held to the plan the run went ahead on: a file changed since is not
-      // the one that was planned, or approved.
+      // the one that was planned, or approved. The refusal names it printable, as the plan does.
       if (createHash("sha256").update(data).digest("hex") !== planned) {
         throw NextlyError.conflict({
           reason: "state",
-          message: `${name} changed since its upload was planned. Run the command again to plan the file as it is now.`,
+          message: `${printable(name)} changed since its upload was planned. Run the command again to plan the file as it is now.`,
         });
       }
       const tags = tagsOf(input.tags);

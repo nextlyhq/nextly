@@ -3,14 +3,20 @@
  * name is anyone's text, kept as given, and an escape sequence printed as it is acts on the
  * operator's terminal (it can retitle the window, hide text or move the cursor) instead of reading
  * as text. Each view is checked: the list's table, `get`'s lines, and a delete's plan and answer.
+ * A local file's name is printed the same way: an upload's plan, and its refusals, name it as
+ * text, while the file itself is still read by its real name.
  *
  * What separates these from plausible broken ones: escaping `get`'s lines alone leaves the list's
  * cells raw, and escaping the text views alone leaves the delete's plan raw; each case reaches one.
  */
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Nextly } from "../../../../direct-api/nextly";
-import type { OperationRunContext } from "../../../definition";
+import type { OperationPlan, OperationRunContext } from "../../../definition";
 import { MEDIA_READ_OPERATIONS } from "../read";
 import { MEDIA_WRITE_OPERATIONS } from "../write";
 
@@ -111,5 +117,53 @@ describe("media's terminal text", () => {
     const text = printed(remove.text?.(result as never, STYLE) ?? []);
     expect(text).toContain("owned");
     expect(text).not.toMatch(CONTROL);
+  });
+});
+
+describe("media upload's terminal text", () => {
+  let folder = "";
+  let hostileFile = "";
+
+  beforeAll(async () => {
+    folder = await mkdtemp(join(tmpdir(), "media-terminal-text-"));
+    // A name a file system allows: an escape, a bell, a newline and DEL are all legal in it.
+    hostileFile = join(folder, `menu\u001b]0;owned\u0007\nline\u007f.pdf`);
+    await writeFile(hostileFile, "%PDF-1.4\n");
+  });
+
+  afterAll(async () => {
+    await rm(folder, { recursive: true, force: true });
+  });
+
+  it("names the local file in an upload's plan with no control character, and still reads it", async () => {
+    const upload = operation("media.upload");
+    const plan = await upload.plan?.(CONTEXT, { file: hostileFile } as never);
+    const planText = printed([
+      ...(plan?.steps ?? []),
+      String(plan?.summary?.detail ?? ""),
+    ]);
+    expect(planText).toContain("owned");
+    expect(planText).not.toMatch(CONTROL);
+    // The file was found and read by its real name: the plan holds its content's hash.
+    expect(plan?.target.sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("names the local file in an upload's refusals with no control character", async () => {
+    const upload = operation("media.upload");
+    const missing = await upload
+      .plan?.(CONTEXT, { file: `${hostileFile}.gone` } as never)
+      .catch((error: unknown) => error);
+    expect(String((missing as Error).message)).toContain("owned");
+    expect(String((missing as Error).message)).not.toMatch(CONTROL);
+
+    // A run bound to a plan of other bytes is refused as changed, naming the file.
+    const otherPlan = {
+      target: { sha256: "0".repeat(64) },
+    } as unknown as OperationPlan;
+    const changed = await upload
+      .run({ ...CONTEXT, plan: otherPlan }, { file: hostileFile } as never)
+      .catch((error: unknown) => error);
+    expect(String((changed as Error).message)).toContain("owned");
+    expect(String((changed as Error).message)).not.toMatch(CONTROL);
   });
 });
