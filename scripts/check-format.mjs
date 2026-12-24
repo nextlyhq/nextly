@@ -23,12 +23,12 @@
  * paths, so the repository's settings and its `.prettierignore` decide what
  * "formatted" means, as they do at commit time.
  *
- * ## Only what the pull request adds or changes
+ * ## Only what a pull request adds or changes
  *
- * A file the pull request does not touch never fails it: formatting someone
+ * A file a pull request does not touch never fails it: formatting someone
  * else's file is not its author's job. Deleted files have nothing left to
- * check, and a file only RENAMED keeps its content, so it is not this pull
- * request's formatting either. A rename that also edits the file is checked.
+ * check, and a file only RENAMED keeps its content, so its formatting is not
+ * new either. A rename that also edits the file is checked.
  *
  * `--all` checks every tracked file instead, for the one-time pass that formats
  * what is already on the default branch, and to confirm afterwards that

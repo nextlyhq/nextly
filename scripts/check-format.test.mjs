@@ -9,7 +9,7 @@
  *   lint-staged itself, running the real `lint-staged.config.mjs` with a
  *   recording `prettier` first on the PATH, so the answer is whatever the hook
  *   would actually hand Prettier;
- * - what the pull request "adds or changes" is checked in a real repository,
+ * - what a pull request "adds or changes" is checked in a real repository,
  *   with real commits, through the script's own command line;
  * - "formatted" is whatever the repository's Prettier settings say, shown by a
  *   setting that turns one verdict around;
