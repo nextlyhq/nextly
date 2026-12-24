@@ -472,6 +472,21 @@ describe("the plugin routes in the document", () => {
     }),
     // Declares nothing of what reaching it takes, so every caller is refused it.
     acme("/plugins/acme/hidden", { method: "GET" }),
+    // Two methods of one path, each naming its value as it likes.
+    acme("/plugins/acme/parts/:partId", { method: "GET", public: true }),
+    acme("/plugins/acme/parts/:id", {
+      method: "DELETE",
+      requiredPermission: "delete-acme-parts",
+    }),
+    // Fixed permissions the parts of a slug cannot say alone: a resource named `entity`, and none.
+    acme("/plugins/acme/entity", {
+      method: "GET",
+      requiredPermission: "read-entity",
+    }),
+    acme("/plugins/acme/export", {
+      method: "POST",
+      requiredPermission: "export",
+    }),
     // Refuses a write carrying a cookie: a key is the only way to write.
     acme("/plugins/acme/imports", {
       method: "POST",
@@ -613,6 +628,34 @@ describe("the plugin routes in the document", () => {
     )["2XX"];
     expect(undescribed?.content).toBeUndefined();
     expect(at("GET", "/plugins/acme/items")?.requestBody).toBeUndefined();
+  });
+
+  it("writes a plugin route's fixed permission back exactly as it declares it", () => {
+    // Not core's `{entity}`, the collection or Single a path names, and not `export-`.
+    expect(at("GET", "/plugins/acme/entity")?.["x-nextly-permission"]).toBe(
+      "read-entity"
+    );
+    expect(at("POST", "/plugins/acme/export")?.["x-nextly-permission"]).toBe(
+      "export"
+    );
+  });
+
+  it("places paths alike but for their values' names in one path item, named as the first", () => {
+    expect(
+      Object.keys(pluginPaths["/plugins/acme/parts/{partId}"] ?? {})
+    ).toEqual(["get", "delete"]);
+    expect(pluginPaths["/plugins/acme/parts/{id}"]).toBeUndefined();
+    const removal = at("DELETE", "/plugins/acme/parts/{partId}");
+    expect(
+      (removal?.parameters as { name: string; in: string }[]).map(
+        parameter => `${parameter.in} ${parameter.name}`
+      )
+    ).toEqual(["path partId"]);
+    // No two of the document's paths are alike but for their values' names.
+    const shapes = Object.keys(pluginPaths).map(path =>
+      path.replace(/\{[^}]+\}/g, "{}")
+    );
+    expect(new Set(shapes).size).toBe(shapes.length);
   });
 
   it("holds a plugin route's writes carrying a cookie to this site as the route says", () => {

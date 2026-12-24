@@ -65,6 +65,12 @@ export type RestAuth =
       readonly anyOf?: readonly string[];
       readonly visitor?: true;
       readonly person?: true;
+      /**
+       * A plugin route's permission exactly as it declares it, which is the one the dispatcher
+       * asks for: its resource may be named `entity`, which `target` reads as the path's own, or
+       * it may have none at all.
+       */
+      readonly declared?: string;
     }
   | {
       readonly kind: "checked-when-called";

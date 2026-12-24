@@ -51,7 +51,12 @@ function pluginRouteAuth(route: PluginRoute): RestAuth {
   }
   if (typeof route.requiredPermission === "string") {
     const { action, resource } = parsePermissionSlug(route.requiredPermission);
-    return { kind: "permission", action, target: resource };
+    return {
+      kind: "permission",
+      action,
+      target: resource,
+      declared: route.requiredPermission,
+    };
   }
   if (route.requiredPermission !== undefined || route.checksAccess === true) {
     return { kind: "checked-when-called", signedIn: true };

@@ -226,7 +226,9 @@ function permissionSecurityOf(
       { session: [] },
       ...(auth.person === true ? [] : [{ apiKey: [] }]),
     ],
-    permission: actions.map(action => `${action}-${target}`).join(" or "),
+    permission:
+      auth.declared ??
+      actions.map(action => `${action}-${target}`).join(" or "),
   };
 }
 
@@ -254,9 +256,28 @@ export function openApiPath(path: readonly string[]): string {
 export function documentAddressOf(
   operation: Pick<DeclaredOperation, "verb" | "path">
 ): string {
-  return `${operation.verb} /${operation.path
-    .map(part => (isValueSegment(part) ? "{}" : part))
-    .join("/")}`;
+  return `${operation.verb} ${pathShapeOf(operation.path)}`;
+}
+
+/** A path with each value as any value: the paths OpenAPI reads as one. */
+function pathShapeOf(path: readonly string[]): string {
+  return `/${path.map(part => (isValueSegment(part) ? "{}" : part)).join("/")}`;
+}
+
+/**
+ * The path an operation is placed at: the first one placed of its shape. OpenAPI forbids two
+ * paths alike but for their values' names (`/items/{id}` and `/items/{itemId}`), so such
+ * operations share one path item, each one's parameters named as that path names them.
+ */
+function placedPathOf(
+  operation: DeclaredOperation,
+  byShape: Map<string, readonly string[]>
+): readonly string[] {
+  const shape = pathShapeOf(operation.path);
+  const placed = byShape.get(shape);
+  if (placed !== undefined) return placed;
+  byShape.set(shape, operation.path);
+  return operation.path;
 }
 
 /** The parameters of an operation: its path's values, then its declared query's properties. */
@@ -475,6 +496,7 @@ export function buildOpenApiDocument(
   const gatedUrl = options.serverUrl ?? DEFAULT_SERVER_URL;
   const paths: Record<string, Record<string, unknown>> = {};
   const placed = new Map<string, string>();
+  const byShape = new Map<string, readonly string[]>();
   for (const operation of operations) {
     if (operation.internal === true) continue;
     // One operation of a method at a path: a second would replace the first without a word.
@@ -490,11 +512,18 @@ export function buildOpenApiDocument(
       });
     }
     placed.set(address, operation.id);
-    const path = openApiPath(operation.path);
+    const placedPath = placedPathOf(operation, byShape);
+    const path = openApiPath(placedPath);
     const verb = operation.verb.toLowerCase();
     paths[path] = {
       ...(paths[path] ?? {}),
-      [verb]: operationObject(operation, gatedUrl, ["paths", path, verb]),
+      [verb]: operationObject(
+        placedPath === operation.path
+          ? operation
+          : { ...operation, path: placedPath },
+        gatedUrl,
+        ["paths", path, verb]
+      ),
     };
   }
   const errorContent = {
