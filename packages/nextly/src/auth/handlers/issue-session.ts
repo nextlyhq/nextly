@@ -362,7 +362,7 @@ export async function mintSession(
       : {}),
   });
 
-  const cookies = sessionCookies(accessToken, rawRefreshToken, deps);
+  const cookies = await sessionCookies(accessToken, rawRefreshToken, deps);
 
   return {
     cookies,

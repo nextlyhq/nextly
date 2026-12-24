@@ -1,10 +1,10 @@
 import { respondAction } from "../../api/response-shapes";
 import type { PluginContext } from "../../plugins/plugin-context";
-import { clearAccessTokenCookie } from "../cookies/access-token-cookie";
 import {
   readRefreshTokenCookie,
   clearRefreshTokenCookies,
 } from "../cookies/refresh-token-cookie";
+import { clearSessionCookieSet } from "../cookies/session-cookies";
 import {
   clearCsrfCookie,
   readCsrfCookie,
@@ -67,7 +67,7 @@ export async function handleLogout(
   }
 
   const clearCookies = [
-    clearAccessTokenCookie(),
+    ...clearSessionCookieSet(),
     ...clearRefreshTokenCookies(),
     clearCsrfCookie(),
   ];

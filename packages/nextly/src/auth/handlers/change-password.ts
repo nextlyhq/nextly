@@ -10,8 +10,8 @@
 import { respondAction } from "../../api/response-shapes";
 import type { AuditLogWriter } from "../../domains/audit/audit-log-writer";
 import { getTrustedClientIp } from "../../utils/get-trusted-client-ip";
-import { clearAccessTokenCookie } from "../cookies/access-token-cookie";
 import { clearRefreshTokenCookies } from "../cookies/refresh-token-cookie";
+import { clearSessionCookieSet } from "../cookies/session-cookies";
 import { readCsrfCookie, readCsrfFromRequest } from "../csrf/csrf-cookie";
 import { validateCsrf } from "../csrf/validate";
 import { getSession } from "../session/get-session";
@@ -97,7 +97,7 @@ export async function handleChangePassword(
   });
 
   const clearCookies = [
-    clearAccessTokenCookie(),
+    ...clearSessionCookieSet(),
     ...clearRefreshTokenCookies(),
   ];
 

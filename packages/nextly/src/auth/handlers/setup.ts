@@ -767,7 +767,7 @@ export async function handleSetup(
     metadata: { strategy: SETUP_STRATEGY },
   });
 
-  const cookies = sessionCookies(accessToken, rawRefreshToken, deps);
+  const cookies = await sessionCookies(accessToken, rawRefreshToken, deps);
 
   // Action message is "Setup complete." plus the freshly-issued user +
   // tokens (spec §7.6). Tokens still travel as HttpOnly cookies;

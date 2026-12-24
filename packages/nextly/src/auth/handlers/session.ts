@@ -19,11 +19,11 @@ import { respondData } from "../../api/response-shapes";
 import { wholeSecondExpiry } from "../../domains/auth/services/token-account-binding";
 import type { PluginContext } from "../../plugins/plugin-context";
 import { consoleLogger } from "../../shared/types";
+import { readAccessTokenCookie } from "../cookies/access-token-cookie";
 import {
-  clearAccessTokenCookie,
-  readAccessTokenCookie,
-} from "../cookies/access-token-cookie";
-import { sessionCookies } from "../cookies/session-cookies";
+  clearSessionCookieSet,
+  sessionCookies,
+} from "../cookies/session-cookies";
 import { buildClaims } from "../jwt/claims";
 import { signAccessToken } from "../jwt/sign";
 import type { AuthHookRegistry } from "../pipeline/hooks";
@@ -202,7 +202,7 @@ export async function handleSession(
   // branch, which bypasses refresh.
   const clearCookies: string[] = [];
   if (failureReason === "invalid" || failureReason === "user_gone") {
-    clearCookies.push(clearAccessTokenCookie());
+    clearCookies.push(...clearSessionCookieSet());
   }
 
   const code = failureReason === "expired" ? "TOKEN_EXPIRED" : "AUTH_REQUIRED";
@@ -313,7 +313,7 @@ async function attemptDevAutoLogin(
     ),
   });
 
-  const cookies = sessionCookies(accessToken, rawRefreshToken, deps);
+  const cookies = await sessionCookies(accessToken, rawRefreshToken, deps);
 
   // Match the `respondData({ user, accessToken })` shape that the
   // authenticated `handleSession` branch returns above so SDK clients

@@ -10,12 +10,14 @@ import { getNextlyLogger } from "../../observability/logger";
 import type { PluginContext } from "../../plugins/plugin-context";
 import type { AuthUser } from "../../types/auth";
 import { getTrustedClientIp } from "../../utils/get-trusted-client-ip";
-import { clearAccessTokenCookie } from "../cookies/access-token-cookie";
 import {
   readRefreshTokenCookie,
   clearRefreshTokenCookies,
 } from "../cookies/refresh-token-cookie";
-import { sessionCookies } from "../cookies/session-cookies";
+import {
+  clearSessionCookieSet,
+  sessionCookies,
+} from "../cookies/session-cookies";
 import { clearCsrfCookie } from "../csrf/csrf-cookie";
 import { buildClaims } from "../jwt/claims";
 import { signAccessTokenWithExpiry } from "../jwt/sign";
@@ -201,7 +203,7 @@ export async function handleRefresh(
     if (rotated instanceof Response) return rotated;
     const newRawToken = rotated.rawToken;
 
-    const cookies = sessionCookies(accessToken, newRawToken, deps);
+    const cookies = await sessionCookies(accessToken, newRawToken, deps);
 
     // Silent rotation per spec §7.6, no `message`. Body surfaces the
     // freshly-rotated tokens so non-cookie clients (mobile / SDK) can
@@ -377,7 +379,7 @@ function denyWithoutClearing(message: string): Response {
  */
 function clearAndDeny(message: string): Response {
   const clearCookies = [
-    clearAccessTokenCookie(),
+    ...clearSessionCookieSet(),
     ...clearRefreshTokenCookies(),
     clearCsrfCookie(),
   ];
