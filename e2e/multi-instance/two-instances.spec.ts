@@ -10,6 +10,11 @@
  * is the expiry reaching that instance rather than a read that was never
  * cached.
  *
+ * With Cache Components on, a `"use cache: remote"` read is cached too, with
+ * the fixture's `next.config` naming only `cacheHandlers.default`, as Nextly's
+ * guide does: under `next start` no host supplies a remote cache, and Nextly's
+ * handler serves the remote kind.
+ *
  * @module multi-instance/two-instances
  */
 import { expect, test } from "@playwright/test";
@@ -22,7 +27,11 @@ import {
   servedWithin,
   useLeg,
 } from "./checks";
+import { REMOTE_FILL_KIND } from "./fixture/lib/remote-fill";
 import { WRITE_SECRET, type Leg } from "./instances";
+
+/** The route answering the token of the fixture's `"use cache: remote"` read. */
+const REMOTE_READ_ROUTE = "/api/remote-read";
 
 /**
  * How soon the other instance must serve a write. The handlers ask the
@@ -174,6 +183,28 @@ for (const leg of LEGS) {
           )
         )
       );
+    });
+
+    test('a "use cache: remote" read is served from the cache on its second call, with only cacheHandlers.default set', async ({
+      request,
+    }) => {
+      test.skip(
+        !leg.cacheComponents,
+        'no "use cache: remote" with Cache Components off'
+      );
+      const { a, b } = running();
+      for (const instance of [a, b]) {
+        const fillsBefore = loggedKind(instance, REMOTE_FILL_KIND);
+        const first = await noteOn(request, instance, REMOTE_READ_ROUTE);
+        const second = await noteOn(request, instance, REMOTE_READ_ROUTE);
+        // Each fill makes a new token and logs a line: a second call served
+        // from the cache gives the first token back and runs no fill.
+        expect(second, `instance ${instance.name}`).toBe(first);
+        expect(
+          loggedKind(instance, REMOTE_FILL_KIND) - fillsBefore,
+          `fills on instance ${instance.name}`
+        ).toBe(1);
+      }
     });
 
     test("neither instance warns that the cache handlers are not shared", () => {

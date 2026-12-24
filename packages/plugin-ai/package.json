@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-ai",
-  "version": "0.0.2-alpha.105",
+  "version": "0.0.2-alpha.105.1",
   "description": "AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
   "nextly": {
     "format": 1,
     "displayName": "AI",
-    "core": ">=0.0.2-alpha.105",
+    "core": ">=0.0.2-alpha.105.1",
     "databases": [
       "postgresql",
       "mysql",
@@ -165,9 +165,9 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@nextlyhq/admin": "0.0.2-alpha.105",
+    "@nextlyhq/admin": "0.0.2-alpha.105.1",
     "@nextlyhq/plugin-sdk": "workspace:*",
-    "nextly": "0.0.2-alpha.105",
+    "nextly": "0.0.2-alpha.105.1",
     "react": "^19.3.0"
   },
   "peerDependenciesMeta": {

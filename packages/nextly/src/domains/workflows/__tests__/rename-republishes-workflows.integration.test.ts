@@ -20,7 +20,9 @@
  * - a publish addressed to the earlier slug while the workflows are judged again is refused, where
  *   a read of that slug made while the rename was uncommitted kept the earlier row in the cache;
  * - a release's approval check holds a member of an entity the judgement has not judged, as the
- *   gate refuses its publish, naming the workflow its row names.
+ *   gate refuses its publish, naming the workflow its row names;
+ * - a change to the live copy of such an entity outside a publish (a field rewrite) is refused by
+ *   the gate, as a publish is, and one to a collection with no workflow is let through.
  *
  * What would separate a sound rename from a broken one: the workflow left on the old slug, so the
  * gate finds none under the new one and lets an unapproved draft through; a refresh that removes
@@ -339,6 +341,10 @@ describe.each(getConfiguredTestDialects())(
       const withoutReview = await gate().refusals(
         question(id, { withoutReview: { reason: "Urgent fix" } })
       );
+      // A publish that writes values beside its status, on the early ask and under the lock.
+      const writing = question(id, { writtenKeys: ["title"] });
+      const writtenEarly = await gate().refusals(writing);
+      const writtenLocked = await verdictOn(writing);
       const unpublish = await verdictOn(
         question(id, {
           direction: "unpublish",
@@ -354,6 +360,8 @@ describe.each(getConfiguredTestDialects())(
       expect(early).toEqual([held]);
       expect(locked.refusals).toEqual([held]);
       expect(withoutReview).toEqual([held]);
+      expect(writtenEarly).toEqual([held]);
+      expect(writtenLocked.refusals).toEqual([held]);
       expect(unpublish.refusals).toEqual([]);
       expect(await publishing(NOTES_RENAMED, id)).toMatchObject(NOT_APPROVED);
       expect(await statusOf(NOTES_RENAMED, id)).toBe("draft");
@@ -607,6 +615,46 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await gate().refusals(asked)).toEqual([held]);
       expect((await verdictOn(asked)).refusals).toEqual([held]);
+    });
+
+    it("refuses a change to the live copy outside a publish where the judgement has not judged its entity", async () => {
+      await boot(dialect);
+      const note = await draftOf(NOTES);
+      const open = await draftOf(OPEN);
+      const before = currentWorkflowJudgement();
+      await renameCollection(NOTES, NOTES_RENAMED);
+      publishWorkflowJudgement(before);
+      // The gate's ask for a change written straight to a live copy (a field rewrite), on the
+      // change's transaction, as trusted code makes one with no publish without review.
+      const liveChange = (slug: string, entryId: string) =>
+        app()
+          .adapter.transaction(async tx => {
+            await gate().refuseLiveChange?.(tx, {
+              scope: { kind: "collection", slug },
+              entryId,
+              part: { kind: "shared" },
+              caller: { kind: "trusted" },
+            });
+          })
+          .then(
+            () => "let through",
+            (error: unknown) => error
+          );
+
+      expect(await liveChange(NOTES_RENAMED, note)).toMatchObject({
+        statusCode: 400,
+        publicData: {
+          errors: [
+            expect.objectContaining({
+              path: "shared",
+              code: "NOT_APPROVED",
+              message: expect.stringContaining('"review"'),
+            }),
+          ],
+        },
+      });
+      // The control: a collection with no workflow lets its live copy change.
+      expect(await liveChange(OPEN, open)).toBe("let through");
     });
   }
 );

@@ -408,6 +408,17 @@ export interface RewriteInTx {
   staleWrite: StaleWriteHolder;
   grants: () => Promise<CallerGrants>;
   actor: RequestActor;
+  /**
+   * For a rewrite of a shared field of a translated entry, how it is judged while a language other
+   * than the default is live: the person's update and publish told every language, asked before
+   * the transaction (`refusal`, null where they allow it or for the system), and whether the
+   * entry's languages keep a status of their own to read which are live. Absent for a translated
+   * field, or an entry that keeps no translations.
+   */
+  sharedRewrite?: {
+    refusal: CollectionServiceResult<unknown> | null;
+    languagesKeepStatus: boolean;
+  };
 }
 
 /** What an update of an entry is asked with. */

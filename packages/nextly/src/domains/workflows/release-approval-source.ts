@@ -147,6 +147,7 @@ async function scopeContent(
     ownStatuses,
     pendingByEntry,
     perLanguage,
+    localized: entity.localized === true,
     defaultLocale: localization?.defaultLocale ?? null,
   };
   return {
@@ -230,6 +231,8 @@ interface StoredParts {
   ownStatuses: ReadonlyMap<string, ReadonlyMap<string, string | null>>;
   pendingByEntry: ReadonlyMap<string, ReadonlySet<string | null>>;
   perLanguage: boolean;
+  /** Whether the scope keeps translations, as `pendingPartsOf` needs to place a draft's slot. */
+  localized: boolean;
   defaultLocale: string | null;
 }
 
@@ -257,7 +260,7 @@ function partContentOf(
     });
   // Pending as the publish gate reads the same drafts (`pendingPartsOf`): the shared part only
   // where a draft's slot holds it, which a language's draft kept by part does not.
-  return { live, pending: pendingPartsOf(pending)(part) };
+  return { live, pending: pendingPartsOf(pending, stored.localized)(part) };
 }
 
 /**
