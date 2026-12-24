@@ -240,7 +240,7 @@ export async function reviewStateOf(
   const dialect = adapter.getCapabilities().dialect;
   const read = await adapter.transaction(async tx => {
     const states = await readDocumentReviewStates(tx, document);
-    const pending = await pendingPartsOn(tx, document);
+    const pending = await pendingPartsOn(tx, document, table.localized);
     const moves = await lastMovesOn(tx, dialect, document);
     // Every part's version under review from one read of the history, whatever the part count.
     const newestByLocale = await newestVersionNoPerLocale(

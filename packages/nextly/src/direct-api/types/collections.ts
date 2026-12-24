@@ -884,6 +884,11 @@ interface RewriteFieldArgsBase
   set: FieldRewriteValue;
   /** Why, kept in the document's history. */
   reason: string;
+  /**
+   * A publish without review, with its reason: needed to change the live copy
+   * of a document under a workflow, which no approval covers.
+   */
+  withoutReview?: { reason: string };
 }
 
 /**

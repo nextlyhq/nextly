@@ -27,6 +27,9 @@ import {
   type ManifestEntry,
 } from "../../domains/field-groups/migration/manifest";
 import { recordedAITasks } from "../../domains/ai/ai-task-list";
+import { CollectionRegistryService } from "../../domains/collections/services/collection-registry-service";
+import { FieldGroupRegistryService } from "../../domains/field-groups/services/field-group-registry-service";
+import { SingleRegistryService } from "../../domains/singles/services/single-registry-service";
 import { MIGRATION_MARKER_VERSION } from "../../domains/field-groups/migration/state";
 import { TTYRequiredError } from "../../domains/schema/pipeline/prompt-dispatcher/errors";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
@@ -2792,6 +2795,65 @@ describe("reloadNextlyConfig", () => {
     consoleSpy.mockRestore();
   });
 
+  it("names a rename of a Single's column an earlier release named with a leading underscore", async () => {
+    loadConfigSpy.mockResolvedValue({
+      config: {
+        collections: [
+          {
+            slug: "posts",
+            tableName: "dc_posts",
+            fields: [{ name: "summary", type: "text" }],
+          },
+        ],
+      },
+    });
+    introspectSpy.mockResolvedValue(
+      liveSnapshot("dc_posts", [
+        ...reservedColumns("dc_posts"),
+        { name: "body", type: "text", nullable: true },
+      ])
+    );
+    // The refusal as the terminal dispatcher throws it: its pairs ride on it, and the apply hands
+    // the error back as the failure's details.
+    const refusal = new TTYRequiredError(
+      "Schema change needs confirmation.\n2 rename candidate(s): body -> summary on dc_posts, _site_title -> site_title on single_site_settings",
+      [
+        { tableName: "dc_posts", fromColumn: "body", toColumn: "summary" },
+        {
+          tableName: "single_site_settings",
+          fromColumn: "_site_title",
+          toColumn: "site_title",
+        },
+      ]
+    );
+    pipelineApplySpy.mockResolvedValue({
+      success: false,
+      statementsExecuted: 0,
+      renamesApplied: 0,
+      error: {
+        code: "CONFIRMATION_REQUIRED_NO_TTY",
+        message: refusal.message,
+        details: refusal,
+      },
+    });
+    const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { reloadNextlyConfig } = await import("../reload-config");
+    await reloadNextlyConfig({ resolver: buildResolver() });
+
+    const warningArg = consoleSpy.mock.calls[0]?.[0] as string;
+    expect(warningArg).toContain("Schema change needs your confirmation");
+    // One line, for the Single's pair only: `body -> summary` is an ordinary rename.
+    const hints = warningArg
+      .split("\n")
+      .filter(line => line.includes("leading underscore"));
+    expect(hints).toHaveLength(1);
+    expect(hints[0]).toContain("single_site_settings._site_title");
+    expect(hints[0]).not.toContain("dc_posts");
+
+    consoleSpy.mockRestore();
+  });
+
   it("passes the injected dispatcher straight into the pipeline", async () => {
     loadConfigSpy.mockResolvedValue({
       config: {
@@ -2828,6 +2890,99 @@ describe("reloadNextlyConfig", () => {
       promptDispatcher: PromptDispatcher;
     };
     expect(deps.promptDispatcher).toBe(fakeDispatcher);
+  });
+
+  it("hands the push a drop judgement that names a Single column an earlier release made under the wrong name", async () => {
+    // A reload given no dispatcher builds one from the Singles it reloaded and constructs the push
+    // with it, so the dispatcher asked here is the one the push holds: a reload that stopped
+    // building it from those Singles, or stopped handing it over, fails. A translated Single, laid
+    // out as every installation lays its Singles out: `HeroText` is read from the translations
+    // table, and the main table's `_hero_text` is one the push plans to drop. A Single without a
+    // slug rides along, as a config mid-edit can hold one, and names nothing. `views` stays on the
+    // main table, which lacks it, so the reload has a change to push and constructs the push.
+    loadConfigSpy.mockResolvedValue({
+      config: {
+        singles: [
+          { fields: [{ name: "Other", type: "text" }] },
+          {
+            slug: "site-settings",
+            localized: true,
+            fields: [
+              { name: "HeroText", type: "text" },
+              { name: "views", type: "number" },
+            ],
+          },
+        ],
+      },
+    });
+    introspectSpy.mockResolvedValue(
+      buildSnapshot([
+        {
+          name: "single_site_settings",
+          columns: reservedColumns("single_site_settings"),
+        },
+      ])
+    );
+    // The registry records no translated entity yet, so nothing is leaving translation: a reload
+    // with a translated entity reads it before the push, and this file's adapter answers no query.
+    const recordedShapes = [
+      CollectionRegistryService,
+      SingleRegistryService,
+      FieldGroupRegistryService,
+    ].map(service =>
+      vi
+        .spyOn(service.prototype, "getAllTranslationShapes")
+        .mockResolvedValue([])
+    );
+    const { reloadNextlyConfig } = await import("../reload-config");
+    try {
+      await reloadNextlyConfig({
+        resolver: buildResolver({
+          singleSyncResult: {
+            created: [],
+            updated: ["site-settings"],
+            unchanged: [],
+          },
+        }),
+      });
+    } finally {
+      for (const spy of recordedShapes) spy.mockRestore();
+    }
+
+    expect(pipelineCtorSpy).toHaveBeenCalledTimes(1);
+    const deps = pipelineCtorSpy.mock.calls[0]?.[0] as {
+      promptDispatcher: PromptDispatcher;
+    };
+    const dispatcher = deps.promptDispatcher;
+
+    // Asked, with nobody to answer, about that drop.
+    const refusal = await dispatcher
+      .dispatch({
+        candidates: [],
+        events: [
+          {
+            id: "destructive_drop:single_site_settings._hero_text",
+            kind: "destructive_drop",
+            tableName: "single_site_settings",
+            columnName: "_hero_text",
+            columnType: "text",
+            tableRowCount: 1,
+            applicableResolutions: ["confirm_drop", "abort"],
+          },
+        ],
+        classification: "interactive",
+        channel: "terminal",
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as Error
+      );
+
+    // Listed without a count, as the event carries none here.
+    expect(refusal?.message).toContain(
+      "column single_site_settings._hero_text: "
+    );
+    expect(refusal?.message).toContain("under the wrong name");
   });
 
   describe("component support", () => {

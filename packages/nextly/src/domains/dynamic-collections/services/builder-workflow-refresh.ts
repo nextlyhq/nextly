@@ -5,6 +5,8 @@
  * are seeded; and review state follows, as a deploy's does (a workflow added or changed starts
  * every unpublished part at its first stage, a removed one has its review state removed and
  * recorded). A deploy reaches the same state through `nextly migrate` and the start after it.
+ * A rename of a collection or Single takes effect the same way, once it commits
+ * (`renameEntity`), so the workflow follows the entity to its new slug in that process too.
  *
  * @module domains/dynamic-collections/services/builder-workflow-refresh
  */
@@ -23,25 +25,49 @@ import type { ConfiguredComponent } from "../../workflows/registry";
  * from the Schema Builder, or fallen back from, as published). Any save of such an entity, whatever
  * it changes, is refreshed: a row whose workflow no judgement has read yet, such as one a deploy
  * wrote, takes effect at its next save.
+ *
+ * A rename (`renamedFrom`) is asked under both slugs, since the judgement in force names the entity
+ * by the one it had. It hands no row, so its Builder row is read under the new slug: one naming a
+ * workflow the judgement has not judged there (`unjudgedBuilderWorkflow`, the question the publish
+ * gate asks) bears on it too.
  */
 async function saveTouchesWorkflow(
   body: unknown,
-  entity: { kind: "collection" | "single"; slug: string; workflow?: unknown }
+  entity: {
+    kind: "collection" | "single";
+    slug: string;
+    workflow?: unknown;
+    renamedFrom?: string;
+  }
 ): Promise<boolean> {
   if (sentWorkflow(body) !== undefined || namesWorkflow(entity.workflow)) {
     return true;
   }
-  const { workflowAttachedTo, workflowFallbackOf } = await import(
-    "../../workflows/registry"
+  const registry = await import("../../workflows/registry");
+  const slugs =
+    entity.renamedFrom === undefined
+      ? [entity.slug]
+      : [entity.renamedFrom, entity.slug];
+  const namedBefore = slugs.some(slug => {
+    const attached = registry.workflowAttachedTo(entity.kind, slug);
+    const setInBuilder =
+      entity.kind === "collection"
+        ? attached?.setInBuilder?.collections
+        : attached?.setInBuilder?.singles;
+    return (
+      setInBuilder?.includes(slug) === true ||
+      registry.workflowFallbackOf(entity.kind, slug) !== null
+    );
+  });
+  if (namedBefore || entity.renamedFrom === undefined) return namedBefore;
+  const { unjudgedBuilderWorkflow } = await import(
+    "../../workflows/unjudged-builder-workflow"
   );
-  const attached = workflowAttachedTo(entity.kind, entity.slug);
-  const setInBuilder =
-    entity.kind === "collection"
-      ? attached?.setInBuilder?.collections
-      : attached?.setInBuilder?.singles;
   return (
-    setInBuilder?.includes(entity.slug) === true ||
-    workflowFallbackOf(entity.kind, entity.slug) !== null
+    (await unjudgedBuilderWorkflow(registry.currentWorkflowJudgement(), {
+      kind: entity.kind,
+      slug: entity.slug,
+    })) !== null
   );
 }
 
@@ -89,6 +115,17 @@ async function refreshBuilderWorkflows(
     configPath,
     { components: config.fieldGroups ?? [] }
   );
+  // Neither published nor followed where a Builder registry could not be read, as a start holds
+  // its own follow back (`workflowFollowHeldBack`): the entities that registry holds are unknown,
+  // so following would remove their review state as though their workflows had been taken away.
+  // The strict read above already refuses such a registry; this keeps a judgement that names one
+  // from ever being acted on here. The judgement in force stays, and the next start judges again.
+  if (registry.workflowFollowHeldBack(judgement)) {
+    logger.warn(
+      `The review workflows were not judged again, since ${(judgement.builderRowsUnread ?? []).join(", ")} could not be read. They take effect at the next start.`
+    );
+    return;
+  }
   for (const fallback of judgement.fallbacks) {
     logger.warn(
       registry.workflowFallbackWarning(
@@ -114,7 +151,7 @@ async function refreshBuilderWorkflows(
 /**
  * After a Builder save of an entity that names a workflow, before the save or after it
  * (`saveTouchesWorkflow`), refresh the workflows with the services the save ran with. Nothing
- * where the services are not registered.
+ * where the services are not registered. A rename asks the same, with the slug it moved from.
  */
 export async function refreshAfterBuilderSave(
   body: unknown,
@@ -123,9 +160,11 @@ export async function refreshAfterBuilderSave(
     slug: string;
     /** The workflow the entity's row names as saved, where the caller has the row. */
     workflow?: unknown;
+    /** The slug a rename moved the entity from: the one the judgement in force names it by. */
+    renamedFrom?: string;
   }
 ): Promise<void> {
-  if (entity.slug === "" || !(await saveTouchesWorkflow(body, entity))) return;
+  if (entity.slug === "") return;
   const { container } = await import("../../../di/container");
   if (!container.has("adapter")) return;
   const logger = container.has("logger")
@@ -133,6 +172,9 @@ export async function refreshAfterBuilderSave(
     : undefined;
   const warn = (message: string) => logger?.warn?.(message);
   try {
+    // Inside the guard: a rename's question reads its registry row, and a read that fails after
+    // the change has committed is the next start's to settle, never the change's answer.
+    if (!(await saveTouchesWorkflow(body, entity))) return;
     await refreshBuilderWorkflows(
       container.get<DrizzleAdapter>("adapter"),
       entity,

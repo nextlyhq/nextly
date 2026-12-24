@@ -196,3 +196,74 @@ describe("promptRenames - a cancel", () => {
     expect(process.exit).not.toHaveBeenCalled();
   });
 });
+
+describe("promptRenames - a field with more than one candidate", () => {
+  // Two fields removed and two added on one table: every removed field is offered with every added
+  // one, so four questions for at most two renames, and which old field a new one continues cannot
+  // be told from their names.
+  const pairs = (
+    table: string,
+    from: readonly string[],
+    to: readonly string[]
+  ): RenameCandidate[] =>
+    from.flatMap(f =>
+      to.map(t =>
+        candidate({
+          tableName: table,
+          fromColumn: f,
+          toColumn: t,
+          fromType: "text",
+          toType: "text",
+          preservesValues: true,
+          valueChangeReason: undefined,
+        })
+      )
+    );
+  const asked = () =>
+    confirm.mock.calls.map(
+      call => (call[0] as { message: string; initialValue: boolean }).message
+    );
+
+  it("asks nothing more of a field once it has been paired", async () => {
+    // Accepting `author` → `reviewer`, the first asked, pairs both: `author` → `writer` and
+    // `editor` → `reviewer` are not asked, and `editor` → `writer` still is.
+    confirm.mockResolvedValue(true);
+    const decisions = await promptRenames(
+      pairs("dc_posts", ["author", "editor"], ["reviewer", "writer"])
+    );
+
+    expect(asked()).toHaveLength(2);
+    expect(asked()[0]).toContain("dc_posts.author → dc_posts.reviewer");
+    expect(asked()[1]).toContain("dc_posts.editor → dc_posts.writer");
+    expect(
+      decisions
+        .filter(d => d.accepted)
+        .map(d => `${d.candidate.fromColumn}->${d.candidate.toColumn}`)
+    ).toEqual(["author->reviewer", "editor->writer"]);
+  });
+
+  it("suggests creating rather than renaming where a field has more than one candidate", async () => {
+    confirm.mockResolvedValue(false);
+    await promptRenames(
+      pairs("dc_posts", ["author", "editor"], ["reviewer", "writer"])
+    );
+
+    expect(confirm).toHaveBeenCalled();
+    for (const call of confirm.mock.calls) {
+      expect((call[0] as { initialValue: boolean }).initialValue).toBe(false);
+    }
+  });
+
+  it("still suggests the rename where each of its fields has that one candidate", async () => {
+    // One field per side on this table, whatever another table holds.
+    await promptRenames([
+      ...pairs("dc_posts", ["author"], ["writer"]),
+      ...pairs("dc_pages", ["title", "label"], ["heading", "caption"]),
+    ]);
+
+    const first = confirm.mock.calls[0]?.[0] as
+      | { initialValue: boolean }
+      | undefined;
+    expect(first?.initialValue).toBe(true);
+  });
+});
