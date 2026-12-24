@@ -22,11 +22,17 @@
  * table or before it is enumerated with no edit here, and refused unless an
  * exemption in `SESSION_WRITE_CHECK_EXEMPTIONS` covers it.
  *
+ * The handlers the package exports for an app to mount itself, read off its
+ * `exports` (every `nextly/api/*` entry), are sent the same writes: each
+ * write one exports, and each write a handler factory there makes, must be
+ * refused from an origin the app does not accept, and an exported write must
+ * refuse a `text/plain` body from the app's own origin.
+ *
  * Only the session's account check (answering yes) and the service boot and
  * dispatcher are stood in for: no request here reaches a route.
  */
 import { readdirSync, readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { afterAll, describe, expect, it, vi } from "vitest";
 
@@ -381,5 +387,167 @@ describe("the session-write checks reach every write the built-in router serves"
       "{}"
     );
     expect(sent.status).toBe(415);
+  });
+});
+
+type Handler = (request: Request, context: unknown) => Promise<Response>;
+
+/** The source module of every `nextly/api/*` entry the package exports. */
+function standaloneModules(): { subpath: string; file: string }[] {
+  const manifest = JSON.parse(source("../../../package.json")) as {
+    exports: Record<string, string | { import?: string }>;
+  };
+  return Object.entries(manifest.exports)
+    .filter(([subpath]) => subpath.startsWith("./api/"))
+    .map(([subpath, target]) => {
+      const built = typeof target === "string" ? target : (target.import ?? "");
+      const file = fileURLToPath(
+        new URL(
+          `../../${built.replace(/^\.\/dist\//, "").replace(/\.mjs$/, ".ts")}`,
+          import.meta.url
+        )
+      );
+      return { subpath, file };
+    });
+}
+
+/** The context a dynamic route's handler is handed, naming one of anything. */
+function routeContext(path: string[]) {
+  return {
+    params: Promise.resolve({ path, slug: "s-1", id: "id-1", name: "n-1" }),
+  };
+}
+
+async function sendTo(
+  handler: Handler,
+  verb: Write,
+  headers: Record<string, string>,
+  path: string[]
+): Promise<Sent> {
+  try {
+    const response = await handler(
+      new Request(`${OWN_ORIGIN}/admin/api/x`, {
+        method: verb,
+        headers,
+        body: "{}",
+      }),
+      routeContext(path)
+    );
+    const text = await response.text();
+    let code: string | undefined;
+    try {
+      code = (JSON.parse(text) as { error?: { code?: string } }).error?.code;
+    } catch {
+      code = undefined;
+    }
+    return { status: response.status, code };
+  } catch {
+    return { status: "threw" };
+  }
+}
+
+describe("the session-write checks reach every write handler the package exports", () => {
+  it("refuses each exported write from an origin the app does not accept, and a text/plain body from its own", async () => {
+    const cookie = await sessionCookie();
+    const modules = standaloneModules();
+    const writes: string[] = [];
+    const escaped: string[] = [];
+    for (const { subpath, file } of modules) {
+      const exported = (await import(pathToFileURL(file).href)) as Record<
+        string,
+        unknown
+      >;
+      for (const verb of WRITES) {
+        const handler = exported[verb];
+        if (typeof handler !== "function") continue;
+        writes.push(`${verb} ${subpath}`);
+        const crossSite = await sendTo(
+          handler as Handler,
+          verb,
+          { cookie, origin: OTHER_ORIGIN, "content-type": "application/json" },
+          ["id-1"]
+        );
+        if (crossSite.status !== 403 || crossSite.code !== "CSRF_FAILED") {
+          escaped.push(`${verb} ${subpath} cross-site -> ${crossSite.status}`);
+        }
+        const plain = await sendTo(
+          handler as Handler,
+          verb,
+          { cookie, origin: OWN_ORIGIN, "content-type": "text/plain" },
+          ["id-1"]
+        );
+        if (plain.status !== 415) {
+          escaped.push(`${verb} ${subpath} text/plain -> ${plain.status}`);
+        }
+      }
+    }
+    // The control: the manifest was read and its writes found, those every
+    // reader knows among them.
+    expect(modules.length).toBeGreaterThan(20);
+    expect(writes).toContain("POST ./api/email-templates");
+    expect(writes).toContain("DELETE ./api/collections-schema-detail");
+    expect(writes.length).toBeGreaterThanOrEqual(20);
+    // Every module known to export a write today is among those read.
+    const modulesWithWrites = new Set(writes.map(w => w.split(" ")[1]));
+    for (const known of [
+      "collections-schema",
+      "collections-schema-detail",
+      "field-groups",
+      "field-groups-detail",
+      "singles-detail",
+      "singles-schema-detail",
+      "email-providers",
+      "email-providers-detail",
+      "email-providers-test",
+      "email-providers-default",
+      "email-templates",
+      "email-templates-detail",
+      "email-templates-preview",
+      "email-templates-draft-preview",
+      "storage-upload-url",
+    ]) {
+      expect(modulesWithWrites, known).toContain(`./api/${known}`);
+    }
+    expect(escaped).toEqual([]);
+  });
+
+  it("refuses each write a handler factory there makes from an origin the app does not accept", async () => {
+    const cookie = await sessionCookie();
+    const writes: string[] = [];
+    const escaped: string[] = [];
+    for (const { subpath, file } of standaloneModules()) {
+      const exported = (await import(pathToFileURL(file).href)) as Record<
+        string,
+        unknown
+      >;
+      for (const [name, factory] of Object.entries(exported)) {
+        if (!/^create\w*Handlers$/.test(name) || typeof factory !== "function")
+          continue;
+        const made = (factory as (o: unknown) => Record<string, unknown>)({
+          requireAuth: true,
+        });
+        for (const verb of WRITES) {
+          const handler = made[verb];
+          if (typeof handler !== "function") continue;
+          writes.push(`${verb} ${subpath} ${name}`);
+          const sent = await sendTo(
+            handler as Handler,
+            verb,
+            {
+              cookie,
+              origin: OTHER_ORIGIN,
+              "content-type": "application/json",
+            },
+            verb === "POST" ? [] : ["id-1"]
+          );
+          if (sent.status !== 403 || sent.code !== "CSRF_FAILED") {
+            escaped.push(`${verb} ${subpath} ${name} -> ${sent.status}`);
+          }
+        }
+      }
+    }
+    // The control: the media handlers' writes are among them.
+    expect(writes).toContain("POST ./api/media-handlers createMediaHandlers");
+    expect(escaped).toEqual([]);
   });
 });

@@ -8,15 +8,21 @@
  * a browser that ignores the attribute. An API key carries no ambient cookie
  * and sends no browser origin, so it is exempt, as everywhere else.
  *
- * One check. The built-in REST router and the media handlers ask it of every
- * write they serve, before any work (`route-handler/request/session-write-checks`);
- * the routes that also ask it once their caller is known (an identity's
- * unlink, a person's Retry and Cancel of a background job, and the others)
- * ask the same decision of the same request, so the two cannot disagree.
+ * One check. The built-in REST router asks it of every write it serves,
+ * before any work (`route-handler/request/session-write-checks`), and so does
+ * `withErrorHandler`, which every route handler this package exports runs
+ * through, the media handlers and the `nextly/api/*` handlers among them. A
+ * project's own route asks it with {@link checkSessionWriteOrigin}, as the
+ * sample-content runner does. The routes that also ask it once their caller
+ * is known (an identity's unlink, a person's Retry and Cancel of a background
+ * job, and the others) ask the same decision of the same request, so none of
+ * them can disagree.
  *
  * @module auth/csrf/cross-site-session-write
  */
 
+import { buildErrorResponse } from "../../api/error-response";
+import { readOrGenerateRequestId } from "../../api/request-id";
 import { NextlyError } from "../../errors";
 import { env } from "../../lib/env";
 import { readAccessTokenCookie } from "../cookies/access-token-cookie";
@@ -69,7 +75,7 @@ export function crossSiteSessionWrite(
  * from the app's own pages costs no session read here. A session that cannot
  * be read is taken as one: the request is refused rather than let through.
  */
-export async function crossSiteSessionCookieWrite(
+async function crossSiteSessionCookieWrite(
   req: Request,
   httpMethod: string,
   reason: string
@@ -91,4 +97,45 @@ async function sessionAuthenticates(req: Request): Promise<boolean> {
   } catch {
     return true;
   }
+}
+
+/**
+ * Check where a write made with the session comes from, for a route of your
+ * own that reads the session with `getSession`. Ask it first, before any
+ * work.
+ *
+ * Answers the response to send (403 `CSRF_FAILED`, in the error envelope
+ * every Nextly route answers with) when the request writes (`POST`, `PUT`,
+ * `PATCH` or `DELETE`), its session cookie authenticates someone, and it
+ * comes from neither the site's own origin nor one `NEXTLY_ALLOWED_ORIGINS`
+ * lists. The origin is read from `Origin`, then `Referer`, then
+ * `Sec-Fetch-Site: same-origin`, as browsers send them. Answers `null` when
+ * the request may go on: a read, a request the session cookie does not
+ * authenticate (an API key's, say), or one from an accepted origin.
+ *
+ * The same check Nextly's own REST API asks of every write.
+ *
+ * @example
+ * ```ts
+ * export async function POST(request: Request) {
+ *   const refused = await checkSessionWriteOrigin(request);
+ *   if (refused) return refused;
+ *   const session = await getSession(request, process.env.NEXTLY_SECRET!);
+ *   // ...
+ * }
+ * ```
+ */
+export async function checkSessionWriteOrigin(
+  request: Request
+): Promise<Response | null> {
+  const refused = await crossSiteSessionCookieWrite(
+    request,
+    request.method,
+    "session-write-cross-site"
+  );
+  return refused === null
+    ? null
+    : buildErrorResponse(refused, {
+        requestId: readOrGenerateRequestId(request),
+      });
 }

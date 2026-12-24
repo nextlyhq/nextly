@@ -7,8 +7,9 @@
  * Asked at the one point the built-in router claims a request
  * ({@link claimForBuiltIn}), after a plugin route has had its turn and before
  * any branch of the router runs, so a route added to the router is asked it
- * without naming it anywhere. The media handlers ask the same origin check at
- * their own gate ({@link refuseCrossSiteSessionWrite}).
+ * without naming it anywhere. Every handler that runs through
+ * `withErrorHandler` asks the same origin check (`checkSessionWriteOrigin`):
+ * the media handlers and the `nextly/api/*` handlers an app mounts itself.
  *
  * What is not asked, and why, is listed once here:
  * {@link SESSION_WRITE_CHECK_EXEMPTIONS} and {@link RAW_BODY_ROUTES}.
@@ -18,7 +19,7 @@
 
 import { buildErrorResponse } from "../../api/error-response";
 import { readOrGenerateRequestId } from "../../api/request-id";
-import { crossSiteSessionCookieWrite } from "../../auth/csrf/cross-site-session-write";
+import { checkSessionWriteOrigin } from "../../auth/csrf/cross-site-session-write";
 import { isUnsafeMethod } from "../../auth/csrf/validate";
 import { NextlyError } from "../../errors/nextly-error";
 import { currentRestLimitGate } from "../../middleware/rest-limit-gate";
@@ -58,10 +59,14 @@ export const SESSION_WRITE_CHECK_EXEMPTIONS: readonly SessionWriteCheckExemption
       covers: null,
     },
     {
-      what: "POST and PATCH under /auth: the auth router (sign-in, sign-out, password changes).",
+      what: "POST and PATCH under /auth: the auth router, reached before this router.",
       why:
-        "Its handlers take a double-submit token as well as the same origin " +
-        "check (validateCsrf), before this router is reached.",
+        "It asks its own. Its write routes take a double-submit token as well " +
+        "as the same origin check (validateCsrf; the auth CSRF coverage test " +
+        "names each), except two: refresh takes the origin check alone, " +
+        "since the admin's silent refresh has no token to send, and " +
+        "verify-email is authenticated by the one-time token it carries, not " +
+        "by the session, and takes neither.",
       covers: (method, params) =>
         params[0] === "auth" && (method === "POST" || method === "PATCH"),
     },
@@ -123,23 +128,6 @@ export function builtInRouteBody(service: string, method: string): BuiltInBody {
     : "json";
 }
 
-/**
- * The refusal for a write the session cookie authenticates from an origin
- * the app does not accept, as an answer; `null` when the request may go on.
- */
-export async function refuseCrossSiteSessionWrite(
-  req: Request
-): Promise<Response | null> {
-  const refused = await crossSiteSessionCookieWrite(
-    req,
-    req.method,
-    "session-write-cross-site"
-  );
-  return refused === null
-    ? null
-    : buildErrorResponse(refused, { requestId: readOrGenerateRequestId(req) });
-}
-
 /** Whether a `Content-Type` names JSON: `application/json` or `+json`. */
 function isJsonMediaType(contentType: string): boolean {
   const essence = (contentType.split(";")[0] ?? "").trim().toLowerCase();
@@ -160,6 +148,10 @@ function sendsBodyNotJson(req: Request): boolean {
   if (length?.trim() === "0") return false;
   const contentType = req.headers.get("content-type");
   if (contentType !== null) return !isJsonMediaType(contentType);
+  // No type and no length or transfer coding: read as no body. Over HTTP/2 a
+  // body can arrive with neither header, so one sent with no type that way
+  // reaches the route. A browser's cross-site write is not left to this
+  // check: the origin check above refuses it whatever its body.
   return length !== null || req.headers.has("transfer-encoding");
 }
 
@@ -181,6 +173,21 @@ function refuseBodyNotJson(req: Request): Response | null {
 }
 
 /**
+ * A write handler this package exports for an app to mount itself
+ * (`nextly/api/collections-schema` and the others the package's `exports`
+ * name), held to the router's claim before its work, since such a handler is
+ * reached without passing the router: the origin of a write the session
+ * cookie authenticates, then a JSON body. Every write those modules export is
+ * wrapped in this, and each reads JSON or nothing.
+ */
+export function claimedWrite<TArgs extends [Request, ...unknown[]]>(
+  handler: (...args: TArgs) => Promise<Response>
+): (...args: TArgs) => Promise<Response> {
+  return async (...args: TArgs) =>
+    (await claimForBuiltIn(args[0], "json")) ?? handler(...args);
+}
+
+/**
  * The built-in router's claim on a request: its REST limit, then for a
  * write the origin check, then for a route reading JSON the body's type.
  * The answer refusing it, or `null` when the route may run. A limit already
@@ -192,7 +199,7 @@ export async function claimForBuiltIn(
 ): Promise<Response | null> {
   const limited = await currentRestLimitGate()?.settle("core");
   if (limited) return limited;
-  const crossSite = await refuseCrossSiteSessionWrite(req);
+  const crossSite = await checkSessionWriteOrigin(req);
   if (crossSite) return crossSite;
   return body === "json" ? refuseBodyNotJson(req) : null;
 }

@@ -3,6 +3,7 @@
 // fall back on when `next/navigation` cannot be loaded.
 import { getUnstableRethrow } from "../actions/next-runtime";
 import { runWithAccessMemo } from "../auth/access/request-memo";
+import { checkSessionWriteOrigin } from "../auth/csrf/cross-site-session-write";
 import { isDbError } from "../database/errors";
 import { withTransactionBoundsDefault } from "../database/transaction-bounds";
 import { recordIfServerError } from "../domains/health/server-errors";
@@ -67,6 +68,18 @@ export function withErrorHandler<TArgs extends unknown[]>(
       }
     })();
     const method = req.method;
+
+    // A write the session cookie authenticates, from an origin the app does
+    // not accept, is refused before the handler runs: the check the built-in
+    // router asks (`auth/csrf/cross-site-session-write`). Asked here because
+    // every route handler this package exports runs through this wrapper,
+    // the `nextly/api/*` handlers an app mounts itself and the media handlers
+    // among them, and none of those passes the router. A handler reached
+    // through the router was asked already; asking again gives the same
+    // answer and reads nothing for a request from an accepted origin.
+    const crossSite = await checkSessionWriteOrigin(req);
+    if (crossSite) return crossSite;
+
     let response: Response;
     // Captured inside the scope below, because it closes before the catch that
     // reads this. Development-only detail is built from it.

@@ -306,22 +306,39 @@ export type Env = BaseEnv & {
   NEXTLY_ALLOWED_ORIGINS_PARSED: string[];
 };
 
+/**
+ * The origins `NEXTLY_ALLOWED_ORIGINS` lists, comma-separated, each as the
+ * origin a browser sends in `Origin`: `https://admin.example.com/` and
+ * `https://Admin.example.com/path` are both `https://admin.example.com`,
+ * so a trailing slash or a path in the setting cannot make it match
+ * nothing. An entry that is not a URL is kept as written.
+ */
+function parseAllowedOrigins(raw: string | undefined): string[] {
+  if (!raw) return [];
+  return raw
+    .split(",")
+    .map(entry => entry.trim())
+    .filter(Boolean)
+    .map(entry => {
+      try {
+        return new URL(entry).origin;
+      } catch {
+        return entry;
+      }
+    });
+}
+
 function validateEnv(): Env {
   const parsed = _envSchema.safeParse(process.env);
   if (!parsed.success) refuseInvalidEnv(parsed.error);
 
   const data = parsed.data;
 
-  // Parse allowed origins from comma-separated string
-  const allowedOrigins = data.NEXTLY_ALLOWED_ORIGINS
-    ? data.NEXTLY_ALLOWED_ORIGINS.split(",")
-        .map(s => s.trim())
-        .filter(Boolean)
-    : [];
-
   const normalized: Env = Object.freeze({
     ...data,
-    NEXTLY_ALLOWED_ORIGINS_PARSED: allowedOrigins,
+    NEXTLY_ALLOWED_ORIGINS_PARSED: parseAllowedOrigins(
+      data.NEXTLY_ALLOWED_ORIGINS
+    ),
   });
 
   return normalized;
@@ -397,13 +414,10 @@ export function validateEnvObject(obj: Record<string, unknown>): Env {
     throw parsed.error;
   }
   const data = parsed.data;
-  const allowedOrigins = data.NEXTLY_ALLOWED_ORIGINS
-    ? data.NEXTLY_ALLOWED_ORIGINS.split(",")
-        .map(s => s.trim())
-        .filter(Boolean)
-    : [];
   return Object.freeze({
     ...data,
-    NEXTLY_ALLOWED_ORIGINS_PARSED: allowedOrigins,
+    NEXTLY_ALLOWED_ORIGINS_PARSED: parseAllowedOrigins(
+      data.NEXTLY_ALLOWED_ORIGINS
+    ),
   });
 }

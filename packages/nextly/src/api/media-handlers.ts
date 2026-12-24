@@ -87,7 +87,6 @@ import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly, getNextly, type GetNextlyOptions } from "../init";
 import { withTimezoneFormatting } from "../lib/date-formatting";
 import { getNextlyLogger } from "../observability/logger";
-import { refuseCrossSiteSessionWrite } from "../route-handler/request/session-write-checks";
 import { withAdminThumbnails } from "../services/media/admin-thumbnails";
 import type {
   MediaService,
@@ -246,14 +245,6 @@ async function gateMediaRoute(
 ): Promise<
   { authUserId?: string; actor?: RequestActor; auth?: AuthContext } | Response
 > {
-  // A write the session cookie authenticates is refused before anything is
-  // read or written when it comes from an origin the app does not accept,
-  // the check every write the built-in REST router serves is asked
-  // (`route-handler/request/session-write-checks`). An upload stays
-  // multipart: only where the write comes from is asked here.
-  const crossSite = await refuseCrossSiteSessionWrite(request);
-  if (crossSite) return crossSite;
-
   if (!requireAuth) {
     if (!READ_ROUTE_TYPES.has(route.type)) {
       throwUnmatchedRoute(path, method);

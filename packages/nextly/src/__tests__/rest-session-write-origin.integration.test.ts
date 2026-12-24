@@ -21,11 +21,13 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { POST as createEmailTemplate } from "../api/email-templates";
 import { createMediaHandlers } from "../api/media-handlers";
 import { buildClaims } from "../auth/jwt/claims";
 import { signAccessToken } from "../auth/jwt/sign";
 import { defineCollection, text } from "../config";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
+import type { EmailTemplateService } from "../domains/email/services/email-template-service";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -193,6 +195,28 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       expect(await codeOf(response)).toBe("CSRF_FAILED");
       expect(await storedTitles()).toEqual([]);
     });
+
+    it.each([
+      ["a Bearer token that is no key", "Bearer nx_live_not-a-key"],
+      ["Basic credentials", "Basic dXNlcjpwYXNz"],
+    ])(
+      "is refused from an origin the app does not accept with %s beside the session cookie",
+      async (_label, authorization) => {
+        const response = await createEntry(
+          {
+            cookie: await session(),
+            authorization,
+            origin: OTHER_ORIGIN,
+            "content-type": "application/json",
+          },
+          asJson("with another header")
+        );
+
+        expect(response.status).toBe(403);
+        expect(await codeOf(response)).toBe("CSRF_FAILED");
+        expect(await storedTitles()).toEqual([]);
+      }
+    );
 
     it("is refused with Sec-Fetch-Site: same-site and no Origin", async () => {
       const response = await createEntry(
@@ -379,6 +403,89 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       expect(response.status).toBe(403);
       expect(await codeOf(response)).toBe("CSRF_FAILED");
       expect(await mediaCount()).toBe(0);
+    });
+  });
+
+  describe("a standalone handler an app mounts itself (nextly/api/email-templates)", () => {
+    const TEMPLATE = {
+      name: "Welcome",
+      slug: "welcome-note",
+      subject: "Hello",
+      htmlContent: "<p>Hello</p>",
+    };
+
+    function postTemplate(headers: Headers, body: string): Promise<Response> {
+      return createEmailTemplate(
+        new Request(`${OWN_ORIGIN}/admin/api/email-templates`, {
+          method: "POST",
+          headers,
+          body,
+        })
+      );
+    }
+
+    async function templateStored(): Promise<boolean> {
+      const templates = t!.getService(
+        "emailTemplateService"
+      ) as unknown as EmailTemplateService;
+      return (await templates.getTemplateBySlug(TEMPLATE.slug)) !== null;
+    }
+
+    it("is refused from an origin the app does not accept, in a text/plain body, and stores nothing", async () => {
+      const response = await postTemplate(
+        {
+          cookie: await session(),
+          origin: OTHER_ORIGIN,
+          "content-type": "text/plain;charset=UTF-8",
+        },
+        JSON.stringify(TEMPLATE)
+      );
+
+      expect(response.status).toBe(403);
+      expect(await codeOf(response)).toBe("CSRF_FAILED");
+      expect(await templateStored()).toBe(false);
+    });
+
+    it("refuses a text/plain body with 415 from the admin's own origin", async () => {
+      const response = await postTemplate(
+        {
+          cookie: await session(),
+          origin: OWN_ORIGIN,
+          "content-type": "text/plain;charset=UTF-8",
+        },
+        JSON.stringify(TEMPLATE)
+      );
+
+      expect(response.status).toBe(415);
+      expect(await codeOf(response)).toBe("UNSUPPORTED_MEDIA_TYPE");
+      expect(await templateStored()).toBe(false);
+    });
+
+    it("writes from the admin's own origin in a JSON body", async () => {
+      const response = await postTemplate(
+        {
+          cookie: await session(),
+          origin: OWN_ORIGIN,
+          "content-type": "application/json",
+        },
+        JSON.stringify(TEMPLATE)
+      );
+
+      expect(response.status).toBe(201);
+      expect(await templateStored()).toBe(true);
+    });
+
+    it("writes with an API key and no origin", async () => {
+      const response = await postTemplate(
+        {
+          authorization: `Bearer ${await apiKey()}`,
+          "content-type": "application/json",
+        },
+        JSON.stringify(TEMPLATE)
+      );
+
+      expect(response.status).toBe(201);
+      expect(await templateStored()).toBe(true);
     });
   });
 });
