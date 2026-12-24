@@ -1,5 +1,6 @@
 // The level the adapter opens its transactions at, decided from the configured
-// level and the server's binary log.
+// level and the server's settings: its binary log and whether its sessions
+// start with autocommit off.
 //
 // What separates a correct decision from a plausible broken one: READ
 // COMMITTED is refused for writes only when the binary log is BOTH on and
@@ -7,40 +8,60 @@
 // REPEATABLE READ on every server with logging off (where `binlog_format`
 // still reads STATEMENT if so configured), and one that looked at `log_bin`
 // alone would on every replicated server, ROW ones included. So each input is
-// varied on its own. A site's own "repeatable read" must never warn, and the
-// warning must name the setting that fixes it.
+// varied on its own. Where sessions start with autocommit off, the level is
+// reported as REPEATABLE READ and NOTHING is sent: a decision that sent
+// REPEATABLE READ there would be refused just as READ COMMITTED is (error
+// 1568), so what is sent is checked apart from what is reported. A site's own
+// "repeatable read" must never warn, and each warning must name the setting
+// that fixes it.
 
 import { describe, expect, it } from "vitest";
 
 import {
+  configuredIsolationFrom,
   decideTransactionIsolation,
-  readBinaryLogSettings,
+  readSessionSettings,
   setTransactionIsolationStatement,
+  type SessionSettings,
   type VariablesQueryClient,
 } from "../transaction-isolation";
 
+/** The settings of a server with the binary log as given and autocommit on. */
+const withLog = (
+  logBin: string | undefined,
+  format: string | undefined
+): SessionSettings => ({ logBin, format, autocommit: "ON" });
+
 describe("the level the adapter's transactions open at", () => {
   it.each([
-    ["the binary log off", { logBin: "OFF", format: "STATEMENT" }],
-    ["row-based logging", { logBin: "ON", format: "ROW" }],
-    ["mixed logging", { logBin: "ON", format: "MIXED" }],
+    ["the binary log off", withLog("OFF", "STATEMENT")],
+    ["row-based logging", withLog("ON", "ROW")],
+    ["mixed logging", withLog("ON", "MIXED")],
     [
-      "a server reporting neither setting",
-      { logBin: undefined, format: undefined },
+      "a server reporting none of the settings",
+      { logBin: undefined, format: undefined, autocommit: undefined },
     ],
-    ["a server reporting no format", { logBin: "ON", format: undefined }],
-  ])("is READ COMMITTED with %s, and warns of nothing", (_label, binaryLog) => {
-    expect(decideTransactionIsolation(undefined, binaryLog)).toEqual({
-      level: "read committed",
-    });
-    expect(decideTransactionIsolation("read committed", binaryLog)).toEqual({
-      level: "read committed",
-    });
-  });
+    ["a server reporting no format", withLog("ON", undefined)],
+    [
+      "autocommit on, spelled 1",
+      { logBin: "OFF", format: "ROW", autocommit: "1" },
+    ],
+  ])(
+    "is READ COMMITTED with %s, sent, and warns of nothing",
+    (_label, settings) => {
+      for (const configured of [undefined, "read committed"] as const) {
+        expect(decideTransactionIsolation(configured, settings)).toEqual({
+          report: { level: "read committed" },
+          send: "read committed",
+        });
+      }
+    }
+  );
 
   it("is READ COMMITTED when the settings could not be read", () => {
     expect(decideTransactionIsolation(undefined, undefined)).toEqual({
-      level: "read committed",
+      report: { level: "read committed" },
+      send: "read committed",
     });
   });
 
@@ -49,40 +70,91 @@ describe("the level the adapter's transactions open at", () => {
     ["1", "statement"],
     ["on", "Statement"],
   ])(
-    "falls back to REPEATABLE READ, warning and naming the fix, with log_bin %s and binlog_format %s",
+    "falls back to REPEATABLE READ, sent, warning and naming the fix, with log_bin %s and binlog_format %s",
     (logBin, format) => {
       for (const configured of [undefined, "read committed"] as const) {
-        const decided = decideTransactionIsolation(configured, {
-          logBin,
-          format,
-        });
-        expect(decided.level).toBe("repeatable read");
-        expect(decided.warning).toContain("binlog_format=STATEMENT");
-        expect(decided.warning).toContain("binlog_format=ROW (or MIXED)");
+        const decided = decideTransactionIsolation(
+          configured,
+          withLog(logBin, format)
+        );
+        expect(decided.report.level).toBe("repeatable read");
+        expect(decided.send).toBe("repeatable read");
+        expect(decided.report.warning).toContain("binlog_format=STATEMENT");
+        expect(decided.report.warning).toContain(
+          "binlog_format=ROW (or MIXED)"
+        );
       }
     }
   );
 
-  it("keeps REPEATABLE READ when the site asks for it, with no warning whatever the binary log", () => {
-    for (const binaryLog of [
-      { logBin: "ON", format: "STATEMENT" },
-      { logBin: "ON", format: "ROW" },
+  it.each(["OFF", "0", "off"])(
+    "reports REPEATABLE READ and sends no level where sessions start with autocommit %s, warning and naming the fix",
+    autocommit => {
+      for (const configured of [undefined, "read committed"] as const) {
+        const decided = decideTransactionIsolation(configured, {
+          logBin: "OFF",
+          format: "ROW",
+          autocommit,
+        });
+        expect(decided.report.level).toBe("repeatable read");
+        expect(decided.send).toBeUndefined();
+        expect(decided.report.warning).toContain("autocommit off");
+        expect(decided.report.warning).toContain("autocommit=1");
+      }
+    }
+  );
+
+  it("names both fixes, and sends no level, where the binary log is statement-based and autocommit starts off", () => {
+    const decided = decideTransactionIsolation(undefined, {
+      logBin: "ON",
+      format: "STATEMENT",
+      autocommit: "OFF",
+    });
+    expect(decided.report.level).toBe("repeatable read");
+    expect(decided.send).toBeUndefined();
+    expect(decided.report.warning).toContain("binlog_format=ROW (or MIXED)");
+    expect(decided.report.warning).toContain("autocommit=1");
+  });
+
+  it("keeps REPEATABLE READ when the site asks for it, sent, with no warning whatever the server", () => {
+    for (const settings of [
+      withLog("ON", "STATEMENT"),
+      withLog("ON", "ROW"),
+      { logBin: "OFF", format: "ROW", autocommit: "OFF" },
       undefined,
     ]) {
-      expect(decideTransactionIsolation("repeatable read", binaryLog)).toEqual({
-        level: "repeatable read",
+      expect(decideTransactionIsolation("repeatable read", settings)).toEqual({
+        report: { level: "repeatable read" },
+        send: "repeatable read",
       });
     }
   });
 
-  it("answers a frozen decision, so no caller can change the level a pool runs at", () => {
-    expect(
-      Object.isFrozen(decideTransactionIsolation(undefined, undefined))
-    ).toBe(true);
+  it("answers a frozen decision and report, so no caller can change the level a pool runs at", () => {
+    const decided = decideTransactionIsolation(undefined, undefined);
+    expect(Object.isFrozen(decided)).toBe(true);
+    expect(Object.isFrozen(decided.report)).toBe(true);
   });
 });
 
-describe("reading the server's binary-log settings", () => {
+describe("the adapter's own transactionIsolation option", () => {
+  it("takes either level, and nothing when unset", () => {
+    expect(configuredIsolationFrom(undefined)).toBeUndefined();
+    expect(configuredIsolationFrom("read committed")).toBe("read committed");
+    expect(configuredIsolationFrom("repeatable read")).toBe("repeatable read");
+  });
+
+  it.each(["REPEATABLE READ", "serializable", "", 1])(
+    "refuses %j, naming the two levels, rather than reading it as READ COMMITTED",
+    value => {
+      expect(() => configuredIsolationFrom(value)).toThrow(
+        /"read committed" or "repeatable read"/
+      );
+    }
+  );
+});
+
+describe("reading the server's settings", () => {
   /** A server answering `SHOW VARIABLES` with `rows`, recording what it was asked. */
   function server(
     answer: () => Promise<unknown>
@@ -97,22 +169,24 @@ describe("reading the server's binary-log settings", () => {
     };
   }
 
-  it("reads both settings in one statement, by their names", async () => {
+  it("reads the three settings in one statement, by their names", async () => {
     const mysql = server(() =>
       Promise.resolve([
         [
+          { Variable_name: "autocommit", Value: "OFF" },
           { Variable_name: "binlog_format", Value: "STATEMENT" },
           { Variable_name: "log_bin", Value: "ON" },
         ],
         [],
       ])
     );
-    expect(await readBinaryLogSettings(mysql)).toEqual({
+    expect(await readSessionSettings(mysql)).toEqual({
       logBin: "ON",
       format: "STATEMENT",
+      autocommit: "OFF",
     });
     expect(mysql.asked).toEqual([
-      "SHOW SESSION VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format')",
+      "SHOW SESSION VARIABLES WHERE Variable_name IN ('log_bin', 'binlog_format', 'autocommit')",
     ]);
   });
 
@@ -120,9 +194,10 @@ describe("reading the server's binary-log settings", () => {
     const tidbLike = server(() =>
       Promise.resolve([[{ Variable_name: "log_bin", Value: "OFF" }], []])
     );
-    expect(await readBinaryLogSettings(tidbLike)).toEqual({
+    expect(await readSessionSettings(tidbLike)).toEqual({
       logBin: "OFF",
       format: undefined,
+      autocommit: undefined,
     });
   });
 
@@ -130,7 +205,7 @@ describe("reading the server's binary-log settings", () => {
     const refusing = server(() =>
       Promise.reject(Object.assign(new Error("denied"), { errno: 1227 }))
     );
-    expect(await readBinaryLogSettings(refusing)).toBeUndefined();
+    expect(await readSessionSettings(refusing)).toBeUndefined();
   });
 });
 

@@ -18,11 +18,24 @@
 // steps on an adapter kept at REPEATABLE READ answer the old value, which is
 // the control that shows the steps reach the snapshot at all.
 //
+// On a server whose sessions start with autocommit off, a pooled statement
+// leaves a transaction open, where a level set before the next transaction
+// would be refused (error 1568): the adapter sends none there, and reports
+// REPEATABLE READ with a warning.
+//
 // Self-skips when TEST_MYSQL_URL is unset.
 
 import { sql, type SQL } from "drizzle-orm";
 import mysql from "mysql2/promise";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 import type {
   TransactionContext,
@@ -129,8 +142,9 @@ describe.skipIf(!available)(
         )
       )[0];
 
-    it("reports READ COMMITTED once connected, on a server whose binary log is off", () => {
-      // The test container runs with --skip-log-bin.
+    it("reports READ COMMITTED once connected, on a server whose binary log is off or row-based", () => {
+      // The local test container runs with --skip-log-bin; CI's MySQL keeps a
+      // row-based binary log on. Neither is statement-based.
       expect(adapter.getCapabilities().transactionIsolation).toEqual({
         level: "read committed",
       });
@@ -303,6 +317,84 @@ describe.skipIf(!available)(
           });
         } finally {
           await kept.disconnect();
+        }
+      });
+    });
+
+    describe("on a server whose sessions start with autocommit off", () => {
+      /**
+       * An adapter whose every pooled connection starts as such a server
+       * starts it, set as the connection opens and before any caller has it,
+       * as the adapter's own time-zone pin is (mysql2's `connection` event).
+       */
+      async function autocommitOffAdapter(): Promise<MySqlAdapter> {
+        const createPool = mysql.createPool.bind(mysql);
+        const opened = vi.spyOn(mysql, "createPool").mockImplementation(((
+          config: never
+        ) => {
+          const pool = createPool(config);
+          (
+            pool.pool as unknown as {
+              on(
+                event: "connection",
+                listener: (connection: {
+                  query(text: string, done: () => void): void;
+                }) => void
+              ): void;
+            }
+          ).on("connection", connection => {
+            connection.query("SET SESSION autocommit = 0", () => {});
+          });
+          return pool;
+        }) as never);
+        try {
+          const off = createMySqlAdapter({
+            url: TEST_DB_URL,
+            pool: { max: 1 },
+          });
+          await off.connect();
+          expect(opened).toHaveBeenCalled();
+          return off;
+        } finally {
+          opened.mockRestore();
+        }
+      }
+
+      it("keeps a write a pooled statement left open, and runs the transaction after it, sending no level", async () => {
+        const off = await autocommitOffAdapter();
+        try {
+          // The case runs on a connection set up this way, not on the server's own default.
+          expect(
+            (
+              await off.executeQuery<{ on: unknown }>(
+                "SELECT @@SESSION.autocommit AS `on`"
+              )
+            )[0]?.on
+          ).toBe(0);
+          // An ordinary write, left in the transaction the session opened for it.
+          await off.executeQuery(
+            `INSERT INTO ${TABLE} (id, title) VALUES ('pending', 'left open')`
+          );
+          // A SET TRANSACTION here would be refused (error 1568) and the write
+          // above lost with the connection; none is sent, so START TRANSACTION
+          // commits it, as it did before the adapter set a level.
+          await off.transaction(ctx =>
+            ctx.execute(
+              `INSERT INTO ${TABLE} (id, title) VALUES ('tx', 'in the transaction')`
+            )
+          );
+          // Read on another connection, which sees only what was committed.
+          const rows = await adapter.executeQuery<{ id: string }>(
+            `SELECT id FROM ${TABLE} ORDER BY id`
+          );
+          expect(rows.map(row => row.id)).toEqual(["pending", "row", "tx"]);
+          expect(off.getCapabilities().transactionIsolation).toEqual({
+            level: "repeatable read",
+            warning: expect.stringContaining("autocommit"),
+          });
+        } finally {
+          await off.executeQuery("ROLLBACK").catch(() => undefined);
+          await off.disconnect();
         }
       });
     });

@@ -38,6 +38,7 @@ await adapter.connect();
 
 - **MySQL 8.0 or later.** The adapter refuses an older MySQL when it connects. MariaDB, TiDB, Aurora MySQL, PlanetScale and Vitess connect with a warning and are best effort: Nextly is tested against MySQL 8 only.
 - **Some PostgreSQL features are emulated.** `RETURNING` and `ILIKE` are rewritten, JSON is stored as `JSON` rather than JSONB, a transaction opened inside another joins it with no savepoint of its own, and `upsert` accepts only a table whose conflict columns are its one unique key.
+- **Transactions read committed data**, as on PostgreSQL: each one the adapter opens runs at READ COMMITTED unless you pass `transactionIsolation: "repeatable read"`. On a server whose binary log is statement-based, or whose sessions start with autocommit off, it keeps REPEATABLE READ instead. The adapter does not log that itself: read the level and the warning from `adapter.getCapabilities().transactionIsolation` once connected. Nextly prints the warning for the adapters it uses.
 - **SSL is off unless you pass `ssl`** to the adapter.
 - **On Vercel,** the pool defaults to 3 connections. Install `@vercel/functions` in the app so idle connections close before an instance is suspended.
 

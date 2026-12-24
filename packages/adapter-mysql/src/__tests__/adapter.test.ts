@@ -747,7 +747,7 @@ describe("@nextly/adapter-mysql", () => {
         });
       });
 
-      it("falls back to REPEATABLE READ on a statement-based binary log, and warns once, naming the fix", async () => {
+      it("falls back to REPEATABLE READ on a statement-based binary log, reporting the warning without logging it", async () => {
         serverWithBinaryLog([
           { Variable_name: "binlog_format", Value: "STATEMENT" },
           { Variable_name: "log_bin", Value: "ON" },
@@ -770,8 +770,61 @@ describe("@nextly/adapter-mysql", () => {
         const reported = adapter.getCapabilities().transactionIsolation;
         expect(reported?.level).toBe("repeatable read");
         expect(reported?.warning).toContain("binlog_format=ROW (or MIXED)");
-        expect(logger.warn).toHaveBeenCalledTimes(1);
-        expect(logger.warn).toHaveBeenCalledWith(reported?.warning);
+        // Reported, not logged: Nextly prints it once for each adapter it uses,
+        // so a log here would show it twice where the adapter has a logger.
+        expect(logger.warn).not.toHaveBeenCalled();
+      });
+
+      it("sends no level where sessions start with autocommit off, reporting REPEATABLE READ and the warning", async () => {
+        serverWithBinaryLog([
+          { Variable_name: "autocommit", Value: "OFF" },
+          { Variable_name: "log_bin", Value: "OFF" },
+        ]);
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        await adapter.transaction(async () => "done");
+
+        // MySQL refuses a level set while a pooled statement's transaction is
+        // open (error 1568), so none is sent, and START TRANSACTION still is.
+        expect(levelsSent()).toEqual([]);
+        expect(sent()).toContain("START TRANSACTION");
+        expect(adapter.getCapabilities().transactionIsolation).toEqual({
+          level: "repeatable read",
+          warning: expect.stringContaining("autocommit=1"),
+        });
+      });
+
+      it("gives a level MySQL has no spelling for the adapter's own, as PostgreSQL gives it its default", async () => {
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        // A JavaScript caller's typo, which the type would refuse.
+        const misspelt = {
+          isolationLevel: "read-committed",
+        } as unknown as Parameters<typeof adapter.transaction>[1];
+        await adapter.transaction(async () => "done", misspelt);
+
+        expect(levelsSent()).toEqual([
+          "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        ]);
+      });
+
+      it("refuses a transactionIsolation option that is neither level where the adapter is made", () => {
+        // A JavaScript caller's value, which the type would refuse.
+        const options = {
+          url: "mysql://localhost:3306/test",
+          transactionIsolation: "REPEATABLE READ",
+        } as unknown as Parameters<typeof createMySqlAdapter>[0];
+        expect(() => createMySqlAdapter(options)).toThrow(
+          /"read committed" or "repeatable read"/
+        );
       });
 
       it("stays READ COMMITTED on a row-based binary log, with no warning", async () => {
