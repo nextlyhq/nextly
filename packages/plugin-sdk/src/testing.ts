@@ -40,6 +40,37 @@ export {
 } from "nextly/testing";
 
 /**
+ * `applyPluginMigrations`: the plugin's own migration modules applied to a
+ * test's database through the runner `nextly migrate` uses, recording each as
+ * an install's run does: all of them, or up to and including the one `through`
+ * names. Called again with no stopping point, it applies only the rest, as the
+ * next release's `nextly migrate` would. To start an instance on what the
+ * modules made, with the development push off as production starts, give
+ * `createTestNextly` its `pluginMigrations` option, which lays the database
+ * down the same way first.
+ *
+ * ```ts
+ * import { applyPluginMigrations, createTestNextly } from "@nextlyhq/plugin-sdk/testing";
+ *
+ * // The previous release's modules, then a production start on them.
+ * const t = await createTestNextly({
+ *   plugins: [myPlugin],
+ *   pluginMigrations: { through: { [myPlugin.name]: "0001_orders" } },
+ * });
+ * // This release's modules, applied as the upgrade's `nextly migrate` would.
+ * await applyPluginMigrations(t, myPlugin);
+ * ```
+ *
+ * @experimental Until a second plugin has used it.
+ */
+export {
+  applyPluginMigrations,
+  type ApplyPluginMigrationsOptions,
+  type AppliedPluginMigrations,
+  type PluginMigrationTarget,
+} from "nextly/testing";
+
+/**
  * @public A plugin's routes that declare neither `requiredPermission`,
  * `public`, `principal` nor `siteWide: false`: each is refused for every
  * caller. Stable: assert it is empty in the plugin's own test, so an
