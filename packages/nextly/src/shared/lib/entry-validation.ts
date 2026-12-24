@@ -42,7 +42,10 @@ import {
 import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
 import { numberFieldStoresFractions } from "../../domains/schema/services/field-column-descriptor";
-import { exactNumber } from "../../domains/schema/value-conversion/value-readings";
+import {
+  exactNumber,
+  keptByDouble,
+} from "../../domains/schema/value-conversion/value-readings";
 import type { ValidationPublicData } from "../../errors/public-data";
 import type {
   PluginFieldType,
@@ -55,6 +58,7 @@ import type {
 import { addressableFields, addressableFieldsOf } from "../addressable-fields";
 
 import {
+  decimalOrder,
   isDecimalField,
   isDecimalText,
   isWellFormedDecimal,
@@ -479,6 +483,22 @@ function readsAsDecimalText(
 }
 
 /**
+ * What a field's own validator is handed for `value`, which is written for the number: a decimal
+ * read as its text is handed over as the number it names, as the same value typed into a form is,
+ * where that number is exactly the text. A longer one is handed over as its text, so the validator
+ * judges its every digit rather than a rounded number.
+ */
+function valueForValidator(
+  field: ValidatableField,
+  value: unknown,
+  options: ValidateEntryOptions
+): unknown {
+  return readsAsDecimalText(field, value, options) && keptByDouble(value)
+    ? Number(value)
+    : value;
+}
+
+/**
  * What a number, or a decimal's text, breaks of its field's bounds. A bound is
  * a JavaScript number, so a text is judged as the number it names: SQLite may
  * spell the very number of the bound with more digits than the bound has.
@@ -492,15 +512,19 @@ function decimalBoundIssues(
   const issues: ValidationIssue[] = [];
   const min = numberRule(field, "min");
   const max = numberRule(field, "max");
-  const judged = Number(value);
-  if (min !== undefined && judged < min) {
+  // By the decimal's digits, never as a JavaScript number, which would take "1.0000000000000001"
+  // for 1 and let it past a maximum of 1 into an exact column. One with no digits to read is
+  // judged as the number it is, as before.
+  const order = (bound: number): number =>
+    decimalOrder(value, bound) ?? Number(value) - bound;
+  if (min !== undefined && order(min) < 0) {
     issues.push({
       path,
       code: "TOO_LOW",
       message: `${label} must be at least ${min}.`,
     });
   }
-  if (max !== undefined && judged > max) {
+  if (max !== undefined && order(max) > 0) {
     issues.push({
       path,
       code: "TOO_HIGH",
@@ -1542,11 +1566,8 @@ async function validateFieldValue(
     // type's validator is: none for the default language.
     const locale = writtenLanguage(entryWriteOf(options));
     try {
-      // Written for the number: a decimal read as its text is handed over as
-      // the number it names, as the same value typed into a form is.
-      const judged = readsAsDecimalText(field, value, options)
-        ? Number(value)
-        : value;
+      // A decimal's text goes over as its number only where that is exact.
+      const judged = valueForValidator(field, value, options);
       const result = await customValidate(judged, {
         data,
         req: {

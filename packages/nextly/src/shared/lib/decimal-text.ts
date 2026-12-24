@@ -63,6 +63,54 @@ export function decimalByValue(value: unknown): unknown {
   return exactValueOf(value) ?? value;
 }
 
+/**
+ * How two decimals stand, exactly, by their digits: below zero where `a` is the smaller, zero where
+ * they are the same number, above zero where `a` is the larger. Each is a number or a decimal's
+ * text; null where either is neither. Never through a JavaScript number, which cannot tell
+ * `1.0000000000000001` from `1`.
+ */
+export function decimalOrder(a: unknown, b: unknown): number | null {
+  const one = exactValueOf(a);
+  const two = exactValueOf(b);
+  if (one === null || two === null) return null;
+  const x = spelledParts(one);
+  const y = spelledParts(two);
+  if (x.sign !== y.sign) return x.sign - y.sign;
+  if (x.sign === 0) return 0;
+  // Of two of one sign, the one whose first digit stands higher is the larger in size; then digit
+  // by digit, the shorter padded with zeros.
+  const size =
+    x.lead !== y.lead
+      ? x.lead - y.lead
+      : digitOrder(
+          x.digits.padEnd(y.digits.length, "0"),
+          y.digits.padEnd(x.digits.length, "0")
+        );
+  return x.sign * size;
+}
+
+/** Two strings of digits of one length, ordered digit by digit. */
+function digitOrder(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
+}
+
+/** An exact spelling (`exactNumber`: `-125e-2`, or `0`), as its sign, its digits and where the first stands. */
+function spelledParts(spelled: string): {
+  sign: number;
+  digits: string;
+  lead: number;
+} {
+  if (spelled === "0") return { sign: 0, digits: "", lead: 0 };
+  const negative = spelled.startsWith("-");
+  const [digits = "", exponent = "0"] = spelled.replace(/^-/, "").split("e");
+  return {
+    sign: negative ? -1 : 1,
+    digits,
+    lead: digits.length + Number(exponent),
+  };
+}
+
 /** A decimal's value in one spelling, or null for anything that is none. */
 function exactValueOf(value: unknown): string | null {
   if (typeof value === "number") {
@@ -154,6 +202,31 @@ export function holdDecimalTextAsNumbers(
 ): void {
   const held = rowDecimalsAsNumbers(document, fields);
   if (held !== document) Object.assign(document, held);
+}
+
+/**
+ * `value`, held at `path` (field names through groups: `rate.value`), with its decimals as
+ * `decimalTextAsNumbers` stores them, by the field the path names in `fields`; as it is where the
+ * path names none.
+ */
+export function decimalTextAsNumbersAt(
+  fields: unknown,
+  path: string,
+  value: unknown
+): unknown {
+  let level: unknown = fields;
+  let field: FieldShape | undefined;
+  for (const name of path.split(".")) {
+    if (field !== undefined) {
+      if (field.type !== "group") return value;
+      level = field.fields;
+    }
+    field = (addressableFields(level) as FieldShape[]).find(
+      each => each.name === name
+    );
+    if (field === undefined) return value;
+  }
+  return field === undefined ? value : decimalTextAsNumbers(value, field);
 }
 
 /** One group's or row's values with their decimals as numbers (`decimalTextAsNumbers`). */

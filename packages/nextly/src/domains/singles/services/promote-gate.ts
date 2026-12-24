@@ -38,6 +38,7 @@ import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { NextlyError } from "../../../errors";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
+import { decimalTextAsNumbersIn } from "../../../shared/lib/decimal-text";
 import {
   declaredFieldNames,
   keepDeniedAtStored,
@@ -565,9 +566,12 @@ async function resolveForLocale(
   locale: string | null,
   ctx: PromoteGateContext
 ): Promise<Record<string, unknown>> {
+  // Both at their declared decimals as the number each names, where that is exact, so a decimal
+  // held as text on one side and as a number on the other is no change.
+  const liveDecimals = decimalTextAsNumbersIn(live, ctx.fields);
   return resolvePromotedDocument({
-    before: promoted,
-    live,
+    before: decimalTextAsNumbersIn(promoted, ctx.fields),
+    live: liveDecimals,
     // No caller-provenance exemption here, deliberately, and it is the one
     // input this path withholds.
     //
@@ -580,7 +584,7 @@ async function resolveForLocale(
     // Refusing is what this path already did, and it is safe: with nothing
     // denied allowed to change, the snapshot's own copy of a denied field
     // already equals live, so writing it changes nothing.
-    applyRules: promotionRules(ctx, live),
+    applyRules: promotionRules(ctx, liveDecimals),
     // What this Single declares, its field groups' schemas included, so a field
     // named like one of the store's own columns is judged as the content it is
     // rather than skipped as metadata.

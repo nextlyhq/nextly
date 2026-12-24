@@ -162,6 +162,12 @@ import {
   SYSTEM_TIMESTAMP_KEYS,
 } from "../../../shared/lib/case-conversion";
 import {
+  decimalTextAsNumbers,
+  decimalTextAsNumbersAt,
+  decimalTextAsNumbersIn,
+  holdDecimalTextAsNumbers,
+} from "../../../shared/lib/decimal-text";
+import {
   declaredFieldNames,
   keepDeniedAtStored,
   keepPendingWhereDenied,
@@ -196,10 +202,6 @@ import {
   relationshipValidationView,
 } from "../../../shared/lib/field-transform";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
-import {
-  decimalTextAsNumbers,
-  holdDecimalTextAsNumbers,
-} from "../../../shared/lib/decimal-text";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import { onWrittenOf } from "../../../shared/lib/on-written";
 import {
@@ -17585,11 +17587,15 @@ export class CollectionMutationService extends BaseService {
     /** The field groups' schemas the promotion resolved, by slug. */
     componentSchemas: ComponentSchemas | null | undefined;
   }): Promise<Record<string, unknown>> {
+    // Every document judged at its declared decimals as the number each names, where that is exact,
+    // so a decimal held as text on one side and as a number on another is no change.
+    const decimals = (document: Record<string, unknown>) =>
+      decimalTextAsNumbersIn(document, args.fields);
     return resolvePromotedDocument({
-      before: args.before,
-      live: args.live,
-      callerSupplied: args.callerSupplied,
-      pending: args.pending,
+      before: decimals(args.before),
+      live: decimals(args.live),
+      callerSupplied: decimals(args.callerSupplied),
+      pending: args.pending === undefined ? undefined : decimals(args.pending),
       // The entry's own rules, then every field group's on the instances the
       // document holds: a pending change can carry a field-group edit too, and
       // a denied one is refused or kept at its live value like any other.
@@ -18621,11 +18627,28 @@ export class CollectionMutationService extends BaseService {
     draftDocument: Record<string, unknown>
   ): void {
     if (!existingDraft || !ctx.keptAtStored) return;
+    // Every side at its declared decimals as the number each names, where that is exact: the save's
+    // own already is (`holdDecimalTextAsNumbers`), and a value live or the pending change holds as
+    // text (an earlier release's, an import's) is then the same value, never a change.
+    const fields = ctx.fields as unknown as FieldConfig[];
+    const kept = ctx.keptAtStored;
     keepPendingWhereDenied({
       slug: ctx.params.collectionName,
       document: draftDocument,
-      pending: existingDraft.snapshot as Record<string, unknown>,
-      kept: ctx.keptAtStored,
+      pending: decimalTextAsNumbersIn(
+        existingDraft.snapshot as Record<string, unknown>,
+        fields
+      ),
+      kept: {
+        ...kept,
+        sent: decimalTextAsNumbersIn(kept.sent, fields),
+        values: new Map(
+          [...kept.values].map(([path, value]) => [
+            path,
+            decimalTextAsNumbersAt(fields, path, value),
+          ])
+        ),
+      },
     });
   }
 

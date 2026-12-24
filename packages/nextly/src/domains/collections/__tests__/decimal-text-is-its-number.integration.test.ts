@@ -51,6 +51,8 @@ const HOME = "dtn_home";
 const LONG = "1234567890123456.1234";
 const LONG_NEXT = "1234567890123456.1235";
 
+/** What the `seen` field's validator was handed, in order. */
+const handed: unknown[] = [];
 const decimal = (name: string, more: Record<string, unknown> = {}) =>
   number({
     name,
@@ -75,6 +77,18 @@ const fields = () => [
     fields: [decimal("amount", { precision: 20, scale: 4 })],
   }),
   fieldGroup({ name: "box", component: "dtn_box" } as never),
+  // Bounds a JavaScript number cannot hold apart from the values just past them.
+  decimal("upper", { precision: 20, scale: 17, max: 1 }),
+  decimal("lower", { precision: 20, scale: 17, min: 1 }),
+  // A validator of its own, which records what it is handed.
+  decimal("seen", {
+    precision: 20,
+    scale: 4,
+    validate: (value: unknown) => {
+      handed.push(value);
+      return true;
+    },
+  }),
 ];
 
 describeEachDialect("a decimal written as its text", dialect => {
@@ -180,6 +194,23 @@ describeEachDialect("a decimal written as its text", dialect => {
       .sort((a, b) => a - b);
   }
 
+  /** The snapshot version `versionNo` of entry `id` holds, as stored. */
+  async function snapshotOf(id: string, versionNo: number): Promise<Doc> {
+    const rows = (await t.adapter.select<Record<string, unknown>>(
+      "nextly_versions",
+      {}
+    )) as Record<string, unknown>[];
+    const row = rows.find(
+      each =>
+        (each.entryId ?? each.entry_id) === id &&
+        Number(each.versionNo ?? each.version_no) === versionNo
+    );
+    const snapshot = row?.snapshot;
+    return (
+      typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot
+    ) as Doc;
+  }
+
   it("restores an entry's version that holds a decimal", async () => {
     const path = await note();
     await by.ok(save(path, { score: 7.5, status: "published" }));
@@ -229,8 +260,14 @@ describeEachDialect("a decimal written as its text", dialect => {
     const seeded = await read(path);
     expect((seeded.geo as Doc).latitude).toBe("39.114593");
 
-    // A save that does not send the group, held and published.
+    // A save that does not send the group, held: the version it records holds the group as live
+    // holds it, its text.
     await by.ok(save(path, { title: "held" }));
+    const seededVersion = (await versionsOf(path)).at(-1) as number;
+    expect(((await snapshotOf(id, seededVersion)).geo as Doc).latitude).toBe(
+      "39.114593"
+    );
+    // And published.
     await by.ok(save(path, { title: "live", status: "published" }));
 
     // The admin's save: the whole document as it was read, the group's text included.
@@ -241,11 +278,10 @@ describeEachDialect("a decimal written as its text", dialect => {
     expect(healed.geo).toEqual({ latitude: 39.114593, longitude: -108.614287 });
     expect((healed.steps as Doc[])[0]?.price).toBe(2.5);
 
-    // A version taken while the group still held text restores too.
-    const [first] = await versionsOf(path);
+    // That version, taken while the group still held text, restores too.
     const restored = await by.send(
       "POST",
-      `${path}/versions/${first}/restore`,
+      `${path}/versions/${seededVersion}/restore`,
       {
         _overwrite: true,
       }
@@ -304,6 +340,40 @@ describeEachDialect("a decimal written as its text", dialect => {
     expect(refused.status, JSON.stringify(refused.json)).toBe(400);
   });
 
+  it("hands a field's own validator the number a decimal's text names, or its text where no number holds it", async () => {
+    const path = await note();
+    handed.length = 0;
+    await by.ok(save(path, { seen: "5.000", status: "published" }));
+    await by.ok(save(path, { seen: LONG, status: "published" }));
+    expect(handed).toContain(5);
+    expect(handed).toContain(LONG);
+    expect(handed).not.toContain(Number(LONG));
+  });
+
+  it("judges a decimal's text against its bounds by its digits", async () => {
+    const path = await note();
+    const over = await save(path, {
+      upper: "1.0000000000000001",
+      status: "published",
+    });
+    expect(over.status, JSON.stringify(over.json)).toBe(400);
+    expect(JSON.stringify(over.json)).toContain("TOO_HIGH");
+    const under = await save(path, {
+      lower: "0.99999999999999999",
+      status: "published",
+    });
+    expect(under.status, JSON.stringify(under.json)).toBe(400);
+    expect(JSON.stringify(under.json)).toContain("TOO_LOW");
+    // Exactly at each bound: taken.
+    await by.ok(
+      save(path, {
+        upper: "1.00000000000000000",
+        lower: "1",
+        status: "published",
+      })
+    );
+  });
+
   it("judges a decimal's text against its bounds as the number it names", async () => {
     const path = await note();
     const over = await save(path, { score: "1000.001", status: "published" });
@@ -338,6 +408,38 @@ describeEachDialect("a decimal written as its text", dialect => {
       { rate: { value: 5 } },
       { rate: { value: 5 } }
     );
+    await by.ok(save(path, { title: "held again", rate: { value: "5.000" } }));
+    // The control: another number is a change, refused.
+    const changed = await save(path, {
+      title: "held again",
+      rate: { value: "5.001" },
+    });
+    expect(changed.status, JSON.stringify(changed.json)).toBe(400);
+    expect(JSON.stringify(changed.json)).toContain("FORBIDDEN");
+  });
+
+  it("takes back a protected decimal live and the waiting change hold as text, unchanged", async () => {
+    const made = await t.nextly.create({
+      collection: LOCKED,
+      data: { title: "locked", rate: { value: 5 }, status: "published" },
+      overrideAccess: true,
+    });
+    const id = String((made.item as { id: unknown }).id);
+    const path = `collections/${LOCKED}/entries/${id}`;
+    // As an earlier release or an import left it: the group's decimal stored as text.
+    await t.adapter.update(
+      await tableOf(LOCKED),
+      { rate: JSON.stringify({ value: "5.000" }) } as never,
+      { and: [{ column: "id", op: "=", value: id }] } as never
+    );
+    // A change waits, built over live, so it holds that text too.
+    await t.nextly.update({
+      collection: LOCKED,
+      id,
+      data: { title: "held", _overwrite: true },
+      overrideAccess: true,
+    });
+    // The document sent back as read: the same number, no change.
     await by.ok(save(path, { title: "held again", rate: { value: "5.000" } }));
     // The control: another number is a change, refused.
     const changed = await save(path, {
