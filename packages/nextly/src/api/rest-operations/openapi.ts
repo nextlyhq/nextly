@@ -155,26 +155,33 @@ function securityOf(auth: RestAuth): {
       return { security: [{ session: [] }] };
     case "signed-in":
       return { security: [{ session: [] }, { apiKey: [] }] };
-    case "permission": {
-      const target = auth.target === "entity" ? "{entity}" : auth.target;
-      const actions = [auth.action, ...(auth.anyOf ?? [])];
-      const permission = actions
-        .map(action => `${action}-${target}`)
-        .join(" or ");
-      return {
-        security: [
-          ...(auth.visitor === true ? [{}] : []),
-          { session: [] },
-          ...(auth.person === true ? [] : [{ apiKey: [] }]),
-        ],
-        permission,
-      };
-    }
+    case "permission":
+      return permissionSecurityOf(auth);
     case "checked-when-called":
       // The handler judges the caller (a sign-in's credentials, a one-time token, a session
       // cookie): the router asks for no credential of its own.
       return { security: [{}] };
   }
+}
+
+/**
+ * A permission's `security` and the permission it names: a caller with no credential admitted
+ * where the Public role judges visitors, the session alone where the caller must be a person, the
+ * session or a key otherwise.
+ */
+function permissionSecurityOf(
+  auth: Extract<RestAuth, { kind: "permission" }>
+): { security: Record<string, string[]>[]; permission: string } {
+  const target = auth.target === "entity" ? "{entity}" : auth.target;
+  const actions = [auth.action, ...(auth.anyOf ?? [])];
+  return {
+    security: [
+      ...(auth.visitor === true ? [{}] : []),
+      { session: [] },
+      ...(auth.person === true ? [] : [{ apiKey: [] }]),
+    ],
+    permission: actions.map(action => `${action}-${target}`).join(" or "),
+  };
 }
 
 /** A zod schema as JSON Schema, without the dialect marker an embedded schema doesn't carry. */

@@ -463,7 +463,8 @@ const AUTH_ANSWERS: Record<AuthOperationId, AuthAnswer> = {
   getSession: handleSession,
   getCsrfToken: handleCsrf,
   // Public (pre-auth): the login screen fetches the auth-page UI config.
-  getAuthUi: handleAuthUi,
+  // Answered at once, not as a promise: the map's answers are all promises.
+  getAuthUi: (request, deps) => Promise.resolve(handleAuthUi(request, deps)),
   // Public (pre-auth): the login page asks which challenge, if any, an
   // interrupted login left outstanding. Answers from the HttpOnly cookie and
   // never returns the token itself.

@@ -355,7 +355,7 @@ describe("the REST operations' OpenAPI document", () => {
     expect(servers("POST", ["auth", "login"])).toBeUndefined();
   });
 
-  it("describes a file's bytes, a HEAD's empty answer, and what a handler-judged write needs", () => {
+  it("describes a file's bytes, and a HEAD's empty answer", () => {
     const bytes = documented("GET", ["media", ":mediaId", "raw"])
       ?.responses as Record<string, { content?: Record<string, unknown> }>;
     expect(Object.keys(bytes["2XX"]?.content ?? {})).toEqual([
@@ -368,15 +368,15 @@ describe("the REST operations' OpenAPI document", () => {
     >;
     expect(head["2XX"]).toBeDefined();
     expect(head["2XX"]?.content).toBeUndefined();
-    // The router asks a handler-judged route for no credential; the write says how it is held
-    // to this site.
+  });
+
+  it("asks a handler-judged route for no credential, and says how its write is held to this site", () => {
     const refresh = documented("POST", ["auth", "refresh"]);
     expect(refresh?.security).toEqual([{}]);
     expect(refresh?.["x-nextly-checked-by-handler"]).toBe(true);
     expect(refresh?.["x-nextly-csrf"]).toBe("origin");
-    expect(documented("POST", ["auth", "login"])?.["x-nextly-csrf"]).toBe(
-      "token"
-    );
+    const signIn = documented("POST", ["auth", "login"]);
+    expect(signIn?.["x-nextly-csrf"]).toBe("token");
   });
 
   it("answers every refusal with the one error envelope", () => {
