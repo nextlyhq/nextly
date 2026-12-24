@@ -429,8 +429,12 @@ export function LookTiles({
     const choice = lookChoice(node.classes, removable, tile.id);
     if (choice.kind === "unchanged") {
       // A click on the tile already worn is a deliberate choice too: it
-      // ends the run, so the next key starts one from this style.
-      if (from === "pointer") endRun(keyRun);
+      // ends the run, so the next key starts one from this style, and it
+      // closes the cards as a click on any tile does. A key leaves them open.
+      if (from === "pointer") {
+        endRun(keyRun);
+        setOpen(false);
+      }
       return;
     }
     // A refused choice leaves the radio where it was: said, so the click does

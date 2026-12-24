@@ -256,6 +256,20 @@ describe("the Block style section", () => {
     ).not.toBeNull();
   });
 
+  it("closes the cards on a click on the tile already chosen, and keeps them for its key", () => {
+    mountStyle(nodeOf("core/section"));
+    const plain = () =>
+      within(blockStyleTiles()).getByRole("radio", { name: /^Plain/ });
+    // Space on the worn tile changes nothing and keeps the cards open.
+    fireEvent.click(plain(), { detail: 0 });
+    expect(
+      screen.queryByRole("dialog", { name: "Applied style" })
+    ).not.toBeNull();
+    // A click on it confirms the style, and the cards close as on any tile.
+    fireEvent.click(plain(), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+  });
+
   it("chooses the style a Section wears", () => {
     const tab = mountStyle(
       nodeOf("core/section", [lookId("core/section", "hero")])
