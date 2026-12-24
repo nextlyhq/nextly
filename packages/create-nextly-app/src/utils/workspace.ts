@@ -7,6 +7,8 @@ import { parse } from "yaml";
 import { PACKAGE_MANAGERS } from "../lib/choices";
 import type { PackageManager } from "../types";
 
+import { launchingManager } from "./detect-pm-from-user-agent";
+
 /**
  * Lockfiles, and the manager each one belongs to. Bun writes the text
  * `bun.lock` by default since 1.2; `bun.lockb` is the older binary form.
@@ -62,9 +64,12 @@ export interface WorkspaceRoot {
  *
  * The walk stops at the repository's root (the directory holding `.git`), so
  * a workspace somewhere above the repository is never taken for the app's.
+ * `runManager` is the manager the app is installed with, where a folder
+ * above names none ({@link workspaceManifest}).
  */
 export async function findWorkspaceRoot(
-  appDir: string
+  appDir: string,
+  runManager?: PackageManager
 ): Promise<WorkspaceRoot | undefined> {
   const app = path.resolve(appDir);
   let dir = app;
@@ -73,7 +78,7 @@ export async function findWorkspaceRoot(
     if (parent === dir) return undefined;
     dir = parent;
     const relative = path.relative(dir, app).split(path.sep).join("/");
-    const listed = await workspaceListing(dir);
+    const listed = await workspaceListing(dir, runManager);
     if (listed && listsMember(listed.globs, relative)) {
       return {
         dir,
@@ -87,32 +92,40 @@ export async function findWorkspaceRoot(
 
 /** The member globs `dir` declares, and whether pnpm's file declares them. */
 async function workspaceListing(
-  dir: string
+  dir: string,
+  runManager: PackageManager | undefined
 ): Promise<{ globs: string[]; pnpm: boolean } | undefined> {
-  const manifest = await workspaceManifest(dir);
+  const manifest = await workspaceManifest(dir, runManager);
   return manifest?.globs
     ? { globs: manifest.globs, pnpm: manifest.file === "pnpm-workspace.yaml" }
     : undefined;
 }
 
 /**
- * The workspace file `dir` declares, and the member globs it lists (none
- * where it lists no list): its `pnpm-workspace.yaml`, or its `package.json`
- * `workspaces` (an array, or Yarn 1's `{ packages: [...] }`), whichever its
- * package manager reads, as its lockfile or `packageManager` field names it:
- * npm, Bun and Yarn read `package.json` alone, so under one of them a
- * `pnpm-workspace.yaml` without `workspaces` beside it declares none; pnpm,
- * or a root that names none, reads `pnpm-workspace.yaml`. The one answer both
- * lookups below take, so the list edited is the list the install reads.
+ * The workspace `dir` declares to the manager that installs it, and the
+ * member globs it lists. That manager is the one `dir` names (its lockfile,
+ * then its `packageManager` field); else pnpm, where its `pnpm-workspace.yaml`
+ * has a `packages` list, which is pnpm's whatever started the run; else
+ * `runManager`, the one this run installs with (`--package-manager`, else the
+ * command that launched it).
+ *
+ * pnpm reads members from `pnpm-workspace.yaml`'s `packages` alone, and npm,
+ * Bun and Yarn from `package.json`'s `workspaces` alone (an array, or Yarn 1's
+ * `{ packages: [...] }`). A declaration that manager never reads (a
+ * `pnpm-workspace.yaml` with no `packages`, such as the build allowlist this
+ * CLI writes, or `workspaces` under pnpm) makes no workspace: joined there, a
+ * project is listed where its install never looks. The one answer every
+ * lookup below takes, so the list edited is the list the install reads.
  */
 async function workspaceManifest(
-  dir: string
+  dir: string,
+  runManager: PackageManager | undefined
 ): Promise<
   { file: EnclosingWorkspace["file"]; globs: string[] | undefined } | undefined
 > {
   const yamlFile = path.join(dir, "pnpm-workspace.yaml");
-  const yaml = (await fs.pathExists(yamlFile))
-    ? await fs.readFile(yamlFile, "utf-8")
+  const yamlGlobs = (await fs.pathExists(yamlFile))
+    ? globsIn(await fs.readFile(yamlFile, "utf-8"), "pnpm-workspace.yaml")
     : undefined;
   const pkgFile = path.join(dir, "package.json");
   // A package.json that cannot be read declares nothing this can rely on.
@@ -121,24 +134,19 @@ async function workspaceManifest(
     : undefined;
   // Any `workspaces` value declares one; whether it lists a folder is read below.
   const declaresWorkspaces = isObject(pkg) && pkg.workspaces !== undefined;
-  const fromPackageJson = () => ({
-    file: "package.json" as const,
-    globs: workspacesGlobs(pkg),
-  });
-  const fromYaml = () => ({
-    file: "pnpm-workspace.yaml" as const,
-    globs: globsIn(yaml ?? "", "pnpm-workspace.yaml"),
-  });
-  if (yaml !== undefined) {
-    const manager =
-      (await lockfileManager(dir)) ?? (await declaredAppPackageManager(dir));
-    if (manager === undefined || manager === "pnpm") return fromYaml();
-    // npm, Bun and Yarn read members from package.json alone: beside their
-    // lockfile or `packageManager` field, a pnpm-workspace.yaml (this CLI's
-    // build allowlist, say) declares no workspace they would install.
-    return declaresWorkspaces ? fromPackageJson() : undefined;
+  if (yamlGlobs === undefined && !declaresWorkspaces) return undefined;
+  const manager =
+    (await lockfileManager(dir)) ??
+    (await declaredAppPackageManager(dir)) ??
+    (yamlGlobs !== undefined ? "pnpm" : (runManager ?? launchingManager()));
+  if (manager === "pnpm") {
+    return yamlGlobs === undefined
+      ? undefined
+      : { file: "pnpm-workspace.yaml", globs: yamlGlobs };
   }
-  return declaresWorkspaces ? fromPackageJson() : undefined;
+  return declaresWorkspaces
+    ? { file: "package.json", globs: workspacesGlobs(pkg) }
+    : undefined;
 }
 
 /**
@@ -221,7 +229,8 @@ export interface EnclosingWorkspace {
 /**
  * The nearest workspace above `targetDir`, listed or not: a
  * `pnpm-workspace.yaml` in a parent folder, or a `package.json` there with
- * `workspaces`. The walk stops at the repository that holds the folder (the
+ * `workspaces`, whichever the manager installing it reads (`runManager` where
+ * the folder names none: {@link workspaceManifest}). The walk stops at the repository that holds the folder (the
  * folder with `.git`, which is read too), so a workspace above the repository
  * is never taken for the folder's; outside any repository it reads every
  * parent, as pnpm does. The one answer every step asks: which manager runs
@@ -232,7 +241,8 @@ export interface EnclosingWorkspace {
  * and offers to add the folder to this one's list.
  */
 export async function findEnclosingWorkspace(
-  targetDir: string
+  targetDir: string,
+  runManager?: PackageManager
 ): Promise<EnclosingWorkspace | undefined> {
   const target = path.resolve(targetDir);
   // A folder that holds its own repository is that repository's root.
@@ -242,7 +252,7 @@ export async function findEnclosingWorkspace(
     const parent = path.dirname(dir);
     if (parent === dir) return undefined;
     dir = parent;
-    const found = await enclosingAt(dir, target);
+    const found = await enclosingAt(dir, target, runManager);
     if (found) return found;
     // The repository's own folder is the last one read.
     if (await fs.pathExists(path.join(dir, ".git"))) return undefined;
@@ -252,9 +262,10 @@ export async function findEnclosingWorkspace(
 /** The workspace `dir` declares, if any, and whether it lists `target`. */
 async function enclosingAt(
   dir: string,
-  target: string
+  target: string,
+  runManager: PackageManager | undefined
 ): Promise<EnclosingWorkspace | undefined> {
-  const manifest = await workspaceManifest(dir);
+  const manifest = await workspaceManifest(dir, runManager);
   if (manifest === undefined) return undefined;
   const relative = path.relative(dir, target).split(path.sep).join("/");
   return {

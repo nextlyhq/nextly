@@ -4,7 +4,7 @@ import fs from "fs-extra";
 
 import type { PackageManager, ProjectInfo } from "../types";
 
-import { detectPmFromUserAgent } from "./detect-pm-from-user-agent";
+import { launchingManager } from "./detect-pm-from-user-agent";
 import {
   declaredAppPackageManager,
   findEnclosingWorkspace,
@@ -30,7 +30,7 @@ import {
 export async function detectPackageManager(
   cwd: string
 ): Promise<PackageManager> {
-  return (await lockfileManager(cwd)) ?? launcher();
+  return (await lockfileManager(cwd)) ?? launchingManager();
 }
 
 /**
@@ -53,7 +53,7 @@ export async function newProjectPackageManager(
     ? await workspaceManager(workspace).catch(() => undefined)
     : undefined;
   if (fromWorkspace) return fromWorkspace;
-  return options.emptied ? launcher() : detectPackageManager(targetDir);
+  return options.emptied ? launchingManager() : detectPackageManager(targetDir);
 }
 
 /**
@@ -66,7 +66,7 @@ export async function newProjectPackageManager(
 export async function detectAppPackageManager(
   cwd: string
 ): Promise<PackageManager> {
-  return (await installedAppPackageManager(cwd)) ?? launcher();
+  return (await installedAppPackageManager(cwd)) ?? launchingManager();
 }
 
 /**
@@ -154,9 +154,6 @@ export async function workspaceManager(
     (workspace.file === "pnpm-workspace.yaml" ? "pnpm" : undefined)
   );
 }
-
-const launcher = (): PackageManager =>
-  detectPmFromUserAgent(process.env.npm_config_user_agent) ?? "npm";
 
 /**
  * Detect project configuration and validate Next.js setup.

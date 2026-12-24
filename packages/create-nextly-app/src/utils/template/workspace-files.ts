@@ -146,12 +146,15 @@ export function generatePnpmWorkspaceYaml(): string {
  * project is run with pnpm, which reinstalls and, without this allowlist,
  * refuses better-sqlite3's build and leaves the site with no SQLite binding.
  * Says whether it was written, since the `.npmrc` only undoes a side effect
- * of this file and is not wanted without it.
+ * of this file and is not wanted without it. `packageManager` is the one the
+ * project is installed with, which decides what counts as a workspace above
+ * it where nothing there names a manager.
  */
 export async function writePnpmWorkspaceFile(
-  targetDir: string
+  targetDir: string,
+  packageManager?: PackageManager
 ): Promise<boolean> {
-  if (await findEnclosingWorkspace(targetDir)) return false;
+  if (await findEnclosingWorkspace(targetDir, packageManager)) return false;
   await fs.writeFile(
     path.join(targetDir, "pnpm-workspace.yaml"),
     generatePnpmWorkspaceYaml(),

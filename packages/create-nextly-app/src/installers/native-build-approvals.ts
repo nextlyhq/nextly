@@ -95,7 +95,7 @@ async function approveForBun(
   cwd: string,
   packages: readonly string[]
 ): Promise<string[]> {
-  const root = (await findWorkspaceRoot(cwd))?.dir ?? cwd;
+  const root = (await findWorkspaceRoot(cwd, "bun"))?.dir ?? cwd;
   return approveInPackageJson(root, ["trustedDependencies"], packages, {
     onlyIfListed: true,
     why: WHY.bun,
@@ -112,7 +112,7 @@ async function approveForPnpm(
   // makes the app its own root; otherwise the workspace that lists it is.
   const root = (await fs.pathExists(path.join(cwd, WORKSPACE_FILE)))
     ? cwd
-    : ((await findWorkspaceRoot(cwd))?.dir ?? cwd);
+    : ((await findWorkspaceRoot(cwd, "pnpm"))?.dir ?? cwd);
   if (version && !atLeast(version, 10, 6)) {
     return approveInPackageJson(
       root,

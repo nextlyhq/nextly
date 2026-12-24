@@ -158,6 +158,16 @@ describe("an app no workspace lists", () => {
     expect(await detectAppPackageManager(await app("apps/web"))).toBe("pnpm");
   });
 
+  // pnpm reads members from pnpm-workspace.yaml alone, so package.json
+  // workspaces beside a pnpm lockfile list the app for nobody who installs it.
+  it("keeps the launcher's manager under a pnpm project whose only workspace list is package.json's", async () => {
+    launchedBy("npm");
+    await file("package.json", '{"private":true,"workspaces":["apps/*"]}');
+    await file("pnpm-lock.yaml", "");
+
+    expect(await detectAppPackageManager(await app("apps/web"))).toBe("npm");
+  });
+
   it("keeps the launcher's manager under a workspace that lists other folders", async () => {
     launchedBy("npm");
     await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
@@ -313,20 +323,31 @@ describe("a new project's pnpm-workspace.yaml", () => {
   );
 
   it.each([
-    ["pnpm-workspace.yaml", "packages:\n  - apps/*\n"],
-    ["package.json", '{"private":true,"workspaces":["apps/*"]}'],
-  ])(
+    ["pnpm-workspace.yaml", "packages:\n  - apps/*\n", "pnpm"],
+    ["package.json", '{"private":true,"workspaces":["apps/*"]}', "npm"],
+  ] as const)(
     "is not written inside a workspace declared by %s, nor its .npmrc",
-    async (workspaceFile, content) => {
+    async (workspaceFile, content, manager) => {
       await file(workspaceFile, content);
 
-      const target = await scaffold("apps/new-site", "pnpm");
+      const target = await scaffold("apps/new-site", manager);
 
       expect(existsSync(join(target, "pnpm-workspace.yaml"))).toBe(false);
       // The .npmrc only undoes a side effect of the project's own file.
       expect(existsSync(join(target, ".npmrc"))).toBe(false);
     }
   );
+
+  // pnpm reads members from pnpm-workspace.yaml alone, so package.json
+  // workspaces make no workspace for a project pnpm installs: it is a root
+  // of its own, and its file carries its build allowlist.
+  it("is written under package.json workspaces when pnpm installs the project", async () => {
+    await file("package.json", '{"private":true,"workspaces":["apps/*"]}');
+
+    const target = await scaffold("apps/new-site", "pnpm");
+
+    expect(existsSync(join(target, "pnpm-workspace.yaml"))).toBe(true);
+  });
 
   it("is not written inside a pnpm workspace, and the installer says how to join it", async () => {
     await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");

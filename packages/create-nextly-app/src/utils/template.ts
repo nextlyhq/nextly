@@ -414,7 +414,10 @@ export async function copyTemplate(
   // better-sqlite3/sharp/esbuild compile. Written whatever manager installs
   // the project, so a later switch to pnpm still builds them; never inside
   // another workspace.
-  const wroteWorkspaceFile = await writePnpmWorkspaceFile(targetDir);
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(
+    targetDir,
+    packageManager
+  );
 
   // Step 6c: Give the project the real names for the files the template ships renamed — the
   // ignore file npm strips out of the tarball, and the agent guide kept inert in the source.
@@ -512,7 +515,10 @@ async function copyPluginTemplate(opts: {
   // playground uses better-sqlite3 (native build) — so this file is what lets
   // `pnpm install` build it instead of aborting with ERR_PNPM_IGNORED_BUILDS.
   // Whatever manager installs it, outside another workspace, as for an app.
-  const wroteWorkspaceFile = await writePnpmWorkspaceFile(targetDir);
+  const wroteWorkspaceFile = await writePnpmWorkspaceFile(
+    targetDir,
+    packageManager
+  );
 
   // The plugin scaffold is a git repository too, and npm strips its ignore file the same way. It
   // carries its own agent guide — a publishable library rather than an app, so the base guide

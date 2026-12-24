@@ -60,6 +60,10 @@ beforeEach(async () => {
   // The repository's root bounds every walk, as in a real checkout.
   await mkdir(join(repo, ".git"));
   ui.reset();
+  // Launched by npm unless a test says otherwise: where a folder names no
+  // manager, the launcher's decides what counts as its workspace, and the
+  // command running these tests must not.
+  vi.stubEnv("npm_config_user_agent", USER_AGENTS.npm);
 });
 
 afterEach(async () => {
@@ -154,6 +158,102 @@ describe("the workspace a new project sits inside", () => {
       file: "package.json",
       listed: true,
     });
+  });
+});
+
+// Each manager reads one declaration: pnpm a pnpm-workspace.yaml `packages`
+// list, npm, Bun and Yarn package.json `workspaces`. The manager is the one
+// the folder names; else pnpm for a `packages` list; else the run's own
+// (--package-manager, else the launcher). A declaration that manager never
+// reads is no workspace, so a project is never listed where its install
+// does not look.
+describe("the workspace a project sits inside, by manager and declaration", () => {
+  const declarations = {
+    "a pnpm-workspace.yaml packages list": { yaml: "packages:\n  - apps/*\n" },
+    "a pnpm-workspace.yaml with no packages": {
+      yaml: "allowBuilds:\n  esbuild: true\n",
+    },
+    "package.json workspaces": { workspaces: ["apps/*"] },
+    "both files": { yaml: "packages:\n  - apps/*\n", workspaces: ["apps/*"] },
+  } as const;
+  type Declaration = keyof typeof declarations;
+  type Found = "pnpm-workspace.yaml" | "package.json" | "none";
+  interface Setup {
+    lockfile?: string;
+    pin?: string;
+    agent: string;
+    flag?: "pnpm";
+  }
+  const [Y, J, N] = ["pnpm-workspace.yaml", "package.json", "none"] as const;
+  // Found for each declaration, in the order above.
+  const setups: Array<[string, Setup, readonly [Found, Found, Found, Found]]> =
+    [
+      [
+        "pnpm, by its lockfile",
+        { lockfile: "pnpm-lock.yaml", agent: USER_AGENTS.npm },
+        [Y, N, N, Y],
+      ],
+      [
+        "pnpm, by its packageManager field",
+        { pin: "pnpm@10.28.1", agent: USER_AGENTS.npm },
+        [Y, N, N, Y],
+      ],
+      [
+        "npm, by its lockfile",
+        { lockfile: "package-lock.json", agent: USER_AGENTS.pnpm },
+        [N, N, J, J],
+      ],
+      [
+        "Bun, by its lockfile",
+        { lockfile: "bun.lock", agent: USER_AGENTS.pnpm },
+        [N, N, J, J],
+      ],
+      [
+        "Yarn, by its lockfile",
+        { lockfile: "yarn.lock", agent: USER_AGENTS.pnpm },
+        [N, N, J, J],
+      ],
+      [
+        "nothing named, launched by pnpm",
+        { agent: USER_AGENTS.pnpm },
+        [Y, N, N, Y],
+      ],
+      [
+        "nothing named, launched by npm",
+        { agent: USER_AGENTS.npm },
+        [Y, N, J, Y],
+      ],
+      [
+        "nothing named, --package-manager pnpm under npm",
+        { agent: USER_AGENTS.npm, flag: "pnpm" },
+        [Y, N, N, Y],
+      ],
+    ];
+  const rows = setups.flatMap(([setup, how, found]) =>
+    (Object.keys(declarations) as Declaration[]).map(
+      (declaration, at) => [setup, declaration, found[at], how] as const
+    )
+  );
+
+  it.each(rows)("%s, with %s: %s", async (_setup, declaration, found, how) => {
+    vi.stubEnv("npm_config_user_agent", how.agent);
+    const declared: { yaml?: string; workspaces?: readonly string[] } =
+      declarations[declaration];
+    if (declared.yaml) await file("pnpm-workspace.yaml", declared.yaml);
+    await file(
+      "package.json",
+      JSON.stringify({
+        private: true,
+        ...(how.pin ? { packageManager: how.pin } : {}),
+        ...(declared.workspaces ? { workspaces: declared.workspaces } : {}),
+      })
+    );
+    if (how.lockfile) await file(how.lockfile, "");
+    const workspace = await findEnclosingWorkspace(
+      join(repo, "apps/site"),
+      how.flag
+    );
+    expect(workspace?.file ?? "none").toBe(found);
   });
 });
 
@@ -307,14 +407,17 @@ describe("adding a project to the workspace's list", () => {
   });
 
   it("refuses to write an edit that would change anything but the one entry, and leaves the file as it was", async () => {
-    // `packages` holds a string, not a list: no edit of the text can add one
-    // entry and leave the rest as it reads.
-    await file("pnpm-workspace.yaml", "packages: 'apps/*'\n");
+    // `packages` is an alias of a list written elsewhere in the file: it
+    // reads as a list, but no edit at `packages` can add one entry and leave
+    // the rest as it reads.
+    const yaml = "shared: &apps\n  - apps/*\npackages: *apps\n";
+    await file("pnpm-workspace.yaml", yaml);
     const workspace = (await findEnclosingWorkspace(join(repo, "tools/site")))!;
+    expect(workspace.file).toBe("pnpm-workspace.yaml");
     await expect(
       addToWorkspace(join(repo, "tools/site"), workspace)
     ).rejects.toThrow("pnpm-workspace.yaml could not be edited");
-    expect(await read("pnpm-workspace.yaml")).toBe("packages: 'apps/*'\n");
+    expect(await read("pnpm-workspace.yaml")).toBe(yaml);
   });
 
   it("refuses to add a folder a ! pattern would still leave out, naming the pattern", async () => {
@@ -616,6 +719,28 @@ describe("a scaffold inside a workspace", () => {
     expect(installs).toEqual([
       expect.objectContaining({ manager: "npm", cwd: join(repo, "apps/site") }),
     ]);
+  });
+
+  it("stands alone under package.json workspaces when pnpm installs it, which never reads them, installed in its own folder", async () => {
+    // Nothing in the parent names a manager, so pnpm, which launched the
+    // run, installs the project: an entry in `workspaces` would leave it
+    // with no dependencies installed.
+    const pkg = '{"private":true,"workspaces":["packages/*"]}';
+    await file("package.json", pkg);
+    const { code, installs } = await run(
+      ["--join-workspace"],
+      USER_AGENTS.pnpm
+    );
+    expect(code).toBe(0);
+    expect(await read("package.json")).toBe(pkg);
+    expect(installs).toEqual([
+      expect.objectContaining({
+        manager: "pnpm",
+        cwd: join(repo, "apps/site"),
+      }),
+    ]);
+    // Its own workspace file, so pnpm takes it for a root of its own.
+    expect(existsSync(join(repo, "apps/site/pnpm-workspace.yaml"))).toBe(true);
   });
 
   it("makes no repository in a project that joins a workspace outside any repository", async () => {

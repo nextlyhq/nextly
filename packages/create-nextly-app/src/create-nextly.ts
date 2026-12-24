@@ -747,7 +747,10 @@ export async function createNextly(
   const enclosing =
     newProjectDir === undefined
       ? undefined
-      : await findEnclosingWorkspace(newProjectDir).catch(() => undefined);
+      : await findEnclosingWorkspace(
+          newProjectDir,
+          options.packageManager
+        ).catch(() => undefined);
   const refusal = workspaceManagerRefusal(
     enclosing,
     enclosing
