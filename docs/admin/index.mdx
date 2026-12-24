@@ -54,7 +54,7 @@ The Schema Builder lets you create and edit Collections, Singles, and Field Grou
 
 The Settings inner sidebar is split into groups, each shown only when you can open something in it:
 
-- **Site.** General (site-wide settings) and Email (`/admin/settings/email`), whose tabs cover the emails your site sends, how they look and how they are sent. Email used to live at `/admin/email`; links to the old addresses redirect.
+- **Site.** General (site-wide settings) and Email (`/admin/settings/email`), whose tabs cover the emails your site sends, how they look and how they are sent. Email used to live at `/admin/email`; links to the old addresses redirect. Plugin emails (`/admin/settings/plugin-emails`), shown to the site's owners (super admins) alone, lists the emails each plugin may send the owners and turns each one off or on for every owner.
 - **People.** Users (`/admin/users`) — list, create, edit, and disable user accounts — and Roles (`/admin/security/roles`) — create roles and assign permissions to them. The setup wizard seeds a `Super Admin` role that holds every permission and assigns it to the first user. The **Fields** button on the Users page opens the user fields screen, where you add extra fields to the user model. It lives under Builders, as User fields (`/admin/builder/user-fields`); its old address, `/admin/users/fields`, redirects there. Only scalar field types are accepted on user records; see the [`users` reference](/docs/configuration/nextly-config#users) in `nextly.config.ts`.
 - **Developers.** API Keys, Webhooks and Background Jobs.
 
@@ -97,6 +97,7 @@ The admin sidebar is permission-gated. The built-in mapping is:
 | Roles                                                   | `read-roles`                                                                  |
 | User fields (the Fields button on the Users page)       | `read-settings`                                                               |
 | General settings                                        | `read-settings`                                                               |
+| Plugin emails (under Settings)                          | Super admins only, whatever else a role holds                                 |
 | API Keys                                                | `update-api-keys`                                                             |
 | Email (under Settings)                                  | `read-email-providers` (Sending) or `read-email-templates` (Messages, Design) |
 | Plugins overview                                        | `create-settings`, `update-settings` or `delete-settings`                     |

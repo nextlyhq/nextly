@@ -580,6 +580,23 @@ const SYSTEM_PERMISSIONS: SystemPermissionDef[] = [
     description:
       "Permission to change the site's AI access setting, which decides how far AI agents may reach into the site",
   },
+  // System alerts. ONE permission: receiving them, in the Inbox and by
+  // email (a background job that failed for good, scheduled work that isn't
+  // running, email that isn't sending). Owners only by default, as Manage AI
+  // access is: super admins hold it by their bypass and receive it with every
+  // new permission, and no preset role takes it (`auth/role-presets`), so an
+  // Admin role made before or after it existed gains it only when someone
+  // gives it. Deliberately not granted on creation to the holders of
+  // `manage-background-jobs`: that would hand it to every Admin role, which
+  // is who it exists to leave out.
+  {
+    name: "Receive system alerts",
+    slug: "receive-system-alerts",
+    action: "receive",
+    resource: "system-alerts",
+    description:
+      "Get alerts and emails when background work fails or stops. Super admins have this by default",
+  },
 ];
 
 /**

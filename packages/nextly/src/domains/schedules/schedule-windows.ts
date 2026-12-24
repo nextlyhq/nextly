@@ -26,6 +26,11 @@
  * and never one older than a window already recorded, which a runner whose
  * clock is behind would otherwise claim.
  *
+ * While the job a schedule last enqueued is still failing (retrying, or
+ * Stuck), a new window enqueues no job and is recorded naming that one: it
+ * keeps trying and heals itself, and a schedule that keeps failing is one
+ * job, reported once.
+ *
  * A pass sweeps only the schedules with a window to claim, the longest
  * waiting first, as the windows recorded say: a pass cut short by its
  * deadline leaves the rest to the next, which reaches them before any it
@@ -39,12 +44,24 @@ import type {
   SupportedDialect,
   TransactionContext,
 } from "@nextlyhq/adapter-drizzle/types";
-import { and, asc, eq, inArray, lt, lte, max, or } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  lte,
+  max,
+  or,
+} from "drizzle-orm";
 
 import { scheduleWindowsTables } from "../../schemas/schedule-windows";
 import { affectedRowCount } from "../../shared/lib/affected-row-count";
 import type { JobSchedules } from "../jobs/job-registry";
 import { enqueueInTransaction } from "../jobs/jobs-repository";
+import { JOBS_TABLE } from "../jobs/jobs-table";
 
 import type { CollectedSchedule } from "./collect-schedules";
 import { latestFireAtOrBefore } from "./cron";
@@ -81,6 +98,19 @@ interface KeyedReadDb {
           limit(
             count: number
           ): PromiseLike<{ scheduleKey: unknown; windowAt: Date }[]>;
+        };
+      };
+    };
+  };
+}
+
+/** A read of a schedule's latest window that enqueued a job. */
+interface LatestJobReadDb {
+  select(fields: Record<string, unknown>): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        orderBy(order: unknown): {
+          limit(count: number): PromiseLike<{ jobId: string | null }[]>;
         };
       };
     };
@@ -227,6 +257,48 @@ async function dueSchedules(
 }
 
 /**
+ * The job a schedule last enqueued, when it is still failing: queued, with a
+ * failed attempt on record (retrying, or Stuck: out of attempts and tried on
+ * a slow schedule). `null` otherwise. While there is one, a new window gets
+ * no job of its own, so a schedule that keeps failing is one job, reported
+ * once and healed by its own retries, rather than one more failing job, and
+ * one more alert, per window. A job waiting for its first attempt, or
+ * running it, does not count: nothing has failed yet.
+ *
+ * Each window recorded while it fails names it too (`sweepOne`), so the
+ * newest window names it however long it has been failing. Otherwise the
+ * window that queued it would be the only one, read here past every jobless
+ * window after it, and once the retention pruned it this read would find no
+ * job and the next window would queue a second.
+ */
+async function stillFailingJob(
+  tx: TransactionContext,
+  dialect: SupportedDialect,
+  scheduleKey: string
+): Promise<string | null> {
+  const table = tableOf(dialect);
+  const [latest] = await tx
+    .getDrizzle<LatestJobReadDb>()
+    .select({ jobId: table.jobId })
+    .from(table)
+    .where(and(eq(table.scheduleKey, scheduleKey), isNotNull(table.jobId)))
+    .orderBy(desc(table.windowAt))
+    .limit(1);
+  if (latest?.jobId == null) return null;
+  const [job] = await tx.select<{ state: unknown; lastError: unknown }>(
+    JOBS_TABLE,
+    {
+      columns: ["state", "lastError"],
+      where: { and: [{ column: "id", op: "=", value: latest.jobId }] },
+      limit: 1,
+    }
+  );
+  return job?.state === "pending" && job.lastError != null
+    ? latest.jobId
+    : null;
+}
+
+/**
  * Claim `due`'s window, and enqueue its job if this claim is the one. The
  * read that found it due is checked again here, in the claim's transaction:
  * another runner may have claimed since.
@@ -263,6 +335,13 @@ async function sweepOne(
     // Never a window at or before one already recorded: a clock behind
     // another runner's would reach back for one the others have passed.
     if (windowAt <= known) return;
+    // The window is still claimed, with no job of its own, while the last
+    // job is still failing, and names that job: see `stillFailingJob`.
+    const failing = await stillFailingJob(tx, db.dialect, schedule.key);
+    if (failing !== null) {
+      await insertIfAbsent(tx, db.dialect, { ...row, jobId: failing });
+      return;
+    }
     const claimed = await insertIfAbsent(tx, db.dialect, row);
     if (!claimed) return;
     const { id } = await enqueue(tx, {
@@ -347,7 +426,11 @@ export function scheduleWindows(
   } = {}
 ): JobSchedules {
   const enqueue = options.enqueue ?? enqueueInTransaction;
+  const jobs = [...new Set(schedules.map(schedule => schedule.job))];
   return {
+    // The jobs these schedules run, which keep trying once their attempts
+    // run out, as a sweep does (`retryPolicyOf`).
+    jobs: () => jobs,
     async sweep(now, deadline) {
       let due: DueSchedule[];
       try {

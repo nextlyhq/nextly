@@ -791,6 +791,10 @@ export function generateSqliteCoreTableStatements(): string[] {
       "cancel_requested_at" INTEGER,
       "person_actions" TEXT,
       "released_dedupe_key" TEXT,
+      "error_fingerprint" TEXT,
+      "stuck_since" INTEGER,
+      "alerted_fingerprint" TEXT,
+      "alerted_at" INTEGER,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
     )`,

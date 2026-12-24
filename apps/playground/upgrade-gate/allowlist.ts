@@ -11,6 +11,7 @@
  * failure prints each new one ready to paste. Where the dialects spell an
  * operation differently, each spelling is an entry of its own.
  */
+import { JOB_STUCK_MARK_OPERATIONS } from "./allowlist-jobs";
 import type { AllowedOperation } from "./catalog";
 
 /**
@@ -291,7 +292,15 @@ const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
 const DESIGN_CHANGES_KEPT =
   'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
 
+/**
+ * Why the table of the entries and Singles each person opened last is created
+ * (#6199): the content panel and the command palette list them back.
+ */
+const RECENT_ITEMS_TABLE =
+  "The table the entries and Singles each person opened last are kept in (`nextly_recent_items`) is created empty: no release before it kept any, so the content panel and the command palette list nothing until a person opens something after the upgrade.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  ...JOB_STUCK_MARK_OPERATIONS,
   {
     operation: "add column api_keys.for_agent: boolean not null default false",
     dialects: ["postgresql"],
@@ -2075,5 +2084,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   {
     operation: "create table nextly_cache_tag_stale_marks",
     reason: CACHE_TAG_STALE_MARKS_KEPT,
+  },
+  {
+    operation: "create table nextly_recent_items",
+    reason: RECENT_ITEMS_TABLE,
   },
 ];
