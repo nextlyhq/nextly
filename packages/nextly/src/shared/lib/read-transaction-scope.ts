@@ -157,7 +157,17 @@ function inReadScope(): boolean {
 export function readsRoutedOn(
   adapter: object | (() => object | undefined)
 ): boolean {
-  if (!inReadScope()) return false;
+  return inReadScope() && transactionOpenOn(adapter);
+}
+
+/**
+ * Whether the calling flow holds a transaction open on `adapter` (or the
+ * adapter a lookup answers), routed or not. One that cannot say (a stand-in
+ * with only the query surface), or none, holds none.
+ */
+export function transactionOpenOn(
+  adapter: object | (() => object | undefined)
+): boolean {
   const held = typeof adapter === "function" ? adapter() : adapter;
   if (held === undefined) return false;
   const open = (held as { transactionOpenInFlow?: unknown })

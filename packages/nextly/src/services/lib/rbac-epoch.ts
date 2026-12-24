@@ -41,11 +41,15 @@ import { randomUUID } from "node:crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { eq, sql } from "drizzle-orm";
 
+import { onFlowTransactionPart } from "../../database/flow-transaction-part";
 import { container } from "../../di/container";
 import { getAuthLogger } from "../../lib/logger";
 import { RBAC_EPOCH_ROW_ID, rbacEpochTables } from "../../schemas/rbac-epoch";
 import { coalesce } from "../../shared/lib/coalesce";
-import { readsRoutedOn } from "../../shared/lib/read-transaction-scope";
+import {
+  readsRoutedOn,
+  transactionOpenOn,
+} from "../../shared/lib/read-transaction-scope";
 import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 
 /**
@@ -250,12 +254,7 @@ function adapter(): DrizzleAdapter {
  * that can't say (a stand-in with only the query surface) is taken as not.
  */
 function inTransaction(): boolean {
-  const held = adapter() as Partial<
-    Pick<DrizzleAdapter, "transactionOpenInFlow">
-  >;
-  return typeof held.transactionOpenInFlow === "function"
-    ? held.transactionOpenInFlow()
-    : false;
+  return transactionOpenOn(adapter);
 }
 
 /**
@@ -690,11 +689,17 @@ export async function bumpEpoch(): Promise<string> {
     // commit instead, a process stopped between the two would lose it, and
     // every instance would keep serving answers the change made stale. The
     // row's lock is held to the end of the core transaction, which is short.
-    // Joined (`transaction` inside one joins it), the statement runs on the
-    // transaction's connection. The read back follows the commit.
-    await adapter().transaction(tx =>
+    // Written as a part that can fail alone (`onFlowTransactionPart`): a bump
+    // that fails (the row's lock held past the bound, a store not yet known
+    // degraded) neither fails the change nor goes unmade. It is owed instead,
+    // as a failed bump outside a transaction is, and the read made once the
+    // transaction commits writes it (`persistPendingBumps`), so other
+    // instances learn of the change right after the commit. On MySQL a
+    // deadlock ends the whole transaction, the change with it, and is thrown.
+    const bumped = await onFlowTransactionPart(adapter(), tx =>
       raiseSharedRevision(1, tx.getDrizzle() as EpochExecutor)
     );
+    if (!bumped.ok) state.pendingBumps += 1;
     return refreshEpoch({ force: true });
   }
   state.pendingBumps += 1;

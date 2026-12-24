@@ -27,6 +27,7 @@ import {
 } from "../../auth/access/request-memo";
 import type { GrantedPermission } from "../../auth/authenticated-scope";
 import { isDatabaseBusy } from "../../database/errors";
+import { onFlowTransactionPart } from "../../database/flow-transaction-part";
 import { env, getDialectTables } from "../../database/index";
 import { container } from "../../di/container";
 import {
@@ -45,6 +46,7 @@ import {
   adapterForReads,
   readExecutorOfView,
   readsRoutedOn,
+  transactionOpenOn,
 } from "../../shared/lib/read-transaction-scope";
 import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 import { consoleLogger } from "../../shared/types";
@@ -1435,7 +1437,7 @@ async function publishRetirement(): Promise<void> {
       return;
     }
     try {
-      await emptyRetiredPermissionAnswers(getAdapter());
+      await emptyRetiredAnswersWhereTheChangeIs();
     } catch (error) {
       // Reported, not thrown: an invalidation failure must not break the
       // write that raised it. Unpublished, though, for the reason above.
@@ -1450,6 +1452,33 @@ async function publishRetirement(): Promise<void> {
     }
     await bumpEpoch();
   });
+}
+
+/**
+ * Empty the retired stored answers where the change that retires them is: on
+ * the transaction the calling flow holds, where one is open, as a part that
+ * can fail alone (`onFlowTransactionPart`); on the pool otherwise. On the
+ * transaction they are emptied with the change, and the version published
+ * after them commits with both, in the order the version needs. Through the
+ * pool from inside a transaction, the emptying would take a second
+ * connection, which a pool of one never frees, and the version would then be
+ * withheld for a change that committed. A failure is thrown, so the version
+ * is withheld, as for an emptying that fails on the pool.
+ */
+async function emptyRetiredAnswersWhereTheChangeIs(): Promise<void> {
+  const adapter = getAdapter();
+  if (!transactionOpenOn(adapter)) {
+    await emptyRetiredPermissionAnswers(adapter);
+    return;
+  }
+  const emptied = await onFlowTransactionPart(adapter, tx =>
+    emptyRetiredPermissionAnswers({
+      dialect: adapter.getCapabilities().dialect,
+      tableExists: table => adapter.tableExistsThrough(tx, table),
+      getDrizzle: () => tx.getDrizzle(),
+    })
+  );
+  if (!emptied.ok) throw emptied.error;
 }
 
 /**

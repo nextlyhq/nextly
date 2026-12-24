@@ -6,7 +6,11 @@
  * for, so the two commit or roll back together. Another connection then sees
  * the new grants and the new epoch at once, never the grants without the
  * epoch that tells every instance its cached answers are stale; and a process
- * stopped right after the commit leaves no bump unmade. (A plugin's
+ * stopped right after the commit leaves no bump unmade. A bump that fails
+ * there is undone alone: the change still commits, and the bump, owed, is
+ * made right after the commit. A store whose row could not be written keeps
+ * the bump for after the commit, and a retirement's emptying runs on the
+ * transaction too, so a pool of one connection never waits. (A plugin's
  * transaction keeps the bump for after its commit; see
  * `plugins/__tests__/plugin-transaction-permissions.integration.test.ts`.)
  *
@@ -27,19 +31,34 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../plugins/test-nextly";
+import { RBAC_EPOCH_ROW_ID, rbacEpochTables } from "../../schemas/rbac-epoch";
 import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 
+import { invalidatePermissionCache } from "./permissions";
 import { bumpEpoch, refreshEpoch } from "./rbac-epoch";
 
 const NOTES = "rec_notes";
 
+/**
+ * The pool size the run was started with, put back after each case: a case
+ * that sets its own must not leave it for the next file in this worker.
+ */
+const CALLERS_POOL_MAX = process.env.DB_POOL_MAX;
+
 let current: TestNextly | undefined;
 afterEach(async () => {
+  if (CALLERS_POOL_MAX === undefined) delete process.env.DB_POOL_MAX;
+  else process.env.DB_POOL_MAX = CALLERS_POOL_MAX;
   await current?.destroy();
   current = undefined;
 });
 
-async function boot(dialect: TestDialect): Promise<TestNextly> {
+/** A site; on a pool of ONE connection where asked, read at boot. */
+async function boot(
+  dialect: TestDialect,
+  { poolOfOne = false }: { poolOfOne?: boolean } = {}
+): Promise<TestNextly> {
+  if (poolOfOne) process.env.DB_POOL_MAX = "1";
   current = await createTestNextly({
     dialect,
     collections: [
@@ -58,6 +77,39 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
 /** A transaction's handle, as a core transaction hands it to its work. */
 interface Handle {
   getDrizzle(): unknown;
+}
+
+interface RowLocker {
+  select(projection: Record<string, unknown>): {
+    from(table: unknown): {
+      where(condition: unknown): { for(strength: "update"): Promise<unknown> };
+    };
+  };
+}
+
+/**
+ * The epoch module's state, which it keeps on `globalThis` so every copy of
+ * the module shares one: read here to mark the store degraded, as a write the
+ * row refused would.
+ */
+function epochState(): { degraded: boolean } {
+  const held = (
+    globalThis as unknown as { __nextly_rbacEpoch?: { degraded: boolean } }
+  ).__nextly_rbacEpoch;
+  if (held === undefined) throw new Error("the epoch module has no state");
+  return held;
+}
+
+/** `work`, or a rejection once `ms` pass, so a case that waits fails rather than hangs. */
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`did not settle within ${ms} ms`)),
+      ms
+    );
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
 }
 
 interface UserRolesWriter {
@@ -132,6 +184,100 @@ describe.each(getConfiguredTestDialects())(
       expect(inside).toBe(before + 1);
       expect(await storedEpochRevision(t.adapter, t.adapter)).toBe(before);
     }, 60_000);
+
+    // A store whose epoch row could not be written: the bump is not tried on the
+    // core transaction, where its failure would be the change's, and is made
+    // once the transaction commits.
+    it("leaves a degraded store's bump for after the commit", async () => {
+      const t = await boot(dialect);
+      const before = await storedEpochRevision(t.adapter, t.adapter);
+      const state = epochState();
+      state.degraded = true;
+      let inside: number | undefined;
+      try {
+        await t.adapter.transaction(async (tx: Handle) => {
+          await bumpEpoch();
+          inside = await storedEpochRevision(t.adapter, tx);
+        });
+      } finally {
+        state.degraded = false;
+      }
+
+      expect(inside).toBe(before);
+      expect(await storedEpochRevision(t.adapter, t.adapter)).toBe(before + 1);
+    }, 60_000);
+
+    // A permission change's retirement inside a core transaction on a pool of
+    // one: the retired answers are emptied on the transaction, so nothing waits
+    // for a second connection, and the version reaches other instances once
+    // the transaction commits.
+    it("publishes a retirement made inside a core transaction on a pool of one connection", async () => {
+      const t = await boot(dialect, { poolOfOne: true });
+      const person = await userWhoMay(t, "rec-retired", "read", [NOTES]);
+      const before = await storedEpochRevision(t.adapter, t.adapter);
+
+      await within(
+        t.adapter.transaction(() =>
+          invalidatePermissionCache({ userId: person })
+        ),
+        10_000
+      );
+
+      expect(await storedEpochRevision(t.adapter, t.adapter)).toBe(before + 1);
+    }, 60_000);
+
+    // A bump that fails inside a core transaction (here the row's lock, held by
+    // another connection past the transaction's bound) neither fails the change
+    // nor goes unannounced: it is owed, and made once the transaction commits.
+    it.skipIf(dialect === "sqlite")(
+      "commits a change whose bump failed, and announces it after the commit",
+      async () => {
+        const t = await boot(dialect);
+        const role = await seededRole(t);
+        const person = await userWhoMay(t, "rec-unbumped", "read", [NOTES]);
+        const before = await storedEpochRevision(t.adapter, t.adapter);
+        const dialectName = t.adapter.getCapabilities().dialect;
+        const { userRoles } = getDialectTables(dialectName);
+        const epoch = rbacEpochTables(
+          dialectName as Parameters<typeof rbacEpochTables>[0]
+        ).nextlyRbacEpoch;
+        let locked!: () => void;
+        const isLocked = new Promise<void>(resolve => (locked = resolve));
+        let unlock!: () => void;
+        const unlocked = new Promise<void>(resolve => (unlock = resolve));
+
+        // Another connection holds the epoch row's lock.
+        const holding = t.adapter.transaction(async (other: Handle) => {
+          await (other.getDrizzle() as RowLocker)
+            .select({ id: epoch.id })
+            .from(epoch)
+            .where(eq(epoch.id, RBAC_EPOCH_ROW_ID))
+            .for("update");
+          locked();
+          await unlocked;
+        });
+        await isLocked;
+        const writing = t.adapter.transaction(
+          async (tx: Handle) => {
+            await (tx.getDrizzle() as UserRolesWriter)
+              .insert(userRoles)
+              .values({ id: randomUUID(), userId: person, roleId: role });
+            // Waits on the row's lock past the bound, and fails.
+            await bumpEpoch();
+            unlock();
+          },
+          { timeoutMs: 1_000 }
+        );
+        await writing;
+        await holding;
+
+        expect((await seen(t, t.adapter, person, role)).granted).toBe(true);
+        expect(await storedEpochRevision(t.adapter, t.adapter)).toBe(
+          before + 1
+        );
+      },
+      60_000
+    );
 
     // A second connection: SQLite's one is held by the transaction.
     it.skipIf(dialect === "sqlite")(
