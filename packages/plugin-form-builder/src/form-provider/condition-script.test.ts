@@ -1022,6 +1022,50 @@ describe("a condition reading a field the page leaves to the server", () => {
   });
 });
 
+describe("a text set aside while its field was hidden", () => {
+  const row = formOf([
+    {
+      type: "radio",
+      name: "method",
+      label: "How you get it",
+      defaultValue: "pickup",
+      options: [
+        { value: "pickup", label: "Pick up" },
+        { value: "delivery", label: "Delivery" },
+      ],
+    },
+    {
+      type: "email",
+      name: "email",
+      label: "Email for the driver",
+      conditionalLogic: forDelivery,
+    },
+    {
+      type: "text",
+      name: "confirm",
+      label: "Confirm by text too?",
+      conditionalLogic: when([{ field: "email", comparison: "isNotEmpty" }]),
+    },
+  ]);
+
+  it("counts for the fields reading it once it is put back", async () => {
+    const on = await page(row);
+    on.choice("method", "delivery").click();
+    // Not an address the browser takes, so it is set aside when hidden.
+    type(on.control("email"), "nope");
+    expect(on.hidden()).toEqual(new Set());
+    on.choice("method", "pickup").click();
+    expect(on.hidden()).toEqual(new Set(["email", "confirm"]));
+    // One judging only: a change with no input event before it.
+    const delivery = on.choice("method", "delivery");
+    delivery.checked = true;
+    delivery.dispatchEvent(new (windowOf().Event)("change", { bubbles: true }));
+    expect(on.control("email").value).toBe("nope");
+    expect(on.hidden()).toEqual((await serverJudges(row, on.form)).hidden);
+    expect(on.hidden()).toEqual(new Set());
+  });
+});
+
 describe("a page that can't adopt the script's styles", () => {
   it("judges no condition: every field shows and asks for nothing, as with no script", async () => {
     const order = await page(ORDER, { styles: false });

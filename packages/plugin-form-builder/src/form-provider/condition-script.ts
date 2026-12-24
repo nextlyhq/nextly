@@ -213,13 +213,19 @@ function conditionHide(field) {
     }
   }
 }
+// Whether a text was put back, which the fields reading it must then see.
 function conditionShow(field) {
   uploadsOutOfSight.delete(field.element);
+  let restored = false;
   for (const control of conditionControls(field)) {
     if (!conditionKept.has(control)) continue;
-    if (control.value === "") control.value = conditionKept.get(control);
+    if (control.value === "") {
+      control.value = conditionKept.get(control);
+      restored = true;
+    }
     conditionKept.delete(control);
   }
+  return restored;
 }
 // Whether a file field's files are listed by the uploads' part: picked,
 // they are its answer even before their upload ends, which holds the send.
@@ -255,10 +261,16 @@ function conditionServerOnly(fields) {
   return left;
 }
 function judgeConditions(form) {
+  // Judged again while a pass puts a set-aside text back: the fields reading
+  // it are judged on what the visitor sees. Each text is put back once.
+  for (let pass = 0; pass < 8 && judgeConditionsOnce(form); pass += 1);
+}
+// One judging of the form; whether it put a set-aside text back.
+function judgeConditionsOnce(form) {
   if (!form.isConnected) {
     conditionForms.delete(form);
     conditionRules.delete(form);
-    return;
+    return false;
   }
   const fields = [...form.querySelectorAll("[data-forms-condition]")].map(conditionField).filter(Boolean);
   const left = conditionServerOnly(fields);
@@ -277,6 +289,7 @@ function judgeConditions(form) {
     hidden = new Set();
   }
   const rules = [];
+  let restored = false;
   for (const field of judged) {
     const holder = conditionHolder(field);
     if (hidden.has(field.name)) {
@@ -284,7 +297,7 @@ function judgeConditions(form) {
       conditionHide(field);
       continue;
     }
-    conditionShow(field);
+    if (conditionShow(field)) restored = true;
     if (field.element.dataset.formsRequired === undefined) continue;
     const carrier = conditionCarrier(field);
     if (!carrier) continue;
@@ -300,6 +313,7 @@ function judgeConditions(form) {
   }
   conditionRules.set(form, rules);
   conditionStyle();
+  return restored;
 }
 function readyConditions() {
   if (!conditionsStyled) return;
