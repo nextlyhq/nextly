@@ -51,11 +51,50 @@ ${CONDITION_RULES.map(rule => `const ${rule.name} = ${String(rule)};`).join("\n"
 return ${fieldsHiddenByCondition.name};
 })()`;
 
+/**
+ * A text answer as the server keeps it before judging a condition on it:
+ * its markup removed and its spaces collapsed and trimmed, as nextly's
+ * `stripHtmlTags` does for the plugin's text fields (`prepareSubmission`).
+ * Carried into the module as written. The page can't load nextly's own,
+ * which reads a helper of its module, so this one is kept to it by a test
+ * over its cases (`condition-script.test.ts`).
+ */
+export function conditionText(input: string): string {
+  /** Whether this character would make the `<` before it open a tag. */
+  const opensTag = (character: string | undefined): boolean =>
+    character !== undefined &&
+    (character === "/" ||
+      character === "!" ||
+      character === "?" ||
+      (character >= "a" && character <= "z") ||
+      (character >= "A" && character <= "Z"));
+  const kept: string[] = [];
+  for (let at = 0; at < input.length; at += 1) {
+    const character = input[at] ?? "";
+    if (character === "<" && opensTag(input[at + 1])) {
+      const close = input.indexOf(">", at + 1);
+      at = close === -1 ? input.length : close;
+      continue;
+    }
+    while (
+      kept.length > 0 &&
+      kept[kept.length - 1] === "<" &&
+      opensTag(character)
+    ) {
+      kept.pop();
+    }
+    kept.push(character);
+  }
+  return kept.join("").replace(/\s+/g, " ").trim();
+}
+
 /** The module part. Plain browser JavaScript, its rules the server's own. */
 export const CONDITION_SCRIPT: string = `
 {
 // Which of a form's fields its conditions hide: the server's own function.
 const conditionsHidden = ${RULES};
+// A text answer as the server keeps it: no markup, its spaces collapsed.
+const conditionText = ${String(conditionText)};
 // The forms readied, kept here rather than marked on the page, as the
 // choices' part keeps its own; each is judged again as it is answered.
 const conditionForms = new Set();
@@ -129,7 +168,7 @@ function conditionAnswer(type, values) {
     case "files":
       return values;
     case "text":
-      return last.trim();
+      return conditionText(last);
     default:
       return last;
   }

@@ -14,6 +14,7 @@
 import { createRequire } from "node:module";
 
 import type { FormFieldDescription } from "@nextlyhq/plugin-sdk/blocks";
+import { stripHtmlTags } from "nextly";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const submitForm = vi.hoisted(() => vi.fn());
@@ -24,9 +25,9 @@ import { formBuilder } from "../plugin";
 import type { AnyFormField } from "../types";
 import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { CONDITION_RULES } from "../utils/evaluate-conditions";
-import { transformFormData } from "../utils/generate-schema";
 
 import { botCheckScriptRoute } from "./bot-check-script";
+import { conditionText } from "./condition-script";
 import { formsProvider } from "./provider";
 
 /** A form whose fields are `fields`, as the forms collection stores one. */
@@ -318,8 +319,11 @@ async function serverJudges(
     unknown
   >;
   const stored = row.fields as AnyFormField[];
+  // As the server judges a send: its answers transformed and sanitized
+  // (`prepareSubmission`), then the conditions.
+  const kept = prepareSubmission({ data, fields: stored, validate: false });
   return {
-    hidden: fieldsHiddenByCondition(stored, transformFormData(data, stored)),
+    hidden: fieldsHiddenByCondition(stored, kept.data),
     refused: Object.keys(
       prepareSubmission({ data, fields: stored, validate: true })
         .validationErrors ?? {}
@@ -884,6 +888,26 @@ const SHAPES: [string, object[], ((on: Page) => void | Promise<void>)[]][] = [
     [on => on.control("privacy").click(), on => on.control("privacy").click()],
   ],
   [
+    "text kept as the server keeps it: no markup, spaces collapsed",
+    [
+      { type: "text", name: "city", label: "City" },
+      {
+        type: "text",
+        name: "borough",
+        label: "Borough",
+        conditionalLogic: when([
+          { field: "city", comparison: "equals", value: "New York" },
+        ]),
+      },
+    ],
+    [
+      on => type(on.control("city"), "New  York"),
+      on => type(on.control("city"), "Boston"),
+      on => type(on.control("city"), " <b>New</b>\tYork "),
+      on => type(on.control("city"), "New York <"),
+    ],
+  ],
+  [
     "a loop, two fields reading each other",
     [
       {
@@ -1057,6 +1081,32 @@ describe("the page and the server", () => {
       expect(hidden).toEqual((await serverJudges(row, on.form)).hidden);
     }
     expect(seen.size).toBeGreaterThan(1);
+  });
+});
+
+describe("a text answer on the page", () => {
+  it("is kept as the server keeps it, case by case", () => {
+    const cases = [
+      "New  York",
+      "  padded\tand\nbroken  ",
+      "Hello <b>world</b>",
+      "<script>alert(1)</script>",
+      "hello <script",
+      "hello <br/> world",
+      "price < 100",
+      "2 < 3 and 5 > 4",
+      "<<b>img src=x onerror=alert(1)>",
+      "&lt;script&gt;",
+      "<!-- a comment --> after",
+      "<?xml?>x",
+      "a <",
+      "",
+    ];
+    for (const text of cases) {
+      expect(conditionText(text), JSON.stringify(text)).toBe(
+        stripHtmlTags(text)
+      );
+    }
   });
 });
 
