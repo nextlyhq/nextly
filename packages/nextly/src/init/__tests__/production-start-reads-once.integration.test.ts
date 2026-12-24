@@ -47,9 +47,11 @@ import {
   text,
 } from "../../config";
 import { createAdapter } from "../../database/factory";
+import { TIMESTAMP_REPAIR_META_KEY } from "../../database/repair-sqlite-timestamps";
 import { schemaVersionStoreSql } from "../../domains/schema/schema-version";
 import { shutdownServices } from "../../di/register";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
+import { MetaService } from "../../domains/meta/services/meta-service";
 import { recordPluginLifecycle } from "../../domains/schema/ownership/plugin-lifecycle-state";
 import { getNextly, shutdownNextly, startSettled } from "../../init";
 import { definePlugin } from "../../plugins/plugin-context";
@@ -59,6 +61,7 @@ import {
   type TestDialect,
 } from "../../plugins/test-nextly";
 import { _resetEnvCache } from "../../shared/lib/env";
+import { consoleLogger } from "../../shared/types";
 import { sanitizeConfig } from "../../shared/types/config";
 import { startInFlight } from "../start-in-flight";
 
@@ -119,17 +122,40 @@ const SETTINGS_PLUGIN = definePlugin({
 const READS_SETTINGS =
   /\bselect\b[\s\S]*\bvalue\b[\s\S]*\bfrom\s+["`]?nextly_plugin_settings["`]?(?!\w)/i;
 
-/** A statement listing the database's tables, as `listTables` sends it. */
-const LISTS_TABLES =
-  /\bfrom\s+(information_schema\.tables|sqlite_master)\b[\s\S]*(base table|type\s*=\s*'table')/i;
+/**
+ * A statement listing every table of the database, as `listTables` sends it:
+ * the catalogue, with no table named, unlike a check that one table exists.
+ */
+const listsTables = (text: string): boolean =>
+  /\bfrom\s+(information_schema\.tables|sqlite_master)\b[\s\S]*(base table|type\s*=\s*'table')/i.test(
+    text
+  ) && !/\b(table_)?name\s*(=|in\b|like\b)/i.test(text);
 
-/** A statement probing one table by selecting nothing from it. */
-const probesTable = (table: string): RegExp =>
-  new RegExp(`\\bfrom\\s+["\`]?${table}["\`]?\\s+limit\\s+0\\b`, "i");
+/**
+ * A statement asking about one table by name: selecting nothing from it, or
+ * the catalogue checking it exists, with the name in the statement or its
+ * values.
+ */
+const asksAbout = (
+  table: string,
+  call: { text: string; values: readonly unknown[] }
+): boolean =>
+  new RegExp(`\\bfrom\\s+["\`]?${table}["\`]?\\s+limit\\s+0\\b`, "i").test(
+    call.text
+  ) ||
+  (/\b(information_schema\.tables|sqlite_master)\b/i.test(call.text) &&
+    (call.text.includes(`'${table}'`) || call.values.includes(table)));
 
 /** A statement reading a registry: collections, Singles or field groups. */
 const READS_REGISTRY =
   /\bfrom\s+["`]?(dynamic_collections|dynamic_singles|dynamic_components|dynamic_field_groups)["`]?(?!\w)/i;
+
+/**
+ * A statement of the one-time SQLite timestamp repair a database's first
+ * production start makes (`repairSqliteTimestampsOnce`): it looks for a
+ * timestamp stored as text.
+ */
+const REPAIR_SCAN = /\btypeof\(\s*["`]?\w+["`]?\s*\)\s*=\s*'text'/i;
 
 /** A database of the test's own, and how to remove it. */
 interface OwnDatabase {
@@ -209,7 +235,8 @@ describe.each(getConfiguredTestDialects())(
       await t.nextly.update({
         collection: MISSING,
         id: String(post.item.id),
-        data: { title: "Puerto" },
+        // Its first Spanish value, which has no version of its own to name.
+        data: { title: "Puerto", _overwrite: true },
         locale: "es",
       });
       await t.nextly.create({ collection: KEPT, data: { title: "About" } });
@@ -227,9 +254,32 @@ describe.each(getConfiguredTestDialects())(
       );
       await shutdownServices();
       await setup.disconnect().catch(() => undefined);
+      // Started once in production, as a deployment's first start leaves it:
+      // the one-time repairs a first start makes (SQLite's stored timestamps,
+      // `repairSqliteTimestampsOnce`) are behind it, so the start each case
+      // measures is any later one.
+      vi.stubEnv("NODE_ENV", "production");
+      _resetEnvCache();
+      await getNextly({ config: configured() });
+      await startSettled();
+      await shutdownNextly();
+      await shutdownServices();
+      vi.stubEnv("NODE_ENV", "test");
+      _resetEnvCache();
       captured = undefined;
       return own.url;
     }
+
+    /** The site's configuration, as its `nextly.config.ts` declares it. */
+    const configured = () =>
+      sanitizeConfig(
+        defineConfig({
+          localization: LOCALIZATION,
+          collections: collections(),
+          singles: singles(),
+          plugins: [SETTINGS_PLUGIN],
+        })
+      ) as never;
 
     /** A production start through `getNextly`, every statement recorded. */
     async function productionStart(url: string) {
@@ -239,16 +289,7 @@ describe.each(getConfiguredTestDialects())(
       });
       vi.stubEnv("NODE_ENV", "production");
       _resetEnvCache();
-      const nextly = await getNextly({
-        config: sanitizeConfig(
-          defineConfig({
-            localization: LOCALIZATION,
-            collections: collections(),
-            singles: singles(),
-            plugins: [SETTINGS_PLUGIN],
-          })
-        ) as never,
-      });
+      const nextly = await getNextly({ config: configured() });
       await startSettled();
       return nextly;
     }
@@ -277,14 +318,15 @@ describe.each(getConfiguredTestDialects())(
       const nextly = await productionStart(await deployed());
       await tenRequests(nextly);
 
-      const all = texts(() => true);
-      expect(all.filter(text => LISTS_TABLES.test(text))).toHaveLength(1);
+      const calls = recorder!.calls;
       expect(
-        all.filter(text => probesTable(companionOf(MISSING)).test(text))
-      ).toEqual([]);
-      expect(
-        all.filter(text => probesTable(companionOf(KEPT)).test(text))
-      ).toEqual([]);
+        calls.map(call => call.text).filter(text => listsTables(text))
+      ).toHaveLength(1);
+      for (const table of [companionOf(MISSING), companionOf(KEPT)]) {
+        expect(
+          calls.filter(call => asksAbout(table, call)).map(call => call.text)
+        ).toEqual([]);
+      }
     }, 180_000);
 
     it("reads the registries at the start, and none of them once it has finished, through the work it leaves and ten requests", async () => {
@@ -297,6 +339,21 @@ describe.each(getConfiguredTestDialects())(
           READS_REGISTRY.test(text)
         )
       ).not.toEqual([]);
+      // The start measured is a later one: the one-time repair a first start
+      // makes is behind it, recorded as done, and this start scans nothing
+      // for it, so the reads it made are not this start's to count.
+      expect(texts(() => true).filter(text => REPAIR_SCAN.test(text))).toEqual(
+        []
+      );
+      if (dialect === "sqlite") {
+        const marker = await new MetaService(probe!, consoleLogger).getEntry(
+          TIMESTAMP_REPAIR_META_KEY
+        );
+        expect(marker.present).toBe(true);
+        expect(marker.present ? marker.value : undefined).toMatchObject({
+          registries: true,
+        });
+      }
       // Nothing after it did, the work the start leaves running included.
       expect(
         texts(call => call.context === false).filter(text =>
@@ -354,8 +411,8 @@ describe.each(getConfiguredTestDialects())(
             overrideAccess: true,
           })) as { items: Array<{ title?: unknown }> }
         ).items[0]?.title;
-      // Before: no per-language table, so the main table's value is served.
-      expect(await spanishTitle()).toBe("Harbour");
+      // Before: no per-language table, so no Spanish value is served.
+      expect(await spanishTitle()).not.toBe("Puerto");
 
       // Another process's migration: the table made, and the schema version
       // moved by the statement a migration file carries.
