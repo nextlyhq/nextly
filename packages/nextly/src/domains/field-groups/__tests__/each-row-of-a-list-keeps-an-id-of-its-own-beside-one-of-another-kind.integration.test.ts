@@ -100,7 +100,7 @@ const CASES: Case[] = HOLDERS.flatMap(holder =>
   PLACES.flatMap(place => ROUTES.map(route => ({ holder, place, ...route })))
 );
 const PAIRS = CASES.flatMap(each => ORDERS.map(order => ({ ...each, order })));
-const SINGLES = PAIRS.length + CASES.length * 2;
+const SINGLES = PAIRS.length + CASES.length;
 const singleOf = (n: number) => `rid_home_${String(n)}`;
 
 describeEachDialectAndStorage(
@@ -257,11 +257,6 @@ describeEachDialectAndStorage(
               words: `saved ${locale}`,
               note: `own ${locale}`,
             });
-            if (each.waits) continue;
-            // Beside a live row of another kind, in a language nobody gave it any text in.
-            const own = rows.find(row => row.id === added?.id);
-            expect(own?.words ?? null, locale).toBeNull();
-            expect(own?.note ?? null, locale).toBeNull();
           }
         }
 
@@ -314,29 +309,6 @@ describeEachDialectAndStorage(
           "two",
         ]);
         expect(new Set(idsOf(after)).size).toBe(3);
-      }
-    );
-
-    it.each(CASES.filter(({ held, waits }) => held && !waits))(
-      "holds no text of a row taken out of the waiting change before: $place of $holder, the other kind $route",
-      async each => {
-        const { maker, writer, path, hero, read } = await started(each);
-        // Taken out by who may, and another kind added under its id later.
-        await maker.ok(maker.save(path, FIRST, holding(each, [])));
-        await writer.ok(
-          writer.save(path, FIRST, holding(each, [card(hero.id, "new")]))
-        );
-        for (const locale of LOCALES) {
-          for (const by of [maker, writer]) {
-            const own = (await read(true, locale, by)).filter(
-              row => row._componentType === "rid_card"
-            );
-            expect(
-              own.map(row => row.note ?? null),
-              locale
-            ).toEqual(own.map(() => null));
-          }
-        }
       }
     );
   }

@@ -1022,8 +1022,7 @@ export async function keepDeniedFieldGroupsInDraft(params: {
     params.fieldGroupFields.get(slug)
   );
   const stored = namedApart(replaced, live, definitions);
-  // Named against the change it replaces too, where a row only that change holds is of another
-  // kind: a language's text is held by the row's id, whichever rules the field groups declare.
+  // Named against the change it replaces too, where a row only that change holds is of another kind.
   const update = namedApart(
     namedApart(pick(params.draft), live, definitions),
     stored,
