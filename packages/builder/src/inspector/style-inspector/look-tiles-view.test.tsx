@@ -392,14 +392,18 @@ describe("the cards and the selection", () => {
   // its Style tab draws no row; one selected at a time, as a click on the
   // canvas selects it, which the cards (outside the canvas's frame) never
   // hear as a press outside them.
-  const twoSections = (selectedId: string): EditorState => {
-    const of = (id: string, type: string): BlockNode => ({
-      ...nodeOf(type),
+  const twoSections = (selectedId: string, firstHero = false): EditorState => {
+    const of = (id: string, type: string, classes?: string[]): BlockNode => ({
+      ...nodeOf(type, classes),
       id,
     });
     const editor = editorFor(of("first", "core/section"));
     const nodes = [
-      of("first", "core/section"),
+      of(
+        "first",
+        "core/section",
+        firstHero ? [lookId("core/section", "hero")] : undefined
+      ),
       of("between", "core/spacer"),
       of("second", "core/section"),
     ];
@@ -412,11 +416,26 @@ describe("the cards and the selection", () => {
       applyAll: vi.fn(() => document),
     } as unknown as EditorState;
   };
-  const panel = (selectedId: string): React.JSX.Element => (
+  const panel = (selectedId: string, firstHero = false): React.JSX.Element => (
     <NoticeSinkProvider raise={() => {}}>
-      <InspectorPanel editor={twoSections(selectedId)} classLibrary={LIBRARY} />
+      <InspectorPanel
+        editor={twoSections(selectedId, firstHero)}
+        classLibrary={LIBRARY}
+      />
     </NoticeSinkProvider>
   );
+  // A frame standing for the canvas, with a control in it.
+  const canvasFrame = (): {
+    frame: HTMLIFrameElement;
+    canvas: HTMLButtonElement;
+  } => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const canvas = frame.contentDocument?.createElement("button");
+    if (canvas === undefined) throw new Error("no frame");
+    frame.contentDocument?.body.append(canvas);
+    return { frame, canvas };
+  };
   const cardsOpen = (): boolean =>
     screen.queryByRole("dialog", { name: "Applied style" }) !== null;
   // The popup hands focus back a task after it closes.
@@ -465,6 +484,29 @@ describe("the cards and the selection", () => {
     frame.remove();
   });
 
+  it("leaves focus on the canvas when a Section the filter hides is selected there", async () => {
+    // Set here on: the first Section wears Hero, so its row is kept; the
+    // second wears its own style, so its row is hidden. Focus is on the
+    // canvas, where the click put it, and is left there.
+    const { frame, canvas } = canvasFrame();
+    const { rerender } = render(panel("first", true));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.click(setHereButton());
+    blockStyleCards();
+    act(() => canvas.focus());
+    const onCanvas = (): void => {
+      expect(document.activeElement).toBe(frame);
+      expect(frame.contentDocument?.activeElement).toBe(canvas);
+    };
+    onCanvas();
+    expect(cardsOpen()).toBe(true);
+    rerender(panel("second", true));
+    await settled();
+    expect(cardsOpen()).toBe(false);
+    onCanvas();
+    frame.remove();
+  });
+
   it("gives focus back to Change when the person closes the cards", async () => {
     render(panel("first"));
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
@@ -507,6 +549,32 @@ describe("one undo for the cards", () => {
   }
   const original = (): BlockNode | undefined =>
     now().document.nodes.find(node => node.id === "a");
+
+  it("gives focus to Change when the block is duplicated from a focused card", async () => {
+    // Its key, with a tile focused: the copy is selected and the cards close
+    // with the focus still in them, which must not fall to the page.
+    render(<Live />);
+    act(() => now().select("a", "replace"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const hero = within(blockStyleTiles()).getByRole("radio", {
+      name: /^Hero/,
+    });
+    act(() => hero.focus());
+    act(() => {
+      const editor = now();
+      const plan = selectionDuplication(editor.document, editor.selection.ids);
+      if (plan === null) throw new Error("nothing to duplicate");
+      editor.applyAll(plan.ops);
+      const [copy] = plan.newIds;
+      if (copy !== undefined) editor.select(copy, "replace");
+    });
+    await act(async () => {
+      await new Promise(done => setTimeout(done, 0));
+    });
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(changeAppliedStyle());
+  });
 
   it("takes back every style chosen while the cards were open with one Undo", () => {
     render(<Live />);

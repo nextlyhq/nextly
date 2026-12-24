@@ -24,15 +24,6 @@ import {
   BlockPopupSteps,
 } from "../../popups/block-popover";
 
-/**
- * Where focus goes as the cards close: back to "Change" where the person
- * closed them (Escape, a press outside, a choice); left where it is where
- * they closed by themselves (another block selected on the canvas, whose
- * frame holds the focus the click put there); or on to the next control
- * where the filter hid the row, "Change" with it.
- */
-export type CardsCloseFocus = "change" | "stay" | "next";
-
 /** What takes focus in the panel, as Tab reaches it. */
 const FOCUSABLE =
   "button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -64,12 +55,34 @@ function focusAfter(row: HTMLElement | null): void {
   )?.focus();
 }
 
+/**
+ * Where focus goes as the cards close, by where it is then, however they
+ * closed. Already somewhere else on purpose (the canvas, in its frame, or a
+ * control outside the cards), it is left there. In the cards, or on nothing
+ * (the page, once the cards are gone), it goes to "Change", or to the next
+ * control drawn after the row where the filter has hidden the row.
+ */
+function closingFocus(
+  event: Event,
+  row: HTMLElement | null,
+  change: HTMLElement | null
+): void {
+  if (row === null) return;
+  const page = row.ownerDocument;
+  const at = page.activeElement;
+  const cards = event.target instanceof Node ? event.target : null;
+  const elsewhere =
+    at !== null && at !== page.body && cards?.contains(at) !== true;
+  if (elsewhere) return;
+  if (row.closest("[hidden]") !== null) focusAfter(row);
+  else change?.focus();
+}
+
 export function AppliedStyleRow({
   name,
   swatch,
   open,
   onOpenChange,
-  closeFocus,
   children,
 }: {
   /** The block style the block wears, by its name. */
@@ -78,13 +91,12 @@ export function AppliedStyleRow({
   readonly swatch: string | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  /** Asked as the cards close, where focus goes then. */
-  readonly closeFocus: () => CardsCloseFocus;
   /** The block style cards, drawn while "Change" is open. */
   readonly children: React.ReactNode;
 }): React.JSX.Element {
   const labelId = React.useId();
   const row = React.useRef<HTMLDivElement>(null);
+  const change = React.useRef<HTMLButtonElement>(null);
   return (
     <div ref={row} className="nx-applied-style" data-applied-style="">
       <span id={labelId} className="nx-applied-style__label">
@@ -102,6 +114,7 @@ export function AppliedStyleRow({
       <Popover open={open} onOpenChange={onOpenChange}>
         <PopoverTrigger asChild>
           <button
+            ref={change}
             type="button"
             className="nx-applied-style__change"
             // "Change" alone says nothing of what it changes, so its name
@@ -120,10 +133,8 @@ export function AppliedStyleRow({
             aria-labelledby={labelId}
             className="nx-builder-tokens nx-applied-style__cards"
             onCloseAutoFocus={event => {
-              const to = closeFocus();
-              if (to === "change") return;
               event.preventDefault();
-              if (to === "next") focusAfter(row.current);
+              closingFocus(event, row.current, change.current);
             }}
           >
             {children}
