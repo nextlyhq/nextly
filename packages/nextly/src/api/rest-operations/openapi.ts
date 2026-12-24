@@ -18,6 +18,7 @@ import { z, type ZodType } from "zod";
 
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 
+import { embeddedSchema, pointerTo } from "./embedded-schema";
 import { isValueSegment } from "./match";
 import type {
   DeclaredOperation,
@@ -160,12 +161,10 @@ function securityOf(auth: RestAuth): {
     case "checked-when-called":
       return checkedWhenCalledSecurityOf(auth);
     case "principal":
-      return {
-        security: [
-          { [principalSchemeName(auth.principal)]: [] },
-          ...(auth.required ? [] : [{}]),
-        ],
-      };
+      // A plugin's kind of person is recognised by its own resolver, from whatever of the request
+      // it reads (its own session cookie, as a rule), which no security scheme can name: no
+      // credential the document can list, and the kind named beside it (`authExtensionsOf`).
+      return { security: [{}] };
   }
 }
 
@@ -187,32 +186,27 @@ function checkedWhenCalledSecurityOf(
 const CHECKED_WHEN_CALLED = "checked when called";
 
 /**
- * The security scheme a plugin's kind of person is named by. A kind is `<plugin>:<name>`, and a
- * scheme's name may hold no colon, so each becomes a dot.
+ * What the document adds of an operation's auth beyond its security: the permission it asks for,
+ * how a handler-judged write is held to this site, and a plugin's kind of person it serves.
  */
-function principalSchemeName(kind: string): string {
-  return `principal.${kind.replaceAll(":", ".")}`;
-}
-
-/** The security schemes of the plugins' kinds of person the operations ask for, by name. */
-function principalSchemesOf(
-  operations: readonly DeclaredOperation[]
-): Record<string, Record<string, unknown>> {
-  const kinds = new Set(
-    operations.flatMap(operation =>
-      operation.auth.kind === "principal" ? [operation.auth.principal] : []
-    )
-  );
-  return Object.fromEntries(
-    [...kinds].sort().map(kind => [
-      principalSchemeName(kind),
-      {
-        type: "http",
-        scheme: "bearer",
-        description: `A person the plugin recognises as ${kind}: by its own session, or a Bearer token.`,
-      },
-    ])
-  );
+function authExtensionsOf(
+  auth: RestAuth,
+  permission: string | undefined
+): Record<string, unknown> {
+  return {
+    ...(permission === undefined ? {} : { "x-nextly-permission": permission }),
+    ...(auth.kind === "checked-when-called" && auth.csrf !== undefined
+      ? { "x-nextly-csrf": auth.csrf }
+      : {}),
+    ...(auth.kind === "principal"
+      ? {
+          "x-nextly-principal": {
+            kind: auth.principal,
+            required: auth.required,
+          },
+        }
+      : {}),
+  };
 }
 
 /**
@@ -291,13 +285,20 @@ function successSchemaOf(
  * where they are, or a note that the copy held is still current; or nothing at all.
  */
 function successResponsesOf(
-  operation: DeclaredOperation
+  operation: DeclaredOperation,
+  at: readonly string[]
 ): Record<string, unknown> {
   if (operation.envelope === "empty") {
     return { "2XX": { description: "The request was carried out." } };
   }
   if (operation.envelope === "unspecified") {
-    return { "2XX": unspecifiedAnswerOf(operation.answerSchema) };
+    return {
+      "2XX": unspecifiedAnswerOf(operation.answerSchema, [
+        ...at,
+        "responses",
+        "2XX",
+      ]),
+    };
   }
   if (operation.envelope === "bytes") {
     return {
@@ -330,15 +331,31 @@ function successResponsesOf(
   };
 }
 
-/** A route's own answer: described by its schema where one is declared, else only named. */
+/**
+ * A route's own answer, at `at` in the document: described by its schema where one is declared,
+ * else only named.
+ */
 function unspecifiedAnswerOf(
-  schema: Readonly<Record<string, unknown>> | undefined
+  schema: Readonly<Record<string, unknown>> | undefined,
+  at: readonly string[]
 ): Record<string, unknown> {
   return {
     description: "The route's answer.",
-    ...(schema === undefined
-      ? {}
-      : { content: { "application/json": { schema } } }),
+    ...(schema === undefined ? {} : { content: jsonContentOf(schema, at) }),
+  };
+}
+
+/**
+ * A plugin's JSON Schema as the JSON content of the request body or answer at `at`, its local
+ * references rebased onto where it now sits.
+ */
+function jsonContentOf(
+  schema: Readonly<Record<string, unknown>>,
+  at: readonly string[]
+): Record<string, unknown> {
+  const place = [...at, "content", "application/json", "schema"];
+  return {
+    "application/json": { schema: embeddedSchema(schema, pointerTo(place)) },
   };
 }
 
@@ -348,7 +365,8 @@ function unspecifiedAnswerOf(
  * declared for its route, which says nothing of whether the body may be left out.
  */
 function requestBodyOf(
-  operation: DeclaredOperation
+  operation: DeclaredOperation,
+  at: readonly string[]
 ): Record<string, unknown> | undefined {
   if (operation.body !== undefined) {
     return {
@@ -358,7 +376,7 @@ function requestBodyOf(
   }
   if (operation.bodySchema !== undefined) {
     return {
-      content: { "application/json": { schema: operation.bodySchema } },
+      content: jsonContentOf(operation.bodySchema, [...at, "requestBody"]),
     };
   }
   return undefined;
@@ -386,31 +404,28 @@ function serversOf(
   };
 }
 
-/** One operation as an OpenAPI operation object. */
+/** One operation as an OpenAPI operation object, at `at` in the document. */
 function operationObject(
   operation: DeclaredOperation,
-  gatedUrl: string
+  gatedUrl: string,
+  at: readonly string[]
 ): Record<string, unknown> {
   const { security, permission } = securityOf(operation.auth);
   const parameters = parametersOf(operation);
-  const requestBody = requestBodyOf(operation);
+  const requestBody = requestBodyOf(operation, at);
   return {
     operationId: operation.id,
     summary: operation.summary,
     ...(parameters.length === 0 ? {} : { parameters }),
     ...(requestBody === undefined ? {} : { requestBody }),
     responses: {
-      ...successResponsesOf(operation),
+      ...successResponsesOf(operation, at),
       "4XX": { $ref: "#/components/responses/Refused" },
       "5XX": { $ref: "#/components/responses/Failed" },
     },
     ...serversOf(operation.mounts, gatedUrl),
     security,
-    ...(permission === undefined ? {} : { "x-nextly-permission": permission }),
-    ...(operation.auth.kind === "checked-when-called" &&
-    operation.auth.csrf !== undefined
-      ? { "x-nextly-csrf": operation.auth.csrf }
-      : {}),
+    ...authExtensionsOf(operation.auth, permission),
     ...pluginPartsOf(operation),
     "x-nextly-stability": operation.stability,
   };
@@ -429,9 +444,10 @@ export function buildOpenApiDocument(
   for (const operation of operations) {
     if (operation.internal === true) continue;
     const path = openApiPath(operation.path);
+    const verb = operation.verb.toLowerCase();
     paths[path] = {
       ...(paths[path] ?? {}),
-      [operation.verb.toLowerCase()]: operationObject(operation, gatedUrl),
+      [verb]: operationObject(operation, gatedUrl, ["paths", path, verb]),
     };
   }
   const errorContent = {
@@ -465,10 +481,7 @@ export function buildOpenApiDocument(
           content: errorContent,
         },
       },
-      securitySchemes: {
-        ...SECURITY_SCHEMES,
-        ...principalSchemesOf(operations),
-      },
+      securitySchemes: SECURITY_SCHEMES,
     },
   };
 }

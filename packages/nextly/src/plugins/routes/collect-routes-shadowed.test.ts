@@ -5,8 +5,9 @@
  * every request it would. A route core declines some requests of is not warned of.
  *
  * What separates a correct warning from a plausible broken one: a check of exact paths only,
- * which says nothing of a word core reads as a value; and a warning repeated each time the routes
- * are collected.
+ * which says nothing of a word core reads as a value; a check of the operation rows alone, which
+ * says nothing of the general router's branches that have none (`/roles`); and a warning repeated
+ * each time the routes are collected.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -48,6 +49,15 @@ describe("a root route core answers first", () => {
     expect(warn).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(warn.mock.calls[0])).toContain(
       "GET /collections/special/entries"
+    );
+  });
+
+  it("is warned of where the general router answers it from a branch the operations do not list", () => {
+    // `/roles` has no operation rows: the router's own roles branch answers every role's id.
+    collectPluginRoutes([plugin("/roles/:roleId")]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(warn.mock.calls[0])).toContain(
+      "GET /roles/:roleId, which core answers first"
     );
   });
 

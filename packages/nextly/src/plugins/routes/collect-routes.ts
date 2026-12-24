@@ -1,4 +1,4 @@
-import { coreOperationShadowedBy } from "../../api/rest-operations/plugin-operations";
+import { coreAnswersFirst } from "../../api/rest-operations/plugin-operations";
 import { getNextlyLogger } from "../../observability/logger";
 import type { PluginDefinition } from "../plugin-context";
 import { collectPrincipalKinds } from "../principals/registry";
@@ -53,8 +53,8 @@ interface ClaimedPattern {
 const warnedShadowed = new Set<string>();
 
 /**
- * Warns, once a route, of a root route whose every request a core operation answers first
- * (`coreOperationShadowedBy`): the route is never reached, and the REST API's document leaves it out.
+ * Warns, once a route, of a root route whose every request core answers first
+ * (`coreAnswersFirst`): the route is never reached, and the REST API's document leaves it out.
  * A warning, not a refusal: a plugin may declare it ahead of a core route it means to replace.
  */
 function warnIfCoreAnswersFirst(
@@ -63,13 +63,13 @@ function warnIfCoreAnswersFirst(
   fullPath: string,
   mount: PluginRouteMount
 ): void {
-  const core = coreOperationShadowedBy({ method, fullPath, mount });
+  const core = coreAnswersFirst({ method, fullPath, mount });
   const key = `${pluginName} ${method} ${fullPath}`;
   if (core === undefined || warnedShadowed.has(key)) return;
   warnedShadowed.add(key);
   getNextlyLogger().warn({
     kind: "plugin-route-shadowed-by-core",
-    message: `Plugin "${pluginName}" declares a root route ${method} ${fullPath}, which core answers first (${core.id}), so it is never reached.`,
+    message: `Plugin "${pluginName}" declares a root route ${method} ${fullPath}, which core answers first (${core}), so it is never reached.`,
   });
 }
 

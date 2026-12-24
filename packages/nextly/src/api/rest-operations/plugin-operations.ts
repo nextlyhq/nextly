@@ -7,16 +7,19 @@
  * is that permission, its slug written back exactly; a permission decided at request time, or a
  * route that checks its caller itself, is checked when called, behind a signed-in caller; a route
  * asking only for a signed-in caller is that; and one serving a plugin's own kind of person is
- * that kind's. A root route is answered only where core declines the path, so one whose every
- * request a core operation answers first is never reached, and is left out
- * (`coreOperationShadowedBy`, which route collection warns of too).
+ * that kind's. Two kinds of route are left out, since neither answers any request of its own: one
+ * that declares nothing of what reaching it takes, which every caller is refused; and a root route
+ * whose every request core answers first, a root route being answered only where core declines
+ * the path (`coreAnswersFirst`, which route collection warns of too).
  *
  * @module api/rest-operations/plugin-operations
  * @experimental
  */
 import { parsePermissionSlug } from "../../plugins/routes/permission-slug";
+import { routeDeclaresAccess } from "../../plugins/routes/route-options";
 import type { RegisteredRoute } from "../../plugins/routes/route-registry";
 import type { PluginRoute } from "../../plugins/routes/route-types";
+import { parseRestRoute } from "../../route-handler/route-parser";
 
 import { DECLARED_OPERATIONS } from "./declared";
 import { isValueSegment } from "./match";
@@ -45,6 +48,7 @@ function pluginRouteAuth(route: PluginRoute): RestAuth {
   if (route.requiredPermission !== undefined || route.checksAccess === true) {
     return { kind: "checked-when-called", signedIn: true };
   }
+  // Only `siteWide: false` is left: a route declaring nothing is not documented (`pluginOperationsOf`).
   return { kind: "signed-in" };
 }
 
@@ -72,24 +76,40 @@ function covers(core: DeclaredOperation, path: readonly string[]): boolean {
 }
 
 /**
- * The core operation a plugin route never reaches, or undefined: a root route on the admin's API
- * whose every request a core operation of its method answers first, a root route being asked
- * only where core declines the path. At exactly a core path, and also at a word where core takes
- * a value (`/collections/special/entries` beside `/collections/:collectionName/entries`), which
- * core reads as that value. A value where core has a word answers what core declines, and is not
- * one.
+ * What a capture of a root route's path is asked as: a word no core path can name, since a path's
+ * words never hold a brace. Core answers it only where it takes a value, which takes any word.
  */
-export function coreOperationShadowedBy(
+const ANY_WORD = "{value}";
+
+/**
+ * What in core answers every request a plugin route would, named, or undefined: a root route on
+ * the admin's API is asked only where core declines the path. Asked of the entry points' own rows
+ * (the auth router's, the media routes' and the health check's, beside the general router's), and
+ * of the general router itself, as the request pipeline asks it, with each capture as any word:
+ * its older branches (`/roles`, `/users`, ...) have no rows. A word where core takes a value
+ * (`/collections/special/entries`) is core's; a value where core has a word
+ * (`/collections/:x/stats`) takes words core declines, and is the route's.
+ */
+export function coreAnswersFirst(
   route: Pick<DocumentedRoute, "method" | "fullPath" | "mount">
-): DeclaredOperation | undefined {
+): string | undefined {
   if (route.mount !== "root") return undefined;
   const path = segmentsOf(route.fullPath);
-  return DECLARED_OPERATIONS.find(
+  const declared = DECLARED_OPERATIONS.find(
     operation =>
       operation.verb === route.method &&
       (operation.mounts === undefined || operation.mounts.includes("gated")) &&
       covers(operation, path)
   );
+  if (declared !== undefined) return declared.id;
+  // The router's own test of whether it serves a request, before the root routes are asked.
+  const parsed = parseRestRoute(
+    path.map(part => (isValueSegment(part) ? ANY_WORD : part)),
+    route.method
+  );
+  return parsed.service && parsed.operation && parsed.method
+    ? `${parsed.service} ${parsed.operation}`
+    : undefined;
 }
 
 /** One plugin route as a declared operation. */
@@ -116,12 +136,17 @@ function operationOf(route: DocumentedRoute): DeclaredOperation {
 
 /**
  * The operations of the routes plugins contribute, each once, in the order given, leaving out a
- * root route core always answers before it.
+ * route that declares nothing of what reaching it takes, which is refused to every caller
+ * (`routeDeclaresAccess`, the dispatcher's own test), and a root route core always answers first.
  */
 export function pluginOperationsOf(
   routes: readonly DocumentedRoute[]
 ): DeclaredOperation[] {
   return routes
-    .filter(route => coreOperationShadowedBy(route) === undefined)
+    .filter(
+      route =>
+        routeDeclaresAccess(route.route) &&
+        coreAnswersFirst(route) === undefined
+    )
     .map(operationOf);
 }

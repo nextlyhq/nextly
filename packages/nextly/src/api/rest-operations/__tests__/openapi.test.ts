@@ -432,8 +432,32 @@ describe("the plugin routes in the document", () => {
     acme("/plugins/acme/items/:id", {
       method: "GET",
       requiredPermission: () => "read-acme-items",
+      // An item and its children, each an item: a reference to the schema's own root.
+      describe: {
+        response: {
+          type: "object",
+          properties: { children: { type: "array", items: { $ref: "#" } } },
+        },
+      },
     }),
-    acme("/plugins/acme/items/:id", { method: "PATCH", checksAccess: true }),
+    acme("/plugins/acme/items/:id", {
+      method: "PATCH",
+      checksAccess: true,
+      // A reference to a definition of the schema's own, on a path with a value in it.
+      describe: {
+        body: {
+          $defs: {
+            Child: {
+              type: "object",
+              required: ["label"],
+              properties: { label: { type: "string" } },
+            },
+          },
+          type: "object",
+          properties: { child: { $ref: "#/$defs/Child" } },
+        },
+      },
+    }),
     acme("/plugins/acme/items/:id", { method: "DELETE", siteWide: false }),
     acme("/plugins/acme/me", {
       method: "GET",
@@ -443,7 +467,11 @@ describe("the plugin routes in the document", () => {
       method: "GET",
       principal: { kind: "acme:member", required: false },
     }),
+    // Declares nothing of what reaching it takes, so every caller is refused it.
+    acme("/plugins/acme/hidden", { method: "GET" }),
     acme("/feeds/acme", { method: "GET", public: true }, "root"),
+    // The general router's roles branch answers every role's id, with no operation rows of its own.
+    acme("/roles/:roleId", { method: "GET", public: true }, "root"),
     // A value where core has a word (`/collections/schema/…`): it takes words core declines.
     acme("/collections/:x/stats", { method: "GET", public: true }, "root"),
     // Core reads every collection name here first, so this is never asked.
@@ -467,7 +495,8 @@ describe("the plugin routes in the document", () => {
   });
 
   it("lists each route with its method, path, plugin and mount as declared, and nothing more", () => {
-    expect(operations).toHaveLength(ROUTES.length - 1);
+    // Three are left out: the route every caller is refused, and the two root routes core answers.
+    expect(operations).toHaveLength(ROUTES.length - 3);
     for (const [verb, path, mount] of [
       ["GET", "/plugins/acme/items", "plugin"],
       ["POST", "/plugins/acme/items", "plugin"],
@@ -488,8 +517,11 @@ describe("the plugin routes in the document", () => {
         at("GET", "/plugins/acme/items/{id}")?.parameters as { name: string }[]
       ).map(parameter => parameter.name)
     ).toEqual(["id"]);
-    // A root route core answers every request of is not in the document.
+    // A root route core answers every request of is not in the document, from an operation row or
+    // from a branch of the general router that has none; nor is a route every caller is refused.
     expect(at("GET", "/collections/special/entries")).toBeUndefined();
+    expect(at("GET", "/roles/{roleId}")).toBeUndefined();
+    expect(at("GET", "/plugins/acme/hidden")).toBeUndefined();
   });
 
   it("documents each route's auth mode as declared", () => {
@@ -509,18 +541,21 @@ describe("the plugin routes in the document", () => {
       { session: [] },
       { apiKey: [] },
     ]);
-    // The plugin's own kind of person, with a scheme of its own; a route that does not require
-    // one admits a request with none too.
-    expect(at("GET", "/plugins/acme/me")?.security).toEqual([
-      { "principal.acme.member": [] },
-    ]);
-    expect(at("GET", "/plugins/acme/welcome")?.security).toEqual([
-      { "principal.acme.member": [] },
-      {},
-    ]);
+    // The plugin's own kind of person, recognised by its own resolver from whatever of the request
+    // it reads: no security scheme names that, so none is listed and the kind is named beside it.
+    for (const [path, required] of [
+      ["/plugins/acme/me", true],
+      ["/plugins/acme/welcome", false],
+    ] as const) {
+      expect(at("GET", path)?.security, path).toEqual([{}]);
+      expect(at("GET", path)?.["x-nextly-principal"], path).toEqual({
+        kind: "acme:member",
+        required,
+      });
+    }
     const schemes = (withPlugins.components as { securitySchemes: object })
       .securitySchemes as Record<string, unknown>;
-    expect(Object.keys(schemes)).toContain("principal.acme.member");
+    expect(Object.keys(schemes).sort()).toEqual(["apiKey", "session"]);
   });
 
   it("carries what a plugin describes of a route, and only names the answer of one it does not", () => {
@@ -553,5 +588,40 @@ describe("the plugin routes in the document", () => {
     )["2XX"];
     expect(undescribed?.content).toBeUndefined();
     expect(at("GET", "/plugins/acme/items")?.requestBody).toBeUndefined();
+  });
+
+  it("keeps a plugin schema's own references naming its own parts, where it sits in the document", () => {
+    // The document as a schema resource, so each place in it can be compiled as one, its
+    // references resolved as any consumer resolves them.
+    const resolver = new Ajv2020({ strict: false, validateSchema: false });
+    resolver.addSchema(withPlugins, "document");
+    const schemaAt = (...place: string[]) =>
+      resolver.compile({
+        $ref: `document#/${place.map(part => encodeURIComponent(part.replaceAll("/", "~1"))).join("/")}`,
+      });
+    const item = "/plugins/acme/items/{id}";
+    const body = schemaAt(
+      "paths",
+      item,
+      "patch",
+      "requestBody",
+      "content",
+      "application/json",
+      "schema"
+    );
+    expect(body({ child: { label: "shelf" } })).toBe(true);
+    expect(body({ child: { label: 3 } })).toBe(false);
+    const answer = schemaAt(
+      "paths",
+      item,
+      "get",
+      "responses",
+      "2XX",
+      "content",
+      "application/json",
+      "schema"
+    );
+    expect(answer({ children: [{ children: [] }] })).toBe(true);
+    expect(answer({ children: [{ children: 3 }] })).toBe(false);
   });
 });
