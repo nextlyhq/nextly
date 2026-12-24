@@ -150,6 +150,27 @@ describe("Next.js's incremental cache reading a stale mark through nextly's hand
     }
   );
 
+  it("serves a route response with a short expire stale, keeping the expiry it was stored with", async () => {
+    const cache = nextIncrementalCache();
+    const owner = route("APP_ROUTE", "/app_route/[slug]");
+    const ctx = { kind: "APP_ROUTE", route: owner, isFallback: false } as never;
+    await cache.set(
+      "/app_route/short",
+      RESPONSES.APP_ROUTE as never,
+      {
+        route: owner,
+        cacheControl: { revalidate: 1, expire: 1 },
+        tags: ["posts"],
+      } as never
+    );
+
+    await cache.revalidateTag(["posts"], { expire: 3600 });
+    const after = await cache.get("/app_route/short", ctx);
+
+    // Within the second it may live: served while it renders afresh.
+    expect(after?.isStale).toBe(true);
+  });
+
   it("serves a cached fetch with a revalidate time stale", async () => {
     const cache = nextIncrementalCache();
     const ctx = {

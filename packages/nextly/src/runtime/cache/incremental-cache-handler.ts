@@ -134,17 +134,29 @@ function staleResponse(
       cacheControl: stored.cacheControl,
     };
   }
-  const own =
+  const own: { expire?: unknown } =
     typeof stored.cacheControl === "object" && stored.cacheControl !== null
       ? stored.cacheControl
       : {};
+  const lastModified = Math.min(
+    stored.lastModified,
+    Date.now() - STALE_RESPONSE_AGE_MS
+  );
+  // Next.js expires a response at `lastModified + expire`: dated back, its
+  // `expire` is lengthened by as much, so the hard expiry it was stored with
+  // stays where it was rather than coming forward and making a visitor wait.
+  const expire =
+    typeof own.expire === "number"
+      ? { expire: own.expire + (stored.lastModified - lastModified) / 1000 }
+      : {};
   return {
-    lastModified: Math.min(
-      stored.lastModified,
-      Date.now() - STALE_RESPONSE_AGE_MS
-    ),
+    lastModified,
     value: stored.value,
-    cacheControl: { ...own, revalidate: STALE_RESPONSE_REVALIDATE_SECONDS },
+    cacheControl: {
+      ...own,
+      ...expire,
+      revalidate: STALE_RESPONSE_REVALIDATE_SECONDS,
+    },
   };
 }
 

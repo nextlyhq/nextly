@@ -412,6 +412,20 @@ describe("a record the ledger refused", () => {
     expect(refusals().size).toBe(0);
   });
 
+  it("keeps a refused expiry for the next ledger when the ledger is withdrawn as a retry begins", async () => {
+    ledgerThat(() => "refuse");
+    holdFailedRecord(["posts"]);
+    // Due, without the timer firing: a read starts the retry.
+    vi.setSystemTime(Date.now() + FIRST_RETRY_DELAY_MS);
+    const reading = retryFailedRecordsAtRead();
+    // Withdrawn while that retry waits on its first step.
+    withdrawTagExpiryLedger();
+    await reading;
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(takePendingExpiries()).toContain("posts");
+  });
+
   it("does not let a stuck call of a withdrawn ledger hold back the one installed after it", async () => {
     const wedged = vi.fn(
       () => new Promise<Map<string, number>>(() => undefined)

@@ -189,10 +189,11 @@ async function retryStaleMarks(
     const outcome = await retryHeldStaleMarks(held, until, tags);
     // Withdrawn meanwhile: nothing is settled, nothing forgotten.
     if (retry.generation !== generation) return false;
-    if (outcome === "expire") expireAtOnce.push(...tags);
-    else if (outcome !== "failed") {
+    if (outcome === "kept") continue;
+    if ("expire" in outcome) expireAtOnce.push(...outcome.expire);
+    else {
       forgetRecorded(held, outcome.recorded);
-      recorded += tags.length;
+      recorded += outcome.recorded.size;
     }
   }
   giveUpStaleMarks(held, expireAtOnce);
@@ -201,27 +202,36 @@ async function retryStaleMarks(
 
 /**
  * What one retry of kept marks came to: recorded, with the marks the record
- * carried as they were kept when it began; to expire at once instead; or
- * refused again, and kept.
+ * carried as they were kept when it began; tags to expire at once instead; or
+ * kept, refused again or not tried, for a later retry.
  */
 type HeldRetry =
   | { recorded: ReadonlyMap<string, HeldStaleMark | undefined> }
-  | "expire"
-  | "failed";
+  | { expire: string[] }
+  | "kept";
 
-/** Records `tags`, whose windows end at `until`, again, with what is left of that window. */
+/**
+ * Records `tags`, whose windows end at `until`, again, with what is left of
+ * that window. Only the tags still kept with that end: one refused again while
+ * earlier records ran holds a newer mark, retried with its own end next time.
+ * Only what this record carried, unchanged, is expired at once.
+ */
 async function retryHeldStaleMarks(
   held: ReadonlyMap<string, HeldStaleMark>,
   until: number,
   tags: string[]
 ): Promise<HeldRetry> {
+  const current = tags.filter(
+    tag => held.get(tag)?.mark.staleExpiresAt === until
+  );
+  if (current.length === 0) return "kept";
   // Ended while earlier records ran: an expiry now, as for one sorted so.
-  const left = until - Date.now();
-  if (left <= 0) return "expire";
-  const carried = new Map(tags.map(tag => [tag, held.get(tag)] as const));
-  const outcome = await recordStaleMarksAgain(tags, left);
+  if (until <= Date.now()) return { expire: current };
+  const carried = new Map(current.map(tag => [tag, held.get(tag)] as const));
+  const outcome = await recordStaleMarksAgain(current, until);
   if (outcome === "recorded") return { recorded: carried };
-  return outcome === "failed" ? "failed" : "expire";
+  if (outcome === "failed") return "kept";
+  return { expire: current.filter(tag => held.get(tag) === carried.get(tag)) };
 }
 
 /**
@@ -335,7 +345,9 @@ async function attempt(retry: RetryState): Promise<void> {
   const generation = retry.generation;
   // The stale marks first: one given up as a mark joins the expiries below.
   const marks = await retryStaleMarks(retry, generation);
-  if (marks === false) return;
+  // Withdrawn while it ran, even with no marks to retry (the await still
+  // yields): the kept tags wait for the next ledger, untouched.
+  if (marks === false || retry.generation !== generation) return;
   const marked = marks.recorded;
   // A tag whose record landed after it was refused, such as a hand-off that
   // answered after it was given up on, is recorded already: recording it

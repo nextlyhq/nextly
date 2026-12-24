@@ -197,6 +197,37 @@ describe("the read rules for another instance's mark", () => {
     expect(await useCacheRead("k")).toBe("stale");
   });
 
+  it("keeps this process's newer mark over an older shared mark that a lookup read before the newer one was recorded", async () => {
+    const marks = memoryStaleMarks();
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await HANDLERS["use cache"].fill("k", ["posts"]);
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    // Another instance's one-second mark; a lookup reads it, and answers
+    // only after this process's own minute-long mark has been recorded.
+    marks.markElsewhere("posts", 1_000);
+    const read = marks.marksOf.getMockImplementation();
+    let answer: () => void = () => {};
+    marks.marksOf.mockImplementationOnce(async tags => {
+      const snapshot = await read?.(tags);
+      await new Promise<void>(resolve => {
+        answer = resolve;
+      });
+      return snapshot;
+    });
+    const reading = useCacheRead("k");
+    // The lookup reads the stale marks now, before the mark below.
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(1);
+    await useCacheHandler.updateTags(["posts"], { expire: 60 });
+    vi.advanceTimersByTime(19);
+    answer();
+    await reading;
+    // Past the other instance's window, before the lookup is asked again.
+    vi.advanceTimersByTime(1_001);
+
+    expect(await useCacheRead("k")).toBe("stale");
+  });
+
   it("serves an incremental entry stale, dated past its revalidate time", async () => {
     const marks = memoryStaleMarks();
     publishTagExpiryLedger(memoryLedger().ledger, marks.store);

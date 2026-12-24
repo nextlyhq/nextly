@@ -12,9 +12,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setNextlyLogger } from "../../../observability/logger";
-import { STALE_MARK_RETRY_MS } from "../record-retry";
+import { holdFailedStaleMark, STALE_MARK_RETRY_MS } from "../record-retry";
 import { mergeStaleMark } from "../tag-stale-marks";
-import { publishTagExpiryLedger, TAG_LOOKUP_TTL_MS } from "../tag-expiry-view";
+import {
+  expireTags,
+  MAX_LEDGER_CALLS_IN_FLIGHT,
+  publishTagExpiryLedger,
+  TAG_LOOKUP_TTL_MS,
+} from "../tag-expiry-view";
 import useCacheHandler from "../use-cache-handler";
 
 import {
@@ -282,6 +287,72 @@ describe("a refused stale record", () => {
 
     // The mark, expired at once, reached the ledger after the old expiry.
     expect(ledger.rows.get("posts")).toBeGreaterThanOrEqual(markedAt);
+  });
+
+  it("records a tag refused again during an earlier group's retry with its newer window, not the one it was grouped by", async () => {
+    const marks = memoryStaleMarks();
+    const write = marks.record.getMockImplementation();
+    let answer: () => void = () => {};
+    marks.record
+      .mockRejectedValueOnce(new Error("deadlock detected"))
+      .mockRejectedValueOnce(new Error("deadlock detected"))
+      // The retry of the first group waits on the database.
+      .mockImplementationOnce(async (tags, windowMs, options) => {
+        await new Promise<void>(resolve => {
+          answer = resolve;
+        });
+        return (await write?.(tags, windowMs, options)) ?? true;
+      })
+      // A newer mark of the second group's tag is refused meanwhile.
+      .mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await fill("k", ["first", "second"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["first"], { expire: 60 });
+    await useCacheHandler.updateTags(["second"], { expire: 600 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.advanceTimersByTime(100);
+    const newerAt = Date.now();
+    await useCacheHandler.updateTags(["second"], { expire: 30 });
+    answer();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    // The newer mark set the end, as it would have had it been recorded.
+    expect(marks.rows.get("second")?.staleExpiresAt).toBe(newerAt + 30_000);
+  });
+
+  it("expires a retried mark at once when its window ends while it waits for a record slot", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    // Every record slot taken by expiries whose statements have not answered.
+    const release: (() => void)[] = [];
+    const write = ledger.record.getMockImplementation();
+    ledger.record.mockImplementation(async tags => {
+      await new Promise<void>(resolve => release.push(resolve));
+      return (await write?.(tags)) ?? new Map();
+    });
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    for (let i = 0; i < MAX_LEDGER_CALLS_IN_FLIGHT; i += 1) {
+      void expireTags([`busy-${i}`]);
+    }
+    const deadline = Date.now() + 2_000;
+    holdFailedStaleMark(["posts"], 2);
+    // The retry starts with a second of the window left, and waits for a slot.
+    await vi.advanceTimersByTimeAsync(1_000);
+    // A slot frees only after the window has ended.
+    await vi.advanceTimersByTimeAsync(1_500);
+    ledger.record.mockImplementation(
+      async tags => (await write?.(tags)) ?? new Map()
+    );
+    release.shift()?.();
+    await vi.advanceTimersByTimeAsync(0);
+    for (const go of release.splice(0)) go();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    // No window past the one the mark asked for reaches other instances.
+    const row = marks.rows.get("posts");
+    expect(row === undefined || row.staleExpiresAt <= deadline).toBe(true);
   });
 
   it("is expired at once instead once it has been refused for longer than the retries' bound", async () => {

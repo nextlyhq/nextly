@@ -146,6 +146,10 @@ describe("the MySQL upsert of a stale mark", () => {
       expect(at("gone_before")).toBeGreaterThan(-1);
       expect(at("gone_before")).toBeLessThan(at("stale_expires_at"));
       expect(at("stale_expires_at")).toBeLessThan(at("stale_at"));
+      // Whether the old window has ended is asked of the database's clock as
+      // the update applies, not of the time read before the statement.
+      const fold = set.slice(at("gone_before"), at("stale_expires_at"));
+      expect(fold).toContain("UTC_TIMESTAMP(6)");
     }
   );
 });

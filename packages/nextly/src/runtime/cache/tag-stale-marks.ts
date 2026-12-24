@@ -301,10 +301,13 @@ export function createTagStaleMarks(
       // columns so).
       // A retried mark keeps or shortens an open window's end, and starts
       // its own once it has ended; any other sets it when it comes at or
-      // after the row's stale point (`mergeStaleMark`).
+      // after the row's stale point (`mergeStaleMark`). Whether the old
+      // window has ended is asked of the database's clock as the update
+      // applies, not of the time read before the statement: one that ended
+      // while the statement waited on a lock stays ended.
       const retried = options?.retried === true;
       if (dialect === "mysql") {
-        const ended = sql`${table.staleExpiresAt} <= values(${table.staleAt})`;
+        const ended = sql`${table.staleExpiresAt} <= ${now}`;
         const later = sql`values(${table.staleAt}) >= ${table.staleAt}`;
         await insert.onDuplicateKeyUpdate({
           set: {
@@ -324,7 +327,7 @@ export function createTagStaleMarks(
             : sql`greatest(${a}, ${b})`;
         const least = (a: SQL | SQLWrapper, b: SQL | SQLWrapper): SQL =>
           dialect === "sqlite" ? sql`min(${a}, ${b})` : sql`least(${a}, ${b})`;
-        const ended = sql`${table.staleExpiresAt} <= excluded.stale_at`;
+        const ended = sql`${table.staleExpiresAt} <= ${now}`;
         const later = sql`excluded.stale_at >= ${table.staleAt}`;
         await insert.onConflictDoUpdate({
           target: table.id,
