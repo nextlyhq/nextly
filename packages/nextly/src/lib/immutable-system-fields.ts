@@ -365,13 +365,15 @@ function keptInOwnTable(
 
 /**
  * The keys a read adds to a document of its own (the translation overview, whether the document
- * shown is a pending change, whether the shared part holds one). A client sending back what it
- * read sends them too; a write accepts them and stores none.
+ * shown is a pending change, whether the shared part holds one, and whether those shared changes
+ * wait in the language's own change kept whole). A client sending back what it read sends them
+ * too; a write accepts them and stores none.
  */
 const READ_RESPONSE_KEYS: ReadonlySet<string> = new Set([
   TRANSLATION_OVERVIEW_KEY,
   "_isWorkingDraft",
   "_sharedChangesPending",
+  "_sharedChangesKeptWhole",
 ]);
 
 /**
