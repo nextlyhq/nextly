@@ -70,7 +70,7 @@ describe("applyPluginMigrations' stopping point", () => {
 
     expect(refused).toMatchObject({ code: "INVALID_INPUT" });
     expect((refused as Error).message).toBe(
-      'The plugin "stops" has no migration module named "0003_missing". Its modules are "0001_first", "0002_second".'
+      `The plugin "stops" has no migration module named "0003_missing". Its modules are "${one.name}", "${two.name}".`
     );
   });
 
