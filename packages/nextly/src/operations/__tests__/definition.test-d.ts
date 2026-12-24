@@ -59,6 +59,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "handsOver"
   | "content"
   | "positional"
+  | "retiredFlags"
   | "plan"
   | "text"
   | "secretInputs"
