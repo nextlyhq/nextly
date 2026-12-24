@@ -212,7 +212,7 @@ READ COMMITTED needs row-based binary logging. With the binary log on and `binlo
 
 ### Sessions that start with autocommit off
 
-The level is set just before each transaction begins, which MySQL refuses while a transaction is open on the connection (error 1568). Where the server's sessions start with `autocommit=0`, a statement run outside a transaction leaves one open on its pooled connection. So the adapter reads `autocommit` when it connects too, and where sessions start with it off it sets no level: its transactions stay at REPEATABLE READ, the session's own, with a warning naming the fix. Set `autocommit=1` on the server and restart the app.
+The level is set just before each transaction begins, which MySQL refuses while a transaction is open on the connection (error 1568). Where the server's sessions start with `autocommit=0`, a statement run outside a transaction leaves one open on its pooled connection. So the adapter reads `autocommit` when it connects too, and where sessions start with it off it sets no level: its transactions stay at REPEATABLE READ, the session's own, with a warning naming the fix. Set `autocommit=1` on the server and restart the app. A configured `"repeatable read"`, like a level a transaction names, is always sent, so on such a server it meets that refusal wherever a statement left a transaction open.
 
 The adapter reports the level it chose as the experimental `transactionIsolation` capability, with the warning when it fell back. Nextly prints that warning once for each adapter it uses, at start and in each CLI command; the adapter does not log it itself, so an application using the adapter on its own reads it from `getCapabilities().transactionIsolation`.
 
