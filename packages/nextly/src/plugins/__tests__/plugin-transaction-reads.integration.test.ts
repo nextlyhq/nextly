@@ -662,6 +662,70 @@ describe.each(getConfiguredTestDialects())(
       60_000
     );
 
+    // A published entry with no working draft; the plugin reads it, another writer publishes a new
+    // summary, and the plugin then saves the title naming no status. A first held save builds its
+    // draft on the live document, read under the row lock as committed now; on MySQL, opened
+    // REPEATABLE READ by name, a plain read there would answer from the transaction's first
+    // snapshot, and the draft would hold the older summary, which its publish would put back.
+    it.skipIf(dialect === "sqlite")(
+      "builds a first held save on what another writer published after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const made = (await t.nextly.create({
+          collection: HELD,
+          overrideAccess: true,
+          data: { title: "live", summary: "summary 0", status: "published" },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const write = (data: Record<string, unknown>) =>
+          t.nextly.update({
+            collection: HELD,
+            id,
+            overrideAccess: true,
+            data: { ...data, _overwrite: true },
+          } as never);
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(HELD, id, { as: "system" }),
+          () =>
+            ctx.services.collections.updateEntry(
+              HELD,
+              id,
+              { title: "the plugin's", _overwrite: true },
+              { as: "system" }
+            )
+        );
+        await run.isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await write({ summary: "summary 1", status: "published" });
+        run.release();
+        await run.done;
+
+        const read = async (draft: boolean) =>
+          (await t.nextly.findByID({
+            collection: HELD,
+            id,
+            overrideAccess: true,
+            ...(draft ? { draft: true } : {}),
+          } as never)) as unknown as Record<string, unknown>;
+        const held = await read(true);
+        expect([held["title"], held["summary"]]).toEqual([
+          "the plugin's",
+          "summary 1",
+        ]);
+        // Its publish keeps the summary another writer published.
+        await write({ status: "published" });
+        const live = await read(false);
+        expect([live["title"], live["summary"]]).toEqual([
+          "the plugin's",
+          "summary 1",
+        ]);
+      },
+      60_000
+    );
+
     // A publish of every language promotes each language's held change, read
     // under the row lock as committed now: the newer one another writer saved
     // after the transaction read is published, never consumed unpublished.

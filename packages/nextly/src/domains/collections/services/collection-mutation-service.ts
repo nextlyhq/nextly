@@ -18697,8 +18697,10 @@ export class CollectionMutationService extends BaseService {
     // The working drafts this save accumulates onto and rewrites, read under the update's row lock
     // as committed now (`current`, `lockingReads`): on MySQL a plain read answers from the
     // transaction's first snapshot, so the save would be laid over a draft older than one another
-    // writer saved since, writing that draft's other fields back over the newer one's. What is
-    // written through it is written on the transaction itself.
+    // writer saved since, writing that draft's other fields back over the newer one's. The live
+    // document the save is built on, judged by and recorded as its change's base is read through
+    // it too, so a first held save is not built on a live value another writer has since
+    // replaced. What is written through it is written on the transaction itself.
     const current = lockingReads(tx, this.dialect);
     const draftRepo = new VersionsRepository(current);
     const draftRef = {
@@ -18720,7 +18722,7 @@ export class CollectionMutationService extends BaseService {
     const existingDraft = parts
       ? holdsPendingChange(parts)
         ? await (async () => {
-            const live = await this.liveDocumentOf(tx, ctx);
+            const live = await this.liveDocumentOf(current, ctx);
             return { snapshot: combinedDraft(live, parts, { keys, live }) };
           })()
         : undefined
@@ -18734,7 +18736,7 @@ export class CollectionMutationService extends BaseService {
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
     const { draftDocument: built, replaces } = await this.buildAccumulatedDraft(
-      tx,
+      current,
       ctx,
       existingDraft
     );
@@ -18747,7 +18749,7 @@ export class CollectionMutationService extends BaseService {
       live:
         existingDraft === undefined
           ? undefined
-          : () => this.liveDocumentOf(tx, ctx),
+          : () => this.liveDocumentOf(current, ctx),
       // Kept by part, another language holding a change may hold text on a held instance.
       othersMayHoldText: async () =>
         byPart &&
@@ -18771,14 +18773,14 @@ export class CollectionMutationService extends BaseService {
       // Saved again, the held change's instances are also matched to the live ones, as its publish
       // pairs them: by part only, where a one-instance group is named.
       existingDraft !== undefined && draftsKeptByPart()
-        ? await this.liveDocumentOf(tx, ctx)
+        ? await this.liveDocumentOf(current, ctx)
         : replaces
     );
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
     const refusedBy = await this.heldEditRefusedBy(
-      tx,
+      current,
       ctx,
       existingDraft !== undefined,
       draftDocument,
@@ -18828,7 +18830,7 @@ export class CollectionMutationService extends BaseService {
     }
     // Recorded before the save's own capture, whose retention pass then keeps
     // it.
-    await this.recordBaseOfNewChange(tx, {
+    await this.recordBaseOfNewChange(current, {
       // Kept by part, the change begins when its language's draft does: that
       // draft keeps a copy of a translated component's shared parts, judged
       // against this base when it is published.
@@ -22504,7 +22506,11 @@ export class CollectionMutationService extends BaseService {
             // a pooled read here would take a second connection while this
             // transaction still holds its own — enough to stall against a small
             // pool — besides being unable to see this transaction's own UPDATE.
-            const freshRows = await tx
+            // As committed now (`current`), with its translations and relations
+            // below: a held save writes no live row, and on MySQL a plain read
+            // answers from the transaction's first snapshot, so the draft would be
+            // built on a live value another writer has since replaced.
+            const freshRows = await current
               .getDrizzle<typeof this.db>()
               .select()
               .from(schema)
@@ -22568,7 +22574,7 @@ export class CollectionMutationService extends BaseService {
               // field is not written as `undefined` over the main value.
               const priorLocalizedValues = localizedUpdate
                 ? await this.readCompanionLocalizedValues(
-                    tx,
+                    current,
                     params.collectionName,
                     params.entryId,
                     localizedUpdate.writeLocale
@@ -22602,7 +22608,7 @@ export class CollectionMutationService extends BaseService {
                 components: snapshotComponents,
                 manyToMany: snapshotM2M,
               } = await this.buildFullSnapshotRelations(
-                tx,
+                current,
                 params.entryId,
                 params.collectionName,
                 tableName,
