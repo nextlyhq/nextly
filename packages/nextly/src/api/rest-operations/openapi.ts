@@ -352,7 +352,7 @@ export function buildOpenApiDocument(
     options.entities === undefined ? undefined : entrySchemas(options.entities);
   const paths: Record<string, Record<string, unknown>> = {};
   const add = (path: string, verb: string, object: Record<string, unknown>) => {
-    paths[path] = { ...(paths[path] ?? {}), [verb]: object };
+    paths[path] = { ...paths[path], [verb]: object };
   };
   for (const operation of operations) {
     if (operation.internal === true) continue;
@@ -390,7 +390,7 @@ export function buildOpenApiDocument(
           ])
         ),
         ErrorEnvelope: ERROR_SCHEMA,
-        ...(entries?.schemas ?? {}),
+        ...entries?.schemas,
       },
       responses: {
         Refused: {
