@@ -185,8 +185,9 @@ const FIRST_PARTY_MANIFEST_INCLUDES = [
 /**
  * Every file Nextly needs in a deployed function that a build trace may leave
  * out: the database drivers and adapters, each installed `@nextlyhq/`
- * package's manifest, and the Next.js runtime files it loads at request time. `withNextly` adds them to every route; a config not
- * wrapped in it adds them itself:
+ * package's manifest, and the Next.js runtime files it loads at request
+ * time. `withNextly` adds them to every route; a config not wrapped in it
+ * adds them itself:
  *
  * ```ts
  * import { nextlyTracingIncludes } from "nextly/next";
