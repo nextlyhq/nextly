@@ -94,6 +94,28 @@ export function componentInstances(
 }
 
 /**
+ * The field group an instance `field` holds is of, as a live write judges it
+ * ({@link componentInstances} with `declaredComponentDecides`): the group the
+ * field declares, or for a field that offers several, the one of those the
+ * instance is; none otherwise. The one answer every walk that pairs, lines up
+ * or judges an instance takes, so each tells an instance as the write judges
+ * it.
+ */
+export function fieldGroupOfInstance(
+  field: FieldConfig,
+  instance: unknown
+): string | undefined {
+  if (!isRecord(instance)) return undefined;
+  const { single, many } = extractFieldGroupReferences(field);
+  const [slug] = judgingSlugs(readFieldGroupType(instance), {
+    single,
+    zone: many !== undefined ? fieldGroupSlugList(field) : null,
+    declaredComponentDecides: true,
+  });
+  return slug ?? undefined;
+}
+
+/**
  * The field groups one instance is judged by, given the type it claims
  * (`own`); see {@link componentInstances}. `zone` is the live dynamic zone's
  * allowed types, or `null` where the claimed type decides. `[null]` withholds

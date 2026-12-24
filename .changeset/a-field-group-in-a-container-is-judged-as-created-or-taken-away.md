@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Rewriting one field of a collection entry (`rewriteField`) now lives in its own module, `collection-mutation/rewrite-field.ts`, which the collection mutation service calls with a context of what it needs. The code moved unchanged: a rewrite judges, writes and records exactly as before.
+Fixes a security issue in how Nextly applies field-group rules to instances held in containers. Upgrade every site that uses field-group rules.
