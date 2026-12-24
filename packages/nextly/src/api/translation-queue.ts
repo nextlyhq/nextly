@@ -373,6 +373,11 @@ function sourceListParams(
     ...(args.nested
       ? {}
       : { translationQueueFilter: { locale: ctx.locale, work: args.work } }),
+    // Where the next page starts, and whether the read filled its limit, are
+    // read off the rows the query returned, before the read's hooks had them:
+    // asked for outright, so a kind read without the queue's condition pages
+    // as surely as one read with it.
+    preHookRows: true,
     ...(args.position === undefined
       ? {}
       : { where: seekAfter(args.position) as never }),

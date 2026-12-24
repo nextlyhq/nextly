@@ -52,6 +52,8 @@ import {
   userWhoMay,
 } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, group, repeater, text } from "../../config";
+import { registerHook, unregisterHook } from "../../hooks";
+import type { HookHandler } from "../../hooks/types";
 import type { DocumentCaller } from "../../domains/i18n/pipeline/document-access";
 import { unitProvenancePath } from "../../domains/i18n/pipeline/unit-address";
 import { translationUnits } from "../../domains/i18n/pipeline/units";
@@ -653,6 +655,81 @@ describe("the translation queue, per text at any depth", () => {
       // The control: the draft made from the English names its description.
       expect(outOfDateIn(body, fromEnglish)).toEqual([seoPath("description")]);
       expect(body.meta.counts?.outOfDate).toBe(1);
+    }
+  });
+
+  /**
+   * Three guides, each owing its German group description: A the most recent,
+   * then B, then C, stamped ten seconds apart.
+   */
+  async function threeOwingGuides(t: TestNextly): Promise<string[]> {
+    const ids: string[] = [];
+    for (const title of ["C", "B", "A"]) {
+      const id = await guide(t, {
+        title,
+        seo: { headline: "H", description: "D" },
+      });
+      await save(t, id, "de", {
+        title: `${title} (de)`,
+        seo: { headline: "K" },
+      });
+      ids.push(id);
+    }
+    const [oldest, middle] = ids;
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    await adapter.executeQuery("UPDATE dc_guides SET updated_at = 1767225600");
+    await adapter.executeQuery(
+      `UPDATE dc_guides SET updated_at = 1767225580 WHERE id = '${oldest}'`
+    );
+    await adapter.executeQuery(
+      `UPDATE dc_guides SET updated_at = 1767225590 WHERE id = '${middle}'`
+    );
+    return ids;
+  }
+
+  it("pages a kind whose texts nest from the rows its read returned, though a read hook turns the page around", async () => {
+    const t = await boot();
+    const [oldest, middle, newest] = await threeOwingGuides(t);
+    // A read hook hands each page back oldest first; a read of one document
+    // (the units read) is handed back as it is.
+    const turnAround: HookHandler = ctx =>
+      Array.isArray(ctx.data) ? [...ctx.data].reverse() : ctx.data;
+    registerHook("afterRead", "guides", turnAround);
+    try {
+      const pages = await wholeQueue("locale=de&state=missing&limit=2");
+      // The next page starts after B, the last row the read returned: taken
+      // after the last row the hook left, it would start after A and list B
+      // twice.
+      expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([
+        newest,
+        middle,
+        oldest,
+      ]);
+    } finally {
+      unregisterHook("afterRead", "guides", turnAround);
+    }
+  });
+
+  it("pages a kind whose texts nest from the rows its read returned, though a read hook hands back fewer", async () => {
+    const t = await boot();
+    const [oldest, , newest] = await threeOwingGuides(t);
+    // A read hook hands back only the first row of each page.
+    const firstOnly: HookHandler = ctx =>
+      Array.isArray(ctx.data) ? ctx.data.slice(0, 1) : ctx.data;
+    registerHook("afterRead", "guides", firstOnly);
+    try {
+      const pages = await wholeQueue("locale=de&state=missing&limit=2");
+      // The read filled its limit with A and B and the hook kept A: the read
+      // is not at its end, so C is reached. Counted after the hook, the read
+      // would look short, the source finished, and C never listed.
+      expect(pages.flatMap(p => p.items).map(d => d.id)).toEqual([
+        newest,
+        oldest,
+      ]);
+    } finally {
+      unregisterHook("afterRead", "guides", firstOnly);
     }
   });
 
