@@ -1,6 +1,6 @@
 /**
- * The routes of the person asking (`/me`), of users, and of the fields
- * a site adds to users.
+ * The routes of users, and of the fields a site adds to users. The caller's own
+ * routes (`/me`) are rows of the operations table (`api/rest-operations`).
  */
 
 import type { ParsedRoute } from "./parsed-route";
@@ -8,137 +8,6 @@ import type { ParsedRoute } from "./parsed-route";
 // ============================================================================
 // Route Parsers by Resource
 // ============================================================================
-
-export function parseMeRoutes(
-  httpMethod: string,
-  subresource: string | undefined,
-  hasMoreSegments: boolean,
-  routeParams: Record<string, string>,
-  rest: readonly string[]
-): ParsedRoute | null {
-  // /api/me/identities[/456] → the caller's own external identities
-  if (subresource === "identities") {
-    return parseMeIdentityRoutes(httpMethod, rest, routeParams);
-  }
-
-  // GET /api/me/permissions → get current user's resolved permissions
-  if (subresource === "permissions" && httpMethod === "GET") {
-    return {
-      service: "users",
-      operation: "list",
-      method: "getCurrentUserPermissions",
-      routeParams,
-    };
-  }
-
-  // GET /api/me/capabilities → what the current caller may do with each
-  // collection and Single, as the route gates decide it. Nothing may follow:
-  // a longer path is another route, not this one with its tail ignored.
-  if (
-    subresource === "capabilities" &&
-    !hasMoreSegments &&
-    httpMethod === "GET"
-  ) {
-    return {
-      service: "users",
-      operation: "list",
-      method: "getCurrentUserCapabilities",
-      routeParams,
-    };
-  }
-
-  // GET or PATCH /api/me/preferences → the signed-in person's own interface
-  // preferences. Its handler signs the person in, refuses an API key and
-  // reads its own body. Nothing may follow, as for capabilities.
-  if (
-    subresource === "preferences" &&
-    !hasMoreSegments &&
-    (httpMethod === "GET" || httpMethod === "PATCH")
-  ) {
-    return httpMethod === "GET"
-      ? {
-          service: "mePreferences",
-          operation: "single",
-          method: "getMyPreferences",
-          routeParams,
-        }
-      : {
-          service: "mePreferences",
-          operation: "update",
-          method: "patchMyPreferences",
-          routeParams,
-        };
-  }
-
-  // Its answer is the route's: any other verb or a longer path is not found,
-  // as every sub-resource below that matches nothing is.
-  if (subresource === "recent") {
-    return parseMeRecentRoute(httpMethod, hasMoreSegments, routeParams);
-  }
-
-  // Sub-resource routes that don't match above → not found
-  if (subresource) {
-    return null;
-  }
-
-  if (httpMethod === "GET") {
-    // GET /api/me → get current user profile
-    return {
-      service: "users",
-      operation: "single",
-      method: "getCurrentUser",
-      routeParams,
-    };
-  }
-
-  if (httpMethod === "PATCH") {
-    // PATCH /api/me → update current user profile
-    return {
-      service: "users",
-      operation: "update",
-      method: "updateCurrentUser",
-      routeParams,
-    };
-  }
-
-  return null;
-}
-
-/**
- * The caller's own external identities: the same listing and unlink the
- * users resource nests, for the signed-in account itself. The request
- * handler names that account from the session, as it does for every
- * `/api/me` route, so no user id is read from the path. Nothing may follow
- * the identity's id.
- */
-function parseMeIdentityRoutes(
-  httpMethod: string,
-  rest: readonly string[],
-  routeParams: Record<string, string>
-): ParsedRoute | null {
-  if (rest.length === 0 && httpMethod === "GET") {
-    // GET /api/me/identities → list the caller's own identities
-    return {
-      service: "identities",
-      operation: "list",
-      method: "listUserIdentities",
-      routeParams,
-    };
-  }
-
-  if (rest.length === 1 && httpMethod === "DELETE") {
-    // DELETE /api/me/identities/456 → unlink one of the caller's own
-    routeParams.identityId = rest[0];
-    return {
-      service: "identities",
-      operation: "delete",
-      method: "unlinkUserIdentity",
-      routeParams,
-    };
-  }
-
-  return null;
-}
 
 export function parseUserRoutes(
   id: string | undefined,
@@ -384,36 +253,5 @@ export function parseUserFieldRoutes(
     };
   }
 
-  return null;
-}
-
-/**
- * GET or POST /api/me/recent → the entries and Singles the signed-in person
- * opened last, and the record of an open. Its handler signs the person in,
- * refuses an API key and reads its own body. Nothing may follow; another verb
- * is not this route.
- */
-function parseMeRecentRoute(
-  httpMethod: string,
-  hasMoreSegments: boolean,
-  routeParams: Record<string, string>
-): ParsedRoute | null {
-  if (hasMoreSegments) return null;
-  if (httpMethod === "GET") {
-    return {
-      service: "meRecent",
-      operation: "list",
-      method: "getMyRecentItems",
-      routeParams,
-    };
-  }
-  if (httpMethod === "POST") {
-    return {
-      service: "meRecent",
-      operation: "create",
-      method: "postMyRecentItem",
-      routeParams,
-    };
-  }
   return null;
 }

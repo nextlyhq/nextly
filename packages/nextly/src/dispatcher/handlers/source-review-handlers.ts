@@ -4,7 +4,7 @@
  *
  * @module dispatcher/handlers/source-review-handlers
  */
-import { z } from "zod";
+import type { z } from "zod";
 
 import {
   respondAction,
@@ -27,19 +27,7 @@ import {
 import { readAuthenticatedUser } from "../helpers/authenticated-user";
 import type { Params } from "../types";
 
-/** One translated field, as a request names it. */
-export const FieldNamed = z.object({
-  locale: z.string().min(1).max(64),
-  field: z.string().min(1).max(255),
-});
-
-const Fingerprint = z.string().regex(/^[0-9a-f]{64}$/);
-
-/** The body of a "Keep current": the field, and what the person was shown of it and its source. */
-const KeepCurrentBody = FieldNamed.extend({
-  valueFingerprint: Fingerprint,
-  sourceFingerprint: Fingerprint,
-}).strict();
+import { FieldNamed, KeepCurrentBody } from "./translation-request-bodies";
 
 /** `input` as `schema` reads it, refused as every request body is. */
 export function parsed<T>(schema: z.ZodType<T>, input: unknown): T {
