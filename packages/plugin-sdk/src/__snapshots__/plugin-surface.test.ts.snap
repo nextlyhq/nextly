@@ -1211,6 +1211,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "narrowScope (value)",
   "nearestMediaCopyWidth (value)",
   "nextlyTags (value)",
+  "noticeReaderFor (value)",
   "number (value)",
   "option (value)",
   "ownIdentityFieldNames (value)",
