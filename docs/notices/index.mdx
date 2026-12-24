@@ -611,6 +611,98 @@ Each kind says:
   when the problem is over, and may give `resolve` in the kind, asked when someone opens their
   alerts, for a subject fixed some other way.
 
+### Reading for the person a notice is shown to
+
+A kind whose subject people read through access rules can say what each person may be told:
+`readable(userId, notices)` gives each notice's snapshot as that person may see it, and
+`visible(userId)` whether they see the kind at all. Both are handed a user id. To read as that person,
+pass it to `noticeReaderFor` from `@nextlyhq/plugin-sdk`: it answers the identity a route's caller
+resolves to, the reader core's own notices use, or `null` for an account that is gone or
+deactivated, who is told nothing. A read made with it is judged by the site's access rules as any
+read is, field rules included, so a rule that reads a claim of the user, such as
+`req.user.role !== "guest"`, is honoured.
+
+```ts
+import {
+  defineNoticeKind,
+  noticeReaderFor,
+  type PluginRouteIdentity,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+// The plugin's own count, read as the person it is handed.
+declare function countFor(reader: PluginRouteIdentity): Promise<number>;
+
+export const reportKind = defineNoticeKind({
+  key: "acme-reports.reports-to-fix",
+  intent: "operational",
+  label: "Reports to fix",
+  subjectType: "report",
+  data: z.object({}),
+  render: () => ({ title: "Reports to fix" }),
+  audience: { action: "update", resource: "reports" },
+  visible: async userId => {
+    const reader = await noticeReaderFor(userId);
+    return reader !== null && (await countFor(reader)) > 0;
+  },
+});
+```
+
+It carries what the stored account carries, as core's own notices do, so a claim that only a live
+session's sign-in adds is not there. `noticeReaderFor` is meant to be stable: its name, parameter and
+answer change only with a major version.
+
+### Following a renamed collection
+
+A kind's audience names one of the plugin's collections, and a host may rename it with
+`.rename()`. The site checks each audience against the collections as renamed, so wrap the plugin
+with `withRenamedNoticeKind` from `@nextlyhq/plugin-sdk`: give it the collection's declared slug
+and a function that builds the kind for the slug it is served under. Each rename puts that kind in
+place of the one with the same key. Answer the same kind for the same slug, as the plugin records
+with the kind it declared.
+
+```ts
+import {
+  defineNoticeKind,
+  definePlugin,
+  withRenamedNoticeKind,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+const buildFailing = (slug: string) =>
+  defineNoticeKind({
+    key: "acme-billing.payments-failing",
+    intent: "operational",
+    label: "Payments failing",
+    subjectType: "gateway",
+    data: z.object({ gateway: z.string() }),
+    render: data => ({ title: `Payments through ${data.gateway} are failing` }),
+    audience: { action: "update", resource: slug },
+  });
+
+// One kind per served slug, so the plugin records with the kind it declared.
+const kinds = new Map<string, ReturnType<typeof buildFailing>>();
+const failingFor = (slug: string) => {
+  const kind = kinds.get(slug) ?? buildFailing(slug);
+  kinds.set(slug, kind);
+  return kind;
+};
+
+export const billing = withRenamedNoticeKind(
+  definePlugin({
+    name: "@acme/billing",
+    version: "1.0.0",
+    nextly: ">=0.0.2",
+    contributes: { notices: [failingFor("invoices")] },
+  }),
+  "invoices",
+  failingFor
+);
+```
+
+`withRenamedNoticeKind` is meant to be stable: its name, parameters and answer change only with a
+major version.
+
 The site refuses to start, naming the plugin and the kind, when a plugin declares a kind with any
 other intent (`promotional` included), a key that doesn't start with the plugin's slug and a dot
 (`acme-billing.` for `@acme/billing`) or that uses one of core's namespaces, a key declared twice,

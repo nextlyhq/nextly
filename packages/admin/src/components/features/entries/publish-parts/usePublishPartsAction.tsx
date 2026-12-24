@@ -30,6 +30,7 @@ import type { ReviewStateAnswer } from "@admin/types/workflows";
 import { useOpenForDocument } from "../../releases/useOpenForDocument";
 import { PUBLISH_WITHOUT_REVIEW_ACTION_ID } from "../EntryForm/document-actions";
 import type { LanguageLabel } from "../publishAllOutcomes";
+import type { SharedDiscardOffer } from "../shared-changes/shared-changes-copy";
 
 import type { TranslationOverview } from "./out-of-date";
 import { defaultPartsChoice, type PartsChoice } from "./publish-parts-choice";
@@ -67,6 +68,12 @@ export interface PublishPartsActionProps {
   overview?: TranslationOverview;
   /** Told, once a publish from the dialog is done, which languages went live. */
   onPublished?: (result: { published: readonly string[] }) => void;
+  /** See `PublishPartsDialogProps.onDiscardSharedChanges`. */
+  onDiscardSharedChanges?: () => void;
+  /** See `PublishPartsDialogProps.sharedDiscardOffer`. */
+  sharedDiscardOffer?: SharedDiscardOffer;
+  /** See `PublishPartsDialogProps.fieldLabelOf`. */
+  fieldLabelOf?: (name: string) => string;
 }
 
 export interface PublishPartsAction {
@@ -155,6 +162,9 @@ export function usePublishPartsAction({
   shown,
   overview,
   onPublished,
+  onDiscardSharedChanges,
+  sharedDiscardOffer,
+  fieldLabelOf,
 }: PublishPartsActionProps): PublishPartsAction {
   const canPublish = useCan(`publish-${target?.slug ?? ""}`);
   // The workflow's say, read from the same review state the header reads: what holds each part,
@@ -239,6 +249,9 @@ export function usePublishPartsAction({
         onPublished={onPublished}
         review={review}
         asksReason={opening.asksReason}
+        onDiscardSharedChanges={onDiscardSharedChanges}
+        sharedDiscardOffer={sharedDiscardOffer}
+        fieldLabelOf={fieldLabelOf}
       />
     );
 

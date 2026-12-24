@@ -28,6 +28,7 @@ import { z } from "zod";
 
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import { getMediaStorage } from "../storage/storage";
 import type { ClientUploadData } from "../storage/types";
 
@@ -80,7 +81,7 @@ const uploadUrlRequestSchema = z.object({
  * `ClientUploadData` type for the field shape (`uploadUrl`, `path`,
  * `method`, `headers`, `expiresAt`).
  */
-export const POST = withErrorHandler(
+const handlePost = withErrorHandler(
   async (request: Request): Promise<Response> => {
     await ensureServicesInitialized();
 
@@ -240,3 +241,6 @@ export const POST = withErrorHandler(
     return respondData(uploadData as unknown as Record<string, unknown>);
   }
 );
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);

@@ -157,6 +157,16 @@ Clicking the item opens the **Page Builder** overview
   Add one to a collection or Single in the Schema Builder (choose **Blocks**) or in code,
   and it is listed here.
 
+While any connected field needs fixing, each person who can edit pages also has one alert in
+their Inbox, under **Alerts**: "2 missing fields in the Page Builder", linking to the site-wide
+list. It counts only the ones that person may see, the same number as their **Missing fields**
+and the dashboard's **Needs attention** line, so someone whose field rules hide a page's blocks is
+not told about that page. The alert reads as the account as stored, as every notice does: a field
+rule that reads a claim only a live session's sign-in adds can let the list and the dashboard count
+a field the alert leaves out. The number follows the list as fields are fixed, the alert leaves a
+person's **Alerts** as soon as nothing is left for them, and it is marked fixed once none is left
+at all. It isn't emailed unless the person turns that on in their notification settings.
+
 The overview is for people who can edit pages. Anyone else opening the item lands on the
 first library they can read. To list the Page Builder's items inside **Collections** instead
 of as its own item, set its placement in `admin.pluginOverrides`:

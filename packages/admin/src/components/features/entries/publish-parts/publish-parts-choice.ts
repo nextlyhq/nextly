@@ -11,7 +11,10 @@
  * @module components/features/entries/publish-parts/publish-parts-choice
  */
 
-import { validationIssues } from "@admin/lib/api/parseApiError";
+import {
+  validationIssues,
+  type ValidationIssue,
+} from "@admin/lib/api/parseApiError";
 import type {
   PartsLanguageOutcome,
   PublishPartsDirection,
@@ -141,15 +144,22 @@ export function sharedSentence(
 /**
  * Each refused part's reason, by part: one of the `parts` the dialog draws (a language code, or
  * {@link SHARED_PATH}). A reason naming none of them (a field, say) is kept under the empty key,
- * shown above the choices with the name it gives, so no refusal goes unshown.
+ * shown above the choices with the name it gives, so no refusal goes unshown. `said` gives the
+ * admin's own sentence for an issue it knows, in place of the server's, whatever its path names.
  */
 export function refusalsByPart(
   error: unknown,
-  parts: readonly string[]
+  parts: readonly string[],
+  said?: (issue: ValidationIssue) => string | undefined
 ): ReadonlyMap<string, string[]> {
   const drawn = new Set(parts);
   const byPart = new Map<string, string[]>();
   for (const issue of validationIssues(error)) {
+    const own = said?.(issue);
+    if (own !== undefined) {
+      byPart.set("", [...(byPart.get("") ?? []), own]);
+      continue;
+    }
     if (issue.message === undefined) continue;
     const path = issue.path ?? "";
     const key = drawn.has(path) ? path : "";

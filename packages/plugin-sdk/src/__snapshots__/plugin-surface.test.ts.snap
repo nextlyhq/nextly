@@ -1218,6 +1218,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "narrowScope (value)",
   "nearestMediaCopyWidth (value)",
   "nextlyTags (value)",
+  "noticeReaderFor (value)",
   "number (value)",
   "option (value)",
   "ownIdentityFieldNames (value)",
@@ -1259,6 +1260,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "upload (value)",
   "validateFieldValues (value)",
   "widgetChartColour (value)",
+  "withRenamedNoticeKind (value)",
   "withSiteRootsRead (value)",
 ]
 `;

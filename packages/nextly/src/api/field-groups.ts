@@ -30,6 +30,7 @@ import type {
 } from "../domains/field-groups/services/field-group-metadata-service";
 import { calculateSchemaHash } from "../domains/schema/services/schema-hash";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { FieldGroupRegistryService } from "../services/field-groups/field-group-registry-service";
 import { addressSchema } from "../shared/address-rule";
 import { requireBuilderEnabled } from "../shared/builder-access";
@@ -171,7 +172,7 @@ export const GET = withErrorHandler(async (request: Request) => {
  * @param request - Next.js Request object with JSON body
  * @returns Response with JSON created component
  */
-export const POST = withErrorHandler(async (request: Request) => {
+const handlePost = withErrorHandler(async (request: Request) => {
   // Schema DDL: refuse when the builder is disabled for this environment.
   requireBuilderEnabled("create-component");
 
@@ -228,3 +229,6 @@ export const POST = withErrorHandler(async (request: Request) => {
 
   return respondMutation(message, record, { status: 201 });
 });
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);

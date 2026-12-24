@@ -65,6 +65,13 @@ export function maskConnectionString(text: string, typing = false): string {
   const hide = (from: number, to: number) => {
     for (let i = from; i < to; i++) if (text[i] !== ":") shown[i] = MASK;
   };
+  // A secret is a whole part of the string (a user name, a password, a query
+  // value), so it is masked where it stands as one, between delimiters or an
+  // end, and not where its letters sit inside a longer word: a password or
+  // query value of "x" leaves the "x" of "db.example.com" shown.
+  const whole = (at: number, length: number) =>
+    PART_EDGE.test(text[at - 1] ?? "") &&
+    (at + length === text.length || PART_EDGE.test(text[at + length]));
   for (const secret of connectionSecrets(text)) {
     if (secret === text) continue;
     for (
@@ -72,7 +79,7 @@ export function maskConnectionString(text: string, typing = false): string {
       at !== -1;
       at = text.indexOf(secret, at + 1)
     ) {
-      hide(at, at + secret.length);
+      if (whole(at, secret.length)) hide(at, at + secret.length);
     }
   }
   const rest = text.slice(start);
@@ -91,6 +98,14 @@ export function maskConnectionString(text: string, typing = false): string {
   if (loginSoFar || typing) hide(start, text.length);
   return shown.join("");
 }
+
+/**
+ * What can stand either side of a part of a connection string: its
+ * delimiters, and the space or separators a mistyped one may hold. A secret
+ * whose neighbours are other letters is inside a longer word, not one of the
+ * string's parts.
+ */
+const PART_EDGE = /^[:/@?&=#;,\s]$/;
 
 /** The schemes a connection string here may start with. */
 const KNOWN_SCHEMES = ["postgresql", "postgres", "mysql"];
