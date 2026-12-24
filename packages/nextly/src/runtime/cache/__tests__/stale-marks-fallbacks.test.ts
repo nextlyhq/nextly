@@ -250,6 +250,40 @@ describe("a refused stale record", () => {
     expect(marks.rows.get("posts")?.staleExpiresAt).toBe(laterAt + 3_600_000);
   });
 
+  it("records a mark given up as an expiry, though an earlier refused expiry of the tag landed late", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    // The expiry's statement runs at once, but answers only after its call
+    // was given up on.
+    let land: () => void = () => {};
+    ledger.record.mockImplementationOnce(async tags => {
+      const at = Date.now();
+      await new Promise<void>(resolve => {
+        land = resolve;
+      });
+      for (const tag of tags) ledger.rows.set(tag, at);
+      return new Map(tags.map(tag => [tag, at] as const));
+    });
+    marks.record.mockRejectedValue(new Error("deadlock detected"));
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    const expiring = useCacheHandler.updateTags(["posts"]);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await expiring;
+    // A newer stale mark, refused, whose window ends before the first retry.
+    const markedAt = Date.now();
+    await useCacheHandler.updateTags(["posts"], { expire: 0.5 });
+    // The given-up expiry lands now, before that retry.
+    land();
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync(2_000);
+
+    // The mark, expired at once, reached the ledger after the old expiry.
+    expect(ledger.rows.get("posts")).toBeGreaterThanOrEqual(markedAt);
+  });
+
   it("is expired at once instead once it has been refused for longer than the retries' bound", async () => {
     const ledger = memoryLedger();
     const marks = memoryStaleMarks();

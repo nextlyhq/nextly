@@ -181,6 +181,22 @@ describe("the read rules for another instance's mark", () => {
     expect(await useCacheRead("k")).toBe("fresh");
   });
 
+  it("follows another instance's newer, longer window over this process's own shorter mark", async () => {
+    const marks = memoryStaleMarks();
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await HANDLERS["use cache"].fill("k", ["posts"]);
+    vi.advanceTimersByTime(1000);
+    // This process marks with a one-second window; another instance marks
+    // half a second later with a minute.
+    await useCacheHandler.updateTags(["posts"], { expire: 1 });
+    vi.advanceTimersByTime(500);
+    marks.markElsewhere("posts", 60_000);
+    // Past this process's own window, once its lookup has seen the newer one.
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+
+    expect(await useCacheRead("k")).toBe("stale");
+  });
+
   it("serves an incremental entry stale, dated past its revalidate time", async () => {
     const marks = memoryStaleMarks();
     publishTagExpiryLedger(memoryLedger().ledger, marks.store);

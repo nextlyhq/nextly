@@ -899,6 +899,20 @@ function judged(
 }
 
 /**
+ * This process's own stale mark of `tag`, unless a lookup has since found
+ * the shared mark at or after it (on this process's clock, by the offset
+ * learned): the shared row then holds a mark at least as new, which under the
+ * merge rule set the window's end, so this mark's own end no longer counts.
+ * Kept until then, so the writer judges its own mark from the next read.
+ */
+function ownStaleOf(view: ViewState, tag: string): StaleMark | undefined {
+  const mine = view.ownStale?.get(tag);
+  const shared = view.lookups.get(tag)?.stale;
+  if (mine === undefined || shared === undefined) return mine;
+  return shared.staleAt - offsetOf(view) >= mine.staleAt ? undefined : mine;
+}
+
+/**
  * The worst of what came after something begun at `begunAt` for `tag`:
  * expiries and re-expiries (`staleDepth`), the stale mark another instance
  * recorded, this process's own, and its stale re-marks. Another instance's
@@ -926,7 +940,7 @@ function markedSince(
       judged(recorded, begunAt + offset, now + offset, true, 0, offset)
     );
   }
-  const own = view.ownStale?.get(tag);
+  const own = ownStaleOf(view, tag);
   if (own !== undefined) {
     candidates.push(judged(own, begunAt, now, false, 0, 0));
   }
@@ -1061,7 +1075,7 @@ function staleGoneBefore(view: ViewState, tag: string): number {
     return before > 0 ? before - clockOffset : 0;
   };
   const recorded = view.lookups.get(tag)?.stale;
-  const own = view.ownStale?.get(tag);
+  const own = ownStaleOf(view, tag);
   return Math.max(
     recorded === undefined ? 0 : goneBefore(recorded, offset),
     own === undefined ? 0 : goneBefore(own, 0),

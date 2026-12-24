@@ -168,19 +168,21 @@ export function holdFailedStaleMark(
  * Retries the kept stale marks, the tags whose windows end together in one
  * record, with what is left of that window. A mark refused for longer than
  * {@link STALE_MARK_RETRY_MS}, whose window has ended, or whose table or stale
- * marks are gone, is expired at once instead: kept for the next flush and
- * recorded by the expiry retry that follows, which this logs. A tag refused
- * again while its record was under way stays kept for the next retry: that
- * refusal is a newer mark the record did not carry. Answers how many marks
- * were recorded, or false when the ledger was withdrawn meanwhile, which
- * settles nothing.
+ * marks are gone, is expired at once instead: answered for the expiry retry
+ * that follows to record, which this logs. A tag refused again while its
+ * record was under way stays kept for the next retry: that refusal is a newer
+ * mark the record did not carry. Answers how many marks were recorded and the
+ * tags to expire at once, or false when the ledger was withdrawn meanwhile,
+ * which settles nothing.
  */
 async function retryStaleMarks(
   retry: RetryState,
   generation: number
-): Promise<number | false> {
+): Promise<{ recorded: number; expireAtOnce: string[] } | false> {
   const held = retry.staleMarks;
-  if (held === undefined || held.size === 0) return 0;
+  if (held === undefined || held.size === 0) {
+    return { recorded: 0, expireAtOnce: [] };
+  }
   const { byWindowEnd, expireAtOnce } = sortHeldStaleMarks(held, Date.now());
   let recorded = 0;
   for (const [until, tags] of byWindowEnd) {
@@ -193,8 +195,8 @@ async function retryStaleMarks(
       recorded += tags.length;
     }
   }
-  expireStaleMarksAtOnce(held, expireAtOnce);
-  return recorded;
+  giveUpStaleMarks(held, expireAtOnce);
+  return { recorded, expireAtOnce };
 }
 
 /**
@@ -268,17 +270,15 @@ function sortHeldStaleMarks(
 }
 
 /**
- * Gives up `tags` as stale marks and expires them at once instead: kept for
- * the next flush, which the expiry retry records for every instance. Said
- * once per call, with the tags.
+ * Gives up `tags` as stale marks, for the expiry retry to record at once
+ * instead for every instance. Said once per call, with the tags.
  */
-function expireStaleMarksAtOnce(
+function giveUpStaleMarks(
   held: Map<string, HeldStaleMark>,
   tags: string[]
 ): void {
   if (tags.length === 0) return;
   for (const tag of tags) held.delete(tag);
-  holdForNextFlush(tags);
   getNextlyLogger().warn({
     kind: "cache-tag-stale-mark-expired-at-once",
     message: `the stale mark of ${tags.join(", ")} could not be recorded, so these tags expire at once instead: other instances render their entries afresh`,
@@ -334,14 +334,22 @@ async function attempt(retry: RetryState): Promise<void> {
   const heldBefore = retry.held;
   const generation = retry.generation;
   // The stale marks first: one given up as a mark joins the expiries below.
-  const marked = await retryStaleMarks(retry, generation);
-  if (marked === false) return;
+  const marks = await retryStaleMarks(retry, generation);
+  if (marks === false) return;
+  const marked = marks.recorded;
   // A tag whose record landed after it was refused, such as a hand-off that
   // answered after it was given up on, is recorded already: recording it
   // again would only move its expiry on, and refuse what other instances
-  // regenerated since.
+  // regenerated since. A stale mark given up as an expiry is a newer
+  // invalidation than any such landed record, so it is recorded whatever an
+  // earlier refusal of its tag says.
   const kept = takePendingExpiries();
-  const tags = kept.filter(tag => !refusalLanded(tag));
+  const tags = [
+    ...new Set([
+      ...kept.filter(tag => !refusalLanded(tag)),
+      ...marks.expireAtOnce,
+    ]),
+  ];
   // What landed is acted on; so are the refusals of tags another flush took
   // and recorded meanwhile, which no retry would otherwise come back to.
   forgetLandedRefusals();
