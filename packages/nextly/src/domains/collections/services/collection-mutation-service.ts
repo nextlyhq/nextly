@@ -7294,7 +7294,12 @@ export class CollectionMutationService extends BaseService {
       field: args.field,
       translatedIn,
       liveValue: liveBefore.value,
-      workingDrafts: await new VersionsRepository(tx).findAllWorkingDrafts(ref),
+      // As committed now, under the rewrite's lock (`lockingReads`): the drafts decide which
+      // copies the rewrite changes, and a plain read on MySQL answers from the transaction's
+      // first snapshot, which a draft saved since is not in.
+      workingDrafts: await new VersionsRepository(
+        lockingReads(tx, this.dialect)
+      ).findAllWorkingDrafts(ref),
     });
     // A rewrite of a field kept on the shared row, or one whose copies change a container's
     // structure or shared values, changes what every language shows: while another language is
@@ -7400,8 +7405,10 @@ export class CollectionMutationService extends BaseService {
     // status included: a draft translation is never recorded as published.
     const recorded = { ...parentRow };
     if (translatedIn !== null && args.languageStatusTable) {
+      // The language's status as committed now (`lockingReads`), so the version records the
+      // status the language has, not one from the transaction's first snapshot on MySQL.
       const inLanguage = await readCompanionLocaleStatus(
-        tx.getDrizzle(),
+        lockingReads(tx, this.dialect).getDrizzle(),
         args.languageStatusTable.table,
         params.entryId,
         translatedIn,
@@ -16492,12 +16499,19 @@ export class CollectionMutationService extends BaseService {
         localizedUpdate.companionTableName
       );
       // One language reads its own row, as a write of it always has; several
-      // read every translation's status in one statement.
+      // read every translation's status in one statement. As committed now
+      // (`lockingReads`): the status decides whether a save is held as a
+      // draft or written live, and on MySQL a plain read answers from the
+      // transaction's first snapshot, which may predate another writer's
+      // publish of the language. A caller's transaction can take that
+      // snapshot well before this write's row lock.
       if (translated.length === 1) {
         statusByLanguage.set(
           translated[0],
           await readCompanionLocaleStatus(
-            tx.getDrizzle<Parameters<typeof readCompanionLocaleStatus>[0]>(),
+            lockingReads(tx, this.dialect).getDrizzle<
+              Parameters<typeof readCompanionLocaleStatus>[0]
+            >(),
             localizedUpdate.companionTable,
             args.entryId,
             translated[0],
@@ -16506,7 +16520,9 @@ export class CollectionMutationService extends BaseService {
         );
       } else if (translated.length > 1) {
         for (const [locale, status] of await readCompanionLocaleStatusAll(
-          tx.getDrizzle<Parameters<typeof readCompanionLocaleStatusAll>[0]>(),
+          lockingReads(tx, this.dialect).getDrizzle<
+            Parameters<typeof readCompanionLocaleStatusAll>[0]
+          >(),
           localizedUpdate.companionTable,
           args.entryId,
           readiness
@@ -21190,10 +21206,11 @@ export class CollectionMutationService extends BaseService {
             )
           );
           // A draft's save that the entry's publishing overtook, in any
-          // language: what is live as this lock reads it.
+          // language: what is live as this lock reads it, as committed now
+          // (`current`).
           if (updatesDraft) {
             refuseIfWentLive(
-              await this.livePartsOn(tx, {
+              await this.livePartsOn(current, {
                 collectionName: params.collectionName,
                 entryId: params.entryId,
                 mainStatus: (preUpdateRow as { status?: unknown } | undefined)
@@ -21413,7 +21430,7 @@ export class CollectionMutationService extends BaseService {
             | Promise<SharedComparison & { live: Record<string, unknown> }>
             | undefined;
           const liveShared = () =>
-            (liveSharedRead ??= this.liveSharedOf(tx, {
+            (liveSharedRead ??= this.liveSharedOf(current, {
               collection,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -21440,7 +21457,10 @@ export class CollectionMutationService extends BaseService {
                   languageStatusWritten !== "published"
                 ? { locale: languageWritten }
                 : undefined;
-          const sharedEdit = await this.sharedEditWhileLive(tx, {
+          // Whether the save changes a live shared value, and whether it continues held work, are
+          // read as committed now (`current`, as the live document above is): both decide whether
+          // the save is held (`resolveDraftHold`).
+          const sharedEdit = await this.sharedEditWhileLive(current, {
             collection,
             collectionName: params.collectionName,
             entryId: params.entryId,
@@ -21476,7 +21496,7 @@ export class CollectionMutationService extends BaseService {
             takesLanguageDown === undefined &&
             transitionNextStatus !== "published" &&
             !changesLiveShared &&
-            (await this.continuesHeldWork(tx, {
+            (await this.continuesHeldWork(current, {
               collection,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -21657,7 +21677,9 @@ export class CollectionMutationService extends BaseService {
           if (
             mayHoldEarlierDraft &&
             !isRestoreWrite &&
-            (await new VersionsRepository(tx).findWorkingDraft(
+            // As committed now (`current`): a draft saved since the transaction's first read
+            // refuses the write too.
+            (await new VersionsRepository(current).findWorkingDraft(
               {
                 scopeKind: "collection",
                 scopeSlug: params.collectionName,
@@ -21811,7 +21833,8 @@ export class CollectionMutationService extends BaseService {
             const heldBy = this.heldLanguages(
               collection,
               (
-                await new VersionsRepository(tx).findAllWorkingDrafts({
+                // As committed now (`current`), for the reason above.
+                await new VersionsRepository(current).findAllWorkingDrafts({
                   scopeKind: "collection",
                   scopeSlug: params.collectionName,
                   entryId: params.entryId,

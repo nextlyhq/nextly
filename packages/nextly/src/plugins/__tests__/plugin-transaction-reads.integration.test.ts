@@ -18,6 +18,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../config";
+import { documentRequests } from "../../domains/field-groups/__tests__/helpers/document-requests";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
 import { definePlugin, type PluginContext } from "../plugin-context";
@@ -30,6 +31,7 @@ import {
 
 const NOTES = "ptr_notes";
 const HELD = "ptr_held";
+const LANGUAGES = "ptr_languages";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -65,6 +67,7 @@ async function boot(
   let ctx: PluginContext | undefined;
   current = await createTestNextly({
     dialect,
+    localization: { locales: ["en", "fr"], defaultLocale: "en" },
     plugins: [
       definePlugin({
         name: "@test/plugin-transaction-reads-through",
@@ -88,6 +91,15 @@ async function boot(
         versions: { drafts: true },
         access: { create: () => true, read: () => true, update: () => true },
         fields: [text({ name: "title" })],
+      }),
+      // Each language published on its own, with drafts: a live language's save is held.
+      defineCollection({
+        slug: LANGUAGES,
+        status: true,
+        localized: true,
+        versions: { drafts: true },
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [text({ name: "title", localized: true })],
       }),
     ],
   });
@@ -239,6 +251,67 @@ describe.each(getConfiguredTestDialects())(
           draft: true,
         } as never)) as unknown as Record<string, unknown>;
         expect(draft["title"]).toBe(refused ? "published" : "the plugin's");
+      },
+      60_000
+    );
+
+    // As the case above, for a language: English is live, the plugin reads the
+    // French translation while it is a draft, another writer publishes French,
+    // and the plugin saves it naming no status. The language's status is read
+    // under the row lock as committed now; on MySQL, opened REPEATABLE READ by
+    // name, a plain read there would answer from the transaction's first
+    // snapshot, where French is still a draft, and the save would be written
+    // over French's published content. Read as committed, French is live, and
+    // the save is held as French's draft.
+    it.skipIf(dialect === "sqlite")(
+      "keeps a language another writer published after the transaction read it as published",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${LANGUAGES}/entries?locale=en&fallback-locale=none`,
+            { title: "english", status: "published" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${LANGUAGES}/entries/${id}`;
+        await by.ok(by.save(path, "fr", { title: "brouillon", status: "draft" }));
+        let opened!: () => void;
+        const isOpen = new Promise<void>(resolve => (opened = resolve));
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => (release = resolve));
+
+        nextTransactionRepeatableRead(t, dialect);
+        const saving = ctx.db.transaction(async () => {
+          await ctx.services.collections.findEntryById(LANGUAGES, id, {
+            as: "system",
+            locale: "fr",
+          });
+          opened();
+          await gate;
+          await ctx.services.collections.updateEntry(
+            LANGUAGES,
+            id,
+            { title: "the plugin's", _overwrite: true },
+            { as: "system", locale: "fr" }
+          );
+        });
+        await isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await by.ok(by.publish(path, { locales: ["fr"] }));
+        release();
+        const outcome = await saving.then(
+          () => "saved",
+          (error: unknown) => error
+        );
+
+        expect((await by.read(path, "fr")).title).toBe("brouillon");
+        expect(outcome).toBe("saved");
+        expect((await by.read(path, "fr", "&draft=true")).title).toBe(
+          "the plugin's"
+        );
       },
       60_000
     );
