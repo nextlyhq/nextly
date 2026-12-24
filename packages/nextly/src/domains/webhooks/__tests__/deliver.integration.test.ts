@@ -34,7 +34,7 @@ import {
   verifyWebhookDelivery,
 } from "../../../plugins/security/inbound-webhooks";
 import { DEFAULT_MAX_ATTEMPTS } from "../delivery-policy";
-import type { WebhookEventType } from "../types";
+import { REDACTED_HEADER_VALUE, type WebhookEventType } from "../types";
 
 process.env.DB_DIALECT = "sqlite";
 
@@ -182,6 +182,7 @@ describe("webhook delivery engine (real SQLite)", () => {
     lockedUntil: Date | null;
     lastStatusCode: number | null;
     lastError: string | null;
+    lastResponseSnippet: string | null;
   }
 
   async function getDelivery(id: string): Promise<DeliveryReadRow> {
@@ -428,6 +429,31 @@ describe("webhook delivery engine (real SQLite)", () => {
     expect(row.attemptCount).toBe(1);
     // The lease is released, not stranded.
     expect(row.lockedUntil).toBeNull();
+  });
+
+  it("records a reply that echoes the request's headers without the stored header values", async () => {
+    // A receiver's credential, sent as a stored header.
+    const credential = "Bearer receiver-credential-0123456789";
+    await seedWebhook("wh_h", { headers: { Authorization: credential } });
+    await seedEvent("evt_1");
+    await seedDelivery("dlv_1", "wh_h", "evt_1");
+    const sent: Record<string, string>[] = [];
+    // A receiver that answers with the request's headers, as a request bin does.
+    const transport: DeliverTransport = async (_url, options) => {
+      sent.push(options.headers);
+      return new Response(JSON.stringify({ headers: options.headers }), {
+        status: 200,
+      });
+    };
+
+    await deliverDueDeliveries(deps(transport));
+
+    // The receiver was sent the value, so its echo held it to record.
+    expect(sent[0]?.Authorization).toBe(credential);
+    const row = await getDelivery("dlv_1");
+    expect(row.status).toBe("delivered");
+    expect(row.lastResponseSnippet).toContain(REDACTED_HEADER_VALUE);
+    expect(row.lastResponseSnippet).not.toContain("receiver-credential");
   });
 
   describe("a sealed address", () => {
