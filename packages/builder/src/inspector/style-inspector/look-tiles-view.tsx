@@ -494,13 +494,19 @@ export function LookTiles({
   const openedFor = React.useRef<string | undefined>(undefined);
   const selectedNow = React.useRef(selectedId);
   selectedNow.current = selectedId;
-  const closeFocus = (): CardsCloseFocus =>
-    openedFor.current === selectedNow.current ? "change" : "stay";
+  const shownNow = React.useRef(true);
+  const closeFocus = (): CardsCloseFocus => {
+    // Hidden by the filter, "Change" with the row: on to the next control.
+    if (!shownNow.current) return "next";
+    return openedFor.current === selectedNow.current ? "change" : "stay";
+  };
   // The cards close when the filter hides their row ("Set here" on and the
   // default style chosen from the keyboard), so they are never left open
   // with their "Change" gone. They are drawn outside the row, so hiding it
   // does not hide them.
   const shown = useSettingShown([BLOCK_STYLE_ID], "style");
+  // Read as the cards close, which is after this drawing.
+  shownNow.current = shown;
   if (open && !shown) setOpen(false);
   // Each opening of the cards is a run of its own: what is chosen while they
   // are open is what one Undo takes back, so a run from an earlier opening

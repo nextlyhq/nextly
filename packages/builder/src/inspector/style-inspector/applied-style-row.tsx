@@ -26,11 +26,43 @@ import {
 
 /**
  * Where focus goes as the cards close: back to "Change" where the person
- * closed them (Escape, a press outside, a choice), or left where it is where
+ * closed them (Escape, a press outside, a choice); left where it is where
  * they closed by themselves (another block selected on the canvas, whose
- * frame holds the focus the click put there).
+ * frame holds the focus the click put there); or on to the next control
+ * where the filter hid the row, "Change" with it.
  */
-export type CardsCloseFocus = "change" | "stay";
+export type CardsCloseFocus = "change" | "stay" | "next";
+
+/** What takes focus in the panel, as Tab reaches it. */
+const FOCUSABLE =
+  "button:not([disabled]), input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+/**
+ * Focus the first control drawn after `row` in its panel, or the panel's
+ * chosen tab where none is: the row is hidden, so focus never stays in it.
+ */
+function focusAfter(row: HTMLElement | null): void {
+  const panel = row?.closest<HTMLElement>(".nx-inspector");
+  if (
+    row === null ||
+    row === undefined ||
+    panel === null ||
+    panel === undefined
+  ) {
+    return;
+  }
+  const next = [...panel.querySelectorAll<HTMLElement>(FOCUSABLE)].find(
+    each =>
+      !row.contains(each) &&
+      each.closest("[hidden]") === null &&
+      (row.compareDocumentPosition(each) & Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0
+  );
+  (
+    next ??
+    panel.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+  )?.focus();
+}
 
 export function AppliedStyleRow({
   name,
@@ -52,8 +84,9 @@ export function AppliedStyleRow({
   readonly children: React.ReactNode;
 }): React.JSX.Element {
   const labelId = React.useId();
+  const row = React.useRef<HTMLDivElement>(null);
   return (
-    <div className="nx-applied-style" data-applied-style="">
+    <div ref={row} className="nx-applied-style" data-applied-style="">
       <span id={labelId} className="nx-applied-style__label">
         {PANEL_TOP_WORDS.appliedStyle}
       </span>
@@ -87,7 +120,10 @@ export function AppliedStyleRow({
             aria-labelledby={labelId}
             className="nx-builder-tokens nx-applied-style__cards"
             onCloseAutoFocus={event => {
-              if (closeFocus() === "stay") event.preventDefault();
+              const to = closeFocus();
+              if (to === "change") return;
+              event.preventDefault();
+              if (to === "next") focusAfter(row.current);
             }}
           >
             {children}

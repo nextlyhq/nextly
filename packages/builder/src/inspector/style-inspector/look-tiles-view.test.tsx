@@ -1019,6 +1019,25 @@ describe("a block style changed from the keyboard", () => {
     expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
   });
 
+  it("moves focus to the next control when Set here hides the row a key emptied", async () => {
+    mountWithNotices(nodeOf("core/section", [lookId("core/section", "hero")]));
+    fireEvent.click(setHereButton());
+    blockStyleCards();
+    const plain = tile("Plain");
+    act(() => plain.focus());
+    fireEvent.click(plain, { detail: 0 });
+    // The popup hands focus on a task after it closes.
+    await act(async () => {
+      await new Promise(done => setTimeout(done, 0));
+    });
+    const focused = document.activeElement as HTMLElement | null;
+    expect(focused).not.toBe(document.body);
+    expect(focused?.isConnected).toBe(true);
+    // A control still drawn in the panel, not the hidden row's Change.
+    expect(focused?.closest("[hidden]")).toBeNull();
+    expect(focused?.closest(".nx-inspector")).not.toBeNull();
+  });
+
   it("starts a new run each time the cards open, so Undo goes back to the style they opened on", () => {
     const onApply = mountWithNotices(nodeOf("core/button"));
     // Primary to Secondary from the keyboard, then the cards closed.
