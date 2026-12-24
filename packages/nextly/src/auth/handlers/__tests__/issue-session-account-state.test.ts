@@ -130,12 +130,14 @@ describe("mintSession", () => {
     const d = deps(usable);
     const minted = await mintSession(user, d, req, { strategy: "test" });
 
-    // The access and refresh cookies, and the clearing of a refresh cookie
-    // left at its legacy path.
+    // The access and refresh cookies, the clearing of a refresh cookie left
+    // at its legacy path, and the marker a site's own pages read a signed-in
+    // staff member from (named without `__Host-` outside production).
     expect(minted.cookies.map(c => c.split("=")[0])).toEqual([
       "nextly_session",
       "nextly_refresh",
       "nextly_refresh",
+      "nextly_staff",
     ]);
     expect(minted.body.user).toMatchObject({ id: "u1", email: "a@b.c" });
     expect(typeof minted.body.accessToken).toBe("string");
