@@ -61,4 +61,14 @@ describe("the inspector's top while the panel scrolls", () => {
     expect(tabs.get("flex-shrink")).toBe("0");
     expect(tabs.get("min-height")).not.toBe("0");
   });
+
+  it("keeps a setting it scrolls to below the top, which would cover it", () => {
+    // A field brought into view (a page check's fix, a focus) lines up with
+    // the panel's scrollport, which starts under the top by the top's
+    // measured height, so the sticky top never covers it.
+    const panel = ruleOf(sheet("inspector.css"), ".nx-inspector");
+    expect(panel.get("scroll-padding-block-start")).toBe(
+      "var(--nx-inspector-head-size, 0px)"
+    );
+  });
 });

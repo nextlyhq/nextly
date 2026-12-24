@@ -30,6 +30,12 @@
   overflow-y: auto;
   /* One width with overlay and classic scrollbars, scrolling or not. */
   scrollbar-gutter: stable;
+  /*
+   * A setting scrolled to (a page check's fix, a focus) lines up below the
+   * sticky top, measured into --nx-inspector-head-size, rather than under
+   * it. The top sits at the panel's edge, so its height is the whole offset.
+   */
+  scroll-padding-block-start: var(--nx-inspector-head-size, 0px);
   padding: 0.75rem;
   color: var(--nx-builder-text, var(--nx-foreground));
   background: var(--nx-builder-surface, var(--nx-background));
