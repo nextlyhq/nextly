@@ -55,6 +55,12 @@ export interface MigrationDriftArgs {
    * it, by hand, then save again.
    */
   builderSave?: boolean;
+  /**
+   * Plain lines printed beneath the differences, each explaining a pair of them, such as a
+   * Single's column an earlier release named with a leading underscore
+   * (`underscoredColumnHint`). Not differences themselves, so not counted as any.
+   */
+  hints?: readonly string[];
 }
 
 /**
@@ -159,9 +165,12 @@ function pluginRecovery(pluginName: string): string[] {
 }
 
 export function migrationDriftError(args: MigrationDriftArgs): NextlyError {
-  const lines = args.driftItems
-    .map(d => `    ${d.kind} ${d.detail}`)
-    .join("\n");
+  // The hints follow the differences they explain, after a blank line, in every variant.
+  const hints = args.hints ?? [];
+  const lines = [
+    ...args.driftItems.map(d => `    ${d.kind} ${d.detail}`),
+    ...(hints.length > 0 ? ["", ...hints.map(hint => `    ${hint}`)] : []),
+  ].join("\n");
 
   if (args.builderSave === true) return builderSaveDriftError(args, lines);
 

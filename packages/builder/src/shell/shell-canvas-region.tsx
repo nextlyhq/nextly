@@ -6,7 +6,10 @@
  *
  * @module shell-canvas-region
  */
-import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
+import {
+  EDITING_SHORTCUT_SCOPE,
+  useIsomorphicLayoutEffect,
+} from "@nextlyhq/ui";
 import * as React from "react";
 
 import { useCanvasFrame } from "../canvas/canvas-frame-context";
@@ -115,6 +118,14 @@ function CanvasRegion({
         canvasFrame.frame?.focus();
       }}
       aria-label="Canvas"
+      /*
+       * An editing surface: the author types at the page with no field
+       * focused, so a word typed here runs no shortcut that opens on a plain
+       * character, neither the editor's panel keys nor the admin's go-to
+       * keys (`g r`). The frame the page is drawn in sits inside this region,
+       * and keys typed in the frame are found to be inside it too.
+       */
+      {...EDITING_SHORTCUT_SCOPE}
       /*
        * Unpadded: the 4px well round the page is the canvas stage's own
        * padding, which the frame is fitted inside, so at Fit the page stops

@@ -69,6 +69,15 @@ import {
  * the next delivery reads the filters the rename rewrote, and so is a renamed
  * collection's cached schema under either slug; and the cached content read
  * under either slug is flushed.
+ *
+ * Once the rename has committed, the review workflows are judged again with the
+ * registry rows as it left them and the judgement published, as after a Schema
+ * Builder save (`refreshAfterBuilderSave`), so the workflow a renamed entity
+ * names governs it under its new slug in this process at once rather than at
+ * the next start. Still holding the schema lock where the rename is not nested
+ * in an enclosing transaction, so no later save's judgement is published under
+ * this one's; where it is nested, once that transaction commits. Nothing is
+ * judged for an entity no workflow bears on.
  */
 export async function renameEntity<T>(
   adapter: DrizzleAdapter,
@@ -95,27 +104,41 @@ export async function renameEntity<T>(
     async () => {
       await judgeTarget();
       const present = await slugKeyedTablesPresent(adapter);
-      return writingPermissions(getDialectTables(dialect).permissions, () =>
-        adapter.transaction(async tx => {
-          await refuseManyToManyLinks(tx, move, present);
-          // What the stored relationships point at, refused before anything is written.
-          await refuseUnmovableTargets(tx, move, present);
-          const row = await writeRegistry(tx);
-          // Cleared as the row moves, so the reads below and any later in the
-          // transaction find the row under its new slug, not the old one read
-          // before it.
-          clearRegistryRowCache();
-          if (row === null) return null;
-          // The stored schema version's count moves with the row, in this
-          // transaction (or the registry write it runs inside).
-          await countRegistryWriteOn(tx, dialect);
-          await moveEntitySlug(tx, { dialect, present, move });
-          // Read after the registry row is written, so a collection relating to itself is
-          // pointed at its new slug too.
-          await moveRelationshipTargets(tx, move, present);
-          return row;
-        })
+      const row = await writingPermissions(
+        getDialectTables(dialect).permissions,
+        () =>
+          adapter.transaction(async tx => {
+            await refuseManyToManyLinks(tx, move, present);
+            // What the stored relationships point at, refused before anything is written.
+            await refuseUnmovableTargets(tx, move, present);
+            const row = await writeRegistry(tx);
+            // Cleared as the row moves, so the reads below and any later in the
+            // transaction find the row under its new slug, not the old one read
+            // before it.
+            clearRegistryRowCache();
+            if (row === null) return null;
+            // The stored schema version's count moves with the row, in this
+            // transaction (or the registry write it runs inside).
+            await countRegistryWriteOn(tx, dialect);
+            await moveEntitySlug(tx, { dialect, present, move });
+            // Read after the registry row is written, so a collection relating to itself is
+            // pointed at its new slug too.
+            await moveRelationshipTargets(tx, move, present);
+            return row;
+          })
       );
+      // Judged from the committed rows: run now where the rename's transaction was its own, held
+      // until the enclosing one commits where it was nested, and dropped if that rolls back. The
+      // row cache is cleared first, once the rename is durable: a read of the old slug made while
+      // the rename was uncommitted could have kept the old row after the clear inside it, and
+      // must not be served once the judgement no longer names that slug.
+      if (row !== null) {
+        await adapter.afterCommit(() => {
+          clearRegistryRowCache();
+          return workflowsFollowRename(move);
+        });
+      }
+      return row;
     }
   );
   if (written !== null && container.has("webhookEndpointRegistry")) {
@@ -128,6 +151,23 @@ export async function renameEntity<T>(
   }
   if (written !== null) await flushCachedContent(move);
   return written;
+}
+
+/**
+ * The review workflows judged again after `move` committed, as after a Builder
+ * save of the entity under its new slug, asked under the old one too: the
+ * judgement in force names the entity by it until now. Loaded when a rename
+ * runs, as every Builder save loads it, so the rename's module pulls no
+ * workflow machinery into the boot graph.
+ */
+async function workflowsFollowRename(move: EntitySlugMove): Promise<void> {
+  const { refreshAfterBuilderSave } = await import(
+    "../dynamic-collections/services/builder-workflow-refresh"
+  );
+  await refreshAfterBuilderSave(
+    {},
+    { kind: move.kind, slug: move.to, renamedFrom: move.from }
+  );
 }
 
 /**

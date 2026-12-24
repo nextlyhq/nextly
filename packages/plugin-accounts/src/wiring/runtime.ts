@@ -5,7 +5,11 @@ import {
 
 import { readAccountPrincipals } from "../core/adapter";
 import type { AccountsCore, OneTimeSecrets } from "../core/ports";
-import type { AccountPrincipals, FlowDeps } from "../flows/deps";
+import type {
+  AccountPrincipals,
+  AccountsEvents,
+  FlowDeps,
+} from "../flows/deps";
 import type { PasswordPacer } from "../flows/pacer";
 import {
   carriesSecrets,
@@ -38,6 +42,21 @@ import {
 } from "./jobs";
 
 /**
+ * The plugin's events on core's bus: the plain emit every listener in this
+ * process hears, and the durable record core hands each `onDurable`
+ * subscriber until that subscriber has it.
+ */
+export function accountsEvents(
+  ctx: Pick<PluginContext, "events">
+): AccountsEvents {
+  return {
+    emit: (name, payload) => ctx.events.emit(name, payload),
+    emitDurable: (name, payload, options) =>
+      ctx.events.emitDurable(name, payload, options),
+  };
+}
+
+/**
  * A flow's deps from the plugin's context: its database, core's helpers,
  * the site's settings, mail queued as a job, events on core's bus, and the
  * plugin's own pacer, which times core's checks across requests.
@@ -65,7 +84,7 @@ export function flowDepsFor(
         });
       },
     },
-    events: { emit: (name, payload) => ctx.events.emit(name, payload) },
+    events: accountsEvents(ctx),
     principals: accountPrincipals(ctx),
     ...(ctx.audit === undefined ? {} : { audit: ctx.audit }),
     pacer,
