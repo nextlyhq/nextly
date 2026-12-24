@@ -8,6 +8,7 @@ import {
   collectDocSamples,
   compareToBaseline,
   compile,
+  contentKeyOf,
   contextOnlyWorthRecording,
   deprecationsIn,
   declaredNamesIn,
@@ -16,7 +17,10 @@ import {
   extractFrom,
   identityOf,
   isModule,
+  located,
+  normalisedSource,
   pageOf,
+  positionsByKey,
   readerOwnedName,
   classifyDocDiagnostics,
   constructedInBlock,
@@ -29,6 +33,7 @@ import {
   withDerivedCoverage,
   parseSample,
   rebaseContextDiagnostics,
+  sampleKeys,
   unaccountedFor,
   unterminatedFences,
   withEarlierContext,
@@ -71,36 +76,69 @@ const coverageOf = perPage => ({
   perPage,
 });
 
+/** Content keys for the fences the identity tests name, as the audit gives them. */
+const KEYS = new Map([
+  ["docs/a.mdx#1", "@111111111111"],
+  ["docs/a.mdx#3", "@333333333333"],
+  ["docs/a.mdx#7", "@777777777777"],
+]);
+const identityHere = line => identityOf(line, KEYS);
+
+/** The identity the baseline held before content keys: the fence's ordinal and the message. */
+const positionKey = line => {
+  const where = line.slice(0, line.indexOf("  "));
+  return `${where.slice(where.indexOf("#"), where.indexOf(":", where.indexOf("#")))} ${messageOnly(line)}`;
+};
+
+/** A docs page of TypeScript fences, as Markdown. */
+const page = (...bodies) =>
+  bodies.map(body => `\`\`\`ts\n${body}\n\`\`\`\n`).join("\nSome prose.\n\n");
+
 describe("identityOf", () => {
-  it("keeps the fence and drops the line, so an edit above a fence does not churn the baseline", () => {
-    const before = identityOf(
+  it("keeps the sample's content and drops the line, so an edit above a finding does not churn the baseline", () => {
+    const before = identityHere(
       "docs/a.mdx#3:12  error TS2304: Cannot find name 'Post'."
     );
-    const after = identityOf(
+    const after = identityHere(
       "docs/a.mdx#3:40  error TS2304: Cannot find name 'Post'."
     );
 
     expect(before).toBe(after);
-    expect(before).toBe("#3 error TS2304: Cannot find name 'Post'.");
+    expect(before).toBe("@333333333333 error TS2304: Cannot find name 'Post'.");
   });
 
-  it("tells two fences on one page apart when they carry the same message", () => {
+  it("tells two samples on one page apart when they carry the same message", () => {
     const third = "docs/a.mdx#3:12  error TS2304: Cannot find name 'Post'.";
     const seventh = "docs/a.mdx#7:4  error TS2304: Cannot find name 'Post'.";
 
-    expect(identityOf(third)).not.toBe(identityOf(seventh));
+    expect(identityHere(third)).not.toBe(identityHere(seventh));
     // The control: scored on the message alone these are one identity, which is
-    // what let a page trade a fixed fence for a newly broken one.
+    // what let a page trade a fixed sample for a newly broken one.
     expect(messageOnly(third)).toBe(messageOnly(seventh));
+  });
+
+  it("holds no position: the same sample at another fence is the same identity", () => {
+    const moved = new Map([["docs/a.mdx#4", "@333333333333"]]);
+
+    expect(
+      identityOf(
+        "docs/a.mdx#4:12  error TS2304: Cannot find name 'Post'.",
+        moved
+      )
+    ).toBe(
+      identityHere("docs/a.mdx#3:12  error TS2304: Cannot find name 'Post'.")
+    );
   });
 
   it("strips an absolute root so a laptop and CI agree", () => {
     const onALaptop = identityOf(
       "docs/a.mdx#1:2  error TS2307: Cannot find module '/Users/me/nextly/x'.",
+      KEYS,
       "/Users/me/nextly"
     );
     const inCi = identityOf(
       "docs/a.mdx#1:2  error TS2307: Cannot find module '/home/runner/work/nextly/x'.",
+      KEYS,
       "/home/runner/work/nextly"
     );
 
@@ -108,38 +146,215 @@ describe("identityOf", () => {
     expect(onALaptop).not.toContain("/Users/me");
   });
 
-  it("gives a diagnostic with no fence no prefix rather than an invented one", () => {
-    expect(identityOf("?:0  error TS5055: Would overwrite input file.")).toBe(
+  it("holds a diagnostic with no fence by its message alone rather than an invented key", () => {
+    expect(identityHere("?:0  error TS5055: Would overwrite input file.")).toBe(
       "error TS5055: Would overwrite input file."
     );
+  });
+
+  it("refuses a finding whose fence the audit did not extract, rather than keying it by position", () => {
+    expect(() =>
+      identityHere("docs/a.mdx#9:1  error TS2304: Cannot find name 'Post'.")
+    ).toThrow("docs/a.mdx#9");
+  });
+});
+
+describe("content keys", () => {
+  const multiline = trailing =>
+    `const banner = \`\n  Welcome${trailing}\n  aboard\n\`;\nconsole.log(banner);`;
+
+  it("keeps a sample's key across line endings and blank lines at its very start and end", () => {
+    const code = "import { a } from 'nextly';\n\nconsole.log(a);";
+
+    expect(contentKeyOf(code.replace(/\n/g, "\r\n"))).toBe(contentKeyOf(code));
+    expect(contentKeyOf(`\n\n${code}\n  \n`)).toBe(contentKeyOf(code));
+    expect(normalisedSource(`\r\n${code}\r\n\r\n`)).toBe(code);
+  });
+
+  it("changes a sample's key for any edit inside its code", () => {
+    const code = "import { a } from 'nextly';\nconsole.log(a);";
+
+    expect(contentKeyOf(code.replace("console", "  console"))).not.toBe(
+      contentKeyOf(code)
+    );
+    expect(contentKeyOf(code.replace("(a)", "(b)"))).not.toBe(
+      contentKeyOf(code)
+    );
+    // The blank line INSIDE the code is not one at its edges, so it counts.
+    expect(contentKeyOf(code.replace("\n", "\n\n"))).not.toBe(
+      contentKeyOf(code)
+    );
+  });
+
+  it("keeps spaces at the end of a line, which a multiline template literal holds as its value", () => {
+    expect(contentKeyOf(multiline(" "))).not.toBe(contentKeyOf(multiline("")));
+  });
+
+  it("reads the source as written, so the first line's indentation is part of the key", () => {
+    const [flush] = extractFrom(
+      "markdown-dir",
+      page("const a = 1;"),
+      "docs/a.mdx"
+    );
+    const [indented] = extractFrom(
+      "markdown-dir",
+      page("  const a = 1;"),
+      "docs/a.mdx"
+    );
+
+    // The extractor trims both to the same code; the key must still differ.
+    expect(flush.code).toBe(indented.code);
+    expect(sampleKeys([flush]).get("docs/a.mdx#0")).not.toBe(
+      sampleKeys([indented]).get("docs/a.mdx#0")
+    );
+  });
+});
+
+describe("the baseline over samples that move, change and repeat", () => {
+  const BROKEN = "const post: Post = load();";
+  const FINE = "const answer = 42;";
+  const finding = (index, message = "error TS2304: Cannot find name 'Post'.") =>
+    `docs/a.mdx#${String(index)}:1  ${message}`;
+
+  /** The comparison of a held page and a page now, each with its findings, as the gate makes it. */
+  function compare(heldPage, heldLines, nowPage, nowLines) {
+    const heldSamples = extractFrom("markdown-dir", heldPage, "docs/a.mdx");
+    const nowSamples = extractFrom("markdown-dir", nowPage, "docs/a.mdx");
+    const heldKeys = sampleKeys(heldSamples);
+    const nowKeys = sampleKeys(nowSamples);
+    const perPage = {
+      "docs/a.mdx": { samples: nowSamples.length, compiled: nowSamples.length },
+    };
+    const positions = positionsByKey(nowSamples);
+    return compareToBaseline({
+      baseline: {
+        samplesPerPage: perPage,
+        pages: { "docs/a.mdx": nowLines.length },
+        findings: fingerprintBy(line => identityOf(line, heldKeys), {
+          "docs/a.mdx": heldLines,
+        }),
+      },
+      coverage: coverageOf(perPage),
+      counted: { "docs/a.mdx": nowLines.length },
+      fingerprint: fingerprintBy(line => identityOf(line, nowKeys), {
+        "docs/a.mdx": nowLines,
+      }),
+      locate: (file, identity) => located(file, identity, positions),
+    });
+  }
+
+  it("still matches a recorded finding when a sample is added above it", () => {
+    const verdict = compare(
+      page(FINE, BROKEN),
+      [finding(1)],
+      page("const added = true;", FINE, BROKEN),
+      [finding(2)]
+    );
+
+    expect(verdict.appeared).toEqual([]);
+    expect(verdict.gone).toEqual([]);
+    // The control: held by the fence's ordinal, as before, the same tree reads
+    // as one finding gone and another appeared.
+    expect(positionKey(finding(1))).not.toBe(positionKey(finding(2)));
+  });
+
+  it("treats a broken sample's findings as new once its own source changes", () => {
+    const verdict = compare(
+      page(FINE, BROKEN),
+      [finding(1)],
+      page(FINE, `${BROKEN} // edited`),
+      [finding(1)]
+    );
+
+    expect(verdict.appeared).toEqual([
+      "docs/a.mdx#1: error TS2304: Cannot find name 'Post'.",
+    ]);
+    expect(verdict.gone).toEqual([
+      "docs/a.mdx (no sample on the page has this content now): error TS2304: Cannot find name 'Post'.",
+    ]);
+  });
+
+  it("counts two identical failing samples apart, so fixing one while breaking another is seen", () => {
+    const other = "error TS2551: Property 'sizes' does not exist.";
+    const verdict = compare(
+      page(BROKEN, BROKEN, FINE),
+      [finding(0), finding(1)],
+      page(
+        BROKEN,
+        "const post: string = load();",
+        "const sizes = media.sizes;"
+      ),
+      [finding(0), finding(2, other)]
+    );
+
+    expect(verdict.appeared).toEqual([`docs/a.mdx#2: ${other}`]);
+    expect(verdict.gone).toEqual([
+      "docs/a.mdx#0: error TS2304: Cannot find name 'Post'.",
+    ]);
+    // The control: the page's finding count is 2 before and after.
+    expect(verdict.worse).toEqual([]);
+    expect(verdict.better).toEqual([]);
+  });
+
+  it("reports a gained and a lost finding by page, position now and message, never by key", () => {
+    const positions = positionsByKey(
+      extractFrom("markdown-dir", page(FINE, BROKEN), "docs/a.mdx")
+    );
+    const key = sampleKeys(
+      extractFrom("markdown-dir", page(FINE, BROKEN), "docs/a.mdx")
+    ).get("docs/a.mdx#1");
+
+    const gained = located(
+      "docs/a.mdx",
+      `${key} error TS2304: Cannot find name 'Post'.`,
+      positions
+    );
+    const lost = located(
+      "docs/a.mdx",
+      "@0123456789ab error TS2339: Property 'x' does not exist.",
+      positions
+    );
+    const setAside = located(
+      "docs/a.mdx",
+      `context-only ${key} error TS2304: Cannot find name 'Post'.`,
+      positions
+    );
+
+    expect([gained, lost, setAside]).toEqual([
+      "docs/a.mdx#1: error TS2304: Cannot find name 'Post'.",
+      "docs/a.mdx (no sample on the page has this content now): error TS2339: Property 'x' does not exist.",
+      "docs/a.mdx#1: context-only error TS2304: Cannot find name 'Post'.",
+    ]);
+    for (const line of [gained, lost, setAside])
+      expect(line).not.toMatch(/@[0-9a-f]{12}/);
   });
 });
 
 describe("compareToBaseline", () => {
   const perPage = { "docs/a.mdx": { samples: 4, compiled: 3 } };
 
-  it("catches one fence being fixed while another breaks the same way", () => {
+  it("catches one sample being fixed while another breaks the same way", () => {
     const held = ["docs/a.mdx#3:12  error TS2304: Cannot find name 'Post'."];
     const now = ["docs/a.mdx#7:4  error TS2304: Cannot find name 'Post'."];
     const baseline = {
       coverage: { pages: 1, samples: 4, compiled: 3 },
       samplesPerPage: perPage,
       pages: { "docs/a.mdx": 1 },
-      findings: fingerprintBy(identityOf, { "docs/a.mdx": held }),
+      findings: fingerprintBy(identityHere, { "docs/a.mdx": held }),
     };
 
     const { appeared, gone, worse, better } = compareToBaseline({
       baseline,
       coverage: coverageOf(perPage),
       counted: { "docs/a.mdx": 1 },
-      fingerprint: fingerprintBy(identityOf, { "docs/a.mdx": now }),
+      fingerprint: fingerprintBy(identityHere, { "docs/a.mdx": now }),
     });
 
     expect(appeared).toEqual([
-      "docs/a.mdx: #7 error TS2304: Cannot find name 'Post'.",
+      "docs/a.mdx: @777777777777 error TS2304: Cannot find name 'Post'.",
     ]);
     expect(gone).toEqual([
-      "docs/a.mdx: #3 error TS2304: Cannot find name 'Post'.",
+      "docs/a.mdx: @333333333333 error TS2304: Cannot find name 'Post'.",
     ]);
     // The control: the count is equal either way, so nothing but the identities
     // is left to notice. Scored on messages alone, this state was accepted.
@@ -1119,11 +1334,11 @@ describe("contextOnlyWorthRecording deduplicates on identity", () => {
     expect(contextOnlyWorthRecording({ contextOnly, firstPass })).toEqual([]);
   });
 
-  it("does not confuse the same fence number on two pages", () => {
-    // `identityOf` returns `#1 <message>`, which the baseline scopes by storing
-    // it under a page. Used on its own as a key it makes fence 1 of every page
-    // one diagnostic, so an unrelated page reporting the same thing at the same
-    // ordinal would swallow this one.
+  it("does not confuse the same sample on two pages", () => {
+    // `identityOf` returns `<content key> <message>`, which the baseline scopes
+    // by storing it under a page. Used on its own as a key it makes one sample
+    // copied onto two pages one diagnostic, so an unrelated page reporting the
+    // same thing for the same code would swallow this one.
     const contextOnly = [missingFoo("docs/a.mdx#1", 3)];
     const firstPass = [missingFoo("docs/elsewhere.mdx#1", 9)];
     expect(contextOnlyWorthRecording({ contextOnly, firstPass })).toEqual(
@@ -1131,7 +1346,13 @@ describe("contextOnlyWorthRecording deduplicates on identity", () => {
     );
     // The control: the two really do share an identity, so only the page
     // separates them.
-    expect(identityOf(contextOnly[0])).toBe(identityOf(firstPass[0]));
+    const sameSample = new Map([
+      ["docs/a.mdx#1", "@aaaaaaaaaaaa"],
+      ["docs/elsewhere.mdx#1", "@aaaaaaaaaaaa"],
+    ]);
+    expect(identityOf(contextOnly[0], sameSample)).toBe(
+      identityOf(firstPass[0], sameSample)
+    );
   });
 
   it("keeps two occurrences in one fence as two", () => {
@@ -1149,7 +1370,10 @@ describe("contextOnlyWorthRecording deduplicates on identity", () => {
     );
     // The control: the two really do share a baseline identity, so only the
     // location separates them.
-    expect(identityOf(contextOnly[0])).toBe(identityOf(contextOnly[1]));
+    const oneSample = new Map([["docs/a.mdx#1", "@aaaaaaaaaaaa"]]);
+    expect(identityOf(contextOnly[0], oneSample)).toBe(
+      identityOf(contextOnly[1], oneSample)
+    );
   });
 
   it("records a block pasted into several continuations once", () => {

@@ -117,9 +117,13 @@ export function unterminatedFences(text) {
 
 export function extractFrom(kind, text, file) {
   const out = [];
+  // `source` keeps the body as written, before trimming, for the content key
+  // the baseline holds its findings by: trimming drops the first line's
+  // indentation, and an edit to it is an edit to the sample.
   const push = (code, index, lang, meta = "") => {
     const trimmed = code.trim();
-    if (trimmed) out.push({ file, index, code: trimmed, lang, meta });
+    if (trimmed)
+      out.push({ file, index, code: trimmed, lang, meta, source: code });
   };
   if (kind === "fenced-in-template-literal" || kind === "markdown-dir") {
     // A Markdown FILE is not a template literal, so its backslashes are already

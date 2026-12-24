@@ -32,10 +32,13 @@ import { writeFileSync } from "node:fs";
 import { auditDocs, auditBasis } from "./check-doc-samples/audit.mjs";
 import {
   identityOf,
+  located,
+  positionsByKey,
   readBaseline,
   compareToBaseline,
   BASELINE,
   reportComparison,
+  sampleKeys,
 } from "./check-doc-samples/baseline.mjs";
 import { requireBuiltPackages } from "./check-doc-samples/compile.mjs";
 import { pageOf } from "./check-doc-samples/diagnostics.mjs";
@@ -112,6 +115,11 @@ export {
   withDerivedCoverage,
   identityOf,
   compareToBaseline,
+  contentKeyOf,
+  located,
+  normalisedSource,
+  positionsByKey,
+  sampleKeys,
 } from "./check-doc-samples/baseline.mjs";
 
 async function main() {
@@ -161,12 +169,17 @@ async function main() {
   // What each page is failing ON, not just how many times. A count is a weak
   // invariant: a change that removes one finding and introduces a different one
   // leaves it equal, so neither the worse nor the better branch fires and a
-  // newly broken sample is accepted. Identities close that.
+  // newly broken sample is accepted. Identities close that, and they are held
+  // by each sample's content, so samples added or moved elsewhere on a page
+  // leave every other sample's findings matched.
+  const keys = sampleKeys(audit.samples);
+  const positions = positionsByKey(audit.samples);
+  const locate = (file, identity) => located(file, identity, positions);
   const fingerprint = Object.fromEntries(
     [...byFile].map(([file, lines]) => {
       const counts = {};
       for (const line of lines) {
-        const key = identityOf(line);
+        const key = identityOf(line, keys);
         counts[key] = (counts[key] ?? 0) + 1;
       }
       return [file, counts];
@@ -179,7 +192,7 @@ async function main() {
   // sample while every number the gate reads stood still.
   for (const d of audit.setAside) {
     const file = pageOf(d.text);
-    const key = `${d.mark} ${identityOf(d.text)}`;
+    const key = `${d.mark} ${identityOf(d.text, keys)}`;
     fingerprint[file] = fingerprint[file] ?? {};
     fingerprint[file][key] = (fingerprint[file][key] ?? 0) + 1;
   }
@@ -248,6 +261,7 @@ async function main() {
       coverage,
       counted,
       fingerprint,
+      locate,
     });
     if (
       newFindings.length > 0 &&
@@ -325,6 +339,7 @@ async function main() {
       counted,
       fingerprint,
       only,
+      locate,
     });
     if (reportComparison(verdict, lines)) process.exit(1);
     return;
@@ -338,6 +353,7 @@ async function main() {
     coverage,
     counted,
     fingerprint,
+    locate,
   });
   if (reportComparison(verdict, findings)) process.exit(1);
 
