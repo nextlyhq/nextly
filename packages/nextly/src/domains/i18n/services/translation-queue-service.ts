@@ -386,8 +386,15 @@ export function unitLabel(
  */
 export interface DraftFieldRecord {
   origin?: string;
+  /** The language the draft's value was made from; absent for a value written originally. */
+  sourceLocale?: string;
   outOfDate?: boolean;
-  texts?: Readonly<Record<string, { origin?: string; outOfDate?: boolean }>>;
+  texts?: Readonly<
+    Record<
+      string,
+      { origin?: string; sourceLocale?: string; outOfDate?: boolean }
+    >
+  >;
 }
 
 /**
@@ -400,9 +407,50 @@ export interface DraftFieldRecord {
 export function draftedUnitRecord(
   draft: DraftFieldRecord,
   address: UnitAddress
-): { origin?: string; outOfDate?: boolean } {
+): { origin?: string; sourceLocale?: string; outOfDate?: boolean } {
   if (draft.texts === undefined) return draft;
   return draft.texts[unitProvenancePath(address)] ?? {};
+}
+
+/**
+ * Whether the caller's read holds the text at `address` in language `code`: its field kept in
+ * that language, and the text not withheld inside it. The read's own verdict, as
+ * {@link defaultTextOf} reads it, so no rule is decided twice.
+ */
+function textReadableIn(
+  perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>,
+  code: string,
+  address: UnitAddress
+): boolean {
+  const field = address[0].field;
+  const values = perLanguage[field];
+  if (values === undefined || !Object.hasOwn(values, code)) return false;
+  return !unitWithheld({ [field]: values[code] }, address);
+}
+
+/**
+ * A held draft's out-of-date mark on a text, as the caller is shown it. The draft is read for a
+ * caller who may update the document in the worked-on language, who need not be one who may read
+ * the languages it is judged against. So the mark stands only where the caller may read the
+ * text in the default language and in the language the draft was made from: the rule the
+ * per-field list holds a drafted field to (`readable` and `readableAtOrigin` in
+ * {@link classifyQueueFields}). Elsewhere the text is told as no work, so a caller learns nothing
+ * of a source they may not see. A text's own record names its source language, else its field's.
+ */
+export function draftOutOfDateShown(args: {
+  draft: DraftFieldRecord;
+  record: { sourceLocale?: string; outOfDate?: boolean };
+  perLanguage: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  defaultLocale: string;
+  address: UnitAddress;
+}): boolean | undefined {
+  if (args.record.outOfDate !== true) return args.record.outOfDate;
+  const madeFrom = args.record.sourceLocale ?? args.draft.sourceLocale;
+  const readable =
+    textReadableIn(args.perLanguage, args.defaultLocale, args.address) &&
+    (typeof madeFrom !== "string" ||
+      textReadableIn(args.perLanguage, madeFrom, args.address));
+  return readable ? true : undefined;
 }
 
 export function queueUnitsOf(args: {
@@ -432,8 +480,20 @@ export function queueUnitsOf(args: {
     const draft = args.drafted?.[field];
     const record =
       draft === undefined ? unit : draftedUnitRecord(draft, unit.address);
+    // The live record is the units read's own, as the translation page shows it; a held
+    // draft's is held to the languages it is judged against (see `draftOutOfDateShown`).
+    const outOfDate =
+      draft === undefined
+        ? unit.outOfDate
+        : draftOutOfDateShown({
+            draft,
+            record,
+            perLanguage: args.perLanguage,
+            defaultLocale: args.defaultLocale,
+            address: unit.address,
+          });
     const state = queueUnitState(
-      { value: unit.value, outOfDate: record.outOfDate },
+      { value: unit.value, outOfDate },
       defaultTextOf(args.perLanguage, args.defaultLocale, unit.address),
       args.work,
       draft !== undefined

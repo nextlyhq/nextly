@@ -115,7 +115,13 @@ async function wholeQueue(query: string): Promise<QueueBody[]> {
   throw new Error("the queue never ended");
 }
 
-async function boot(): Promise<TestNextly> {
+/**
+ * The site the tests read. With `frenchWithheld`, French is a language too, and the group's
+ * description is one no reader may read in it.
+ */
+async function boot(
+  options: { frenchWithheld?: boolean } = {}
+): Promise<TestNextly> {
   current = await createTestNextly({
     collections: [
       defineCollection({
@@ -132,7 +138,15 @@ async function boot(): Promise<TestNextly> {
           }),
           group({
             name: "seo",
-            fields: [text({ name: "headline" }), text({ name: "description" })],
+            fields: [
+              text({ name: "headline" }),
+              options.frenchWithheld === true
+                ? text({
+                    name: "description",
+                    access: { read: ({ locale }) => locale !== "fr" },
+                  })
+                : text({ name: "description" }),
+            ],
           }),
           repeater({
             name: "steps",
@@ -145,7 +159,11 @@ async function boot(): Promise<TestNextly> {
         ],
       }),
     ],
-    localization: { locales: ["en", "de"], defaultLocale: "en" },
+    localization: {
+      locales:
+        options.frenchWithheld === true ? ["en", "de", "fr"] : ["en", "de"],
+      defaultLocale: "en",
+    },
   });
   await userWhoMay(current, "u1", "read", ["guides"]);
   return current;
@@ -370,13 +388,18 @@ describe("the translation queue, per text at any depth", () => {
         first.meta.counts
       );
     }
-    // Only the first page of a run carries the counts.
-    const next = first.meta.nextCursor;
-    if (next !== undefined) {
-      expect(
-        (await queue(`locale=de&state=missing&cursor=${next}`)).meta.counts
-      ).toBeUndefined();
-    }
+    // Only the first page of a run carries the counts. A page of one
+    // document leaves a cursor, so the page after it is always asked.
+    const paged = await queue("locale=de&state=missing&limit=1");
+    expect(paged.meta.counts).toEqual(first.meta.counts);
+    expect(paged.meta.nextCursor).toBeDefined();
+    expect(
+      (
+        await queue(
+          `locale=de&state=missing&limit=1&cursor=${paged.meta.nextCursor}`
+        )
+      ).meta.counts
+    ).toBeUndefined();
   });
 
   it("adds nothing to any count for a document whose only missing work is in a text the caller may not read", async () => {
@@ -495,22 +518,36 @@ describe("the translation queue, per text at any depth", () => {
     const id = created.item.id;
     await write(id, "de", { title: "Anfang", meta: { memo: "intern" } });
     await new Promise(resolve => setTimeout(resolve, 1100));
+    // The English group moves and its title does not, so the German title's
+    // record says it is current.
     await write(id, "en", {
-      title: "Begin",
+      title: "Start",
       meta: { memo: "internal, revised" },
     });
-    // Every record forgotten, as values written before any was kept: the
-    // German is out of date by its language's stamp alone.
+    // The group's records forgotten, as values written before any was kept:
+    // its German is told only by its language's stamp, which is older than
+    // the English, so the group may be out of date.
     await (
       t.adapter as unknown as {
         executeQuery(statement: string): Promise<unknown>;
       }
     ).executeQuery(
-      `DELETE FROM nextly_translation_provenance WHERE entry_id = '${id}'`
+      `DELETE FROM nextly_translation_provenance WHERE entry_id = '${id}' AND field_path LIKE 'meta%'`
     );
-    // The title alone is saved, which moves the language's stamp and leaves
-    // the group out.
-    await write(id, "de", { title: "Anfang" });
+    // The control: the German is out of date by its language's answer, so the
+    // group reaches the hedge, and only its unreadable text keeps it out.
+    const status = await handlerOf(t).listEntries({
+      collectionName: "memos",
+      overrideAccess: true,
+      locale: "de",
+      translationStatus: true,
+    });
+    const overview = (
+      status.data?.docs as
+        | { _translations?: { de?: { stale?: boolean } } }[]
+        | undefined
+    )?.[0]?._translations?.de;
+    expect(overview?.stale).toBe(true);
 
     const { items } = await queue("locale=de&state=all");
     // The group holds nothing the caller may read: listed, it would say there
@@ -557,6 +594,65 @@ describe("the translation queue, per text at any depth", () => {
           .filter(unit => unit.state === "outOfDate")
           .map(unit => unit.path)
       ).toEqual([seoPath("description")]);
+    }
+  });
+
+  it("lists no text by a held draft's out-of-date record where the caller may not read the language it was made from", async () => {
+    const t = await boot({ frenchWithheld: true });
+    const adapter = t.adapter as unknown as {
+      executeQuery(statement: string): Promise<unknown>;
+    };
+    // Two guides, alike: German made, then its group's records become a held
+    // draft's. One draft is said to be made from the French, whose description
+    // no reader may read; the other from the English, which they may.
+    const fromFrench = await guide(t, {
+      title: "From French",
+      seo: { headline: "H", description: "D" },
+    });
+    const fromEnglish = await guide(t, {
+      title: "From English",
+      seo: { headline: "H", description: "D" },
+    });
+    for (const id of [fromFrench, fromEnglish]) {
+      await save(t, id, "fr", { seo: { headline: "H", description: "D" } });
+      await save(t, id, "de", {
+        title: "Leitfaden",
+        seo: { headline: "K", description: "B" },
+      });
+    }
+    await adapter.executeQuery(
+      `UPDATE nextly_translation_provenance SET part_state = 'draft' WHERE locale = 'de' AND field_path LIKE 'seo%'`
+    );
+    await adapter.executeQuery(
+      `UPDATE nextly_translation_provenance SET source_locale = 'fr' WHERE entry_id = '${fromFrench}' AND locale = 'de' AND part_state = 'draft'`
+    );
+    // Each source's description moves, leaving each draft behind it; the live
+    // German is made again from the new English, so only the drafts say there
+    // is work.
+    for (const id of [fromFrench, fromEnglish]) {
+      await save(t, id, "fr", { seo: { headline: "H", description: "D, fr" } });
+      await save(t, id, "en", {
+        seo: { headline: "H", description: "D, new" },
+      });
+      await save(t, id, "de", {
+        seo: { headline: "K", description: "B, neu" },
+      });
+    }
+    // The caller may change the guides, so the drafts are theirs to see.
+    await grantTo(t, "u1", "update", ["guides"]);
+
+    const outOfDateIn = (body: QueueBody, id: string) =>
+      (body.items.find(item => item.id === id)?.units ?? [])
+        .filter(unit => unit.state === "outOfDate")
+        .map(unit => unit.path);
+    for (const state of ["outOfDate", "all"]) {
+      const body = await queue(`locale=de&state=${state}`);
+      // The draft made from the French says nothing to a caller who may not
+      // read the French description: not listed, and not counted.
+      expect(outOfDateIn(body, fromFrench)).toEqual([]);
+      // The control: the draft made from the English names its description.
+      expect(outOfDateIn(body, fromEnglish)).toEqual([seoPath("description")]);
+      expect(body.meta.counts?.outOfDate).toBe(1);
     }
   });
 

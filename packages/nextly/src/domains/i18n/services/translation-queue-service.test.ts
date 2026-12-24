@@ -696,6 +696,97 @@ describe("a text a held draft stands in for", () => {
     });
   const textPath = unitProvenancePath(address);
 
+  // A held draft is read for a caller who may update the German, who need not
+  // be one who may read the languages it is judged against.
+  const unitsReading = (
+    perLanguage: Parameters<typeof queueUnitsOf>[0]["perLanguage"],
+    drafted: Parameters<typeof queueUnitsOf>[0]["drafted"]
+  ) =>
+    queueUnitsOf({
+      units: [unit(false)],
+      work: "outOfDate",
+      defaultLocale: "en",
+      perLanguage,
+      fields: schema,
+      drafted,
+    }).units;
+  const draftFromFrench = {
+    seo: {
+      texts: {
+        [textPath]: { origin: "machine", sourceLocale: "fr", outOfDate: true },
+      },
+    },
+  };
+
+  it("is no work where the caller may not read it in the language the draft was made from", () => {
+    expect(
+      unitsReading(
+        { seo: { en: { description: "How" }, de: { description: "Wie" } } },
+        draftFromFrench
+      )
+    ).toEqual([]);
+    // Nor where that language's read keeps the group but withholds the text.
+    expect(
+      unitsReading(
+        {
+          seo: {
+            en: { description: "How" },
+            de: { description: "Wie" },
+            fr: {},
+          },
+        },
+        draftFromFrench
+      )
+    ).toEqual([]);
+  });
+
+  it("is out of date where the caller may read it in the default language and the one the draft was made from", () => {
+    expect(
+      unitsReading(
+        {
+          seo: {
+            en: { description: "How" },
+            de: { description: "Wie" },
+            fr: { description: "Comment" },
+          },
+        },
+        draftFromFrench
+      )
+    ).toEqual([
+      {
+        path: "seo.description",
+        label: "seo › Description",
+        state: "outOfDate",
+        origin: "machine",
+      },
+    ]);
+  });
+
+  it("is no work where the caller may not read it in the default language", () => {
+    expect(
+      unitsReading(
+        { seo: { de: { description: "Wie" } } },
+        {
+          seo: { texts: { [textPath]: { origin: "person", outOfDate: true } } },
+        }
+      )
+    ).toEqual([]);
+  });
+
+  it("holds a text to its field's source language where its own record names none", () => {
+    expect(
+      unitsReading(
+        { seo: { en: { description: "How" }, de: { description: "Wie" } } },
+        {
+          seo: {
+            sourceLocale: "fr",
+            texts: { [textPath]: { origin: "person", outOfDate: true } },
+          },
+        }
+      )
+    ).toEqual([]);
+  });
+
   it("is out of date where the draft's record of it says so, though the live text is current", () => {
     const { units, byField } = unitsWith(unit(false), {
       seo: { texts: { [textPath]: { origin: "machine", outOfDate: true } } },
