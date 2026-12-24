@@ -102,7 +102,8 @@ export function pageSections(page) {
 
 /**
  * What the page gets wrong about the surface: a subpath with no section, an export with no row
- * of its own in that section's tables, and a row naming something the subpath does not export.
+ * of its own in that section's tables, a row naming something the subpath does not export, and
+ * a section for a subpath no package exports.
  * A row, not a mention: an export named only inside another one's description is not
  * documented.
  */
@@ -130,6 +131,13 @@ export function surfaceFindings(page, surface) {
           `${subpath}: the page lists \`${name}\`, which it does not export`
         );
   }
+  // A section for a subpath no package exports any more documents an entry point nobody can
+  // import, as a stale row documents a name nobody can import.
+  for (const subpath of sections.keys())
+    if (!surface.has(subpath))
+      findings.push(
+        `${subpath}: the page has a section for it, but no package exports it`
+      );
   return findings;
 }
 
@@ -164,8 +172,18 @@ describe("the Next.js entry points page", () => {
     const without = page.replace(/^\| `withNextly`\s*\|.*\n/m, "");
     expect(without).not.toEqual(page);
     expect(without).toContain("`withNextly()`");
-    expect(surfaceFindings(without, new Map([[subpath, names]]))).toEqual([
+    expect(surfaceFindings(without, surface)).toEqual([
       `${subpath}: the page has no row for \`withNextly\``,
+    ]);
+    expect(names).toContain("withNextly");
+  });
+
+  it("fails a section for a subpath no package exports any more", () => {
+    // As if @nextlyhq/plugin-seo dropped its `./next` export: its section stays on the page.
+    const removed = new Map(surface);
+    expect(removed.delete("@nextlyhq/plugin-seo/next")).toBe(true);
+    expect(surfaceFindings(page, removed)).toEqual([
+      "@nextlyhq/plugin-seo/next: the page has a section for it, but no package exports it",
     ]);
   });
 
