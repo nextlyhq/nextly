@@ -33,8 +33,10 @@ import {
   type StoredPageParts,
   type StoredSiteParts,
 } from "@nextlyhq/blocks-engine";
+import { unstable_rethrow } from "next/navigation";
 import {
   cachedFind,
+  failRenderWhenUnavailable,
   nextlySingleTags,
   releaseBoundedRevalidate,
 } from "nextly/runtime";
@@ -281,6 +283,13 @@ export interface RegionsForArgs {
   readonly readComponents: LayoutRowReader;
   readonly budget: QueryBudget;
   readonly cacheScope: string | undefined;
+  /**
+   * What the drawing chose for each part, in place of what `entry` says:
+   * the site frame's `header` and `footer`, around a page that is not an
+   * entry. Given, the entry's own Layout and switches are not read either.
+   * Absent, the entry's choice is read through the provider's names.
+   */
+  readonly parts?: StoredPageParts;
 }
 
 /**
@@ -312,7 +321,14 @@ export async function regionsFor(
   args: RegionsForArgs
 ): Promise<readonly LayoutRegion[]> {
   const { provider, entry, readRows, readComponents } = args;
-  const legacy = pageChoice(entry, provider);
+  // The frame's own choice stands in for the entry's, Layout and switch
+  // included: a page drawn in code names no Layout of its own.
+  const legacy =
+    args.parts === undefined
+      ? pageChoice(entry, provider)
+      : { layout: null, noHeaderFooter: false };
+  const chosenParts = (): StoredPageParts =>
+    args.parts ?? pageParts(entry, provider);
   const rows = new Map<string, Record<string, unknown>>();
   const asked = new Set<string>();
   const fetchRow = async (
@@ -367,7 +383,7 @@ export async function regionsFor(
 
   // The page's own choice, part by part. Its Layout is read only for a part
   // it has not chosen itself, and only while its switch is off.
-  const own = pagePartChoices(pageParts(entry, provider), null);
+  const own = pagePartChoices(chosenParts(), null);
   if (!legacy.noHeaderFooter && PAGE_PARTS.some(part => !chose(own[part]))) {
     await read(legacy.layout);
   }
@@ -381,7 +397,7 @@ export async function regionsFor(
           const named = publishedSet(legacy.layout);
           return named === null ? null : { set: named };
         })();
-    return pagePartChoices(pageParts(entry, provider), set);
+    return pagePartChoices(chosenParts(), set);
   };
   await readPublished(partComponentIds(choices(), NO_DEFAULTS));
   const alone = resolve(NO_DEFAULTS);
@@ -452,8 +468,12 @@ interface SiteDefaults {
  * for the default's change to reach the page. Read only for a page that
  * depends on the default, which is what keeps those tags off every other page.
  *
- * A provider that throws costs the regions, never the page, and how the
- * failure is cached depends on which read met it:
+ * Where Nextly is unavailable, in production, either read fails the render
+ * (`failRenderWhenUnavailable`), so Next.js keeps the page's last good one: a
+ * page kept without its header because the database was away for a moment
+ * would be served that way to everyone. Any other failure of the provider
+ * costs the regions, never the page, and how it is cached depends on which
+ * read met it:
  *
  * - The ordinary read lets the error out of its cached function, so it is
  *   never stored, let alone under the ordinary lifetime. Read as no default,
@@ -486,7 +506,14 @@ async function readDefaults(
       ]);
       return { layout: layoutRelationId(layout), parts: siteParts(parts) };
     } catch (error) {
+      // Next.js's own control flow (a dynamic bail-out, an aborted
+      // prerender, a redirect, a not-found) is no failure to read the
+      // default: caught as one, a bail-out would be kept as a page with no
+      // header or footer.
+      unstable_rethrow(error);
       if (!bounded) throw error;
+      // Thrown, so the cached function stores no answer for it.
+      failRenderWhenUnavailable(error);
       reportUnreadableDefault(error);
       return null;
     }
@@ -512,6 +539,9 @@ async function readDefaults(
       revalidate,
     });
   } catch (error) {
+    // Next.js's own control flow goes on to Next.js, as above.
+    unstable_rethrow(error);
+    failRenderWhenUnavailable(error);
     // What reaches here is never stored. The ordinary read's provider failure
     // is reported by the bounded read that follows it; anything else (the
     // cache itself failing) is reported now.

@@ -7,6 +7,9 @@
  * network, the npm registry included, so it gives the same answer offline. Plugins made by other
  * people are never searched; the list ends by saying how to add one by its package name.
  *
+ * The group also holds `nextly plugins list` and `nextly plugins info <name>`, the plugins the
+ * project registers (`./introspection`).
+ *
  * @module operations/core/plugins
  * @experimental
  */
@@ -18,6 +21,8 @@ import type {
 } from "../../../plugins/catalogue/search";
 import { PLUGIN_TIER_LABELS } from "../../../plugins/catalogue/tier";
 import { defineOperation, type OperationDefinition } from "../../definition";
+
+import { PLUGINS_INTROSPECTION_OPERATIONS } from "./introspection";
 
 /** The line every search ends with, as one sentence so it is said the same everywhere. */
 export const PLUGINS_SEARCH_CLOSING_LINE =
@@ -148,9 +153,10 @@ const pluginsSearchOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async (_context, input) => {
+  run: async (context, input) => {
     // Loaded when it runs, so every other command starts without reading the catalogue; the
-    // site is read by the loading `plugins list` and `info` use.
+    // site is read by the loading `plugins list` and `info` use, from the configuration file
+    // `--config` names where one is named.
     const [
       { loadPluginSiteFacts },
       { PLUGIN_CATALOGUE },
@@ -160,7 +166,7 @@ const pluginsSearchOperation = defineOperation({
       import("../../../plugins/catalogue/catalogue"),
       import("../../../plugins/catalogue/search"),
     ]);
-    const site = await loadPluginSiteFacts();
+    const site = await loadPluginSiteFacts({ config: context.configPath });
     return searchPluginCatalogue(PLUGIN_CATALOGUE, input, site);
   },
   text: result => searchLines(result),
@@ -169,4 +175,5 @@ const pluginsSearchOperation = defineOperation({
 /** The plugins group, as core's list holds it. */
 export const PLUGINS_OPERATIONS: readonly OperationDefinition[] = [
   pluginsSearchOperation,
+  ...PLUGINS_INTROSPECTION_OPERATIONS,
 ];

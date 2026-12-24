@@ -52,8 +52,19 @@ export function commandAt(program: Command, path: readonly string[]): Command {
 }
 
 /**
- * `--version`, `--help`, an unknown command (alone and asked for its help)
- * and every command's `--help`, each as the arguments after `nextly`.
+ * The completion requests a shell's script sends on a Tab press (`cli/render/completion-hook.ts`):
+ * a new word after `nextly` alone, and a word started after a global flag's value. Answered from
+ * the program alone, as help is.
+ */
+const COMPLETION_REQUESTS: readonly (readonly string[])[] = [
+  ["__complete", "bash", "--current=", "--"],
+  ["__complete", "zsh", "--current=sit", "--", "--cwd", "."],
+];
+
+/**
+ * `--version`, `--help`, an unknown command (alone and asked for its help),
+ * every command's `--help`, and the completion requests, each as the
+ * arguments after `nextly`.
  */
 export function answerOnlyInvocations(program: Command): string[][] {
   return [
@@ -62,6 +73,7 @@ export function answerOnlyInvocations(program: Command): string[][] {
     [UNKNOWN_COMMAND],
     [UNKNOWN_COMMAND, "--help"],
     ...commandPaths(program).map(path => [...path, "--help"]),
+    ...COMPLETION_REQUESTS.map(request => [...request]),
   ];
 }
 

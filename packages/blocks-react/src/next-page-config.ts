@@ -36,6 +36,8 @@ import type {
 } from "./context";
 import type { ImageCopies } from "./image-slot";
 import type { BlocksLayoutsProvider } from "./next-layouts";
+import type { LinkPrefetch } from "./next-link";
+import type { SkipLinkLabel } from "./page-landmarks";
 import type { BlockResolver } from "./resolver";
 import type { PageStyles } from "./styles";
 
@@ -440,6 +442,54 @@ export interface BlocksPageConfig
    * blocks and its HTML holds them (`PageRendererProps.blockFallback`).
    */
   blockFallback?: ReactNode;
+  /**
+   * Draw the page inside one `<main id="main-content" tabindex="-1">`, with a
+   * skip link to it as the first thing a keyboard reaches. A page whose own
+   * blocks draw a `main` (a Section or Container set to `as: "main"`) gets no
+   * second one. Off by default, since a site's own layout may hold its
+   * `main` already. The site frame follows this setting unless it is given
+   * its own `main`, so the route and the frame never draw two.
+   *
+   * @experimental
+   */
+  main?: boolean;
+  /**
+   * The skip link's words, as one string or one per language
+   * (`{ en: "Skip to content", de: "Zum Inhalt springen" }`). English where
+   * none is given.
+   *
+   * @experimental
+   */
+  skipLinkLabel?: SkipLinkLabel;
+  /**
+   * `"soft"`: a link to another page of the site (a menu's, the logo's, a
+   * button's) moves without a full reload, through `next/link`; the header
+   * and footer stay as they are. Links to other sites, files, downloads,
+   * new tabs and the API stay plain links. Unset, every link reloads the
+   * page, as before. A site that counts page views when a page loads also
+   * counts them on each soft move (see the docs).
+   *
+   * @experimental
+   */
+  links?: "soft";
+  /**
+   * Where the site's font faces are served as a stylesheet of their own, from
+   * the name of their bytes: the page links it and the inline site sheet
+   * carries no `@font-face`. The page builder's `pageBuilderFonts()` sets it
+   * to the stylesheet its route serves. Unset, the font faces stay inline,
+   * as before. A page that shows drafts keeps them inline either way.
+   *
+   * @experimental
+   */
+  fontsStylesheet?: (contentHash: string) => string;
+  /**
+   * How a soft link prefetches the page it leads to: `"auto"` (the default,
+   * Next.js's own), `"intent"` (once a visitor points at it or focuses it)
+   * or `false`. A page that shows drafts never prefetches.
+   *
+   * @experimental
+   */
+  linkPrefetch?: LinkPrefetch;
   /**
    * What the route draws around each page it serves (`PageSurroundings`).
    * A content page's provider may supply it for every page and entry.

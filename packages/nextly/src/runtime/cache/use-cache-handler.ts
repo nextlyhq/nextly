@@ -11,6 +11,10 @@
 
 import { sharedEntries } from "./bounded-entries";
 import { holdFailedRecord, retryFailedRecordsAtRead } from "./record-retry";
+import {
+  noteProfileExpiredAtOnce,
+  type TagExpiryDurations,
+} from "./revalidate-profile";
 import { USE_CACHE_HANDLER_BRAND } from "./shared-handlers";
 import {
   expireAgainAfterStaleFill,
@@ -136,7 +140,12 @@ const useCacheHandler = {
 
   // Every expiry is immediate here, `max` profiles included: a write recorded
   // for another instance cannot carry a stale-while-revalidate window there.
-  async updateTags(tags: string[]): Promise<void> {
+  // A profile asking for one is said once per process, and changes nothing.
+  async updateTags(
+    tags: string[],
+    durations?: TagExpiryDurations
+  ): Promise<void> {
+    noteProfileExpiredAtOnce(tags, durations);
     // A refused record is retried by the next flush; no table is not, as in
     // the incremental handler.
     if ((await expireTags(tags)) === "failed") holdFailedRecord(tags);

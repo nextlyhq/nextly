@@ -35,6 +35,9 @@ const ItemResultSchema = z.object({
   operation: z.string().max(200),
   status: z.string().max(40),
   exitCode: z.number().int(),
+  // What the operation answered, read as its own `text` reads it once followed; never a secret,
+  // which a run hands over to the approving person's page alone.
+  result: z.unknown().optional(),
   error: z
     .object({ code: z.string().max(100), message: z.string().max(2000) })
     .optional(),

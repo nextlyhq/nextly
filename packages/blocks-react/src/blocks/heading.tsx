@@ -44,6 +44,7 @@ import { createElement } from "react";
 import type { ReactElement, ReactNode } from "react";
 
 import type { BlockHostPolicy, BlockRenderArgs, PageContext } from "../context";
+import { drawLink } from "../link-element";
 import { headingAnchors } from "../outline";
 import { drawsInteractive, RichTextParagraphContent } from "../rich-text";
 
@@ -155,7 +156,8 @@ function drawHeading(
   const content =
     link === undefined
       ? label
-      : createElement("a", { ...link, ...mark }, label);
+      : // A page of the site moves without a reload where the route turned it on.
+        drawLink(ctx.link, { ...link, ...mark }, label);
 
   return createElement(
     level,

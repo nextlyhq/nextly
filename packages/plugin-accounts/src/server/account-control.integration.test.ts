@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { accountsLimitRules } from "../core/limit-rules";
 import type { FlowDeps } from "../flows/deps";
 import { signIn } from "../flows/sign-in";
+import { runStaffAction } from "../flows/staff-actions";
 import { ACCOUNT_PRINCIPAL } from "../http/principal";
 import { resolveAccountsSettings } from "../settings";
 import { accountById } from "../storage/accounts";
@@ -243,6 +244,86 @@ describe.each(getConfiguredTestDialects())(
       ).toMatchObject({ code: "ACCOUNTS_CORE_MISSING" });
       expect((await accountById(deps.db, id))?.deactivatedAt).toBeNull();
       expect(await server.currentAccount({ visitor })).toMatchObject({ id });
+    });
+
+    it("answers an active account as active, with whether its address is verified", async () => {
+      const { deps, server, id } = await boot();
+      expect(await server.accountStatus({ accountId: id })).toEqual({
+        status: "active",
+        verified: true,
+      });
+
+      // A second account on the same site, whose address nobody verified.
+      const unverified = await makeAccount(deps, "erin@example.com", {
+        verified: false,
+      });
+      expect(await server.accountStatus({ accountId: unverified })).toEqual({
+        status: "active",
+        verified: false,
+      });
+    });
+
+    it("answers a deactivated account as deactivated, with when, and active again once reactivated", async () => {
+      const { deps, server, id } = await boot();
+      await server.deactivateAccount({ accountId: id });
+      const stored = (await accountById(deps.db, id))?.deactivatedAt;
+      if (!(stored instanceof Date))
+        throw new Error("expected a deactivation time");
+
+      expect(await server.accountStatus({ accountId: id })).toEqual({
+        status: "deactivated",
+        deactivatedAt: stored,
+      });
+
+      await server.reactivateAccount({ accountId: id });
+      expect(await server.accountStatus({ accountId: id })).toEqual({
+        status: "active",
+        verified: true,
+      });
+    });
+
+    it("answers a deleted account as deleted, as it does an id that names no account", async () => {
+      const { deps, server, id } = await boot();
+      expect(await runStaffAction(deps, "delete", id)).toMatchObject({
+        status: "done",
+      });
+
+      expect(await server.accountStatus({ accountId: id })).toEqual({
+        status: "deleted",
+      });
+      // Deletion keeps nothing of the account, so one that never was reads the same.
+      for (const accountId of [UNKNOWN_ID, "", "x".repeat(37)]) {
+        expect(await server.accountStatus({ accountId })).toEqual({
+          status: "deleted",
+        });
+      }
+    });
+
+    it("answers an account deleted while deactivated as deleted, not deactivated", async () => {
+      const { deps, server, id } = await boot({ deactivated: true });
+      expect(await runStaffAction(deps, "delete", id)).toMatchObject({
+        status: "done",
+      });
+
+      expect(await server.accountStatus({ accountId: id })).toEqual({
+        status: "deleted",
+      });
+    });
+
+    it("keeps a deactivated account out of core's lookup by id, which acts as the person", async () => {
+      const { server, id, nextly } = await boot({ deactivated: true });
+      expect(await server.accountStatus({ accountId: id })).toMatchObject({
+        status: "deactivated",
+      });
+      expect(
+        await nextly.nextly.principals.byId(ACCOUNT_PRINCIPAL, id)
+      ).toBeNull();
+
+      // The control: the same account, reactivated, is found again.
+      await server.reactivateAccount({ accountId: id });
+      expect(
+        await nextly.nextly.principals.byId(ACCOUNT_PRINCIPAL, id)
+      ).toMatchObject({ kind: ACCOUNT_PRINCIPAL, id });
     });
 
     it("is offered by the started plugin, to a site's code and to another plugin", async () => {

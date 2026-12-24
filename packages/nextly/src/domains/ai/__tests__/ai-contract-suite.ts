@@ -688,6 +688,16 @@ export function describeAIContract(dialect: TestDialect): void {
             });
           });
 
+          it("passes a request for a new result on to the provider as asked, and nothing when not asked", async () => {
+            const writer = await personWith(t, "ai-fresh", WRITES);
+            await t.nextly.ai.run({ ...altText(writer), fresh: true });
+            expect(ai.asked.at(-1)?.fresh).toBe(true);
+            await t.nextly.ai.run(altText(writer));
+            expect(ai.asked.at(-1)).not.toHaveProperty("fresh");
+            await t.nextly.ai.run({ ...altText(writer), fresh: false });
+            expect(ai.asked.at(-1)).not.toHaveProperty("fresh");
+          });
+
           it("keeps a person's bulk claim with its job id", async () => {
             const writer = await personWith(t, "ai-started-bulk", WRITES);
             const longest = "j".repeat(64);

@@ -166,6 +166,7 @@ import {
 import { draftComponentValues } from "../../versions/draft-components";
 import { wholeChangeSharedEdits } from "../../versions/draft-hold";
 import { schemaDraftSplit } from "../../versions/draft-split-eligibility";
+import { leftOverAnswered } from "../../versions/left-over-refusal";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   draftSlotParts,
@@ -734,17 +735,11 @@ export class SinglePublishAllService extends BaseService {
           : undefined,
       };
     } catch (error) {
-      if (refused.denied) return refused.denied;
-      const staleRefusal = await this.staleRefusal(slug, options, stale);
-      if (staleRefusal) return staleRefusal;
-      const gone = this.translationsGoneRefusal(slug, translationsTable, error);
-      if (gone) throw gone;
-      throw await publishAllFailure(
-        error,
-        singleNotMigrated(this.singleRegistryService, slug, {
-          trusted: fieldTrustOf(options),
-        })
-      );
+      return this.answeredAfterRollback(error, slug, options, {
+        denied: refused.denied,
+        stale,
+        translationsTable,
+      });
     }
   }
 
@@ -1106,17 +1101,11 @@ export class SinglePublishAllService extends BaseService {
           : undefined,
       };
     } catch (error) {
-      if (refused.denied) return refused.denied;
-      const staleRefusal = await this.staleRefusal(slug, options, stale);
-      if (staleRefusal) return staleRefusal;
-      const gone = this.translationsGoneRefusal(slug, translationsTable, error);
-      if (gone) throw gone;
-      throw await publishAllFailure(
-        error,
-        singleNotMigrated(this.singleRegistryService, slug, {
-          trusted: fieldTrustOf(options),
-        })
-      );
+      return this.answeredAfterRollback(error, slug, options, {
+        denied: refused.denied,
+        stale,
+        translationsTable,
+      });
     }
   }
 
@@ -1718,6 +1707,44 @@ export class SinglePublishAllService extends BaseService {
       // A Single has no setting requiring every language to hold its own values.
       requireEveryLanguage: false,
     };
+  }
+
+  /**
+   * The answer to a move of the Single's languages whose transaction rolled back: the refusal it
+   * ended on, told now that no transaction holds a connection, or the failure thrown as its own.
+   */
+  private async answeredAfterRollback(
+    error: unknown,
+    slug: string,
+    options: PublishAllSingleLocalesOptions,
+    ended: {
+      denied: SingleResult<PublishAllSingleResult> | undefined;
+      stale: PublishAllStale;
+      translationsTable: Parameters<
+        SinglePublishAllService["translationsGoneRefusal"]
+      >[1];
+    }
+  ): Promise<SingleResult<PublishAllSingleResult>> {
+    if (ended.denied) return ended.denied;
+    const stale = await this.staleRefusal(slug, options, ended.stale);
+    if (stale) return stale;
+    const leftOver = await leftOverAnswered(error, {
+      kind: "single",
+      slug,
+      user: options.user,
+      overrideAccess: options.overrideAccess && !options.routeAuthorized,
+      authenticatedScope: options.authenticatedScope,
+    });
+    const refusal =
+      leftOver ??
+      this.translationsGoneRefusal(slug, ended.translationsTable, error);
+    if (refusal) throw refusal;
+    throw await publishAllFailure(
+      error,
+      singleNotMigrated(this.singleRegistryService, slug, {
+        trusted: fieldTrustOf(options),
+      })
+    );
   }
 
   /**
@@ -3047,6 +3074,13 @@ export class SinglePublishAllService extends BaseService {
 
     // The languages whose pending text this publish has written so far.
     const promotedLocales: string[] = [];
+    // The ids the pending changes gave new instances and the ones they were
+    // stored under, for this publish's writes alone, so every language's text
+    // lands on the one instance (`givenIds`).
+    const givenIds = new Map<string, string>();
+    // Whether a language's change goes live with the shared part's, giving the instances it lays
+    // down their text.
+    const languageGoesWith = pending.some(change => change.locale !== null);
     for (const draft of pending) {
       // The pending change carries no lifecycle of its own; the statuses this
       // publish writes are the ones that count.
@@ -3157,8 +3191,9 @@ export class SinglePublishAllService extends BaseService {
         tx,
         plan,
         components,
-        draft.locale,
+        { locale: draft.locale, languageGoesWith },
         access,
+        givenIds,
         // The whole pending change, published: what the instances' validators
         // are handed as the write, without the markers only a snapshot
         // carries, nested ones included.
@@ -3234,10 +3269,17 @@ export class SinglePublishAllService extends BaseService {
     tx: TransactionContext,
     plan: PublishPlan,
     components: Record<string, unknown>,
-    locale: string | null,
+    part: {
+      locale: string | null;
+      /** See `SaveComponentDataParams.languageGoesWith`. */
+      languageGoesWith: boolean;
+    },
     access: FieldGroupWriteAccess,
+    /** See `SaveComponentDataParams.givenIds`: this publish's writes alone. */
+    givenIds: Map<string, string>,
     payload: Record<string, unknown>
   ): Promise<void> {
+    const { locale } = part;
     if (!this.fieldGroupDataService || Object.keys(components).length === 0) {
       return;
     }
@@ -3250,6 +3292,8 @@ export class SinglePublishAllService extends BaseService {
       // Kept by part, the change of no language is the shared part's own: it
       // holds no text, and writes none.
       sharedPartAlone: draftsKeptByPart() && locale === SHARED_DRAFT_SLOT,
+      givenIds,
+      languageGoesWith: part.languageGoesWith,
       req: access.user ? { user: access.user } : {},
       access,
       // The Single's write, on its transaction, so a field inside an instance

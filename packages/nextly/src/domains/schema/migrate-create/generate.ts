@@ -229,8 +229,15 @@ import {
   type ReadInRun,
   type RemovedEntity,
 } from "./planned-deletions";
-import type { RenameDecision } from "./prompt-renames";
 import {
+  pluginOwnersOf,
+  withDepartedPluginParts,
+  type PluginOwnersInput,
+} from "./plugin-owners";
+import type { RenameDecision } from "./prompt-renames";
+import { refuseColumnRenamedTwice } from "./rename-pairing";
+import {
+  scopedOwners,
   scopedSettingsChanges,
   scopedSettingsRecord,
   scopedStream,
@@ -333,6 +340,15 @@ export interface MinimalConfigEntity {
    * which none carries one writes a snapshot that says nothing about settings.
    */
   settings?: RecordedEntitySettings;
+  /**
+   * The entity's table as the newest migration recorded it, set for an entity a plugin no longer in
+   * the configuration leaves (`departedPluginEntities`). Its declaration says only what its fields
+   * map to, so what the departed plugin's hooks added to the table, what the app's hooks added there,
+   * and the storage of the plugin's own field types, which nothing registers any more, would all
+   * read as removed or retyped. `planRun` describes the table as recorded instead
+   * (`recordedTablesOf`), and what configured hooks contribute is still added on top.
+   */
+  recordedTable?: TableSpec;
 }
 
 export interface GenerateArgs {
@@ -612,7 +628,7 @@ export interface GenerateResult {
   companionFiles: CompanionFileOf[];
   /** Operation count AFTER rename collapsing. */
   operationCount: number;
-  /** Number of rename candidates the operator confirmed. */
+  /** How many renames the file applies, main-table, translations-table and field-group alike. */
   renamesAccepted: number;
   /**
    * Each entity whose settings changed since the previous snapshot, whether or
@@ -995,6 +1011,31 @@ export interface AddedStatements {
   last: readonly string[];
 }
 
+/**
+ * The tables to describe as the history recorded them: each departed plugin's entity's table
+ * (`MinimalConfigEntity.recordedTable`), where the run still names it as recorded (a field group
+ * moved to other names this run is built from its fields, as before), then the caller's own, which
+ * win for a table both name.
+ */
+function recordedTablesOf(
+  args: Pick<
+    GenerateArgs,
+    "collections" | "singles" | "components" | "tablesAsTheyStand"
+  >
+): TableSpec[] {
+  const recorded = [
+    ...args.collections,
+    ...args.singles,
+    ...args.components,
+  ].flatMap(entity =>
+    entity.recordedTable?.name === entity.tableName
+      ? [entity.recordedTable]
+      : []
+  );
+  // Later wins in `withTablesAsTheyStand`, so the caller's own are last.
+  return [...recorded, ...(args.tablesAsTheyStand ?? [])];
+}
+
 /** `snapshot` with each of `tables` in place of the table of its name. */
 function withTablesAsTheyStand(
   snapshot: NextlySchemaSnapshot,
@@ -1077,30 +1118,49 @@ export async function planRun(requested: GenerateArgs) {
   //    The app stream's extension tables are folded into BOTH sides, since a
   //    table the app contributes to is compared over its owner's current
   //    declaration rather than over the copy the last snapshot froze.
-  const unscoped = appStreamSnapshots({
-    previous: previous?.data.snapshot ?? EMPTY_SNAPSHOT,
-    previousContributions: previous?.data.contributions ?? {},
-    desired: withTablesAsTheyStand(
-      // Read beside the tables the last migration left: a field group's discriminator is the column
-      // its table was recorded with, which its name alone cannot say.
-      buildDesiredSnapshotFromConfig(
-        // A container keeping one structure has its main column nullable however it is declared
-        // (`buildDesiredTableFromFields`), so one leaving whole translation is added to rows that
-        // get their structure from the data step after the migrations, in every run.
-        args.collections,
-        args.singles,
-        args.components,
-        args.dialect,
-        previous?.data.snapshot,
-        // Held-back fields were kept above, and released where asked (`withKeptScopeFieldsOf`).
-        { keepHeldBack: false }
+  // What each plugin added to entity and core tables, as the history records it (`plugin-owners.ts`).
+  const ownersInput: PluginOwnersInput = {
+    previousOwners: previous?.data.owners,
+    previousContributions: previous?.data.contributions,
+    tables: args.appStream,
+  };
+  // And what a plugin no longer configured added there is kept as recorded, on both the desired
+  // side and the snapshot written, so no migration drops it and no check reads it as a change.
+  const unscoped = withDepartedPluginParts(
+    appStreamSnapshots({
+      previous: previous?.data.snapshot ?? EMPTY_SNAPSHOT,
+      previousContributions: previous?.data.contributions ?? {},
+      desired: withTablesAsTheyStand(
+        // Read beside the tables the last migration left: a field group's discriminator is the column
+        // its table was recorded with, which its name alone cannot say.
+        buildDesiredSnapshotFromConfig(
+          // A container keeping one structure has its main column nullable however it is declared
+          // (`buildDesiredTableFromFields`), so one leaving whole translation is added to rows that
+          // get their structure from the data step after the migrations, in every run.
+          args.collections,
+          args.singles,
+          args.components,
+          args.dialect,
+          previous?.data.snapshot,
+          // Held-back fields were kept above, and released where asked (`withKeptScopeFieldsOf`).
+          { keepHeldBack: false }
+        ),
+        // Each departed plugin's entity as recorded, then the caller's tables as they stand.
+        recordedTablesOf(args)
       ),
-      args.tablesAsTheyStand
-    ),
-    tables: args.appStream ?? NO_APP_STREAM_TABLES,
-  });
+      tables: args.appStream ?? NO_APP_STREAM_TABLES,
+    }),
+    ownersInput
+  );
   // Scoped, every table outside the scope stays as the latest snapshot has it.
   const stream = streamInScope(args.scope, unscoped, previous?.data ?? null);
+  // Which plugin added each element of the tables the snapshot this run writes holds; scoped, the
+  // tables outside the scope keep the latest file's record, as they keep its copy of each table.
+  const pluginOwners = scopedOwners(
+    args.scope,
+    previous?.data.owners,
+    pluginOwnersOf(stream.written, ownersInput)
+  );
   const existingKeys =
     args.dialect === "sqlite" ? args.foreignKeysOfExistingTables : undefined;
   const previousSnapshot = withKeysOfExistingTables(
@@ -1310,6 +1370,7 @@ export async function planRun(requested: GenerateArgs) {
     entities,
     written,
     companionPlans,
+    companionRenames,
     codeMoves,
     operations,
     fieldLeavesPlans,
@@ -1324,6 +1385,7 @@ export async function planRun(requested: GenerateArgs) {
     changesBeyondTables,
     movesValues: movesValues(args),
     fieldGroupNaming,
+    pluginOwners,
   };
 }
 
@@ -1353,6 +1415,7 @@ export async function generateMigration(
     entities,
     written,
     companionPlans,
+    companionRenames,
     codeMoves,
     fieldLeavesPlans,
     fieldJoinsPlans,
@@ -1365,6 +1428,7 @@ export async function generateMigration(
     changedPermissions,
     changesBeyondTables,
     fieldGroupNaming,
+    pluginOwners,
   } = planned;
 
   // Not the per-language unique indexes: a snapshot from before the record has none of them, so
@@ -1385,6 +1449,7 @@ export async function generateMigration(
     // next ordinary file still moves those columns.
     written: withoutUnrecordedCollations(written, previousSnapshot),
     contributions: stream.contributions,
+    owners: pluginOwners,
     entities: settingsRecord,
     permissions: permissionRecord,
     metaDir,
@@ -1985,6 +2050,7 @@ export async function generateMigration(
     sqlContent,
     written,
     contributions: stream.contributions,
+    owners: pluginOwners,
     entities: settingsRecord,
     permissions: permissionRecord,
     fieldGroupNaming,
@@ -2011,8 +2077,11 @@ export async function generateMigration(
     sqlContent,
     companionFiles: writtenCompanions,
     operationCount: operations.length,
-    renamesAccepted:
-      decisions.filter(d => d.accepted).length + groupRenames.accepted,
+    renamesAccepted: renamesApplied(
+      decisions,
+      companionRenames,
+      groupRenames.accepted
+    ),
     settingsChanges: changedSettings,
     permissionChanges: changedPermissions,
     deletions: judged.all,
@@ -2457,6 +2526,8 @@ async function transitionSnapshot(
       record.contributions ?? {},
       groupTables
     ),
+    // Keyed by table as the contributions are, so renamed with them.
+    owners: contributionsUnderCurrentNames(record.owners ?? {}, groupTables),
     fieldGroupNaming: "current",
     sqlContent: formatFieldGroupTransitionFile(
       args.name,
@@ -2501,6 +2572,7 @@ async function transitionFromHistory(
     ...record,
     written: history.snapshot,
     contributions: history.contributions ?? {},
+    owners: history.owners ?? {},
     entities: history.entities,
     permissions: history.permissions,
     fieldGroupNaming: "current",
@@ -2524,6 +2596,8 @@ interface MigrationPair {
   sqlContent: string;
   written: NextlySchemaSnapshot;
   contributions: Parameters<typeof prepareSnapshot>[4];
+  /** Which plugin added each element of an entity's or a core table (`SnapshotFile.owners`). */
+  owners?: Parameters<typeof prepareSnapshot>[9];
   entities: Parameters<typeof prepareSnapshot>[5];
   permissions: Parameters<typeof prepareSnapshot>[6];
   metaDir: string;
@@ -2599,7 +2673,8 @@ async function writeMigrationPair(
               pair.entities,
               pair.permissions,
               await lineFrom(args.migrationsDir, pair.startedFrom),
-              pair.fieldGroupNaming
+              pair.fieldGroupNaming,
+              pair.owners
             ),
           ...(pair.companions ?? []),
         ]);
@@ -3520,7 +3595,7 @@ function containerColumnsDeclared(
  * of a column it recorded that the entity no longer translates and one it
  * translates now that was not recorded is a candidate, decided as main-table
  * renames are (`renameDecisions`). Each column takes part in one rename at
- * most, the first accepted.
+ * most: answers giving one two names are refused (`refuseColumnRenamedTwice`).
  *
  * A rename keeps the column's type, so an accepted rename whose field's
  * storage changes too (its kind, length or precision, against the column as
@@ -3612,23 +3687,16 @@ async function companionRenameDecisions(
         defaultSuggestion: "rename",
       })
     );
-    const used = new Set<string>();
-    const accepted: CompanionRename[] = [];
-    for (const { candidate, accepted: yes } of await renameDecisions(
-      candidates,
-      args
-    )) {
-      if (!yes) continue;
-      if (used.has(`from:${candidate.fromColumn}`)) continue;
-      if (used.has(`to:${candidate.toColumn}`)) continue;
-      used.add(`from:${candidate.fromColumn}`);
-      used.add(`to:${candidate.toColumn}`);
-      accepted.push({
-        from: candidate.fromColumn,
-        to: candidate.toColumn,
-        ...(overlayTargets.has(candidate.toColumn) ? { overlay: true } : {}),
-      });
-    }
+    // The rule a main-table column follows: answers giving a column two names are refused.
+    const yes = (await renameDecisions(candidates, args))
+      .filter(decision => decision.accepted)
+      .map(decision => decision.candidate);
+    refuseColumnRenamedTwice(yes);
+    const accepted: CompanionRename[] = yes.map(candidate => ({
+      from: candidate.fromColumn,
+      to: candidate.toColumn,
+      ...(overlayTargets.has(candidate.toColumn) ? { overlay: true } : {}),
+    }));
     const recordedColumns = history.columns.get(
       companionHistoryKey(kind, entity.slug, entity.tableName)
     );
@@ -4897,24 +4965,32 @@ export function buildDesiredSnapshotFromConfig(
 }
 
 /**
+ * The renames a file applies: a main-table column's, a translations-table column's and a
+ * field-group field's. Answers giving a field two names are refused before the file is planned
+ * (`refuseColumnRenamedTwice`), so every accepted one is applied.
+ */
+function renamesApplied(
+  decisions: readonly RenameDecision[],
+  companionRenames: ReadonlyMap<string, readonly CompanionRename[]>,
+  fieldGroupRenames: number
+): number {
+  let applied = fieldGroupRenames;
+  for (const d of decisions) if (d.accepted) applied += 1;
+  for (const renames of companionRenames.values()) applied += renames.length;
+  return applied;
+}
+
+/**
  * Replace accepted (drop_column, add_column) pairs with a rename_column
  * op. Declined decisions and unmatched ops pass through unchanged.
  *
- * F11 PR 3 review fix #2: dedupe accepted decisions so each drop column
- * and each add column appears in at most one rename. Without this, the
- * rename detector's Cartesian product (N drops × N adds per table) plus
- * the per-candidate prompt loop could produce overlapping accepts —
- * e.g. accepting both (title→name) and (title→label) would emit two
- * RENAME COLUMN ops on the same source column, the second of which
- * fails at apply because `title` no longer exists.
- *
- * Strategy: first-acceptance-wins. Iterate accepted decisions in
- * detector-emit order; skip any whose drop column or add column has
- * already been claimed by a prior accept. The skipped decision's
- * drop+add ops stay in the operation list (treated as a normal drop+add)
- * — that's the safest fallback because the operator can re-run
- * migrate:create after editing the file if they wanted a different
- * pairing.
+ * Accepted decisions that give one column two names, or two columns one
+ * name, are refused before anything is written (`refuseColumnRenamedTwice`).
+ * The rename detector offers every drop with every add of a table, so
+ * accepting every pair (`--accept-renames`) of a table that removes or adds
+ * more than one field gives such answers. Keeping the first accepted of
+ * them, as this once did, applied the alphabetical pairing and put each
+ * field's values under another's name without a word.
  */
 function applyRenameDecisions(
   ops: Operation[],
@@ -4924,24 +5000,14 @@ function applyRenameDecisions(
 ): Operation[] {
   const accepted = decisions.filter(d => d.accepted);
   if (accepted.length === 0) return ops;
+  refuseColumnRenamedTwice(accepted.map(d => d.candidate));
 
-  // Index accepted candidates with first-acceptance-wins dedup.
-  const acceptedDrops = new Set<string>();
-  const acceptedAdds = new Set<string>();
-  const effectiveAccepts: RenameDecision[] = [];
-  for (const d of accepted) {
-    const c = d.candidate;
-    const dropKey = `${c.tableName}::${c.fromColumn}`;
-    const addKey = `${c.tableName}::${c.toColumn}`;
-    if (acceptedDrops.has(dropKey) || acceptedAdds.has(addKey)) {
-      // Overlapping accept — skip. The drop+add ops stay in the
-      // operation list and become a normal DROP+ADD pair.
-      continue;
-    }
-    acceptedDrops.add(dropKey);
-    acceptedAdds.add(addKey);
-    effectiveAccepts.push(d);
-  }
+  const acceptedDrops = new Set(
+    accepted.map(d => `${d.candidate.tableName}::${d.candidate.fromColumn}`)
+  );
+  const acceptedAdds = new Set(
+    accepted.map(d => `${d.candidate.tableName}::${d.candidate.toColumn}`)
+  );
 
   // Filter out the matching drop_column / add_column pairs. TS narrows
   // `op` from the discriminated union via `op.type === "drop_column"`,
@@ -4980,7 +5046,7 @@ function applyRenameDecisions(
   // `conversionForRename` is the same function the apply pipeline asks, so a repair written to a
   // file and one applied against a live database cannot disagree about what the column becomes.
   const renames: Operation[] = [];
-  for (const d of effectiveAccepts) {
+  for (const d of accepted) {
     const c = d.candidate;
     const renameOp: RenameColumnOp = {
       type: "rename_column",
@@ -5024,7 +5090,7 @@ function applyRenameDecisions(
   // leave the table with no index at all once the create is gone. When the new index is exactly the
   // previous one with the column renamed, both are dropped from the plan and the rename keeps it.
   const carried = indexesCarriedByRenames(
-    effectiveAccepts.map(d => d.candidate),
+    accepted.map(d => d.candidate),
     previousSnapshot
   );
   const keptByRename = new Set(

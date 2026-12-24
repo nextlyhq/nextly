@@ -106,4 +106,18 @@ describe("the recorded starter", () => {
     expect(untouchedStarterArea(record, "h", undefined)).toBeNull();
     expect(untouchedStarterArea(null, "h", header)).toBeNull();
   });
+
+  it("keeps a starter made in no set, and judges it untouched as any other", () => {
+    // A fresh site's starter is the site's default header and footer, in no set.
+    const inNoSet: StarterRecord = { ...record, set: null };
+    const value = encodeStarterRecord(inNoSet);
+    expect(value.split(" ")).toHaveLength(5);
+    const read = decodeStarterRecord(value);
+    expect(read).toEqual(inNoSet);
+    expect(untouchedStarterArea(read, "h", header)).toBe("header");
+    expect(
+      untouchedStarterArea(read, "f", starterDocument("footer", "pages", []))
+    ).toBe("footer");
+    expect(untouchedStarterArea(read, "h", { edited: true })).toBeNull();
+  });
 });
