@@ -96,7 +96,7 @@ describe.each(getConfiguredTestDialects())(
         await ctx.services.collections.updateEntry(
           NOTES,
           id,
-          { title: "written inside" },
+          { title: "written inside", _overwrite: true },
           { as: "system" }
         );
         return ctx.services.collections.findEntryById(NOTES, id, {
@@ -117,7 +117,7 @@ describe.each(getConfiguredTestDialects())(
           await ctx.services.collections.updateEntry(
             NOTES,
             id,
-            { title: "undone" },
+            { title: "undone", _overwrite: true },
             { as: "system" }
           );
           throw givesUp;

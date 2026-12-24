@@ -148,7 +148,7 @@ describe.each(getConfiguredTestDialects())(
           await ctx.services.collections.updateEntry(
             NOTES,
             id,
-            { title: "after" },
+            { title: "after", _overwrite: true },
             { as: "system" }
           );
           return ctx.services.collections.findEntryById(NOTES, id, {
@@ -191,7 +191,7 @@ describe.each(getConfiguredTestDialects())(
           ctx.services.collections.updateEntry(
             HELD,
             id,
-            { title: "pending" },
+            { title: "pending", _overwrite: true },
             { as: "system" }
           )
         ),
@@ -221,7 +221,7 @@ describe.each(getConfiguredTestDialects())(
             ctx.services.collections.updateEntry(
               TRANSLATED,
               id,
-              { title: "français", credit: "crédit" },
+              { title: "français", credit: "crédit", _overwrite: true },
               { as: "system", locale: "fr" }
             )
           )
