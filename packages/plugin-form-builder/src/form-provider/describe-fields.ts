@@ -464,36 +464,51 @@ function storedFallback(raw: Record<string, unknown>): boolean {
   );
 }
 
+/** A field as stored, read for what its answer is. */
+type StoredField = Record<string, unknown>;
+
+/** A consent's answer: agreed, with the words agreed to where it has some. */
+function consentAnswerType(raw: StoredField): AnswerType {
+  const text = raw.agreementText;
+  return typeof text === "string"
+    ? { kind: "consent", text }
+    : { kind: "consent" };
+}
+
+/**
+ * A hidden field's answer: the stored form's where it isn't filled from the
+ * page, or is filled from it with a stored value to fall back to, which the
+ * page is never given; otherwise the text the page fills it with.
+ */
+function hiddenAnswerType(raw: StoredField): AnswerType {
+  return {
+    kind:
+      hiddenPrefillOf(raw) === undefined || storedFallback(raw)
+        ? "stored"
+        : "text",
+  };
+}
+
+/** {@link AnswerType} by field type, where it is not a text's or as sent. */
+const ANSWER_TYPES: ReadonlyMap<string, (raw: StoredField) => AnswerType> =
+  new Map<string, (raw: StoredField) => AnswerType>([
+    ["number", () => ({ kind: "number" })],
+    ["checkbox", () => ({ kind: "checkbox" })],
+    ["consent", consentAnswerType],
+    [
+      "select",
+      raw => ({ kind: raw.allowMultiple === true ? "many" : "plain" }),
+    ],
+    ["file", raw => ({ kind: raw.multiple === true ? "files" : "plain" })],
+    ["hidden", hiddenAnswerType],
+  ]);
+
 /** {@link AnswerType} for one stored field. */
 function answerTypeOf(field: AnyFormField): AnswerType {
-  const raw = field as unknown as Record<string, unknown>;
-  switch (field.type) {
-    case "number":
-      return { kind: "number" };
-    case "checkbox":
-      return { kind: "checkbox" };
-    case "consent": {
-      const text = raw.agreementText;
-      return typeof text === "string"
-        ? { kind: "consent", text }
-        : { kind: "consent" };
-    }
-    case "select":
-      return { kind: raw.allowMultiple === true ? "many" : "plain" };
-    case "file":
-      return { kind: raw.multiple === true ? "files" : "plain" };
-    case "hidden":
-      // Filled from the page with nothing to fill it from, a field takes its
-      // stored value too, which the page is never given.
-      return {
-        kind:
-          hiddenPrefillOf(field) === undefined || storedFallback(raw)
-            ? "stored"
-            : "text",
-      };
-    default:
-      return { kind: TRIMMED.has(field.type) ? "text" : "plain" };
-  }
+  const raw = field as unknown as StoredField;
+  const own = ANSWER_TYPES.get(field.type);
+  if (own !== undefined) return own(raw);
+  return { kind: TRIMMED.has(field.type) ? "text" : "plain" };
 }
 
 /**
