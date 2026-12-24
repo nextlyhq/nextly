@@ -860,21 +860,42 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       members: [{ slug: POSTS, entryId: ids.published, action: "unpublish" }],
     });
     const repository = new ReleasesRepository(t.adapter);
+    const [first] = await repository.listMembers(counted);
+    // A member added in the same instant as the first, with a later id (the
+    // largest a UUID can be): the first's place counts it out.
+    const TIED = "ffffffff-ffff-4fff-bfff-ffffffffffff";
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: PAGES,
+      entryId: "tied",
+      locale: null,
+    };
+    await t.adapter.insert(RELEASE_MEMBERS_TABLE, {
+      id: TIED,
+      releaseId: counted,
+      ...ref,
+      action: "publish",
+      memberKey: releaseMemberKey(counted, ref),
+      singleSlot: null,
+      createdBy: ANA.id,
+      createdAt: first!.createdAt,
+    });
     const own = await repository.listMembers(counted);
     const [outside] = await repository.listMembers(other);
-    expect(own).toHaveLength(3);
+    expect(own).toHaveLength(4);
+    expect(own[1]!.id).toBe(TIED);
     const point = (member: { createdAt: Date; id: string }) => ({
       createdAt: member.createdAt,
       id: member.id,
     });
 
-    // The first member is the first counted, the last counts them all.
-    expect(await repository.countMembersThrough(counted, point(own[0]!))).toBe(
-      1
-    );
-    expect(await repository.countMembersThrough(counted, point(own[2]!))).toBe(
-      3
-    );
+    // The first member is the first counted, even with another added in the
+    // same instant after it; the last counts them all.
+    const through = (member: { createdAt: Date; id: string }) =>
+      repository.countMembersThrough(counted, point(member));
+    expect(await through(own[0]!)).toBe(1);
+    expect(await through(own[1]!)).toBe(2);
+    expect(await through(own[3]!)).toBe(4);
     // A member of another release counts only this release's own members up
     // to its place: none before them all, all of them past the last.
     expect(
@@ -885,10 +906,10 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     ).toBe(0);
     expect(
       await repository.countMembersThrough(counted, {
-        createdAt: new Date(own[2]!.createdAt.getTime() + 60_000),
+        createdAt: new Date(own[3]!.createdAt.getTime() + 60_000),
         id: outside!.id,
       })
-    ).toBe(3);
+    ).toBe(4);
   });
 
   it("answers a forged Scheduled position with nothing the reader's own walk does not list, and refuses one of another shape", async () => {
