@@ -826,6 +826,6 @@ describe("a route's describe", () => {
       validateRouteOptions(
         route({ describe: given as unknown as PluginRoute["describe"] })
       )
-    ).toMatch(/^describe/);
+    ).toEqual(expect.stringMatching(/^describe/));
   });
 });

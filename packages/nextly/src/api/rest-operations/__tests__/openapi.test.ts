@@ -526,13 +526,25 @@ describe("the plugin routes in the document", () => {
   it("carries what a plugin describes of a route, and only names the answer of one it does not", () => {
     const described = at("POST", "/plugins/acme/items");
     expect(described?.summary).toBe("Add an item to the catalogue.");
-    expect(JSON.stringify(described?.requestBody)).toContain(
-      '"required":["name"]'
-    );
+    expect(described?.requestBody).toEqual({
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            required: ["name"],
+            properties: { name: { type: "string" } },
+          },
+        },
+      },
+    });
     const answer = (
       described?.responses as Record<string, { content?: unknown }>
     )["2XX"];
-    expect(JSON.stringify(answer?.content)).toContain('"id"');
+    expect(answer?.content).toEqual({
+      "application/json": {
+        schema: { type: "object", properties: { id: { type: "string" } } },
+      },
+    });
     const undescribed = (
       at("GET", "/plugins/acme/items")?.responses as Record<
         string,
