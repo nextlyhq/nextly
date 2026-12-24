@@ -167,9 +167,12 @@ describe.each(getConfiguredTestDialects())(
     // from before another writer's publish. The plugin's transaction is opened
     // REPEATABLE READ on MySQL by name (`nextTransactionRepeatableRead`), so
     // the case keeps proving the read under the lock whatever level Nextly's
-    // own MySQL transactions take.
+    // own MySQL transactions take. Under READ COMMITTED (PostgreSQL) the save
+    // is judged on the published entry and held as a draft; under the
+    // snapshot (MySQL) it was judged as a draft's save, and the entry, read
+    // under the lock as published, refuses it, to be saved again.
     it.skipIf(dialect === "sqlite")(
-      "holds a save as a draft when another writer published the entry after the transaction read it",
+      "keeps an entry another writer published after the transaction read it as published",
       async () => {
         const { t, ctx } = await boot(dialect);
         const made = (await t.nextly.create({
@@ -208,9 +211,13 @@ describe.each(getConfiguredTestDialects())(
           data: { title: "published", status: "published", _overwrite: true },
         } as never);
         release();
-        await saving;
+        const outcome = await saving.then(
+          () => "saved",
+          (error: unknown) => error
+        );
 
-        // Published content stays as published; the plugin's save is held.
+        // Published content stays as published: the plugin's save is held as
+        // a draft (PostgreSQL), or refused, its transaction rolled back (MySQL).
         const live = (await t.nextly.findByID({
           collection: HELD,
           id,
@@ -218,13 +225,20 @@ describe.each(getConfiguredTestDialects())(
         } as never)) as unknown as Record<string, unknown>;
         expect(live["title"]).toBe("published");
         expect(live["status"]).toBe("published");
+        const refused = dialect === "mysql";
+        if (refused) {
+          expect(outcome).toBeInstanceOf(NextlyError);
+          expect((outcome as NextlyError).code).toBe("CONFLICT");
+        } else {
+          expect(outcome).toBe("saved");
+        }
         const draft = (await t.nextly.findByID({
           collection: HELD,
           id,
           overrideAccess: true,
           draft: true,
         } as never)) as unknown as Record<string, unknown>;
-        expect(draft["title"]).toBe("the plugin's");
+        expect(draft["title"]).toBe(refused ? "published" : "the plugin's");
       },
       60_000
     );

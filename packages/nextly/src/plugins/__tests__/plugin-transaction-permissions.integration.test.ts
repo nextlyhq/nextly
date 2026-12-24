@@ -352,12 +352,17 @@ describe.each(getConfiguredTestDialects())(
         let release!: () => void;
         const gate = new Promise<void>(resolve => (release = resolve));
 
+        const update = { action: "update", resource: NOTES };
         nextTransactionRepeatableRead(t, dialect);
         const checks = ctx.db.transaction(async () => {
           const first = await mayUpdate(person, id);
           opened();
           await gate;
-          return { first, second: await mayUpdate(person, id) };
+          return {
+            first,
+            second: await mayUpdate(person, id),
+            anyOf: await hasAnyPermission(person, [update]),
+          };
         });
         await isOpen;
         await roles.unassignRoleFromUser(person, updater);
@@ -366,9 +371,11 @@ describe.each(getConfiguredTestDialects())(
 
         expect(seen.first).toBe(true);
         expect(seen.second).toBe(dialect === "mysql");
+        expect(seen.anyOf).toBe(dialect === "mysql");
         // Whatever the transaction saw, none of it was kept: once it ends the
         // revocation stands for every caller, MySQL's old snapshot included.
         expect(await mayUpdate(person, id)).toBe(false);
+        expect(await hasAnyPermission(person, [update])).toBe(false);
       },
       60_000
     );
