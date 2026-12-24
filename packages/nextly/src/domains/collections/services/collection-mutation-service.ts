@@ -357,6 +357,7 @@ import {
 import { COMPANION_DEFAULT_STATUS } from "../../i18n/migration/generate-up";
 import {
   keepsContentPerLanguage,
+  keepsOneStatusForEveryLanguageIn,
   keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
@@ -6939,11 +6940,28 @@ export class CollectionMutationService extends BaseService {
    * an entry reads.
    */
   private keepsStatusPerLanguageOf(collection: unknown): boolean {
-    return keepsStatusPerLanguageIn({
+    return keepsStatusPerLanguageIn(this.statusShapeOf(collection));
+  }
+
+  /**
+   * Whether the collection is marked translated but keeps one status for every language
+   * (`keepsOneStatusForEveryLanguageIn`), read from the same shape as its own status per language.
+   */
+  private keepsOneStatusForEveryLanguageOf(collection: unknown): boolean {
+    return keepsOneStatusForEveryLanguageIn(this.statusShapeOf(collection));
+  }
+
+  /** What a collection's answers about its languages' statuses are read from. */
+  private statusShapeOf(collection: unknown): {
+    localized: unknown;
+    status: unknown;
+    fields: readonly unknown[];
+  } {
+    return {
       localized: (collection as { localized?: unknown }).localized,
       status: (collection as { status?: unknown }).status,
       fields: collectionFields(collection),
-    });
+    };
   }
 
   /**
@@ -16949,6 +16967,8 @@ export class CollectionMutationService extends BaseService {
       // (`keepsStatusPerLanguageIn`): with one status for every language, as with no translations
       // table, the entry is published whole.
       translated: this.keepsStatusPerLanguageOf(collection),
+      sharedMovesEveryLanguage:
+        this.keepsOneStatusForEveryLanguageOf(collection),
       defaultLocale,
       sharedLive: args.row.status === "published",
       languages,

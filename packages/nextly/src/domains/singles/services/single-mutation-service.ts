@@ -5801,6 +5801,12 @@ export class SingleMutationService extends BaseService {
                     assertDraftsMayBePromoted([{ locale, snapshot: shown }], {
                       ...promoteGate,
                       callerData: undefined,
+                      // The lifecycle's status only where the Single has one: without it, a
+                      // field of its own named `status` is judged as the save leaves it.
+                      status:
+                        (singleMeta as { status?: boolean }).status === true
+                          ? promoteGate.status
+                          : undefined,
                       fieldRulesOnly: true,
                       liveStoredFor: () => Promise.resolve(standing),
                     })

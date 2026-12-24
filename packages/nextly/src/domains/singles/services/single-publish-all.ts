@@ -120,6 +120,7 @@ import {
 } from "../../i18n/localization-source";
 import {
   keepsContentPerLanguage,
+  keepsOneStatusForEveryLanguageIn,
   keepsStatusPerLanguageIn,
   perLanguageFieldNames,
   reachesLocalizedFieldGroup,
@@ -1705,6 +1706,9 @@ export class SinglePublishAllService extends BaseService {
       // table, the Single is published whole.
       translated:
         keepsStatusPerLanguageIn(plan.singleMeta) &&
+        this.localization !== undefined,
+      sharedMovesEveryLanguage:
+        keepsOneStatusForEveryLanguageIn(plan.singleMeta) &&
         this.localization !== undefined,
       defaultLocale: this.localization?.defaultLocale ?? "",
       sharedLive: row.status === "published",
