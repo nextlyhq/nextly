@@ -19,10 +19,10 @@ import {
   type PageClassBlocks,
   type SharedStylesHost,
 } from "@nextlyhq/builder/shell";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { useMemo, type JSX } from "react";
 
 import { useSharedStylesClient } from "../../shared-styles-client";
+import { useMayChangeDesign } from "../editor-rights";
 
 import { useDesignBrowse } from "./design-panel";
 import type { ClassSurface } from "./site-style-class-surface";
@@ -53,7 +53,7 @@ export function TextStylesTab({
   onSelectBlock?: (nodeId: string) => void;
 }): JSX.Element | null {
   const studio = useVariablesStudio();
-  const mayChange = useCan("update-site-style");
+  const mayChange = useMayChangeDesign();
   const here = useUsageHere();
   const access = useSharedStylesClient(here, useUsageReadKey(here));
   const { writeStyles } = classes;
