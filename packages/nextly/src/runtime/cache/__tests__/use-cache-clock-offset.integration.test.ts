@@ -18,6 +18,7 @@ import {
   getConfiguredTestDialects,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { createTagExpiryLedger } from "../tag-expiry-ledger";
 import useCacheHandler from "../use-cache-handler";
 
 const FIVE_MINUTES = 5 * 60 * 1000;
@@ -84,6 +85,19 @@ describe.skipIf(!ON_POSTGRES).each([
       return { text, begun: filled.timestamp, expiration };
     }
 
+    it("runs with the two clocks the offset apart", async () => {
+      // The database's clock, as the ledger reads it, against this process's:
+      // without this, a clock that never moved would pass every case below.
+      if (current === undefined) throw new Error("the services did not start");
+      const ledger = createTagExpiryLedger(current.adapter);
+      const probe = `probe-${offsetMs}`;
+      await ledger.record([probe]);
+      const { now: databaseNow } = await ledger.expiriesOf([probe]);
+      expect(databaseNow).toBeDefined();
+      const apart = Date.now() - (databaseNow ?? Number.NaN);
+      expect(Math.abs(apart - offsetMs)).toBeLessThan(60_000);
+    }, 60_000);
+
     it("stores and answers a fill whose tag nothing expired", async () => {
       const { text, begun, expiration } = await fillAndRead(
         "fresh",
@@ -103,6 +117,8 @@ describe.skipIf(!ON_POSTGRES).each([
         tag
       );
       expect(text).toBe("value of after-expiry");
+      // The expiry was recorded and is known, and the fill is judged begun after it.
+      expect(expiration).toBeGreaterThan(0);
       expect(expiration).toBeLessThan(begun);
     }, 60_000);
   }
