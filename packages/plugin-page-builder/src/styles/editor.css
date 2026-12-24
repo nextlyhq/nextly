@@ -173,6 +173,13 @@
   gap: 8px;
   padding: 10px 12px 8px;
 }
+/* Why the Design panel is read-only for the person's role, under its title. */
+.nx-pb-design__held-reason {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  color: var(--nx-muted-foreground);
+}
 .nx-pb-design__title-row {
   display: flex;
   align-items: center;

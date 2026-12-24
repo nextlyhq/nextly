@@ -30,14 +30,22 @@ const APPROVAL_STATES = [
   "failed",
 ] as const satisfies readonly ApprovalState[];
 
-/** How one held operation's run ended, once the request ran. */
-const ItemResultSchema = z.object({
+/**
+ * How one operation's run ended, as a site keeps it: once an approval request ran, and for each
+ * operation of a plan that ran at once.
+ *
+ * @experimental
+ */
+export const ItemResultSchema = z.object({
   operation: z.string().max(200),
   status: z.string().max(40),
   exitCode: z.number().int(),
   // What the operation answered, read as its own `text` reads it once followed; never a secret,
   // which a run hands over to the approving person's page alone.
   result: z.unknown().optional(),
+  // The background run a long operation started, which has no result yet: its ID is how the
+  // caller follows or cancels it (`nextly jobs get <id>`).
+  job: z.string().max(100).optional(),
   error: z
     .object({ code: z.string().max(100), message: z.string().max(2000) })
     .optional(),

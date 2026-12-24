@@ -476,8 +476,10 @@ export function BarTrail({
                 // Where the bar folds for a document's controls, the trail has
                 // under a third of the room: the steps before the way back
                 // step aside, so the way back and the page's name have the
-                // room to show, cut short with their whole text a tooltip.
-                !isBack && back.index !== -1 && UNFOLDED_BAR_ONLY
+                // room to show, cut short with their whole text a tooltip. The
+                // steps after it stay: they say where the page sits (Settings
+                // / AI / Models).
+                back.index !== -1 && index < back.index && UNFOLDED_BAR_ONLY
               )}
             >
               <TrailStep

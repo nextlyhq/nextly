@@ -845,7 +845,11 @@ describe("the in-use check every removal makes", () => {
       },
     });
     // Asked by usage key: the identity, and the property it is written under.
-    expect(uses).toHaveBeenCalledWith(["t-accent", "var:--site-t-accent"]);
+    // The walk is handed the removal's signal, to stop by once its time is up.
+    expect(uses).toHaveBeenCalledWith(
+      ["t-accent", "var:--site-t-accent"],
+      expect.any(AbortSignal)
+    );
   });
 
   it("names no document when made for a write whose author it cannot ask", async () => {

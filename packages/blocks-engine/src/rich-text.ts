@@ -51,6 +51,11 @@
  */
 import { authoredText } from "./authored-text";
 import { isFollowedLink } from "./rich-text-link";
+import {
+  holdsOtherWordState,
+  WORD_STYLE_STATE_KEY,
+  wordStyleOf,
+} from "./rich-text-word-style";
 import { wordColoursOnly } from "./style/site-colour";
 import { isLinkableUrl } from "./url-policy";
 
@@ -507,6 +512,8 @@ type ParagraphPiece =
       readonly format: number;
       /** The colours the words keep, as a style; `""` for none. */
       readonly style: string;
+      /** The word style the words wear, by its id. */
+      readonly wordStyle?: string;
     }
   | { readonly kind: "break" }
   | {
@@ -525,11 +532,12 @@ export interface OneParagraph {
    * Whether anything beyond the words was left out: a second paragraph, a
    * heading, a list, a quote, a mark other than bold or italic, an inline
    * style other than a colour or a highlight on the words, a link this format
-   * cannot hold, or anything else.
+   * cannot hold, or anything else. A word style is kept.
    *
    * False for words alone, a string with line breaks, and a value that was
-   * already one paragraph of the three marks and its words' colours. An editor
-   * reads it to tell the author that a paste lost its formatting.
+   * already one paragraph of the three marks, its words' colours and their
+   * word styles. An editor reads it to tell the author that a paste lost its
+   * formatting.
    */
   readonly dropped: boolean;
 }
@@ -559,17 +567,29 @@ export function textLines(text: string): string[] {
   return text.split(/\r\n|\r|\n/);
 }
 
-/** A text leaf's words as pieces: its runs, with `\n` read as line breaks. */
+/**
+ * A text leaf's words as pieces: its runs, with `\n` read as line breaks,
+ * each run wearing the leaf's word style where it has one.
+ */
 function textPieces(
   text: string,
   format: number,
-  style = ""
+  style = "",
+  wordStyle?: string
 ): ParagraphPiece[] {
   const pieces: ParagraphPiece[] = [];
   const lines = textLines(text);
   lines.forEach((line, index) => {
     if (index > 0) pieces.push({ kind: "break" });
-    if (line !== "") pieces.push({ kind: "text", text: line, format, style });
+    if (line !== "") {
+      pieces.push({
+        kind: "text",
+        text: line,
+        format,
+        style,
+        ...(wordStyle === undefined ? {} : { wordStyle }),
+      });
+    }
   });
   return pieces;
 }
@@ -599,8 +619,10 @@ function spent(walk: RestrictWalk): boolean {
 }
 
 /**
- * A text leaf's pieces: its words, with only bold, italic and the colours they
- * take kept. A font or a size is left out, and said so.
+ * A text leaf's pieces: its words, with only bold, italic, a word style and
+ * the colours they take kept. A word style is a named look the site draws, so
+ * it is kept where any other inline style (a typed font, size or colour) is
+ * not, and left out, said so.
  */
 function textLeafPieces(
   node: RichTextNode,
@@ -609,8 +631,15 @@ function textLeafPieces(
   const format = typeof node.format === "number" ? node.format : 0;
   const kept = format & ONE_PARAGRAPH_FORMATS;
   const colours = wordColoursOnly(node.style);
-  if (kept !== format || !colours.whole) walk.dropped = true;
-  return textPieces(node.text as string, kept, colours.style);
+  if (kept !== format || !colours.whole || holdsOtherWordState(node)) {
+    walk.dropped = true;
+  }
+  return textPieces(
+    node.text as string,
+    kept,
+    colours.style,
+    wordStyleOf(node)
+  );
 }
 
 /**
@@ -816,9 +845,9 @@ function linkNode(
 }
 
 /**
- * Adds words to a run of nodes, joined to the last when it has their format and
- * their colours. Words in no colour carry no `style` at all, so a value
- * stored before words could take one keeps its stored form.
+ * Adds words to a run of nodes, joined to the last when it has their format,
+ * their word style and their colours. Words in no colour carry no `style` at
+ * all, so a value stored before words could take one keeps its stored form.
  */
 function appendWords(
   nodes: RichTextNode[],
@@ -828,6 +857,7 @@ function appendWords(
   if (
     last?.type === "text" &&
     last.format === piece.format &&
+    wordStyleOf(last) === piece.wordStyle &&
     (last.style ?? "") === piece.style
   ) {
     last.text = `${String(last.text)}${piece.text}`;
@@ -838,6 +868,9 @@ function appendWords(
     text: piece.text,
     format: piece.format,
     ...(piece.style === "" ? {} : { style: piece.style }),
+    ...(piece.wordStyle === undefined
+      ? {}
+      : { $: { [WORD_STYLE_STATE_KEY]: piece.wordStyle } }),
   });
 }
 
@@ -869,7 +902,8 @@ function paragraphValue(children: RichTextNode[]): RichTextValue {
 
 /**
  * A stored value as ONE paragraph of words with bold, italic, links, line
- * breaks and its words' colours, and whether anything else was left out.
+ * breaks, its words' colours and their word styles, and whether anything else
+ * was left out.
  *
  * A colour is kept as it is stored, the site's as a reference and any other as
  * itself. Draw it through `readInlineStyle`, which turns the first into CSS

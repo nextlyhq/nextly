@@ -25,10 +25,11 @@
  * @module domains/versions/part-drafts
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
+import { idForKind } from "../../shared/lib/id-for-kind";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 import { isUuid } from "../collections/services/collection-id";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
@@ -56,6 +57,7 @@ import {
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
+  holdsInstances,
   rowKeys,
   sameShare,
   sameStructure,
@@ -554,6 +556,10 @@ export async function findPartDrafts(
  * pending change it holds in that language laid over it, where it holds one.
  * Asked only where a read shows that change (`resolveDraftOverlay`), in the
  * language slot that rule names; the caller asks it first.
+ *
+ * With `sharedPart: false`, kept by part, only the language's own part is laid
+ * over it, as a promote that puts nothing live carries it (`partsPromoted`): the
+ * document a save taking its language down writes, the shared part left held.
  */
 export async function withPendingChange(
   repo: VersionsRepository,
@@ -561,16 +567,34 @@ export async function withPendingChange(
   locale: string | null,
   live: Record<string, unknown>,
   fields: readonly PartField[],
-  executor?: unknown
+  executor?: unknown,
+  options: { sharedPart?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   if (!draftsKeptByPart() || locale === SHARED_DRAFT_SLOT) {
     const draft = await repo.findWorkingDraft(ref, locale);
     return draft ? { ...live, ...valuesOf(draft) } : live;
   }
-  const parts = await findPartDrafts(repo, ref, locale);
+  const found = await findPartDrafts(repo, ref, locale);
+  const parts =
+    options.sharedPart === false ? partsPromoted(found, false) : found;
   if (!holdsPendingChange(parts)) return live;
   const keys = await partKeysOf(fields, { executor });
   return combinedDraft(live, parts, { keys, live });
+}
+
+/**
+ * Whether a save naming `status` takes its language down: a status other than published, for a
+ * language whose own status is published. Such a save is never held, since a shared change made
+ * in it is refused, so it writes the language's own held part over the live document and leaves
+ * the shared part held for the languages still live. The language's status is read only for a
+ * save that names such a status.
+ */
+export async function takesItsLanguageDown(
+  status: unknown,
+  languageStatus: () => Promise<unknown>
+): Promise<boolean> {
+  if (typeof status !== "string" || status === "published") return false;
+  return (await languageStatus()) === "published";
 }
 
 /** Where {@link combinedDraft} finds what a structured field's drafts leave out. */
@@ -758,7 +782,10 @@ function heldOver(
     };
   }
   return {
-    structure: withUnnamedFromLive(structure, live.structure),
+    // An ordinary group is shown as the change holds it: it is no instance to fill from live's.
+    structure: holdsInstances(shape)
+      ? withUnnamedFromLive(structure, live.structure)
+      : structure,
     text: liveTextOnHeld(live.overlay, structure, live.structure, shape),
   };
 }
@@ -778,7 +805,7 @@ function liveTextOnHeld(
 ): unknown {
   if (!isPlainObject(overlay)) return overlay;
   if (shape.kind === "group") {
-    if (isAnother(held, live)) return undefined;
+    if (holdsInstances(shape) && isAnother(held, live)) return undefined;
     return liveLevelOnHeld(
       overlay,
       instanceHeld(held),
@@ -790,8 +817,12 @@ function liveTextOnHeld(
   const liveRows = keyedById(live);
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(overlay)) {
+    const heldRow = heldRows.get(key);
+    const liveRow = liveRows.get(key);
+    // A field group's row of another kind under the live one's id takes none of its text either.
+    if (holdsInstances(shape) && isAnother(heldRow, liveRow)) continue;
     out[key] = isPlainObject(entry)
-      ? liveLevelOnHeld(entry, heldRows.get(key), liveRows.get(key), shape)
+      ? liveLevelOnHeld(entry, heldRow, liveRow, shape)
       : entry;
   }
   return out;
@@ -1218,17 +1249,6 @@ function idOfItsOwnKind(
   const own = idForKind(`${scope}\u0000${id}`, kind);
   const replaced = stored.id === id && readFieldGroupType(stored) !== kind;
   return replaced || stored.id === own ? own : id;
-}
-
-/**
- * A UUID derived from `id` (scoped to its document and field) and `kind` alone: the same for every
- * save that sends the pair, and no other document's or field's.
- */
-function idForKind(id: string, kind: string): string {
-  const hex = createHash("sha256").update(`${kind}\u0000${id}`).digest("hex");
-  // Laid out as a version 4, variant 1 UUID, as every instance id the system gives is.
-  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 /**
