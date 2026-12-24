@@ -83,12 +83,14 @@ export type ReadLockStrength = "share" | "update";
  * writes all take first, say) that reads rows another writer may be
  * updating. A locking read waits for that writer, and when the writer is
  * itself waiting for the caller's lock, the two wait on each other until the
- * database refuses one. The plain read does not wait. Under READ COMMITTED
- * (PostgreSQL's default) it sees the latest committed rows; under
- * REPEATABLE READ (MySQL's default) it answers from the transaction's
- * snapshot, which may predate a commit the caller's lock was meant to order
- * it after, and the caller must allow for that itself. Nothing it read is
- * held: another transaction may change those rows before this one ends.
+ * database refuses one. The plain read does not wait. Under READ COMMITTED,
+ * the level Nextly's transactions run at on PostgreSQL and MySQL, it sees the
+ * latest committed rows. Under REPEATABLE READ, where a MySQL site keeps
+ * InnoDB's default (`db.mysql.transactionIsolation`) or the server's binary
+ * log is statement-based, it answers from the transaction's snapshot, which
+ * may predate a commit the caller's lock was meant to order it after, and the
+ * caller must allow for that itself. Nothing it read is held: another
+ * transaction may change those rows before this one ends.
  */
 export type ReadLock = ReadLockStrength | "none";
 

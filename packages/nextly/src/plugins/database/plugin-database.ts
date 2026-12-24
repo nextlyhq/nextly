@@ -691,12 +691,19 @@ export interface PluginDatabase {
    * carries on. When `fn` itself throws, its error is the one the caller
    * receives.
    *
+   * Without options it reads committed data on PostgreSQL and MySQL alike:
+   * each read sees what other transactions have committed by the time it
+   * runs (READ COMMITTED; on MySQL the level the adapter opens transactions
+   * at, unless the site keeps InnoDB's REPEATABLE READ with
+   * `db.mysql.transactionIsolation`). On SQLite transactions run one at a
+   * time.
+   *
    * With `{ isolation: "snapshot" }` the transaction is read-only, and every
    * read inside it sees the database as it was at its first read, whatever
    * other transactions commit meanwhile: REPEATABLE READ on PostgreSQL and on
-   * MySQL, where it is already the default, and on SQLite the serial
-   * transaction every one already is. A write through `tx` is refused. For
-   * reading several facts that must describe one moment.
+   * MySQL, and on SQLite the serial transaction every one already is. A write
+   * through `tx` is refused. For reading several facts that must describe one
+   * moment.
    */
   transaction<R>(
     fn: (tx: PluginTransaction) => Promise<R>,
@@ -813,8 +820,9 @@ export interface PluginTransactionBounds {
 export interface PluginTransactionOptions {
   /**
    * `"snapshot"`: read-only, every read from one snapshot (see
-   * `PluginDatabase.transaction`). Absent, the database's default isolation,
-   * READ COMMITTED on PostgreSQL.
+   * `PluginDatabase.transaction`). Absent, READ COMMITTED on PostgreSQL and on
+   * MySQL, as Nextly opens its MySQL transactions (a site may keep InnoDB's
+   * REPEATABLE READ with `db.mysql.transactionIsolation`).
    */
   isolation?: "snapshot";
 }

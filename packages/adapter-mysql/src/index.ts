@@ -72,6 +72,7 @@ import {
   type PoolConfig,
   type SslConfig,
   type TransactionBounds,
+  type TransactionIsolationReport,
 } from "@nextlyhq/adapter-drizzle/types";
 import {
   acceptsForShare,
@@ -101,6 +102,11 @@ import type {
 import { probeExactCollation } from "./exact-collation";
 import { sweepIdleConnections, type SweepablePool } from "./idle-sweep";
 import { boundPoolWait, type QueueingPool } from "./pool-wait";
+import {
+  decideTransactionIsolation,
+  readBinaryLogSettings,
+  setTransactionIsolationStatement,
+} from "./transaction-isolation";
 import { vercelPoolView } from "./vercel-pool";
 
 /**
@@ -484,6 +490,14 @@ export class MySqlAdapter extends DrizzleAdapter {
   private exactCollation: ExactCollation | undefined;
 
   /**
+   * The level each transaction this adapter opens runs at when the call names
+   * none, decided at connect from the configured level and the server's binary
+   * log (`decideTransactionIsolation`). Undefined until then, when a
+   * transaction is sent no level and runs at the session's own.
+   */
+  private isolation: TransactionIsolationReport | undefined;
+
+  /**
    * Whether a transaction context sets savepoints, read from the server's
    * variant at connect. TiDB refuses `SAVEPOINT` before 6.2, and in a
    * pessimistic transaction unless `tidb_constraint_check_in_place_pessimistic`
@@ -612,6 +626,19 @@ export class MySqlAdapter extends DrizzleAdapter {
           connection,
           variant
         ).catch(() => undefined);
+        // Decided before `connected` is set, so no transaction opens before
+        // it. READ COMMITTED unless the site keeps REPEATABLE READ, or the
+        // server's binary log is statement-based, where a write at READ
+        // COMMITTED would be refused; that case is warned of here, through
+        // the adapter's logger, and reported on the capabilities for a caller
+        // with a logger of its own to show (`getCapabilities`).
+        this.isolation = decideTransactionIsolation(
+          this.config.transactionIsolation,
+          await readBinaryLogSettings(connection)
+        );
+        if (this.isolation.warning !== undefined) {
+          this.config.logger?.warn?.(this.isolation.warning);
+        }
         this.connected = true;
 
         if (this.config.logger?.info) {
@@ -829,8 +856,12 @@ export class MySqlAdapter extends DrizzleAdapter {
    * @returns Result of the work function
    *
    * @remarks
-   * MySQL transactions support isolation levels. Automatic retry is
-   * implemented for deadlocks (error 1213) when `retryCount` is specified.
+   * MySQL transactions support isolation levels. One this adapter opens runs
+   * at the level the call names, else at READ COMMITTED, as on PostgreSQL,
+   * unless the adapter keeps REPEATABLE READ (`transactionIsolation`, or a
+   * statement-based binary log; see `decideTransactionIsolation`). Automatic
+   * retry is implemented for deadlocks (error 1213) when `retryCount` is
+   * specified.
    *
    * A call made inside another transaction's work therefore joins it flat,
    * on its connection: its statements are the outer's. Its failure cannot be
@@ -1061,6 +1092,7 @@ export class MySqlAdapter extends DrizzleAdapter {
       enforcesCheckConstraints: this.enforcesCheckConstraints, // Known once connected
       serverVersion: this.serverVersion, // Known once connected
       exactCollation: this.exactCollation, // Known once connected
+      transactionIsolation: this.isolation, // Known once connected
     };
   }
 
@@ -1177,6 +1209,11 @@ export class MySqlAdapter extends DrizzleAdapter {
         const restore: NonNullable<SessionRestore> = {};
         try {
           await this.setLockWait(connection, bounds?.lockWaitMs, restore);
+          // The adapter's level, as `beginTransaction` sends it, before
+          // Drizzle's BEGIN on this connection. A level named in Drizzle's own
+          // transaction config is sent by Drizzle after this one, just before
+          // its BEGIN, so the level a call names still wins.
+          await this.setIsolation(connection, this.isolation?.level);
         } catch (error) {
           connection.destroy();
           throw error;
@@ -1354,19 +1391,17 @@ export class MySqlAdapter extends DrizzleAdapter {
     changed: NonNullable<SessionRestore>,
     bounds?: TransactionBounds
   ): Promise<void> {
-    // Set isolation level if specified (must be done before BEGIN)
-    if (options?.isolationLevel) {
-      const isolationMap: Record<string, string> = {
-        "read uncommitted": "READ UNCOMMITTED",
-        "read committed": "READ COMMITTED",
-        "repeatable read": "REPEATABLE READ",
-        serializable: "SERIALIZABLE",
-      };
-      const level = isolationMap[options.isolationLevel];
-      if (level) {
-        await connection.query(`SET TRANSACTION ISOLATION LEVEL ${level}`);
-      }
-    }
+    // The level the transaction runs at: the one the call names, else the
+    // adapter's (`isolation`, READ COMMITTED unless the site or the server's
+    // binary log keeps REPEATABLE READ). Sent before START, on a connection
+    // just checked out of the pool, so never inside an open transaction,
+    // where MySQL refuses it; a call joined to an open transaction never
+    // reaches here. It sets the next transaction's level alone, so the
+    // session's own level is unchanged once the transaction ends.
+    await this.setIsolation(
+      connection,
+      options?.isolationLevel ?? this.isolation?.level
+    );
 
     // Set read-only mode if specified
     if (options?.readOnly) {
@@ -1388,6 +1423,19 @@ export class MySqlAdapter extends DrizzleAdapter {
     if (options?.strictSqlMode) {
       await this.enterStrictMode(connection, changed);
     }
+  }
+
+  /**
+   * Sets the isolation level of the next transaction on `connection`, which
+   * must be in none: nothing for no level, or one MySQL has no spelling for.
+   */
+  private async setIsolation(
+    connection: PoolConnection,
+    level: string | undefined
+  ): Promise<void> {
+    const statement =
+      level === undefined ? undefined : setTransactionIsolationStatement(level);
+    if (statement !== undefined) await connection.query(statement);
   }
 
   /**

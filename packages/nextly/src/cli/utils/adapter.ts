@@ -13,6 +13,7 @@ import { resolve } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { publishedMysqlTransactionIsolation } from "../../database/mysql-transaction-isolation";
 import {
   activePostgresSchema,
   assertInstallationInConfiguredSchema,
@@ -357,6 +358,10 @@ async function createForTarget(
   // `public` while the application it is migrating runs in `cms` splits the
   // lock and the ledger and leaves the tables where nothing reads them.
   const schema = options.schema ?? activePostgresSchema();
+  // The configured `db.mysql.transactionIsolation`, as the config load
+  // published it, so a command's transactions open at the level the site's
+  // own do. Only the MySQL adapter reads it.
+  const transactionIsolation = publishedMysqlTransactionIsolation();
   const failed = (error: unknown) =>
     openFailure(error, { dialect, schema, readOnly });
   let adapter: Awaited<ReturnType<typeof createAdapter>>;
@@ -370,6 +375,7 @@ async function createForTarget(
       url: databaseUrl,
       ...(schema === DEFAULT_POSTGRES_SCHEMA ? {} : { schema }),
       ...(readOnly ? { readOnly: true } : {}),
+      ...(transactionIsolation === undefined ? {} : { transactionIsolation }),
       // A SQLite file keeps the journal mode the app chose: the app's own open sets it, and a
       // switch here would need the file to itself, so a reader or an uncommitted write the app
       // holds would refuse the command.

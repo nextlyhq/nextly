@@ -84,6 +84,14 @@ export interface AdapterConfig extends BaseAdapterConfig {
    * journal mode it is in. PostgreSQL and MySQL have no journal mode to keep.
    */
   wal?: boolean;
+
+  /**
+   * MySQL only: the level each transaction the adapter opens runs at when the
+   * call names none (the MySQL adapter's `transactionIsolation`, from
+   * `db.mysql.transactionIsolation`). Unset, READ COMMITTED. PostgreSQL and
+   * SQLite send no level of their own and do not read it.
+   */
+  transactionIsolation?: "read committed" | "repeatable read";
 }
 
 /**
@@ -353,12 +361,20 @@ export async function createAdapterFromEnv(
      * variable, as the Proxy's start in a serverless function does.
      */
     pool?: BaseAdapterConfig["pool"];
+    /**
+     * `db.mysql.transactionIsolation`, which comes from `nextly.config.ts`
+     * like `db.postgres.schema`, for the MySQL adapter to apply.
+     */
+    transactionIsolation?: AdapterConfig["transactionIsolation"];
   }
 ): Promise<DrizzleAdapter> {
   return createAdapter({
     ...(options?.schema !== undefined ? { schema: options.schema } : {}),
     ...(options?.readOnly === true ? { readOnly: true } : {}),
     ...(options?.pool !== undefined ? { pool: options.pool } : {}),
+    ...(options?.transactionIsolation !== undefined
+      ? { transactionIsolation: options.transactionIsolation }
+      : {}),
   });
 }
 

@@ -30,6 +30,10 @@ import {
   type SanitizedNextlyConfig,
 } from "../../collections/config/define-config";
 import { assertOpensIn } from "../../collections/config/opens-in";
+import {
+  mysqlTransactionIsolationFrom,
+  publishMysqlTransactionIsolation,
+} from "../../database/mysql-transaction-isolation";
 import type { NextlyServiceConfig } from "../../di/register";
 import {
   aiLockSnapshot,
@@ -1389,6 +1393,14 @@ export async function loadConfig(
     // pipeline both read the active value, so `migrate` cannot end up applying
     // DDL to `public` while the application it is migrating runs in `cms`.
     publishConfiguredPostgresSchema(loaded.config);
+    // Likewise its `db.mysql.transactionIsolation`, for the MySQL adapter each
+    // command opens (`createForTarget`): checked, and published on every load,
+    // an unset one included, so a later load without it keeps no earlier value.
+    publishMysqlTransactionIsolation(
+      mysqlTransactionIsolationFrom(
+        loaded.config.db?.mysql?.transactionIsolation
+      )
+    );
     return loaded;
   });
 

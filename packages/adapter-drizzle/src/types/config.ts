@@ -275,6 +275,32 @@ export interface MySqlAdapterConfig extends BaseAdapterConfig {
 
   /** Date strings instead of Date objects (default: false) */
   dateStrings?: boolean;
+
+  /**
+   * The isolation level each transaction the adapter opens runs at when the
+   * call names none: `"read committed"` (the default) or `"repeatable read"`.
+   *
+   * At READ COMMITTED each plain read sees what other connections have
+   * committed by the time it runs, as on PostgreSQL, which is how Nextly's
+   * code is written and tested. InnoDB's own default, REPEATABLE READ,
+   * answers every plain read of a transaction from one snapshot taken at its
+   * first read, so a read made after a row lock can miss a commit the lock
+   * waited for. `"repeatable read"` keeps that behaviour.
+   *
+   * Sent for each transaction the adapter opens, before it begins
+   * (`SET TRANSACTION ISOLATION LEVEL`), so the session's own level is left as
+   * it was; a call joined to an open transaction sends nothing. A level the
+   * call names (`TransactionOptions.isolationLevel`) wins over this one.
+   *
+   * READ COMMITTED needs row-based binary logging: with the binary log on and
+   * `binlog_format` set to `STATEMENT`, InnoDB refuses its writes (MySQL error
+   * 1665). The adapter reads both settings when it connects, and on such a
+   * server opens its transactions at REPEATABLE READ instead and warns, naming
+   * `binlog_format=ROW` (or `MIXED`) as the fix.
+   *
+   * @default "read committed"
+   */
+  transactionIsolation?: "read committed" | "repeatable read";
 }
 
 /**

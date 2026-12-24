@@ -15,6 +15,11 @@ import {
   createAdapterFromEnv,
   validateDatabaseEnv,
 } from "../../database/factory";
+import {
+  mysqlTransactionIsolationFrom,
+  transactionIsolationWarnings,
+  type MysqlTransactionIsolation,
+} from "../../database/mysql-transaction-isolation";
 import type { SchemaRegistry } from "../../database/schema-registry";
 import {
   resolveFieldGroupRegistryName,
@@ -267,8 +272,17 @@ export async function resolveAdapter(
     createsSchema: boolean;
     /** The pool settings the start asks for, over the environment's. */
     pool?: PoolConfig;
+    /**
+     * `db.mysql.transactionIsolation`, as the config gives it: checked here,
+     * before anything connects, and handed to the adapter built from the
+     * environment, which applies it on MySQL.
+     */
+    mysqlTransactionIsolation?: unknown;
   }
 ): Promise<DrizzleAdapter> {
+  const isolation = mysqlTransactionIsolationFrom(
+    options.mysqlTransactionIsolation
+  );
   if (providedAdapter) {
     logger.info?.("Using provided database adapter");
     // An adapter handed in was not made by `createAdapter`, which loads its
@@ -277,6 +291,7 @@ export async function resolveAdapter(
     // Its server names the collation a MySQL slug compares exactly by, as
     // an adapter `createAdapter` makes does (`useServerCollation`).
     useServerCollation(providedAdapter);
+    warnOfTransactionIsolation(providedAdapter, logger, isolation, true);
     return providedAdapter;
   }
 
@@ -306,6 +321,7 @@ export async function resolveAdapter(
           }
         : {}),
       ...(options.pool === undefined ? {} : { pool: options.pool }),
+      ...(isolation === undefined ? {} : { transactionIsolation: isolation }),
     });
   } catch (error) {
     if (schemaReadOnly && carriesSqlState(error, INVALID_SCHEMA_NAME)) {
@@ -314,6 +330,17 @@ export async function resolveAdapter(
     }
     throw error;
   }
+  announceBuiltAdapter(adapter, logger);
+  warnOfTransactionIsolation(adapter, logger, isolation, false);
+  return adapter;
+}
+
+/**
+ * Logs the capabilities of the adapter a start built from the environment.
+ * Its own function, so the start's choice of adapter reads apart from what
+ * it prints about the result.
+ */
+function announceBuiltAdapter(adapter: DrizzleAdapter, logger: Logger): void {
   const capabilities = adapter.getCapabilities();
   logger.info?.(`Database adapter initialized: ${capabilities.dialect}`);
   logger.info?.(`  - JSONB support: ${capabilities.supportsJsonb ? "✓" : "✗"}`);
@@ -323,7 +350,29 @@ export async function resolveAdapter(
   logger.info?.(
     `  - Full-text search: ${capabilities.supportsFts ? "✓" : "✗"}`
   );
-  return adapter;
+}
+
+/**
+ * Prints, as warnings, what the adapter reports it could not keep about the
+ * level its transactions open at, as the adapter wrote it, and where
+ * `db.mysql.transactionIsolation` was given but could not apply
+ * (`transactionIsolationWarnings`). Printed here because an adapter built
+ * from the environment has no logger of its own, so its own warning would
+ * otherwise reach nobody.
+ */
+function warnOfTransactionIsolation(
+  adapter: DrizzleAdapter,
+  logger: Logger,
+  configured: MysqlTransactionIsolation | undefined,
+  provided: boolean
+): void {
+  for (const warning of transactionIsolationWarnings(
+    adapter,
+    configured,
+    provided
+  )) {
+    logger.warn?.(warning);
+  }
 }
 
 /** What a start may do to the database's structure. */

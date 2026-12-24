@@ -181,6 +181,38 @@ export interface DatabaseConfig {
   };
 
   /**
+   * @experimental MySQL-only options.
+   */
+  mysql?: {
+    /**
+     * The isolation level each transaction Nextly opens on MySQL runs at:
+     * `"read committed"` (the default), as on PostgreSQL, or
+     * `"repeatable read"`, InnoDB's own default.
+     *
+     * At READ COMMITTED each plain read sees what other connections have
+     * committed by the time it runs, which is how Nextly's code is written
+     * and tested. At REPEATABLE READ every plain read of a transaction
+     * answers from one snapshot taken at its first read. A transaction that
+     * names its own level keeps it either way, as does a plugin's
+     * `ctx.db.transaction(fn, { isolation: "snapshot" })`.
+     *
+     * READ COMMITTED needs row-based binary logging. On a server whose binary
+     * log is on with `binlog_format=STATEMENT`, the adapter keeps REPEATABLE
+     * READ whatever this says, and the start warns, naming
+     * `binlog_format=ROW` (or `MIXED`) as the fix.
+     *
+     * Applies to the adapter Nextly builds from the environment, at start and
+     * in every CLI command. An adapter the application builds and passes in
+     * keeps its own `transactionIsolation` option. PostgreSQL and SQLite
+     * ignore it with a warning, so a config shared across dialects does not
+     * have to branch; a value that is neither level is refused at start.
+     *
+     * @default "read committed"
+     */
+    transactionIsolation?: "read committed" | "repeatable read";
+  };
+
+  /**
    * Directory for generated Drizzle schema files.
    * Each collection generates a separate schema file.
    *
@@ -1389,11 +1421,11 @@ export interface SanitizedNextlyConfig {
   typescript: Required<TypeScriptConfig>;
 
   /** Database configuration with defaults applied. */
-  // Every setting filled, except the transaction bounds: a type a consumer
-  // may build by hand stays as it was before they were added, and
-  // `sanitizeConfig` still fills them.
-  db: Required<Omit<DatabaseConfig, "transactionBounds">> &
-    Pick<DatabaseConfig, "transactionBounds">;
+  // Every setting filled, except the transaction bounds and the MySQL
+  // options: a type a consumer may build by hand stays as it was before they
+  // were added, and `sanitizeConfig` still fills them.
+  db: Required<Omit<DatabaseConfig, "transactionBounds" | "mysql">> &
+    Pick<DatabaseConfig, "transactionBounds" | "mysql">;
 
   /**
    * Rate limiting configuration.
@@ -1519,6 +1551,9 @@ export const DEFAULT_DB_CONFIG: Required<DatabaseConfig> = {
   // Likewise: `db.postgres.schema` reads as undefined rather than throwing,
   // and undefined is what "public" means here.
   postgres: {},
+  // Likewise for `db.mysql.transactionIsolation`, where undefined is the
+  // adapter's own default, READ COMMITTED.
+  mysql: {},
   schemasDir: "./src/db/schemas/collections",
   // Read from its own module, which `withNextly` reads without this one.
   migrationsDir: DEFAULT_MIGRATIONS_DIR,
@@ -1959,6 +1994,14 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
         // depends on.
         ...(config.db?.postgres?.schema !== undefined
           ? { schema: config.db.postgres.schema }
+          : {}),
+      },
+      mysql: {
+        // Left undefined when unset, as `postgres.schema` is, so "the operator
+        // said nothing" stays apart from a chosen level, which the warning on
+        // the other dialects depends on.
+        ...(config.db?.mysql?.transactionIsolation !== undefined
+          ? { transactionIsolation: config.db.mysql.transactionIsolation }
           : {}),
       },
       schemasDir: config.db?.schemasDir ?? DEFAULT_DB_CONFIG.schemasDir,

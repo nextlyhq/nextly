@@ -177,6 +177,7 @@ A MySQL 8 user with the default `caching_sha2_password` login, connecting withou
 | `timezone`           | `string`  | `'local'`        | Timezone for date handling, e.g. `'+00:00'`.                                                   |
 | `multipleStatements` | `boolean` | `false`          | Allow multiple statements per query. Off for SQL-injection safety; the adapter forces `false`. |
 | `dateStrings`        | `boolean` | `false`          | Return dates as strings instead of `Date` objects. The adapter forces `false`.                 |
+| `transactionIsolation` | `"read committed" \| "repeatable read"` | `"read committed"` | The level each transaction the adapter opens runs at. See [Transaction isolation](#transaction-isolation). |
 
 ```typescript
 const adapter = createMySqlAdapter({
@@ -185,6 +186,31 @@ const adapter = createMySqlAdapter({
   timezone: "+00:00",
 });
 ```
+
+## Transaction isolation
+
+Each transaction Nextly opens on MySQL runs at READ COMMITTED, as on PostgreSQL: every read sees what other connections have committed by the time it runs. InnoDB's own default, REPEATABLE READ, answers every plain read of a transaction from one snapshot taken at its first read, so a read made after a row lock could miss a commit that the lock waited for. Nextly's code is written and tested against READ COMMITTED.
+
+- The level is set for each transaction the adapter opens, just before it begins, so the connection's own level stays as it was. A call made inside an open transaction joins it and sets nothing.
+- A transaction that names its own level keeps it (`transaction(work, { isolationLevel })`), as does a plugin's `ctx.db.transaction(fn, { isolation: "snapshot" })`, which is REPEATABLE READ and read-only.
+
+To keep REPEATABLE READ, set it in `nextly.config.ts`:
+
+```typescript title="nextly.config.ts"
+export default defineConfig({
+  db: { mysql: { transactionIsolation: "repeatable read" } },
+});
+```
+
+That covers the adapter Nextly builds from `DB_DIALECT` and `DATABASE_URL`, at start and in every CLI command. An adapter you build yourself takes the same option, `createMySqlAdapter({ url, transactionIsolation: "repeatable read" })`. See [`db.mysql.transactionIsolation`](/docs/configuration/nextly-config#dbmysqltransactionisolation).
+
+Under REPEATABLE READ, however it applies (this setting, the binary-log fallback below, or a level a transaction names), Nextly's own reads that decide what a save does, such as whether it is held or goes live and an entry's publish state, still read current data. A plugin's own plain reads inside its `ctx.db.transaction` keep MySQL's snapshot semantics: they answer from the snapshot taken at the transaction's first read. Under REPEATABLE READ, a write rule's filter that refers to a translated field or to a related entry reads those through the transaction's snapshot.
+
+### The binary log
+
+READ COMMITTED needs row-based binary logging. With the binary log on and `binlog_format=STATEMENT`, InnoDB refuses every write made at READ COMMITTED (error 1665). So the adapter reads `log_bin` and `binlog_format` when it connects, and on such a server it opens its transactions at REPEATABLE READ instead, and Nextly's start logs a warning naming the fix. Set `binlog_format=ROW` (MySQL's default since 5.7.7) or `MIXED`, which switches to row logging for these writes by itself, and restart the app. A server with the binary log off needs nothing.
+
+The adapter reports the level it chose as the experimental `transactionIsolation` capability, with the warning when it fell back.
 
 ## Differences from PostgreSQL
 
@@ -296,6 +322,7 @@ The adapter reports the following capabilities at runtime:
   maxIdentifierLength: 64,
   // Known once connected, from the server (experimental):
   exactCollation: { name: "utf8mb4_0900_bin", padsTrailingSpaces: false },
+  transactionIsolation: { level: "read committed" },
 }
 ```
 

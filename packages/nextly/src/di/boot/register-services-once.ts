@@ -257,6 +257,10 @@ export async function registerServicesOnce(
     {
       createsSchema: structure.mayDefine,
       ...(databasePool === undefined ? {} : { pool: databasePool }),
+      // Checked by `resolveAdapter`, and applied by the MySQL adapter it
+      // builds from the environment.
+      mysqlTransactionIsolation:
+        transformedConfig.db?.mysql?.transactionIsolation,
     }
   );
 
