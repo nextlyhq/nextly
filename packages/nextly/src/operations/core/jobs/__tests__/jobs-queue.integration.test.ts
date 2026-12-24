@@ -452,7 +452,13 @@ describe.each(getConfiguredTestDialects())("jobs: the queue (%s)", dialect => {
     });
     expect(narrowed.map(row => row.id)).toEqual([stuckId]);
 
-    const planned = await run(site, "jobs.retry", { id: stuckId }, site.olu, true);
+    const planned = await run(
+      site,
+      "jobs.retry",
+      { id: stuckId },
+      site.olu,
+      true
+    );
     expect(planned).toMatchObject({ status: "planned", exitCode: 0 });
     expect(planned.plan?.steps.join(" ")).toContain(`Try stuck job ${stuckId}`);
 

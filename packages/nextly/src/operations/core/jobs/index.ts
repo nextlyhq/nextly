@@ -63,6 +63,7 @@ import {
   runQueuePass,
   siteQueue,
   QUEUED_JOB_STATES,
+  type ListedQueuedJob,
   type QueuedJob,
   type QueuePosition,
   type SiteQueue,
@@ -360,30 +361,31 @@ function jobLines(job: Partial<AnyJob>): string[] {
   if (job.kind === "job" || job.id === undefined || job.state === undefined) {
     return JSON.stringify(job, null, 2).split("\n");
   }
-  return runLines(job as Partial<RunJob> & Pick<RunJob, "id" | "state">);
+  return runLines(job as ShownRun);
 }
 
-/** The lines `jobs get`, `cancel` and `resume` print for one long run. */
-function runLines(
-  job: Partial<RunJob> & Pick<RunJob, "id" | "state">
-): string[] {
-  const lines = [
-    `Run ${job.id} · ${job.operation ?? "unknown"} · ${job.state.replaceAll("_", " ")}`,
+type ShownRun = Partial<RunJob> & Pick<RunJob, "id" | "state">;
+
+/** The progress line of a run that has counts, or none. */
+function runProgressLines(job: ShownRun): string[] {
+  if (job.counts === undefined) return [];
+  return [
+    `  ${progressLine({
+      stage: job.stage ?? null,
+      state: job.state,
+      counts: Object.fromEntries(
+        job.counts.map(count => [
+          count.name,
+          { done: count.done, total: count.total },
+        ])
+      ),
+    })}`,
   ];
-  if (job.counts !== undefined) {
-    lines.push(
-      `  ${progressLine({
-        stage: job.stage ?? null,
-        state: job.state,
-        counts: Object.fromEntries(
-          job.counts.map(count => [
-            count.name,
-            { done: count.done, total: count.total },
-          ])
-        ),
-      })}`
-    );
-  }
+}
+
+/** What a person should know of a run as it stands: asked to stop, no runner, or failed. */
+function runNoticeLines(job: ShownRun): string[] {
+  const lines: string[] = [];
   if (job.cancelRequested === true) {
     lines.push("  Asked to stop: it stops at the end of its current step.");
   }
@@ -398,15 +400,28 @@ function runLines(
       `  Resume it from where it stopped: nextly jobs resume ${job.id}`
     );
   }
-  if (job.state === "done" && job.result !== undefined) {
-    lines.push(
-      "  Result:",
-      ...JSON.stringify(job.result, null, 2)
-        .split("\n")
-        .map(line => `    ${line}`)
-    );
-  }
   return lines;
+}
+
+/** A finished run's result, indented under its heading, or none. */
+function runResultLines(job: ShownRun): string[] {
+  if (job.state !== "done" || job.result === undefined) return [];
+  return [
+    "  Result:",
+    ...JSON.stringify(job.result, null, 2)
+      .split("\n")
+      .map(line => `    ${line}`),
+  ];
+}
+
+/** The lines `jobs get`, `cancel` and `resume` print for one long run. */
+function runLines(job: ShownRun): string[] {
+  return [
+    `Run ${job.id} · ${job.operation ?? "unknown"} · ${job.state.replaceAll("_", " ")}`,
+    ...runProgressLines(job),
+    ...runNoticeLines(job),
+    ...runResultLines(job),
+  ];
 }
 
 /** A run as a cancel or resume plan reads it: what the plan's fingerprint is taken over. */
@@ -484,6 +499,125 @@ async function queuedCancelPlan(
   };
 }
 
+type ListInput = z.output<typeof LIST_INPUT>;
+type ListCursor = NonNullable<ReturnType<typeof cursorRead>>;
+type RunListQuery = Parameters<OperationRunsContext["record"]["list"]>[0];
+type ListedRun = Awaited<
+  ReturnType<OperationRunsContext["record"]["list"]>
+>[number];
+
+/** The run states a `--state` asks the run record for; every one where none is asked. */
+function runStatesFor(state: ListInput["state"]) {
+  if (state === undefined) return undefined;
+  // `retrying` and `stuck` are a queued job's alone: no run is in either.
+  if (state === "retrying" || state === "stuck") return [];
+  return [state];
+}
+
+/**
+ * Which runs a list may read by the operation that started them: those the person follows (and
+ * of them the one operation asked for), or, for a person who follows every run, the one asked for.
+ */
+function runKindsFor(
+  runs: OperationRunsContext,
+  operation: string | undefined
+): Pick<RunListQuery, "kind" | "kinds"> {
+  if (runs.follows !== "all") {
+    return {
+      kinds:
+        operation === undefined
+          ? runs.follows
+          : runs.follows.filter(kind => kind === operation),
+    };
+  }
+  return operation === undefined ? {} : { kind: operation };
+}
+
+/**
+ * The long runs a list page reads, newest first: one more than the page holds, to know whether a
+ * next page exists without counting. None for a list of queued jobs or of a queued job's state.
+ */
+async function listedRuns(
+  runs: OperationRunsContext,
+  input: ListInput,
+  limit: number,
+  after: ListCursor | undefined
+): Promise<readonly ListedRun[]> {
+  const runStates = runStatesFor(input.state);
+  if (input.kind === "job" || runStates?.length === 0) return [];
+  return runs.record.list({
+    limit: limit + 1,
+    ...(runStates === undefined ? {} : { states: runStates }),
+    ...runKindsFor(runs, input.operation),
+    ...(after === undefined ? {} : { after }),
+  });
+}
+
+/**
+ * The queued jobs a list page reads, newest first and one more than the page holds: only for a
+ * person who follows every run, and none in a list held to long runs or to one long operation's.
+ */
+async function listedQueuedJobs(
+  runs: OperationRunsContext,
+  input: ListInput,
+  limit: number,
+  after: ListCursor | undefined
+): Promise<readonly ListedQueuedJob[]> {
+  if (input.kind === "run" || input.operation !== undefined) return [];
+  const queue = queueFor(runs);
+  if (queue === undefined) return [];
+  return queuedJobsPage(queue, {
+    limit: limit + 1,
+    ...(input.state === undefined ? {} : { state: input.state }),
+    ...(after === undefined
+      ? {}
+      : { before: { at: after.queuedAt, id: after.id } }),
+  });
+}
+
+/**
+ * Both sources merged into one page, newest first: the cursor is the last item shown, and what
+ * either source holds past it comes on the next page.
+ */
+async function mergedPage(input: {
+  foundRuns: readonly ListedRun[];
+  foundJobs: readonly ListedQueuedJob[];
+  limit: number;
+  fields: readonly JobField[] | undefined;
+  door: Door;
+}) {
+  const merged = [
+    ...input.foundRuns.map(run => ({
+      position: { at: run.queuedAt, id: run.id },
+      item: async (): Promise<AnyJob> => ({
+        kind: "run",
+        ...(await jobOf(run, undefined, input.door)),
+      }),
+    })),
+    ...input.foundJobs.map(found => ({
+      position: found.position,
+      item: (): Promise<AnyJob> => Promise.resolve(found.job),
+    })),
+  ].sort((a, b) => newerFirst(a.position, b.position));
+  const page = merged.slice(0, input.limit);
+  const items = await Promise.all(
+    page.map(async each => picked(listed(await each.item()), input.fields))
+  );
+  const last = page.at(-1);
+  return {
+    items,
+    meta: {
+      limit: input.limit,
+      next:
+        merged.length > input.limit && last !== undefined
+          ? cursorOf(last.position)
+          : null,
+      total: null,
+      truncated: false,
+    },
+  };
+}
+
 const jobsListOperation = defineOperation({
   id: "jobs.list",
   // 2: items are long runs (`kind: "run"`) or queued jobs (`kind: "job"`), and a state may be
@@ -520,82 +654,15 @@ const jobsListOperation = defineOperation({
       input.all === true ? JOBS_LIST_ALL_MOST : (input.limit ?? PAGE_DEFAULT);
     const after =
       input.after === undefined ? undefined : cursorRead(input.after);
-    const kinds =
-      runs.follows === "all"
-        ? undefined
-        : input.operation === undefined
-          ? runs.follows
-          : runs.follows.filter(kind => kind === input.operation);
-    // `retrying` and `stuck` are a queued job's alone: no run is in either.
-    const runStates =
-      input.state === undefined
-        ? undefined
-        : input.state === "retrying" || input.state === "stuck"
-          ? []
-          : [input.state];
-    // One more than the page holds from each, to know whether a next page exists without
-    // counting.
-    const foundRuns =
-      input.kind === "job" || runStates?.length === 0
-        ? []
-        : await runs.record.list({
-            limit: limit + 1,
-            ...(runStates === undefined ? {} : { states: runStates }),
-            ...(kinds === undefined
-              ? input.operation === undefined
-                ? {}
-                : { kind: input.operation }
-              : { kinds }),
-            ...(after === undefined ? {} : { after }),
-          });
-    // Queued jobs only for a person who follows every run, and none in a list held to one long
-    // operation's runs.
-    const queue =
-      input.kind === "run" || input.operation !== undefined
-        ? undefined
-        : queueFor(runs);
-    const foundJobs =
-      queue === undefined
-        ? []
-        : await queuedJobsPage(queue, {
-            limit: limit + 1,
-            ...(input.state === undefined ? {} : { state: input.state }),
-            ...(after === undefined
-              ? {}
-              : { before: { at: after.queuedAt, id: after.id } }),
-          });
-    // Both newest first, merged into one order: the cursor is the last item shown, and what
-    // either source holds past it comes on the next page.
-    const merged = [
-      ...foundRuns.map(run => ({
-        position: { at: run.queuedAt, id: run.id },
-        item: async (): Promise<AnyJob> => ({
-          kind: "run",
-          ...(await jobOf(run, undefined, context.door)),
-        }),
-      })),
-      ...foundJobs.map(found => ({
-        position: found.position,
-        item: (): Promise<AnyJob> => Promise.resolve(found.job),
-      })),
-    ].sort((a, b) => newerFirst(a.position, b.position));
-    const page = merged.slice(0, limit);
-    const items = await Promise.all(
-      page.map(async each => picked(listed(await each.item()), input.fields))
-    );
-    const last = page.at(-1);
-    return {
-      items,
-      meta: {
-        limit,
-        next:
-          merged.length > limit && last !== undefined
-            ? cursorOf(last.position)
-            : null,
-        total: null,
-        truncated: false,
-      },
-    };
+    const foundRuns = await listedRuns(runs, input, limit, after);
+    const foundJobs = await listedQueuedJobs(runs, input, limit, after);
+    return mergedPage({
+      foundRuns,
+      foundJobs,
+      limit,
+      fields: input.fields,
+      door: context.door,
+    });
   },
   text: (result, style) =>
     result.items.length === 0 && result.meta.next === null
