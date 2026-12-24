@@ -62,13 +62,22 @@ describe("the inspector's top while the panel scrolls", () => {
     expect(tabs.get("min-height")).not.toBe("0");
   });
 
-  it("keeps a setting it scrolls to below the top, which would cover it", () => {
+  it("keeps a setting it scrolls to below the top and the editing bar, which would cover it", () => {
     // A field brought into view (a page check's fix, a focus) lines up with
     // the panel's scrollport, which starts under the top by the top's
     // measured height, so the sticky top never covers it.
     const panel = ruleOf(sheet("inspector.css"), ".nx-inspector");
-    expect(panel.get("scroll-padding-block-start")).toBe(
-      "var(--nx-inspector-head-size, 0px)"
+    // On Style, the pinned editing bar under the top too: its measured
+    // height (--nx-editing-bar-size), and the 0.5rem it sits below the top
+    // with its own 0.25rem under it. Where no bar is drawn, its -0.75rem
+    // stand-in gives the 0.75rem back, so the top alone is the offset.
+    // Read as one line, however the sheet wraps it.
+    const offset = (panel.get("scroll-padding-block-start") ?? "")
+      .replace(/\s+/g, " ")
+      .replace(/\(\s/g, "(")
+      .replace(/\s\)/g, ")");
+    expect(offset).toBe(
+      "calc(var(--nx-inspector-head-size, 0px) + var(--nx-editing-bar-size, -0.75rem) + 0.75rem)"
     );
   });
 });

@@ -31,11 +31,17 @@
   /* One width with overlay and classic scrollbars, scrolling or not. */
   scrollbar-gutter: stable;
   /*
-   * A setting scrolled to (a page check's fix, a focus) lines up below the
-   * sticky top, measured into --nx-inspector-head-size, rather than under
-   * it. The top sits at the panel's edge, so its height is the whole offset.
+   * A setting scrolled to (a page check's fix, a focus, Shift+Tab going up)
+   * lines up below what is pinned over the tab rather than under it: the
+   * sticky top, measured into --nx-inspector-head-size, and on Style the
+   * editing bar under it, measured into --nx-editing-bar-size, which sits
+   * 0.5rem below the top with 0.25rem of its own under it. Where no bar is
+   * drawn, its -0.75rem stand-in gives that 0.75rem back.
    */
-  scroll-padding-block-start: var(--nx-inspector-head-size, 0px);
+  scroll-padding-block-start: calc(
+    var(--nx-inspector-head-size, 0px) + var(--nx-editing-bar-size, -0.75rem) +
+      0.75rem
+  );
   padding: 0.75rem;
   color: var(--nx-builder-text, var(--nx-foreground));
   background: var(--nx-builder-surface, var(--nx-background));
