@@ -311,10 +311,11 @@ import { directComponentFields } from "../../field-groups/direct-component-field
 import {
   applyFieldGroupWriteAccessToDocument,
   applyInlineFieldGroupWriteAccess,
+  type InstancesPutBack,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
   keepDeniedInCleanedPart,
-  mayHideInside,
+  judgesStoredValues,
   reachesFieldGroup,
   unreadBy,
   withNewRowDefaults,
@@ -3431,14 +3432,13 @@ export class CollectionMutationService extends BaseService {
     const translated =
       this.localization &&
       args.overrideAccess !== true &&
-      (hasFieldAccessRule("collection", args.collectionName, "update") ||
-        (anyFieldGroupHasAccessRule("update") &&
-          reachesFieldGroup(args.fields as unknown as FieldConfig[])) ||
-        mayHideInside(
-          { kind: "collection", slug: args.collectionName },
-          args.fields as unknown as FieldConfig[],
-          args.overrideAccess
-        ))
+      // Read where a rule judges the stored values (`judgesStoredValues`), a field group's create
+      // rules among them: an instance the stored document holds is updated, any other created.
+      judgesStoredValues(
+        { kind: "collection", slug: args.collectionName },
+        args.fields as unknown as FieldConfig[],
+        args.overrideAccess
+      )
         ? await this.readCompanionLocalizedValues(
             args.tx ?? { getDrizzle: <T = unknown>() => this.db as T },
             args.collectionName,
@@ -3531,7 +3531,7 @@ export class CollectionMutationService extends BaseService {
     storedPaths: ReadonlySet<string>;
     storedValues: ReadonlyMap<string, unknown>;
     /** See `keepDeniedAtStoredOnUpdate`'s `putBack`. */
-    putBack: ReadonlySet<string>;
+    putBack: InstancesPutBack;
   }> {
     // One resolver for the entry's rules and the field groups', read on the
     // write's own connection: inside a transaction, the pool's would wait on
