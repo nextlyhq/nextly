@@ -28,6 +28,10 @@
       "samples": 49,
       "compiled": 48
     },
+    "docs/api-reference/nextjs-entry-points.mdx": {
+      "samples": 2,
+      "compiled": 2
+    },
     "docs/api-reference/rest-api.mdx": {
       "samples": 3,
       "compiled": 2
