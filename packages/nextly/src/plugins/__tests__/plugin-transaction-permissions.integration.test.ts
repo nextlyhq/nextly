@@ -24,6 +24,12 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import {
+  onceForRequest,
+  onceForRequestAbout,
+  rememberRuleOutcome,
+  runWithAccessMemo,
+} from "../../auth/access/request-memo";
 import { accountIsActive } from "../../auth/session/session-standing";
 import { defineCollection, text } from "../../config";
 import { ServiceContainer } from "../../services/index";
@@ -356,6 +362,55 @@ describe.each(getConfiguredTestDialects())(
         expect(inside).toEqual({ active: false, key: false });
         expect(await accountIsActive(person)).toBe(true);
         expect((await checkKey()).valid).toBe(true);
+      },
+      60_000
+    );
+
+    // One request, as a route's: what its memos keep (a read rule's outcome,
+    // an answer about a key or a scope) is asked afresh while the flow reads
+    // on a plugin's transaction, and nothing asked there is kept for the rest
+    // of the request, which goes on after the transaction rolls back.
+    it.each([
+      ["a rule outcome"],
+      ["an answer about a subject"],
+      ["an answer about a name"],
+    ] as const)(
+      "keeps no %s read inside a rolled-back transaction for the rest of the request",
+      async memo => {
+        const { t, ctx } = await boot(dialect);
+        const { id } = await noteAndReader(t);
+        const subject = {};
+        const title = async () =>
+          (
+            (await ctx.services.collections.findEntryById(NOTES, id, {
+              as: "system",
+            })) as { title?: unknown }
+          ).title;
+        const once = (ask: () => Promise<unknown>) =>
+          memo === "a rule outcome"
+            ? rememberRuleOutcome("ptp-question", ask)
+            : memo === "an answer about a subject"
+              ? onceForRequest(subject, ask)
+              : onceForRequestAbout("ptp-name", ask);
+
+        const seen = await runWithAccessMemo(async () => {
+          let inside: unknown;
+          await ctx.db
+            .transaction(async () => {
+              await ctx.services.collections.updateEntry(
+                NOTES,
+                id,
+                { title: "rolled back", _overwrite: true },
+                { as: "system" }
+              );
+              inside = await once(title);
+              throw new Error("the plugin gives up");
+            })
+            .catch(() => undefined);
+          return { inside, after: await once(title) };
+        });
+
+        expect(seen).toEqual({ inside: "rolled back", after: "a note" });
       },
       60_000
     );
