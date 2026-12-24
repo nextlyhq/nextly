@@ -110,67 +110,99 @@ const marks = (field: FormFieldDescription) =>
     ? '<span aria-hidden="true"> *</span><span class="spoken"> (required)</span>'
     : "";
 
+/** What every drawn field shares: its id, its error slot, and its marks. */
+interface Drawn {
+  readonly id: string;
+  /** The attributes every control of the field carries. */
+  readonly required: string;
+  readonly described: string;
+  /** The empty error slot every field ends with. */
+  readonly end: string;
+}
+
+/** The options a field starts on: its default, as a set. */
+function pickedOf(field: FormFieldDescription): Set<string> {
+  const value = field.defaultValue;
+  if (typeof value === "string") return new Set([value]);
+  return new Set(Array.isArray(value) ? value : []);
+}
+
+/** A choice group's "Other" choice and its box, or nothing. */
+function drawOther(field: FormFieldDescription): string {
+  const other = field.other;
+  if (other === undefined) return "";
+  return `<div data-nx-choice-other=""><label class="choice"><input type="${field.kind}" name="${field.name}" value="${other.value}">${other.label}</label><input type="text" name="${other.textName}" maxlength="${other.maxLength}"></div>`;
+}
+
+/** A radio list or a group of checkboxes: a fieldset of choices. */
+function drawChoices(field: FormFieldDescription, at: Drawn): string {
+  const picked = pickedOf(field);
+  const native =
+    field.kind === "radio" && field.required === true && !field.other
+      ? " required"
+      : "";
+  const boxes = (field.options ?? [])
+    .map(
+      option =>
+        `<label class="choice"><input type="${field.kind}" name="${field.name}" value="${attr(option.value)}"${picked.has(option.value) ? " checked" : ""}${native}>${option.label}</label>`
+    )
+    .join("");
+  return `<fieldset class="field"${at.described}${dataOf(field)}><legend>${field.label}${marks(field)}</legend>${boxes}${drawOther(field)}${at.end}</fieldset>`;
+}
+
+/** A lone checkbox, its label beside it. */
+function drawCheckbox(field: FormFieldDescription, at: Drawn): string {
+  return `<div class="field"><label class="choice" for="${at.id}"><input id="${at.id}" type="checkbox" name="${field.name}" value="yes"${at.required}${at.described}${dataOf(field)}>${field.label}${marks(field)}</label>${at.end}</div>`;
+}
+
+/** A dropdown, on its empty first choice. */
+function drawSelect(field: FormFieldDescription, shared: string): string {
+  const options = (field.options ?? [])
+    .map(
+      option => `<option value="${attr(option.value)}">${option.label}</option>`
+    )
+    .join("");
+  return `<select ${shared}><option value="">Choose…</option>${options}</select>`;
+}
+
+/** An input's limits, its number's step and a text-like default. */
+function inputLimits(field: FormFieldDescription): string {
+  return [
+    field.pattern === undefined ? "" : ` pattern="${attr(field.pattern)}"`,
+    field.min === undefined ? "" : ` min="${field.min}"`,
+    field.max === undefined ? "" : ` max="${field.max}"`,
+    field.kind === "number" ? ' step="any"' : "",
+    // A text-like field's default, as the block draws it (`textDefault`).
+    typeof field.defaultValue === "string" && field.kind !== "file"
+      ? ` value="${attr(field.defaultValue)}"`
+      : "",
+  ].join("");
+}
+
+/** A labelled field's control: a dropdown, a text area or an input. */
+function drawControl(field: FormFieldDescription, at: Drawn): string {
+  const shared = `id="${at.id}" name="${field.name}"${at.required}${at.described}${dataOf(field)}`;
+  if (field.kind === "select") return drawSelect(field, shared);
+  if (field.kind === "textarea") {
+    return `<textarea ${shared} rows="4"></textarea>`;
+  }
+  return `<input ${shared} type="${field.kind}"${inputLimits(field)}>`;
+}
+
 /** One field, drawn as the Form block draws its kind (`form-draw.tsx`). */
 function drawField(field: FormFieldDescription, id: string): string {
-  const required = field.required === true ? " required" : "";
-  const end = `<p id="${id}-error" data-nx-form-error="" hidden></p>`;
-  const described = ` aria-describedby="${id}-error"`;
-  if (
+  const at: Drawn = {
+    id,
+    required: field.required === true ? " required" : "",
+    described: ` aria-describedby="${id}-error"`,
+    end: `<p id="${id}-error" data-nx-form-error="" hidden></p>`,
+  };
+  const grouped =
     field.options !== undefined &&
-    (field.kind === "radio" || field.kind === "checkbox")
-  ) {
-    const picked = new Set(
-      typeof field.defaultValue === "string"
-        ? [field.defaultValue]
-        : Array.isArray(field.defaultValue)
-          ? field.defaultValue
-          : []
-    );
-    const native =
-      field.kind === "radio" && field.required === true && !field.other
-        ? " required"
-        : "";
-    const boxes = field.options
-      .map(
-        option =>
-          `<label class="choice"><input type="${field.kind}" name="${field.name}" value="${attr(option.value)}"${picked.has(option.value) ? " checked" : ""}${native}>${option.label}</label>`
-      )
-      .join("");
-    const other =
-      field.other === undefined
-        ? ""
-        : `<div data-nx-choice-other=""><label class="choice"><input type="${field.kind}" name="${field.name}" value="${field.other.value}">${field.other.label}</label><input type="text" name="${field.other.textName}" maxlength="${field.other.maxLength}"></div>`;
-    return `<fieldset class="field"${described}${dataOf(field)}><legend>${field.label}${marks(field)}</legend>${boxes}${other}${end}</fieldset>`;
-  }
-  if (field.kind === "checkbox") {
-    return `<div class="field"><label class="choice" for="${id}"><input id="${id}" type="checkbox" name="${field.name}" value="yes"${required}${described}${dataOf(field)}>${field.label}${marks(field)}</label>${end}</div>`;
-  }
-  const shared = `id="${id}" name="${field.name}"${required}${described}${dataOf(field)}`;
-  let control: string;
-  if (field.kind === "select") {
-    const options = (field.options ?? [])
-      .map(
-        option =>
-          `<option value="${attr(option.value)}">${option.label}</option>`
-      )
-      .join("");
-    control = `<select ${shared}><option value="">Choose…</option>${options}</select>`;
-  } else if (field.kind === "textarea") {
-    control = `<textarea ${shared} rows="4"></textarea>`;
-  } else {
-    const limits = [
-      field.pattern === undefined ? "" : ` pattern="${attr(field.pattern)}"`,
-      field.min === undefined ? "" : ` min="${field.min}"`,
-      field.max === undefined ? "" : ` max="${field.max}"`,
-      field.kind === "number" ? ' step="any"' : "",
-      // A text-like field's default, as the block draws it (`textDefault`).
-      typeof field.defaultValue === "string" && field.kind !== "file"
-        ? ` value="${attr(field.defaultValue)}"`
-        : "",
-    ].join("");
-    control = `<input ${shared} type="${field.kind}"${limits}>`;
-  }
-  return `<div class="field"><label for="${id}">${field.label}${marks(field)}</label>${control}${end}</div>`;
+    (field.kind === "radio" || field.kind === "checkbox");
+  if (grouped) return drawChoices(field, at);
+  if (field.kind === "checkbox") return drawCheckbox(field, at);
+  return `<div class="field"><label for="${id}">${field.label}${marks(field)}</label>${drawControl(field, at)}${at.end}</div>`;
 }
 
 /** A described form, drawn: each field's control id is `f-<its place>`. */
