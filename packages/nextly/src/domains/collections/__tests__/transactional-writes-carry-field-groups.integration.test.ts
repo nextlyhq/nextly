@@ -86,7 +86,10 @@ async function boot(options: { drafts?: boolean } = {}) {
     fieldGroups: [
       defineFieldGroup({
         slug: "seo",
-        fields: [text({ name: "metaTitle", required: true })],
+        fields: [
+          text({ name: "metaTitle", required: true }),
+          text({ name: "note" }),
+        ],
       }),
     ],
     collections: [
@@ -142,31 +145,63 @@ describe("transactional writes carry field groups (integration)", () => {
     expect(booted.fired).toContain("seo:beforeChange");
   });
 
-  it("rolls the whole batch back when a row's component fails validation", async () => {
-    // A component instance is validated by the field-group service's own
-    // pass, which runs AFTER the parent row is inserted. Under the batch's
-    // default `stopOnError: false`, a soft per-item failure would leave that
-    // parent committed without the component it promised. The failure is
-    // marked write-integrity instead, which the batch loop aborts on.
+  // The row refused after a good one, and before it.
+  it.each([
+    ["last", ["Good", "Bad"]],
+    ["first", ["Bad", "Good"]],
+  ])(
+    "rolls the whole batch back when a row's component fails validation, that row %s",
+    async (_place, titles) => {
+      // A component instance is validated by the field-group service's own
+      // pass, which runs AFTER the parent row is inserted. Under the batch's
+      // default `stopOnError: false`, a soft per-item failure would leave that
+      // parent committed without the component it promised. The failure is
+      // marked write-integrity instead, which the batch loop aborts on.
+      const booted = await boot();
+      current = booted.instance;
+
+      const result = await booted.service.createMany(
+        "pages",
+        titles.map(title => ({
+          title,
+          // Filled in, and without the one field it requires.
+          seo: title === "Bad" ? { note: "only this" } : { metaTitle: "m" },
+        })),
+        { overrideAccess: true }
+      );
+
+      // Nothing committed: not the bad row, and not the good one beside it.
+      const list = await booted.handler.listEntries({
+        collectionName: "pages",
+        overrideAccess: true,
+      });
+      expect(list.data?.docs).toEqual([]);
+      expect(result).toMatchObject({ successful: 0, failed: 2, ids: [] });
+    }
+  );
+
+  it("stores a row whose optional component nobody filled in, without one", async () => {
+    // An empty component counts as none, so what it requires is not asked for.
     const booted = await boot();
     current = booted.instance;
 
     const result = await booted.service.createMany(
       "pages",
       [
-        { title: "Good", seo: { metaTitle: "present" } },
-        { title: "Bad", seo: {} },
+        { title: "Filled", seo: { metaTitle: "present" } },
+        { title: "Empty", seo: {} },
       ],
       { overrideAccess: true }
     );
 
-    expect(result.failed).toBeGreaterThan(0);
-    // Nothing committed: not the bad row, and not the good one before it.
-    const list = await booted.handler.listEntries({
+    expect(result).toMatchObject({ successful: 2, failed: 0, errors: [] });
+    const read = await booted.handler.getEntry({
       collectionName: "pages",
+      entryId: result.ids[1],
       overrideAccess: true,
     });
-    expect(list.data?.docs ?? []).toEqual([]);
+    expect(read.data?.title).toBe("Empty");
+    expect(read.data?.seo ?? null).toBeNull();
   });
 
   it("updateEntryInTransaction persists a field-group value", async () => {
