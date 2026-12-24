@@ -32,9 +32,9 @@ import {
   applyFieldReadAccess,
   type CallerGrants,
 } from "../../shared/lib/field-level-registry";
-
 import {
   assembleSharedStructure,
+  overlayOver,
   splitSharedStructure,
   type SharedStructureShape,
 } from "../i18n/shared-structure";
@@ -563,6 +563,8 @@ function editTime(
  * out-of-date shared fields of one document. Whatever it returns passes every
  * rule together, on exactly the document the save writes.
  *
+ * @param live The value each field would take: its live one for a take, the
+ *   value a discard puts back for a discard. Judged as the save writes it.
  * @param pending The pending change the fields would be taken into.
  * @param applyWriteRules The caller's field write rules, which remove what
  *   they refuse from the data they are handed, at any depth.
@@ -573,17 +575,57 @@ export async function wholeWritableFields(
   pending: Record<string, unknown>,
   applyWriteRules: (data: Record<string, unknown>) => Promise<void>
 ): Promise<string[]> {
-  // Of these fields, those the rules leave as they were on the document
-  // taking all of them would write.
+  // The one document taking the fields would write: the pending change with their values laid
+  // over it.
+  return writableOnEvery(names, fields => [
+    {
+      data: {
+        ...pending,
+        ...Object.fromEntries(fields.map(name => [name, live[name]])),
+      },
+      applyWriteRules,
+    },
+  ]);
+}
+
+/** A document a write's field rules judge, and those rules, as one language asks them. */
+export interface RuledDocument {
+  /** The document as the write would leave it, every sibling a rule may read included. */
+  data: Record<string, unknown>;
+  /** The caller's field write rules, which remove what they refuse from the data, at any depth. */
+  applyWriteRules: (data: Record<string, unknown>) => Promise<void>;
+}
+
+/**
+ * {@link wholeWritableFields} over every document a write is judged on (`documentsFor`, built for
+ * each set of fields it would write): a field passes only where every document's rules leave it as
+ * that document has it. The set is settled the same way, by shrinking and then growing it, each
+ * step judging the whole set on the documents it would write.
+ */
+export async function writableOnEvery(
+  names: readonly string[],
+  documentsFor: (fields: readonly string[]) => readonly RuledDocument[]
+): Promise<string[]> {
+  // Of these fields, those every document's rules leave as they were, judged on copies so a rule
+  // that changes what it is handed changes nothing it is compared with.
   const passing = async (fields: readonly string[]) => {
-    const data = structuredClone({
-      ...pending,
-      ...Object.fromEntries(fields.map(name => [name, live[name]])),
-    });
-    await applyWriteRules(data);
-    return fields.filter(
-      name => name in data && sameSharedValue(data[name], live[name])
-    );
+    const documents = documentsFor(fields);
+    // No document to judge them on: none passes, rather than every one unjudged.
+    if (documents.length === 0) return [];
+    const left = new Set(fields);
+    for (const document of documents) {
+      const data = structuredClone(document.data);
+      await document.applyWriteRules(data);
+      for (const name of fields) {
+        if (
+          !(name in data) ||
+          !sameSharedValue(data[name], document.data[name])
+        ) {
+          left.delete(name);
+        }
+      }
+    }
+    return fields.filter(name => left.has(name));
   };
 
   let taken = [...names];
@@ -719,8 +761,10 @@ export type KeptSharedReason = "may-not-write" | "copy-by-hand";
 
 /**
  * Put back the live value of each shared field a pending change edits (`changed`) that the caller
- * may write (`mayReset`), saved as any save of the change is, so history shows it and a restore
- * can undo it. What it discards is pending work alone: live is untouched, and so is every value of
+ * may write, saved as any save of the change is, so history shows it and a restore can undo it.
+ * The values put back are built first, and the caller's field rules (`applyWriteRules`) judge
+ * those very values, on the pending work they are laid on: a rule reading a sibling value sees
+ * what the save writes, never a value the save does not. What it discards is pending work alone: live is untouched, and so is every value of
  * the change's own language.
  *
  * - A container keeping one structure in every language with text inside (`structured`) takes the
@@ -750,14 +794,30 @@ export async function resetSharedValuesInto(
     pending: Record<string, unknown>;
     createdBy: string | null;
     maxPerDoc?: number | false;
-    mayReset: (
+    /**
+     * Of these fields, those the caller may write with the values they would take (`proposed`),
+     * judged on the documents the save would leave.
+     */
+    writable: (
       fields: string[],
-      pending: Record<string, unknown>
+      proposed: Record<string, unknown>
     ) => Promise<string[]>;
     structured: ReadonlyMap<string, SharedStructureShape>;
     byHand: ReadonlySet<string>;
     keepText: boolean;
-    removeWhenEmpty?: () => Promise<void>;
+    /**
+     * The change as the discard leaves it, with what it must go on holding that is no shared edit:
+     * kept by part, text an earlier release left in the shared part for a language still waiting
+     * without its own. Asked before whether anything is left, so that text is never removed.
+     */
+    keepLeftOver?: (
+      snapshot: Record<string, unknown>
+    ) => Record<string, unknown>;
+    /** Where the change, once saved, would hold nothing of its own: it is removed instead. */
+    removeWhenEmpty?: {
+      holdsNothing: (snapshot: Record<string, unknown>) => boolean;
+      remove: () => Promise<void>;
+    };
   }
 ): Promise<{
   discarded: string[];
@@ -766,7 +826,11 @@ export async function resetSharedValuesInto(
   removed: boolean;
 }> {
   const resettable = args.changed.filter(name => !args.byHand.has(name));
-  const allowed = new Set(await args.mayReset(resettable, args.pending));
+  // The value each field would take, judged and then written as it is.
+  const proposed = Object.fromEntries(
+    resettable.map(name => [name, liveValueFor(name, args)])
+  );
+  const allowed = new Set(await args.writable(resettable, proposed));
   const discarded = resettable.filter(name => allowed.has(name));
   const kept = args.changed
     .filter(name => !discarded.includes(name))
@@ -776,15 +840,16 @@ export async function resetSharedValuesInto(
         ? ("copy-by-hand" as const)
         : ("may-not-write" as const),
     }));
-  const snapshot = { ...args.pending };
-  for (const name of discarded) {
-    snapshot[name] = liveValueFor(name, args);
-  }
+  const reset = { ...args.pending };
+  for (const name of discarded) reset[name] = proposed[name];
   if (discarded.length === 0) {
     return { discarded, kept, versionNo: null, removed: false };
   }
-  if (kept.length === 0 && args.removeWhenEmpty) {
-    await args.removeWhenEmpty();
+  const snapshot = args.keepLeftOver ? args.keepLeftOver(reset) : reset;
+  // Removed only where nothing is left in it: no shared edit, and no value outside the ones a
+  // publish compares (a password, text left in a structure) that differs from live.
+  if (args.removeWhenEmpty?.holdsNothing(snapshot)) {
+    await args.removeWhenEmpty.remove();
     return { discarded, kept, versionNo: null, removed: true };
   }
   const { versionNo } = await storeDraftSave(tx, capture, {
@@ -812,10 +877,19 @@ function liveValueFor(
 ): unknown {
   const shape = args.structured.get(name);
   if (shape === undefined) return args.live[name];
-  const { structure } = splitSharedStructure(args.live[name], shape);
+  const { structure, overlay: liveText } = splitSharedStructure(
+    args.live[name],
+    shape
+  );
   if (!args.keepText) return structure;
+  // The change's own text over the language's live text: a row the change took out comes back
+  // with the text it has live, never empty.
   const { overlay } = splitSharedStructure(args.pending[name], shape);
-  return assembleSharedStructure(structure, [overlay], shape);
+  return assembleSharedStructure(
+    structure,
+    [overlayOver(overlay, liveText, shape)],
+    shape
+  );
 }
 
 /**

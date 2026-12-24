@@ -970,6 +970,8 @@ export class CollectionEntryService extends BaseService {
    *
    * @experimental
    */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async discardSharedChanges(
     params: Parameters<CollectionMutationService["discardSharedChanges"]>[0]
   ): ReturnType<CollectionMutationService["discardSharedChanges"]> {

@@ -355,6 +355,8 @@ export class SingleEntryService extends BaseService {
    *
    * @experimental
    */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async discardSharedChanges(
     params: Parameters<SingleMutationService["discardSharedChanges"]>[0]
   ): ReturnType<SingleMutationService["discardSharedChanges"]> {

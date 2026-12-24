@@ -176,6 +176,12 @@ async function boot(
         fields: [
           text({ name: "title", localized: true }),
           text({ name: "code", localized: false }),
+          // A shared field dora may not write.
+          text({
+            name: "stamp",
+            localized: false,
+            access: { update: ({ user }) => user?.id !== "dora" },
+          }),
           text({
             name: "legalNote",
             localized: false,
@@ -733,6 +739,8 @@ describe.each(getConfiguredTestDialects())(
           expectedVersion: (read.data as { _rev: string })._rev,
           set: { value: "Rewritten" },
           reason: "Renamed across the site",
+          // A rewrite of the live copy under a workflow names a publish without review.
+          withoutReview: { reason: "Renamed across the site" },
         });
 
         expect(await stateOf(app(), partOf("posts", post, "en"))).toMatchObject(
@@ -760,6 +768,8 @@ describe.each(getConfiguredTestDialects())(
           expectedVersion: (read.data as { _rev: string })._rev,
           set: { value: "renumbered" },
           reason: "Codes renumbered",
+          // A rewrite of the live copy under a workflow names a publish without review.
+          withoutReview: { reason: "Codes renumbered" },
         });
 
         expect(await stateOf(app(), partOf("posts", post, "en"))).toMatchObject(
@@ -813,9 +823,11 @@ describe.each(getConfiguredTestDialects())(
        * per-language storage. English is published last, so its approval names its own newest
        * version, with no other language's shared values laid over it.
        */
+      let bob: Awaited<ReturnType<typeof person>>;
+
       async function approvedInBoth(): Promise<string> {
         await boot(dialect, { perLanguageStorage: true });
-        const bob = await person(app(), "bob", [["sign-off", "posts"]]);
+        bob = await person(app(), "bob", [["sign-off", "posts"]]);
         const post = await entry(app(), "posts");
         await save(
           "posts",
@@ -855,6 +867,87 @@ describe.each(getConfiguredTestDialects())(
             part
           ).toMatchObject({ stage: "legal", approval: null });
         }
+      });
+
+      /** The shared part held through Spanish (`held`), its review approved by bob. */
+      async function sharedPartApproved(
+        post: string,
+        held: Record<string, unknown> = { code: "X-2" }
+      ): Promise<void> {
+        await save("posts", post, held, { locale: "es" });
+        await seedState(app(), partOf("posts", post, null), "legal", {
+          enteredBy: "alice",
+          definitionHash: HASH,
+        });
+        await take("posts", post, null, "clear", bob);
+        expect(
+          (await stateOf(app(), partOf("posts", post, null)))?.approval
+        ).not.toBeNull();
+      }
+
+      const discardSharedIn = (post: string, locale: string) =>
+        handlerOf(app())
+          .getEntryService()
+          .discardSharedChanges({
+            collectionName: "posts",
+            entryId: post,
+            locale,
+            overrideAccess: true,
+            version: { _overwrite: true },
+          });
+
+      // Discarded whole, the shared part's draft goes as a discard of it does: its review closes
+      // with it, as a discard of the shared part closes it.
+      it("closes the shared part's review when a discard leaves its draft empty", async () => {
+        const post = await approvedInBoth();
+        await sharedPartApproved(post);
+
+        const discarded = await discardSharedIn(post, "es");
+        expect(discarded).toMatchObject({
+          success: true,
+          data: { discarded: ["code"] },
+        });
+        expect(await stateOf(app(), partOf("posts", post, null))).toBeNull();
+        const shared = await new VersionsRepository(
+          app().adapter
+        ).findWorkingDraft(
+          { scopeKind: "collection", scopeSlug: "posts", entryId: post },
+          null
+        );
+        expect(shared).toBeUndefined();
+      });
+
+      // A discard that leaves something in the shared part's draft saves it, a save like any other:
+      // the approval it changed is withdrawn, and the review stays.
+      it("withdraws the shared part's approval when a discard saves its draft", async () => {
+        const post = await approvedInBoth();
+        // A second shared edit, which the discarding caller may not write, stays in the draft.
+        await sharedPartApproved(post, { code: "X-2", stamp: "held" });
+        await person(app(), "dora", [["update", "posts"]]);
+
+        const discarded = await handlerOf(app())
+          .getEntryService()
+          .discardSharedChanges({
+            collectionName: "posts",
+            entryId: post,
+            locale: "es",
+            user: { id: "dora" },
+            overrideAccess: false,
+            version: { _overwrite: true },
+          });
+        expect(discarded).toMatchObject({
+          success: true,
+          data: {
+            discarded: ["code"],
+            kept: [{ field: "stamp", reason: "may-not-write" }],
+          },
+        });
+        expect(await stateOf(app(), partOf("posts", post, null))).toMatchObject(
+          {
+            stage: "legal",
+            approval: null,
+          }
+        );
       });
 
       // A held edit to one language's own text reaches no other language.

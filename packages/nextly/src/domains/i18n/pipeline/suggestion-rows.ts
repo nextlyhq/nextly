@@ -277,20 +277,25 @@ function stepsHeld(steps: readonly UnitSegment[]): readonly UnitSegment[] {
  * id.
  */
 function draftHoldsRow(value: unknown, steps: readonly UnitSegment[]): boolean {
-  let from: unknown = value;
-  for (const step of steps) {
-    if ("node" in step) return true;
-    const level = parsedValue(from);
-    const at = "row" in step ? step.row : step.field;
-    if (Array.isArray(level)) {
-      const index = rowKeys(level).indexOf(at);
-      if (index === -1) return false;
-      from = level[index];
-    } else if (isPlainObject(level) && Object.hasOwn(level, at)) {
-      from = level[at];
-    } else return false;
+  const [step, ...rest] = steps;
+  if (step === undefined || "node" in step) return true;
+  const level = parsedValue(value);
+  const at = "row" in step ? step.row : step.field;
+  if (Array.isArray(level)) {
+    const index = rowKeys(level).indexOf(at);
+    return index !== -1 && draftHoldsRow(level[index], rest);
   }
-  return true;
+  if (!isPlainObject(level)) return false;
+  if (Object.hasOwn(level, at)) return draftHoldsRow(level[at], rest);
+  // A language's held text of a field group holding one instance is kept by the instance's id
+  // (`heldOverlayOf`). A suggestion's address names no instance, so the draft holds what it leads
+  // to where any instance's text does, as a held draft's records are kept.
+  return Object.values(level).some(
+    entry =>
+      isPlainObject(entry) &&
+      Object.hasOwn(entry, at) &&
+      draftHoldsRow(entry[at], rest)
+  );
 }
 
 /** A document's working draft, as it is stored. */

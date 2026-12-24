@@ -928,6 +928,13 @@ export function SingleForm({
   const expectOwnChange = useCallback((made: string): void => {
     ownSave.current.made = made;
   }, []);
+  // Whether `made` is, or may be, this editor's own write: a save on its way,
+  // or a restore of theirs. Read when the lock asks, never captured.
+  const ownWriteOf = useCallback(
+    (made: string) =>
+      ownSave.current.inFlight || isVersionMade(ownSave.current.made, made),
+    []
+  );
   // The version the copy on screen started from, sent with every write, and
   // the conflict a write refused because the Single changed since opens; the
   // same rules as the entry editor's.
@@ -1140,6 +1147,9 @@ export function SingleForm({
     // when someone else changes the Single. Only where the editor can load
     // the latest copy: one that cannot would say it shows what it does not.
     version: latest ? version.startedFrom : undefined,
+    // The editor's own save, which a beat can name before the save answers, or
+    // a restore of theirs, is never told as someone else's change.
+    ownWrite: ownWriteOf,
   });
   // Drawn whole: the outline stays until the claim says who holds the Single
   // and the parts' started reads are in, briefly at most, as the entry

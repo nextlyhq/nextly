@@ -19,7 +19,7 @@ export const one = (value: unknown): Doc | undefined =>
 export async function documentRequests(
   t: TestNextly,
   person?: string,
-  /** The key's scope: the person's whole access by default, or reads alone. */
+  /** The key's scope: every permission the person holds, or reads alone. */
   tokenType: "full-access" | "read-only" = "full-access"
 ) {
   const { key } = await t

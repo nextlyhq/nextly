@@ -552,11 +552,13 @@ export async function readEntityReviewStates(
 
 /**
  * The review states of every document of a collection or Single other than those `attached`
- * names, in one read: the states a workflow no longer covers.
+ * names, in one read: the states a workflow no longer covers. Where `conditions` are given, only
+ * the states that also meet them (one document's, for a restore); none leaves the read as it is.
  */
 export async function readReviewStatesOutside(
   db: ReviewStatesDb,
-  attached: { collections: readonly string[]; singles: readonly string[] }
+  attached: { collections: readonly string[]; singles: readonly string[] },
+  conditions: readonly WhereCondition[] = []
 ): Promise<ReviewState[]> {
   // An empty list names no scope, and `NOT IN ()` is no condition every dialect accepts.
   const outside = (
@@ -570,13 +572,16 @@ export async function readReviewStatesOutside(
         : []),
     ],
   });
+  const scopes: WhereClause = {
+    or: [
+      outside("collection", attached.collections),
+      outside("single", attached.singles),
+    ],
+  };
   const rows = await db.select<ReviewStateRow>(REVIEW_STATES_TABLE, {
-    where: {
-      or: [
-        outside("collection", attached.collections),
-        outside("single", attached.singles),
-      ],
-    },
+    // Wrapped only where there is something to add, so a read without conditions stays the one
+    // a deploy has always run.
+    where: conditions.length === 0 ? scopes : { and: [scopes, ...conditions] },
   });
   return rows.map(fromRow);
 }
@@ -602,7 +607,8 @@ export async function readReviewStateScopes(db: {
 
 /**
  * Points every review state of a collection or Single written under `from` at the definition
- * hash `to`, leaving the rest of each row as it is. Answers how many moved.
+ * hash `to`, leaving the rest of each row as it is. Answers how many moved. Where `conditions`
+ * are given, only the states that also meet them (one document's, for a restore).
  */
 export function restampReviewStates(
   db: ReviewStatesDb,
@@ -610,7 +616,8 @@ export function restampReviewStates(
   from: string,
   to: string,
   /** The slug of the workflow the states are written under, as the caller judged it. */
-  workflow: string | null
+  workflow: string | null,
+  conditions: readonly WhereCondition[] = []
 ): Promise<number> {
   return db.updateCount(
     REVIEW_STATES_TABLE,
@@ -624,6 +631,7 @@ export function restampReviewStates(
         { column: "scopeKind", op: "=", value: entity.scopeKind },
         { column: "scopeSlug", op: "=", value: entity.scopeSlug },
         { column: "definitionHash", op: "=", value: from },
+        ...conditions,
       ],
     }
   );
@@ -636,12 +644,14 @@ export function restampReviewStates(
  *
  * Such a state reads as the current workflow's, so its approval stands; stamped, a later change to
  * a workflow of another slug finds it written under this one and withdraws it, though the two
- * definitions hash alike. A state that records a slug is never touched.
+ * definitions hash alike. A state that records a slug is never touched. Where `conditions` are
+ * given, only the states that also meet them (one document's, for a restore).
  */
 export function adoptUnstampedReviewStates(
   db: ReviewStatesDb,
   entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
-  workflow: string
+  workflow: string,
+  conditions: readonly WhereCondition[] = []
 ): Promise<number> {
   return db.updateCount(
     REVIEW_STATES_TABLE,
@@ -651,6 +661,7 @@ export function adoptUnstampedReviewStates(
         { column: "scopeKind", op: "=", value: entity.scopeKind },
         { column: "scopeSlug", op: "=", value: entity.scopeSlug },
         { column: "workflow", op: "IS NULL", value: null },
+        ...conditions,
       ],
     }
   );
