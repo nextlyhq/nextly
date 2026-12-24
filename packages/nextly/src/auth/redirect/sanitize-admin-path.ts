@@ -42,7 +42,50 @@ export const DEFAULT_ADMIN_PATH = "/admin";
  * sanitizing it again returns it unchanged.
  */
 export function sanitizeAdminPath(next: string | null | undefined): string {
-  if (typeof next !== "string" || next.length === 0) return DEFAULT_ADMIN_PATH;
+  const destination = sameOriginPath(next);
+  if (destination === null) return DEFAULT_ADMIN_PATH;
+
+  // Judged on the path alone so a query or fragment cannot smuggle the
+  // decision. `/adminx` shares a prefix with `/admin` and is a different place
+  // entirely.
+  const { path } = destination;
+  if (
+    path !== DEFAULT_ADMIN_PATH &&
+    !path.startsWith(`${DEFAULT_ADMIN_PATH}/`)
+  ) {
+    return DEFAULT_ADMIN_PATH;
+  }
+  return destination.address;
+}
+
+/**
+ * Reduce a caller-supplied destination to a safe path on this site, the
+ * admin or any other page, or `null` where it is not one.
+ *
+ * The same rule {@link sanitizeAdminPath} holds a destination to, without
+ * requiring the admin panel: a path on this origin, never a URL, normalized as
+ * the browser will follow it. Only the sign-in page's return address reads
+ * it, so a page outside the admin (a staff-only page of the site) can send a
+ * signed-out browser to sign in and back. Every other caller keeps the admin
+ * rule.
+ *
+ * `null` rather than a default: a return address that isn't one is dropped,
+ * and the sign-in lands where it would with none.
+ */
+export function sanitizeSitePath(
+  next: string | null | undefined
+): string | null {
+  return sameOriginPath(next)?.address ?? null;
+}
+
+/**
+ * `next` as a path on this origin, normalized, with its path apart from its
+ * query and fragment; `null` where it is not one. What both rules above share.
+ */
+function sameOriginPath(
+  next: string | null | undefined
+): { path: string; address: string } | null {
+  if (typeof next !== "string" || next.length === 0) return null;
 
   // A control character (NUL, CR, LF, tab, DEL) can truncate a Location header
   // or split it into a second one, and the URL parser strips tab, CR and LF
@@ -54,17 +97,17 @@ export function sanitizeAdminPath(next: string | null | undefined): string {
   // lost to an editor or a copy, and the comparison says what it means.
   for (let i = 0; i < next.length; i++) {
     const code = next.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return DEFAULT_ADMIN_PATH;
+    if (code <= 0x1f || code === 0x7f) return null;
   }
 
   // Must be a rooted path.
-  if (!next.startsWith("/")) return DEFAULT_ADMIN_PATH;
+  if (!next.startsWith("/")) return null;
 
   // `//host` and `/\host` are both authority-relative: the browser reads them
   // as another origin, so neither is a path however much it looks like one.
   if (next.length > 1) {
     const second = next[1];
-    if (second === "/" || second === "\\") return DEFAULT_ADMIN_PATH;
+    if (second === "/" || second === "\\") return null;
   }
 
   // NORMALIZED before it is judged, by the parser the browser uses. It
@@ -76,24 +119,16 @@ export function sanitizeAdminPath(next: string | null | undefined): string {
   try {
     parsed = new URL(next, base);
   } catch {
-    return DEFAULT_ADMIN_PATH;
+    return null;
   }
   // Checked rather than assumed: the checks above are what make another
   // origin impossible, and this is what notices if one of them is wrong.
-  if (parsed.origin !== base) return DEFAULT_ADMIN_PATH;
-
-  // Judged on the path alone so a query or fragment cannot smuggle the
-  // decision. `/adminx` shares a prefix with `/admin` and is a different place
-  // entirely.
-  const path = parsed.pathname;
-  if (
-    path !== DEFAULT_ADMIN_PATH &&
-    !path.startsWith(`${DEFAULT_ADMIN_PATH}/`)
-  ) {
-    return DEFAULT_ADMIN_PATH;
-  }
+  if (parsed.origin !== base) return null;
 
   // The normalized form, not the input: returning the original would hand the
   // browser a string it still has to resolve, which is where the gap was.
-  return `${path}${parsed.search}${parsed.hash}`;
+  return {
+    path: parsed.pathname,
+    address: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+  };
 }

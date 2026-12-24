@@ -22,6 +22,13 @@ export {
 } from "./jwt/claims";
 
 export { getSession, type GetSessionResult } from "./session/get-session";
+// A page of the site, outside the admin, telling a signed-in staff member
+// (read-only; never a session). @experimental until that feature is complete.
+export {
+  getSignedInStaff,
+  redirectToStaffSignIn,
+  type SignedInStaff,
+} from "./session/signed-in-staff";
 // Where a write made with the session comes from, for a project's own route
 // that reads the session: the check Nextly's REST API asks of every write.
 export { checkSessionWriteOrigin } from "./csrf/cross-site-session-write";

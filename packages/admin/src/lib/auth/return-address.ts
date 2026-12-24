@@ -10,11 +10,16 @@
  * `next` is in the query string, where anyone can write a link, so it is held
  * to core's rule for where the admin may send a browser after sign-in
  * (`sanitizeAdminPath`), the one the server holds a sign-in's own destination
- * to.
+ * to; or, for a page of the site outside the admin, to core's rule for a path
+ * on this site (`sanitizeSitePath`). Either way never another origin.
  *
  * @module lib/auth/return-address
  */
-import { DEFAULT_ADMIN_PATH, sanitizeAdminPath } from "nextly/admin-path";
+import {
+  DEFAULT_ADMIN_PATH,
+  sanitizeAdminPath,
+  sanitizeSitePath,
+} from "nextly/admin-path";
 
 import { PUBLIC_ROUTE_PATHS, ROUTES } from "@admin/constants/routes";
 
@@ -48,7 +53,19 @@ export function returnAddress(): string | null {
   const asked = new URLSearchParams(search).get("next");
   if (asked === null) return null;
   const address = sanitizeAdminPath(asked);
-  if (address === DEFAULT_ADMIN_PATH) return null;
+  if (address === DEFAULT_ADMIN_PATH) {
+    // Not an admin page: a page of the site itself, such as a staff-only one
+    // that sent a signed-out browser here (`redirectToStaffSignIn`), held to
+    // core's rule for a path on this site (`sanitizeSitePath`). The admin
+    // root itself, and anything that is no path here, still carry none.
+    const sitePath = sanitizeSitePath(asked);
+    if (sitePath === null) return null;
+    const { pathname } = new URL(sitePath, window.location.origin);
+    const inAdmin =
+      pathname === DEFAULT_ADMIN_PATH ||
+      pathname.startsWith(`${DEFAULT_ADMIN_PATH}/`);
+    return inAdmin ? null : sitePath;
+  }
   const { pathname: target } = new URL(address, window.location.origin);
   return isPublicPage(target) ? null : address;
 }

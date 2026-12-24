@@ -19,8 +19,8 @@ import type { NextlyError } from "../../errors/nextly-error";
 
 import { DEFAULT_ADMIN_PATH, sanitizeAdminPath } from "./sanitize-admin-path";
 
-/** The admin's sign-in page. */
-const SIGN_IN_PATH = `${DEFAULT_ADMIN_PATH}/login`;
+/** The admin's sign-in page, which every way to it names. */
+export const SIGN_IN_PATH = `${DEFAULT_ADMIN_PATH}/login`;
 
 /**
  * Whether the request is a browser opening a page in a tab or window, read

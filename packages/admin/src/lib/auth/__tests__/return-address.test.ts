@@ -4,7 +4,9 @@
  * callback reached with an expired session, say) and asked to come back.
  *
  * The address arrives in the query string, which anyone can write into a
- * link, so it is held to the admin by core's own rule before it is followed.
+ * link, so it is held to core's own rules before it is followed: an admin
+ * page, or a page of the site outside the admin (a staff-only page that sent
+ * a signed-out browser to sign in), and never another origin.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -48,12 +50,30 @@ describe("returnAddress", () => {
     ["another site", "https://elsewhere.example/admin"],
     ["an address without a scheme", "//elsewhere.example/admin"],
     ["a backslash that reads as another site", "/\\elsewhere.example"],
-    ["a page outside the admin", "/account"],
     ["the sign-in page itself", `${ROUTES.LOGIN}?next=/admin/x`],
     ["the admin root, where sign-in goes anyway", "/admin"],
   ])("is none for %s", (_, next) => {
     signInReturningTo(next);
     expect(returnAddress()).toBeNull();
+  });
+
+  it.each([
+    ["a page of the site outside the admin", "/account", "/account"],
+    [
+      "one with its query and fragment",
+      "/members/area?tab=1#top",
+      "/members/area?tab=1#top",
+    ],
+    [
+      "one normalized as the browser follows it",
+      "/members/a/../b",
+      "/members/b",
+    ],
+  ])("is %s, the way back for a staff-only page", (_, next, expected) => {
+    // A page of the site may send a signed-out browser here to sign in and
+    // come back; it is held to core's rule for a path on this site.
+    signInReturningTo(next);
+    expect(returnAddress()).toBe(expected);
   });
 
   it("is none when nothing was asked", () => {
