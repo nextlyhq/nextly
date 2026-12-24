@@ -9,11 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import {
-  isPublicEndpoint,
-  parseRestRoute,
-  requiresAuthOnly,
-} from "../route-parser";
+import { parseRestRoute, requiresAuthOnly } from "../route-parser";
 
 describe("the field-group used-by route", () => {
   it("answers GET /field-groups/[slug]/used-by", () => {
@@ -56,7 +52,7 @@ describe("the field-group used-by route", () => {
   );
 
   it("is for a signed-in user, with no specific permission, and never public", () => {
-    expect(isPublicEndpoint("field-groups", "getComponentUsedBy")).toBe(false);
+    // Never public: the router has no public tier, so a signed-in caller is asked at least.
     expect(requiresAuthOnly("field-groups", "getComponentUsedBy")).toBe(true);
   });
 });

@@ -9,7 +9,6 @@ export {
   parseRestRoute,
   getActionFromMethod,
   getActionFromOperation,
-  isPublicEndpoint,
   requiresAuthOnly,
   type ParsedRoute,
 } from "./route-parser";

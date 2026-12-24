@@ -8,11 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import {
-  isPublicEndpoint,
-  parseRestRoute,
-  requiresAuthOnly,
-} from "../route-parser";
+import { parseRestRoute, requiresAuthOnly } from "../route-parser";
 
 const route = (httpMethod: string, path: string) =>
   parseRestRoute(path.split("/").filter(Boolean), httpMethod);
@@ -34,7 +30,8 @@ describe("the address check routes", () => {
     const parsed = route("POST", path);
     expect(parsed.service).toBe(service);
     expect(parsed.method).toBe(method);
-    expect(isPublicEndpoint(service, method)).toBe(false);
+    // Never public: the router has no public tier, so a permission or a signed-in caller is
+    // asked of every route it answers.
     expect(requiresAuthOnly(service, method)).toBe(false);
   });
 
