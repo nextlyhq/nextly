@@ -12573,8 +12573,12 @@ export class CollectionMutationService extends BaseService {
           // locale that was already live. Read under the lock and inside the
           // retry so it reflects the state this publish actually overwrites;
           // what goes live, each language's outcome and the events all read it.
+          // As committed now (`current`), as the locked row is: on MySQL a plain
+          // read answers from the transaction's first snapshot, where a language
+          // another writer published since is still a draft, and the shared part
+          // could be taken down beneath it.
           const priorCompanionStatuses = await this.priorCompanionStatusesOnTx(
-            tx,
+            current,
             {
               companion: companionPublishable ? companion : null,
               collectionName: params.collectionName,

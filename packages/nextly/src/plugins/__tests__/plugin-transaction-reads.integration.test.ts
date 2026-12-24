@@ -167,6 +167,33 @@ async function storedTitle(t: TestNextly, id: string): Promise<unknown> {
   return row["title"];
 }
 
+/**
+ * An entry of LANGUAGES as stored: the shared part's status (the entry's own), then each
+ * language's, read from the tables rather than through a read path that judges them.
+ */
+async function partStates(
+  t: TestNextly,
+  dialect: TestDialect,
+  id: string
+): Promise<Record<string, string>> {
+  const q = (name: string) =>
+    dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+  const table = `dc_${LANGUAGES}`;
+  const [main] = await t.adapter.executeQuery<{ status: string }>(
+    `SELECT ${q("status")} AS status FROM ${q(table)} WHERE ${q("id")} = '${id}'`
+  );
+  const languages = await t.adapter.executeQuery<{
+    locale: string;
+    status: string;
+  }>(
+    `SELECT ${q("_locale")} AS locale, ${q("_status")} AS status FROM ${q(`${table}_locales`)} WHERE ${q("_parent")} = '${id}' ORDER BY ${q("_locale")}`
+  );
+  return {
+    shared: main?.status ?? "",
+    ...Object.fromEntries(languages.map(row => [row.locale, row.status])),
+  };
+}
+
 describe.each(getConfiguredTestDialects())(
   "core-service reads inside a plugin's transaction (integration, %s)",
   dialect => {
@@ -675,6 +702,76 @@ describe.each(getConfiguredTestDialects())(
             "draft B"
           );
         }
+      },
+      60_000
+    );
+
+    // English and the shared part are live, French is a draft when the plugin reads, and another
+    // writer publishes French before the plugin takes the shared part down with English. Taking the
+    // shared part down while a language not chosen stays live is refused, judged under the row
+    // lock on each language's status as committed now; on MySQL, opened REPEATABLE READ by name, a
+    // plain read there would answer from the transaction's first snapshot, where French is still a
+    // draft, and the shared part would go down beneath published French.
+    it.skipIf(dialect === "sqlite")(
+      "keeps the shared part live under a language another writer published after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${LANGUAGES}/entries?locale=en&fallback-locale=none`,
+            { title: "english", status: "published" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${LANGUAGES}/entries/${id}`;
+        await by.ok(
+          by.save(path, "fr", { title: "français", status: "draft" })
+        );
+        const handler = t.getService("collectionsHandler") as unknown as {
+          unpublishAllLocales(p: Record<string, unknown>): Promise<{
+            success: boolean;
+            statusCode?: number;
+            message?: string;
+          }>;
+        };
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(LANGUAGES, id, {
+              as: "system",
+              locale: "fr",
+            }),
+          () =>
+            handler.unpublishAllLocales({
+              collectionName: LANGUAGES,
+              entryId: id,
+              overrideAccess: true,
+              data: { _overwrite: true },
+              parts: { locales: new Set(["en"]), shared: true },
+            })
+        );
+        await run.isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await by.ok(by.publish(path, { locales: ["fr"] }));
+        run.release();
+        // Answered as a refusal, or thrown with the plugin's transaction rolled back.
+        const refusal = (await run.done.then(
+          answer => answer,
+          (error: unknown) => error
+        )) as { success?: boolean; statusCode?: number; message?: string };
+
+        // Nothing went down, and the refusal names French.
+        expect(await partStates(t, dialect, id)).toEqual({
+          shared: "published",
+          en: "published",
+          fr: "published",
+        });
+        expect(refusal.success).not.toBe(true);
+        expect(refusal.statusCode).toBe(409);
+        expect(refusal.message).toContain("fr");
       },
       60_000
     );
