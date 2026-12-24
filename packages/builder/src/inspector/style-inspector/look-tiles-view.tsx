@@ -418,6 +418,14 @@ export function LookTiles({
   // does not hide them.
   const shown = useSettingShown([BLOCK_STYLE_ID], "style");
   if (open && !shown) setOpen(false);
+  // Each opening of the cards is a run of its own: what is chosen while they
+  // are open is what one Undo takes back, so a run from an earlier opening
+  // ends as they open again. Not as they close, so its notice's Undo stays
+  // usable until then.
+  const openCards = (next: boolean): void => {
+    if (next) endRun(keyRun);
+    setOpen(next);
+  };
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
@@ -493,7 +501,7 @@ export function LookTiles({
   return (
     // Found by "Find a setting" and kept by "Set here" as one setting.
     <SettingSlot ids={[BLOCK_STYLE_ID]} tab="style">
-      <AppliedStyleRow name={wornName} open={open} onOpenChange={setOpen}>
+      <AppliedStyleRow name={wornName} open={open} onOpenChange={openCards}>
         <div
           className="nx-look-tiles"
           data-held={held === undefined ? undefined : ""}

@@ -832,6 +832,27 @@ describe("a block style changed from the keyboard", () => {
     expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
   });
 
+  it("starts a new run each time the cards open, so Undo goes back to the style they opened on", () => {
+    const onApply = mountWithNotices(nodeOf("core/button"));
+    // Primary to Secondary from the keyboard, then the cards closed.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    fireEvent.click(changeAppliedStyle());
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+    // Opened again on Secondary, a key steps on to Outline.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Outline ·");
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      {
+        kind: "update",
+        id: "a",
+        patch: { classes: [lookId("core/button", "secondary")] },
+      },
+    ]);
+  });
+
   it("closes the cards when a key chooses the default under Set here", () => {
     // Hero worn, so Set here keeps the row; the default chosen from the
     // keyboard leaves the block nothing of its own, so the row goes, and the
