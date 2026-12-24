@@ -16,6 +16,13 @@ metadata:
 - Always **`patch`** while in alpha.
 - The description is the USER-facing impact, one or two lines, not an
   implementation note.
+- A step someone upgrading must take goes in its own paragraph starting
+  **`**Compatibility:**`**, exactly so. The release notes put that paragraph's
+  entry first, under "Before you upgrade", and their length limit never cuts
+  it. Any other spelling (`## Compatibility`, `**Compatibility.**`,
+  `**Compatibility: the whole sentence**`) prints as an ordinary entry that
+  can be cut, so `check-changesets` refuses it in a changeset the pull request
+  adds or edits.
 - **No changeset** for PRs that touch only tests, CI/workflows, repo docs,
   or other non-published files. When in doubt: does the change alter what a
   user installs from npm? No -> no changeset.
