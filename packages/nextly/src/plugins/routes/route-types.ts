@@ -440,7 +440,8 @@ export interface PluginRoute {
 /**
  * @experimental What a plugin route takes and answers, for the REST API's OpenAPI document.
  * Schemas are JSON Schema objects (OpenAPI 3.1 holds JSON Schema 2020-12), so a plugin needs no
- * schema library of the host's to describe one.
+ * schema library of the host's to describe one. A reference to a part of the schema's own (`#`,
+ * `#/$defs/...`) keeps naming that part where the document places the schema.
  */
 export interface PluginRouteDescription {
   /** One line saying what the route does. */
