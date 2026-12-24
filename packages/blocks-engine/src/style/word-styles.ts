@@ -147,7 +147,6 @@ function isWordStyleSize(value: unknown): value is number {
   );
 }
 
-/** The issues with one stored entry, named by `label`. */
 /** How many of one style's unknown parts are named; the rest are counted. */
 const UNKNOWN_KEYS_NAMED = 5;
 
@@ -157,6 +156,7 @@ const UNKNOWN_KEYS_NAMED = 5;
  */
 const MAX_WORD_STYLE_ISSUES = 100;
 
+/** The issues with one stored entry, named by `label`. */
 function entryIssues(
   entry: Record<string, unknown>,
   at: string,
