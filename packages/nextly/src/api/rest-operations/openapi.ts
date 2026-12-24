@@ -1,0 +1,281 @@
+/**
+ * The OpenAPI 3.1 document of the REST operations, built from the same table the router answers
+ * from (`./table`), so it lists exactly the operations the router answers and none it does not.
+ *
+ * Each operation that is not the admin interface's own (`internal`) becomes one path item
+ * operation: its path parameters from the path's `:name` segments, its query parameters and body
+ * from the zod schemas declared for it, its response envelope, the error envelope every refusal
+ * uses, who may call it, and how settled it is (`x-nextly-stability`). A payload nothing declares
+ * yet is a generic object: the envelopes and errors are exact, the content inside them tightens
+ * as operations declare it.
+ *
+ * Nothing serves or publishes this document yet.
+ *
+ * @module api/rest-operations/openapi
+ * @experimental
+ */
+import { z, type ZodType } from "zod";
+
+import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
+
+import { isValueSegment } from "./match";
+import type { RestAuth, RestEnvelope, RestOperation } from "./operation";
+
+/** An OpenAPI 3.1 document, as plain data. */
+export type OpenApiDocument = Record<string, unknown>;
+
+/** What the document says about where the operations live and what it describes. */
+export interface OpenApiDocumentOptions {
+  /** The document's own version: the package version the operations come from. */
+  readonly version: string;
+  /** The base the operations' paths are under, as the app mounts the router. */
+  readonly serverUrl?: string;
+  readonly title?: string;
+}
+
+/** The mount the scaffolded app gives the router: session cookies are scoped to `/admin`. */
+const DEFAULT_SERVER_URL = "/admin/api";
+
+/** A reference to a component schema. */
+function ref(name: string): { $ref: string } {
+  return { $ref: `#/components/schemas/${name}` };
+}
+
+/** A schema of a JSON object nothing describes further yet. */
+const ANY_OBJECT = { type: "object", additionalProperties: true } as const;
+
+/**
+ * The response envelopes (`api/response-shapes.ts`), as component schemas, by envelope name.
+ * The items, documents and data inside them are generic objects until operations declare them.
+ */
+const ENVELOPE_SCHEMAS: Record<RestEnvelope, Record<string, unknown>> = {
+  list: {
+    type: "object",
+    required: ["items", "meta"],
+    properties: {
+      items: { type: "array", items: ANY_OBJECT },
+      meta: { type: "object", additionalProperties: true },
+    },
+  },
+  document: ANY_OBJECT,
+  mutation: {
+    type: "object",
+    required: ["message", "item"],
+    properties: { message: { type: "string" }, item: ANY_OBJECT },
+  },
+  action: {
+    type: "object",
+    required: ["message"],
+    properties: { message: { type: "string" } },
+    additionalProperties: true,
+  },
+  data: ANY_OBJECT,
+  count: {
+    type: "object",
+    required: ["total"],
+    properties: { total: { type: "integer", minimum: 0 } },
+  },
+  bulk: {
+    type: "object",
+    required: ["message", "items", "errors"],
+    properties: {
+      message: { type: "string" },
+      items: { type: "array", items: ANY_OBJECT },
+      errors: { type: "array", items: ANY_OBJECT },
+    },
+  },
+};
+
+/** The component name of an envelope's schema. */
+function envelopeSchemaName(envelope: RestEnvelope): string {
+  return `${envelope.charAt(0).toUpperCase()}${envelope.slice(1)}Envelope`;
+}
+
+/** The error envelope every refusal answers with, its code one of the codes Nextly defines. */
+const ERROR_SCHEMA = {
+  type: "object",
+  required: ["error"],
+  properties: {
+    error: {
+      type: "object",
+      required: ["code", "message"],
+      properties: {
+        code: { type: "string", enum: Object.keys(NEXTLY_ERROR_STATUS) },
+        message: { type: "string" },
+        requestId: { type: "string" },
+        // Whatever the refusal adds for the caller to act on: its shape depends on the code.
+        data: {},
+      },
+    },
+  },
+};
+
+/**
+ * The two ways a caller signs in: the session cookie a person's sign-in sets, and an API key as a
+ * bearer token.
+ */
+const SECURITY_SCHEMES = {
+  session: { type: "apiKey", in: "cookie", name: "nextly_session" },
+  apiKey: { type: "http", scheme: "bearer" },
+};
+
+/**
+ * Who may call an operation, as OpenAPI's `security` and the permission it asks for: an empty
+ * requirement where a caller with no credential is admitted, the session alone for a person-only
+ * operation, the session or a key otherwise.
+ */
+function securityOf(auth: RestAuth): {
+  security: Record<string, string[]>[];
+  permission?: string;
+} {
+  switch (auth.kind) {
+    case "public":
+      return { security: [{}] };
+    case "person":
+      return { security: [{ session: [] }] };
+    case "signed-in":
+      return { security: [{ session: [] }, { apiKey: [] }] };
+    case "permission": {
+      const target = auth.target === "entity" ? "{entity}" : auth.target;
+      const actions = [auth.action, ...(auth.anyOf ?? [])];
+      const permission = actions.map(action => `${action}-${target}`).join(" or ");
+      return {
+        security: [
+          ...(auth.visitor === true ? [{}] : []),
+          { session: [] },
+          { apiKey: [] },
+        ],
+        permission,
+      };
+    }
+  }
+}
+
+/** A zod schema as JSON Schema, without the dialect marker an embedded schema doesn't carry. */
+function jsonSchemaOf(schema: ZodType): Record<string, unknown> {
+  const { $schema: _dialect, ...rest } = z.toJSONSchema(schema, {
+    io: "input",
+    unrepresentable: "any",
+  });
+  return rest;
+}
+
+/** The OpenAPI path of an operation: its segments, each `:name` as `{name}`. */
+export function openApiPath(path: readonly string[]): string {
+  return `/${path
+    .map(part => (isValueSegment(part) ? `{${part.slice(1)}}` : part))
+    .join("/")}`;
+}
+
+/** The parameters of an operation: its path's values, then its declared query's properties. */
+function parametersOf(operation: RestOperation): Record<string, unknown>[] {
+  const pathParameters = operation.path.filter(isValueSegment).map(part => ({
+    name: part.slice(1),
+    in: "path",
+    required: true,
+    schema: { type: "string" },
+  }));
+  if (operation.query === undefined) return pathParameters;
+  const query = jsonSchemaOf(operation.query);
+  const properties =
+    (query.properties as Record<string, unknown> | undefined) ?? {};
+  const required = new Set((query.required as string[] | undefined) ?? []);
+  return [
+    ...pathParameters,
+    ...Object.entries(properties).map(([name, schema]) => ({
+      name,
+      in: "query",
+      required: required.has(name),
+      schema,
+    })),
+  ];
+}
+
+/** One operation as an OpenAPI operation object. */
+function operationObject(operation: RestOperation): Record<string, unknown> {
+  const { security, permission } = securityOf(operation.auth);
+  const parameters = parametersOf(operation);
+  return {
+    operationId: operation.id,
+    summary: operation.summary,
+    ...(parameters.length === 0 ? {} : { parameters }),
+    ...(operation.body === undefined
+      ? {}
+      : {
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": { schema: jsonSchemaOf(operation.body) },
+            },
+          },
+        }),
+    responses: {
+      "2XX": {
+        description: "The request was carried out.",
+        content: {
+          "application/json": {
+            schema: ref(envelopeSchemaName(operation.envelope)),
+          },
+        },
+      },
+      "4XX": { $ref: "#/components/responses/Refused" },
+      "5XX": { $ref: "#/components/responses/Failed" },
+    },
+    security,
+    ...(permission === undefined ? {} : { "x-nextly-permission": permission }),
+    "x-nextly-stability": operation.stability,
+  };
+}
+
+/**
+ * The OpenAPI 3.1 document of `operations`: every one not marked internal, under the paths and
+ * methods the router answers it at.
+ */
+export function buildOpenApiDocument(
+  operations: readonly RestOperation[],
+  options: OpenApiDocumentOptions
+): OpenApiDocument {
+  const paths: Record<string, Record<string, unknown>> = {};
+  for (const operation of operations) {
+    if (operation.internal === true) continue;
+    const path = openApiPath(operation.path);
+    paths[path] = {
+      ...(paths[path] ?? {}),
+      [operation.verb.toLowerCase()]: operationObject(operation),
+    };
+  }
+  const errorContent = {
+    "application/problem+json": { schema: ref("ErrorEnvelope") },
+  };
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: options.title ?? "Nextly REST API",
+      version: options.version,
+    },
+    servers: [{ url: options.serverUrl ?? DEFAULT_SERVER_URL }],
+    paths,
+    components: {
+      schemas: {
+        ...Object.fromEntries(
+          (Object.keys(ENVELOPE_SCHEMAS) as RestEnvelope[]).map(envelope => [
+            envelopeSchemaName(envelope),
+            ENVELOPE_SCHEMAS[envelope],
+          ])
+        ),
+        ErrorEnvelope: ERROR_SCHEMA,
+      },
+      responses: {
+        Refused: {
+          description: "The request was refused: its error names why.",
+          content: errorContent,
+        },
+        Failed: {
+          description: "The request could not be carried out.",
+          content: errorContent,
+        },
+      },
+      securitySchemes: SECURITY_SCHEMES,
+    },
+  };
+}
