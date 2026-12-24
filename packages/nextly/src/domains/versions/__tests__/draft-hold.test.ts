@@ -6,10 +6,12 @@ import {
 } from "../../i18n/per-language-storage";
 import { text } from "../../../config";
 import {
+  comparedSharedFields,
   inFieldShape,
   mayChangeShared,
   resolveDraftHold,
   type DraftHoldInput,
+  wholeChangeSharedEdits,
 } from "../draft-hold";
 
 // A case that stands in for an earlier release's layout leaves the one every installation runs.
@@ -136,27 +138,84 @@ describe("mayChangeShared", () => {
     { name: "secret", type: "password" },
   ];
   const translatedWhole = new Set(["title"]);
+  /** A collection with Draft/Published, whose `status` is the lifecycle's. */
+  const lifecycle = { status: true };
 
   it("says a save of fields the storage keeps translated whole changes nothing shared", () => {
-    expect(mayChangeShared(fields, new Set(["title"]), translatedWhole)).toBe(
-      false
-    );
+    expect(
+      mayChangeShared(fields, new Set(["title"]), translatedWhole, lifecycle)
+    ).toBe(false);
     // Its status is judged as a publish, its password kept as a hash.
     expect(
-      mayChangeShared(fields, new Set(["status", "secret"]), translatedWhole)
+      mayChangeShared(
+        fields,
+        new Set(["status", "secret"]),
+        translatedWhole,
+        lifecycle
+      )
+    ).toBe(false);
+  });
+
+  // Without a lifecycle, a field named `status` is the document's own, shared where it is stored on
+  // the shared row: a save of it may change a shared value.
+  it("says a save of a status field may change a shared value where there is no lifecycle", () => {
+    const own = [...fields, { name: "status", type: "text" }];
+    expect(
+      mayChangeShared(own, new Set(["status"]), translatedWhole, {
+        status: false,
+      })
+    ).toBe(true);
+    expect(
+      mayChangeShared(own, new Set(["status"]), translatedWhole, lifecycle)
     ).toBe(false);
   });
 
   it("says a text laid out in a group with no name, or links marked translated, may change a shared value", () => {
     expect(
-      mayChangeShared(fields, new Set(["subtitle"]), translatedWhole)
+      mayChangeShared(fields, new Set(["subtitle"]), translatedWhole, lifecycle)
     ).toBe(true);
-    expect(mayChangeShared(fields, new Set(["topics"]), translatedWhole)).toBe(
-      true
-    );
-    expect(mayChangeShared(fields, new Set(["hero"]), translatedWhole)).toBe(
-      true
-    );
+    expect(
+      mayChangeShared(fields, new Set(["topics"]), translatedWhole, lifecycle)
+    ).toBe(true);
+    expect(
+      mayChangeShared(fields, new Set(["hero"]), translatedWhole, lifecycle)
+    ).toBe(true);
+  });
+});
+
+// Without a lifecycle a field named `status` is a value of the document's own, judged as any shared
+// value is; with one it is the lifecycle's, which a publish moves and is judged as a publish.
+describe("comparedSharedFields and wholeChangeSharedEdits", () => {
+  const fields = [
+    { name: "title", type: "text" },
+    { name: "status", type: "text" },
+    { name: "secret", type: "password" },
+  ];
+  const shared = ["status", "secret"];
+
+  it("keeps a status field the document owns among its shared fields, and never a password", () => {
+    expect(comparedSharedFields(shared, fields, { status: false })).toEqual([
+      "status",
+    ]);
+    expect(comparedSharedFields(shared, fields, {})).toEqual(["status"]);
+    expect(comparedSharedFields(shared, fields, { status: true })).toEqual([]);
+  });
+
+  it("names a change to a status field the document owns as a shared edit, and not the lifecycle's", () => {
+    const judged = (entity: unknown) =>
+      wholeChangeSharedEdits({
+        comparison: {
+          shared: ["status"],
+          views: new Map(),
+          live: { status: "open" },
+        },
+        fields,
+        refs: [],
+        change: { status: "closed" },
+        entity,
+      });
+    expect(judged({ status: false })).toEqual(["status"]);
+    expect(judged({ status: true })).toEqual([]);
   });
 });
 
