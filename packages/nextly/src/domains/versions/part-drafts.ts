@@ -106,6 +106,15 @@ export interface PartKeys {
    * In neither set above.
    */
   readonly structured: ReadonlyMap<string, SharedStructureShape>;
+  /**
+   * Of `structured`, those storage splits the same way: each field group, whose rows are its own,
+   * and each container the translations table splits (`translationColumnsOf`), a top-level one. A
+   * container laid out in a group with no name is in `structured` as a held change records it, but
+   * is stored whole on the shared row, its text every language's; a judgement of what a change
+   * shows another language reads it whole (`sharedChangeIn`). Every one of `structured` where
+   * absent.
+   */
+  readonly splitAsStored?: ReadonlySet<string>;
 }
 
 /** What {@link partKeysOf} reads of a field: a container's own fields included. */
@@ -229,7 +238,20 @@ export async function partKeysOf(
   for (const name of [...structured.keys(), ...sharedComponents]) {
     language.delete(name);
   }
+  // The containers the translations table splits into a shared structure and each language's
+  // text: its top-level ones. Field groups keep their own rows wherever they sit.
+  const tableSplits = new Set(
+    translationColumnsOf(fields)
+      .filter(ref => ref.sharedStructure === true)
+      .map(ref => ref.name)
+  );
+  const fieldGroupNames = new Set(componentFields.map(field => field.name));
   return {
+    splitAsStored: new Set(
+      [...structured.keys()].filter(
+        name => fieldGroupNames.has(name) || tableSplits.has(name)
+      )
+    ),
     language,
     shared: new Set([
       ...named
@@ -599,16 +621,38 @@ export function sharedChangeIn(
   change: Readonly<Record<string, unknown>>,
   source: StructureSource
 ): Record<string, unknown> {
+  // As storage keeps each field: a container stored whole on the shared row is shown whole, its
+  // text included, never laid over with the language's older text (`keysAsStored`).
+  const stored = { ...source, keys: keysAsStored(source.keys) };
   const structureOnly = Object.fromEntries(
     Object.entries(change).map(([name, value]) => {
-      const shape = source.keys.structured.get(name);
+      const shape = stored.keys.structured.get(name);
       return [
         name,
         shape ? splitSharedStructure(value, shape).structure : value,
       ];
     })
   );
-  return combinedValues({}, structureOnly, {}, source);
+  return combinedValues({}, structureOnly, {}, stored);
+}
+
+/**
+ * `keys` as storage keeps each field (`splitAsStored`): a container in `structured` that storage
+ * keeps whole on the shared row is the shared part's, its text with it. `keys` itself where
+ * storage splits every one.
+ */
+function keysAsStored(keys: PartKeys): PartKeys {
+  const split = keys.splitAsStored;
+  if (split === undefined) return keys;
+  const whole = [...keys.structured.keys()].filter(name => !split.has(name));
+  if (whole.length === 0) return keys;
+  return {
+    ...keys,
+    structured: new Map(
+      [...keys.structured].filter(([name]) => split.has(name))
+    ),
+    shared: new Set([...keys.shared, ...whole]),
+  };
 }
 
 /** {@link combinedDraft} of each part's values, already read. */
