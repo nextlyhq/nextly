@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import type { SingleEntryService } from "../domains/singles/services/single-entry-service";
 import { SingleRegistryService } from "../domains/singles/services/single-registry-service";
 import type { Logger } from "../shared/types";
 import { createPluginContext, PLUGIN_SERVICE_NAMES } from "./plugin-context";
-import { wrapSinglesForPlugin } from "./plugin-singles";
+import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
+
+/**
+ * The content service, for a test that only lists: asked for, it fails the
+ * test, since a listing must never read a Single's content.
+ */
+const noRead = (): never => {
+  throw new Error("a listing read a Single's content");
+};
 
 /**
  * A registry that records every method reached through it.
@@ -49,7 +58,7 @@ describe("wrapSinglesForPlugin", () => {
     const listSingles = vi.fn().mockResolvedValue({ data: [], total: 0 });
     const registry = { listSingles } as unknown as SingleRegistryService;
 
-    await wrapSinglesForPlugin(registry).list({ source: "code" });
+    await wrapSinglesForPlugin(registry, noRead).list({ source: "code" });
 
     // The ARGUMENT is asserted, not just the call: a wrapper that dropped its
     // options would still be "called once" while silently listing everything.
@@ -63,7 +72,7 @@ describe("wrapSinglesForPlugin", () => {
     // the mistake would be invisible at the call site.
     const { registry, touched } = recordingRegistry();
 
-    await wrapSinglesForPlugin(registry).list();
+    await wrapSinglesForPlugin(registry, noRead).list();
 
     expect(touched).toEqual(["listSingles"]);
   });
@@ -74,7 +83,7 @@ describe("wrapSinglesForPlugin", () => {
     // nowhere would satisfy the other test and still widen the surface.
     const { registry } = recordingRegistry();
 
-    const surface = wrapSinglesForPlugin(registry);
+    const surface = wrapSinglesForPlugin(registry, noRead);
 
     expect(Object.keys(surface)).toEqual(["list"]);
   });
@@ -130,7 +139,7 @@ describe("listing Singles creates nothing", () => {
     const { adapter, ops } = recordingAdapter();
     const registry = new SingleRegistryService(adapter, silentLogger);
 
-    await wrapSinglesForPlugin(registry).list();
+    await wrapSinglesForPlugin(registry, noRead).list();
 
     // Asserted against the whole class of write-shaped names rather than a list
     // of the ones that exist today, so an operation added later is caught by
@@ -157,7 +166,7 @@ describe("listing Singles creates nothing", () => {
     const { adapter, ops } = recordingAdapter();
     const registry = new SingleRegistryService(adapter, silentLogger);
 
-    await wrapSinglesForPlugin(registry).list();
+    await wrapSinglesForPlugin(registry, noRead).list();
 
     expect(ops).toContain("select");
   });
@@ -237,7 +246,10 @@ describe("the published record says what the registry can actually return", () =
       // Survived JSON, so `preview.url` — declared `(doc) => string | null` —
       // is not here any more.
       admin: { preview: {} },
+      schemaHash: "hash-of-the-fields",
       schemaVersion: 1,
+      status: false,
+      localized: false,
       migrationStatus: "applied",
     };
   }
@@ -246,7 +258,7 @@ describe("the published record says what the registry can actually return", () =
     const registry = {
       listSingles: async () => ({ data: [rowAsStored()], total: 1 }),
     } as unknown as SingleRegistryService;
-    const result = await wrapSinglesForPlugin(registry).list();
+    const result = await wrapSinglesForPlugin(registry, noRead).list();
     return result.data[0]!;
   }
 
@@ -280,8 +292,11 @@ describe("the published record says what the registry can actually return", () =
       "fields",
       "id",
       "label",
+      "localized",
+      "schemaHash",
       "slug",
       "source",
+      "status",
     ]);
   });
 });
@@ -311,7 +326,7 @@ describe("a Single with no description", () => {
       }),
     } as unknown as SingleRegistryService;
 
-    const [record] = (await wrapSinglesForPlugin(registry).list()).data;
+    const [record] = (await wrapSinglesForPlugin(registry, noRead).list()).data;
 
     expect(record!.description).toBeUndefined();
     // Asserted separately: `toBeUndefined` passes for a missing key AND for a
@@ -336,7 +351,8 @@ describe("a contributed field carrying its own `fields` option", () => {
         total: 1,
       }),
     } as unknown as SingleRegistryService;
-    return (await wrapSinglesForPlugin(registry).list()).data[0]!.fields;
+    return (await wrapSinglesForPlugin(registry, noRead).list()).data[0]!
+      .fields;
   }
 
   it("drops a non-array `fields` rather than publishing it as a list", async () => {
@@ -416,14 +432,16 @@ describe("what a listed field publishes", () => {
         total: 1,
       }),
     } as unknown as SingleRegistryService;
-    return (await wrapSinglesForPlugin(registry).list()).data[0]!.fields[0]!;
+    return (await wrapSinglesForPlugin(registry, noRead).list()).data[0]!
+      .fields[0]!;
   }
 
   it("carries only the declared members, not everything the registry stored", async () => {
     // `pluginOptions` is documented on `PluginFieldInput` as "Options belonging
     // to the field's own plugin type". Publishing it here hands one plugin's
-    // configuration to a different one, and `admin` and `required` are simply
-    // more than this surface declares.
+    // configuration to a different one, and `admin` is more than this surface
+    // declares. `required` and `localized` are details a collection's record
+    // gives a field too, so they are published.
     const published = await listFirstField({
       name: "title",
       type: "text",
@@ -432,7 +450,12 @@ describe("what a listed field publishes", () => {
       pluginOptions: { apiKey: "private" },
     });
 
-    expect(Object.keys(published).sort()).toEqual(["name", "type"]);
+    expect(Object.keys(published).sort()).toEqual([
+      "localized",
+      "name",
+      "required",
+      "type",
+    ]);
   });
 
   it("omits an absent name rather than writing the key as undefined", async () => {
@@ -480,7 +503,7 @@ describe("pagination passes through to the registry", () => {
       },
     } as unknown as SingleRegistryService;
 
-    const result = await wrapSinglesForPlugin(registry).list({
+    const result = await wrapSinglesForPlugin(registry, noRead).list({
       limit: 1,
       offset: 1,
     });
@@ -489,5 +512,199 @@ describe("pagination passes through to the registry", () => {
     // 7, not 1: the count of matching rows, which is what a caller pages on.
     expect(result.total).toBe(7);
     expect(result.data.map(r => r.slug)).toEqual(["b"]);
+  });
+});
+
+describe("a listed Single's record beside a collection's", () => {
+  // The same field definitions, as a collection's record gives them (its
+  // stored `FieldDefinition`s, verbatim) and as a Single's record gives them.
+  const FIELDS = [
+    {
+      name: "title",
+      type: "text",
+      label: "Title",
+      required: true,
+      localized: true,
+    },
+    {
+      name: "author",
+      type: "relationship",
+      label: "Author",
+      relationTo: "users",
+      localized: false,
+    },
+    {
+      name: "gallery",
+      type: "upload",
+      relationTo: ["media", "documents"],
+      localized: false,
+    },
+    {
+      name: "section",
+      type: "group",
+      label: "Section",
+      localized: false,
+      fields: [
+        {
+          name: "caption",
+          type: "text",
+          label: "Caption",
+          required: false,
+          localized: true,
+        },
+      ],
+    },
+  ];
+
+  function singleRow(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "s1",
+      slug: "homepage",
+      label: "Homepage",
+      tableName: "single_homepage",
+      fields: FIELDS,
+      source: "code",
+      schemaHash: "hash-of-the-fields",
+      schemaVersion: 3,
+      status: true,
+      localized: true,
+      ...overrides,
+    } as unknown as Parameters<typeof toPluginSingleRecord>[0];
+  }
+
+  it("gives every field the details a collection's record gives it", () => {
+    const record = toPluginSingleRecord(singleRow());
+
+    const pairs: Array<[Record<string, unknown>, Record<string, unknown>]> = [];
+    record.fields.forEach((field, index) => {
+      pairs.push([field as Record<string, unknown>, FIELDS[index]!]);
+      (field.fields ?? []).forEach((child, childIndex) => {
+        pairs.push([
+          child as Record<string, unknown>,
+          (FIELDS[index]!.fields ?? [])[childIndex]!,
+        ]);
+      });
+    });
+    expect(pairs).toHaveLength(5);
+    for (const [published, stored] of pairs) {
+      for (const detail of [
+        "name",
+        "type",
+        "label",
+        "required",
+        "localized",
+        "relationTo",
+      ]) {
+        expect(published[detail], `${String(stored.name)}.${detail}`).toEqual(
+          stored[detail]
+        );
+      }
+    }
+  });
+
+  it("carries the Single's own settings and its schema marker", () => {
+    const record = toPluginSingleRecord(singleRow());
+
+    expect(record.localized).toBe(true);
+    expect(record.status).toBe(true);
+    expect(record.schemaHash).toBe("hash-of-the-fields");
+  });
+
+  it("answers whether a field is translated as storage does, not as its flag happens to say", () => {
+    const fields = [
+      { name: "headline", type: "text" },
+      { name: "count", type: "number" },
+      { name: "secret", type: "password", localized: true },
+      { name: "pinned", type: "text", localized: false },
+    ];
+
+    const translated = toPluginSingleRecord(
+      singleRow({ fields, localized: true })
+    ).fields.map(field => field.localized);
+    const shared = toPluginSingleRecord(
+      singleRow({ fields, localized: false })
+    ).fields.map(field => field.localized);
+
+    // A text field translates by default, a number does not, a password
+    // never does, and an explicit flag is honoured.
+    expect(translated).toEqual([true, false, false, false]);
+    // On a Single that is not translated, nothing is.
+    expect(shared).toEqual([false, false, false, false]);
+  });
+});
+
+describe("reading a Single's content", () => {
+  function contentService() {
+    const get = vi.fn().mockResolvedValue({
+      success: true,
+      statusCode: 200,
+      data: { id: "s1", title: "Welcome" },
+    });
+    return { get, entries: () => ({ get }) as unknown as SingleEntryService };
+  }
+  const { registry } = recordingRegistry();
+
+  it("reads through the Singles service as the caller named, and asks it to create nothing", async () => {
+    const { get, entries } = contentService();
+
+    const document = await wrapSinglesForPlugin(registry, entries).get(
+      "homepage",
+      { draft: true, status: "all", depth: 1 },
+      { as: "system", locale: "fr" }
+    );
+
+    expect(document).toEqual({ id: "s1", title: "Welcome" });
+    expect(get).toHaveBeenCalledTimes(1);
+    const [slug, options] = get.mock.calls[0]!;
+    expect(slug).toBe("homepage");
+    expect(options).toMatchObject({
+      overrideAccess: true,
+      locale: "fr",
+      createIfMissing: false,
+      whenAbsent: "default",
+      includeWorkingDraft: true,
+      status: "all",
+      depth: 1,
+    });
+    // The Single's read hooks are never waived for a plugin's read.
+    expect(options).not.toHaveProperty("hookExemptRead");
+  });
+
+  it("reads as a visitor when it names nobody, and leaves the read's own defaults alone", async () => {
+    const { get, entries } = contentService();
+
+    await wrapSinglesForPlugin(registry, entries).get("homepage");
+
+    const [, options] = get.mock.calls[0]!;
+    expect(options).toMatchObject({
+      overrideAccess: false,
+      createIfMissing: false,
+      whenAbsent: "default",
+    });
+    expect(options.user).toBeUndefined();
+    expect(options).not.toHaveProperty("includeWorkingDraft");
+    expect(options).not.toHaveProperty("status");
+    expect(options).not.toHaveProperty("depth");
+  });
+
+  it("answers a refused read as the Singles service's refusal", async () => {
+    const get = vi.fn().mockResolvedValue({
+      success: false,
+      statusCode: 403,
+      message: "Forbidden",
+    });
+    const entries = () => ({ get }) as unknown as SingleEntryService;
+
+    await expect(
+      wrapSinglesForPlugin(registry, entries).get("homepage")
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it("asks a listing-only context nothing of the content service", async () => {
+    const entries = vi.fn(noRead);
+
+    await wrapSinglesForPlugin(registry, entries).list();
+
+    expect(entries).not.toHaveBeenCalled();
   });
 });

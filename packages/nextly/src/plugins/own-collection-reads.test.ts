@@ -275,6 +275,9 @@ describe("ctx.services.ownCollections", () => {
         label: slug,
         fields: [],
         source: "code",
+        localized: false,
+        status: false,
+        schemaHash: `hash-${slug}`,
       };
     }
 

@@ -13,9 +13,10 @@
  * ## Deliberately read-only, and deliberately narrow
  *
  * This exposes the REGISTRY — what Singles are declared and what fields they
- * have — and nothing that reads or writes a Single's content. A plugin that
- * needs a Single's document goes through the ordinary content path, where
- * access rules apply.
+ * have — and one read of a Single's content, `get`, which goes through the
+ * ordinary content path: the Single's access decision, its read hooks and its
+ * field rules, as the caller the plugin names, exactly as a collection read
+ * through `ctx.services.collections` is judged. Nothing here writes.
  *
  * Narrow because the surface is public API: a method added here cannot be
  * withdrawn without breaking an installed plugin, while one omitted can be
@@ -37,15 +38,25 @@
  *
  * @module plugins/plugin-singles
  */
+import { runWithAccessMemo } from "../auth/access/request-memo";
 import { typeHasNestedFields } from "../collections/fields/guards";
+import { createErrorFromSingleResult } from "../direct-api/namespaces/helpers";
+import { isFieldLocalized } from "../domains/i18n/classify-fields";
+import { withCurrentLanguages } from "../domains/i18n/configured-locales";
+import type { SingleEntryService } from "../domains/singles/services/single-entry-service";
 import type {
   ListSinglesOptions,
   SingleRegistryService,
 } from "../domains/singles/services/single-registry-service";
+import type { SingleDocument } from "../domains/singles/types";
+import { NextlyError } from "../errors/nextly-error";
+import type { StatusOption } from "../lib/status-filter";
 import type {
   DynamicSingleRecord,
   SingleSource,
 } from "../schemas/dynamic-singles/types";
+
+import { runAsCalled, type ServiceOpts } from "./service-opts";
 
 /**
  * @public Read-only registry access to the app's Singles.
@@ -69,9 +80,11 @@ import type {
  * and the failure would be a `TypeError` in somebody's plugin rather than a
  * compile error here.
  *
- * Only `name` and `type` are declared, plus `fields` for the container types.
- * Those three survive serialization and are what a consumer looking for a
- * particular field type needs.
+ * Declared: `name` and `type`, `fields` for the container types, and the
+ * details a collection's record also gives a field (its label, whether it is
+ * required, whether it is translated, and what it relates to). Each survives
+ * serialization as plain JSON, and each is published only where the stored
+ * value has the type declared here.
  *
  * Deliberately no index signature. Adding one to keep the remaining options
  * reachable as `unknown` reads as generous and costs more than it gives: a
@@ -103,6 +116,22 @@ export interface SerializedFieldConfig {
    * same rule `fields-payload.ts` applies before walking nested fields.
    */
   fields?: SerializedFieldConfig[];
+  /** The label the admin shows, where the field declares one. */
+  label?: string;
+  /** Whether a value is required, where the field says. */
+  required?: boolean;
+  /**
+   * Whether the field's values are kept per language: false on a Single that
+   * is not translated, and otherwise the field's own `localized` flag, or the
+   * default its type has (text-like types translate, the rest are shared).
+   * Answered by the one rule storage uses (`isFieldLocalized`), so a plugin
+   * reading it reads what is stored, not what a flag happens to say.
+   *
+   * @experimental
+   */
+  localized: boolean;
+  /** What a relationship or upload field points at: one slug, or several. */
+  relationTo?: string | string[];
 }
 
 /**
@@ -150,6 +179,28 @@ export interface PluginSingleRecord {
   fields: SerializedFieldConfig[];
   /** Where it came from: declared in code, built in the UI, or built in. */
   source: SingleSource;
+  /**
+   * Whether the Single is translated: its content is kept per language.
+   *
+   * @experimental
+   */
+  localized: boolean;
+  /**
+   * Whether the Single keeps drafts: a draft and a published state, of which a
+   * visitor reads only the published one.
+   *
+   * @experimental
+   */
+  status: boolean;
+  /**
+   * The schema marker: a hash of the Single's fields, which changes exactly
+   * when they do. The same hash, by the same function, a collection's record
+   * carries, so a plugin keeping an index of both can tell either kind's
+   * schema moved by comparing this one value.
+   *
+   * @experimental
+   */
+  schemaHash: string;
 }
 
 /*
@@ -161,6 +212,34 @@ export interface PluginSingleRecord {
  * omitted can be added once the registry answers a real `Date`; one published
  * cannot be withdrawn.
  */
+
+/**
+ * What a plugin's read of a Single's content may ask for, beside who it reads
+ * as (the `ServiceOpts` after it). The same choices, under the same names, a
+ * Direct API `findSingle` takes, so one idea has one spelling.
+ *
+ * @experimental
+ */
+export interface PluginSingleReadOptions {
+  /**
+   * Answer the pending working draft in place of the live document, where one
+   * exists. Granted only to a reader the Single's own rule lets edit or
+   * publish it, or the system: anyone else, a visitor among them, reads the
+   * published values.
+   *
+   * @default false
+   */
+  draft?: boolean;
+  /**
+   * Which lifecycle states the read may answer, on a Single that keeps
+   * drafts. Absent, the read takes a collection read's default: published
+   * for a visitor and for a person, every state for the system. A visitor's
+   * read is bounded to published content whatever this names.
+   */
+  status?: StatusOption;
+  /** How deep relationships are expanded, as on a collection read. */
+  depth?: number;
+}
 
 /** What a plugin gets back from listing Singles. */
 export interface PluginSinglesResult {
@@ -203,6 +282,28 @@ export interface PluginSinglesService {
    * field type finds it here whether or not anybody has filled it in.
    */
   list(options?: ListSinglesOptions): Promise<PluginSinglesResult>;
+
+  /**
+   * Read a Single's content, as the caller `opts` names: the system, a person
+   * (`as: "user"` with `user`, or a `principal`), or, naming nobody, a
+   * signed-out visitor.
+   *
+   * Judged as a collection read through `ctx.services.collections` is: the
+   * one access decision (the system skips it, as it does there), then the
+   * Single's read hooks and its fields' read rules, which run for every
+   * caller. `opts.locale` and `opts.fallbackLocale` choose the language of a
+   * translated Single; `read` chooses drafts.
+   *
+   * A Single nobody has written to answers its default document, built and
+   * not stored: this read creates nothing.
+   *
+   * @experimental
+   */
+  get(
+    slug: string,
+    read?: PluginSingleReadOptions,
+    opts?: ServiceOpts
+  ): Promise<SingleDocument>;
 }
 
 /**
@@ -230,8 +331,27 @@ export interface PluginSinglesService {
  * Recursive, because a container's children are fields too and inherit the same
  * uncertainty about their own `fields` option.
  */
+/**
+ * A field as the registry stores it, every member this surface may publish
+ * typed `unknown` until the projection below has checked it: the registry's
+ * JSON is the field's declaration, which carries whatever its type or its
+ * plugin put there.
+ */
+interface StoredField {
+  name?: string;
+  type: string;
+  fields?: unknown;
+  label?: unknown;
+  required?: unknown;
+  localized?: unknown;
+  relationTo?: unknown;
+  virtual?: unknown;
+  options?: unknown;
+}
+
 function toSerializedField(
-  field: SerializedFieldConfig
+  field: StoredField,
+  singleLocalized: boolean
 ): SerializedFieldConfig {
   // BUILT from the declared members rather than spread and trimmed. A spread
   // publishes every enumerable property and removes the named one, so the
@@ -239,14 +359,43 @@ function toSerializedField(
   // including `pluginOptions`, which belongs to the field's own plugin and has
   // no business reaching a different one. Constructing means a property is
   // published because it appears here, not because nobody excluded it.
-  const serialized: SerializedFieldConfig = { type: field.type };
+  const serialized: SerializedFieldConfig = {
+    type: field.type,
+    localized: isFieldLocalized(
+      {
+        type: field.type,
+        name: field.name ?? "",
+        ...(typeof field.localized === "boolean"
+          ? { localized: field.localized }
+          : {}),
+        ...(typeof field.virtual === "boolean"
+          ? { virtual: field.virtual }
+          : {}),
+        options: field.options,
+      },
+      singleLocalized
+    ),
+  };
   // Assigned conditionally so an absent name stays absent. Writing `undefined`
   // would put the key in `Object.keys` and in a `in` check while the type says
-  // the member is optional.
+  // the member is optional. Each detail is published only where it holds the
+  // type declared for it, since a contributed field type may store anything.
   if (field.name !== undefined) serialized.name = field.name;
+  if (typeof field.label === "string") serialized.label = field.label;
+  if (typeof field.required === "boolean") serialized.required = field.required;
+  const target = field.relationTo;
+  if (
+    typeof target === "string" ||
+    (Array.isArray(target) && target.every(slug => typeof slug === "string"))
+  ) {
+    serialized.relationTo = target;
+  }
   const nested = field.fields;
   if (typeHasNestedFields(field.type) && Array.isArray(nested)) {
-    serialized.fields = nested.map(toSerializedField);
+    // A nested field is translated by its own flag under the same Single.
+    serialized.fields = nested.map((child: StoredField) =>
+      toSerializedField(child, singleLocalized)
+    );
   }
   return serialized;
 }
@@ -264,16 +413,24 @@ export function toPluginSingleRecord(
     slug: record.slug,
     label: record.label,
     description: record.description ?? undefined,
-    // Assignable without an assertion: `SerializedFieldConfig` declares only
-    // members every `FieldConfig` arm already satisfies. Each field is then
-    // reduced to what this surface can promise about it.
-    fields: record.fields.map(toSerializedField),
+    // Each stored field reduced to what this surface can promise about it.
+    fields: record.fields.map(field =>
+      toSerializedField(field, record.localized === true)
+    ),
     source: record.source,
+    localized: record.localized === true,
+    status: record.status === true,
+    schemaHash: record.schemaHash,
   };
 }
 
 export function wrapSinglesForPlugin(
-  registry: SingleRegistryService
+  registry: SingleRegistryService,
+  /**
+   * The Singles content service a read goes to, resolved on its first use, so
+   * a context that only lists asks nothing of it.
+   */
+  entries: () => SingleEntryService
 ): PluginSinglesService {
   return {
     list: async options => {
@@ -283,5 +440,63 @@ export function wrapSinglesForPlugin(
         total: result.total,
       };
     },
+    get: (slug, read, opts) => readSingleAsCaller(entries, slug, read, opts),
   };
+}
+
+/**
+ * A Single's content, read as the caller `opts` names.
+ *
+ * The caller is resolved by `runAsCalled`, the one rule every plugin service
+ * uses (its roles, its key's scope, its person), and pinned for the read, with
+ * one access memo and one language list for the whole call, as a collection
+ * read through the plugins' services runs. The read itself is the Singles
+ * service's own, so its access decision, read hooks and field rules are the
+ * ones every other reader of the Single meets; nothing here waives them.
+ *
+ * `createIfMissing: false` with `whenAbsent: "default"`: a Single nobody has
+ * written to answers its default document, built and not stored. Without it
+ * the read would insert the Single's row, a first version and a created event,
+ * as a side effect of looking.
+ */
+function readSingleAsCaller(
+  entries: () => SingleEntryService,
+  slug: string,
+  read: PluginSingleReadOptions | undefined,
+  opts: ServiceOpts | undefined
+): Promise<SingleDocument> {
+  return runWithAccessMemo(() =>
+    withCurrentLanguages(() =>
+      runAsCalled(opts, async resolved => {
+        const result = await entries().get(slug, {
+          // Spread rather than named one by one, so every part of the caller
+          // the resolution decided reaches the read: a hand-written list is a
+          // second implementation of what it already answered.
+          ...resolved,
+          createIfMissing: false,
+          whenAbsent: "default",
+          // Named only when the plugin named them, so the read's own defaults
+          // hold otherwise.
+          ...(read?.draft === undefined
+            ? {}
+            : { includeWorkingDraft: read.draft }),
+          ...(read?.status === undefined ? {} : { status: read.status }),
+          ...(read?.depth === undefined ? {} : { depth: read.depth }),
+        });
+        if (!result.success) throw createErrorFromSingleResult(result);
+        if (result.data === undefined) {
+          // A read asked for the default document answers one when none is
+          // stored, so a success without a document is a broken promise from
+          // the read below, not a Single that is missing.
+          throw NextlyError.internal({
+            logContext: {
+              reason: "plugin-single-read-no-document",
+              single: slug,
+            },
+          });
+        }
+        return result.data;
+      })
+    )
+  );
 }

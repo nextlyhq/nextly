@@ -1216,7 +1216,8 @@ export type PluginWorkflowSubmitResult = Awaited<
 >;
 
 /**
- * @experimental Read-only registry access to the app's Singles.
+ * @experimental Read-only access to the app's Singles: the registry's list, and
+ * a read of one Single's content judged as a collection read is.
  *
  * Forwarded here because this package is the supported import surface for a
  * plugin author: a type exported only from `nextly` cannot be named by a plugin
@@ -1227,6 +1228,7 @@ export type {
   PluginSinglesService,
   PluginSinglesResult,
   PluginSingleRecord,
+  PluginSingleReadOptions,
   SerializedFieldConfig,
 } from "nextly";
 

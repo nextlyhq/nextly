@@ -1146,6 +1146,7 @@ export type {
   PluginSinglesService,
   PluginSinglesResult,
   PluginSingleRecord,
+  PluginSingleReadOptions,
   SerializedFieldConfig,
 } from "./plugins/plugin-singles";
 export type { AuthUser } from "./types/auth";

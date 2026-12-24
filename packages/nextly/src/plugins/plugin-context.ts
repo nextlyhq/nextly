@@ -1750,7 +1750,9 @@ export function createPluginContext(
       // exported, so a context built by a caller that never asks about Singles
       // must not require the registry to have been resolved first.
       get singles() {
-        return wrapSinglesForPlugin(getServiceFn("singleRegistryService"));
+        return wrapSinglesForPlugin(getServiceFn("singleRegistryService"), () =>
+          getServiceFn("singleEntryService")
+        );
       },
       // Queueing work for later. Lazy like its neighbours above and for the same
       // reason: this module is exported, so a context built by a caller that
