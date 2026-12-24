@@ -1,0 +1,366 @@
+/**
+ * A production start reads its start-up state once and serves later requests
+ * from it, on every configured dialect:
+ *
+ * - **Per-language readiness.** Whether each translated entity's per-language
+ *   table exists is answered from one listing of the database's tables at
+ *   start, and remembered, a missing table included: no request probes a
+ *   per-language table again. Another process migrating the table into place
+ *   is taken up without a restart, within the five seconds a running server
+ *   has to take up a schema change.
+ * - **Registry rows.** The collection, Single and field-group registries are
+ *   read at start, and ten requests after it read none of them.
+ * - **Plugin settings.** A plugin's stored settings are read at start, not on
+ *   ten reads after it, and again only once they have been saved.
+ *
+ * Each case migrates a database of its own as a deployment leaves it (the
+ * harness's development start), removes one translated collection's
+ * per-language table, the state a deployment is in between a release that
+ * made the collection translated and the migration that makes its table, then
+ * starts Nextly in production through `getNextly`. Every statement the driver
+ * is handed is recorded (`record-statements`) and marked with whether a start
+ * was in flight, from before the start until the requests are done.
+ */
+
+// Set before anything reads it (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
+import {
+  recordStatements,
+  type StatementRecorder,
+} from "../../__tests__/helpers/record-statements";
+import {
+  defineCollection,
+  defineConfig,
+  defineSingle,
+  text,
+} from "../../config";
+import { createAdapter } from "../../database/factory";
+import { schemaVersionStoreSql } from "../../domains/schema/schema-version";
+import { shutdownServices } from "../../di/register";
+import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
+import { recordPluginLifecycle } from "../../domains/schema/ownership/plugin-lifecycle-state";
+import { getNextly, shutdownNextly, startSettled } from "../../init";
+import { definePlugin } from "../../plugins/plugin-context";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+} from "../../plugins/test-nextly";
+import { _resetEnvCache } from "../../shared/lib/env";
+import { sanitizeConfig } from "../../shared/types/config";
+import { startInFlight } from "../start-in-flight";
+
+/** A translated collection whose per-language table is removed before the start. */
+const MISSING = "prso_posts";
+/** A translated collection whose per-language table is kept. */
+const KEPT = "prso_pages";
+const companionOf = (slug: string): string => `dc_${slug}_locales`;
+
+const LOCALIZATION = { locales: ["en", "es"], defaultLocale: "en" };
+
+function collections() {
+  return [
+    defineCollection({
+      slug: MISSING,
+      localized: true,
+      fields: [text({ name: "title", localized: true })],
+    }),
+    defineCollection({
+      slug: KEPT,
+      localized: true,
+      fields: [text({ name: "title", localized: true })],
+    }),
+  ];
+}
+
+function singles() {
+  return [
+    defineSingle({
+      slug: "prso_banner",
+      fields: [text({ name: "heading" })],
+    }),
+  ];
+}
+
+/** What a plugin's `ctx.settings` offers the plugin. */
+interface CapturedSettings {
+  get(): Promise<{ port: number }>;
+  set(patch: { port: number }): Promise<unknown>;
+}
+
+/** The fixture plugin's settings, as its `init` was handed them. */
+let captured: CapturedSettings | undefined;
+
+const SETTINGS_PLUGIN = definePlugin({
+  name: "@test/prso-settings",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    settings: z.object({ port: z.number().default(443) }),
+  },
+  init(ctx) {
+    captured = ctx.settings as never;
+  },
+});
+
+/** A statement reading stored plugin settings' values. */
+const READS_SETTINGS =
+  /\bselect\b[\s\S]*\bvalue\b[\s\S]*\bfrom\s+["`]?nextly_plugin_settings["`]?(?!\w)/i;
+
+/** A statement listing the database's tables, as `listTables` sends it. */
+const LISTS_TABLES =
+  /\bfrom\s+(information_schema\.tables|sqlite_master)\b[\s\S]*(base table|type\s*=\s*'table')/i;
+
+/** A statement probing one table by selecting nothing from it. */
+const probesTable = (table: string): RegExp =>
+  new RegExp(`\\bfrom\\s+["\`]?${table}["\`]?\\s+limit\\s+0\\b`, "i");
+
+/** A statement reading a registry: collections, Singles or field groups. */
+const READS_REGISTRY =
+  /\bfrom\s+["`]?(dynamic_collections|dynamic_singles|dynamic_components|dynamic_field_groups)["`]?(?!\w)/i;
+
+/** A database of the test's own, and how to remove it. */
+interface OwnDatabase {
+  url: string;
+  drop(): Promise<void>;
+}
+
+async function ownDatabase(dialect: TestDialect): Promise<OwnDatabase> {
+  if (dialect === "sqlite") {
+    const dir = mkdtempSync(join(tmpdir(), "nextly-prso-"));
+    return {
+      url: `file:${join(dir, "site.db")}`,
+      drop: async () => rmSync(dir, { recursive: true, force: true }),
+    };
+  }
+  return createScratchDatabase(dialect, "nextly_prso");
+}
+
+describe.each(getConfiguredTestDialects())(
+  "a production start reads its start-up state once (%s)",
+  dialect => {
+    let own: OwnDatabase | undefined;
+    let probe: DrizzleAdapter | undefined;
+    let recorder: StatementRecorder | undefined;
+
+    const adapterFor = (url: string): Promise<DrizzleAdapter> =>
+      createAdapter({ type: dialect, url } as Parameters<
+        typeof createAdapter
+      >[0]) as Promise<DrizzleAdapter>;
+
+    afterEach(async () => {
+      recorder?.uninstall();
+      recorder = undefined;
+      await shutdownNextly();
+      await shutdownServices();
+      vi.unstubAllEnvs();
+      _resetEnvCache();
+      await probe?.disconnect().catch(() => undefined);
+      probe = undefined;
+      await own?.drop();
+      own = undefined;
+    });
+
+    const quoted = (table: string): string =>
+      dialect === "mysql" ? `\`${table}\`` : `"${table}"`;
+    /** Where `MISSING`'s per-language table is kept while it is held aside. */
+    const HELD = `${companionOf(MISSING)}_held`;
+
+    /**
+     * A database migrated for the configuration, with `MISSING`'s
+     * per-language table removed, or held aside under another name where
+     * `holdAside` says, and the environment pointed at it.
+     */
+    async function deployed({
+      holdAside = false,
+    }: { holdAside?: boolean } = {}): Promise<string> {
+      own = await ownDatabase(dialect);
+      vi.stubEnv("DB_DIALECT", dialect);
+      vi.stubEnv("DATABASE_URL", own.url);
+      // A production start validates its address before it opens the database.
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+      vi.stubEnv("NODE_ENV", "test");
+      _resetEnvCache();
+      const setup = await adapterFor(own.url);
+      const t = await createTestNextly({
+        adapter: setup as never,
+        localization: LOCALIZATION,
+        collections: collections(),
+        singles: singles(),
+        plugins: [SETTINGS_PLUGIN],
+      });
+      const post = await t.nextly.create({
+        collection: MISSING,
+        data: { title: "Harbour" },
+      });
+      // Its Spanish title, which only its per-language table holds.
+      await t.nextly.update({
+        collection: MISSING,
+        id: String(post.item.id),
+        data: { title: "Puerto" },
+        locale: "es",
+      });
+      await t.nextly.create({ collection: KEPT, data: { title: "About" } });
+      await setup.executeQuery(
+        holdAside
+          ? `ALTER TABLE ${quoted(companionOf(MISSING))} RENAME TO ${quoted(HELD)}`
+          : `DROP TABLE IF EXISTS ${quoted(companionOf(MISSING))}`
+      );
+      // Recorded installed, as `nextly plugins install` leaves it, so a
+      // production start does not refuse it.
+      await recordPluginLifecycle(
+        new SchemaEventsRepository(setup.getDrizzle(), dialect),
+        SETTINGS_PLUGIN.name,
+        { state: "installed" }
+      );
+      await shutdownServices();
+      await setup.disconnect().catch(() => undefined);
+      captured = undefined;
+      return own.url;
+    }
+
+    /** A production start through `getNextly`, every statement recorded. */
+    async function productionStart(url: string) {
+      probe = await adapterFor(url);
+      recorder = await recordStatements(probe, dialect, {
+        context: () => startInFlight() !== null,
+      });
+      vi.stubEnv("NODE_ENV", "production");
+      _resetEnvCache();
+      const nextly = await getNextly({
+        config: sanitizeConfig(
+          defineConfig({
+            localization: LOCALIZATION,
+            collections: collections(),
+            singles: singles(),
+            plugins: [SETTINGS_PLUGIN],
+          })
+        ) as never,
+      });
+      await startSettled();
+      return nextly;
+    }
+
+    /** Ten reads a site's pages make, in both languages, of each kind of entity. */
+    async function tenRequests(
+      nextly: Awaited<ReturnType<typeof productionStart>>
+    ): Promise<void> {
+      for (let round = 0; round < 2; round++) {
+        for (const locale of ["en", "es"] as const) {
+          await nextly.find({
+            collection: MISSING,
+            locale,
+            overrideAccess: true,
+          });
+          await nextly.find({ collection: KEPT, locale, overrideAccess: true });
+        }
+        await nextly.findSingle({ slug: "prso_banner", overrideAccess: true });
+      }
+    }
+
+    const texts = (filter: (call: { context?: unknown }) => boolean) =>
+      (recorder?.calls ?? []).filter(filter).map(call => call.text);
+
+    it("lists the tables once, and probes no missing per-language table, at the start or on any request", async () => {
+      const nextly = await productionStart(await deployed());
+      await tenRequests(nextly);
+
+      const all = texts(() => true);
+      expect(all.filter(text => LISTS_TABLES.test(text))).toHaveLength(1);
+      expect(
+        all.filter(text => probesTable(companionOf(MISSING)).test(text))
+      ).toEqual([]);
+      expect(
+        all.filter(text => probesTable(companionOf(KEPT)).test(text))
+      ).toEqual([]);
+    }, 180_000);
+
+    it("reads the registries at the start, and none of them once it has finished, through the work it leaves and ten requests", async () => {
+      const nextly = await productionStart(await deployed());
+      await tenRequests(nextly);
+
+      // The control: the start itself read them.
+      expect(
+        texts(call => call.context === true).filter(text =>
+          READS_REGISTRY.test(text)
+        )
+      ).not.toEqual([]);
+      // Nothing after it did, the work the start leaves running included.
+      expect(
+        texts(call => call.context === false).filter(text =>
+          READS_REGISTRY.test(text)
+        )
+      ).toEqual([]);
+    }, 180_000);
+
+    it("reads a plugin's stored settings at the start, not on ten reads after it, and again only once they are saved", async () => {
+      await productionStart(await deployed());
+      expect(captured).toBeDefined();
+      // The control: the start read them.
+      expect(
+        texts(call => call.context === true).filter(text =>
+          READS_SETTINGS.test(text)
+        )
+      ).not.toEqual([]);
+
+      const afterStart = recorder!.calls.length;
+      for (let read = 0; read < 10; read++) {
+        expect((await captured!.get()).port).toBe(443);
+      }
+      const settingsReads = (from: number) =>
+        recorder!.calls
+          .slice(from)
+          .map(call => call.text)
+          .filter(text => READS_SETTINGS.test(text));
+      expect(settingsReads(afterStart)).toEqual([]);
+
+      await captured!.set({ port: 8443 });
+      const afterSave = recorder!.calls.length;
+      for (let read = 0; read < 10; read++) {
+        expect((await captured!.get()).port).toBe(8443);
+      }
+      expect(settingsReads(afterSave).length).toBeLessThanOrEqual(1);
+    }, 180_000);
+
+    it("serves a per-language table another process migrated into place, within five seconds, without a restart", async () => {
+      const nextly = await productionStart(await deployed({ holdAside: true }));
+      const spanishTitle = async () =>
+        (
+          (await nextly.find({
+            collection: MISSING,
+            locale: "es",
+            overrideAccess: true,
+          })) as { items: Array<{ title?: unknown }> }
+        ).items[0]?.title;
+      // Before: no per-language table, so the main table's value is served.
+      expect(await spanishTitle()).toBe("Harbour");
+
+      // Another process's migration: the table made, and the schema version
+      // moved by the statement a migration file carries.
+      await probe!.executeQuery(
+        `ALTER TABLE ${quoted(HELD)} RENAME TO ${quoted(companionOf(MISSING))}`
+      );
+      await probe!.executeQuery(schemaVersionStoreSql(dialect));
+
+      await vi.waitFor(
+        async () => expect(await spanishTitle()).toBe("Puerto"),
+        {
+          timeout: 5_000,
+          interval: 250,
+        }
+      );
+    }, 180_000);
+  }
+);
