@@ -852,6 +852,7 @@ describe("how a changeset marks an upgrade step", () => {
       "Changed.\n\n**For plugin authors (compatibility):** run the step.",
     "bold-wrapped.md":
       "Changed.\n\n**Compatibility: older builds\nstop.** Run the step.",
+    "plain.md": "Changed.\n\nCompatibility: a page already saved keeps it.",
   };
   const read = path => withBody(FOLDER[path]);
 

@@ -164,12 +164,14 @@ const QUOTED_LEAD_LENGTH = 60;
  * The places a text marks an upgrade step in a spelling {@link upgradeStepOf}
  * does not read, each quoted from its first line; empty when there are none.
  *
- * Two spellings count: a heading naming compatibility (which the changelog
- * would also read as a heading of its own, splitting the entry), and a
- * paragraph opening in bold that names it some other way than the marker,
- * such as `**Compatibility.**`, `**Compatibility: the whole sentence**` or
- * `**For plugin authors (compatibility):**`. Each would print the step as an
- * ordinary entry, one the cap may drop. The word anywhere else is prose.
+ * Three spellings count: a heading naming compatibility (which the changelog
+ * would also read as a heading of its own, splitting the entry); a paragraph
+ * opening in bold that names it some other way than the marker, such as
+ * `**Compatibility.**`, `**Compatibility: the whole sentence**` or
+ * `**For plugin authors (compatibility):**`; and a paragraph opening with the
+ * word as a plain label, `Compatibility:`, the marker without its bold. Each
+ * would print the step as an ordinary entry, one the cap may drop. The word
+ * anywhere else is prose.
  */
 export function otherUpgradeStepSpellings(text) {
   const leads = [];
@@ -182,7 +184,10 @@ export function otherUpgradeStepSpellings(text) {
   for (const paragraph of paragraphsOf(text)) {
     if (paragraph.startsWith(UPGRADE_STEP_MARKER)) continue;
     const bold = /^(\*\*|__)([\s\S]+?)\1/.exec(paragraph);
-    if (bold && /compatib/i.test(bold[2])) leads.push(paragraph.split("\n")[0]);
+    const plain = /^compatib\w*\s*[:.—–-]/i.test(paragraph);
+    if ((bold && /compatib/i.test(bold[2])) || plain) {
+      leads.push(paragraph.split("\n")[0]);
+    }
   }
   return leads.map(lead =>
     lead.length <= QUOTED_LEAD_LENGTH
