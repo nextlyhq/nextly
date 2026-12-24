@@ -55,8 +55,14 @@ interface UsageCatalog {
     >
   >;
   readonly base_properties: {
-    readonly tools: { readonly required: Properties };
-    readonly site: { readonly required: Properties };
+    readonly tools: {
+      readonly required: Properties;
+      readonly optional: Properties;
+    };
+    readonly site: {
+      readonly required: Properties;
+      readonly optional: Properties;
+    };
   };
 }
 
@@ -129,14 +135,25 @@ const RUN_TEXT: Readonly<Record<string, string>> = {
 };
 
 /**
- * Valid values for a pattern a required property must match, so that only
- * the property under test can be refused. A required pattern with none here
- * stops the check and names it, rather than leaving its event unjudged.
+ * A valid value for each pattern a property must match, so that only the
+ * property under test can be refused, and so the check can show each
+ * optional pattern kept. A pattern with none here stops the check and names
+ * it, rather than leaving its field unjudged.
  */
 const PATTERN_EXAMPLES: Readonly<Record<string, string>> = {
   nextly_version: "1.2.3",
   command: "ai test",
+  error_code: "VALIDATION_ERROR",
+  install_id: "0123456789abcdef0123456789abcdef",
 };
+
+/**
+ * The values some required properties take, so that every optional property
+ * can be kept: the sender keeps `agent` only beside `run_by: "agent"`. A
+ * conditional property this misses is caught by the check that every field
+ * is seen kept.
+ */
+const KEEPING_VALUES: Readonly<Record<string, unknown>> = { run_by: "agent" };
 
 /** A value `spec` allows, for the property `name` of `event`. */
 function validValue(event: string, name: string, spec: PropertySpec): unknown {
@@ -154,7 +171,7 @@ function validValue(event: string, name: string, spec: PropertySpec): unknown {
       const example = PATTERN_EXAMPLES[name];
       if (example === undefined) {
         throw new Error(
-          `give this check a valid example of ${event}.${name}, a required pattern`
+          `give this check a valid example of ${event}.${name}, a pattern`
         );
       }
       return example;
@@ -170,7 +187,7 @@ interface EventAsSent {
   readonly valid: Readonly<Record<string, unknown>>;
 }
 
-/** Every event as each of its sources sends it, the source's base properties included. */
+/** Every event as each of its sources sends it, the source's base properties, required and optional, included. */
 function eventsAsSent(catalog: UsageCatalog): EventAsSent[] {
   return Object.entries(catalog.events).flatMap(([event, spec]) =>
     spec.sources.map(source => {
@@ -182,11 +199,11 @@ function eventsAsSent(catalog: UsageCatalog): EventAsSent[] {
       return {
         event,
         source,
-        properties: { ...required, ...spec.optional },
+        properties: { ...required, ...base.optional, ...spec.optional },
         valid: Object.fromEntries(
           Object.entries(required).map(([name, rule]) => [
             name,
-            validValue(event, name, rule),
+            KEEPING_VALUES[name] ?? validValue(event, name, rule),
           ])
         ),
       };
@@ -242,6 +259,31 @@ function fieldsHoldingRunText(
   );
 }
 
+/**
+ * Every field the check could not see the sender keep, given a value the
+ * field allows: a field it can't see kept, it can't judge, so a run's text
+ * refused there would prove nothing.
+ */
+function fieldsNotSeen(
+  catalog: UsageCatalog,
+  checkEvent: CheckEvent
+): string[] {
+  return eventsAsSent(catalog).flatMap(sent =>
+    Object.entries(sent.properties)
+      .filter(([name, rule]) => {
+        const value = validValue(sent.event, name, rule);
+        const out = checkEvent(sent.source, sent.event, {
+          ...sent.valid,
+          [name]: value,
+        });
+        return (
+          out === null || JSON.stringify(out[name]) !== JSON.stringify(value)
+        );
+      })
+      .map(([name]) => `${sent.source} ${sent.event}.${name}`)
+  );
+}
+
 /** Whether `name` has the word `ai` in it (`ai_task_run`, `ai`, `uses_ai`). */
 const namesAI = (name: string) => /(^|_)ai(_|$)/.test(name);
 
@@ -263,6 +305,11 @@ describe("usage data and an AI run's text", () => {
         aiEvents.includes(field.slice(0, field.indexOf(".")))
       )
     ).toEqual([]);
+  });
+
+  it("sees the sender keep every field, the base's optional ones included", async () => {
+    const { catalog, checkEvent } = await usageData();
+    expect(fieldsNotSeen(catalog, checkEvent)).toEqual([]);
   });
 
   it("finds a run's text fits only the fields Nextly fills from its own lists", async () => {
