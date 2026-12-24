@@ -19,7 +19,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../config";
 import { storedEpochRevision } from "../../__tests__/fixtures/epoch-row";
+import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { documentRequests } from "../../domains/field-groups/__tests__/helpers/document-requests";
+import { setWebhookAuditEnabled } from "../../domains/webhooks/recording-activation";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
 import { definePlugin, type PluginContext } from "../plugin-context";
@@ -33,9 +35,20 @@ import {
 const NOTES = "ptr_notes";
 const HELD = "ptr_held";
 const LANGUAGES = "ptr_languages";
+const TEXTS = "ptr_texts";
+const DELETES = "ptr_deletes";
+
+/** The languages a delete of DELETES was asked in. */
+const deleteAsked: unknown[] = [];
 
 let current: TestNextly | undefined;
+/** What a case set for itself, put back after it. */
+const teardowns: (() => void)[] = [];
+function onTeardown(undo: () => void): void {
+  teardowns.push(undo);
+}
 afterEach(async () => {
+  for (const undo of teardowns.splice(0)) undo();
   vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
@@ -92,6 +105,29 @@ async function boot(
         versions: { drafts: true },
         access: { create: () => true, read: () => true, update: () => true },
         fields: [text({ name: "title" })],
+      }),
+      // Translated, with no lifecycle: every save is written in place, and its event is told the
+      // document it replaced.
+      defineCollection({
+        slug: TEXTS,
+        localized: true,
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [text({ name: "title", localized: true })],
+      }),
+      // Translated, its delete asked in each language the entry holds.
+      defineCollection({
+        slug: DELETES,
+        localized: true,
+        access: {
+          create: () => true,
+          read: () => true,
+          update: () => true,
+          delete: ({ locale }: { locale?: string }) => {
+            deleteAsked.push(locale);
+            return true;
+          },
+        },
+        fields: [text({ name: "title", localized: true })],
       }),
       // Each language published on its own, with drafts: a live language's save is held.
       defineCollection({
@@ -397,6 +433,218 @@ describe.each(getConfiguredTestDialects())(
           expect(outcome).toBeInstanceOf(NextlyError);
           expect(await read(false)).toBe("live");
           expect(await read(true)).toBe("draft B");
+        }
+      },
+      60_000
+    );
+
+    /**
+     * Opens the plugin's transaction on MySQL at REPEATABLE READ by name, reads
+     * the entry there and takes the transaction's snapshot with a read of its
+     * own, then waits at the gate before `then` runs: what another writer
+     * commits meanwhile is after the snapshot.
+     */
+    function afterTheSnapshot<T>(
+      t: TestNextly,
+      ctx: PluginContext,
+      read: () => Promise<unknown>,
+      then: () => Promise<T>
+    ): { isOpen: Promise<void>; release: () => void; done: Promise<T> } {
+      let opened!: () => void;
+      const isOpen = new Promise<void>(resolve => (opened = resolve));
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => (release = resolve));
+      nextTransactionRepeatableRead(t, dialect);
+      const done = ctx.db.transaction(async () => {
+        await read();
+        await t.adapter.transaction((tx: { getDrizzle(): unknown }) =>
+          storedEpochRevision(t.adapter, tx)
+        );
+        opened();
+        await gate;
+        return then();
+      });
+      return { isOpen, release, done };
+    }
+
+    // The document an update replaced is read under its row lock as committed
+    // now: its event's `previous` (and so its diff, and a restore's undo point)
+    // is the French text another writer saved after the transaction's first
+    // read, not the older one in its snapshot.
+    it.skipIf(dialect === "sqlite")(
+      "tells an update the text it replaced when another writer saved it after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        // Every write's event recorded, whether or not an endpoint listens.
+        setWebhookAuditEnabled(true);
+        onTeardown(() => setWebhookAuditEnabled(false));
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${TEXTS}/entries?locale=en&fallback-locale=none`,
+            { title: "english" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${TEXTS}/entries/${id}`;
+        await by.ok(by.save(path, "fr", { title: "A" }));
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(TEXTS, id, {
+              as: "system",
+              locale: "fr",
+            }),
+          () =>
+            ctx.services.collections.updateEntry(
+              TEXTS,
+              id,
+              { title: "C", _overwrite: true },
+              { as: "system", locale: "fr" }
+            )
+        );
+        await run.isOpen;
+        await by.ok(by.save(path, "fr", { title: "B" }));
+        run.release();
+        await run.done;
+
+        const events = await t.adapter.select<{
+          type: string;
+          payload: unknown;
+        }>("nextly_events");
+        const replacedBy = events
+          .filter(event => event.type === "entry.updated")
+          .map(
+            event =>
+              (typeof event.payload === "string"
+                ? JSON.parse(event.payload)
+                : event.payload) as {
+                resource?: { id?: string };
+                data?: { title?: unknown };
+                previous?: { title?: unknown } | null;
+              }
+          )
+          .filter(
+            envelope =>
+              envelope.resource?.id === id && envelope.data?.title === "C"
+          )
+          .map(envelope => envelope.previous?.title);
+        expect(replacedBy).toEqual(["B"]);
+      },
+      60_000
+    );
+
+    // A publish of every language promotes each language's held change, read
+    // under the row lock as committed now: the newer one another writer saved
+    // after the transaction read is published, never consumed unpublished.
+    it.skipIf(dialect === "sqlite")(
+      "publishes the newest held change of every language when another writer saved one after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${LANGUAGES}/entries?locale=en&fallback-locale=none`,
+            { title: "english", status: "published" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${LANGUAGES}/entries/${id}`;
+        await by.ok(by.save(path, "fr", { title: "un", status: "draft" }));
+        await by.ok(by.publish(path, { locales: ["fr"] }));
+        await by.ok(by.save(path, "fr", { title: "draft A" }));
+        const handler = t.getService("collectionsHandler") as unknown as {
+          publishAllLocales(p: Record<string, unknown>): Promise<{
+            success: boolean;
+          }>;
+        };
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(LANGUAGES, id, {
+              as: "system",
+              locale: "fr",
+            }),
+          () =>
+            handler.publishAllLocales({
+              collectionName: LANGUAGES,
+              entryId: id,
+              overrideAccess: true,
+              data: { _overwrite: true },
+            })
+        );
+        await run.isOpen;
+        await by.ok(by.save(path, "fr", { title: "draft B" }));
+        run.release();
+        const outcome = await run.done.then(
+          answer => (answer.success ? "published" : "refused"),
+          () => "refused"
+        );
+
+        const live = (await by.read(path, "fr")).title;
+        // Never A published, and never B lost.
+        expect(live).not.toBe("draft A");
+        if (outcome === "published") {
+          expect(live).toBe("draft B");
+        } else {
+          expect((await by.read(path, "fr", "&draft=true")).title).toBe(
+            "draft B"
+          );
+        }
+      },
+      60_000
+    );
+
+    // A delete is asked in each language the entry holds, and those are read
+    // again under its row lock as committed now: a translation another writer
+    // added after the transaction read is asked about, or the delete refused,
+    // never removed unasked.
+    it.skipIf(dialect === "sqlite")(
+      "asks a delete about a language another writer added after the transaction read it, or refuses it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        const person = await userWhoMay(t, "ptr-deleter", "delete", [DELETES]);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${DELETES}/entries?locale=en&fallback-locale=none`,
+            { title: "english" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${DELETES}/entries/${id}`;
+        deleteAsked.length = 0;
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(DELETES, id, {
+              as: "system",
+            }),
+          () =>
+            ctx.services.collections.deleteEntry(DELETES, id, {
+              as: "user",
+              user: { id: person } as never,
+            })
+        );
+        await run.isOpen;
+        await by.ok(by.save(path, "fr", { title: "français" }));
+        run.release();
+        const outcome = await run.done.then(
+          () => "deleted",
+          (error: unknown) => error
+        );
+
+        if (outcome === "deleted") {
+          expect(deleteAsked).toContain("fr");
+        } else {
+          expect(outcome).toBeInstanceOf(NextlyError);
+          expect((await by.read(path, "fr")).title).toBe("français");
         }
       },
       60_000

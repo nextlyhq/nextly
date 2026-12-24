@@ -6327,8 +6327,11 @@ export class CollectionMutationService extends BaseService {
                   field,
                   structure,
                 })),
+                // The drafts left, as committed now (`lockingReads`).
                 () =>
-                  new VersionsRepository(tx).findAllWorkingDrafts(discardedRef)
+                  new VersionsRepository(
+                    lockingReads(tx, this.dialect)
+                  ).findAllWorkingDrafts(discardedRef)
               );
             }
           }
@@ -6573,11 +6576,15 @@ export class CollectionMutationService extends BaseService {
       params.locale ?? undefined
     );
     if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
-    const pending = await new VersionsRepository(tx).findWorkingDraft(
+    // The pending change and the live row it is taken onto, read as committed now
+    // (`lockingReads`): on MySQL a plain read answers from the transaction's first snapshot,
+    // which may hold an older pending change or live row than the ones this lock guards.
+    const current = lockingReads(tx, this.dialect);
+    const pending = await new VersionsRepository(current).findWorkingDraft(
       ref,
       draftLocale
     );
-    const [row] = await tx
+    const [row] = await current
       .getDrizzle<typeof this.db>()
       .select()
       .from(schema)
@@ -12523,6 +12530,11 @@ export class CollectionMutationService extends BaseService {
           const lockedStatusRaw = (lockedRow as { status?: unknown }).status;
           lockedPreviousStatus =
             typeof lockedStatusRaw === "string" ? lockedStatusRaw : null;
+          // The working drafts this publish promotes, consumes or refuses on, and the parts'
+          // state its value rules judge, read as committed now (`lockingReads`), as the row above
+          // is: on MySQL a plain read answers from the transaction's first snapshot, so the
+          // publish could promote an older draft and consume a newer one saved since.
+          const current = lockingReads(tx, this.dialect);
 
           // A draft held before the `localized-component` rule is read-only:
           // never promoted, and never consumed unwritten by the cleanup below.
@@ -12530,8 +12542,11 @@ export class CollectionMutationService extends BaseService {
           // while one is there; it stays to be copied from and discarded.
           if (
             refusesEarlierDraft &&
-            (await new VersionsRepository(tx).listWorkingDraftLocales(draftRef))
-              .length > 0
+            (
+              await new VersionsRepository(current).listWorkingDraftLocales(
+                draftRef
+              )
+            ).length > 0
           ) {
             throw heldBeforeTheRuleRefusal(
               params.collectionName,
@@ -12607,7 +12622,7 @@ export class CollectionMutationService extends BaseService {
           // shared part's own (kept under no language) only when the shared part moves.
           const pending = promotion
             ? await this.pendingChangesForParts(
-                tx,
+                current,
                 draftRef,
                 params.parts,
                 await this.pendingStructureOf(tx, {
@@ -12696,7 +12711,7 @@ export class CollectionMutationService extends BaseService {
                 },
                 withSharedEdits: judgesSharedEdits,
               },
-              tx
+              current
             );
             const lockedIssues = [
               ...(valueRulesApply
@@ -13084,7 +13099,7 @@ export class CollectionMutationService extends BaseService {
           // back on.
           if (publishes && !promotion) {
             for (const locale of await new VersionsRepository(
-              tx
+              current
             ).listWorkingDraftLocales(draftRef)) {
               // Only the chosen parts' changes, where a publish chooses some.
               if (
@@ -21306,7 +21321,11 @@ export class CollectionMutationService extends BaseService {
           // the working draft, whose undo point the draft save records.
           let captureBeforeRestore: (() => Promise<void>) | undefined;
           if (preUpdateRow) {
-            const stored = await this.storedDocumentOnTx(tx, {
+            // Every part of it read as committed now (`current`): it feeds the update's diff, a
+            // restore's undo snapshot and the live document a promotion is laid over, and on MySQL
+            // a plain read answers from the transaction's first snapshot, which may predate the
+            // values this write replaces.
+            const stored = await this.storedDocumentOnTx(current, {
               row: preUpdateRow as Record<string, unknown>,
               collectionName: params.collectionName,
               entryId: params.entryId,
@@ -24047,7 +24066,13 @@ export class CollectionMutationService extends BaseService {
     >,
     asked: readonly string[]
   ): Promise<CollectionServiceResult | null> {
-    const locked = await this.languagesToDelete({ ...entry, tx });
+    // As committed now (`lockingReads`): on MySQL a plain read answers from the transaction's
+    // first snapshot, where a language added since is missing, and the delete would remove it
+    // unasked.
+    const locked = await this.languagesToDelete({
+      ...entry,
+      tx: lockingReads(tx, this.dialect),
+    });
     const unasked = unaskedLanguages(asked, locked);
     const lost = unaskedLanguages(locked, asked);
     if (unasked.length === 0 && lost.length === 0) return null;
