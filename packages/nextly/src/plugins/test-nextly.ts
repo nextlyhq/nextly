@@ -1116,6 +1116,27 @@ function adminConfigOf(
 }
 
 /**
+ * Register the services as the test's start asks. Where the database was laid
+ * down by `nextly migrate`'s runner (`pluginMigrations`), a production start on
+ * the tables it made: the development push off, and a plugin's schema checked
+ * as an install's start checks it. Otherwise a development start, or a start
+ * to run plugin hooks where `startPurpose` says so.
+ */
+async function startServices(
+  services: Parameters<typeof registerServices>[0],
+  opts: Pick<CreateTestNextlyOptions, "pluginMigrations" | "startPurpose">
+): Promise<void> {
+  if (opts.pluginMigrations !== undefined) {
+    await asProductionStart(() => registerServices(services, { start: true }));
+    return;
+  }
+  await registerServices(
+    services,
+    opts.startPurpose === "plugin-hooks" ? { forPluginHooks: true } : {}
+  );
+}
+
+/**
  * Run `start` with the environment a production start reads: `NODE_ENV` set to
  * production, and the public address a production configuration requires,
  * unless the test set one. Both are put back once the start ends, so the
@@ -1223,17 +1244,7 @@ async function bootServices(
             ? {}
             : { perLanguageStorage: opts.perLanguageStorage }),
         };
-    if (opts.pluginMigrations !== undefined) {
-      // A production start, on the tables `nextly migrate` made: the
-      // development push off, and a plugin's schema checked as an install's
-      // start checks it.
-      await asProductionStart(() => registerServices(services, { start: true }));
-    } else {
-      await registerServices(
-        services,
-        opts.startPurpose === "plugin-hooks" ? { forPluginHooks: true } : {}
-      );
-    }
+    await startServices(services, opts);
   } catch (error) {
     seeding?.settle(error);
     throw namingTestConsentOption(error, opts.pluginConsent);
