@@ -16,7 +16,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import React from "react";
 
+import { openAllPins } from "@admin/components/features/dashboard/all-pins";
+import { toast } from "@admin/components/ui";
 import {
+  invalidatePins,
   type PinTarget,
   useDashboardPins,
   useSetPinned,
@@ -70,6 +73,34 @@ async function pinOnServer(target: PinTarget): Promise<PinAnswer> {
   }
 }
 
+/**
+ * A pin or unpin the server did not save, said in a toast naming what was not
+ * saved: in the server's words where it answered, or a word to try again
+ * where it could not be reached. The limit (a conflict) offers "View all
+ * pins", where a pin can be removed to make room. The row keeps no state of
+ * its own: the pins are read again once the write settles, so it shows what
+ * the server holds.
+ */
+function showNotSaved(name: string, pinned: boolean, error: unknown): void {
+  const what = `${name} was not ${pinned ? "pinned" : "unpinned"}.`;
+  const why = isApiError(error) && error.message ? error.message : "Try again.";
+  const message = `${what} ${why}`;
+  if (isApiError(error) && error.status === 409) {
+    toast.error(message, {
+      action: {
+        label: "View all pins",
+        onClick: event => {
+          // Kept open, so focus can come back to it when the dialog closes.
+          event.preventDefault();
+          openAllPins();
+        },
+      },
+    });
+    return;
+  }
+  toast.error(message);
+}
+
 /** The move of this device's pins, once per page however many panels ask. */
 let moving: Promise<unknown> | null = null;
 
@@ -81,7 +112,11 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
   /** The pinned slugs, oldest pin first. */
   pinned: Set<string>;
   isPinned: (itemId: string) => boolean;
-  togglePin: (itemId: string) => void;
+  /**
+   * Pin or unpin `itemId`; `name`, what the person reads it as, names it in
+   * the toast when the server does not save the choice.
+   */
+  togglePin: (itemId: string, name?: string) => void;
   /**
    * Whether the pins have been read: before then none reads as pinned. A
    * reader that decides by the pins (where Content lands) waits for this.
@@ -93,14 +128,12 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
   const setPinned = useSetPinned();
   const queryClient = useQueryClient();
 
-  // This device's old pins, moved to the server once, then read again.
+  // This device's old pins, moved to the server once, then read again, with
+  // the dashboard's cards: Continue where you left off draws pins from its
+  // own answer, which may have been read before the move.
   React.useEffect(() => {
     moving ??= moveDevicePinsOnce(pinOnServer).then(result => {
-      if (result === "moved") {
-        return queryClient.invalidateQueries({
-          queryKey: ["dashboard", "pins"],
-        });
-      }
+      if (result === "moved") return invalidatePins(queryClient);
       // Tried again on the next load, when the server could not answer.
       if (result === "later") moving = null;
       return undefined;
@@ -122,8 +155,12 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
 
   const { mutate } = setPinned;
   const togglePin = React.useCallback(
-    (itemId: string): void => {
-      mutate({ target: targetOf(kind, itemId), pinned: !pinned.has(itemId) });
+    (itemId: string, name: string = itemId): void => {
+      const wanted = !pinned.has(itemId);
+      mutate(
+        { target: targetOf(kind, itemId), pinned: wanted },
+        { onError: error => showNotSaved(name, wanted, error) }
+      );
     },
     [mutate, kind, pinned]
   );

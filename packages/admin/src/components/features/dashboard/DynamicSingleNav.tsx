@@ -135,7 +135,8 @@ export function DynamicSingleNav({
           collapsed={isCollapsed}
           markKind={markKind}
           pinned={isPinned(single.slug)}
-          onTogglePin={() => togglePin(single.slug)}
+          // Named in a toast, as the row names it, should the pin not save.
+          onTogglePin={() => togglePin(single.slug, singleDisplayName(single))}
         />
       ))}
     </>

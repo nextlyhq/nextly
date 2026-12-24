@@ -68,7 +68,7 @@ export interface ShownPin extends DocumentHeading {
  * by its label and icon. The Content panel's alone; the dashboard lists
  * documents.
  */
-export interface ShownCollectionPin extends DocumentHeading {
+interface ShownCollectionPin extends DocumentHeading {
   targetType: "collection-list";
   targetSlug: string;
   entryId: "";

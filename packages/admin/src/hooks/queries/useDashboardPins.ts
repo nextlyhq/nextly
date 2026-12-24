@@ -117,8 +117,11 @@ export function useDashboardPins() {
   });
 }
 
-/** Read the reader's pins and the dashboard's cards again, after a write. */
-function invalidatePins(queryClient: ReturnType<typeof useQueryClient>) {
+/**
+ * Read the reader's pins and the dashboard's cards again, after a write: a
+ * pin, an unpin, or the move of a device's old pins to the server.
+ */
+export function invalidatePins(queryClient: ReturnType<typeof useQueryClient>) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: DASHBOARD_PINS_KEY }),
     queryClient.invalidateQueries({ queryKey: WIDGET_QUERIES_KEY }),

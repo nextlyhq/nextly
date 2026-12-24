@@ -172,7 +172,9 @@ export function DynamicCollectionNav({
                 onClick={e => {
                   e.preventDefault();
                   e.stopPropagation();
-                  togglePin(collection.name);
+                  // Named in a toast, as the row names it, should the pin
+                  // not save.
+                  togglePin(collection.name, displayName);
                   e.currentTarget.blur();
                 }}
                 // Named for the collection it pins ("Pin Posts").
