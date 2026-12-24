@@ -2,38 +2,85 @@
 // next run, through the one setting in `vitest-module-cache.mjs`, which says
 // why: a cached module keeps importing the file an import used to resolve to.
 //
-// Read from each config's source: loading forty configs would start their
+// Read from each config's parse: loading forty configs would start their
 // plugins. The scan states its reach (nextly's config is among those read) and
 // is shown a config that reads the setting by another path, one that imports
-// it without passing it, and one that passes it under another name.
+// it without passing it, one that passes it under another name, and one that
+// overrides it after passing it.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 
+import {
+  literalText,
+  parseSource,
+  walk,
+} from "@nextlyhq/module-specifiers/parse-source";
 import { describe, expect, it } from "vitest";
 
 import { fsModuleCache } from "./vitest-module-cache.mjs";
 
 const ROOT = join(import.meta.dirname, "..");
 const SETTING = join(ROOT, "scripts", "vitest-module-cache.mjs");
+const NAME = "fsModuleCache";
+
+/** Whether `node` is a property named `fsModuleCache`, in any spelling of the key. */
+const namesSetting = node =>
+  node.type === "Property" &&
+  (node.key.name === NAME || literalText(node.key) === NAME);
+
+/** The object literal the config's `test` key holds, at the top of `defineConfig({ ... })`. */
+function testOptionsOf(program) {
+  let options = null;
+  walk(program, node => {
+    if (
+      options === null &&
+      node.type === "CallExpression" &&
+      node.callee.name === "defineConfig" &&
+      node.arguments[0]?.type === "ObjectExpression"
+    ) {
+      const test = node.arguments[0].properties.find(
+        each => each.type === "Property" && each.key.name === "test"
+      );
+      if (test?.value.type === "ObjectExpression") options = test.value;
+    }
+  });
+  return options;
+}
 
 /**
  * What is wrong with how the config at `file` (relative to the root) takes the
- * setting: not imported from `vitest-module-cache.mjs`, or not passed to
- * `test` as `fsModuleCache`.
+ * setting: not imported as `fsModuleCache` from `vitest-module-cache.mjs`; not
+ * passed to `test` as `fsModuleCache`; or given another value anywhere in the
+ * file, or a spread after it in `test` that could.
  */
 export function moduleCacheProblems(source, file) {
-  const imported = [
-    ...source.matchAll(/^import \{ fsModuleCache \} from "([^"]+)";$/gm),
-  ].map(match => match[1]);
-  const fromSetting = imported.some(
-    specifier => resolve(ROOT, dirname(file), specifier) === SETTING
+  const { program } = parseSource(source, file);
+  const fromSetting = program.body.some(
+    node =>
+      node.type === "ImportDeclaration" &&
+      resolve(ROOT, dirname(file), node.source.value) === SETTING &&
+      node.specifiers.some(
+        each => each.imported?.name === NAME && each.local.name === NAME
+      )
   );
+  const options = testOptionsOf(program)?.properties ?? [];
+  const passed = options.findIndex(
+    each => namesSetting(each) && each.shorthand
+  );
+  let overridden = options
+    .slice(passed + 1)
+    .some(each => each.type === "SpreadElement");
+  walk(program, node => {
+    if (namesSetting(node) && node !== options[passed]) overridden = true;
+  });
   return [
     !fromSetting &&
-      `does not import fsModuleCache from ${relative(join(ROOT, dirname(file)), SETTING)}`,
-    !/^ {2}test: \{\n {4}fsModuleCache,$/m.test(source) &&
-      "does not pass fsModuleCache first in its test options",
+      `does not import ${NAME} from ${relative(join(ROOT, dirname(file)), SETTING)}`,
+    passed === -1 && `does not pass ${NAME} in its test options`,
+    passed !== -1 &&
+      overridden &&
+      `gives ${NAME} another value after the shared one`,
   ].filter(Boolean);
 }
 
@@ -67,32 +114,72 @@ describe("Vitest's module cache", () => {
     expect(problems).toEqual([]);
   });
 
-  it("reports a setting read by another path, one imported and not passed, and one passed under another name", () => {
+  describe("reports a config that", () => {
     const file = "packages/telemetry/vitest.config.ts";
-    const passes =
-      "export default defineConfig({\n  test: {\n    fsModuleCache,\n";
-    expect(
-      moduleCacheProblems(
-        `import { fsModuleCache } from "../scripts/vitest-module-cache.mjs";\n${passes}`,
-        file
-      )
-    ).toEqual([
-      "does not import fsModuleCache from ../../scripts/vitest-module-cache.mjs",
-    ]);
-    expect(
-      moduleCacheProblems(
-        'import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";\nexport default defineConfig({\n  test: {\n    globals: true,\n',
-        file
-      )
-    ).toEqual(["does not pass fsModuleCache first in its test options"]);
-    expect(
-      moduleCacheProblems(
-        'import { fsModuleCache as off } from "../../scripts/vitest-module-cache.mjs";\nexport default defineConfig({\n  test: {\n    fsModuleCache: off,\n',
-        file
-      )
-    ).toEqual([
-      "does not import fsModuleCache from ../../scripts/vitest-module-cache.mjs",
-      "does not pass fsModuleCache first in its test options",
-    ]);
+    const IMPORT =
+      'import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";\n';
+    const config = test =>
+      `${IMPORT}export default defineConfig({ test: { ${test} } });\n`;
+
+    it("passes it as required (the control)", () => {
+      expect(
+        moduleCacheProblems(config("fsModuleCache, globals: true"), file)
+      ).toEqual([]);
+    });
+
+    it("reads the setting by another path", () => {
+      expect(
+        moduleCacheProblems(
+          config("fsModuleCache").replace("../../scripts", "../scripts"),
+          file
+        )
+      ).toEqual([
+        "does not import fsModuleCache from ../../scripts/vitest-module-cache.mjs",
+      ]);
+    });
+
+    it("imports it without passing it, or passes it under another name", () => {
+      expect(moduleCacheProblems(config("globals: true"), file)).toEqual([
+        "does not pass fsModuleCache in its test options",
+      ]);
+      expect(
+        moduleCacheProblems(
+          config("fsModuleCache: off").replace(
+            "{ fsModuleCache }",
+            "{ fsModuleCache as off }"
+          ),
+          file
+        )
+      ).toEqual([
+        "does not import fsModuleCache from ../../scripts/vitest-module-cache.mjs",
+        "does not pass fsModuleCache in its test options",
+      ]);
+    });
+
+    it("overrides it after passing it, by a key, a spread, or a project's own test options", () => {
+      const overridden = [
+        "gives fsModuleCache another value after the shared one",
+      ];
+      expect(
+        moduleCacheProblems(config("fsModuleCache, fsModuleCache: true"), file)
+      ).toEqual(overridden);
+      expect(
+        moduleCacheProblems(
+          config("fsModuleCache, ...{ fsModuleCache: true }"),
+          file
+        )
+      ).toEqual(overridden);
+      expect(
+        moduleCacheProblems(config("fsModuleCache, ...cached"), file)
+      ).toEqual(overridden);
+      expect(
+        moduleCacheProblems(
+          config(
+            'fsModuleCache, projects: [{ test: { name: "a", "fsModuleCache": true } }]'
+          ),
+          file
+        )
+      ).toEqual(overridden);
+    });
   });
 });
