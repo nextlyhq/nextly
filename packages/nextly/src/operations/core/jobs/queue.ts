@@ -70,17 +70,16 @@ export type QueuedJobState = (typeof QUEUED_JOB_STATES)[number];
  * another is due, or a recurring job ran out of attempts and keeps trying on a slow schedule, which
  * no long run has.
  */
-export const QUEUED_JOB_STATE: Readonly<
-  Record<JobDisplayStatus, QueuedJobState>
-> = Object.freeze({
-  waiting: "queued",
-  retrying: "retrying",
-  running: "running",
-  succeeded: "done",
-  stuck: "stuck",
-  failed: "failed",
-  cancelled: "cancelled",
-});
+const QUEUED_JOB_STATE: Readonly<Record<JobDisplayStatus, QueuedJobState>> =
+  Object.freeze({
+    waiting: "queued",
+    retrying: "retrying",
+    running: "running",
+    succeeded: "done",
+    stuck: "stuck",
+    failed: "failed",
+    cancelled: "cancelled",
+  });
 
 /**
  * A queued job as `nextly jobs` reports it: `kind: "job"`, beside a long run's `kind: "run"`.
@@ -193,6 +192,43 @@ function statusesShowing(
 }
 
 /**
+ * How the database is asked for the rows that can show as `statuses`: one status exactly as the
+ * jobs screen narrows to it, the Stuck mark included, so `stuck` never reads every waiting job;
+ * several by the union of their stored states.
+ */
+function narrowingFor(statuses: readonly JobDisplayStatus[]): {
+  states: readonly JobState[];
+  stuck?: "only";
+} {
+  const [only, ...others] = statuses;
+  if (only !== undefined && others.length === 0)
+    return storedNarrowingFor(only);
+  return {
+    states: [
+      ...new Set<JobState>(statuses.flatMap(status => storedStatesFor(status))),
+    ],
+  };
+}
+
+/** One page of the queue's rows in the list's order, narrowed as `narrowing` says. */
+function queueRows(
+  queue: SiteQueue,
+  narrowing: ReturnType<typeof narrowingFor>,
+  limit: number,
+  before: QueuePosition | undefined
+): Promise<JobSummaryRow[]> {
+  return queue.repository.listPage({
+    limit,
+    states: narrowing.states,
+    ...(narrowing.stuck === undefined ? {} : { stuck: narrowing.stuck }),
+    exceptSlugs: [DATA_RUN_JOB_SLUG],
+    ...(before === undefined
+      ? {}
+      : { before: { createdAt: before.at, id: before.id } }),
+  });
+}
+
+/**
  * Up to `limit` queued jobs older than `before`, newest first, of those that show as `state`.
  *
  * Several statuses are stored alike (waiting, retrying, stuck and running are all `pending`, told
@@ -212,32 +248,12 @@ export async function queuedJobsPage(
 ): Promise<ListedQueuedJob[]> {
   const statuses = statusesShowing(input.state);
   if (statuses.length === 0) return [];
-  // One status asks the database exactly as the jobs screen narrows to it, the Stuck mark
-  // included, so `stuck` never reads every waiting job; several take the union of their states.
-  const only = statuses[0];
-  const narrowing =
-    statuses.length === 1 && only !== undefined
-      ? storedNarrowingFor(only)
-      : {
-          states: [
-            ...new Set<JobState>(
-              statuses.flatMap(status => storedStatesFor(status))
-            ),
-          ],
-        };
+  const narrowing = narrowingFor(statuses);
   const now = new Date();
   const found: ListedQueuedJob[] = [];
   let before = input.before;
   for (;;) {
-    const rows = await queue.repository.listPage({
-      limit: input.limit,
-      states: narrowing.states,
-      ...(narrowing.stuck === undefined ? {} : { stuck: narrowing.stuck }),
-      exceptSlugs: [DATA_RUN_JOB_SLUG],
-      ...(before === undefined
-        ? {}
-        : { before: { createdAt: before.at, id: before.id } }),
-    });
+    const rows = await queueRows(queue, narrowing, input.limit, before);
     for (const row of rows) {
       const job = queuedJobOf(row, now, queue.registry);
       if (!statuses.includes(job.status)) continue;
