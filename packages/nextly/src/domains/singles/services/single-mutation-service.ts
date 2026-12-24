@@ -1260,11 +1260,15 @@ export class SingleMutationService extends BaseService {
     singleMeta: DynamicSingleRecord;
     stored: Record<string, unknown>;
     locale: string | undefined;
-    /** The transaction to read the held change on, where the caller holds one. */
+    /**
+     * The transaction every read here runs on, where one is open: the rewrite's own, or a
+     * caller's the save joins (`readBeforeTransaction`). Without one, they run on the pool.
+     */
     tx?: TransactionContext;
   }): Promise<Record<string, unknown>> {
     const { singleMeta, stored } = args;
     const fields = singleMeta.fields ?? [];
+    const executor = args.tx?.getDrizzle();
     // By the rule every read of "the draft" uses, so a pending change no read
     // shows (one held before the Single could no longer hold it) lends the
     // save nothing its writer was not shown.
@@ -1274,7 +1278,7 @@ export class SingleMutationService extends BaseService {
             ...draftDocumentFacts(singleMeta),
             entityKind: "single",
             fields,
-            componentSchemas: await resolveComponentSchemas(fields),
+            componentSchemas: await resolveComponentSchemas(fields, executor),
             includeWorkingDraft: true,
             // A writer who may update the Single may edit it.
             callerMayEdit: true,
@@ -1292,14 +1296,19 @@ export class SingleMutationService extends BaseService {
           },
           overlay.draftLocale,
           stored,
-          singleMeta.fields
+          singleMeta.fields,
+          executor
         )
       : stored;
     const shown = detachData(seen);
     stripPasswordFieldValues(
       shown,
       singleMeta.fields,
-      await passwordReachOf(singleMeta.fields, this.fieldGroupDataService)
+      await passwordReachOf(
+        singleMeta.fields,
+        this.fieldGroupDataService,
+        executor
+      )
     );
     return shown;
   }
@@ -3920,13 +3929,18 @@ export class SingleMutationService extends BaseService {
       const unread = await unreadBy({
         entity: { kind: "single", slug },
         id: documentId,
+        // Read before the Single's transaction, on a caller's where one is open
+        // (`readBeforeTransaction`).
         stored: () =>
-          this.asItsEditorsSeeIt({
-            slug,
-            singleMeta,
-            stored: storedInLanguage,
-            locale: options.locale,
-          }),
+          this.readBeforeTransaction(tx =>
+            this.asItsEditorsSeeIt({
+              slug,
+              singleMeta,
+              stored: storedInLanguage,
+              locale: options.locale,
+              tx,
+            })
+          ),
         fields: fieldConfigs,
         source: this.fieldGroupDataService,
         access: singleWriteAccess,
@@ -3937,16 +3951,21 @@ export class SingleMutationService extends BaseService {
       // change holds as it held them (`keepDeniedFieldGroupsInDraft`).
       // What the Single's rules read the save over: the held change over the
       // live document, where one is kept, which a held save adds to and a
-      // publish puts live. Read only where a rule can read it.
+      // publish puts live. Read only where a rule can read it, before the
+      // Single's transaction, on a caller's where one is open
+      // (`readBeforeTransaction`).
       const ruleEntry = hasFieldAccessRule("single", slug, "update")
         ? {
             ...storedForAccess,
-            ...(await this.asItsEditorsSeeIt({
-              slug,
-              singleMeta,
-              stored: storedInLanguage,
-              locale: options.locale,
-            })),
+            ...(await this.readBeforeTransaction(tx =>
+              this.asItsEditorsSeeIt({
+                slug,
+                singleMeta,
+                stored: storedInLanguage,
+                locale: options.locale,
+                tx,
+              })
+            )),
           }
         : undefined;
       const { storedPaths, storedValues, putBack } =
