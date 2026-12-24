@@ -332,6 +332,16 @@ describe.each(getConfiguredTestDialects())(
         expect((await captured!.get()).port).toBe(8443);
       }
       expect(settingsReads(afterSave).length).toBeLessThanOrEqual(1);
+
+      // Another copy of the app saves: the row changes in the database, and
+      // nothing in this process is told. It is read within the interval.
+      await probe!.executeQuery(
+        `UPDATE ${quoted("nextly_plugin_settings")} SET ${quoted("value")} = '9000' WHERE ${quoted("owner")} = '${SETTINGS_PLUGIN.name}' AND ${quoted("key")} = 'port'`
+      );
+      await vi.waitFor(
+        async () => expect((await captured!.get()).port).toBe(9000),
+        { timeout: 4_000, interval: 250 }
+      );
     }, 180_000);
 
     it("serves a per-language table another process migrated into place, within five seconds, without a restart", async () => {
