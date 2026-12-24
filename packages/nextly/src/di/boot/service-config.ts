@@ -49,6 +49,7 @@ import type { RateLimitStore } from "../../middleware/rate-limit";
 import type { PluginPermission, PluginRole } from "../../plugins/contributions";
 import type { PluginConsent } from "../../plugins/plugin-consent";
 import type { PluginDefinition } from "../../plugins/plugin-context";
+import type { SanitizedCacheConfig } from "../../runtime/cache/cache-config";
 import type { CollectionRegistryService } from "../../services/collections/collection-registry-service";
 import type { CollectionRelationshipService } from "../../services/collections/collection-relationship-service";
 import type { CollectionService } from "../../services/collections/collection-service";
@@ -279,6 +280,12 @@ export interface NextlyServiceConfig {
    * credential paths silently stay per-process however the app is configured.
    */
   rateLimit?: SanitizedRateLimitingConfig;
+
+  /**
+   * The `use cache` handler's settings, with defaults applied: published to
+   * the handler when the services register, as the tag ledger is.
+   */
+  cache?: SanitizedCacheConfig;
 
   /**
    * Admin panel configuration (branding, plugin overrides, devAutoLogin).

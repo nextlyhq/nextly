@@ -47,6 +47,7 @@ import type { PluginGrants } from "../../plugins/plugin-consent";
 import { publishPluginDependencies } from "../../plugins/plugin-dependencies";
 import { leftAloneWarnings } from "../../plugins/schema/apply-contributions";
 import { setBootedConfig } from "../../route-handler/handler-config";
+import { publishFillWaitMs } from "../../runtime/cache/use-cache-handler";
 import { setMigrationLogRoot } from "../../runtime/notifications/production";
 import { consoleLogger } from "../../services/shared";
 import type { Logger } from "../../services/shared";
@@ -288,6 +289,10 @@ export async function registerServicesOnce(
   // below. The steps between change no content, and each of their round trips
   // held the admin page's first byte.
   const ledgerAt = ledgerPublicationOf(structure, config);
+  // The site's bound on how long a `use cache` read waits for another
+  // request's fill, always overwritten, so a registration whose config
+  // omits it returns to the default rather than keeping the previous one's.
+  publishFillWaitMs(config.cache?.fillWaitMs);
   publishLedgerIfAt("before the schema reads", ledgerAt, adapter);
   await refuseUnmigratedDatabaseInBuildPhase(adapter);
 

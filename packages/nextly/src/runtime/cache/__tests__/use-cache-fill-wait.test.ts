@@ -14,12 +14,10 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_FILL_WAIT_MS } from "../cache-config";
 import type { TagExpiryLedger } from "../tag-expiry-ledger";
 import { publishTagExpiryLedger } from "../tag-expiry-view";
-import useCacheHandler, {
-  DEFAULT_FILL_WAIT_MS,
-  publishFillWaitMs,
-} from "../use-cache-handler";
+import useCacheHandler, { publishFillWaitMs } from "../use-cache-handler";
 
 const T0 = Date.UTC(2026, 9, 30, 12, 0, 0);
 

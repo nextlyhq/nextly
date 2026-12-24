@@ -13,6 +13,7 @@
  */
 
 import { sharedEntries } from "./bounded-entries";
+import { DEFAULT_FILL_WAIT_MS } from "./cache-config";
 import { retryFailedRecordsAtRead } from "./record-retry";
 import {
   expireOrMarkStale,
@@ -50,9 +51,6 @@ const entries = () => sharedEntries<StoredEntry>("use-cache");
  * rather than the old one or a miss that starts a second fill.
  */
 const writing = new Map<string, Promise<void>>();
-
-/** How long a read waits for a fill under way when the site sets nothing. */
-export const DEFAULT_FILL_WAIT_MS = 1_000;
 
 /**
  * The bound the site set, on `globalThis` so every copy of this module that a
