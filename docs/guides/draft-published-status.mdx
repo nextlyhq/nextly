@@ -127,7 +127,9 @@ export const Posts = defineCollection({
           : null,
     },
   },
-  fields: [/* ... */],
+  fields: [
+    /* ... */
+  ],
 });
 ```
 
@@ -170,6 +172,28 @@ language can go live while another is still incomplete.
 
 Sending `published` again to a document that is already live, with no pending
 draft, is not checked again.
+
+## Editing a document that is already live
+
+What saving a live document does depends on whether it keeps
+[working drafts](/docs/versions):
+
+- **With drafts**, the save waits as a working draft. The live document stays as
+  it is until someone who may publish it does.
+- **Without drafts**, the save changes the live document at once. On a site with
+  one language it needs the `update` permission, whichever fields it changes and
+  whether or not it sends `status: "published"`. Only putting a draft live needs
+  `publish`.
+
+On a site with several languages, a field that isn't translated (a number, a
+date, a relationship, a field group's rows) shows in every language. Without
+drafts, changing one on a live document is a publish: send
+`status: "published"` with it, as someone who may publish every language.
+Translated text needs only `update`.
+
+Languages are counted as they are now, whether your config declares them or
+Settings does. A language you remove in Settings doesn't count. Add it again and
+it shows the shared fields as they stand, with the text it had.
 
 ## Localized documents: moving every language at once
 

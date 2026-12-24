@@ -7,6 +7,7 @@ import { addressableFieldsOf } from "../../shared/addressable-fields";
 import { directComponentFields } from "../field-groups/direct-component-fields";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
 
+import type { SanitizedLocalizationConfig } from "./config/types";
 import {
   contentDiffersByLanguage,
   publishesPerLanguage,
@@ -206,6 +207,20 @@ export function keepsContentPerLanguage(
     groupOf => keepsContentPerLanguageIn(entity, groupOf),
     readGroup
   );
+}
+
+/**
+ * Whether the site is known to have one language alone, so a value its languages share is shown in
+ * no other: `localization` is its list as it is now, the one the rules are told
+ * (`appLocalization`). A language Settings removed is in no list and is served to nobody, so it
+ * does not count. Only the checks of a shared change ask this: whether content is kept per
+ * language (`keepsContentPerLanguage`) stays the storage's answer, however many languages there
+ * are. A site whose list is not known is answered no, so those checks still run.
+ */
+export function hasOneLanguage(
+  localization: SanitizedLocalizationConfig | undefined
+): boolean {
+  return localization !== undefined && localization.locales.length <= 1;
 }
 
 /**

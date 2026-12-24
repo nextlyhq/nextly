@@ -6,6 +6,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  hasOneLanguage,
   keepsContentPerLanguage,
   keepsContentPerLanguageIn,
   keepsStatusPerLanguageIn,
@@ -87,6 +88,21 @@ describe("reachesLocalizedFieldGroup", () => {
     );
     expect(reaches).toBe(true);
     expect(reads).toEqual(["plain", "outer", "inner"]);
+  });
+});
+
+describe("hasOneLanguage", () => {
+  const listOf = (...codes: string[]) => ({
+    defaultLocale: codes[0] ?? "en",
+    fallback: true,
+    locales: codes.map(code => ({ code, label: code })),
+  });
+
+  it("answers yes for a list of one, and no for more or for a list that is not known", () => {
+    expect(hasOneLanguage(listOf("en"))).toBe(true);
+    expect(hasOneLanguage(listOf("en", "fr"))).toBe(false);
+    expect(hasOneLanguage(listOf("en", "fr", "de"))).toBe(false);
+    expect(hasOneLanguage(undefined)).toBe(false);
   });
 });
 

@@ -269,6 +269,7 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import {
+  hasOneLanguage,
   keepsContentPerLanguage,
   keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
@@ -4770,6 +4771,9 @@ export class SingleMutationService extends BaseService {
         undefined,
         singleComponentSchemas
       );
+      // Whether another language could show what this save changes, read once here too, so every
+      // attempt of its transaction is judged by one list.
+      const oneLanguage = hasOneLanguage(this.localization);
       // One status for every language on content that differs by language: a status this write
       // moves is every language's, so its rule is asked once in each language, told that one and
       // all of them, and any refusal refuses the write, whether or not the save's own gate
@@ -6025,6 +6029,7 @@ export class SingleMutationService extends BaseService {
             draftLocale: singleDraftLocale,
             eligible: singleDraftsEligible,
             refusesSharedEdit,
+            sharedEditIsItsOwn,
           } = resolveDraftHold({
             collectionHasStatus:
               (singleMeta as { status?: boolean }).status === true,
@@ -6032,6 +6037,7 @@ export class SingleMutationService extends BaseService {
               singleMeta.versions?.drafts?.enabled === true,
             documentLocalized: singleMeta.localized === true,
             keepsContentPerLanguage: keepsPerLanguage,
+            oneLanguage,
             entityKind: "single",
             fields: fieldConfigs,
             componentSchemas: singleComponentSchemas,
@@ -6073,11 +6079,14 @@ export class SingleMutationService extends BaseService {
             (updatePayload as Record<string, unknown>).status === "published";
           // A publish of one language that carries a shared change, in what it sends or in the
           // held change it promotes, is judged as a publish of the shared part too. The default
-          // language is asked so only while another language is live.
+          // language is asked so only while another language is live. Not where no other language
+          // could show the change and no draft could keep it: a save of a live Single stays an
+          // update.
           const writesDefaultLanguage =
             singleLanguageWritten === this.localization?.defaultLocale;
           if (
             sharedPublishRefusal &&
+            !sharedEditIsItsOwn &&
             (!writesDefaultLanguage ||
               liveElsewhere ||
               // One status for every language: every language shows the Single while it is live.
