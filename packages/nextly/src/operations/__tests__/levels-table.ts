@@ -35,6 +35,17 @@ const PLAIN = {
 
 /** Core's rows, by operation ID. */
 export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
+  // Moves the project's Nextly packages, and Next.js and React with them, to one release with its
+  // own package manager: only the project's files change, and moving back to the release before
+  // (or version control) puts them back. It asks the package registry and installs from it.
+  upgrade: {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Lists the project's commands: reads its configuration and Nextly's declarations only.
   "commands.list": {
     level: "read",
@@ -347,6 +358,7 @@ export const PROJECT_ROWS: readonly string[] = [
   "telemetry.status",
   "types.check",
   "types.generate",
+  "upgrade",
   "widgets.new",
 ];
 

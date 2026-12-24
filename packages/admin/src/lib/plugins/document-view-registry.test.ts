@@ -24,6 +24,7 @@ import {
   registerDocumentViews,
   routedDocumentView,
 } from "./document-view-registry";
+import { setPluginPagesKnown } from "./plugin-route-registry";
 
 // Pages load on demand through lazyRoute, so the resolver hands back the
 // route table's own wrapper for each page. Identity is asserted against
@@ -34,7 +35,10 @@ const EntryVersionsPage =
 const SingleEditPage = routeConfig[ROUTES.SINGLE_EDIT].component;
 const SingleVersionsPage = routeConfig[ROUTES.SINGLE_VERSIONS].component;
 
-afterEach(() => clearDocumentViews());
+afterEach(() => {
+  clearDocumentViews();
+  setPluginPagesKnown(false);
+});
 
 const builder = {
   slug: "pages",
@@ -452,7 +456,9 @@ describe("resolveRoute for a document view", () => {
   it("answers an address no plugin declared with the not-found page", () => {
     // The positive control is the first case above: the same address shape
     // resolves once a view is registered, so this is the registry deciding.
+    // Known first: before plugin views are known, such an address is held.
     registerDocumentViews([builder]);
+    setPluginPagesKnown(true);
 
     for (const href of [
       "/admin/collections/pages/e1/preview",
