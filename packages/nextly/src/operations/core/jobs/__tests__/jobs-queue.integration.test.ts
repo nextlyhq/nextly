@@ -9,19 +9,23 @@
  *   run's own pass as a job, and pages over both with one cursor, skipping and repeating nothing;
  * - a Stuck job (one that keeps trying after its attempts ran out) lists under `--state stuck`
  *   alone, never as queued, and `jobs retry` tries it on the next pass, keeping its attempts;
+ * - `jobs list --state running` finds the jobs in flight (a live lease, or stored `running`) in one
+ *   read of the database, however many finished jobs are newer, and never one whose lease ran out;
  * - `jobs run` runs one pass of the queue, and its dry run runs nothing;
  * - a person without `manage-background-jobs` neither sees nor steers a queued job.
  *
  * What separates a correct path from a plausible broken one: a retry that inserts a new job (the
  * id changes), a cancel that only answers "cancelled" without the row changing (a pass still runs
  * it), a list that leaves out one source or shows the long run twice (as itself and as its pass),
- * a cursor kept per source that repeats or skips an item, and a queue read that ignores who asks.
+ * a cursor kept per source that repeats or skips an item, a queue read that ignores who asks, and a
+ * running page that reads past every finished job, one small page at a time, to find the few in
+ * flight.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { userWhoMay } from "../../../../__tests__/fixtures/permission-holders";
 import {
@@ -74,6 +78,7 @@ import { localCaller } from "../../../run/local-door";
 import { LOCAL_SITE } from "../../../run/local-site";
 import type { OperationRunOutcome, RunCaller } from "../../../run/request";
 import { JOBS_OPERATIONS } from "..";
+import { queuedJobsPage, siteQueue } from "../queue";
 
 const CONFIG = { collections: FIXTURE_COLLECTIONS };
 
@@ -478,6 +483,61 @@ describe.each(getConfiguredTestDialects())("jobs: the queue (%s)", dialect => {
     await runJobNow(adapterOf(site.n), registry(), stuckId);
     expect(await stored(site, stuckId)).toMatchObject({ state: "done" });
     expect(stuckKind.control.ran).toEqual([stuckId, stuckId]);
+  });
+
+  it("lists running jobs in one read, however many finished jobs are newer, and none whose lease ran out", async () => {
+    const site = await install(dialect);
+    const { slug } = kind();
+    const set = (id: string, data: Record<string, unknown>) =>
+      adapterOf(site.n).update("nextly_jobs", data, {
+        and: [{ column: "id", op: "=", value: id }],
+      });
+    const tenMinutes = 10 * 60 * 1_000;
+    // A live lease on a job still stored `pending`, as a runner's claim leaves it.
+    const inFlight = await queue(site, slug, 1);
+    await set(inFlight, {
+      lockedBy: "runner-a",
+      lockedUntil: new Date(Date.now() + tenMinutes),
+    });
+    // A lease that ran out: the job waits to be claimed again, and is not running.
+    const lapsed = await queue(site, slug, 2);
+    await set(lapsed, {
+      lockedBy: "runner-b",
+      lockedUntil: new Date(Date.now() - tenMinutes),
+    });
+    const storedRunning = await queue(site, slug, 3);
+    await set(storedRunning, { state: "running" });
+    // Twelve finished jobs, all queued after those three, so the list's order reaches them first.
+    for (let second = 10; second < 22; second += 1) {
+      await set(await queue(site, slug, second), { state: "done" });
+    }
+
+    const reads = vi.spyOn(site.repository, "listPage");
+    const ofSite = { ...siteQueue(), repository: site.repository };
+    const first = await queuedJobsPage(ofSite, { limit: 1, state: "running" });
+    expect(first.map(listed => listed.job.id)).toEqual([storedRunning]);
+    expect(reads).toHaveBeenCalledTimes(1);
+    reads.mockClear();
+    const every = await queuedJobsPage(ofSite, {
+      limit: 10,
+      state: "running",
+    });
+    expect(
+      every.map(listed => `${listed.job.status}:${listed.job.id}`)
+    ).toEqual([`running:${storedRunning}`, `running:${inFlight}`]);
+    expect(reads).toHaveBeenCalledTimes(1);
+
+    // The command lists the same two.
+    const outcome = await run(
+      site,
+      "jobs.list",
+      { kind: "job", state: "running" },
+      site.olu
+    );
+    expect(outcome).toMatchObject({ status: "done" });
+    expect(
+      (outcome.result as { items: { id: string }[] }).items.map(item => item.id)
+    ).toEqual([storedRunning, inFlight]);
   });
 
   it("runs one pass of the queue; its dry run runs nothing", async () => {
