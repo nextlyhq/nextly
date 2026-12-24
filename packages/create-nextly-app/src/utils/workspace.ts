@@ -329,7 +329,8 @@ function excludingGlob(
 export function withYamlPackage(text: string, entry: string): string {
   const quoted = JSON.stringify(entry);
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
-  const key = /^packages\s*:[ \t]*/m.exec(text);
+  // The key as YAML lets it be written: plain, or in single or double quotes.
+  const key = /^(?:packages|"packages"|'packages')\s*:[ \t]*/m.exec(text);
   if (key === null) {
     const separator = text === "" || /\r?\n$/.test(text) ? "" : newline;
     return `${text}${separator}packages:${newline}  - ${quoted}${newline}`;
@@ -441,27 +442,30 @@ export function withJsonWorkspace(text: string, entry: string): string {
  * opens and closes in JSON `text`: the offsets of its `[` and `]`. Read from
  * the text's own keys, strings and nesting tracked, so the edit lands on the
  * list itself; a nested key is looked for only inside the object the key
- * before it names.
+ * before it names. Where a key is written twice, the last is the one
+ * `JSON.parse` keeps, so it is the one edited.
  */
 function arraySpan(
   text: string,
-  keys: readonly string[]
+  keys: readonly string[],
+  from = 0,
+  to = text.length,
+  depth = 1
 ): { open: number; close: number } | undefined {
-  let wanted = 0;
-  let within = text.length;
-  for (const { key, depth, valueAt } of objectKeys(text)) {
-    if (valueAt > within) return undefined;
-    if (depth !== wanted + 1 || key !== keys[wanted]) continue;
-    if (wanted === keys.length - 1) {
-      return text[valueAt] === "["
-        ? { open: valueAt, close: matchingClose(text, valueAt) }
-        : undefined;
-    }
-    if (text[valueAt] !== "{") return undefined;
-    within = matchingClose(text, valueAt);
-    wanted++;
+  const [first, ...rest] = keys;
+  let last: number | undefined;
+  for (const found of objectKeys(text)) {
+    if (found.valueAt <= from || found.valueAt > to) continue;
+    if (found.depth === depth && found.key === first) last = found.valueAt;
   }
-  return undefined;
+  if (last === undefined) return undefined;
+  if (rest.length === 0) {
+    return text[last] === "["
+      ? { open: last, close: matchingClose(text, last) }
+      : undefined;
+  }
+  if (text[last] !== "{") return undefined;
+  return arraySpan(text, rest, last, matchingClose(text, last), depth + 1);
 }
 
 /** Each object key in JSON `text`, in order: its depth, and where its value starts. */
