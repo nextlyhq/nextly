@@ -430,11 +430,19 @@ export function getSupportedComparisonOperators(): ComparisonOperator[] {
 // Which fields a form's conditions hide
 // ============================================================
 
-/** The names a field's enabled condition reads; none when it has none. */
+/**
+ * The names of the fields a field's enabled condition reads; none when it
+ * has none. A path into an answer (`privacy.agreed`) reads the field its
+ * first part names, as `getNestedValue` follows it.
+ */
 function namesRead(field: AnyFormField): string[] {
   const logic = field.conditionalLogic;
   return logic?.enabled === true
-    ? logic.conditions.map(condition => condition.field)
+    ? logic.conditions.map(condition =>
+        typeof condition.field === "string"
+          ? (condition.field.split(".")[0] ?? condition.field)
+          : condition.field
+      )
     : [];
 }
 
