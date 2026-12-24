@@ -32,7 +32,6 @@ import {
 import { RealClassifier } from "./classifier/classifier";
 import { currentMysqlDatabaseName } from "./database-url";
 import { RealPreCleanupExecutor } from "./pre-cleanup/executor";
-import { ClackTerminalPromptDispatcher } from "./prompt-dispatcher/clack-terminal";
 import { PushSchemaPipeline } from "./pushschema-pipeline";
 import {
   noopMigrationJournal,
@@ -110,6 +109,12 @@ function buildProductionDeps(): ApplyDesiredSchemaDeps {
       // pipeline before registerServices()).
       const migrationJournal =
         getMigrationJournalFromDI() ?? noopMigrationJournal;
+      // Loaded here, where a schema is applied, rather than with this module:
+      // the terminal prompts bring the command line's prompt library, which
+      // importing nextly to serve requests has no use for.
+      const { ClackTerminalPromptDispatcher } = await import(
+        "./prompt-dispatcher/clack-terminal"
+      );
       const pipeline = new PushSchemaPipeline({
         executor: new DrizzleStatementExecutor(dialect, db),
         renameDetector: new RegexRenameDetector(),

@@ -8,14 +8,7 @@
  * @since 1.0.0
  */
 
-import {
-  codeTokenClass,
-  isFollowedLink,
-  isRichTextValue,
-  isVideoId,
-  formatsDrawnByStyle,
-  TEXT_FORMAT,
-} from "@nextlyhq/blocks-engine";
+import type { RichTextValue as EngineRichTextValue } from "@nextlyhq/blocks-engine";
 
 import type { RichTextValue } from "../../collections/fields/types/rich-text";
 import {
@@ -23,6 +16,8 @@ import {
   sanitizeInlineStyle,
 } from "../../services/security/css-validator";
 import { consoleLogger } from "../types";
+
+import { blocksEngine } from "./blocks-engine-on-demand";
 
 // ============================================================
 // Types
@@ -288,12 +283,12 @@ function applyTextFormat(
   // inside these wrappers and has to be built before they are applied.
   let result = content;
 
-  if (format & TEXT_FORMAT.CODE) {
+  if (format & blocksEngine().TEXT_FORMAT.CODE) {
     // Class, not an inline style: the site owns how its code reads, and an
     // inline background here is unreachable from its stylesheet.
     result = `<code class="nextly-rich-text-code">${result}</code>`;
   }
-  if (format & TEXT_FORMAT.SUBSCRIPT) {
+  if (format & blocksEngine().TEXT_FORMAT.SUBSCRIPT) {
     result = formatWrapper(
       ctx,
       "sub",
@@ -302,7 +297,7 @@ function applyTextFormat(
       result
     );
   }
-  if (format & TEXT_FORMAT.SUPERSCRIPT) {
+  if (format & blocksEngine().TEXT_FORMAT.SUPERSCRIPT) {
     result = formatWrapper(
       ctx,
       "sup",
@@ -311,7 +306,7 @@ function applyTextFormat(
       result
     );
   }
-  if (format & TEXT_FORMAT.STRIKETHROUGH) {
+  if (format & blocksEngine().TEXT_FORMAT.STRIKETHROUGH) {
     result = formatWrapper(
       ctx,
       "s",
@@ -320,7 +315,7 @@ function applyTextFormat(
       result
     );
   }
-  if (format & TEXT_FORMAT.UNDERLINE) {
+  if (format & blocksEngine().TEXT_FORMAT.UNDERLINE) {
     result = formatWrapper(
       ctx,
       "u",
@@ -329,13 +324,13 @@ function applyTextFormat(
       result
     );
   }
-  if (format & TEXT_FORMAT.ITALIC) {
+  if (format & blocksEngine().TEXT_FORMAT.ITALIC) {
     result = formatWrapper(ctx, "em", "italic", "font-style:italic", result);
   }
-  if (format & TEXT_FORMAT.BOLD) {
+  if (format & blocksEngine().TEXT_FORMAT.BOLD) {
     result = formatWrapper(ctx, "strong", "bold", "font-weight:700", result);
   }
-  if (format & TEXT_FORMAT.HIGHLIGHT) {
+  if (format & blocksEngine().TEXT_FORMAT.HIGHLIGHT) {
     // Class, not an inline style, for the same reason as the code format
     // above: a baked-in colour outranks the site's stylesheet, and this one
     // was a light yellow that a dark page could neither restyle nor read.
@@ -377,7 +372,7 @@ function serializeTextNode(
   // decoration propagates rather than being replaced.
   return applyTextFormat(
     inner,
-    format & ~formatsDrawnByStyle(node.style, format),
+    format & ~blocksEngine().formatsDrawnByStyle(node.style, format),
     ctx
   );
 }
@@ -553,7 +548,7 @@ function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   // The class comes from the engine, so this and the React renderer cannot
   // disagree about which class a token type gets — or about which types are
   // safe to write into a class attribute at all.
-  const className = codeTokenClass(node.highlightType);
+  const className = blocksEngine().codeTokenClass(node.highlightType);
   if (className === undefined) return text;
 
   return `<span class="${className}">${text}</span>`;
@@ -612,7 +607,7 @@ function serializeVideoNode(
   // keeps it inside the attribute but not inside the path, so a crafted id
   // could otherwise carry a `../`, a query or a redirect to the provider. A
   // video whose id is not one draws nothing, as it does on the page.
-  if (!isVideoId(provider, videoId)) return "";
+  if (!blocksEngine().isVideoId(provider, videoId)) return "";
   const embedUrl =
     provider === "youtube"
       ? `https://www.youtube-nocookie.com/embed/${escapeHtml(videoId)}`
@@ -938,7 +933,7 @@ function serializeNode(
     case "link":
     case "autolink":
       // An address the author unlinked in the editor is its words alone.
-      return isFollowedLink(node)
+      return blocksEngine().isFollowedLink(node)
         ? serializeLinkNode(node, ctx, serializeChildren)
         : serializeChildren(node.children || []);
 
@@ -1067,5 +1062,9 @@ export function formatRichTextOutput(
 // answer itself comes from the engine. The local copy this replaces did not
 // require `root.children` to be an array, so it accepted a root this file's own
 // walker could only render as empty — the two disagreed about what rich text is,
-// which is the drift a shared definition exists to prevent.
-export { isRichTextValue };
+// which is the drift a shared definition exists to prevent. A function of the
+// engine's own signature rather than a re-export, so the engine loads when it
+// is first asked, not when this module is imported.
+export function isRichTextValue(value: unknown): value is EngineRichTextValue {
+  return blocksEngine().isRichTextValue(value);
+}

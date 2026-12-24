@@ -9,12 +9,9 @@
  * @since 1.0.0
  */
 
-import {
-  cssColor,
-  hasCssInjection,
-  type InlineStyleOptions,
-  sanitizeInlineStyle as sanitizeInlineStyleValue,
-} from "@nextlyhq/blocks-engine";
+import type { InlineStyleOptions } from "@nextlyhq/blocks-engine";
+
+import { blocksEngine } from "../../shared/lib/blocks-engine-on-demand";
 
 /**
  * Whether a value carries a shape that must never reach a stylesheet.
@@ -25,7 +22,7 @@ import {
  * how the two answers drift apart while each looks correct on its own.
  */
 function containsInjection(value: string): boolean {
-  return hasCssInjection(value);
+  return blocksEngine().hasCssInjection(value);
 }
 
 /**
@@ -50,7 +47,7 @@ function containsInjection(value: string): boolean {
  * isValidCssColor('url(evil)')       // false (injection)
  */
 export function isValidCssColor(value: string): boolean {
-  return cssColor(value) !== undefined;
+  return blocksEngine().cssColor(value) !== undefined;
 }
 
 /**
@@ -102,5 +99,5 @@ export function sanitizeInlineStyle(
   format?: number,
   options?: InlineStyleOptions
 ): string {
-  return sanitizeInlineStyleValue(value, format, options);
+  return blocksEngine().sanitizeInlineStyle(value, format, options);
 }
