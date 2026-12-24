@@ -206,6 +206,49 @@ describe("a word style on the selected words", () => {
     session.detach();
   });
 
+  it("nests bold marked words inside the class's element, as the page draws them", async () => {
+    const { session, element } = await attach(
+      passage(
+        words("Bold ", { format: 1 }),
+        words("plain", { $: { wordStyle: "accent" } }),
+        words(" heavy", { format: 1, $: { wordStyle: "accent" } })
+      ),
+      DRAWN
+    );
+    // The page's `<span class="nx-w-accent"><strong>`: the class's own
+    // weight, or an override of it, is what the bold words draw bolder than.
+    const heavy = [...element.querySelectorAll(".nx-w-accent")].find(
+      found => found.textContent === " heavy"
+    );
+    expect(heavy?.tagName).toBe("SPAN");
+    expect(heavy?.firstElementChild?.tagName).toBe("STRONG");
+    expect(element.querySelector("strong.nx-w-accent")).toBeNull();
+    // Unmarked bold words stay as Lexical draws them.
+    expect(element.querySelector("strong")?.textContent).toBe("Bold ");
+    session.focus(0);
+    await settle();
+    // Marking and unmarking bold words moves them in and out of the element.
+    select(element, 0, 4);
+    session.wordStyle("accent");
+    await settle();
+    const bold = [...element.querySelectorAll(".nx-w-accent")].find(
+      found => found.textContent === "Bold"
+    );
+    expect(bold?.firstElementChild?.tagName).toBe("STRONG");
+    expect(element.querySelector("strong.nx-w-accent")).toBeNull();
+    selectAll(element);
+    session.wordStyle(null);
+    await settle();
+    expect(element.querySelector(".nx-w-accent")).toBeNull();
+    expect(element.textContent).toBe("Bold plain heavy");
+    expect(runsOf(session).map(run => [run.text, run.format, run.$])).toEqual([
+      ["Bold ", 1, undefined],
+      ["plain", 0, undefined],
+      [" heavy", 1, undefined],
+    ]);
+    session.detach();
+  });
+
   it("keeps the mark, drawn plain, for a host that draws no word styles", async () => {
     const { session, element } = await attach(
       passage(words("there", { $: { wordStyle: "accent" } }))

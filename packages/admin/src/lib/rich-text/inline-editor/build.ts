@@ -272,6 +272,8 @@ export async function build(): Promise<InlineRichTextEditor> {
     namespace: "nextly-canvas-inline",
     nodes: [...nodes],
     theme,
+    // Marked words in an element of their own, as the page draws them.
+    dom: wordStyles.dom,
     // Recorded and logged rather than thrown, matching the field editor. An
     // exception raised inside an update would otherwise take down the canvas
     // around the author rather than the one passage that produced it.

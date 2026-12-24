@@ -642,7 +642,6 @@ export {
   usableWordStyles,
   WORD_STYLE_SIZE_RANGE,
   WORD_STYLE_WEIGHTS,
-  wordStyleBoldWeight,
   wordStyleEm,
   wordStyleIdFor,
   wordStylesCss,

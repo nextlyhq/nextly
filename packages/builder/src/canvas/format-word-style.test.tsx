@@ -339,9 +339,9 @@ describe("the word styles away from the canvas", () => {
     expect(css).toContain(
       ".page .nx-w-small-print{color:#666666;font-size:0.78em}"
     );
-    // Bold words wearing the class stay bolder than the style.
+    // Bold words inside the class's element stay bolder than the style.
     expect(css).toContain(
-      ".page :is(strong,b).nx-w-big-number{font-weight:900}"
+      ".page .nx-w-big-number :is(strong,b){font-weight:bolder}"
     );
     expect(wordStylePreviewCss({ tokens: [] }, ".page")).toBe("");
   });

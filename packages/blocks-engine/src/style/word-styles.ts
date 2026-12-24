@@ -324,18 +324,6 @@ export function wordStyleValues(style: WordStyle): Record<string, unknown> {
 }
 
 /**
- * The weight bold words wearing a style with `weight` are drawn at: CSS's
- * own `bolder` of it (CSS Fonts 4), what a `<strong>` inside the style's
- * span draws on a page. Written for a bold element that wears the class
- * itself, as words being edited do, so they look the same there.
- */
-export function wordStyleBoldWeight(weight: number): number {
-  if (weight < 350) return 400;
-  if (weight < 550) return 700;
-  return weight < 900 ? 900 : weight;
-}
-
-/**
  * The site sheet's rules for its word styles: one per usable style, for its
  * class, written through the style compiler so a site colour reads the
  * site's own custom property (under `tokenPrefix`) as every other value does.
@@ -366,11 +354,11 @@ export function wordStylesCss(
       .join(";");
     const name = wordStyleClassName(style.id);
     rules.push(`${anchor} .${name}{${body}}`);
-    // Bold words that wear the class themselves stay bolder than the style.
+    // Bold words stay bolder than the style. Their element sits inside the
+    // class's, on the page and in the editor alike, so `bolder` reads the
+    // class's weight as it is drawn: the style's own, or an override of it.
     if (style.weight !== undefined) {
-      rules.push(
-        `${anchor} :is(strong,b).${name}{font-weight:${String(wordStyleBoldWeight(style.weight))}}`
-      );
+      rules.push(`${anchor} .${name} :is(strong,b){font-weight:bolder}`);
     }
   }
   return rules.join("\n");

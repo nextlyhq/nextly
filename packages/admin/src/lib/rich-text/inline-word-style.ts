@@ -18,11 +18,23 @@
  * page does. A general capability of the one editor: any host that names its
  * own styles can offer them.
  *
+ * ## Drawn in an element of their own
+ *
+ * The page draws marked words as the class's element around their format
+ * elements (`<span class="nx-w-accent"><strong>…`), so bold words draw
+ * bolder than the style's weight, or than any override of it. The editor
+ * draws them the same: a marked text node's element sits inside a `<span>`
+ * of its own, the one the class goes on ({@link WordStyleTools.dom}).
+ *
  * @module lib/rich-text/inline-word-style
  */
 
 import type * as Lexical from "lexical";
-import type { LexicalEditor, LexicalNode } from "lexical";
+import type {
+  EditorDOMRenderConfig,
+  LexicalEditor,
+  LexicalNode,
+} from "lexical";
 
 type LexicalModule = typeof Lexical;
 
@@ -69,6 +81,18 @@ export interface WordStyleTools {
    */
   readonly $carry: (from: LexicalNode, to: LexicalNode) => void;
   /**
+   * How the editor draws its text nodes, for `createEditor`'s `dom`: a
+   * marked node's element inside a `<span>` that is its keyed element, the
+   * one {@link register} puts the class on, so its format elements sit
+   * inside the class's element as on the page. A node gaining or losing its
+   * mark is drawn again; everything else of it is Lexical's own drawing, of
+   * the element inside.
+   */
+  readonly dom: Pick<
+    EditorDOMRenderConfig,
+    "$createDOM" | "$updateDOM" | "$getDOMSlot"
+  >;
+  /**
    * Draw each text node's style as the host's class on its element while
    * the passage is attached; answers how to stop.
    */
@@ -104,6 +128,40 @@ export function wordStyleTools(lexical: LexicalModule): WordStyleTools {
   const $carry = (from: LexicalNode, to: LexicalNode): void => {
     const id = $styleOf(from);
     if (id !== null) lexical.$setState(to, state, id);
+  };
+
+  // The `<span>`s this editor drew around marked words, told from any element
+  // Lexical draws itself.
+  const wrappers = new WeakSet<Node>();
+  const base = lexical.DEFAULT_EDITOR_DOM_CONFIG;
+  const $marked = (node: LexicalNode): boolean =>
+    lexical.$isTextNode(node) && $styleOf(node) !== null;
+  const innerOf = (dom: HTMLElement): HTMLElement =>
+    wrappers.has(dom) && lexical.isHTMLElement(dom.firstElementChild)
+      ? dom.firstElementChild
+      : dom;
+
+  const dom: WordStyleTools["dom"] = {
+    $createDOM: (node, editor) => {
+      const drawn = base.$createDOM(node, editor);
+      if (!$marked(node)) return drawn;
+      const wrapper = drawn.ownerDocument.createElement("span");
+      wrapper.append(drawn);
+      wrappers.add(wrapper);
+      return wrapper;
+    },
+    $updateDOM: (next, prev, element, editor) => {
+      if (!lexical.$isTextNode(next))
+        return base.$updateDOM(next, prev, element, editor);
+      if (wrappers.has(element) !== $marked(next)) return true;
+      return base.$updateDOM(next, prev, innerOf(element), editor);
+    },
+    $getDOMSlot: (node, element, editor) =>
+      base.$getDOMSlot(
+        node,
+        lexical.$isTextNode(node) ? innerOf(element) : element,
+        editor
+      ),
   };
 
   const $current = (): InlineWordStyleState => {
@@ -167,5 +225,5 @@ export function wordStyleTools(lexical: LexicalModule): WordStyleTools {
     );
   };
 
-  return { $apply, $current, $carry, register };
+  return { $apply, $current, $carry, dom, register };
 }
