@@ -10,8 +10,10 @@
  * accept whatever it held (the broken copy below must be refused), an internal operation listed,
  * a declared operation left out, a path parameter or a declared body missing, an operation
  * answered with an envelope other than its own, a permission other than the one the endpoint
- * enforces, a person-only write offered to an API key, and a read that answers `null` described
- * as answering only an object.
+ * enforces, a person-only write offered to an API key, a read that answers `null` described
+ * as answering only an object, a write that reads a body documented with none, a body the
+ * handler can do without marked required, a required query left out, and a plugin's own error
+ * code refused by a closed list of codes.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -207,6 +209,129 @@ describe("the REST operations' OpenAPI document", () => {
         operation.orNull === true
       );
     }
+  });
+
+  it("declares a body for every documented write but those whose handlers read none", () => {
+    // Each of these handlers takes no body: a delete, a discard, marking a version seen, and
+    // unlinking a sign-in identity are named by their path alone.
+    const bodyless = [
+      "deleteCollectionEntry",
+      "discardCollectionEntrySharedChanges",
+      "discardCollectionEntryWorkingDraft",
+      "discardSingleSharedChanges",
+      "discardSingleWorkingDraft",
+      "markCollectionEntryVersionSeen",
+      "markSingleVersionSeen",
+      "revokeApiKey",
+      "unlinkMyIdentity",
+    ];
+    const writes = REST_OPERATIONS.filter(
+      operation => operation.internal !== true && operation.verb !== "GET"
+    );
+    expect(
+      writes
+        .filter(operation => operation.body === undefined)
+        .map(operation => operation.id)
+        .sort()
+    ).toEqual(bodyless);
+    for (const operation of writes) {
+      expect(
+        documented(operation.verb, operation.path)?.requestBody !== undefined,
+        operation.id
+      ).toBe(operation.body !== undefined);
+    }
+  });
+
+  it("marks a body required only where its handler refuses a request without one", () => {
+    const required = (verb: string, path: readonly string[]) =>
+      (documented(verb, path)?.requestBody as { required: boolean } | undefined)
+        ?.required;
+    // A version body: no body is the same as an empty one.
+    expect(
+      required("POST", [
+        "collections",
+        ":collectionName",
+        "entries",
+        ":entryId",
+        "versions",
+        ":versionNo",
+        "restore",
+      ])
+    ).toBe(false);
+    // An entry's data and a decision on a suggestion cannot be left out.
+    expect(
+      required("POST", ["collections", ":collectionName", "entries"])
+    ).toBe(true);
+    expect(
+      required("POST", [
+        "singles",
+        ":slug",
+        "suggestions",
+        ":suggestionId",
+        "dismiss",
+      ])
+    ).toBe(true);
+  });
+
+  it("documents the query the translation reads require", () => {
+    const query = (path: readonly string[]) =>
+      (
+        (documented("GET", path)?.parameters ?? []) as {
+          name: string;
+          in: string;
+          required: boolean;
+        }[]
+      )
+        .filter(parameter => parameter.in === "query")
+        .map(parameter => `${parameter.name}:${String(parameter.required)}`)
+        .sort();
+    expect(query(["singles", ":slug", "translation-units"])).toEqual([
+      "locale:true",
+    ]);
+    expect(query(["singles", ":slug", "source-change"])).toEqual([
+      "field:true",
+      "locale:true",
+    ]);
+    expect(
+      query([
+        "collections",
+        ":collectionName",
+        "entries",
+        ":entryId",
+        "translation-units",
+      ])
+    ).toEqual(["locale:true"]);
+    expect(
+      query([
+        "collections",
+        ":collectionName",
+        "entries",
+        ":entryId",
+        "source-change",
+      ])
+    ).toEqual(["field:true", "locale:true"]);
+  });
+
+  it("lets a plugin's own error code through the error envelope, with Nextly's codes as examples", () => {
+    const schemas = (
+      document.components as { schemas: Record<string, unknown> }
+    ).schemas;
+    const ajv = new Ajv2020({ strict: false });
+    const envelope = ajv.compile(schemas.ErrorEnvelope as object);
+    expect(
+      envelope({ error: { code: "PLUGIN_FOO_BAR", message: "Refused." } })
+    ).toBe(true);
+    expect(envelope({ error: { code: "NOT_FOUND", message: "Gone." } })).toBe(
+      true
+    );
+    // A refusal with no code at all is still refused: the envelope is not open to anything.
+    expect(envelope({ error: { message: "Refused." } })).toBe(false);
+    const code = (
+      schemas.ErrorEnvelope as {
+        properties: { error: { properties: { code: { examples: string[] } } } };
+      }
+    ).properties.error.properties.code;
+    expect(code.examples).toContain("NOT_FOUND");
   });
 
   it("answers every refusal with the one error envelope", () => {

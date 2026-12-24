@@ -91,7 +91,11 @@ function envelopeSchemaName(envelope: RestEnvelope): string {
   return `${envelope.charAt(0).toUpperCase()}${envelope.slice(1)}Envelope`;
 }
 
-/** The error envelope every refusal answers with, its code one of the codes Nextly defines. */
+/**
+ * The error envelope every refusal answers with. Its code is one of the codes Nextly defines,
+ * listed as examples, or a plugin's own (`NextlyErrorCodeLike` takes any string), so the list is
+ * not an enum: a document that closed it would refuse a plugin's refusal.
+ */
 const ERROR_SCHEMA = {
   type: "object",
   required: ["error"],
@@ -100,7 +104,12 @@ const ERROR_SCHEMA = {
       type: "object",
       required: ["code", "message"],
       properties: {
-        code: { type: "string", enum: Object.keys(NEXTLY_ERROR_STATUS) },
+        code: {
+          type: "string",
+          description:
+            "One of the codes Nextly defines, listed in `examples`, or one a plugin defines.",
+          examples: Object.keys(NEXTLY_ERROR_STATUS),
+        },
         message: { type: "string" },
         requestId: { type: "string" },
         // Whatever the refusal adds for the caller to act on: its shape depends on the code.
@@ -213,7 +222,9 @@ function operationObject(operation: RestOperation): Record<string, unknown> {
       ? {}
       : {
           requestBody: {
-            required: true,
+            // Required unless the body's schema accepts none at all, as a version body's
+            // does: no body is the same as an empty one there.
+            required: !operation.body.safeParse(undefined).success,
             content: {
               "application/json": { schema: jsonSchemaOf(operation.body) },
             },

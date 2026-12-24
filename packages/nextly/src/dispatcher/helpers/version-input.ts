@@ -20,8 +20,9 @@ import {
 
 // Only the two keys, their values left for the write path to judge, so a
 // malformed one is refused by the same check a save's is. Any other key a
-// body names is ignored, as these routes always have.
-const VersionInput = z
+// body names is ignored, as these routes always have. Exported for the REST
+// operations table, which documents the same body.
+export const VersionInput = z
   .object({
     [DOCUMENT_VERSION_KEY]: z.unknown().optional(),
     [DOCUMENT_OVERWRITE_KEY]: z.unknown().optional(),
@@ -62,8 +63,9 @@ export function versionInputOf(body: unknown): Record<string, unknown> {
 }
 
 // A restore's choice of fields: top-level names, each a non-empty string. Any
-// other key the body names is left to `versionInputOf` or ignored.
-const RestoreFieldsInput = z
+// other key the body names is left to `versionInputOf` or ignored. Exported
+// for the REST operations table, which documents the same body.
+export const RestoreFieldsInput = z
   .object({
     fields: z.array(z.string().min(1)).max(1000).optional(),
   })
