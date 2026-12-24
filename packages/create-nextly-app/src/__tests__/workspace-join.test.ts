@@ -304,6 +304,49 @@ describe("adding a project to the workspace's list", () => {
     );
   });
 
+  it("escapes glob characters in the folder's path, so the entry names that folder alone", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const target = join(repo, "apps/[group]/site");
+    const workspace = (await findEnclosingWorkspace(target))!;
+    await addToWorkspace(target, workspace);
+    expect(await read("pnpm-workspace.yaml")).toContain(
+      '  - "apps/\\\\[group\\\\]/site"'
+    );
+    expect((await findEnclosingWorkspace(target))?.listed).toBe(true);
+    // A folder the escaped entry would also match is still left out.
+    expect(
+      (await findEnclosingWorkspace(join(repo, "apps/g/site")))?.listed
+    ).toBe(false);
+  });
+
+  it("edits the list the workspace's manager reads where a folder declares two", async () => {
+    // An npm workspace that also holds the build allowlist this CLI writes.
+    await file("package.json", '{"private":true,"workspaces":["packages/*"]}');
+    await file("package-lock.json", "{}");
+    await file(
+      "pnpm-workspace.yaml",
+      "packages: []\nallowBuilds:\n  esbuild: true\n"
+    );
+    const workspace = (await findEnclosingWorkspace(
+      join(repo, "packages/lib")
+    ))!;
+    expect(workspace).toEqual({
+      dir: repo,
+      file: "package.json",
+      listed: true,
+    });
+    const other = (await findEnclosingWorkspace(join(repo, "tools/site")))!;
+    expect(other.file).toBe("package.json");
+    await addToWorkspace(join(repo, "tools/site"), other);
+    expect(JSON.parse(await read("package.json")).workspaces).toEqual([
+      "packages/*",
+      "tools/site",
+    ]);
+    expect(await read("pnpm-workspace.yaml")).toBe(
+      "packages: []\nallowBuilds:\n  esbuild: true\n"
+    );
+  });
+
   it("changes nothing for a project the list already names, by a glob or a path", async () => {
     await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
     const workspace = (await findEnclosingWorkspace(join(repo, "apps/site")))!;
@@ -377,6 +420,13 @@ describe("the choice to join", () => {
     const said = ui.out.join("\n");
     expect(said).toContain("!tools/**");
     expect(said).toContain('add "tools/site" to `packages`');
+  });
+
+  it("refuses to join a folder that keeps its own pnpm-workspace.yaml, which would make it a separate workspace", async () => {
+    await file("tools/site/pnpm-workspace.yaml", "packages: []\n");
+    expect(await settle("pnpm", { join: true })).toEqual({ joined: false });
+    expect(await read("pnpm-workspace.yaml")).toBe("packages:\n  - apps/*\n");
+    expect(ui.out.join("\n")).toContain("tools/site/pnpm-workspace.yaml");
   });
 
   it("leaves a Yarn workspace as it is, and says joining one is not done yet", async () => {
@@ -513,6 +563,8 @@ describe("a scaffold inside a workspace", () => {
       expect(installs).toEqual([
         expect.objectContaining({ manager, cwd: repo }),
       ]);
+      // No repository of its own: it would hide the workspace from the folder.
+      expect(existsSync(join(repo, "apps/site/.git"))).toBe(false);
     }
   );
 
