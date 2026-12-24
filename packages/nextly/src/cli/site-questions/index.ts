@@ -28,6 +28,7 @@ import {
 } from "../../observability/mask-emails";
 import type {
   OperationDefinition,
+  OperationEffects,
   RiskLevel,
 } from "../../operations/definition";
 import { withoutControls } from "../commands/login-site";
@@ -82,6 +83,21 @@ export function asksAtTerminal(facts: AskFacts): boolean {
 const MEDIA_PERMISSION = /-media$/;
 
 /**
+ * What of an operation's declaration the question reads: whether it removes data, whether it
+ * works on content, and its permission. An operation's own declaration fits it; so does what a
+ * site's door states of each operation of a plan (`cli/door-client/plan-on-site`), since a plan
+ * may name operations this command line has no declaration of, such as a plugin's.
+ *
+ * @experimental
+ */
+export interface QuestionedDeclaration {
+  readonly effects: Pick<OperationEffects, "destroys">;
+  readonly content?: OperationDefinition["content"];
+  /** Its kind, and the stored permission's name where the kind is `permission`. */
+  readonly permission: { readonly kind: string; readonly name?: string };
+}
+
+/**
  * Whether `operation` works on content or media, from its declaration alone: it declares that it
  * reads or writes a collection's or Single's content (`content`), or its permission is one on
  * media (`<action>-media`). A declaration, never a guess from its name or its words.
@@ -89,12 +105,12 @@ const MEDIA_PERMISSION = /-media$/;
  * @experimental
  */
 export function worksOnContentOrMedia(
-  operation: Pick<OperationDefinition, "content" | "permission">
+  operation: Pick<QuestionedDeclaration, "content" | "permission">
 ): boolean {
   return (
     operation.content !== undefined ||
     (operation.permission.kind === "permission" &&
-      MEDIA_PERMISSION.test(operation.permission.name))
+      MEDIA_PERMISSION.test(operation.permission.name ?? ""))
   );
 }
 
@@ -109,7 +125,7 @@ export type SiteQuestion = "none" | "yes-or-no" | "typed-name";
  */
 export function questionFor(
   level: RiskLevel,
-  operation: Pick<OperationDefinition, "effects" | "content" | "permission">
+  operation: QuestionedDeclaration
 ): SiteQuestion {
   if (level !== "change") return "none";
   return operation.effects.destroys && worksOnContentOrMedia(operation)
