@@ -322,6 +322,86 @@ describe.each(getConfiguredTestDialects())(
       60_000
     );
 
+    // A second connection, as above. A published entry holds working draft A;
+    // the plugin reads it, another writer saves draft B over it, and the
+    // plugin publishes naming only the status. The draft the publish folds into
+    // the live row, and then consumes, is read under the row lock as committed
+    // now; on MySQL, opened REPEATABLE READ by name, a plain read there would
+    // answer from the transaction's first snapshot, fold A and consume B. B is
+    // never lost: it is published, or the publish is refused and B stays held.
+    it.skipIf(dialect === "sqlite")(
+      "publishes the newest working draft when another writer saved one after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const made = (await t.nextly.create({
+          collection: HELD,
+          overrideAccess: true,
+          data: { title: "live", status: "published" },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const saveDraft = (title: string) =>
+          t.nextly.update({
+            collection: HELD,
+            id,
+            overrideAccess: true,
+            data: { title, _overwrite: true },
+          } as never);
+        await saveDraft("draft A");
+        let opened!: () => void;
+        const isOpen = new Promise<void>(resolve => (opened = resolve));
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => (release = resolve));
+
+        nextTransactionRepeatableRead(t, dialect);
+        const publishing = ctx.db.transaction(async () => {
+          await ctx.services.collections.findEntryById(HELD, id, {
+            as: "system",
+          });
+          // A read of the stored rows on the transaction itself, so its
+          // snapshot is taken here, while A is the working draft.
+          await t.adapter.transaction((tx: { getDrizzle(): unknown }) =>
+            storedEpochRevision(t.adapter, tx)
+          );
+          opened();
+          await gate;
+          await ctx.services.collections.updateEntry(
+            HELD,
+            id,
+            { status: "published", _overwrite: true },
+            { as: "system" }
+          );
+        });
+        await isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await saveDraft("draft B");
+        release();
+        const outcome = await publishing.then(
+          () => "published",
+          (error: unknown) => error
+        );
+
+        const read = async (draft: boolean) =>
+          (
+            (await t.nextly.findByID({
+              collection: HELD,
+              id,
+              overrideAccess: true,
+              ...(draft ? { draft: true } : {}),
+            } as never)) as unknown as Record<string, unknown>
+          )["title"];
+        // Never A published over B.
+        expect(await read(false)).not.toBe("draft A");
+        if (outcome === "published") {
+          expect(await read(false)).toBe("draft B");
+        } else {
+          expect(outcome).toBeInstanceOf(NextlyError);
+          expect(await read(false)).toBe("live");
+          expect(await read(true)).toBe("draft B");
+        }
+      },
+      60_000
+    );
+
     // SQLite has one connection, which the plugin's transaction holds: the
     // other writer would wait for it, so the case needs a second connection.
     it.skipIf(dialect === "sqlite")(

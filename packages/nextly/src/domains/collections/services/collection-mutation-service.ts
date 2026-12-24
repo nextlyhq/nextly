@@ -7181,14 +7181,17 @@ export class CollectionMutationService extends BaseService {
     if ((args.collection as { status?: boolean }).status !== true) {
       return configured;
     }
-    const main = await tx.selectOne<{ status?: unknown }>(tableName, {
+    // As committed now (`lockingReads`): the languages showing the entry decide whose rules
+    // are asked, and a read from the transaction's first snapshot on MySQL could ask fewer.
+    const current = lockingReads(tx, this.dialect);
+    const main = await current.selectOne<{ status?: unknown }>(tableName, {
       columns: ["status"],
       where: { and: [{ column: "id", op: "=", value: params.entryId }] },
     });
     if (args.sharedRewrite?.languagesKeepStatus !== true) {
       return main?.status === "published" ? configured : [];
     }
-    const live = await this.livePartsOn(tx, {
+    const live = await this.livePartsOn(current, {
       collectionName: params.collectionName,
       entryId: params.entryId,
       mainStatus: main?.status,
@@ -21222,7 +21225,9 @@ export class CollectionMutationService extends BaseService {
           // The publish gate's verdict on a save that names a status, on this transaction now the
           // entry is locked: judged on the status its hooks left, of what is live as this lock reads
           // it. A part held back refuses the save before anything is written; what the verdict
-          // started is settled once the save is written, below.
+          // started is settled once the save is written, below. Its inputs are read as committed
+          // now (`current`): they decide whether the save needs the permission to publish every
+          // language, and a read from an older snapshot would ask for less.
           const lockedSave = this.statusSaveOf(
             params,
             {
@@ -21231,14 +21236,14 @@ export class CollectionMutationService extends BaseService {
               everyLanguage: sweepAllLocales,
               withoutReview,
               sharedDraftPending: await this.publishedSaveCarriesSharedDraft(
-                tx,
+                current,
                 params.collectionName,
                 params.entryId,
                 intendedStatus,
                 gateCollection,
                 params.locale
               ),
-              languagesMoved: await this.everyLanguageSaveMoves(tx, {
+              languagesMoved: await this.everyLanguageSaveMoves(current, {
                 collectionName: params.collectionName,
                 entryId: params.entryId,
                 status: intendedStatus,
@@ -21258,7 +21263,7 @@ export class CollectionMutationService extends BaseService {
               ? await judgeStatusSave(
                   tx,
                   lockedSave,
-                  await this.livePartsOn(tx, {
+                  await this.livePartsOn(current, {
                     collectionName: params.collectionName,
                     entryId: params.entryId,
                     mainStatus: (
@@ -21550,9 +21555,11 @@ export class CollectionMutationService extends BaseService {
               // One status for every language: every language shows the entry while it is live.
               (!this.keepsStatusPerLanguageOf(collection) &&
                 lockedMainRowStatus === "published") ||
+              // As committed now (`current`), as the gate's inputs above: they decide whether
+              // the publish of the shared part is asked for.
               (languageWritten !== undefined &&
                 (await this.isDocumentAlreadyPublic(
-                  tx,
+                  current,
                   params.collectionName,
                   params.entryId,
                   null,
@@ -21560,7 +21567,7 @@ export class CollectionMutationService extends BaseService {
                 )))) &&
             (changesLiveShared ||
               (promotesHeldDraft &&
-                (await this.promotedDraftChangesShared(tx, {
+                (await this.promotedDraftChangesShared(current, {
                   collection,
                   collectionName: params.collectionName,
                   entryId: params.entryId,
@@ -21887,7 +21894,11 @@ export class CollectionMutationService extends BaseService {
               scopeSlug: params.collectionName,
               entryId: params.entryId,
             };
-            const promoteRepo = new VersionsRepository(tx);
+            // The draft promoted is read as committed now (`current`): it is the one folded into
+            // the live row and then consumed, and a read from the transaction's first snapshot on
+            // MySQL could fold an older draft and consume a newer one saved since. Only reads go
+            // through it; what the promotion writes is written on `tx`, as before.
+            const promoteRepo = new VersionsRepository(current);
             // Under the same key the read overlay and the store use. Kept by
             // part, the change is this language's draft with the shared draft
             // when it publishes: a language's publish carries the shared
