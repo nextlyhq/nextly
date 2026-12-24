@@ -15,7 +15,10 @@ const { execFileSync } = require("node:child_process");
 const { lstatSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 
-const { rqbCallbackFilterLines } = require("./drizzle-v1-legacy-rules.cjs");
+const {
+  positionalClient,
+  rqbCallbackFilterLines,
+} = require("./drizzle-v1-legacy-rules.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const SRC_GLOBS = ["packages", "apps", "templates"];
@@ -273,17 +276,9 @@ grep(
         /\bdrizzle(?:Pg|Mysql|Sqlite)?\s*\(\s*([A-Za-z_$][\w$]*|[{"'`)])/
       );
       if (!call) return false;
-      const arg = call[1];
-      if (
-        arg === "{" ||
-        arg === '"' ||
-        arg === "'" ||
-        arg === "`" ||
-        arg === ")"
-      )
-        return false; // object form / string literal / no-arg
-      if (/url|connectionstring|dsn/i.test(arg)) return false; // string config var
-      return true; // positional client variable
+      // A client variable is refused; the object form, a string, no argument,
+      // a url/dsn variable and a proxy driver's inline callback are not.
+      return positionalClient(call[1]);
     },
   }
 );
@@ -313,15 +308,8 @@ grep(
     let m;
     while ((m = callRe.exec(code)) !== null) {
       const arg = m[1];
-      if (
-        arg === "{" ||
-        arg === '"' ||
-        arg === "'" ||
-        arg === "`" ||
-        arg === ")"
-      )
-        continue; // object form / string literal / no-arg
-      if (/url|connectionstring|dsn/i.test(arg)) continue; // string config var
+      // The same judgement as #10, from the one rule both read.
+      if (!positionalClient(arg)) continue;
       hits.push(`${rel}: drizzle(${arg} …)`);
     }
   }

@@ -146,7 +146,9 @@ async function rest(
     new Request(`http://localhost/api/${path.join("/")}${query}`, {
       method,
       headers: {
-        ...(asVisitor ? {} : { cookie: `nextly_session=${token}` }),
+        ...(asVisitor
+          ? {}
+          : { cookie: `nextly_session=${token}`, origin: "http://localhost" }),
         "content-type": "application/json",
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

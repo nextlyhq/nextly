@@ -11,6 +11,7 @@ import type { RateLimitStore } from "../../middleware/rate-limit";
 import type { PluginContext } from "../../plugins/plugin-context";
 import { getTrustedClientIp } from "../../utils/get-trusted-client-ip";
 import type { CredentialUserRow } from "../credentials/verify-credentials";
+import { validateOrigin } from "../csrf/validate";
 import { authRateLimiter } from "../middleware/rate-limiter";
 import type {
   UnknownSourceCounter,
@@ -480,7 +481,20 @@ function handleAuthPost(
       case "logout":
         return handleLogout(request, deps);
       case "refresh":
-        return handleRefresh(request, deps);
+        // A refresh sets new session cookies: it takes no token, since the
+        // admin's silent refresh has none to send, but it must come from this
+        // site or an allowed origin, as every other auth write must.
+        // Refused as every CSRF failure is, its status from the error code.
+        return validateOrigin(request, deps.allowedOrigins)
+          ? handleRefresh(request, deps)
+          : Promise.resolve(
+              buildAuthErrorResponse(
+                NextlyError.csrfFailed({
+                  logContext: { reason: "refresh-cross-site" },
+                }),
+                readOrGenerateRequestId(request)
+              )
+            );
       case "setup":
         // Setup is not on the limited paths: a valid token must open it
         // whatever the budgets hold. Only a wrong token is counted.

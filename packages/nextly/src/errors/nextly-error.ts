@@ -898,6 +898,22 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A body sent to a route that reads JSON, in another type: 415, and the
+   * message names the one type the route takes. The type the caller sent is
+   * its own, so naming the remedy tells them nothing they did not send.
+   */
+  static bodyNotJson(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "UNSUPPORTED_MEDIA_TYPE",
+      publicMessage:
+        "Send the request body as JSON, with Content-Type: application/json.",
+      logContext: opts?.logContext,
+    });
+  }
+
+  /**
    * A call the caller got wrong, where naming the mistake IS the value of the
    * error.
    *

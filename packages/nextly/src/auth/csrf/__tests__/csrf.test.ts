@@ -73,6 +73,33 @@ describe("validateOrigin", () => {
     });
     expect(validateOrigin(request, [])).toBe(true);
   });
+
+  it("accepts Sec-Fetch-Site: same-origin where no Origin or Referer is named", () => {
+    const request = new Request("https://example.com/admin/api/x", {
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    expect(validateOrigin(request, [])).toBe(true);
+  });
+
+  it.each(["same-site", "cross-site", "none"])(
+    "refuses Sec-Fetch-Site: %s where no Origin or Referer is named",
+    site => {
+      const request = new Request("https://example.com/admin/api/x", {
+        headers: { "sec-fetch-site": site },
+      });
+      expect(validateOrigin(request, [])).toBe(false);
+    }
+  );
+
+  it("decides by a named Origin before Sec-Fetch-Site", () => {
+    const request = new Request("https://example.com/admin/api/x", {
+      headers: {
+        origin: "https://example.com:8443",
+        "sec-fetch-site": "same-origin",
+      },
+    });
+    expect(validateOrigin(request, [])).toBe(false);
+  });
 });
 
 describe("validateOrigin with a malformed Referer", () => {

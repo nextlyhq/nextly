@@ -173,6 +173,7 @@ describe.each(getConfiguredTestDialects())(
           method,
           headers: {
             cookie: await cookie(userId),
+            origin: "http://localhost",
             ...(options.body === undefined
               ? {}
               : { "content-type": "application/json" }),
