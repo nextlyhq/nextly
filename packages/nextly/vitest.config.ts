@@ -112,6 +112,11 @@ const CHANGES_GLOBAL_SINGLETONS = [
   "src/domains/widgets/__tests__/canonical.test.ts",
   "src/domains/widgets/__tests__/dismissible.test.ts",
   "src/domains/widgets/__tests__/publish.test.ts",
+  // Symbol.for("nextly/cache-components-queued-warnings"), Symbol.for("nextly/cache-components-off-warned"):
+  // `withNextly()` on a config with Cache Components off queues its warning,
+  // with a timer that sends it on after the file has ended.
+  "src/__tests__/with-nextly-external-packages.test.ts",
+  "src/__tests__/with-nextly-root-files.test.ts",
 ];
 
 /**
