@@ -41,7 +41,10 @@ import {
 } from "../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
-import { numberFieldStoresFractions } from "../../domains/schema/services/field-column-descriptor";
+import {
+  numberFieldStoresFractions,
+  type SupportedDialect,
+} from "../../domains/schema/services/field-column-descriptor";
 import {
   exactNumber,
   keptByDouble,
@@ -231,6 +234,12 @@ export interface ValidateEntryOptions {
    * in it holds is one JSON value, whose numbers are read as numbers.
    */
   fieldGroupRow?: boolean;
+  /**
+   * The database the write goes to, where the caller knows it. On SQLite a field group row's
+   * decimal is stored as a floating-point number (a REAL), so its bounds are as exact as that number
+   * (`decimalBoundIssues`).
+   */
+  dialect?: SupportedDialect;
   /**
    * Judge a top-level component's value against its own fields' rules too.
    * A component's instance is judged when it is written, so an ordinary write
@@ -499,32 +508,51 @@ function valueForValidator(
 }
 
 /**
- * What a number, or a decimal's text, breaks of its field's bounds. A bound is
- * a JavaScript number, so a text is judged as the number it names: SQLite may
- * spell the very number of the bound with more digits than the bound has.
+ * The database whose REALs hold this document's decimals, for `decimalBoundIssues`: SQLite for a
+ * field group row's own decimals, which its numeric column keeps as a floating-point number. A
+ * decimal in a group or a repeater is JSON and keeps its text, exact on every database.
+ */
+function realDecimalsOn(
+  options: ValidateEntryOptions
+): SupportedDialect | undefined {
+  return options.fieldGroupRow === true && options.insideContainer !== true
+    ? options.dialect
+    : undefined;
+}
+
+/** Whether a whole number's digits fit SQLite's 64-bit INTEGER. */
+function fitsSqliteInteger(text: string): boolean {
+  const digits = BigInt(text);
+  return (
+    digits <= 9_223_372_036_854_775_807n &&
+    digits >= -9_223_372_036_854_775_808n
+  );
+}
+
+/**
+ * What a number, or a decimal's text, breaks of its field's bounds, judged by its digits against
+ * the bound's: past a bound by any digit is past it. A bound is a JavaScript number, read by its
+ * shortest spelling (`0.1` is 0.1). `dialect` names the database whose REALs hold the value, where
+ * they do (`realDecimalsOn`).
  */
 function decimalBoundIssues(
   field: ValidatableField,
   value: number | string,
   path: string,
-  label: string | undefined
+  label: string | undefined,
+  dialect: SupportedDialect | undefined
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   const min = numberRule(field, "min");
   const max = numberRule(field, "max");
-  // By the decimal's digits, never as a JavaScript number, which would take "1.0000000000000001"
-  // for 1 and let it past a maximum of 1 into an exact column. One with no digits to read is
-  // judged as the number it is, as before.
-  const order = (bound: number): number =>
-    decimalOrder(value, bound) ?? Number(value) - bound;
-  if (min !== undefined && order(min) < 0) {
+  if (min !== undefined && pastBound(value, min, dialect) < 0) {
     issues.push({
       path,
       code: "TOO_LOW",
       message: `${label} must be at least ${min}.`,
     });
   }
-  if (max !== undefined && order(max) > 0) {
+  if (max !== undefined && pastBound(value, max, dialect) > 0) {
     issues.push({
       path,
       code: "TOO_HIGH",
@@ -532,6 +560,32 @@ function decimalBoundIssues(
     });
   }
   return issues;
+}
+
+/**
+ * Where `value` stands to `bound`: below zero under it, zero at it, above zero over it.
+ *
+ * By the decimal's digits, never as a JavaScript number, which would take "1.0000000000000001"
+ * for 1 and let it past a maximum of 1 into an exact column. One with no digits to read is judged
+ * as the number it is, as before.
+ *
+ * Where SQLite keeps the value as a REAL (`dialect`: a field group row's own decimal), a text naming
+ * the bound's very double stores exactly the bound, and is at it: so the bound's own value, which
+ * SQLite reads back with digits of its own (`"0.0009859999999999999"` for 0.000986), always saves
+ * again untouched. Not a whole number written without a point that fits 64 bits: SQLite stores that
+ * one exactly, as an INTEGER. Every other value is judged by its digits.
+ */
+function pastBound(
+  value: number | string,
+  bound: number,
+  dialect: SupportedDialect | undefined
+): number {
+  const order = decimalOrder(value, bound) ?? Number(value) - bound;
+  if (order === 0 || dialect !== "sqlite" || typeof value !== "string") {
+    return order;
+  }
+  const storedAsInteger = /^-?\d+$/.test(value) && fitsSqliteInteger(value);
+  return !storedAsInteger && Number(value) === bound ? 0 : order;
 }
 
 /**
@@ -1295,7 +1349,9 @@ async function validateFieldValue(
         const v = singles[i];
         const p = values ? `${path}[${i}]` : path;
         if (readsAsDecimalText(field, v, options)) {
-          issues.push(...decimalBoundIssues(field, v, p, label));
+          issues.push(
+            ...decimalBoundIssues(field, v, p, label, realDecimalsOn(options))
+          );
           continue;
         }
         if (typeof v !== "number" || Number.isNaN(v)) {
@@ -1328,7 +1384,9 @@ async function validateFieldValue(
             message: `${label} must be a whole number.`,
           });
         }
-        issues.push(...decimalBoundIssues(field, v, p, label));
+        issues.push(
+          ...decimalBoundIssues(field, v, p, label, realDecimalsOn(options))
+        );
       }
       break;
     }

@@ -268,6 +268,27 @@ export function comparableDecimalsAt(
     : decimalsOf(value, field, comparedDecimal);
 }
 
+/**
+ * `field`'s values with each decimal in them in `form` (`decimalsOf`), or null where `field` holds
+ * no decimal at any depth: the one walk that says which values of a field are decimals, for a
+ * caller comparing through a view of its own form (`decimals-by-value.ts`).
+ */
+export function decimalViewOf(
+  field: FieldShape,
+  form: DecimalForm
+): ((value: unknown) => unknown) | null {
+  return holdsDecimal(field) ? value => decimalsOf(value, field, form) : null;
+}
+
+/** Whether `field` is a decimal, or a group or a repeater with one among its fields, at any depth (`decimalsOf`'s reach). */
+function holdsDecimal(field: FieldShape): boolean {
+  if (isDecimalField(field)) return true;
+  if (field.type !== "group" && field.type !== "repeater") return false;
+  return (addressableFields(field.fields) as FieldShape[]).some(
+    own => typeof own.name === "string" && holdsDecimal(own)
+  );
+}
+
 /** `value` of `field`, with each decimal in it in `form`: the field's own, and its groups' and repeaters' rows'. */
 function decimalsOf(
   value: unknown,

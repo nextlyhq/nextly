@@ -25,6 +25,7 @@ import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-gro
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { FieldGroupRegistryService } from "../../../services/field-groups/field-group-registry-service";
 import { BaseService } from "../../../shared/base-service";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import {
   keepDeniedAtStored,
   type UnreadValues,
@@ -54,7 +55,6 @@ import {
   normalizeRelationshipFields,
 } from "../../../shared/lib/field-transform";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
-import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import {
   carryStoredPasswords,
@@ -3485,6 +3485,9 @@ export class FieldGroupMutationService extends BaseService {
         ...(assembledFromStorage ? { assembledFromStorage: true } : {}),
         componentFields: nested,
         fieldGroupRow: true,
+        // Where its decimals are kept as floating-point numbers (SQLite), their bounds are as exact
+        // as those numbers.
+        dialect: this.adapter.dialect,
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
         ...instanceValidationWrite(write, componentFields),

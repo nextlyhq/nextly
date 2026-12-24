@@ -1,4 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { describe, expect, it } from "vitest";
+
+import type { FieldConfig } from "../../collections/fields/types";
+import { withDecimalsByValue } from "../../domains/field-groups/decimals-by-value";
 
 import {
   comparableDecimalsIn,
@@ -115,5 +120,64 @@ describe("a decimal as text", () => {
         fields
       )
     ).toEqual({ rate: { value: long }, data: { v: "1" } });
+  });
+
+  it("is one value to a shared-content comparison and to a promotion's, at any depth", () => {
+    const fields = [
+      {
+        name: "rate",
+        type: "group",
+        fields: [
+          { name: "value", type: "number", dbType: "decimal" },
+          {
+            name: "steps",
+            type: "repeater",
+            fields: [{ name: "at", type: "number", dbType: "decimal" }],
+          },
+        ],
+      },
+    ];
+    const shared = withDecimalsByValue(
+      new Map(),
+      fields as unknown as FieldConfig[],
+      new Map()
+    ).get("rate");
+    expect(shared).toBeDefined();
+    const doc = (value: unknown, at: unknown) => ({
+      rate: { value, steps: [{ at }] },
+    });
+    const long = "1234567890123456.1234";
+    const pairs: Array<[unknown, unknown, unknown, unknown]> = [
+      ["5.000", "1.50", 5, 1.5],
+      [`0${long}`, `${long}0`, long, long],
+      [long, "1", "1234567890123456.1235", "1.0"],
+      ["5", "2", "5.001", "2"],
+    ];
+    for (const [a, aAt, b, bAt] of pairs) {
+      const one = doc(a, aAt);
+      const other = doc(b, bAt);
+      const bySharedView = isDeepStrictEqual(
+        shared?.(one.rate),
+        shared?.(other.rate)
+      );
+      const byPromotion = isDeepStrictEqual(
+        comparableDecimalsIn(one, fields),
+        comparableDecimalsIn(other, fields)
+      );
+      expect(bySharedView, `${String(a)} / ${String(b)}`).toBe(byPromotion);
+    }
+    // The first two pairs are one value, the last two are not.
+    expect(
+      isDeepStrictEqual(
+        comparableDecimalsIn(doc("5.000", "1.50"), fields),
+        comparableDecimalsIn(doc(5, 1.5), fields)
+      )
+    ).toBe(true);
+    expect(
+      isDeepStrictEqual(
+        comparableDecimalsIn(doc("5", "2"), fields),
+        comparableDecimalsIn(doc("5.001", "2"), fields)
+      )
+    ).toBe(false);
   });
 });
