@@ -2921,20 +2921,40 @@ export class SingleMutationService extends BaseService {
    * (`staleParts`, as a `_rev` is), a version that moved means the values
    * were judged against a Single that has since changed. Its own row and the
    * languages the save is judged on, as `_rev` names them; undefined where
-   * the Single has no row yet.
+   * the Single has no row yet. Read on the caller's transaction where the
+   * save runs inside one (`readBeforeTransaction`).
    */
   private async versionJudgedAgainst(row: {
     readonly table: string;
     readonly id: string;
     readonly languages?: { table: string; locales: readonly string[] };
   }): Promise<DecodedVersion | undefined> {
-    const state = await readDocumentRevision(poolRevisionReader(this.adapter), {
-      dialect: this.adapter.dialect,
-      table: row.table,
-      id: row.id,
-      ...(row.languages ? { languages: row.languages } : {}),
-    });
+    const state = await this.readBeforeTransaction(tx =>
+      readDocumentRevision(tx ?? poolRevisionReader(this.adapter), {
+        dialect: this.adapter.dialect,
+        table: row.table,
+        id: row.id,
+        ...(row.languages ? { languages: row.languages } : {}),
+      })
+    );
     return state === undefined ? undefined : versionOfRevision(state);
+  }
+
+  /**
+   * A read the save makes before its own transaction opens. On the pool where
+   * the save is the flow's only transaction, as these reads always were. Where
+   * the save runs inside a caller's transaction, that transaction already holds
+   * a connection, so a read on the pool would take a second one: blind to what
+   * the caller wrote, and on a pool of one waiting for the connection the
+   * caller holds. There it is read on the caller's transaction instead, as a
+   * part joined to it (`tx`), which the save's own transaction joins as well.
+   */
+  private readBeforeTransaction<T>(
+    read: (tx: TransactionContext | undefined) => Promise<T>
+  ): Promise<T> {
+    return this.adapter.transactionOpenInFlow()
+      ? this.adapter.transaction(tx => read(tx))
+      : read(undefined);
   }
 
   /**
@@ -3221,10 +3241,15 @@ export class SingleMutationService extends BaseService {
       }
 
       // 1.5. Load the current document first (no auto-create yet), then run the
-      // access check before any hooks/DB writes.
-      let existingDoc = await this.adapter.selectOne<SingleDocument>(
-        singleMeta.tableName,
-        {}
+      // access check before any hooks/DB writes. On the caller's transaction
+      // where the save runs inside one, so it sees what the caller wrote
+      // (`readBeforeTransaction`).
+      let existingDoc = await this.readBeforeTransaction(tx =>
+        this.adapter.selectOne<SingleDocument>(
+          singleMeta.tableName,
+          {},
+          tx?.getDrizzle()
+        )
       );
 
       // A write that changes only the status of a Single with a lifecycle is
@@ -3574,11 +3599,14 @@ export class SingleMutationService extends BaseService {
       // The component schemas the hold decision needs, resolved OFF the
       // transaction: this reads the component registry, and a registry read
       // inside the transaction would take a second pooled connection that the
-      // open transaction is holding.
+      // open transaction is holding. Inside a caller's transaction they are
+      // read on it (`readBeforeTransaction`), for the same reason.
       const singleComponentSchemas =
         (singleMeta as { status?: boolean }).status === true &&
         singleMeta.versions?.drafts?.enabled === true
-          ? await resolveComponentSchemas(fieldConfigs)
+          ? await this.readBeforeTransaction(tx =>
+              resolveComponentSchemas(fieldConfigs, tx?.getDrizzle())
+            )
           : null;
       // Whether this Single holds a working draft for an edit, by the same
       // predicate as its hold below and the admin's `draftsEnabled`: where it
