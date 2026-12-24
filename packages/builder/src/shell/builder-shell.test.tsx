@@ -342,22 +342,25 @@ describe("the rail's panel keys", () => {
     // the page opens no panel. They still act from the rail (above), and with
     // nothing focused.
     stubContainerFits(true);
-    function Framed(): React.JSX.Element {
-      const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
-      return (
-        <CanvasFrameProvider frame={frame}>
-          <BuilderShell
-            onExit={vi.fn()}
-            store={memoryStore()}
-            renderPanel={panel => <p>{panel} panel</p>}
-          >
-            <iframe title="Page" ref={setFrame} />
-          </BuilderShell>
-        </CanvasFrameProvider>
-      );
-    }
-    render(<Framed />);
-    const frame = screen.getByTitle("Page") as HTMLIFrameElement;
+    // Handed in from the first render, then placed in the canvas's region and
+    // loaded, as the editor draws its frame there: the load is what hands the
+    // shell the frame's document to listen in.
+    const frame = document.createElement("iframe");
+    render(
+      <CanvasFrameProvider frame={frame}>
+        <BuilderShell
+          onExit={vi.fn()}
+          store={memoryStore()}
+          renderPanel={panel => <p>{panel} panel</p>}
+        >
+          <span />
+        </BuilderShell>
+      </CanvasFrameProvider>
+    );
+    screen.getByRole("region", { name: "Canvas" }).append(frame);
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
     const inner = frame.contentDocument;
     if (inner === null) throw new Error("no frame document");
 

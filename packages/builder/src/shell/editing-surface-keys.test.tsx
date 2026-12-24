@@ -21,6 +21,7 @@
  * canvas (Delete, Alt+arrows, Escape, mod+k) are shown still working there.
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -31,7 +32,11 @@ import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { ShortcutProvider, useShortcuts } from "@nextlyhq/ui";
+import {
+  EDITING_SHORTCUT_SCOPE,
+  ShortcutProvider,
+  useShortcuts,
+} from "@nextlyhq/ui";
 
 import { BuilderShell } from "./builder-shell";
 import { CanvasFrameProvider } from "../canvas/canvas-frame-context";
@@ -45,6 +50,10 @@ import {
 } from "../shell-state";
 
 afterEach(cleanup);
+
+// jsdom draws no layout, so it has no `scrollIntoView`; the command palette
+// scrolls its highlighted row into view as it opens.
+Element.prototype.scrollIntoView = function scrollIntoView() {};
 
 /** Wide enough for the full shell: it measures its container to decide. */
 const WIDE = MIN_SHELL_WIDTH + 160;
@@ -142,8 +151,12 @@ interface HostPageProps {
   onGo: () => void;
   editor: EditorState;
   onAddBlockHere: () => void;
-  /** Draw the canvas in a frame inside the canvas's region, as the editor does. */
-  framed?: boolean;
+  /**
+   * The frame the canvas is drawn in, once it sits inside the canvas's region,
+   * as the editor draws it there; `null` for a canvas in the editor's own
+   * document.
+   */
+  frame?: HTMLIFrameElement | null;
   children?: React.ReactNode;
 }
 
@@ -155,10 +168,9 @@ function HostPage({
   onGo,
   editor,
   onAddBlockHere,
-  framed = false,
+  frame = null,
   children,
 }: HostPageProps): React.JSX.Element {
-  const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
   return (
     <ShortcutProvider>
       <HostGoTo onGo={onGo} />
@@ -170,11 +182,7 @@ function HostPage({
           renderPanel={panel => <p>{panel} panel</p>}
           inspector={<p>Style tab</p>}
         >
-          {framed ? (
-            <iframe title="Page" ref={setFrame} />
-          ) : (
-            <div className={CANVAS_ROOT_CLASS} />
-          )}
+          <div className={CANVAS_ROOT_CLASS} />
           <BlockKeyboardActions
             editor={editor}
             onSaveAsPattern={() => undefined}
@@ -197,17 +205,29 @@ function renderHostPage(
   const onGo = vi.fn();
   const onAddBlockHere = vi.fn();
   const editor = editorSpy(options.selected ?? "a");
+  // Handed to the editor from its first render, as the editor's own frame
+  // is, then placed in the canvas's region and loaded, as the editor draws it
+  // there: its `load` is what hands the shell the frame's document to listen
+  // in.
+  const frame =
+    options.framed === true ? document.createElement("iframe") : null;
   render(
     <HostPage
       onGo={onGo}
       editor={editor}
       onAddBlockHere={onAddBlockHere}
-      framed={options.framed}
+      frame={frame}
     >
       {options.children}
     </HostPage>
   );
-  return { onGo, onAddBlockHere, editor };
+  if (frame !== null) {
+    screen.getByRole("region", { name: "Canvas" }).append(frame);
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+  }
+  return { onGo, onAddBlockHere, editor, frame };
 }
 
 /** Each character of `text` pressed on `target`, as typing it does. */
@@ -273,12 +293,18 @@ describe("words typed with the editor on the page and a block selected", () => {
 
   it("run nothing from inside the canvas's frame", () => {
     const page = renderHostPage({ framed: true });
-    const frame = screen.getByTitle("Page") as HTMLIFrameElement;
-    const inner = frame.contentDocument;
+    const inner = page.frame?.contentDocument ?? null;
     if (inner === null) throw new Error("jsdom gave the frame no document");
     // A key typed with focus in the frame is dispatched in the frame's own
-    // document, which the shell's manager listens on as well.
+    // document, which the shell's manager listens on as well: the control at
+    // the end shows it does, with the region's declaration taken off.
     typeEverything(inner.body, page);
+    const region = canvasRegion();
+    for (const name of Object.keys(EDITING_SHORTCUT_SCOPE)) {
+      region.removeAttribute(name);
+    }
+    type(inner.body, "gr");
+    expect(page.onGo).toHaveBeenCalledTimes(1);
   });
 
   it("run nothing from the open left panel", () => {
@@ -334,11 +360,12 @@ describe("the editor's own keys on the canvas", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
-  it("still go up a level on Escape", () => {
-    const page = renderHostPage({ selected: "b1" });
+  it("still move the selection on Escape", () => {
+    // A top-level block: Escape clears the selection, the editor's own answer.
+    const page = renderHostPage({ selected: "a" });
     canvasRegion().focus();
     fireEvent.keyDown(canvasRegion(), { key: "Escape" });
-    expect(page.editor.select).toHaveBeenCalledWith("b");
+    expect(page.editor.select).toHaveBeenCalledWith(null);
   });
 
   it("still open the command palette on mod+k", () => {
