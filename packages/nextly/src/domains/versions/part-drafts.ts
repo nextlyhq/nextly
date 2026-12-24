@@ -751,7 +751,13 @@ export function withRowIds(
   document: Record<string, unknown>,
   fields: readonly PartField[],
   newId: () => string = randomUUID,
-  before: Record<string, unknown> = {}
+  before: Record<string, unknown> = {},
+  /**
+   * The live document, where it is not `before` (a held change saved again): an instance held
+   * with no id that is not the one `before` holds, but is of the live instance's field group, is
+   * the live instance, as a publish of the change pairs it.
+   */
+  live: Record<string, unknown> = before
 ): Record<string, unknown> {
   let out = document;
   // Read as `unknown`, as `partKeysOf` reads them, so the guard narrows each to a field
@@ -763,7 +769,7 @@ export function withRowIds(
     const value = withInstancesNamed(
       field,
       document[field.name],
-      before[field.name],
+      { before: before[field.name], live: live[field.name] },
       newId,
       // What an id derived for the field's instance is the document's and the field's own by.
       `${documentKey(document.id)}\u0000${field.name}`
@@ -787,7 +793,7 @@ function documentKey(id: unknown): string {
 function withInstancesNamed(
   field: PartField & { name: string },
   value: unknown,
-  before: unknown,
+  stored: { before: unknown; live: unknown },
   newId: () => string,
   scope: string
 ): unknown {
@@ -801,7 +807,7 @@ function withInstancesNamed(
   // instance's id. Kept whole, each language's draft names it alone, and two languages naming one
   // new instance differently would hold two.
   return draftsKeptByPart()
-    ? withInstanceId(value, before, newId, many !== undefined, scope)
+    ? withInstanceId(value, stored, newId, many !== undefined, scope)
     : value;
 }
 
@@ -953,12 +959,14 @@ export function heldDraftAsText(
 
 /**
  * A field holding one field group instance, as held, with the instance named by an id where it has
- * none: the one `before` holds where it is that instance, a new one otherwise (see `withRowIds`).
- * Kept in the shape it came in, by itself or as a list of one.
+ * none: the one `before` holds where it is that instance, else the live one where it is that one
+ * (a kind swapped back to the live one's within a held change, which its publish pairs with the
+ * live instance and updates), a new one otherwise (see `withRowIds`). Kept in the shape it came
+ * in, by itself or as a list of one.
  */
 function withInstanceId(
   value: unknown,
-  before: unknown,
+  { before, live }: { before: unknown; live: unknown },
   newId: () => string,
   /** A field offering several field groups: an instance of another is put in the stored one's place. */
   offersSeveral: boolean,
@@ -968,16 +976,18 @@ function withInstanceId(
   const instance = instanceHeld(value);
   if (!isPlainObject(instance)) return value;
   const stored = instanceHeld(before);
+  // The instance as the held document holds it, else as live: an instance this one is.
+  const storedOne = (several: boolean) =>
+    storedIdFor(instance, stored, several) ??
+    storedIdFor(instance, instanceHeld(live), several);
   // A field offering one field group writes its one stored instance in place, whatever id it is
   // sent under (`saveSingleComponentInTx`): held, it is that instance, under that instance's id.
   // One offering several puts an instance it is sent in the stored one's place as a new one.
-  const inPlace = offersSeveral
-    ? undefined
-    : storedIdFor(instance, stored, false);
+  const inPlace = offersSeveral ? undefined : storedOne(false);
   const id =
     inPlace ??
     (namesNoInstance(instance)
-      ? (storedIdFor(instance, stored, offersSeveral) ?? newId())
+      ? (storedOne(offersSeveral) ?? newId())
       : !isUuid(instance.id)
         ? idOfClientNamed(instance, scope)
         : offersSeveral

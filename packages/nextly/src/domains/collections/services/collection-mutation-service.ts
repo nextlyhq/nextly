@@ -17344,7 +17344,17 @@ export class CollectionMutationService extends BaseService {
     // new instance is held as the new row it is, so its publish pairs it with no stored row.
     // One instance of a field group held with no id takes the id of the one the save replaced, where
     // it is that instance, so its text stays keyed to it.
-    const draftDocument = withRowIds(accumulated, fields, undefined, replaces);
+    const draftDocument = withRowIds(
+      accumulated,
+      fields,
+      undefined,
+      replaces,
+      // Saved again, the held change's instances are also matched to the live ones, as its publish
+      // pairs them: by part only, where a one-instance group is named.
+      existingDraft !== undefined && draftsKeptByPart()
+        ? await this.liveDocumentOf(tx, ctx)
+        : replaces
+    );
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
