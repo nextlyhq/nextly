@@ -21,6 +21,7 @@
  * @module hooks/useContentLanding
  */
 
+import { usePinnedItems } from "@admin/components/layout/sidebar/PinnedItems";
 import { isExternalHref } from "@admin/components/ui/link";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
@@ -214,17 +215,6 @@ function keptLastList(
   return preferences.data.contentLastList ?? null;
 }
 
-/** Whether the reader pinned a Content menu item, by its kind's own pins. */
-function pinnedIn(
-  collectionPins: ReturnType<typeof useSidebarCollectionPins>,
-  singles: ReturnType<typeof useSidebarSingleList>
-): (item: { kind: string; slug: string }) => boolean {
-  return item =>
-    item.kind === "collection"
-      ? collectionPins.isPinned(item.slug)
-      : singles.isPinned(item.slug);
-}
-
 /** Where a Single opens, by the rule its link in the panel is drawn with. */
 function singleAddress(
   addressOf: ReturnType<typeof useDocumentAddress>,
@@ -271,6 +261,12 @@ export function useContentLanding({
   const collections = useEveryListedCollection();
   const singles = useSidebarSingleList();
   const collectionPins = useSidebarCollectionPins();
+  // The reader's pins as the panel draws them under Pinned, oldest first,
+  // from the same lists: the panel's first item is the oldest of them.
+  const pinned = usePinnedItems({
+    collections: collections.items,
+    singles: singles.items,
+  });
   const {
     content,
     retry,
@@ -311,7 +307,7 @@ export function useContentLanding({
       // The lists are already narrowed to what the reader may read.
       available: { collections: true, singles: true },
       reviewsOffered: reviewsOfferedIn(waiting),
-      isPinned: pinnedIn(collectionPins, singles),
+      pinned,
       leaving,
       singleHref: singleAddress(addressOf, singles),
       pluginItemHrefs: pluginMenuHrefs(branding?.plugins, hasPermission),

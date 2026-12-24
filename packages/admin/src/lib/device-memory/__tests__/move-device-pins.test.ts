@@ -3,12 +3,13 @@
  * server has answered for every pin, the device forgets them and marks the
  * move done; a failure part of the way leaves the device's pins and no mark,
  * so a later load moves them; a refusal for good (gone, unreadable, at the
- * limit) settles that pin; and two tabs moving at once send each pin to the
- * server, which keeps one of each.
+ * limit) settles that pin; two tabs moving at once send each pin to the
+ * server, which keeps one of each; and a move stops where the signed-in
+ * person changes, so none of one person's pins reaches the next one's account.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetDeviceMemoryForTests } from "../device-memory";
+import { forgetPerson, resetDeviceMemoryForTests } from "../device-memory";
 import {
   DEVICE_PINS_MOVED_KEY,
   moveDevicePinsOnce,
@@ -118,6 +119,43 @@ describe("moving the panel's device-kept pins to the server", () => {
       "single:homepage",
     ]);
     expect(window.localStorage.getItem(DEVICE_PINS_MOVED_KEY)).toBe("1");
+  });
+
+  it("sends none of the rest once the signed-in person changes on the way, and marks nothing done", async () => {
+    window.localStorage.setItem(
+      COLLECTIONS,
+      JSON.stringify(["posts", "pages"])
+    );
+    const asked: MovedPin[] = [];
+    const pin = vi.fn(async (target: MovedPin): Promise<PinAnswer> => {
+      asked.push(target);
+      // Another tab signed out, or in as someone else, while this was sent.
+      forgetPerson();
+      return "kept";
+    });
+
+    const result = await moveDevicePinsOnce(pin);
+
+    expect(asked).toEqual([
+      { targetType: "collection-list", targetSlug: "posts" },
+    ]);
+    expect(result).toBe("later");
+    expect(window.localStorage.getItem(DEVICE_PINS_MOVED_KEY)).toBeNull();
+    // What was left went with the person, so a later load moves nothing of it.
+    expect(window.localStorage.getItem(COLLECTIONS)).toBeNull();
+  });
+
+  it("marks nothing done when the person changes while the last pin is sent", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    const pin = vi.fn(async (): Promise<PinAnswer> => {
+      forgetPerson();
+      return "kept";
+    });
+
+    const result = await moveDevicePinsOnce(pin);
+
+    expect(result).toBe("later");
+    expect(window.localStorage.getItem(DEVICE_PINS_MOVED_KEY)).toBeNull();
   });
 
   it("moves nothing, and marks it done, on a device that kept no pins", async () => {

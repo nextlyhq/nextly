@@ -53,7 +53,9 @@ const state = vi.hoisted(() => ({
   /** The permission list, a read of its own beside the content answer. */
   /** Whether each kind's stored pins have been read, and which rows are pinned. */
   pinsLoaded: true,
+  /** The collections and Singles pinned, each oldest first. */
   pinned: [] as string[],
+  pinnedSingles: [] as string[],
   permissionList: {
     hasAnswer: true,
     retrying: false,
@@ -111,12 +113,42 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
     isLoaded: state.pinsLoaded,
   }),
   useSidebarSingleList: () => ({
-    isPinned: () => false,
+    isPinned: (slug: string) => state.pinnedSingles.includes(slug),
     pinsLoaded: state.pinsLoaded,
     items: state.readableSingles,
     isComplete: true,
     error: null,
     retry: () => {},
+  }),
+}));
+// The reader's pins as the server answers them, newest first: the panel's
+// Pinned is drawn from these (`usePinnedItems`).
+vi.mock("@admin/hooks/queries/useDashboardPins", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useDashboardPins")
+  >()),
+  useDashboardPins: () => ({
+    isError: false,
+    data: {
+      unreadableCount: 0,
+      shown: [
+        ...state.pinned.map(slug => ({
+          targetType: "collection-list",
+          targetSlug: slug,
+        })),
+        ...state.pinnedSingles.map(slug => ({
+          targetType: "single",
+          targetSlug: slug,
+        })),
+      ]
+        .map(pin => ({
+          ...pin,
+          entryId: "",
+          title: pin.targetSlug,
+          pinnedAt: "",
+        }))
+        .reverse(),
+    },
   }),
 }));
 vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
@@ -213,6 +245,7 @@ beforeEach(() => {
   state.permissionList = { hasAnswer: true, retrying: false, error: null };
   state.pinsLoaded = true;
   state.pinned = [];
+  state.pinnedSingles = [];
 });
 
 describe("where a click on Content lands, as the page has it", () => {
@@ -445,6 +478,19 @@ describe("where a click on Content lands, as the page has it", () => {
     expect(landing()).toEqual({
       status: "settled",
       landing: { kind: "open", href: "/admin/collections/posts" },
+    });
+  });
+
+  it("opens a pinned Single before every collection, as the panel draws Pinned above its headings", () => {
+    // Fails against lifting a pin only within its own heading: Pages, the
+    // first collection under Blog, would open.
+    state.pinnedSingles = ["homepage"];
+    expect(landing()).toEqual({
+      status: "settled",
+      landing: {
+        kind: "open",
+        href: "/admin/singles/homepage/builder?field=layout",
+      },
     });
   });
 

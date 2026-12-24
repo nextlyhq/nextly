@@ -74,14 +74,6 @@ export function targetOfPin(pin: ShownPin): PinTarget {
   };
 }
 
-/**
- * Whether a shown pin names a document, an entry or a Single, which the
- * dashboard lists; a whole collection's pin is the Content panel's alone.
- */
-export function isDocumentPin(pin: Pick<ShownPin, "targetType">): boolean {
-  return pin.targetType !== "collection-list";
-}
-
 /** Whether a shown pin names `target`. */
 function pinNames(pin: ShownPin, target: PinTarget): boolean {
   return (
