@@ -19,7 +19,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../config";
 import { storedEpochRevision } from "../../__tests__/fixtures/epoch-row";
-import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../__tests__/fixtures/permission-holders";
 import { documentRequests } from "../../domains/field-groups/__tests__/helpers/document-requests";
 import type { VersionsDbApi } from "../../domains/versions/db-api";
 import { VersionsRepository } from "../../domains/versions/versions-repository";
@@ -39,6 +42,7 @@ const HELD = "ptr_held";
 const LANGUAGES = "ptr_languages";
 const TEXTS = "ptr_texts";
 const DELETES = "ptr_deletes";
+const RULED = "ptr_ruled";
 
 /** The languages a delete of DELETES was asked in. */
 const deleteAsked: unknown[] = [];
@@ -132,6 +136,20 @@ async function boot(
         },
         fields: [text({ name: "title", localized: true })],
       }),
+      // As LANGUAGES, with a publish rule that allows English alone.
+      defineCollection({
+        slug: RULED,
+        status: true,
+        localized: true,
+        versions: { drafts: true },
+        access: {
+          create: () => true,
+          read: () => true,
+          update: () => true,
+          publish: ({ locale }: { locale?: string }) => locale === "en",
+        },
+        fields: [text({ name: "title", localized: true })],
+      }),
       // Each language published on its own, with drafts: a live language's save is held.
       defineCollection({
         slug: LANGUAGES,
@@ -168,17 +186,18 @@ async function storedTitle(t: TestNextly, id: string): Promise<unknown> {
 }
 
 /**
- * An entry of LANGUAGES as stored: the shared part's status (the entry's own), then each
+ * An entry of `slug` (LANGUAGES unless named) as stored: the shared part's status (the entry's own), then each
  * language's, read from the tables rather than through a read path that judges them.
  */
 async function partStates(
   t: TestNextly,
   dialect: TestDialect,
-  id: string
+  id: string,
+  slug: string = LANGUAGES
 ): Promise<Record<string, string>> {
   const q = (name: string) =>
     dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
-  const table = `dc_${LANGUAGES}`;
+  const table = `dc_${slug}`;
   const [main] = await t.adapter.executeQuery<{ status: string }>(
     `SELECT ${q("status")} AS status FROM ${q(table)} WHERE ${q("id")} = '${id}'`
   );
@@ -775,6 +794,100 @@ describe.each(getConfiguredTestDialects())(
       },
       60_000
     );
+
+    // English is live, or a draft, with no French row; the plugin reads the entry, another writer
+    // starts its French translation, and the plugin publishes every language. The languages a
+    // publish puts live are asked about before the transaction and read again under the row lock
+    // as committed now: one the rule was not asked about refuses the publish, so nothing goes
+    // live. On MySQL, opened REPEATABLE READ by name, a plain read there would answer from the
+    // transaction's first snapshot, where there is no French, and French would go live without its
+    // rule being asked. Through the publish of every language, and through a save to every
+    // language that publishes.
+    describe.each([
+      {
+        through: "a publish of every language",
+        english: "published",
+        // Trusted: no rule is asked, and a language added since still refuses the publish.
+        publish: (t: TestNextly, id: string) =>
+          (
+            t.getService("collectionsHandler") as unknown as {
+              publishAllLocales(p: Record<string, unknown>): Promise<unknown>;
+            }
+          ).publishAllLocales({
+            collectionName: RULED,
+            entryId: id,
+            overrideAccess: true,
+            data: { _overwrite: true },
+          }),
+      },
+      {
+        through: "a save to every language that publishes",
+        english: "draft",
+        // For the person whose rule allows English alone, through the Direct API called inside
+        // the plugin's transaction: the plugin's own services name one language a save.
+        publish: (t: TestNextly, id: string, person: string) =>
+          t.nextly.update({
+            collection: RULED,
+            id,
+            locale: "*",
+            overrideAccess: false,
+            user: { id: person, email: `${person}@example.test`, roles: [] },
+            data: { status: "published", _overwrite: true },
+          } as never),
+      },
+    ])("through $through", ({ english, publish }) => {
+      it.skipIf(dialect === "sqlite")(
+        "refuses to put live a language another writer added after the transaction read it",
+        async () => {
+          const { t, ctx } = await boot(dialect);
+          const by = await documentRequests(t);
+          const person = await userWhoMay(t, "ptr-publisher", "publish", [
+            RULED,
+          ]);
+          await grantTo(t, person, "update", [RULED]);
+          await grantTo(t, person, "read", [RULED]);
+          const created = await by.ok(
+            by.send(
+              "POST",
+              `collections/${RULED}/entries?locale=en&fallback-locale=none`,
+              { title: "english", status: english }
+            )
+          );
+          const id = String(created.id);
+          const path = `collections/${RULED}/entries/${id}`;
+          const run = afterTheSnapshot(
+            t,
+            ctx,
+            () =>
+              ctx.services.collections.findEntryById(RULED, id, {
+                as: "system",
+              }),
+            () => publish(t, id, person)
+          );
+          await run.isOpen;
+          // Outside the plugin's transaction: another connection, committed.
+          await by.ok(
+            by.save(path, "fr", { title: "français", status: "draft" })
+          );
+          run.release();
+          // Answered as a refusal, or thrown with the plugin's transaction rolled back.
+          const refusal = (await run.done.then(
+            answer => answer,
+            (error: unknown) => error
+          )) as { success?: boolean; statusCode?: number };
+
+          // French stays a draft, and nothing else moved.
+          expect(await partStates(t, dialect, id, RULED)).toEqual({
+            shared: english,
+            en: english,
+            fr: "draft",
+          });
+          expect(refusal.success).not.toBe(true);
+          expect(refusal.statusCode, JSON.stringify(refusal)).toBe(409);
+        },
+        60_000
+      );
+    });
 
     // A delete is asked in each language the entry holds, and those are read
     // again under its row lock as committed now: a translation another writer

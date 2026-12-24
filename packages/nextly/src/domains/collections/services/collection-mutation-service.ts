@@ -12559,8 +12559,10 @@ export class CollectionMutationService extends BaseService {
           // holds a connection, and a pooled read would wait on itself against a
           // one-connection pool and deadlock). This is the concurrency-correct
           // event pre-image. Read after the lock, so on a retry it reflects the
-          // concurrent winner just like the pre-read did.
-          const [lockedSchemaRow] = (await tx
+          // concurrent winner just like the pre-read did. As committed now
+          // (`current`): on MySQL a plain read answers from the transaction's
+          // first snapshot, and the languages going live are judged on it below.
+          const [lockedSchemaRow] = (await current
             .getDrizzle<typeof this.db>()
             .select()
             .from(schema)
@@ -12650,7 +12652,10 @@ export class CollectionMutationService extends BaseService {
             fields,
             ...promotes,
             parts: params.parts,
-            tx,
+            // As committed now (`current`): on MySQL a plain read answers from the
+            // transaction's first snapshot, which may hold fewer languages than
+            // the publish puts live, and one added since would go live unasked.
+            tx: current,
             asked: askedLanguages,
           });
           if (languagesChanged) {
@@ -21836,7 +21841,9 @@ export class CollectionMutationService extends BaseService {
                   row: preUpdateRow as Record<string, unknown>,
                   fields,
                   promotesDraftOf: collection,
-                  tx,
+                  // As committed now (`current`), for the reason the publish of every
+                  // language reads them so: a language added since goes live unasked.
+                  tx: current,
                   asked: askedLanguages,
                 });
                 if (changed) {
