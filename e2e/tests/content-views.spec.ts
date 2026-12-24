@@ -156,8 +156,17 @@ test("Recently edited lists the save, and Recent's Show all leads there", async 
   ).toBeVisible();
   await rowOn(DRAFT, "Recently edited");
 
-  // The draft was opened in its editor above, so Recent lists it; its Show
-  // all opens the same View.
+  // Opening the draft in its editor records it under Recent. The test waits
+  // for that record itself: a navigation straight after the open can cancel
+  // the request, and then Recent has nothing to list. Its Show all opens the
+  // same View.
+  const recorded = page.waitForResponse(
+    response =>
+      response.request().method() === "POST" &&
+      response.url().endsWith("/me/recent")
+  );
+  await gotoAdmin(page, `/collections/posts/${draftId}`);
+  expect((await recorded).ok()).toBe(true);
   await gotoAdmin(page, "/collections/posts");
   await waitForShellAnswers(page);
   await panel()

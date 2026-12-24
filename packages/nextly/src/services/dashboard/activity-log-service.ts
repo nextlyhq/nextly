@@ -1579,6 +1579,9 @@ export class ActivityLogService extends BaseService {
    *
    * @experimental
    */
+  // Called through `getService("activityLogService")`, which the dead-code
+  // gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async latestSavesOf(
     documents: readonly SavedDocument[]
   ): Promise<Map<string, RecentEdit>> {

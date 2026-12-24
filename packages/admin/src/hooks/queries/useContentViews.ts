@@ -8,12 +8,16 @@
  * @module hooks/queries/useContentViews
  */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 import {
   contentTypeKey,
   useContentTypeLabels,
 } from "@admin/hooks/queries/useContentTypeLabels";
+import {
+  type PagedRows,
+  usePageCursors,
+} from "@admin/hooks/queries/usePageCursors";
 import { useRouter } from "@admin/hooks/useRouter";
 import { describeActivityActor } from "@admin/lib/dashboard";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
@@ -27,7 +31,7 @@ import {
 } from "@admin/services/contentViewsApi";
 
 /** The query keys of the Views, all under one root so a save can refresh them together. */
-export const contentViewKeys = {
+const contentViewKeys = {
   all: () => ["content-views"] as const,
   counts: () => ["content-views", "counts"] as const,
   page: (view: ContentViewName, limit: number, before: string | null) =>
@@ -121,16 +125,9 @@ export function useContentViewPage({
   view: ContentViewName;
   page: number;
   limit: number;
-}): {
-  rows: ContentViewListRow[];
-  hasNext: boolean;
-  hasPrev: boolean;
-  isLoading: boolean;
-  error: Error | null;
-} {
+}): PagedRows<ContentViewListRow> {
   // Where each page starts, as the page before handed it back.
-  const [cursors, setCursors] = useState<Readonly<Record<number, string>>>({});
-  const before = page > 1 ? cursors[page] : undefined;
+  const { before, recordNext } = usePageCursors(page);
   const query = useQuery({
     queryKey: contentViewKeys.page(view, limit, before ?? null),
     queryFn: () =>
@@ -141,11 +138,9 @@ export function useContentViewPage({
     enabled: page === 1 || before !== undefined,
   });
   const nextBefore = query.data?.meta.nextBefore;
-  // Recorded as the page arrives (during render), so the Next it enables
-  // already knows where the next page starts.
-  if (nextBefore !== undefined && cursors[page + 1] !== nextBefore) {
-    setCursors(known => ({ ...known, [page + 1]: nextBefore }));
-  }
+  // Recorded as the page arrives, so the Next it enables already knows where
+  // the next page starts.
+  recordNext(nextBefore);
   const labels = useContentTypeLabels();
   const addressOf = useDocumentAddress();
   const rowOf = (row: ContentViewRow): ContentViewListRow => {

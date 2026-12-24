@@ -44,6 +44,7 @@ import {
   ATTENTION_MAX_COLLECTIONS,
   boundedCollectionCounts,
 } from "../../services/dashboard/attention-source";
+import { LIST_DRAFT_FILTER } from "../../services/dashboard/list-draft-filter";
 import {
   bootedHeadingRegistries,
   headingKey,
@@ -63,8 +64,11 @@ import {
   type ViewTypes,
 } from "./view-rows";
 
-/** The list's own Draft filter, as its toolbar sends it. */
-export const DRAFT_FILTER: WhereFilter = { status: { equals: "draft" } };
+/**
+ * The list's own Draft filter, as its toolbar sends it: the `where` of the one
+ * definition the dashboard counts by, so the View and the list cannot drift.
+ */
+const DRAFT_FILTER: WhereFilter = LIST_DRAFT_FILTER.where;
 
 /** A View's count: the number, and whether it is a floor. */
 export interface ViewCount {

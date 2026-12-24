@@ -60,7 +60,7 @@ import {
 } from "./view-rows";
 
 /** The most release members one walk reads before it answers. */
-export const SCHEDULED_SCAN = 1_000;
+const SCHEDULED_SCAN = 1_000;
 
 /** Releases read per run. */
 const RELEASES_PER_RUN = 100;
@@ -107,6 +107,39 @@ function inAddedOrder(a: ReleaseMemberRow, b: ReleaseMemberRow): number {
 }
 
 /**
+ * A run's members in the View's order: release by release as the run lists
+ * them, and each release's members in the order they were added.
+ */
+function inRunOrder(
+  batch: ReleaseRow[],
+  members: ReleaseMemberRow[]
+): Scheduled[] {
+  return batch.flatMap(release =>
+    members
+      .filter(member => member.releaseId === release.id)
+      .sort(inAddedOrder)
+      .map(member => ({ release, member }))
+  );
+}
+
+/**
+ * A filter, kept across runs, that drops every member up to and including
+ * `after`, so a page continues past where the one before stopped. With no
+ * `after`, it drops nothing. It is asked of each member once, in order.
+ */
+function pastStart(
+  after: ScheduledPosition | undefined
+): (each: Scheduled) => boolean {
+  let passed = after === undefined;
+  return each => {
+    if (passed) return true;
+    passed =
+      each.release.id === after?.release && each.member.id === after.member;
+    return false;
+  };
+}
+
+/**
  * The scheduled members after `after`, soonest release first, in runs: each
  * run one read of releases and one of their members.
  */
@@ -114,7 +147,7 @@ async function* scheduledRuns(
   after: ScheduledPosition | undefined
 ): AsyncGenerator<Scheduled[]> {
   const repository = releases();
-  let passed = after === undefined;
+  const past = pastStart(after);
   for (let run = 0; run < MAX_RELEASE_RUNS; run++) {
     const batch = await repository.findReleases({
       state: "scheduled",
@@ -124,21 +157,7 @@ async function* scheduledRuns(
     });
     if (batch.length === 0) return;
     const members = await repository.listMembersOf(batch.map(r => r.id));
-    const scheduled: Scheduled[] = [];
-    for (const release of batch) {
-      const own = members
-        .filter(member => member.releaseId === release.id)
-        .sort(inAddedOrder);
-      for (const member of own) {
-        if (!passed) {
-          if (release.id === after?.release && member.id === after.member) {
-            passed = true;
-          }
-          continue;
-        }
-        scheduled.push({ release, member });
-      }
-    }
+    const scheduled = inRunOrder(batch, members).filter(past);
     if (scheduled.length > 0) yield scheduled;
     if (batch.length < RELEASES_PER_RUN) return;
   }

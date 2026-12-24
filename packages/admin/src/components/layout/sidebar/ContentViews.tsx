@@ -35,7 +35,7 @@ import type { ContentFolds } from "./lib/content-folds";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
 
 /** The key the Views' fold is remembered under, beside the headings' own. */
-export const VIEWS_FOLD_KEY = "views";
+const VIEWS_FOLD_KEY = "views";
 
 /** One View's row, in the panel's order. */
 interface ViewRow {

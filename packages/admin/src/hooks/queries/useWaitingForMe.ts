@@ -9,7 +9,6 @@
  */
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useState } from "react";
 
 import { waitingForWords } from "@admin/components/features/entries/review/review-words";
 import type { StagedPart } from "@admin/components/features/entries/review/StageShape";
@@ -17,6 +16,10 @@ import {
   contentTypeKey,
   useContentTypeLabels,
 } from "@admin/hooks/queries/useContentTypeLabels";
+import {
+  type PagedRows,
+  usePageCursors,
+} from "@admin/hooks/queries/usePageCursors";
 import {
   useWorkflowEntities,
   workflowMayHold,
@@ -145,21 +148,13 @@ export function useWaitingForMe({
 }: {
   page: number;
   limit: number;
-}): {
-  rows: WaitingRow[];
+}): PagedRows<WaitingRow> & {
   total: number;
   totalCapped: boolean;
-  /** Whether a next or an earlier page exists, as the list read says. */
-  hasNext: boolean;
-  hasPrev: boolean;
-  isLoading: boolean;
-  /** Why the list could not be read, once its retries are spent; null while it is read or was. */
-  error: Error | null;
 } {
-  // Where each page starts, as the page before handed it back: page 2's from page 1's read, and
-  // on. A page whose start is not known yet (none walked to it) is read by its number.
-  const [cursors, setCursors] = useState<Readonly<Record<number, string>>>({});
-  const before = page > 1 ? cursors[page] : undefined;
+  // Where each page starts, as the page before handed it back. A page whose start is not known
+  // yet (none walked to it) is read by its number.
+  const { before, recordNext } = usePageCursors(page);
   const query = useQuery({
     queryKey: waitingKeys.page(page, limit, before ?? null),
     queryFn: () =>
@@ -170,10 +165,7 @@ export function useWaitingForMe({
   const meta = query.data?.meta;
   // Each page's read records where the next one starts, as it arrives (adjusted during render, so
   // the Next it enables already knows its cursor).
-  const nextBefore = meta?.nextBefore;
-  if (nextBefore !== undefined && cursors[page + 1] !== nextBefore) {
-    setCursors(known => ({ ...known, [page + 1]: nextBefore }));
-  }
+  recordNext(meta?.nextBefore);
   // The list's total, as its first page counts it: a read by cursor counts only its own window.
   // On a page read by cursor, the first page's own query (one cache entry with page 1's) is what
   // counts, so a refetch on focus or after a move refreshes the count with the rows.
