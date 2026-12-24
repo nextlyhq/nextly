@@ -6,6 +6,9 @@
  * change. A value it holds only in Spanish is still a value: an update that
  * clears the instance, made in either language, must keep it. An instance that
  * holds no protected value in any language is removed, as the control.
+ *
+ * In both storage layouts: drafts kept by part (per-language storage) is production-reachable,
+ * drafts kept whole is reachable in tests only.
  */
 
 // Set before the harness boots (env validation reads it once).
@@ -48,9 +51,14 @@ const ALLOWED = "allowed@example.com";
 const onlyAllowed = ({ user }: { user: unknown }) =>
   (user as { email?: string } | null)?.email === ALLOWED;
 
-describe.each(getConfiguredTestDialects())(
-  "a removed field-group instance, in every language (%s)",
-  (dialect: TestDialect) => {
+describe.each(
+  getConfiguredTestDialects().flatMap(dialect =>
+    [true, false].map(byPart => [dialect, byPart] as const)
+  )
+)(
+  "a removed field-group instance, in every language (%s, drafts kept by part: %s)",
+  (dialect: TestDialect, byPart: boolean) => {
+    const reach = byPart ? "production-reachable" : "kept-whole only";
     let t: TestNextly;
     let trusted: Nextly;
     /** A caller whose field rules are judged; the collection lets anyone write. */
@@ -61,6 +69,7 @@ describe.each(getConfiguredTestDialects())(
     beforeAll(async () => {
       t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
+        perLanguageStorage: byPart,
         // The boot's seeding, which makes the Public role `checked`, a caller
         // with no user, is judged by.
         seedPublic: true,
@@ -326,7 +335,12 @@ describe.each(getConfiguredTestDialects())(
       return res.status;
     }
 
-    describe("a held draft that leaves an instance out of a list", () => {
+    // The list of a repeatable field group's instances is every language's: an English save that
+    // leaves one out changes what Spanish shows too. Where drafts are kept by part, the save of the
+    // published entry is held, its list in its pending change. Where drafts are kept whole, an
+    // entry not marked translated that keeps a localized field group can keep no pending change,
+    // so the save is refused as one that cannot wait for a publish, and nothing changes.
+    describe(`${reach}: a held draft that leaves an instance out of a list`, () => {
       /**
        * A published `ldrafted` entry with two instances; the second holds
        * `spanish` as its secret in Spanish only, when it is given.
@@ -367,7 +381,10 @@ describe.each(getConfiguredTestDialects())(
         return { id, first, second, read };
       }
 
-      /** A held save of `data`: the entry is published, so it is held. */
+      /**
+       * A save of `data` on the published entry: held where drafts are kept by part, refused
+       * where they are kept whole (409, the save cannot wait for a publish).
+       */
       async function hold(door: "direct" | "rest", id: string, data: Doc) {
         if (door === "rest") {
           expect(
@@ -375,18 +392,20 @@ describe.each(getConfiguredTestDialects())(
               ...data,
               _overwrite: true,
             })
-          ).toBe(200);
+          ).toBe(byPart ? 200 : 409);
           return;
         }
-        await checked.update({
+        const saved = checked.update({
           collection: "ldrafted",
           id,
           data: { ...data, _overwrite: true },
         } as never);
+        if (byPart) await saved;
+        else await expect(saved).rejects.toMatchObject({ statusCode: 409 });
       }
 
       it.each(["direct", "rest"] as const)(
-        "keeps one holding a protected value only in another language, through %s",
+        `[${reach}] keeps one holding a protected value only in another language, through %s`,
         async door => {
           const { id, first, second, read } = await publishedTwo("es-only");
           // No save judges what a held draft removes.
@@ -400,13 +419,16 @@ describe.each(getConfiguredTestDialects())(
         }
       );
 
-      it("leaves out one that holds no protected value in any language", async () => {
-        // The control: nothing it holds is beyond the writer, so it goes.
-        const { id, first, read } = await publishedTwo();
+      it(`[${reach}] leaves out one that holds no protected value in any language`, async () => {
+        // The control: nothing it holds is beyond the writer, so it goes, in the held change;
+        // where nothing can be held, the refused save leaves both.
+        const { id, first, second, read } = await publishedTwo();
         await hold("direct", id, { many: [{ id: first.id, heading: "a" }] });
 
         const draft = await read({ draft: true });
-        expect(draft.map(instance => instance.id)).toEqual([first.id]);
+        expect(draft.map(instance => instance.id)).toEqual(
+          byPart ? [first.id] : [first.id, second.id]
+        );
       });
     });
 

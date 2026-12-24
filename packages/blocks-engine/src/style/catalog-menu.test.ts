@@ -33,6 +33,7 @@ const MENU_PROPERTIES: Readonly<Record<string, string>> = {
   menuCurrentWeight: "--nx-pb-menu-current-weight",
   menuAreaColor: "--nx-pb-menu-area-color",
   menuAreaBackground: "--nx-pb-menu-area-background",
+  menuAreaWeight: "--nx-pb-menu-area-weight",
   menuDropdownBackground: "--nx-pb-menu-dropdown-background",
   menuDropdownCorners: "--nx-pb-menu-dropdown-radius",
   menuDropdownShadow: "--nx-pb-menu-dropdown-shadow",
@@ -78,7 +79,7 @@ describe("the menu style group", () => {
       const sample =
         property === "menuAlign"
           ? "center"
-          : property === "menuCurrentWeight"
+          : property === "menuCurrentWeight" || property === "menuAreaWeight"
             ? 600
             : /Color|Background|Ring/.test(property)
               ? "red"

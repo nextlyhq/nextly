@@ -125,9 +125,11 @@ export const PROPERTY_TIPS: Readonly<Record<string, string>> = {
     "The color behind the link to the page a visitor is on.",
   menuCurrentWeight: "How bold the link to the page a visitor is on looks.",
   menuAreaColor:
-    "The color of the link to the part of the site a visitor is in.",
+    "The color of the link to the section of the site a visitor is in, such as Blog while they read a post.",
   menuAreaBackground:
-    "The color behind the link to the part of the site a visitor is in.",
+    "The color behind the link to the section of the site a visitor is in, such as Blog while they read a post.",
+  menuAreaWeight:
+    "How bold the link to the section of the site a visitor is in looks, such as Blog while they read a post.",
   menuDropdownBackground: "The color behind a dropdown.",
   menuDropdownCorners: "The rounding of a dropdown's corners.",
   menuDropdownShadow: "The shadow under a dropdown.",

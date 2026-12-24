@@ -7,6 +7,7 @@
  * it sweeps them on a marker of its own, within its wall-clock promise.
  */
 
+import { getTableName, type Table } from "drizzle-orm";
 import { describe, expect, it, vi } from "vitest";
 
 import { resolveAuditRetentionConfig } from "../../audit/retention-config";
@@ -17,6 +18,7 @@ import {
 } from "../../retention/passes";
 import {
   AUDIT_RETENTION_DRAIN_GATE_KEY,
+  CACHE_TAG_EXPIRIES_RETENTION_GATE_KEY,
   CACHE_TAG_EXPIRIES_RETENTION_DRAIN_GATE_KEY,
   EMAIL_RETENTION_DRAIN_GATE_KEY,
   NOTICES_RETENTION_DRAIN_GATE_KEY,
@@ -565,5 +567,108 @@ describe("the write paths' one-purpose secrets pass", () => {
       candidate => candidate.key === ONE_TIME_SECRETS_RETENTION_GATE_KEY
     );
     await expect(pass?.run(2)).resolves.toBeUndefined();
+  });
+});
+
+/**
+ * An adapter whose two cache tag tables each hold one row past their age,
+ * pruning them as the real stores do and saying which table each delete hit.
+ * The ledger's can be made to fail.
+ */
+function cacheTagTablesWithOneOldRowEach(ledgerFails = false) {
+  const left = new Map([
+    ["nextly_cache_tag_expiries", 1],
+    ["nextly_cache_tag_stale_marks", 1],
+  ]);
+  const deleted: string[] = [];
+  const db = {
+    select: () => ({
+      from: (table: Table) => {
+        const name = getTableName(table);
+        return {
+          where: () => ({
+            orderBy: () => ({
+              limit: async () => {
+                if (ledgerFails && name === "nextly_cache_tag_expiries") {
+                  throw new Error("ledger gone");
+                }
+                const rows = left.get(name) ?? 0;
+                left.set(name, 0);
+                return rows > 0 ? [{ id: `${name}-old` }] : [];
+              },
+            }),
+          }),
+        };
+      },
+    }),
+    delete: (table: Table) => ({
+      where: async () => {
+        deleted.push(getTableName(table));
+        return { changes: 1 };
+      },
+    }),
+  };
+  return {
+    deleted,
+    adapter: {
+      select: async () => [],
+      delete: async () => 0,
+      getCapabilities: () => ({ dialect: "sqlite" as const }),
+      tableExists: async () => true,
+      getDrizzle: () => db,
+    },
+  };
+}
+
+describe("the cache tag stale marks' retention", () => {
+  const claimAll = { claim: async () => true, release: async () => undefined };
+
+  it("prunes them on the drain's cache tag turn, after the ledger, and reports how many", async () => {
+    const tables = cacheTagTablesWithOneOldRowEach();
+    const result = await drain({
+      cacheTagExpiries: true,
+      prune: { adapter: tables.adapter } as never,
+      gate: claimAll,
+    });
+
+    expect(tables.deleted).toEqual([
+      "nextly_cache_tag_expiries",
+      "nextly_cache_tag_stale_marks",
+    ]);
+    expect(result.pruned.cacheTagExpiries).toBe(1);
+    expect(result.pruned.cacheTagStaleMarks).toBe(1);
+  });
+
+  it("still prunes them on the drain when the ledger's prune fails", async () => {
+    const tables = cacheTagTablesWithOneOldRowEach(true);
+    const result = await drain({
+      cacheTagExpiries: true,
+      prune: { adapter: tables.adapter, logger: { warn: () => {} } } as never,
+      gate: claimAll,
+    });
+
+    expect(tables.deleted).toEqual(["nextly_cache_tag_stale_marks"]);
+    expect(result.pruned.cacheTagStaleMarks).toBe(1);
+  });
+
+  it("prunes them in the write paths' cache tag pass, after the ledger, even when the ledger's fails", async () => {
+    for (const ledgerFails of [false, true]) {
+      const tables = cacheTagTablesWithOneOldRowEach(ledgerFails);
+      const passes = buildRetentionPasses({
+        cacheTagExpiries: true,
+        adapter: tables.adapter as never,
+        gate: claimAll,
+        logger: { warn: () => {} } as never,
+      });
+      const pass = passes.find(
+        candidate => candidate.key === CACHE_TAG_EXPIRIES_RETENTION_GATE_KEY
+      );
+      await pass?.run(5);
+      expect(tables.deleted).toEqual(
+        ledgerFails
+          ? ["nextly_cache_tag_stale_marks"]
+          : ["nextly_cache_tag_expiries", "nextly_cache_tag_stale_marks"]
+      );
+    }
   });
 });
