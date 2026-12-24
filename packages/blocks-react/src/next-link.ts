@@ -8,11 +8,12 @@
  *
  * @module next-link
  */
+import Link from "next/link";
+import { createElement, type ReactNode } from "react";
+
 // The package's own client entry, by its published name, so the bundle keeps
 // it a module of its own whose `"use client"` a host's bundler honors.
 import { IntentLink } from "@nextlyhq/blocks-react/soft-link";
-import Link from "next/link";
-import { createElement, type ReactNode } from "react";
 
 import type { LinkComponent, LinkComponentProps } from "./link-element";
 

@@ -594,13 +594,16 @@ migrations made it, and keeps the record that it is the plugin's, so a
 development push and `nextly migrate`'s core upgrade keep it after that, as they
 do when the plugin is taken out of the config. Removing a departed plugin's data
 is a step of its own, which `nextly plugins remove --data` will take once it
-ships; until then the column stays. Two limits for now. `nextly migrate:create`
-does not yet carry such a column for a plugin no longer in the config, so a run
-given the data-loss consent writes its removal: leave it out of the consent.
-And the record is written by `nextly migrate` from the configuration: on a
-database migrated before this release, run the upgraded `nextly migrate` once
-with the plugin still in the config before you take it out, or no record names
-the column as the plugin's.
+ships; until then the column stays. `nextly migrate:create` keeps it too,
+data-loss consent or not: each migration snapshot records which plugin added
+each part of an app's or a core table, and a part of a plugin no longer in the
+config is kept as the newest snapshot has it. Two limits for now. A history
+whose newest snapshot predates that record keeps nothing on its word, and a CLI
+older than this release writes snapshots without it, so upgrade the CLI on every
+machine that writes migrations. And the database's record is written by `nextly
+migrate` from the configuration: on a database migrated before this release, run
+the upgraded `nextly migrate` once with the plugin still in the config before
+you take it out, or no record names the column as the plugin's.
 
 It reaches the row's id and the columns the CALLER contributed, and nothing
 else: naming the table's own columns, or a column another plugin contributed,

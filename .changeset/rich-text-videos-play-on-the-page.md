@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Rewriting one field of a collection entry (`rewriteField`) now lives in its own module, `collection-mutation/rewrite-field.ts`, which the collection mutation service calls with a context of what it needs. The code moved unchanged: a rewrite judges, writes and records exactly as before.
+A YouTube or Vimeo video placed in rich text now plays on the page, in the same player the Embed block draws, with its caption below it. Before, it rendered as nothing. A video whose link no supported provider owns still draws nothing.

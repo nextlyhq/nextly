@@ -206,7 +206,14 @@ import {
 } from "../../../shared/lib/password-fields";
 import {
   assignRepeaterRowIds,
+  heldRowIdsOf,
   reachesRepeaterField,
+  restorePolicyOf,
+  holdsMalformedRowId,
+  settleDeferredRowIds,
+  type DeferredRowId,
+  type MalformedRowIds,
+  type RowIdOptions,
 } from "../../../shared/lib/repeater-row-ids";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import { recordWriteReceipt } from "../../../shared/lib/write-receipt";
@@ -252,6 +259,7 @@ import {
   insertRestoredLanguageRow,
   restoredHistory,
   type RunVersion,
+  documentBeforeRestore,
   setAsideWorkingDrafts,
   storeRestoredHistory,
   storeRestoredWorkingDrafts,
@@ -306,8 +314,13 @@ import { readComponentSubtreesByLocale } from "../../field-groups/read-component
 import {
   fieldGroupWriteAccessOf,
   type FieldGroupWriteAccess,
+  type SaveComponentDataParams,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
+import {
+  leaveOutAbsentNested,
+  withoutUntouchedNewInstances,
+} from "../../field-groups/untouched-new-instances";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -436,6 +449,7 @@ import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
   columnsDeclaredBy,
   fieldsStoredOnRow,
+  usesJunctionTable,
 } from "../../schema/services/field-column-descriptor";
 import {
   sharedComparison,
@@ -448,10 +462,18 @@ import {
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
+import {
+  findTrashedForWrite,
+  itemBackByWrite,
+  refuseWriteOverOthers,
+  untrashForWrite,
+  type TrashedForWrite,
+} from "../../trash/untrash-for-write";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
   NO_PART,
+  partOfRewrittenField,
   partsCreated,
   partsTogether,
   type ChangedParts,
@@ -467,6 +489,7 @@ import {
   DOCUMENT_REVISION_COLUMN,
   documentVersionOn,
   mainRowBump,
+  revisionBumpColumns,
   type SelectsRows,
   setDocumentVersion,
   translationChangeColumns,
@@ -503,7 +526,24 @@ import {
   recentItemsPresent,
   sweepDeletedDocument,
 } from "../../versions/entity-teardown";
-import { type FieldRewriteResult } from "../../versions/field-rewrite";
+import {
+  assertRewritableField,
+  refuseRewrittenValue,
+  rewriteLocaleFor,
+  versionBodyOf,
+  type FieldRewriteCopy,
+  type FieldRewriteResult,
+} from "../../versions/field-rewrite";
+import {
+  decideRewriteCopies,
+  draftsBehindLive,
+  fieldRewriteEvent,
+  moveRewrittenDraftBases,
+  refuseRewriteKeptByFieldRules,
+  rewrittenCopies,
+  saveRewrittenDraft,
+  type RewriteCopiesDecided,
+} from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { sharedConflictAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
@@ -517,6 +557,7 @@ import {
   partKeysOf,
   partsPromoted,
   partsWritten,
+  publishedChangeIds,
   SHARED_DRAFT_SLOT,
   sharedFieldsJudged,
   storePartDrafts,
@@ -752,6 +793,8 @@ import type {
   StructureSelect,
   PendingChangeJudging,
   FieldRewriteCall,
+  RewriteParams,
+  RewriteInTx,
   CompanionReadDb,
   EntryUpdateJudgement,
   TransitionAuthorization,
@@ -832,8 +875,6 @@ import {
   type ReadReach,
 } from "./write-filter-match";
 import { savesHoldEntriesHere, WriteTries } from "./write-tries";
-import { rewriteField } from "./collection-mutation/rewrite-field";
-import type { CollectionWriteContext } from "./collection-mutation/write-context";
 
 export {
   GoingLiveRelationsBatch,
@@ -874,6 +915,15 @@ type LifecycleAllLocalesReady = Extract<
 >["ready"];
 
 /**
+ * How a create gives its rows ids where it copies a stored entry (`copiedFrom`): a row id no text
+ * keeps is the source's, which only the system can hold, so the copy's row gets a fresh one rather
+ * than be refused as the caller's. Any other create refuses one.
+ */
+function copyRowIds(copiedFrom: unknown): { malformedIds?: MalformedRowIds } {
+  return copiedFrom === undefined ? {} : { malformedIds: "renew" };
+}
+
+/**
  * One language's pending change as a publish of every language writes it,
  * judged under the row lock before anything is written.
  */
@@ -902,6 +952,8 @@ interface PendingPromotion {
   >["localizedUpdate"];
   componentFieldData: Record<string, unknown>;
   manyToManyData: Record<string, string[]>;
+  /** The row ids the change holds, its instances' included: see `heldRowIdsOf`. */
+  heldRowIds: () => ReadonlySet<string>;
   /**
    * The document the promotion writes, as a write sends it, for the
    * validators of a field inside a field-group instance it saves.
@@ -934,69 +986,6 @@ export class CollectionMutationService extends BaseService {
     private readonly localizationSource?: LocalizationSource
   ) {
     super(adapter, logger);
-  }
-
-  /**
-   * This service as the area modules under `./collection-mutation/` reach it: its dependencies,
-   * the values it reads live (each read at its use, as the service reads them), and the methods
-   * no module holds yet, bound to it as the context is made, so a test's spy on one still sees
-   * the call.
-   */
-  private writeContext(): CollectionWriteContext {
-    const live = {
-      adapter: () => this.adapter,
-      dialect: () => this.dialect,
-      localization: () => this.localization,
-    };
-    return {
-      get adapter() {
-        return live.adapter();
-      },
-      afterCommit: this.afterCommit.bind(this),
-      buildFullSnapshotRelations: this.buildFullSnapshotRelations.bind(this),
-      captureTxVersion: this.captureTxVersion.bind(this),
-      collectionService: this.collectionService,
-      companionLacksStatus: this.companionLacksStatus.bind(this),
-      componentSnapshotLocale: this.componentSnapshotLocale.bind(this),
-      deserializeJsonFieldsForSnapshot:
-        this.deserializeJsonFieldsForSnapshot.bind(this),
-      get dialect() {
-        return live.dialect();
-      },
-      entryIssues: this.entryIssues.bind(this),
-      entryTransaction: this.entryTransaction.bind(this),
-      fieldGroupAccess: this.fieldGroupAccess.bind(this),
-      fieldGroupDataService: this.fieldGroupDataService,
-      fileManager: this.fileManager,
-      forListeners: this.forListeners.bind(this),
-      inWriteTries: this.inWriteTries.bind(this),
-      liveSharedDocument: this.liveSharedDocument.bind(this),
-      get localization() {
-        return live.localization();
-      },
-      localizedRequiredContext: this.localizedRequiredContext.bind(this),
-      passwordReach: this.passwordReach.bind(this),
-      readCollectionWriteMeta: this.readCollectionWriteMeta.bind(this),
-      readCompanionLocalizedValues:
-        this.readCompanionLocalizedValues.bind(this),
-      recheckReleasesHolding: this.recheckReleasesHolding.bind(this),
-      recordEntryMediaUsage: this.recordEntryMediaUsage.bind(this),
-      recordHistoryEvent: this.recordHistoryEvent.bind(this),
-      redactSnapshotRow: this.redactSnapshotRow.bind(this),
-      refusalMovedOutOfWriteFilters:
-        this.refusalMovedOutOfWriteFilters.bind(this),
-      refusalOfStoredUpdate: this.refusalOfStoredUpdate.bind(this),
-      refusalOfWriteInTransaction: this.refusalOfWriteInTransaction.bind(this),
-      resolvedGrants: this.resolvedGrants.bind(this),
-      shapeWriteParts: this.shapeWriteParts.bind(this),
-      splitLocalizedWriteData: this.splitLocalizedWriteData.bind(this),
-      staleVersionAnswer: this.staleVersionAnswer.bind(this),
-      translatedFieldsOf: this.translatedFieldsOf.bind(this),
-      versionCapture: this.versionCapture,
-      warmLocalizedReadiness: this.warmLocalizedReadiness.bind(this),
-      webhookFieldTree: this.webhookFieldTree.bind(this),
-      writeRowAndTranslation: this.writeRowAndTranslation.bind(this),
-    };
   }
 
   /**
@@ -1114,6 +1103,39 @@ export class CollectionMutationService extends BaseService {
     return expandComponentFields(fields, async slug =>
       dataService ? await dataService.getComponentFields(slug, executor) : null
     );
+  }
+
+  /**
+   * {@link webhookFieldTree}, but SKIPPED when the collection opted out of
+   * recording. Component expansion issues a registry read per component slug, and
+   * `recordMutationEvent` short-circuits on the opt-out before it ever reads
+   * `fields` — so for a `webhooks: false` collection that work is pure waste, and
+   * a scalar write should never be able to fail on a component/relation read it
+   * does not need. Returns the raw fields unchanged in that case (they go unread).
+   *
+   * Only for a write whose outbox event is the tree's one reader. A write that
+   * also announces an in-process `collection.<slug>.*` event names its changed
+   * fields from the tree, and that event is announced whatever the opt-out, so
+   * it takes {@link webhookFieldTree}.
+   */
+  private async webhookFieldTreeIfRecording(
+    collectionSlug: string,
+    fields: readonly SensitiveFieldSource[],
+    executor?: unknown
+  ): Promise<readonly SensitiveFieldSource[]> {
+    // Gate only on a decision that holds for the WHOLE write. The endpoint/audit
+    // flag can flip on between this pre-record expansion and the in-transaction
+    // recordMutationEvent, and a registry-stored (`db`) opt-out can be flipped by
+    // the background policy refresh for the same reason; skipping expansion here
+    // while the choke point then records would ship component-nested
+    // secret/hidden values unstripped. Config-sourced opt-outs (`code` and
+    // `plugin`, which is what the form-builder's submissions collection uses)
+    // cannot change mid-write, so they still skip the work. The choke point
+    // still gates the actual write, so a gated-off collection records nothing —
+    // only this expansion runs, exactly as before endpoint gating.
+    if (isRecordingDisabledByConfig("collection", collectionSlug))
+      return fields;
+    return this.webhookFieldTree(fields, executor);
   }
 
   /**
@@ -2022,6 +2044,13 @@ export class CollectionMutationService extends BaseService {
        * capturing one. Absent for every other create, which captures one.
        */
       captureVersion?: false;
+      /**
+       * True for an entry a restore write took out of the trash: its life
+       * goes on from its deletion (`untrashForWrite` reopened it), so its
+       * history records a restore from the trash in place of a first event,
+       * as the trash's own restore records it.
+       */
+      untrashed?: boolean;
     }
   ): Promise<{
     eventRecorded: boolean;
@@ -2104,15 +2133,29 @@ export class CollectionMutationService extends BaseService {
       tableName: args.tableName,
       fields: args.fields,
     });
-    // The document's first history event, in the caller's transaction.
-    await this.recordHistoryEvent(tx, args.collectionName, entryId, {
-      kind: "created",
-      actor: eventActor,
-      personName: args.user?.name ?? null,
-      ...(args.localeTag ? { parts: { locales: [args.localeTag] } } : {}),
-      toState: typeof args.entry.status === "string" ? args.entry.status : null,
-      versionNo: createdVersionNo,
-    });
+    // The document's first history event, in the caller's transaction; for
+    // one back from the trash, its restore, the next event of the life its
+    // deletion ended, recorded as the trash's own restore records it.
+    await this.recordHistoryEvent(
+      tx,
+      args.collectionName,
+      entryId,
+      args.untrashed
+        ? {
+            kind: "restoredFromTrash",
+            actor: eventActor,
+            personName: args.user?.name ?? null,
+          }
+        : {
+            kind: "created",
+            actor: eventActor,
+            personName: args.user?.name ?? null,
+            ...(args.localeTag ? { parts: { locales: [args.localeTag] } } : {}),
+            toState:
+              typeof args.entry.status === "string" ? args.entry.status : null,
+            versionNo: createdVersionNo,
+          }
+    );
     let eventRecorded = await recordMutationEvent(tx, {
       type: "entry.created",
       resource: {
@@ -2127,6 +2170,9 @@ export class CollectionMutationService extends BaseService {
       previous: null,
       fields: eventFields,
       actor: eventActor,
+      // Marked as a restore for one back from the trash, as the trash's own
+      // restore marks the created event it records.
+      ...(args.untrashed ? { restoredFrom: "trash" as const } : {}),
     });
     // Emit the collection's curated create event too (a no-op unless it
     // declared `webhooks.emit`), so a form/PII collection created through the
@@ -3353,6 +3399,8 @@ export class CollectionMutationService extends BaseService {
     executor?: unknown;
     /** The caller's transaction, whose `executor` it is, for a write made inside one. */
     tx?: TransactionContext;
+    /** See `keepDeniedAtStored`'s `idlessCopies`: `"keep"` for a restore. */
+    idlessCopies?: "refuse" | "keep";
     /**
      * The paths that hold a value kept from the stored row because a rule
      * denies it to this writer, with the value each path holds, so the
@@ -3386,6 +3434,7 @@ export class CollectionMutationService extends BaseService {
       executor: args.executor,
     });
     return keepDeniedAtStoredOnUpdate({
+      idlessCopies: args.idlessCopies,
       data: args.data,
       stored: await storedIn.read(args.params.locale),
       storedIn,
@@ -3534,6 +3583,8 @@ export class CollectionMutationService extends BaseService {
        * legacy stored fraction alone, as the gate judged this document.
        */
       assembledFromStorage?: boolean;
+      /** See `SaveComponentDataParams.malformedIds`: `"renew"` for a copy. */
+      malformedIds?: MalformedRowIds;
     }
   ): Promise<void> {
     if (!this.fieldGroupDataService || Object.keys(args.data).length === 0) {
@@ -3551,6 +3602,7 @@ export class CollectionMutationService extends BaseService {
         access: args.access,
         write: args.write,
         assembledFromStorage: args.assembledFromStorage,
+        malformedIds: args.malformedIds,
       });
     } catch (error: unknown) {
       throw markWriteIntegrityFailure(error);
@@ -3602,6 +3654,12 @@ export class CollectionMutationService extends BaseService {
        * it is kept exactly as stored rather than read by today's rule.
        */
       savedSlug?: unknown;
+      /** See `assignRepeaterRowIds`'s `malformedIds`: `"keep"` for a restore or a field rewrite. */
+      malformedIds?: "refuse" | "keep";
+      /** See `assignRepeaterRowIds`'s `alsoHeld`: a held change being published. */
+      alsoHeld?: () => ReadonlySet<string>;
+      /** See `assignRepeaterRowIds`'s `deferred`: an update, which learns its held change later. */
+      deferred?: DeferredRowId[];
     }
   ): {
     manyToManyData: Record<string, string[]>;
@@ -3622,7 +3680,11 @@ export class CollectionMutationService extends BaseService {
     // to ids so an unchanged row compares equal to the stored one; before the
     // field groups placed on the entry are taken off to their own tables,
     // whose write gives their rows ids.
-    assignRepeaterRowIds(data, rowIds.stored, fields, rowIds.reach);
+    assignRepeaterRowIds(data, rowIds.stored, fields, rowIds.reach, {
+      malformedIds: rowIds.malformedIds,
+      alsoHeld: rowIds.alsoHeld,
+      deferred: rowIds.deferred,
+    });
 
     const manyToManyData: Record<string, string[]> = {};
 
@@ -4908,6 +4970,11 @@ export class CollectionMutationService extends BaseService {
       /** The batch the document goes live with, which reads definitions once. */
       batch?: GoingLiveRelationsBatch;
       tx: TransactionContext | undefined;
+      /**
+       * The shared part going live with no language: its new rows hold each translated value as
+       * `null`, which its write leaves unset, so a default there fills it (`withNewRowDefaults`).
+       */
+      sharedPartAlone?: boolean;
     },
     merged: Record<string, unknown>
   ): Promise<ValidationIssue[]> {
@@ -4949,6 +5016,8 @@ export class CollectionMutationService extends BaseService {
     > & {
       tx: TransactionContext | undefined;
       batch?: GoingLiveRelationsBatch;
+      /** See `promotedDocumentIssues`. */
+      sharedPartAlone?: boolean;
     },
     merged: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
@@ -4960,6 +5029,12 @@ export class CollectionMutationService extends BaseService {
     const executor = args.tx?.getDrizzle();
     return withNewRowDefaults({
       document: merged,
+      ...(args.sharedPartAlone === true
+        ? {
+            translatedOf: (slug: string) =>
+              fieldGroups.getTranslatedFieldNames(slug, executor),
+          }
+        : {}),
       // Read with the batch's own components, where it goes live with others, and never its
       // many-to-many read. Ids are the same in every language.
       stored: () =>
@@ -6437,7 +6512,984 @@ export class CollectionMutationService extends BaseService {
   async rewriteField(
     call: FieldRewriteCall
   ): Promise<CollectionServiceResult<FieldRewriteResult>> {
-    return rewriteField(this.writeContext(), call);
+    return this.inWriteTries(tries => this.rewriteFieldOnce(call, tries));
+  }
+
+  /** {@link rewriteField}, one try of it. */
+  private async rewriteFieldOnce(
+    call: FieldRewriteCall,
+    tries: WriteTries
+  ): Promise<CollectionServiceResult<FieldRewriteResult>> {
+    const { request } = call;
+    // The person stays named when access is not judged: a trusted rewrite
+    // made for someone is still theirs in history, as a trusted update is.
+    const params = {
+      collectionName: request.collection,
+      entryId: request.id,
+      user: call.user,
+      overrideAccess: call.overrideAccess === true,
+      authenticatedScope: call.authenticatedScope,
+    };
+    const staleWrite: StaleWriteHolder = {};
+    let check: VersionCheck = { kind: "unjudged" };
+    let committed = false;
+    try {
+      // Refused first when the collection is removed from code, before any
+      // read of the entry, so a refused write changes nothing.
+      await refuseWriteIfRemovedFromCode("collection", params.collectionName);
+      check = versionCheckFor(versionBodyOf(request), { exempt: false });
+      const { collection, fields, tableName } =
+        await this.readCollectionWriteMeta(params.collectionName);
+      // Looked up among the fields stored at the document's top level, a
+      // field inside an unnamed layout group included, and refused where
+      // storage keeps it in tables of its own, by storage's own predicates.
+      const reach = await this.passwordReach(fields);
+      const field = assertRewritableField(
+        addressableFields(fields) as unknown as FieldDefinition[],
+        request.field,
+        f => isFieldGroupField(f) || usesJunctionTable(f),
+        f => reachesPasswordField([f], reach)
+      );
+      // The translations' readiness, read before the transaction, which only
+      // consults it: unread, a language's values would be skipped.
+      await this.warmLocalizedReadiness(params.collectionName);
+      // Translated or shared as the field is stored: a field kept in the
+      // translations table is a language's, whatever the collection's own
+      // flag says (per-language storage keeps some there regardless).
+      const companion = await this.fileManager.loadCompanionSchema(
+        params.collectionName
+      );
+      const localized = companion !== null && companion !== undefined;
+      const translated =
+        companion?.localizedFields.some(f => f.name === field.name) === true;
+      // Whether a language keeps a status of its own to read, asked on the
+      // pool before the transaction, as the update gates it.
+      const languageStatus =
+        translated &&
+        companion?.hasStatus === true &&
+        !(await this.companionLacksStatus(params.collectionName));
+      const locale = rewriteLocaleFor(request, translated, this.localization);
+      // A translated field's language is judged on its own counter, so the
+      // version must be a read of that language: a read of another language
+      // names none of its saves.
+      if (translated && check.kind === "judge") {
+        judgedLanguage(check.given, locale);
+      }
+      const denied = await this.rewriteRefusal(params, collection, locale);
+      if (denied) return denied;
+      // Resolved before the transaction: they take a pooled connection.
+      const grants = await this.resolvedGrants(
+        params.user,
+        params.authenticatedScope
+      );
+      const actor = actorForWrite(call.actor, params.user);
+      // Compared, under the hold, with the registry row this rewrite loaded: the field it writes,
+      // removed by a save while it waited, is refused by name.
+      const done = await this.entryTransaction(
+        params.collectionName,
+        tx =>
+          this.rewriteFieldInTx(tx, {
+            call,
+            params,
+            collection,
+            fields,
+            tableName,
+            field: field.name,
+            localized,
+            translatedIn: translated ? (locale ?? null) : undefined,
+            languageStatusTable:
+              languageStatus && companion
+                ? {
+                    table: companion.table,
+                    companionTableName: companion.companionTableName,
+                  }
+                : null,
+            check,
+            staleWrite,
+            grants,
+            actor,
+          }),
+        undefined,
+        loadedRegistryRowOf(collection, { [field.name]: true }, { tries })
+      );
+      committed = true;
+      // Answered once durable: a release holding the entry is judged again,
+      // and the live copy's change reaches subscribers and caches.
+      await this.recheckReleasesHolding(params.collectionName, [
+        params.entryId,
+      ]);
+      if (done.liveRow) {
+        const liveRow = done.liveRow;
+        await this.afterCommit(async () => {
+          emitCollectionEvent(
+            "updated",
+            params.collectionName,
+            await this.forListeners(liveRow, fields),
+            params.user
+          );
+        });
+      }
+      return {
+        success: true,
+        statusCode: 200,
+        message: "The field was rewritten.",
+        data: { version: done.version, copies: done.copies },
+        eventRecorded: done.eventRecorded,
+        revalidationIntent: done.liveRow
+          ? buildEntryRevalidationIntent(
+              params.collectionName,
+              readRevalidateConfig(collection),
+              {
+                id: params.entryId,
+                slug: readStringField(done.liveRow, "slug"),
+                previousSlug: undefined,
+                locale: done.translatedIn ?? undefined,
+              }
+            )
+          : undefined,
+        committed: true,
+      };
+    } catch (error: unknown) {
+      // Out of date: answered after the rollback, from the entry as it is now.
+      if (staleWrite.at && check.kind === "judge") {
+        return this.staleVersionAnswer(
+          params,
+          check.given,
+          staleWrite.at
+        ) as Promise<CollectionServiceResult<FieldRewriteResult>>;
+      }
+      return {
+        ...errorToServiceResult(
+          await asNotMigrated(
+            error,
+            collectionNotMigrated(
+              this.collectionService,
+              params.collectionName,
+              { trusted: params.overrideAccess }
+            ),
+            { written: committed }
+          ),
+          { defaultMessage: "Failed to rewrite the field" },
+          this.dialect
+        ),
+        committed,
+      };
+    }
+  }
+
+  /**
+   * Whether a person may rewrite the entry: their update of it, in the
+   * language the rewrite reaches, and where the collection has a publish
+   * lifecycle their publish of it, since a rewrite changes the live copy.
+   * Null for the system, which asks neither. Asked before anything is read
+   * on the write's transaction.
+   */
+  private async rewriteRefusal(
+    params: RewriteParams,
+    collection: unknown,
+    locale: string | undefined
+  ): Promise<CollectionServiceResult<FieldRewriteResult> | null> {
+    if (params.overrideAccess) return null;
+    const asked = {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      user: params.user,
+      overrideAccess: false,
+      routeAuthorized: false,
+      authenticatedScope: params.authenticatedScope,
+    };
+    const update = await this.refusalOfStoredUpdate<FieldRewriteResult>(
+      { ...asked, operation: "update" },
+      locale
+    );
+    if (update) return update;
+    if ((collection as { status?: boolean }).status !== true) return null;
+    // Never route-authorized: a route attests an update, never a publish. A
+    // publish rule that answers a filter allows it where the entry matches.
+    return this.refusalOfStoredUpdate<FieldRewriteResult>(
+      { ...asked, operation: "publish" },
+      locale
+    );
+  }
+
+  /** The body of {@link rewriteField}, in its transaction. */
+  private async rewriteFieldInTx(
+    tx: TransactionContext,
+    args: RewriteInTx
+  ): Promise<{
+    version: string;
+    copies: FieldRewriteCopy[];
+    liveRow: Record<string, unknown> | null;
+    eventRecorded: boolean;
+    translatedIn: string | null;
+  }> {
+    const { params, tableName } = args;
+    const translatedIn = args.translatedIn ?? null;
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: params.collectionName,
+      entryId: params.entryId,
+    };
+    const { languagesTable, filteredWrites } = await this.judgeRewriteUnderLock(
+      tx,
+      args,
+      translatedIn
+    );
+    const decided = await this.decideRewriteValues(tx, args, ref, translatedIn);
+    const { liveChanges, drafts } = decided;
+    // Whether each language's pending change was already behind the live
+    // shared values on a field other than this one, read before the live
+    // copy moves: such a change keeps its base (`moveRewrittenDraftBases`).
+    const behindBefore = await draftsBehindLive(tx, {
+      localized: args.localized,
+      field: args.field,
+      translatedIn,
+      ref,
+      liveBefore: decided.liveBefore,
+      slots: decided.held,
+    });
+
+    if (liveChanges) {
+      // The live copy: its row, or its language's row for a translated
+      // field. The entry's own counter moves once with its shared values and
+      // with any draft; a translated value alone moves only its language's,
+      // so a read of another language stays current.
+      await this.writeRewrittenLiveValue(tx, args, {
+        value: decided.liveValue,
+        stored: decided.liveBefore.main,
+        translatedIn,
+        at: new Date(),
+        movesMain: translatedIn === null || drafts.length > 0,
+      });
+      // The rewritten row may not move the entry out of a filter that
+      // judged the rewrite: refused, the whole rewrite rolls back.
+      const [firstFilter] = filteredWrites;
+      const movedOut =
+        firstFilter &&
+        (await this.refusalMovedOutOfWriteFilters(
+          tx,
+          firstFilter.schema,
+          params.entryId,
+          filteredWrites
+        ));
+      if (movedOut) throw errorFromServiceEnvelope(movedOut);
+    } else if (drafts.length > 0) {
+      // Only drafts move: the entry's version still does, as a draft save's
+      // does, so a later save from an older read is refused.
+      await bumpDocumentRevision(
+        tx,
+        tableName,
+        { id: params.entryId },
+        args.actor
+      );
+    }
+    const liveAfter = await this.rewriteLiveDocument(tx, args, translatedIn);
+    const captured = liveChanges
+      ? await this.captureRewrittenLive(tx, args, liveAfter.main, translatedIn)
+      : null;
+
+    // Every language draft holding the field is judged against the live
+    // value the rewrite moved, whether its own value moved or not. Pinned
+    // before the drafts are saved, so their retention keeps the version the
+    // bases now name.
+    if (liveChanges) {
+      await moveRewrittenDraftBases(tx, {
+        localized: args.localized,
+        translatedIn,
+        ref,
+        slots: decided.held,
+        behindBefore,
+        liveAfter,
+      });
+    }
+
+    // Each draft whose value moved, saved as a save of it is, each still a
+    // draft.
+    const maxPerDoc = (
+      args.collection as { versions?: ResolvedVersionsConfig | null }
+    ).versions?.maxPerDoc;
+    const saved: { versionNo: number | null; locale: string | null }[] = [];
+    const reach = await this.passwordReach(args.fields, tx.getDrizzle());
+    for (const { slot, value } of drafts) {
+      const versionNo = await saveRewrittenDraft(tx, this.versionCapture, {
+        ref,
+        field: args.field,
+        fields: args.fields,
+        reach,
+        slot,
+        value,
+        liveAfter: liveAfter.document,
+        maxPerDoc,
+        rewrittenBy: params.user?.id ?? null,
+        componentLocale: this.componentSnapshotLocale(undefined),
+      });
+      saved.push({ versionNo, locale: slot.locale });
+    }
+    // An approval no longer holds over content the rewrite changed: each
+    // changed copy withdraws it as a save of that copy does.
+    await this.withdrawRewrittenApprovals(tx, args, [
+      ...(captured
+        ? [{ versionNo: captured.versionNo, locale: translatedIn, live: true }]
+        : []),
+      ...saved.map(save => ({ ...save, live: false })),
+    ]);
+
+    const copies = rewrittenCopies(decided);
+    // A rewrite that changed nothing records nothing.
+    const eventRecorded =
+      copies.length === 0
+        ? false
+        : await this.recordRewriteEvents(tx, args, {
+            copies,
+            translatedIn,
+            versionNo: captured?.versionNo ?? null,
+            live: captured
+              ? {
+                  document: captured.document,
+                  previous: decided.liveBefore.document,
+                }
+              : null,
+          });
+    const version = await documentVersionOn(tx, {
+      dialect: this.dialect,
+      table: tableName,
+      id: params.entryId,
+      languagesTable,
+      localization: this.localization,
+      locale: translatedIn ?? undefined,
+    });
+    return {
+      version: version ?? "",
+      copies,
+      liveRow: captured?.document ?? null,
+      eventRecorded,
+      translatedIn,
+    };
+  }
+
+  /**
+   * Take the entry's row lock and judge the rewrite under it: a person's
+   * update rule asked again on the locked row, and the version given against
+   * the main row and the languages it names. Answers the entry's translation
+   * table, or null where it keeps none. Nothing is written yet.
+   */
+  private async judgeRewriteUnderLock(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    translatedIn: string | null
+  ): Promise<{
+    languagesTable: string | null;
+    filteredWrites: FilteredTransactionWrite[];
+  }> {
+    const { params, tableName, check } = args;
+    // The lock every save and publish of this entry takes, so nothing moves
+    // the copies between the judgement below and the writes.
+    await tx.lockRow(tableName, params.entryId);
+    // Asked again on the locked row, so a change since the check above
+    // cannot move the entry out of a rule's filter and still be written. A
+    // rule that answers a filter has it kept, so the row the rewrite leaves
+    // is judged against it before the transaction commits.
+    const filteredWrites: FilteredTransactionWrite[] = [];
+    if (!params.overrideAccess) {
+      const operations: FilteredWrite[] =
+        (args.collection as { status?: boolean }).status === true
+          ? ["update", "publish"]
+          : ["update"];
+      for (const operation of operations) {
+        const deniedUnderLock = await this.refusalOfWriteInTransaction(
+          tx,
+          {
+            collectionName: params.collectionName,
+            operation,
+            entryId: params.entryId,
+            user: params.user,
+            overrideAccess: false,
+            routeAuthorized: false,
+            authenticatedScope: params.authenticatedScope,
+            executor: tx.getDrizzle(),
+          },
+          filteredWrites,
+          translatedIn ?? undefined
+        );
+        if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
+      }
+    }
+    const companion = await this.fileManager.loadCompanionSchema(
+      params.collectionName,
+      tx.getDrizzle()
+    );
+    const languagesTable = translationTableOf(companion);
+    // The main row's counter moves with every save of the live copy's shared
+    // values and of any draft, so one version covers every copy a rewrite
+    // reaches. The languages the given version names are judged with it.
+    const given = check.kind === "judge" ? check.given : undefined;
+    const before = await refuseIfMainMoved(
+      tx,
+      this.dialect,
+      check,
+      {
+        table: tableName,
+        id: params.entryId,
+        languages: languagesJudged(
+          languagesTable,
+          given ? Object.keys(given.languages) : undefined
+        ),
+      },
+      args.staleWrite
+    );
+    if (!before) {
+      throw NextlyError.notFound({
+        logContext: {
+          reason: "field-rewrite-entry-missing",
+          collection: params.collectionName,
+          id: params.entryId,
+        },
+      });
+    }
+    return { languagesTable, filteredWrites };
+  }
+
+  /**
+   * Each copy's new value: the live copy's and that of every draft holding
+   * the field, decided and judged before any copy is written, so one that
+   * fails leaves every copy as it was.
+   */
+  private async decideRewriteValues(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    ref: VersionRef,
+    translatedIn: string | null
+  ): Promise<
+    RewriteCopiesDecided & {
+      liveBefore: Awaited<
+        ReturnType<CollectionMutationService["rewriteLiveDocument"]>
+      >;
+    }
+  > {
+    const liveBefore = await this.rewriteLiveDocument(tx, args, translatedIn);
+    const decided = await decideRewriteCopies({
+      set: args.call.request.set,
+      field: args.field,
+      translatedIn,
+      liveValue: liveBefore.value,
+      workingDrafts: await new VersionsRepository(tx).findAllWorkingDrafts(ref),
+      allowed: (copy, value, current) =>
+        this.assertRewrittenValueAllowed(tx, args, copy, { value, current }),
+    });
+    return { ...decided, liveBefore };
+  }
+
+  /**
+   * A version of the live copy as the rewrite left it, as a save of it
+   * records one: its document as events carry it, the version recorded (or
+   * null where the collection keeps none), and the collection's retention.
+   */
+  private async captureRewrittenLive(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    parentRow: Record<string, unknown>,
+    translatedIn: string | null
+  ): Promise<{
+    document: Record<string, unknown>;
+    versionNo: number | null;
+    maxPerDoc: number | false | undefined;
+  }> {
+    const { params, fields, tableName } = args;
+    const versionsConfig = (
+      args.collection as { versions?: ResolvedVersionsConfig | null }
+    ).versions;
+    // The relations in the language rewritten, so the version and the event
+    // never pair one language's values with another's field groups.
+    const relations = await this.buildFullSnapshotRelations(
+      tx,
+      params.entryId,
+      params.collectionName,
+      tableName,
+      fields,
+      fields.filter(
+        f =>
+          f.type === "relationship" && f.options?.relationType === "manyToMany"
+      ),
+      translatedIn ?? undefined
+    );
+    // A translated rewrite records that language as it stands, its own
+    // status included: a draft translation is never recorded as published.
+    const recorded = { ...parentRow };
+    if (translatedIn !== null && args.languageStatusTable) {
+      const inLanguage = await readCompanionLocaleStatus(
+        tx.getDrizzle(),
+        args.languageStatusTable.table,
+        params.entryId,
+        translatedIn,
+        cachedCompanionReadiness(
+          this.adapter,
+          args.languageStatusTable.companionTableName
+        )
+      );
+      if (inLanguage !== null && inLanguage !== undefined) {
+        recorded.status = inLanguage;
+      }
+    }
+    const documentParts = { parentRow: recorded, ...relations };
+    const parts = { documentParts, document: assembleDocument(documentParts) };
+    const versionNo = await this.captureTxVersion(tx, {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      contentStatus: (recorded as { status?: unknown }).status,
+      createdBy: params.user?.id ?? null,
+      versionsConfig,
+      documentParts: parts.documentParts,
+      fields,
+      ...(translatedIn === null ? {} : { localeTag: translatedIn }),
+      changedParts: () => partOfRewrittenField(translatedIn),
+      onlyIfChanged: true,
+      lifecycle: (args.collection as { status?: boolean }).status === true,
+    });
+    return {
+      document: parts.document,
+      versionNo,
+      maxPerDoc: versionsConfig?.maxPerDoc,
+    };
+  }
+
+  /**
+   * What a rewrite records beside its writes: one history event of its own
+   * kind naming the field, each copy and the reason, never an overwrite (a
+   * plugin acting as the system is named as itself); the media the live copy
+   * now uses; and the `entry.updated` event for the live change. Answers
+   * whether that event was recorded.
+   */
+  private async recordRewriteEvents(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    rewrite: {
+      copies: readonly FieldRewriteCopy[];
+      translatedIn: string | null;
+      versionNo: number | null;
+      /** The live copy before and after, where the rewrite changed it. */
+      live: {
+        document: Record<string, unknown>;
+        previous: Record<string, unknown>;
+      } | null;
+    }
+  ): Promise<boolean> {
+    const { call, params, fields, tableName, field, actor } = args;
+    const { translatedIn } = rewrite;
+    await this.recordHistoryEvent(
+      tx,
+      params.collectionName,
+      params.entryId,
+      fieldRewriteEvent({
+        field,
+        copies: rewrite.copies,
+        reason: call.request.reason,
+        actor,
+        personName: params.user?.name ?? null,
+        plugin: call.plugin,
+        versionNo: rewrite.versionNo,
+        localized: args.localized,
+        translatedIn,
+      })
+    );
+    // A change to drafts alone changes nothing a visitor sees: no media
+    // usage to refresh and no public event, as a draft save records none.
+    if (rewrite.live === null) return false;
+    // Which media items the entry uses now, from what the live copy stores.
+    await this.recordEntryMediaUsage(tx, {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      tableName,
+      fields,
+    });
+    return recordMutationEvent(tx, {
+      type: "entry.updated",
+      resource: {
+        kind: "entry",
+        collection: params.collectionName,
+        id: params.entryId,
+        ...(translatedIn === null ? {} : { locale: translatedIn }),
+      },
+      data: rewrite.live.document,
+      previous: rewrite.live.previous,
+      fields: await this.webhookFieldTreeIfRecording(
+        params.collectionName,
+        fields,
+        tx.getDrizzle()
+      ),
+      actor,
+      publication: {
+        statusAfter: undefined,
+        statusBefore: undefined,
+        promotedPendingEdits: false,
+        restores: false,
+        requestEdits: true,
+      },
+    });
+  }
+
+  /**
+   * The live copy as a rewrite reads it, on its transaction: the main row in
+   * the read shape (with the language's translated values over it, for a
+   * translated field), the document as a version snapshot holds it, its shared
+   * fields, and the field's current live value.
+   */
+  private async rewriteLiveDocument(
+    tx: TransactionContext,
+    args: {
+      params: RewriteParams;
+      fields: FieldDefinition[];
+      tableName: string;
+      field: string;
+    },
+    translatedIn: string | null
+  ): Promise<
+    SharedComparison & {
+      main: Record<string, unknown>;
+      document: Record<string, unknown>;
+      value: unknown;
+    }
+  > {
+    const { params, fields, tableName, field } = args;
+    // Built from the registry row, where this process has not built it yet,
+    // on the rewrite's own connection: through the pool it would wait for the
+    // connection this transaction holds.
+    const schema = await this.fileManager.loadDynamicSchema(
+      params.collectionName,
+      tx.getDrizzle()
+    );
+    const [row] = await tx
+      .getDrizzle<typeof this.db>()
+      .select()
+      .from(schema)
+      .where(eq(schema.id, params.entryId))
+      .limit(1);
+    if (!row) {
+      throw NextlyError.notFound({
+        logContext: {
+          reason: "field-rewrite-entry-missing",
+          collection: params.collectionName,
+          id: params.entryId,
+        },
+      });
+    }
+    const own = convertTimestampsToCamelCase({
+      ...(row as Record<string, unknown>),
+    });
+    // Decoded by the fields stored at this level, a field inside an unnamed
+    // layout group included, so a JSON value reaches `set.from` parsed.
+    const stored = addressableFields(fields) as unknown as FieldDefinition[];
+    const translations =
+      translatedIn === null
+        ? {}
+        : await this.readCompanionLocalizedValues(
+            tx,
+            params.collectionName,
+            params.entryId,
+            translatedIn
+          );
+    // Redacted as every recorded copy of a row is: a password hash or a
+    // server-only column never reaches a version, an event or a comparison.
+    const reach = await this.passwordReach(fields, tx.getDrizzle());
+    const main = this.deserializeJsonFieldsForSnapshot(
+      { ...own, ...translations },
+      stored
+    );
+    this.redactSnapshotRow(main, fields, tableName, reach);
+    const shared = this.deserializeJsonFieldsForSnapshot(own, stored);
+    this.redactSnapshotRow(shared, fields, tableName, reach);
+    const { live, ...comparison } = await this.liveSharedDocument(tx, {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      tableName,
+      fields,
+      main: shared,
+      locale: translatedIn,
+    });
+    return {
+      ...comparison,
+      main,
+      document: translatedIn === null ? live : { ...live, ...translations },
+      value: translatedIn === null ? live[field] : main[field],
+    };
+  }
+
+  /**
+   * Refuse a copy's new value that the write would not take: one a field rule
+   * keeps from the person it is made for, or one the field's own checks
+   * refuse, named with the copy it was for. Nothing is written yet.
+   */
+  private async assertRewrittenValueAllowed(
+    tx: TransactionContext,
+    args: {
+      params: RewriteParams;
+      collection: unknown;
+      fields: FieldDefinition[];
+      field: string;
+      localized: boolean;
+      grants: () => Promise<CallerGrants>;
+    },
+    copy: FieldRewriteCopy,
+    judged: { value: unknown; current: unknown }
+  ): Promise<void> {
+    const { params, fields, field } = args;
+    const written = this.rewritePayloadValue(args, judged.value);
+    if (!params.overrideAccess) {
+      // Judged on a copy as an update of it is, against the value it
+      // replaces, in the form the write takes both: a replaced group or
+      // repeater that leaves out a value the person may not change would
+      // otherwise delete it.
+      const { grants } = args;
+      await refuseRewriteKeptByFieldRules({
+        field,
+        written,
+        current: this.restoredPayloadValue(args, judged.current),
+        copy,
+        rules: {
+          fields: addressableFields(fields) as unknown as FieldConfig[],
+          source: this.fieldGroupDataService,
+          access: { ...this.fieldGroupAccess(params), grants },
+          executor: tx.getDrizzle(),
+          ownRules: document =>
+            applyFieldWriteAccess({
+              kind: "collection",
+              slug: params.collectionName,
+              data: document,
+              operation: "update",
+              user: params.user,
+              authenticatedScope: params.authenticatedScope,
+              overrideAccess: false,
+              id: params.entryId,
+              grants,
+            }),
+        },
+        logContext: { collection: params.collectionName },
+      });
+    }
+    // Judged by the language rules an update in that language is: a
+    // translated field another language may leave blank is not required
+    // there.
+    const localeCtx =
+      copy.locale === null
+        ? undefined
+        : await this.localizedRequiredContext(
+            params.collectionName,
+            copy.locale,
+            tx.getDrizzle()
+          );
+    const issues = await this.entryIssues({
+      data: { [field]: written },
+      fields,
+      collectionName: params.collectionName,
+      mode: "update",
+      user: params.user,
+      reader: params,
+      id: params.entryId,
+      tx,
+      ...(copy.locale === null ? {} : { writeLocale: copy.locale, localeCtx }),
+    });
+    refuseRewrittenValue(issues, copy);
+  }
+
+  /**
+   * A copy's new value as a write takes it: the snapshot form a rewrite hands
+   * and receives, restored to a payload as a promoted draft's values are.
+   */
+  private rewritePayloadValue(
+    args: {
+      collection: unknown;
+      fields: FieldDefinition[];
+      field: string;
+      localized: boolean;
+    },
+    value: unknown
+  ): unknown {
+    const payload = this.rewriteRestorePayload(args, value);
+    if (!Object.hasOwn(payload, args.field)) {
+      throw NextlyError.invalidInput({
+        message: `The field "${args.field}" can't be rewritten: its value can't be written back as given.`,
+      });
+    }
+    return payload[args.field];
+  }
+
+  /**
+   * A copy's current value in the form {@link rewritePayloadValue} gives its
+   * new one, for the two to be compared; as it is where a payload holds none
+   * of it (an empty value).
+   */
+  private restoredPayloadValue(
+    args: Parameters<CollectionMutationService["rewritePayloadValue"]>[0],
+    value: unknown
+  ): unknown {
+    const payload = this.rewriteRestorePayload(args, value);
+    return Object.hasOwn(payload, args.field) ? payload[args.field] : value;
+  }
+
+  /** `value` for the rewritten field, restored to a payload as a promoted draft's values are. */
+  private rewriteRestorePayload(
+    args: Parameters<CollectionMutationService["rewritePayloadValue"]>[0],
+    value: unknown
+  ): Record<string, unknown> {
+    const { payload } = buildRestorePayload(
+      { [args.field]: value },
+      args.fields as unknown as FieldConfig[],
+      promoteRestoreContext({
+        collection: args.collection,
+        fields: args.fields,
+        collectionHasStatus:
+          (args.collection as { status?: boolean }).status === true,
+        splitComponentSchemas: null,
+        documentLocalized: args.localized,
+      })
+    );
+    return payload;
+  }
+
+  /**
+   * Write a copy's new value to the live copy: the entry's row, or its
+   * language's row for a translated field, shaped as an update shapes it,
+   * with the counters it moves (`movesMain`, and the language row's with its
+   * upsert) moved once in the same statements.
+   */
+  private async writeRewrittenLiveValue(
+    tx: TransactionContext,
+    args: {
+      params: RewriteParams;
+      collection: unknown;
+      fields: FieldDefinition[];
+      tableName: string;
+      field: string;
+      localized: boolean;
+      check: VersionCheck;
+      staleWrite: StaleWriteHolder;
+      actor: RequestActor;
+    },
+    write: {
+      value: unknown;
+      stored: Record<string, unknown>;
+      translatedIn: string | null;
+      at: Date;
+      /** Whether the entry's own counter moves, beside its language's. */
+      movesMain: boolean;
+    }
+  ): Promise<void> {
+    const { params, fields, field, tableName } = args;
+    const data: Record<string, unknown> = {
+      [field]: this.rewritePayloadValue(args, write.value),
+    };
+    // Shaped by the fields stored at this level, so a value inside an
+    // unnamed layout group is encoded for its column as any other is.
+    this.shapeWriteParts(
+      data,
+      addressableFields(fields) as unknown as FieldDefinition[],
+      [],
+      args.collection,
+      {
+        stored: write.stored,
+        reach: await this.passwordReach(fields, tx.getDrizzle()),
+        // A field rewrite writes what the system holds: never refused for a row id.
+        malformedIds: "keep",
+      }
+    );
+    // A translated value goes to its language's row, and leaves `data`.
+    const translation =
+      write.translatedIn === null
+        ? null
+        : await this.splitLocalizedWriteData(
+            params.collectionName,
+            data,
+            write.translatedIn,
+            false,
+            tx.getDrizzle()
+          );
+    const columns: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data)) {
+      columns[toSnakeCase(key)] = value;
+    }
+    columns.updated_at = write.at;
+    if (write.movesMain) {
+      Object.assign(columns, revisionBumpColumns(args.actor, write.at));
+    }
+    const given = args.check.kind === "judge" ? args.check.given : undefined;
+    await this.writeRowAndTranslation(tx, {
+      tableName,
+      entryId: params.entryId,
+      columns,
+      translation,
+      savedBy: args.actor,
+      // Where the rewritten value came from, as any live write records it:
+      // a rewrite of a source value puts its translations out of date.
+      provenance: {
+        collectionName: params.collectionName,
+        promotesDraft: false,
+      },
+      // The language row's version is claimed where the version given names
+      // it; the main row's was judged under the lock already.
+      ...(translation &&
+      given &&
+      Object.hasOwn(given.languages, translation.writeLocale)
+        ? {
+            judge: {
+              check: args.check,
+              locale: translation.writeLocale,
+              mainTable: tableName,
+              holder: args.staleWrite,
+            },
+          }
+        : {}),
+    });
+  }
+
+  /**
+   * Withdraw the workflow approvals the rewrite's changes no longer match,
+   * as each save of a changed copy withdraws them: the live copy's version,
+   * with the translated fields written in place where a language's were,
+   * and each draft's.
+   */
+  private async withdrawRewrittenApprovals(
+    tx: TransactionContext,
+    args: {
+      params: RewriteParams;
+      collection: unknown;
+      fields: FieldDefinition[];
+      actor: RequestActor;
+    },
+    saves: readonly {
+      versionNo: number | null;
+      locale: string | null;
+      live: boolean;
+    }[]
+  ): Promise<void> {
+    const { params } = args;
+    for (const save of saves) {
+      try {
+        await withdrawApprovalsOnSave(
+          tx,
+          { adapter: this.adapter },
+          {
+            document: {
+              scopeKind: "collection",
+              scopeSlug: params.collectionName,
+              entryId: params.entryId,
+            },
+            versionNo: save.versionNo,
+            locale: save.locale,
+            actor: args.actor,
+            personName: params.user?.name ?? null,
+            // The live copy's change is judged in every language it reaches:
+            // a shared value is shown in each, so each language's approval is
+            // judged with it laid over, as an in-place save's is.
+            inPlaceTranslated: save.live
+              ? this.translatedFieldsOf(args.collection, args.fields)
+              : null,
+          }
+        );
+      } catch (err) {
+        // As every save's: the rewrite must not stand over an approval it
+        // could not withdraw.
+        throw markWriteIntegrityFailure(err);
+      }
+    }
   }
 
   private async readCompanionSlugsAllLocales(
@@ -6931,7 +7983,9 @@ export class CollectionMutationService extends BaseService {
     finalData: Record<string, unknown>,
     fields: T[],
     /** The write's transaction-bound executor, when it holds a connection. */
-    executor?: unknown
+    executor?: unknown,
+    /** How the rows' ids are given: see `assignRepeaterRowIds`'s options. */
+    rowIds: RowIdOptions = {}
   ): Promise<{
     manyToManyFields: T[];
     manyToManyData: Record<string, string[]>;
@@ -6966,7 +8020,7 @@ export class CollectionMutationService extends BaseService {
     // fresh id, and one sent twice keeps it only the first time. Before the
     // field groups placed on the entry go to their own tables, whose write
     // gives their rows ids.
-    assignRepeaterRowIds(finalData, undefined, fields, reach);
+    assignRepeaterRowIds(finalData, undefined, fields, reach, rowIds);
 
     // Only a UI-built many-to-many routes through a junction table. Code-first
     // `hasMany: true` is a JSON array on the parent column, and is converted
@@ -8268,7 +9322,12 @@ export class CollectionMutationService extends BaseService {
       const untouchedDefaults = untouchedIn(finalData, defaults);
 
       const { manyToManyFields, manyToManyData, componentFieldData } =
-        await this.prepareCreateWritePayload(finalData, fields);
+        await this.prepareCreateWritePayload(
+          finalData,
+          fields,
+          undefined,
+          copyRowIds(params.copiedFrom)
+        );
 
       this.serializeHasManyRelationships(finalData, fields);
 
@@ -8562,6 +9621,7 @@ export class CollectionMutationService extends BaseService {
                 parentTable: tableName,
                 fields: fields as unknown as FieldConfig[],
                 data: componentFieldData,
+                ...copyRowIds(params.copiedFrom),
                 // i18n: thread the write locale so an embedded localized component writes
                 // translatable fields to its companion within the same transaction.
                 locale: params.locale,
@@ -9741,6 +10801,7 @@ export class CollectionMutationService extends BaseService {
             reader: args.caller,
             fields: context.fields,
             tx,
+            sharedPartAlone: sharedKeys !== undefined && !args.withLanguage,
           },
           await this.withEveryRelationKey(
             {
@@ -9822,6 +10883,7 @@ export class CollectionMutationService extends BaseService {
           ...(sharedKeys ? { structuresFrom: folded.localizedUpdate } : {}),
           componentFieldData: folded.componentFieldData,
           manyToManyData: folded.manyToManyData,
+          heldRowIds: folded.heldRowIds,
           // The promoted document with what the write lifted out of it put
           // back, as a publish of this language alone hands it on.
           payload: this.writtenPayload(
@@ -11037,6 +12099,10 @@ export class CollectionMutationService extends BaseService {
           // in: that language, or every one for a language the app no longer
           // configures.
           const translated = new Set<string>();
+          // The ids the pending changes gave new instances and the ones they
+          // were stored under, for this publish's writes alone, so every
+          // language's text lands on the one instance (`givenIds`).
+          const givenIds = new Map<string, string>();
           for (const promoted of promotions) {
             await withRuleLanguage(
               writeAsNamedLanguagesFor(
@@ -11068,6 +12134,8 @@ export class CollectionMutationService extends BaseService {
                   componentFieldData: promoted.componentFieldData,
                   componentLocale: promoted.locale ?? undefined,
                   sharedPartAlone: promoted.structuresFrom !== undefined,
+                  heldRowIds: promoted.heldRowIds,
+                  givenIds,
                   manyToManyData: promoted.manyToManyData,
                   caller: params,
                   // The publish's write in this language, on its transaction.
@@ -14358,6 +15426,13 @@ export class CollectionMutationService extends BaseService {
     // place: the split moves its translated values out, so a later judgement
     // of it, such as relations re-read under the lock, needs this copy.
     const judgedDocument = { ...promotedDocument };
+    // The pending change holds rows its own save kept, whose live rows may since have gone: a row
+    // id it holds, in its instances too, is the system's, never refused as the publisher's.
+    const heldRowIds = heldRowIdsOf(
+      pendingDocument,
+      fields,
+      slug => componentSchemas?.get(slug)?.fields
+    );
     // Repeater rows keep their ids against the document as it stands: the
     // pending change's rows and the caller's already carry theirs, and one
     // without an id keeps a live row's only where it is that row unchanged.
@@ -14370,6 +15445,7 @@ export class CollectionMutationService extends BaseService {
         stored: args.live,
         reach: await this.passwordReach(fields, tx.getDrizzle()),
         savedSlug: args.live.slug,
+        alsoHeld: heldRowIds,
       }
     );
     // Rebuild the companion payload from the promoted document, and do it
@@ -14422,6 +15498,7 @@ export class CollectionMutationService extends BaseService {
       judgedDocument,
       componentFieldData: draftParts.componentFieldData,
       manyToManyData: draftParts.manyToManyData,
+      heldRowIds,
       localizedUpdate,
       carriesContent,
     };
@@ -14935,6 +16012,12 @@ export class CollectionMutationService extends BaseService {
       componentLocale: string | undefined;
       /** See `SaveComponentDataParams.sharedPartAlone`. */
       sharedPartAlone?: boolean;
+      /** See `SaveComponentDataParams.malformedIds`: `"keep"` for a version restore. */
+      malformedIds?: "refuse" | "keep";
+      /** See `SaveComponentDataParams.heldRowIds`: a publish of a held change. */
+      heldRowIds?: () => ReadonlySet<string>;
+      /** See `SaveComponentDataParams.givenIds`: a publish's writes alone. */
+      givenIds?: Map<string, string>;
       manyToManyData: Record<string, string[]>;
       /** Who the write is made as, for each instance's own field rules. */
       caller: {
@@ -14962,6 +16045,9 @@ export class CollectionMutationService extends BaseService {
         data: componentData,
         locale: args.componentLocale,
         ...(args.sharedPartAlone ? { sharedPartAlone: true } : {}),
+        malformedIds: args.malformedIds,
+        heldRowIds: args.heldRowIds,
+        ...(args.givenIds === undefined ? {} : { givenIds: args.givenIds }),
         // A component instance is validated by its own pass inside the
         // field-group service, so the request has to travel with it for a
         // field rule nested in a field group to see the same `user` a
@@ -15929,12 +17015,121 @@ export class CollectionMutationService extends BaseService {
   private async validateHeldComponents(
     tx: TransactionContext,
     ctx: WorkingDraftWriteContext,
-    draftDocument: Record<string, unknown>
+    draftDocument: Record<string, unknown>,
+    /** Filled with what the write leaves absent; see `SaveComponentDataParams.absent`. */
+    absent?: Set<string>,
+    /** The row ids the change the save is kept beside holds: see `SaveComponentDataParams.heldRowIds`. */
+    heldRowIds?: () => ReadonlySet<string>
   ): Promise<void> {
-    const { collection, draftLocale, fields, params, splitComponentSchemas } =
-      ctx;
     const heldComponentNames = Object.keys(ctx.componentFieldData ?? {});
     if (!this.fieldGroupDataService || heldComponentNames.length === 0) return;
+    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+      ...this.heldComponentWrite(
+        tx,
+        ctx,
+        Object.fromEntries(
+          heldComponentNames.map(name => [name, draftDocument[name]])
+        )
+      ),
+      ...(absent ? { absent } : {}),
+      ...(heldRowIds ? { heldRowIds } : {}),
+    });
+  }
+
+  /**
+   * The row ids the held change a save is kept beside holds, its instances' included: the
+   * system's, so a row the save sends back under one is never refused as its writer's, though live
+   * has since dropped it. Read from the draft the save already read, and only where an id no text
+   * keeps could need them, so no other save reads more for it.
+   */
+  private heldRowIdsJudge(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    existingDraft: { snapshot: unknown } | undefined
+  ): {
+    /** Refuse each row id the save's walk deferred that the change does not hold. */
+    settleDeferred: () => Promise<void>;
+    /** The ids for the held instance check, where the held instances hold such an id. */
+    forComponents: (
+      draftDocument: Record<string, unknown>
+    ) => Promise<(() => ReadonlySet<string>) | undefined>;
+  } {
+    let heldIds: (() => ReadonlySet<string>) | undefined;
+    const read = async () =>
+      existingDraft === undefined
+        ? undefined
+        : (heldIds ??= heldRowIdsOf(
+            snapshotRecord(existingDraft.snapshot),
+            ctx.fields,
+            await this.heldFieldsOf(tx, ctx)
+          ));
+    return {
+      settleDeferred: async () => {
+        const deferred = ctx.deferredRowIds ?? [];
+        if (deferred.length > 0) settleDeferredRowIds(deferred, await read());
+      },
+      forComponents: async draftDocument =>
+        holdsMalformedRowId(
+          Object.keys(ctx.componentFieldData ?? {}).map(
+            name => draftDocument[name]
+          )
+        )
+          ? await read()
+          : undefined,
+    };
+  }
+
+  /**
+   * The fields of each field group a held save's document reaches, by slug, for reading the row
+   * ids its held change holds: the ones the write resolved, or, where it resolved none (a
+   * collection with a password field), read now on the save's transaction.
+   */
+  private async heldFieldsOf(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext
+  ): Promise<FieldGroupReach["fieldsOf"]> {
+    const schemas =
+      ctx.splitComponentSchemas ??
+      (reachesFieldGroup(ctx.fields as unknown as FieldConfig[])
+        ? await resolveComponentSchemas(
+            ctx.fields as unknown as FieldConfig[],
+            tx.getDrizzle()
+          )
+        : null);
+    return slug => schemas?.get(slug)?.fields;
+  }
+
+  /**
+   * The new field-group instances nobody filled in among `candidates` (by field name) that the
+   * instance write leaves absent, asked of the validate-only write the held save judges with
+   * (`heldComponentWrite`): its caller, language and context, so absence is the write's own
+   * answer. A candidate another rule refuses is refused here, as the save would refuse it.
+   */
+  private async heldAbsentInstances(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    candidates: Record<string, unknown>
+  ): Promise<ReadonlySet<string>> {
+    const absent = new Set<string>();
+    if (!this.fieldGroupDataService) return absent;
+    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+      ...this.heldComponentWrite(tx, ctx, candidates),
+      absent,
+    });
+    return absent;
+  }
+
+  /**
+   * The validate-only component write a held save judges `data` (field-group values by field name)
+   * with: its parent row, its language, its caller and their access, and the held write itself.
+   */
+  private heldComponentWrite(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    data: Record<string, unknown>
+  ): SaveComponentDataParams {
+    const { collection, draftLocale, fields, params, splitComponentSchemas } =
+      ctx;
     // The language the held instances are judged in: the draft's key, or,
     // for a document with no languages, the one the request named. Instance
     // rows and the library they read are kept per language whether or not
@@ -15944,20 +17139,21 @@ export class CollectionMutationService extends BaseService {
     // whether it reaches here as the request's or as the draft's key, which
     // every document has now that each keeps its values per language.
     const judgedIn = draftLocale || params.locale || undefined;
-    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+    return {
       parentId: params.entryId,
       parentTable: collectionTableName(collection, params.collectionName),
       fields: fields as unknown as FieldConfig[],
       data: stripSingleComponentTags(
-        Object.fromEntries(
-          heldComponentNames.map(name => [name, draftDocument[name]])
-        ),
+        data,
         fields as unknown as FieldConfig[],
         componentSlug => splitComponentSchemas?.get(componentSlug)?.fields
       ),
       // The language this held write is keyed under: the request's, or the
       // companion's write locale when the patch touched localized columns.
       locale: judgedIn,
+      // A version restore is held as a draft: its instances keep the row ids the version holds,
+      // as the entry's own rows do (`restorePolicyOf`).
+      malformedIds: restorePolicyOf(params.sourceVersionNo),
       req: params.user ? { user: params.user } : {},
       // Who the write is made as, for each instance's own field rules: the
       // caller and trust the entry's own fields are judged with.
@@ -15980,7 +17176,7 @@ export class CollectionMutationService extends BaseService {
           null
         )
       ),
-    });
+    };
   }
 
   /**
@@ -16110,15 +17306,55 @@ export class CollectionMutationService extends BaseService {
           })()
         : undefined
       : await draftRepo.findWorkingDraft(draftRef, draftLocale);
+    // The row ids the change this save is kept beside holds judge the save's own, before anything
+    // is written: see `heldRowIdsJudge`.
+    const heldIds = this.heldRowIdsJudge(tx, ctx, existingDraft);
+    await heldIds.settleDeferred();
     // The fields this save actually touched, at the assembled read
     // shape. `patchedDocument` overlaid the current patch onto the live
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
-    const { draftDocument: accumulated, replaces } =
-      await this.buildAccumulatedDraft(tx, ctx, existingDraft);
-    // Kept by part, each field-group list instance the save holds is named by an id before the
-    // save is recorded, answered or split, so its text is kept by that id in every copy.
-    const draftDocument = parts ? withRowIds(accumulated, fields) : accumulated;
+    const { draftDocument: built, replaces } = await this.buildAccumulatedDraft(
+      tx,
+      ctx,
+      existingDraft
+    );
+    // A new field-group instance nobody filled in is left out of the held change, in both
+    // layouts, before anything else reads it: nothing of it is recorded, judged or published.
+    const accumulated = await withoutUntouchedNewInstances(built, {
+      // The stored definitions, read as the config shape the field-group walks take.
+      fields: fields as unknown as FieldConfig[],
+      replaces,
+      live:
+        existingDraft === undefined
+          ? undefined
+          : () => this.liveDocumentOf(tx, ctx),
+      // Kept by part, another language holding a change may hold text on a held instance.
+      othersMayHoldText: async () =>
+        byPart &&
+        (await draftRepo.listWorkingDraftLocales(draftRef)).some(
+          locale => locale !== SHARED_DRAFT_SLOT && locale !== draftLocale
+        ),
+      fieldsOf: slug =>
+        this.fieldGroupDataService?.getComponentFields(slug, tx.getDrizzle()),
+      judgeAbsent: candidates => this.heldAbsentInstances(tx, ctx, candidates),
+    });
+    // Each field-group list instance the save holds is named by an id before the save is recorded,
+    // answered or split: kept by part, its text is kept by that id in every copy, and either way a
+    // new instance is held as the new row it is, so its publish pairs it with no stored row.
+    // One instance of a field group held with no id takes the id of the one the save replaced, where
+    // it is that instance, so its text stays keyed to it.
+    const draftDocument = withRowIds(
+      accumulated,
+      fields,
+      undefined,
+      replaces,
+      // Saved again, the held change's instances are also matched to the live ones, as its publish
+      // pairs them: by part only, where a one-instance group is named.
+      existingDraft !== undefined && draftsKeptByPart()
+        ? await this.liveDocumentOf(tx, ctx)
+        : replaces
+    );
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
@@ -16131,7 +17367,17 @@ export class CollectionMutationService extends BaseService {
     );
     if (refusedBy) return { refusedBy };
     await this.judgeHeldFieldGroups(tx, ctx, draftDocument, replaces);
-    await this.validateHeldComponents(tx, ctx, draftDocument);
+    // Judged as the publish will write it: a field group placed directly in an instance that the
+    // write leaves absent is left out of the held change too.
+    const nestedAbsent = new Set<string>();
+    await this.validateHeldComponents(
+      tx,
+      ctx,
+      draftDocument,
+      nestedAbsent,
+      await heldIds.forComponents(draftDocument)
+    );
+    leaveOutAbsentNested(draftDocument, nestedAbsent);
     // The response and hooks see the draft as an ordinary read, so
     // shape the accumulated snapshot through the current schema the
     // same way the read overlay does. The persisted `draftDocument`
@@ -17633,6 +18879,8 @@ export class CollectionMutationService extends BaseService {
                 tableName,
                 fields,
                 params,
+                // A version restore writes what the version holds: never refused for rows without ids.
+                idlessCopies: restorePolicyOf(params.sourceVersionNo),
               })
           )
       );
@@ -17868,6 +19116,8 @@ export class CollectionMutationService extends BaseService {
           f.options?.relationType === "manyToMany"
       );
 
+      // The row ids no text keeps this update introduces, kept for the transaction to judge.
+      const deferredRowIds: DeferredRowId[] = [];
       // Shape the post-hook input into the row payload (mutating finalData) plus
       // the component and many-to-many pieces that persist outside the main row.
       // `let` because a publish that promotes an accumulated working draft
@@ -17887,6 +19137,11 @@ export class CollectionMutationService extends BaseService {
             entryId: String(existingEntry.id),
             locale: params.locale,
           }),
+          // A restore writes what a version holds: never refused for a row id it carries.
+          malformedIds: restorePolicyOf(params.sourceVersionNo),
+          // Judged in the transaction once the held change the save is kept beside is known: a row
+          // id that change holds is the system's (`settleDeferredRowIds`).
+          deferred: deferredRowIds,
         }
       );
 
@@ -18886,6 +20141,8 @@ export class CollectionMutationService extends BaseService {
           // which no earlier save recorded: the trail reads that publish as a
           // save too.
           let promotionCarriesContent = false;
+          // The row ids the promoted change holds, which its instances' write keeps as stored.
+          let heldRowIds: (() => ReadonlySet<string>) | undefined;
           if (promotePossible && promoteRestoreCtx) {
             const promoteRef = {
               scopeKind: "collection" as const,
@@ -19074,7 +20331,13 @@ export class CollectionMutationService extends BaseService {
               };
               promotedDraft = true;
               promotionCarriesContent = folded.carriesContent;
+              heldRowIds = folded.heldRowIds;
             }
+          }
+          // A live write saves onto no held change but the one it promotes, whose ids are the
+          // system's: any other row id no text keeps it introduced is refused, before it writes.
+          if (!storeAsWorkingDraft) {
+            settleDeferredRowIds(deferredRowIds, heldRowIds);
           }
 
           // The payload is final once a pending change it publishes is folded
@@ -19363,6 +20626,13 @@ export class CollectionMutationService extends BaseService {
               manyToManyFields,
               componentFieldData,
               componentLocale: params.locale,
+              // A version restore writes the row ids the version holds, in instances too.
+              malformedIds: restorePolicyOf(params.sourceVersionNo),
+              heldRowIds,
+              // A held change published in one language: a new instance keeps
+              // the id the change gave it where it is free, so a language
+              // published later finds its held text under it.
+              ...publishedChangeIds(promotedDraft),
               manyToManyData,
               caller: params,
               // The entry's write, so a field inside an instance that reads
@@ -19761,6 +21031,7 @@ export class CollectionMutationService extends BaseService {
                   updateFilters: writeFilters.filter(
                     check => check.params.operation === "update"
                   ),
+                  deferredRowIds,
                 });
                 // Refused as a write moving the entry out of its filter is,
                 // before anything of the edit is held.
@@ -23395,7 +24666,8 @@ export class CollectionMutationService extends BaseService {
         await this.prepareCreateWritePayload(
           finalData,
           fields,
-          tx.getDrizzle()
+          tx.getDrizzle(),
+          copyRowIds(params.copiedFrom)
         );
 
       // Before the localized split below, which copies these values into the
@@ -23559,6 +24831,7 @@ export class CollectionMutationService extends BaseService {
           tableName,
           fields,
           data: componentFieldData,
+          ...copyRowIds(params.copiedFrom),
           user: params.user,
           access: this.fieldGroupAccess(params),
           write: this.validationWrite(
@@ -23850,6 +25123,17 @@ export class CollectionMutationService extends BaseService {
     } catch (error: unknown) {
       return refused(restoreIssuesOf(error, null));
     }
+    // The id's trash records, locked before the entry's row is (the order the
+    // trash's own restore locks in, so the two never wait on each other in
+    // turn): an entry the trash holds has no row under its id, and is taken
+    // out of the trash once this writes it back. Found by the collection's
+    // registry id too, so a record kept for another collection made under
+    // the slug is left alone.
+    const trashed = await findTrashedForWrite(
+      tx,
+      this.adapter,
+      itemBackByWrite(slug, collection, id)
+    );
     const companion = await this.restoreTranslations(slug, executor);
     // Kept per language through its translation table, or through field
     // groups that keep their own values per language where it has none.
@@ -23888,8 +25172,26 @@ export class CollectionMutationService extends BaseService {
       perLanguage: companion?.hasStatus === true,
       keepsDrafts: await this.holdsWorkingDrafts(collection, executor),
     });
-    if (target.issues.length + history.issues.length + statuses.length > 0) {
-      return refused([...target.issues, ...history.issues, ...statuses]);
+    // Out of the trash only where nothing is live under the id, and refused
+    // where a record's deletion took other entries with it (`untrashingOf`).
+    const { untrashing, issues: inTrash } = this.untrashingOf(
+      trashed,
+      target.held
+    );
+    const untrashed = untrashing !== undefined;
+    if (
+      target.issues.length +
+        history.issues.length +
+        statuses.length +
+        inTrash.length >
+      0
+    ) {
+      return refused([
+        ...target.issues,
+        ...history.issues,
+        ...statuses,
+        ...inTrash,
+      ]);
     }
     const held = target.held !== undefined;
     // The entry as it stands in each restored language, read before anything
@@ -23950,11 +25252,18 @@ export class CollectionMutationService extends BaseService {
       documents,
       person: run.person,
     });
+    // Out of the trash, in this transaction, now that its rows are back: its
+    // records go, and the life its deletion ended goes on, so the restore
+    // recorded below is the next event in it.
+    await untrashForWrite(tx, untrashing);
     await storeRestoredHistory(tx, ref, history.missing);
     // Its pending changes kept in its history and cleared, so the editor
     // shows what the restore wrote; then the backup's own, where it brings any.
     if (held) {
-      await setAsideWorkingDrafts(tx, this.versionCapture, ref, run.runId);
+      await setAsideWorkingDrafts(tx, this.versionCapture, ref, run.runId, {
+        fields,
+        live: documentBeforeRestore(previous),
+      });
     }
     await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
     // A version naming the run, in each language: of an entry the collection
@@ -23992,6 +25301,7 @@ export class CollectionMutationService extends BaseService {
       previous,
       runVersions,
       person: run.person,
+      untrashed,
     });
     // Held for the run rather than expired once this commits: the entry's
     // cached reads in every language it has or had, and under every slug, go
@@ -24010,11 +25320,26 @@ export class CollectionMutationService extends BaseService {
         heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
       }),
     });
-    // As a save of an entry hands it to the early stop once it is durable: a
-    // scheduled release holding what this wrote over may now have a hard
-    // problem, and is stopped then rather than at its instant.
-    if (held) await this.recheckReleasesHolding(slug, [id]);
+    await this.recheckRestoredEntry(slug, id, held, untrashed);
     return { restored: true, id };
+  }
+
+  /**
+   * Hands an entry the restore write wrote to the early stop once it is
+   * durable, as a save of an entry hands it: a scheduled release holding what
+   * it wrote over (`held`) may now have a hard problem, and is stopped then
+   * rather than at its instant. So may one holding an entry it took out of
+   * the trash (`untrashed`): a trashed entry stays a member of the releases it
+   * was in. An entry new to the collection otherwise is in none.
+   */
+  private recheckRestoredEntry(
+    slug: string,
+    id: string,
+    held: boolean,
+    untrashed: boolean
+  ): Promise<void> {
+    if (held || untrashed) return this.recheckReleasesHolding(slug, [id]);
+    return Promise.resolve();
   }
 
   /**
@@ -24101,6 +25426,26 @@ export class CollectionMutationService extends BaseService {
       }
     });
     return issues;
+  }
+
+  /**
+   * The trash records a restore write takes out of the trash, and what it is
+   * refused for: the records `trashed` holds of its id, only where the
+   * collection holds no entry under the id (one live already is written over
+   * in place, and a record of its id is left as it is); refused, writing
+   * nothing, where a record's deletion took other entries with it.
+   */
+  private untrashingOf(
+    trashed: TrashedForWrite | undefined,
+    held: Record<string, unknown> | undefined
+  ): { untrashing: TrashedForWrite | undefined; issues: RestoreIssue[] } {
+    const untrashing = held === undefined ? trashed : undefined;
+    try {
+      refuseWriteOverOthers(untrashing);
+    } catch (error: unknown) {
+      return { untrashing, issues: restoreIssuesOf(error, null) };
+    }
+    return { untrashing, issues: [] };
   }
 
   /**
@@ -24216,6 +25561,12 @@ export class CollectionMutationService extends BaseService {
       previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
       runVersions: readonly RunVersion[];
       person: UserContext;
+      /**
+       * Whether the entry was taken out of the trash by this write: its
+       * history goes on from its deletion, so it records a restore from the
+       * trash where a create records its first event.
+       */
+      untrashed?: boolean;
     }
   ): Promise<void> {
     const locale = args.documents[0]?.locale ?? null;
@@ -24233,6 +25584,7 @@ export class CollectionMutationService extends BaseService {
         user: args.person,
         ...(locale === null ? {} : { localeTag: locale }),
         captureVersion: false,
+        untrashed: args.untrashed,
       });
       return;
     }
@@ -24688,6 +26040,8 @@ export class CollectionMutationService extends BaseService {
             params,
             executor,
             tx,
+            // A restore writes what a version holds, never refused for rows without ids.
+            idlessCopies: "keep",
           });
           // And its field groups' instances, as their own writes judge an
           // update of an instance the entry holds.
@@ -24947,8 +26301,11 @@ export class CollectionMutationService extends BaseService {
     const executor = tx.getDrizzle<RelationshipDbExecutor>();
     const [first, ...others] = args.documents;
     const data = detachData(first.values);
+    // A restore from a backup writes what the backup holds: never refused for a row id it carries.
     const { manyToManyFields, manyToManyData, componentFieldData } =
-      await this.prepareCreateWritePayload(data, fields, executor);
+      await this.prepareCreateWritePayload(data, fields, executor, {
+        malformedIds: "keep",
+      });
     this.serializeJsonFieldValues(data, fields);
     this.serializeHasManyRelationships(data, fields);
     coerceDateFieldsToDate(data, fields);
@@ -25131,10 +26488,12 @@ export class CollectionMutationService extends BaseService {
     if (locale === null || document.language === null) return {};
     const executor = tx.getDrizzle();
     const data = detachData(document.values);
+    // A restore from a backup writes what the backup holds: never refused for a row id it carries.
     const { componentFieldData } = await this.prepareCreateWritePayload(
       data,
       fields,
-      executor
+      executor,
+      { malformedIds: "keep" }
     );
     this.serializeJsonFieldValues(data, fields);
     this.serializeHasManyRelationships(data, fields);
@@ -26186,8 +27545,12 @@ export class CollectionMutationService extends BaseService {
 
       // Every repeater row gets its saved id, as `shapeWriteParts` gives it:
       // after the field rules and the password pass have decided the value,
-      // and before the field groups placed on the entry go to their tables.
-      assignRepeaterRowIds(finalData, storedContainers, fields, reach);
+      // and before the field groups placed on the entry go to their tables. A row id no text keeps
+      // it introduces is judged once the hold is decided (`settleDeferredRowIds`).
+      const deferredRowIds: DeferredRowId[] = [];
+      assignRepeaterRowIds(finalData, storedContainers, fields, reach, {
+        deferred: deferredRowIds,
+      });
 
       // Separate regular fields from many-to-many relations
       const manyToManyFields = fields.filter(
@@ -26353,6 +27716,8 @@ export class CollectionMutationService extends BaseService {
         // Inside the caller-owned transaction.
         executor: tx.getDrizzle(),
       });
+      // A live write saves onto no held change: a row id no text keeps it introduced is refused.
+      if (!storeAsWorkingDraft) settleDeferredRowIds(deferredRowIds);
 
       // The same split the single-entry update performs, for the same reason
       // the create path above needs one: a localized collection's translatable
@@ -26885,6 +28250,7 @@ export class CollectionMutationService extends BaseService {
           updateFilters: filteredWrites.filter(
             check => check.params.operation === "update"
           ),
+          deferredRowIds,
         });
         // In the caller's transaction a returned failure would leave what the
         // write did so far, so the refusal aborts it.

@@ -226,6 +226,40 @@ const PLAYER_SANDBOX = `${SANDBOX} allow-same-origin`;
 /** The features a player may use: playing on the press that loaded it. */
 const PLAYER_ALLOW = "autoplay; encrypted-media; picture-in-picture";
 
+/**
+ * A known provider's player, loaded with the page and not playing until pressed: the frame an
+ * Embed set to load with the page draws, and the one a video placed in rich text draws, so both
+ * carry the same grant and attributes. `null` when the address built is not on the provider's
+ * player origin, which the provider table never builds.
+ */
+export function playerFrame(
+  match: EmbedMatch,
+  base: {
+    readonly className: string;
+    /** The frame's accessible name. */
+    readonly title: string;
+    readonly allowFullscreen: boolean;
+    /** Use the provider's privacy-enhanced player, where it has one. */
+    readonly privacy: boolean;
+  }
+): ReactElement | null {
+  const player = match.playerAddress({
+    privacy: match.privacyMode && base.privacy,
+    autoplay: false,
+  });
+  if (!isPlayerOf(match.provider, player)) return null;
+  return frame(
+    {
+      className: base.className,
+      title: base.title,
+      sandbox: PLAYER_SANDBOX,
+      allowFullscreen: base.allowFullscreen,
+    },
+    { src: player },
+    { allow: PLAYER_ALLOW }
+  );
+}
+
 /** What drawing a known provider's frame needs. */
 interface ProviderFrameArgs {
   readonly props: EmbedProps;
@@ -270,7 +304,12 @@ async function providerFrame(
     allowFullscreen,
   };
   if (load === "page") {
-    return frame(base, { src: player }, { allow: PLAYER_ALLOW });
+    return playerFrame(match, {
+      className,
+      title: base.title,
+      allowFullscreen,
+      privacy,
+    });
   }
   const picture = await posterPicture(props.poster, {
     ctx,

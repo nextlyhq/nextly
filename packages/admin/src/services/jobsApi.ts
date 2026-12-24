@@ -24,6 +24,7 @@ function toQuery(params: ListJobsParams): string {
   if (params.states && params.states.length > 0) {
     search.set("state", params.states.join(","));
   }
+  if (params.stuck !== undefined) search.set("stuck", params.stuck);
   const query = search.toString();
   return query ? `?${query}` : "";
 }
