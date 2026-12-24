@@ -1656,3 +1656,59 @@ describe("typing in the search without a pause", () => {
     expect(field.value).toBe(typed);
   });
 });
+
+describe("keys typed in and around the panel", () => {
+  /**
+   * A focusable stand-in for a place outside the panel: the canvas with a
+   * block selected, or a part of a popup in the editor's overlay host that a
+   * click left focus on without reaching its field.
+   */
+  function outside(slot?: string): HTMLElement {
+    const place = document.createElement("div");
+    place.tabIndex = 0;
+    if (slot !== undefined) place.setAttribute("data-slot", slot);
+    document.body.append(place);
+    return place;
+  }
+
+  it("follows the Content link on Enter, and not on Space, so a phrase typed on it goes nowhere", async () => {
+    await mount([item("a", "Home"), post("b", "Blog post")]);
+    const link = screen.getByRole("link", {
+      name: "Make new posts in Content",
+    });
+    link.focus();
+
+    // Space is not how a link is followed: it scrolls the page.
+    await userEvent.keyboard("Footer raised");
+    expect(navigateTo).not.toHaveBeenCalled();
+
+    // The control: Enter follows it, as the browser clicks a focused link.
+    await userEvent.keyboard("{Enter}");
+    expect(navigateTo).toHaveBeenCalledWith("/admin/collections/posts");
+  });
+
+  it("opens a page row, a real button, on Space or Enter only while the row has focus", async () => {
+    await mount([item("a", "Home"), item("b", "About")]);
+    try {
+      for (const place of [outside(), outside("builder-overlay-host")]) {
+        place.focus();
+        await userEvent.keyboard(" {Enter}background");
+      }
+      expect(navigateTo).not.toHaveBeenCalled();
+
+      const about = screen.getByRole("button", { name: "About" });
+      about.focus();
+      // Letters on the row are no way to open it.
+      await userEvent.keyboard("background");
+      expect(navigateTo).not.toHaveBeenCalled();
+      // The control: Space and Enter activate a focused button, as standard.
+      await userEvent.keyboard(" ");
+      await userEvent.keyboard("{Enter}");
+      expect(navigateTo.mock.calls).toEqual([[address("b")], [address("b")]]);
+    } finally {
+      for (const place of document.querySelectorAll("body > div[tabindex]")) {
+        place.remove();
+      }
+    }
+  });
+});

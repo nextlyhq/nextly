@@ -29,21 +29,21 @@ export function readNoteTagged(
   tags: string[],
   key: string
 ): Promise<string | null> {
-  return cachedFind(
-    async () => {
-      const nextly = await getNextly({ config });
-      const result = await nextly.find({
-        overrideAccess: true,
-        collection: "notes",
-        where: { slug: { equals: NOTE_SLUG } },
-        limit: 1,
-        depth: 0,
-      });
-      const value = result.items[0]?.value;
-      return typeof value === "string" ? value : null;
-    },
-    { tags, keyParts: [key, NOTE_SLUG] }
-  );
+  return cachedFind(readNoteUncached, { tags, keyParts: [key, NOTE_SLUG] });
+}
+
+/** The note's value as the database holds it now, with no cache, or null with no row. */
+export async function readNoteUncached(): Promise<string | null> {
+  const nextly = await getNextly({ config });
+  const result = await nextly.find({
+    overrideAccess: true,
+    collection: "notes",
+    where: { slug: { equals: NOTE_SLUG } },
+    limit: 1,
+    depth: 0,
+  });
+  const value = result.items[0]?.value;
+  return typeof value === "string" ? value : null;
 }
 
 /** Sets the note's value through the Direct API, creating the row the first time. */
@@ -82,4 +82,19 @@ export function writeRefused(request: Request): Response | null {
   const secret = process.env.FIXTURE_WRITE_SECRET;
   if (secret && request.headers.get("x-fixture-secret") === secret) return null;
   return new Response(null, { status: 404 });
+}
+
+/**
+ * A write's JSON body, an empty one when it is not an object, or the answer
+ * to give instead when the write is refused (see {@link writeRefused}).
+ */
+export async function writeBody(
+  request: Request
+): Promise<Record<string, unknown> | Response> {
+  const refused = writeRefused(request);
+  if (refused) return refused;
+  const body: unknown = await request.json().catch(() => null);
+  return typeof body === "object" && body !== null
+    ? (body as Record<string, unknown>)
+    : {};
 }

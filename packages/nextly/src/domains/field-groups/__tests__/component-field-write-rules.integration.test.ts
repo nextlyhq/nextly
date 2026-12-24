@@ -256,7 +256,11 @@ describe.each(getConfiguredTestDialects())(
       return handlers[method]!(
         new Request(`http://localhost/api/${path.join("/")}`, {
           method,
-          headers: { cookie: cookies[who], "content-type": "application/json" },
+          headers: {
+            cookie: cookies[who],
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           body: JSON.stringify(body),
         }),
         { params: Promise.resolve({ params: path }) }

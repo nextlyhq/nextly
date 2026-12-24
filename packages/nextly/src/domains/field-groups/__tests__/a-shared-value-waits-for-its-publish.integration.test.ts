@@ -877,7 +877,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         const answer = JSON.stringify(refused.json);
         expect(answer).toContain("SHARED_EDITS_PENDING");
         expect(answer).toContain(
-          "Publishing the shared part needs someone allowed to publish every language."
+          "Publishing the shared part needs someone allowed to publish every language; to publish French (fr) alone, discard the shared changes first."
         );
         expect(await liveFlag(path)).toBe("live");
       }
