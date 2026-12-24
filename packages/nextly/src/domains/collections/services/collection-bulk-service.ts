@@ -1002,10 +1002,12 @@ export class CollectionBulkService extends BaseService {
     field: string,
     candidate: string
   ): Promise<boolean> {
+    // A duplicate writes the default language: no language named.
     const held = await this.mutationService.fieldValueHeld(
       collectionName,
       field,
-      candidate
+      candidate,
+      null
     );
     if (held === "unstored") {
       throw uncheckableCopyRefusal(collectionName, field);

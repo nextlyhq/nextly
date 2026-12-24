@@ -262,7 +262,8 @@ describe("duplicateEntry unique values", () => {
     expect(fieldValueHeld).toHaveBeenCalledWith(
       "members",
       "code",
-      "A-1 (Copy)"
+      "A-1 (Copy)",
+      null
     );
   });
 

@@ -9136,9 +9136,13 @@ export class CollectionMutationService extends BaseService {
       params.collection,
       params.field,
       params.value,
-      params.caseInsensitive || false,
-      params.excludeId,
-      params.executor
+      // The language the write stores, from the context the hook was handed.
+      params.locale,
+      {
+        caseInsensitive: params.caseInsensitive || false,
+        excludeId: params.excludeId,
+        executor: params.executor,
+      }
     );
   };
 
@@ -9160,31 +9164,33 @@ export class CollectionMutationService extends BaseService {
    * @param collectionName - Name of the collection to query
    * @param field - Field name to check for uniqueness
    * @param value - Value to check for duplicates
-   * @param caseInsensitive - Whether to perform case-insensitive comparison
-   * @param excludeId - Optional document ID to exclude from the check (for updates)
+   * @param locale - The language the write stores, `null` where it names none (the default);
+   *   required, so no caller judges a value kept per language in another language by omission
+   * @param options.caseInsensitive - Whether to perform case-insensitive comparison
+   * @param options.excludeId - Optional document ID to exclude from the check (for updates)
+   * @param options.executor - The caller's transaction connection (a stored unique-validation
+   *   hook firing inside a caller-owned transaction); the pool otherwise
    * @returns Promise<boolean> - true if a duplicate exists, false otherwise
    */
   async checkFieldUniqueness(
     collectionName: string,
     field: string,
     value: unknown,
-    caseInsensitive: boolean = false,
-    excludeId?: string,
-    // Optional transaction-bound executor so the uniqueness read runs on the
-    // caller's transaction connection (a stored unique-validation hook firing
-    // inside a caller-owned transaction) instead of the pool; defaults to it.
-    executor?: unknown,
-    // The language a value kept per language is judged in: the write's, else
-    // the default. A shared field has one value for every language.
-    locale?: string
+    locale: string | null,
+    options: {
+      caseInsensitive?: boolean;
+      excludeId?: string;
+      executor?: unknown;
+    } = {}
   ): Promise<boolean> {
     try {
-      const held = await this.fieldValueHeld(collectionName, field, value, {
-        caseInsensitive,
-        excludeId,
-        executor,
+      const held = await this.fieldValueHeld(
+        collectionName,
+        field,
+        value,
         locale,
-      });
+        options
+      );
       if (held === "unstored") {
         this.logger.warn(
           `The uniqueness of "${field}" in "${collectionName}" can't be checked: the field is stored in neither the collection's table nor its per-language table, so it is treated as free.`,
@@ -9220,12 +9226,13 @@ export class CollectionMutationService extends BaseService {
     collectionName: string,
     field: string,
     value: unknown,
+    /** The language the write stores, `null` where it names none (the default). */
+    locale: string | null,
     options: {
       caseInsensitive?: boolean;
       excludeId?: string;
       /** The caller's transaction connection, where it holds one. */
       executor?: unknown;
-      locale?: string;
     } = {}
   ): Promise<FieldValueHeld> {
     const { caseInsensitive = false, excludeId, executor } = options;
@@ -9250,7 +9257,7 @@ export class CollectionMutationService extends BaseService {
         caseInsensitive,
         excludeId,
         executor,
-        locale: options.locale ?? this.localization?.defaultLocale,
+        locale: locale ?? this.localization?.defaultLocale,
       });
       return held ? "held" : "free";
     }
@@ -9901,6 +9908,9 @@ export class CollectionMutationService extends BaseService {
         "beforeCreate",
         storedHooks,
         this.hookService.buildPrebuiltHookContext({
+          // The language the write stores, which a stored uniqueness hook judges in.
+          locale: args.params.locale ?? null,
+          entryId: null,
           collection: params.collectionName,
           operation: "create",
           data: dataAfterCodeHooks,
@@ -10138,10 +10148,7 @@ export class CollectionMutationService extends BaseService {
           params.collectionName,
           "slug",
           slug,
-          false,
-          undefined,
-          undefined,
-          params.locale
+          params.locale ?? null
         );
       // Whether an untitled draft keeps its title empty, and whether it waits
       // for its address: read once for generation and each later re-sanitize.
@@ -10229,6 +10236,9 @@ export class CollectionMutationService extends BaseService {
       finalData = asDefinedNow(
         await tries.kept("changed", async () => {
           await this.hookService.runBeforeChange({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: params.locale ?? null,
+            entryId: null,
             collection: params.collectionName,
             operation: "create",
             data: validated,
@@ -11002,6 +11012,9 @@ export class CollectionMutationService extends BaseService {
           "afterCreate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: params.locale ?? null,
+            entryId: null,
             collection: params.collectionName,
             operation: "create",
             data: committed,
@@ -12143,6 +12156,8 @@ export class CollectionMutationService extends BaseService {
     storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
     sharedContext: Record<string, unknown>;
     requestFacts: ReturnType<typeof resolveRequestFacts>;
+    /** The language the update stores, `null` for every language or none named. */
+    locale: string | null;
   }): Promise<Record<string, unknown>> {
     // Can modify the operation's arguments (id, data) or throw to abort.
     const beforeOpArgs =
@@ -12176,6 +12191,9 @@ export class CollectionMutationService extends BaseService {
       "beforeUpdate",
       args.storedHooks,
       this.hookService.buildPrebuiltHookContext({
+        // The language the write stores, which a stored uniqueness hook judges in.
+        locale: args.locale,
+        entryId: args.entryId,
         collection: args.collectionName,
         operation: "update",
         data: afterCodeHooks,
@@ -12236,6 +12254,8 @@ export class CollectionMutationService extends BaseService {
     const body: Record<string, unknown> = { status: direction.nextStatus };
 
     const data = await this.beforeUpdateHooks({
+      // The language the write stores, which a stored uniqueness hook judges in.
+      locale: null,
       collectionName: params.collectionName,
       entryId: params.entryId,
       body,
@@ -12260,6 +12280,9 @@ export class CollectionMutationService extends BaseService {
       EVERY_LOCALE
     );
     await this.hookService.runBeforeChange({
+      // The language the write stores, which a stored uniqueness hook judges in.
+      locale: null,
+      entryId: params.entryId,
       collection: params.collectionName,
       operation: "update",
       data,
@@ -14061,6 +14084,9 @@ export class CollectionMutationService extends BaseService {
               "afterUpdate",
               storedHooks,
               this.hookService.buildPrebuiltHookContext({
+                // The language the write stores, which a stored uniqueness hook judges in.
+                locale: null,
+                entryId: params.entryId,
                 collection: params.collectionName,
                 operation: "update",
                 data: run.data,
@@ -20310,6 +20336,8 @@ export class CollectionMutationService extends BaseService {
       const sentBody = body;
       let finalData = await tries.once("beforeUpdate", () =>
         this.beforeUpdateHooks({
+          // The language the write stores, which a stored uniqueness hook judges in.
+          locale: params.locale ?? null,
           collectionName: params.collectionName,
           entryId: params.entryId,
           body: sentBody,
@@ -20359,10 +20387,7 @@ export class CollectionMutationService extends BaseService {
           params.collectionName,
           "slug",
           slug,
-          false,
-          undefined,
-          undefined,
-          params.locale
+          params.locale ?? null
         );
       if (!statusOnly) {
         await this.addressFromTitleOnSave({
@@ -20467,6 +20492,9 @@ export class CollectionMutationService extends BaseService {
       const validated = finalData;
       finalData = await tries.kept("beforeChange", async () => {
         await this.hookService.runBeforeChange({
+          // The language the write stores, which a stored uniqueness hook judges in.
+          locale: params.locale ?? null,
+          entryId: params.entryId,
           collection: params.collectionName,
           operation: "update",
           data: validated,
@@ -23613,6 +23641,9 @@ export class CollectionMutationService extends BaseService {
           "afterUpdate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: params.locale ?? null,
+            entryId: params.entryId,
             collection: params.collectionName,
             operation: "update",
             data: afterData,
@@ -25500,6 +25531,9 @@ export class CollectionMutationService extends BaseService {
       "beforeDelete",
       storedHooks,
       this.hookService.buildPrebuiltHookContext({
+        // The language the write stores, which a stored uniqueness hook judges in.
+        locale: null,
+        entryId: null,
         collection: collectionName,
         operation: "delete",
         data: entry,
@@ -26005,6 +26039,9 @@ export class CollectionMutationService extends BaseService {
           "afterDelete",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: null,
+            entryId: null,
             collection: params.collectionName,
             operation: "delete",
             data: deleted,
@@ -26348,6 +26385,9 @@ export class CollectionMutationService extends BaseService {
             "beforeCreate",
             storedHooks,
             this.hookService.buildPrebuiltHookContext({
+              // This pipeline writes the default language, as its params name none.
+              locale: null,
+              entryId: null,
               collection: params.collectionName,
               operation: "create",
               data: currentData,
@@ -26482,6 +26522,9 @@ export class CollectionMutationService extends BaseService {
       // would be the gate half-applied.
       if (options.runHooks) {
         await this.hookService.runBeforeChange({
+          // This pipeline writes the default language, as its params name none.
+          locale: null,
+          entryId: null,
           collection: params.collectionName,
           operation: "create",
           data: finalData,
@@ -26843,6 +26886,9 @@ export class CollectionMutationService extends BaseService {
           "afterCreate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // This pipeline writes the default language, as its params name none.
+            locale: null,
+            entryId: null,
             collection: params.collectionName,
             operation: "create",
             data: entry,
@@ -29117,6 +29163,9 @@ export class CollectionMutationService extends BaseService {
             "beforeUpdate",
             storedHooks,
             this.hookService.buildPrebuiltHookContext({
+              // This pipeline writes the default language, as its params name none.
+              locale: null,
+              entryId: entryId,
               collection: params.collectionName,
               operation: "update",
               data: currentData,
@@ -29238,6 +29287,9 @@ export class CollectionMutationService extends BaseService {
       // gate: the flag means this write runs no user hooks at all.
       if (options.runHooks) {
         await this.hookService.runBeforeChange({
+          // This pipeline writes the default language, as its params name none.
+          locale: null,
+          entryId: entryId,
           collection: params.collectionName,
           operation: "update",
           data: finalData,
@@ -30878,6 +30930,9 @@ export class CollectionMutationService extends BaseService {
           "afterUpdate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // This pipeline writes the default language, as its params name none.
+            locale: null,
+            entryId: entryId,
             collection: params.collectionName,
             operation: "update",
             data: written,
@@ -31489,6 +31544,9 @@ export class CollectionMutationService extends BaseService {
           "afterDelete",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: null,
+            entryId: null,
             collection: params.collectionName,
             operation: "delete",
             data: entry,
