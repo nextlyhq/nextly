@@ -382,7 +382,9 @@ function hasQueuedJobLineFields(
 /** The lines `jobs get`, `cancel` and `resume` print for one run or queued job. */
 function jobLines(job: Partial<AnyJob>): string[] {
   if (hasQueuedJobLineFields(job)) return queuedJobLines(job);
-  if (job.kind === "job" || job.id === undefined || job.state === undefined) {
+  // A run's lines only for what says it is a run: a projection that left `kind` out could be
+  // either, and JSON keeps the fields it asked for rather than reading a queued job as a run.
+  if (job.kind !== "run" || job.id === undefined || job.state === undefined) {
     return JSON.stringify(job, null, 2).split("\n");
   }
   return runLines(job as ShownRun);

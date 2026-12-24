@@ -4,7 +4,8 @@
  *
  * What separates a correct check from a plausible broken one: a check that asks for only some of
  * the fields the lines read (the kind, the task and the status, say) passes a projection the
- * lines then print with gaps, `Attempts: undefined` or `Last error: undefined`.
+ * lines then print with gaps, `Attempts: undefined` or `Last error: undefined`; and a projection
+ * that left `kind` out, printed as a run (`Run … · unknown`) because it has an id and a state.
  */
 import { describe, expect, it } from "vitest";
 
@@ -73,6 +74,27 @@ describe("jobs get's text for a queued job", () => {
     const lines = printed(projected);
     expect(lines).toEqual(JSON.stringify(projected, null, 2).split("\n"));
     expect(lines.join("\n")).not.toContain("undefined");
+  });
+
+  it("prints a projection without its kind as JSON, never as a run", () => {
+    const projected: Partial<QueuedJob> = {
+      id: "job-1",
+      state: "retrying",
+      task: "nextly:webhook-drain",
+      status: "retrying",
+    };
+    expect(printed(projected)).toEqual(
+      JSON.stringify(projected, null, 2).split("\n")
+    );
+  });
+
+  it("still prints a run as a run's lines", () => {
+    const get = JOBS_OPERATIONS.find(operation => operation.id === "jobs.get");
+    const lines = get?.text?.(
+      { kind: "run", id: "run-1", operation: "data.export", state: "running" },
+      STYLE
+    );
+    expect(lines?.[0]).toBe("Run run-1 · data.export · running");
   });
 
   it.each(SHOWN)("prints the job as JSON when only %s is left out", field => {
