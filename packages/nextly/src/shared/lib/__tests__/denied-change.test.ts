@@ -3227,3 +3227,85 @@ describe("keepDeniedAtStored, the live instance held back in place of another he
     });
   });
 });
+
+describe("keepDeniedAtStored, inside the live instance held back in place of another held one", () => {
+  // `lead` offers several field groups on the document, and so does `inner` on a `gem`.
+  const nested: ShapeDefinitions = {
+    oneOfSeveral: (owner, path) =>
+      (owner === undefined && path.join(".") === "lead") ||
+      (owner === "gem" && path.join(".") === "inner"),
+    holdsGroups: (owner, path) =>
+      (owner === undefined && path.join(".") === "lead") ||
+      (owner === "gem" && path.join(".") === "inner"),
+  };
+  const innerOf = (document: Record<string, unknown>) => {
+    const lead = document.lead as Record<string, unknown> | undefined;
+    const inner = lead?.inner;
+    return (Array.isArray(inner) ? inner[0] : inner) as
+      | Record<string, unknown>
+      | undefined;
+  };
+  // Live reads the inner instance in a list of one; the held change holds another kind in `lead`.
+  const live = {
+    lead: {
+      id: "first",
+      _componentType: "gem",
+      words: "old",
+      inner: [{ id: "m0", _componentType: "chip", seal: "s0" }],
+    },
+  };
+  const held = { lead: { id: "other", _componentType: "stone", words: "t" } };
+
+  it("keeps a value inside it its writer may not change at live's, the inner instance sent by itself", async () => {
+    const denySeal = (document: Record<string, unknown>): Promise<void> => {
+      const inner = innerOf(document);
+      if (inner !== undefined) delete inner.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: {
+        lead: {
+          id: "first",
+          _componentType: "gem",
+          words: "back",
+          inner: { id: "m0", _componentType: "chip", seal: "x" },
+        },
+      },
+      stored: held,
+      live,
+      applyRules: denySeal,
+      replacedAsNew: nested,
+    });
+    expect(innerOf(kept)).toEqual({
+      id: "m0",
+      _componentType: "chip",
+      seal: "s0",
+    });
+  });
+
+  it("keeps a new instance inside it as new: nothing of live's inner instance kept in it", async () => {
+    // A value the rules deny on a new inner instance (one live does not hold), as a create rule.
+    const denySealOnNew = (
+      document: Record<string, unknown>
+    ): Promise<void> => {
+      const inner = innerOf(document);
+      if (inner !== undefined && inner.id !== "m0") delete inner.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: {
+        lead: {
+          id: "first",
+          _componentType: "gem",
+          words: "back",
+          inner: { id: "m1", _componentType: "chip", seal: "x" },
+        },
+      },
+      stored: held,
+      live,
+      applyRules: denySealOnNew,
+      replacedAsNew: nested,
+    });
+    expect(innerOf(kept)).toEqual({ id: "m1", _componentType: "chip" });
+  });
+});

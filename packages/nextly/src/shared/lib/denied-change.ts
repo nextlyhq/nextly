@@ -1233,17 +1233,22 @@ function newInstancesIn(
   }
   // Walked against a copy, so live's instance can be put where `stored` holds another.
   const pairedWith = live === stored ? stored : detachData(stored);
-  eachReplacedInstance(document, pairedWith, {
+  const walk: ReplacedWalk = {
     definitions,
     visit: place => {
       const value = place.value;
       if (typeof value === "object" && value !== null && asLive.has(value)) {
-        assign(place.holder, place.key, detachData(asLive.get(value)));
+        // Live's own instance, in the shape the document holds it in, and walked into from there:
+        // an instance inside it that live does not hold at its place is new too.
+        const placed = inShapeOf(detachData(asLive.get(value)), value);
+        assign(place.holder, place.key, placed);
+        eachReplacedInstance(value, placed, walk, place.at, place.path);
       } else if (isRecord(value)) {
         fresh.add(value);
       }
     },
-  });
+  };
+  eachReplacedInstance(document, pairedWith, walk);
   return { fresh, pairedWith };
 }
 
@@ -1310,6 +1315,8 @@ interface ReplacedPlace {
   readonly other: unknown;
   readonly holder: Record<string, unknown>;
   readonly key: string;
+  /** Where the field sits, as the definitions are asked of it. */
+  readonly at: ShapePlace;
 }
 
 /**
@@ -1409,6 +1416,7 @@ function replacedInFields(
       other: live[key],
       holder: live,
       key,
+      at,
     };
     if (several && isAnother(promoted[key], live[key])) {
       walk.visit(place);

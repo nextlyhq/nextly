@@ -26,7 +26,8 @@
  * A held change that holds the live card back in its place, by its id, after an earlier held
  * change put the other kind there, holds the live card: a `guard` its writer may not change stays
  * at what each language holds live, as a save of the live card keeps it, and its publish changes
- * nothing there, whoever publishes. Entries and Singles, in both storage layouts.
+ * nothing there, whoever publishes; a new instance it holds inside that card is new, holding none
+ * of what live's instance there holds. Entries and Singles, in both storage layouts.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -80,6 +81,8 @@ const card = defineFieldGroup({
     text({ name: "code", localized: false, access: { update: keptInGerman } }),
     text({ name: "label", localized: false }),
     checkbox({ name: "enabled", localized: false }),
+    // One of several field groups inside the card, set only on the cards of the swap-back cases.
+    fieldGroup({ name: "piece", components: ["rpl_chip", "rpl_tile"] }),
     // The writer may not change a card's guard; set only on the cards of the swap-back cases.
     text({
       name: "guard",
@@ -104,6 +107,21 @@ const tile = defineFieldGroup({
   slug: "rpl_tile",
   fields: [text({ name: "words" })],
 });
+// The kind a card holds inside it, whose seal the writer may not set on a new one either.
+const chip = defineFieldGroup({
+  slug: "rpl_chip",
+  fields: [
+    text({ name: "words" }),
+    text({
+      name: "seal",
+      localized: false,
+      access: {
+        create: ({ user }: { user?: { id?: string } | null }) =>
+          user?.id !== WRITER,
+      },
+    }),
+  ],
+});
 // A row of a list of field groups, holding a card of its own.
 const deck = defineFieldGroup({
   slug: "rpl_deck",
@@ -127,6 +145,8 @@ const CASES = [
 const SWAP_BACKS = [
   "published by one who may change its guard",
   "published by its writer, who may not",
+  "with a new instance inside it, published by one who may change its guard",
+  "with a new instance inside it, published by its writer, who may not",
 ] as const;
 /** The cases whose card holds its flag on: German keeps its note and code. */
 const FLAG_ON: ReadonlySet<string> = new Set([
@@ -159,7 +179,7 @@ describeEachDialectAndStorage(
         dialect,
         perLanguageStorage,
         localization: { locales: [...LOCALES], defaultLocale: "en" },
-        fieldGroups: [card, tile, deck],
+        fieldGroups: [card, tile, chip, deck],
         collections: [defineCollection({ slug: "rpl_pages", ...shape })],
         singles: [...CASES, ...SWAP_BACKS].map((_, n) =>
           defineSingle({ slug: singleOf(n), ...shape })
@@ -213,7 +233,7 @@ describeEachDialectAndStorage(
       holder: (typeof HOLDERS)[number],
       n: number,
       enabled: boolean,
-      /** Whether the card holds a guard, in each language. */
+      /** Whether the card holds a guard, in each language, and an instance inside it. */
       guarded = false
     ) {
       const maker = await documentRequests(t, MAKER);
@@ -225,7 +245,12 @@ describeEachDialectAndStorage(
         label: "l",
         enabled: false,
         seal: "s",
-        ...(guarded ? { guard: "v en" } : {}),
+        ...(guarded
+          ? {
+              guard: "v en",
+              piece: { _componentType: "rpl_chip", words: "m0", seal: "s0" },
+            }
+          : {}),
       };
       const content = {
         title: "one",
@@ -409,44 +434,90 @@ describeEachDialectAndStorage(
     )(
       "a held swap back to the live card keeps its guard, $who, on $holder",
       async ({ holder, who, n }) => {
+        const inside = who.startsWith("with a new instance inside it");
         const { path, id } = await made(holder, n, false, true);
         const maker = await documentRequests(t, MAKER);
         const writer = await documentRequests(t, WRITER);
+        const liveInner = one(one((await maker.read(path, "en")).lead)?.piece);
         // One who may change everything holds the other kind in the card's place.
         await maker.ok(
           maker.save(path, "en", {
             lead: { id: randomUUID(), _componentType: "rpl_tile", words: "t" },
           })
         );
-        // The writer, who may not change the card's guard, holds the live card back, by its id.
+        // The writer, who may not change the card's guard, holds the live card back, by its id,
+        // with live's instance inside it or, where asked, a new one carrying a seal its writer may
+        // not set.
+        const innerId = randomUUID();
         await writer.ok(
           writer.save(path, "en", {
-            lead: { id, _componentType: "rpl_card", words: "back", guard: "w" },
+            lead: {
+              id,
+              _componentType: "rpl_card",
+              words: "back",
+              guard: "w",
+              // The live card's own instance inside it, as read, or a new one in its place.
+              piece: inside
+                ? {
+                    id: innerId,
+                    _componentType: "rpl_chip",
+                    words: "m",
+                    seal: "x",
+                  }
+                : liveInner,
+            },
           })
         );
-        // The held change holds the live card at its guard in each language, as a save of the live
-        // card keeps it.
+        // The card as each language holds it, held or live: its guard, and its inner instance.
+        const seen = async (locale: string, more = "") => {
+          const held = one((await maker.read(path, locale, more)).lead);
+          const inner = one(held?.piece);
+          return {
+            id: held?.id,
+            type: held?._componentType,
+            guard: held?.guard ?? null,
+            inner: inner && { id: inner.id, seal: inner.seal ?? null },
+          };
+        };
+        // Live's guard in each language, as a save of the live card keeps it; the inner instance
+        // live's, or the new one, holding nothing of live's.
+        const expected = (locale: string) => ({
+          id,
+          type: "rpl_card",
+          guard: `v ${locale}`,
+          inner: inside
+            ? { id: innerId, seal: null }
+            : { id: liveInner?.id, seal: "s0" },
+        });
+        // Kept whole, the held change is English's alone, so another language reads its live
+        // card's inner instance there until the publish; its guard is live's in any case.
         for (const locale of LOCALES) {
-          const held = one((await maker.read(path, locale, "&draft=1")).lead);
-          expect(held, locale).toMatchObject({
-            id,
-            _componentType: "rpl_card",
-            guard: `v ${locale}`,
+          const heldHere = locale === "en" || perLanguageStorage;
+          expect(await seen(locale, "&draft=1"), locale).toEqual({
+            ...expected(locale),
+            ...(heldHere ? {} : { inner: { id: liveInner?.id, seal: "s0" } }),
           });
         }
-        // Its publish changes no guard, by one who may change it or by one who may not.
-        const publisher = who === SWAP_BACKS[0] ? maker : writer;
+        // Its publish changes no guard, by one who may change it or by one who may not, and
+        // writes the inner instance as held.
+        const publisher = who.endsWith("may change its guard") ? maker : writer;
         const answer = await publisher.save(path, "en", {
           status: "published",
         });
         expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        // The new inner instance goes live as a new one: not live's, and holding none of its seal
+        // (kept whole, the publish's save may give it an id of its own).
         for (const locale of LOCALES) {
-          const live = one((await maker.read(path, locale)).lead);
-          expect(live, locale).toMatchObject({
-            id,
-            _componentType: "rpl_card",
-            guard: `v ${locale}`,
-          });
+          const now = await seen(locale);
+          if (inside) {
+            expect(now.inner?.id, locale).not.toBe(liveInner?.id);
+            expect(now, locale).toEqual({
+              ...expected(locale),
+              inner: { id: now.inner?.id, seal: null },
+            });
+          } else {
+            expect(now, locale).toEqual(expected(locale));
+          }
         }
         expect(one((await maker.read(path, "en")).lead)?.words).toBe("back");
       }
