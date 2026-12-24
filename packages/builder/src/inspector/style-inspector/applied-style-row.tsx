@@ -26,12 +26,15 @@ import {
 
 export function AppliedStyleRow({
   name,
+  swatch,
   open,
   onOpenChange,
   children,
 }: {
   /** The block style the block wears, by its name. */
   readonly name: string;
+  /** Its ground as the tiles draw it, for the swatch before its name. */
+  readonly swatch: string | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
   /** The block style cards, drawn while "Change" is open. */
@@ -43,6 +46,12 @@ export function AppliedStyleRow({
       <span id={labelId} className="nx-applied-style__label">
         {PANEL_TOP_WORDS.appliedStyle}
       </span>
+      {/* A mark of the style beside its name, not a word to read. */}
+      <span
+        className="nx-applied-style__swatch"
+        aria-hidden="true"
+        style={swatch === undefined ? undefined : { backgroundColor: swatch }}
+      />
       <span className="nx-applied-style__name" title={name}>
         {name}
       </span>

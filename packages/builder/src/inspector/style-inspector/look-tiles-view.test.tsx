@@ -241,6 +241,30 @@ describe("the Block style section", () => {
     ).toContain("Plain");
   });
 
+  it("draws a swatch of the worn style's ground before its name", () => {
+    const swatchOf = (classes?: string[]): string => {
+      const tab = mountStyle(nodeOf("core/section", classes));
+      const swatch = appliedRow(tab)?.querySelector<HTMLElement>(
+        ".nx-applied-style__swatch"
+      );
+      if (swatch === null || swatch === undefined) throw new Error("no swatch");
+      // A mark beside the words, not a word to read; before the name.
+      expect(swatch.getAttribute("aria-hidden")).toBe("true");
+      expect(swatch.nextElementSibling?.textContent).toBe(
+        classes === undefined ? "Plain" : "Dark"
+      );
+      const ground = swatch.style.backgroundColor;
+      cleanup();
+      return ground;
+    };
+    const plain = swatchOf();
+    const dark = swatchOf([lookId("core/section", "dark")]);
+    // Plain sets no ground of its own: the page's. Dark's is the site's text.
+    expect(plain).not.toBe("");
+    expect(dark).not.toBe("");
+    expect(dark).not.toBe(plain);
+  });
+
   it("closes the cards on a click on a tile, and keeps them open for the keyboard", () => {
     mountStyle(nodeOf("core/section"));
     fireEvent.click(

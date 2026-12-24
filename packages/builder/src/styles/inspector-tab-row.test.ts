@@ -80,4 +80,13 @@ describe("the inspector's top while the panel scrolls", () => {
       "calc(var(--nx-inspector-head-size, 0px) + var(--nx-editing-bar-size, -0.75rem) + 0.75rem)"
     );
   });
+
+  it("draws Change in the admin's blue text, which reads in both themes", () => {
+    // The status pair's text tone, held at 4.5:1 on the panel, a card and
+    // the page in light and in dark (ui's theme), never a colour of its own.
+    const change = ruleOf(sheet("inspector.css"), ".nx-applied-style__change");
+    expect(change.get("color")).toBe("var(--nx-info-text)");
+    const swatch = ruleOf(sheet("inspector.css"), ".nx-applied-style__swatch");
+    expect(swatch.get("border")).toBe("1px solid var(--nx-border)");
+  });
 });

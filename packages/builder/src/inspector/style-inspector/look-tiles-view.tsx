@@ -577,12 +577,26 @@ export function LookTiles({
   };
   // The style the block wears, by its name: its own style where it wears
   // none of the library's.
-  const wornName =
-    tiles.find(tile => tile.id === worn)?.name ?? tiles[0]?.name ?? "";
+  const wornTile = tiles.find(tile => tile.id === worn) ?? tiles[0];
+  const wornName = wornTile?.name ?? "";
+  // Its ground as its tile draws it, over the type's base for the site, and
+  // the page's where the style sets none (the block's own style, mostly).
+  const swatch =
+    lookTileStyle(
+      siteBaseOf(library, node.type),
+      wornTile?.styles,
+      tokens,
+      mode
+    ).backgroundColor ?? lookStageStyle(tokens, mode).backgroundColor;
   return (
     // Found by "Find a setting" and kept by "Set here" as one setting.
     <SettingSlot ids={[BLOCK_STYLE_ID]} tab="style">
-      <AppliedStyleRow name={wornName} open={open} onOpenChange={openCards}>
+      <AppliedStyleRow
+        name={wornName}
+        swatch={swatch}
+        open={open}
+        onOpenChange={openCards}
+      >
         <div
           className="nx-look-tiles"
           data-held={held === undefined ? undefined : ""}

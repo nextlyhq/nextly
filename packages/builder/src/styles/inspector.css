@@ -321,9 +321,11 @@
 
 /*
  * The Style tab's "Applied style: <name> · Change" row, under the editing
- * bar: the label muted, the style's name in the panel's own colour and cut
- * short on one line, and "Change" a quiet text button at its end, so the row
- * keeps one control height and the first group sits close under it.
+ * bar: the label muted, a small swatch of the worn style's ground before its
+ * name, the name in the panel's own colour and cut short on one line, and
+ * "Change" a text button at its end in the admin's blue text (the status
+ * pair's, 4.5:1 on the panel in both themes), so the row keeps one control
+ * height and the first group sits close under it.
  */
 .nx-applied-style {
   display: flex;
@@ -338,6 +340,15 @@
 .nx-applied-style__label {
   flex: none;
   color: var(--nx-muted-foreground);
+}
+
+/* Edged, so a ground as light as the panel's still shows as a swatch. */
+.nx-applied-style__swatch {
+  flex: none;
+  inline-size: 0.875rem;
+  block-size: 0.625rem;
+  border: 1px solid var(--nx-border);
+  border-radius: 2px;
 }
 
 .nx-applied-style__name {
@@ -356,7 +367,7 @@
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--nx-foreground);
+  color: var(--nx-info-text);
   font: inherit;
   font-weight: 500;
   text-decoration-line: underline;
