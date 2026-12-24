@@ -200,6 +200,9 @@ function articleSchemas(document: OpenApiDocument): {
   const paths = document.paths as Operations;
   const one = paths["/collections/articles/entries/{entryId}"]?.get;
   const create = paths["/collections/articles/entries"]?.post;
+  // Absent where the document was built from records that never saw the collection made.
+  expect(one, "reading one `articles` entry").toBeDefined();
+  expect(create, "creating an `articles` entry").toBeDefined();
   const responses = one?.responses as Record<string, JsonContent> | undefined;
   const body = create?.requestBody as JsonContent | undefined;
   return {
