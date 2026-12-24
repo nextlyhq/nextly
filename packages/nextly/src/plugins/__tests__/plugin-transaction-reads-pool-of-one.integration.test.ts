@@ -23,6 +23,7 @@ import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, text } from "../../config";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { ServiceContainer } from "../../services/index";
 import { bumpEpoch, refreshEpoch } from "../../services/lib/rbac-epoch";
 import { mayWriteEntry } from "../entry-write-access";
 import { definePlugin, type PluginContext } from "../plugin-context";
@@ -122,6 +123,61 @@ async function boot(
   });
   if (!ctx) throw new Error("the plugin never started");
   return { t: current, ctx };
+}
+
+interface RolesApi {
+  permissions: {
+    find(a: { limit: number }): Promise<{ items: { id: string }[] }>;
+  };
+  roles: {
+    create(a: {
+      data: Record<string, unknown>;
+    }): Promise<{ item: { id: string } }>;
+  };
+}
+
+/** A permission the install seeded, read outside any transaction. */
+async function seededPermission(t: TestNextly): Promise<string> {
+  const seeded = await (t.nextly as unknown as RolesApi).permissions.find({
+    limit: 1,
+  });
+  const granted = seeded.items[0]?.id;
+  if (granted === undefined) throw new Error("no permission seeded");
+  return granted;
+}
+
+/** A role granting one seeded permission, made outside any transaction. */
+async function roleGranting(t: TestNextly): Promise<string> {
+  const made = await (t.nextly as unknown as RolesApi).roles.create({
+    data: {
+      name: "Made before",
+      slug: "ptx-made-before",
+      permissionIds: [await seededPermission(t)],
+    },
+  });
+  return made.item.id;
+}
+
+/**
+ * A role granting `granted`, created inside the plugin's transaction. Named,
+ * so the expiry its grants write queues on a connection of its own is the
+ * one accepted escape (`ACCEPTED_ESCAPES`): deliberate, and the known limit
+ * the case that calls it pins.
+ */
+function roleWithGrantsCreatedInside(
+  t: TestNextly,
+  ctx: PluginContext,
+  granted: string
+): Promise<unknown> {
+  return ctx.db.transaction(() =>
+    (t.nextly as unknown as RolesApi).roles.create({
+      data: {
+        name: "Made inside",
+        slug: "ptx-made-inside",
+        permissionIds: [granted],
+      },
+    })
+  );
 }
 
 /** An entry of `collection`, made outside any transaction. */
@@ -236,39 +292,77 @@ describe.each(getConfiguredTestDialects())(
       );
     }, 60_000);
 
-    it("completes a role made inside a plugin's transaction on a pool of one connection", async () => {
+    it("completes a role assignment made inside a plugin's transaction on a pool of one connection", async () => {
       const { t, ctx } = await boot(dialect);
-      const api = t.nextly as unknown as {
-        permissions: {
-          find(a: { limit: number }): Promise<{ items: { id: string }[] }>;
-        };
-        roles: {
-          create(a: { data: Record<string, unknown> }): Promise<{
-            item: { id: string };
-          }>;
-        };
-      };
-      // One permission the install seeded, read before the transaction.
-      const seeded = await api.permissions.find({ limit: 1 });
-      const granted = seeded.items[0]?.id;
-      if (granted === undefined) throw new Error("no permission seeded");
+      const role = await roleGranting(t);
+      const person = await userWhoMay(t, "ptx-reader", "read", [NOTES]);
+      const roles = new ServiceContainer(t.adapter).userRoles;
 
-      // A role's creation invalidates every cached permission answer: on the
+      // The assignment invalidates every cached permission answer: on the
       // pool once the transaction commits, never inside it.
-      const made = await within(
-        ctx.db.transaction(() =>
-          api.roles.create({
-            data: {
-              name: "Made inside",
-              slug: "ptx-made-inside",
-              permissionIds: [granted],
-            },
-          })
-        ),
+      const assigned = await within(
+        ctx.db.transaction(() => roles.assignRoleToUser(person, role)),
         20_000
       );
 
-      expect(made.item.id).toEqual(expect.any(String));
+      expect(assigned.success).toBe(true);
+      expect(await roles.listUserRoles(person)).toContain(role);
+    }, 60_000);
+
+    // A known limit: a grants write queues its content expiry on a connection
+    // of its own, committed ahead of the write, so the expiry is owed in the
+    // database before the change can commit. Inside a plugin's transaction on
+    // a pool of one, that connection is the one the transaction holds: the
+    // queueing waits until the pool gives up, and the role is not made. The
+    // change fails whole, as unavailable. SQLite has one connection, which
+    // the queueing shares, so the role is made there.
+    it("refuses a role created with grants inside a plugin's transaction on a pool of one connection as unavailable", async () => {
+      const { t, ctx } = await boot(dialect);
+      const granted = await seededPermission(t);
+
+      const outcome = await within(
+        roleWithGrantsCreatedInside(t, ctx, granted).then(
+          () => "made",
+          (error: unknown) => (NextlyError.is(error) ? error.code : error)
+        ),
+        40_000
+      );
+
+      expect(outcome).toBe(
+        dialect === "sqlite" ? "made" : "SERVICE_UNAVAILABLE"
+      );
+    }, 60_000);
+
+    it("completes an API key check a plugin asks on a pool of one connection", async () => {
+      const { t, ctx } = await boot(dialect);
+      const person = await userWhoMay(t, "ptx-key-holder", "read", [NOTES]);
+      const keys = t.getService("apiKeyService") as unknown as {
+        createApiKey(
+          user: string,
+          input: Record<string, unknown>
+        ): Promise<{ key: string }>;
+      };
+      const { key } = await keys.createApiKey(person, {
+        name: "the holder's key",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+      });
+      const access = (
+        t.nextly as unknown as {
+          access: {
+            checkApiKey(a: { rawKey: string }): Promise<{ valid: boolean }>;
+          };
+        }
+      ).access;
+
+      // The check reads the key and its account's standing; a check that
+      // could not read answers invalid.
+      const checked = await within(
+        ctx.db.transaction(() => access.checkApiKey({ rawKey: key })),
+        20_000
+      );
+
+      expect(checked.valid).toBe(true);
     }, 60_000);
 
     it("completes a save held as a published entry's draft on a pool of one connection", async () => {

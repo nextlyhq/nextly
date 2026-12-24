@@ -97,6 +97,11 @@ export const ACCEPTED_ESCAPES: readonly AcceptedEscape[] = [
     reason:
       "deliberate: reads the sessions from another connection while a transaction is open, the detector's positive control",
   },
+  {
+    frame: "roleWithGrantsCreatedInside",
+    reason:
+      "deliberate: a grants write queues its content expiry on a connection of its own, committed ahead of the write (`aheadOfGrantsChange`), so the expiry is owed before the change can commit; on a pool of one inside a plugin's transaction that connection never frees, the known limit the case pins",
+  },
 ];
 
 /**

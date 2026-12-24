@@ -5,7 +5,8 @@
  * A check made inside one reads on the transaction's connection, as a
  * caller's own transaction: it sees the roles the transaction changed, and
  * nothing it reads is answered from, or kept in, the process's caches, so a
- * rolled-back grant leaves nothing behind. The epoch every instance compares
+ * rolled-back grant leaves nothing behind. An account's standing, which an
+ * API key's check asks, is read the same way. The epoch every instance compares
  * cached answers against is a shared counter, read on the pool and never from
  * a transaction: inside one an ordinary refresh answers from this process's
  * copy, and a forced one, or a bump, waits for the commit and is dropped on a
@@ -23,6 +24,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import { accountIsActive } from "../../auth/session/session-standing";
 import { defineCollection, text } from "../../config";
 import { ServiceContainer } from "../../services/index";
 import { hasAnyPermission } from "../../services/lib/permissions";
@@ -167,6 +169,42 @@ function mayUpdate(person: string, id: string): Promise<boolean> {
   );
 }
 
+/**
+ * A full-access key of `person`'s, which holds what its creator's roles hold,
+ * and what checking it answers at each call: whether it is valid, and the
+ * permissions it carries.
+ */
+async function keyOf(
+  t: TestNextly,
+  person: string
+): Promise<() => Promise<{ valid: boolean; permissions: string[] }>> {
+  const keys = t.getService("apiKeyService") as unknown as {
+    createApiKey(
+      user: string,
+      input: Record<string, unknown>
+    ): Promise<{ key: string }>;
+  };
+  const { key } = await keys.createApiKey(person, {
+    name: "the reader's key",
+    tokenType: "full-access",
+    expiresIn: "unlimited",
+  });
+  const access = (
+    t.nextly as unknown as {
+      access: {
+        checkApiKey(a: { rawKey: string }): Promise<{
+          valid: boolean;
+          permissions?: string[];
+        }>;
+      };
+    }
+  ).access;
+  return async () => {
+    const checked = await access.checkApiKey({ rawKey: key });
+    return { valid: checked.valid, permissions: checked.permissions ?? [] };
+  };
+}
+
 describe.each(getConfiguredTestDialects())(
   "permission checks inside a plugin's transaction (integration, %s)",
   dialect => {
@@ -252,32 +290,10 @@ describe.each(getConfiguredTestDialects())(
       async (_case, warm) => {
         const { t, ctx, updater, roles } = await boot(dialect);
         const { person } = await noteAndReader(t);
-        const keys = t.getService("apiKeyService") as unknown as {
-          createApiKey(
-            user: string,
-            input: Record<string, unknown>
-          ): Promise<{ key: string }>;
-        };
-        // A key that holds what its creator's roles hold.
-        const { key } = await keys.createApiKey(person, {
-          name: "the reader's key",
-          tokenType: "full-access",
-          expiresIn: "unlimited",
-        });
-        const access = (
-          t.nextly as unknown as {
-            access: {
-              checkApiKey(a: { rawKey: string }): Promise<{
-                permissions?: string[];
-              }>;
-            };
-          }
-        ).access;
+        const checkKey = await keyOf(t, person);
         const update = { action: "update", resource: NOTES };
         const keyMayUpdate = async () =>
-          (
-            (await access.checkApiKey({ rawKey: key })).permissions ?? []
-          ).includes(`update-${NOTES}`);
+          (await checkKey()).permissions.includes(`update-${NOTES}`);
         // Asked first on the pool, so a cached answer exists to be replaced,
         // unless the case asks with nothing cached.
         if (warm) {
@@ -300,6 +316,46 @@ describe.each(getConfiguredTestDialects())(
         expect(inside).toEqual({ anyOf: true, key: true });
         expect(await hasAnyPermission(person, [update])).toBe(false);
         expect(await keyMayUpdate()).toBe(false);
+      },
+      60_000
+    );
+
+    // The account's standing (whether it is active) is read on the transaction
+    // too, and kept out of the process's cache both ways: the cache neither
+    // answers inside for what the transaction changed, nor keeps what only the
+    // transaction saw once it rolls back.
+    it.each([
+      ["with the standing cached before", true],
+      ["with nothing cached before", false],
+    ])(
+      "sees a deactivation the transaction made, and keeps none of it once it rolls back, %s",
+      async (_case, warm) => {
+        const { t, ctx } = await boot(dialect);
+        const { person } = await noteAndReader(t);
+        const checkKey = await keyOf(t, person);
+        if (warm) {
+          expect(await accountIsActive(person)).toBe(true);
+          expect((await checkKey()).valid).toBe(true);
+        }
+
+        let inside: { active: boolean; key: boolean } | undefined;
+        await ctx.db
+          .transaction(async () => {
+            await t.nextly.users.update({
+              id: person,
+              data: { isActive: false },
+            });
+            inside = {
+              active: await accountIsActive(person),
+              key: (await checkKey()).valid,
+            };
+            throw new Error("the plugin gives up");
+          })
+          .catch(() => undefined);
+
+        expect(inside).toEqual({ active: false, key: false });
+        expect(await accountIsActive(person)).toBe(true);
+        expect((await checkKey()).valid).toBe(true);
       },
       60_000
     );
