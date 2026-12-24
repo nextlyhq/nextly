@@ -21,6 +21,7 @@ import {
   instancesTakenAway,
   isRecord,
   keepDeniedAtStored,
+  namedApart,
   refuseIdlessBesideKept,
   rowId,
   rowPairing,
@@ -175,6 +176,15 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       params.source,
       params.executor
     ));
+  const { definitions, replacedAsNew } = await shapesOfSave(
+    params,
+    reachedGroups
+  );
+  // Before any pass pairs its rows with the stored ones. In place: the caller holds this object.
+  Object.assign(
+    params.data,
+    namedApart(params.data, params.stored, definitions)
+  );
   if (anyFieldGroupHasAccessRule("update")) {
     await keepProtectedOnUpdate(params, await reachedGroups(), {
       ids,
@@ -183,10 +193,6 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     });
   }
   await askWrittenGuards(params, asSent, guards);
-  const { definitions, replacedAsNew } = await shapesOfSave(
-    params,
-    reachedGroups
-  );
   const { kept, permitted, restoredRows } = await keepDeniedAtStored({
     update: params.data,
     stored: params.stored,
@@ -879,8 +885,14 @@ export async function keepDeniedInDraft(params: {
         .filter(name => Object.hasOwn(document, name))
         .map(name => [name, document[name]])
     );
-  const update = detachData(pick(params.draft));
-  const stored = detachData(pick(params.replaces));
+  // Named against the live document, where the pass before put its rows back, so a waiting
+  // change's row of another kind is never taken for one of them.
+  const apart = (document: Record<string, unknown>) =>
+    params.putBack === undefined
+      ? document
+      : namedApart(document, params.putBack.live, params.definitions);
+  const update = detachData(apart(pick(params.draft)));
+  const stored = detachData(apart(pick(params.replaces)));
   const settled =
     params.putBack && takePutBackFromPending(update, stored, params.putBack);
   const { kept } = await keepDeniedAtStored({
@@ -1008,16 +1020,20 @@ export async function keepDeniedFieldGroupsInDraft(params: {
         .filter(name => Object.prototype.hasOwnProperty.call(document, name))
         .map(name => [name, document[name]])
     );
-  const stored = pick(params.replaces);
+  const replaced = pick(params.replaces);
   // The rows the publish's save writes over: what tells a stored instance from a new one, and
   // what a removal takes. Values are kept at what the change replaces.
-  const live = params.live === undefined ? stored : pick(params.live);
+  const live = params.live === undefined ? replaced : pick(params.live);
+  const definitions = shapeDefinitionsIn(params.fields, slug =>
+    params.fieldGroupFields.get(slug)
+  );
+  const stored = namedApart(replaced, live, definitions);
   const existing = await storedInstanceKeys(
     live,
     params.fields,
     params.fieldGroupFields
   );
-  const update = pick(params.draft);
+  const update = namedApart(pick(params.draft), live, definitions);
   if (params.putBack !== undefined && params.putBack.ids.size > 0) {
     heldWherePutBack(update, {
       putBack: params.putBack.ids,
@@ -1054,9 +1070,6 @@ export async function keepDeniedFieldGroupsInDraft(params: {
         : undefined,
     });
   }
-  const definitions = shapeDefinitionsIn(params.fields, slug =>
-    params.fieldGroupFields.get(slug)
-  );
   const { kept } = await keepDeniedAtStored({
     update,
     stored,

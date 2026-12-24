@@ -1238,7 +1238,8 @@ function deniedAndReplaced(
  * is laid over (`eachReplacedInstance`), as the field-group save writes them:
  * - one `live` holds at that place is the live instance, whatever `stored` holds there (a held
  *   change can hold another): never new, and paired with live's own, so a value the rules keep is
- *   kept at what live holds (`pairedWith`, `stored` with live's instance there);
+ *   kept at what live holds (`pairedWith`, `stored` with live's instance there, a list's row that
+ *   `stored` no longer holds among them);
  * - any other is new (`fresh`): it pairs with nothing stored, so no value of the instance it
  *   replaces is kept in it.
  * `live` is `stored` where the document is laid over live itself. Nothing is told where no
@@ -1269,6 +1270,14 @@ function newInstancesIn(
   const pairedWith = live === stored ? stored : detachData(stored);
   const walk: ReplacedWalk = {
     definitions,
+    added: (row, others) => {
+      if (typeof row !== "object" || row === null || !asLive.has(row)) return;
+      // Rows without ids pair by place, which one more row would take from them.
+      const byId =
+        others.length === 0 || others.some(held => rowId(held) !== undefined);
+      if (byId && Array.isArray(others))
+        others.push(detachData(asLive.get(row)));
+    },
     visit: place => {
       const value = place.value;
       if (typeof value === "object" && value !== null && asLive.has(value)) {
@@ -1380,6 +1389,8 @@ interface ReplacedWalk {
   readonly same?: (place: ReplacedPlace) => void;
   /** A field holding one instance that the document walked holds none in, where the other does. */
   readonly cleared?: (place: ReplacedPlace) => void;
+  /** A row of a list of instances the other document's list, `others`, holds none of. */
+  readonly added?: (row: unknown, others: readonly unknown[]) => void;
 }
 
 /**
@@ -1410,13 +1421,17 @@ function eachReplacedInstance(
     // A list keyed by its rows' ids: each row paired with live's under the same key.
     for (const key of Object.keys(promoted)) {
       if (!hasOwn(live, key)) continue;
-      eachReplacedInstance(
-        promoted[key],
-        live[key],
-        walk,
-        where,
-        `${prefix}.${key}`
-      );
+      const place = {
+        path: `${prefix}.${key}`,
+        value: promoted[key],
+        other: live[key],
+        holder: live,
+        within: promoted,
+        key,
+        at: where,
+      };
+      if (instancesHere && !toldAsRow(walk, place)) continue;
+      eachReplacedInstance(promoted[key], live[key], walk, where, place.path);
     }
     return;
   }
@@ -1432,32 +1447,46 @@ function replacedInRows(
   prefix: string,
   instancesHere: boolean
 ): void {
-  const liveAt = rowPairing(rows, liveRows);
+  let liveAt = rowPairing(rows, liveRows);
+  if (instancesHere && walk.added !== undefined) {
+    const held = liveRows.length;
+    for (const [index, row] of rows.entries()) {
+      if (liveAt(index) === undefined) walk.added(row, liveRows);
+    }
+    // Told of a row, `walk` may have given the other list its own, which now pairs with it.
+    if (liveRows.length !== held) liveAt = rowPairing(rows, liveRows);
+  }
   rows.forEach((row, index) => {
     const at = liveAt(index);
     if (at === undefined) return;
     const path = `${prefix}[${String(index)}]`;
-    // A row of a list of instances paired with the other's is that instance where it is of its
-    // kind, and otherwise one put in its place.
-    if (instancesHere) {
-      const place = {
-        path,
-        value: row,
-        other: liveRows[at],
-        holder: liveRows,
-        within: rows,
-        key: String(at),
-        at: where,
-      };
-      const definitions = walk.definitions;
-      if (!sameKindAt({ ...where, definitions }, row, liveRows[at])) {
-        walk.visit(place);
-        return;
-      }
-      walk.same?.(place);
-    }
+    const place = {
+      path,
+      value: row,
+      other: liveRows[at],
+      holder: liveRows,
+      within: rows,
+      key: String(at),
+      at: where,
+    };
+    if (instancesHere && !toldAsRow(walk, place)) return;
     eachReplacedInstance(row, liveRows[at], walk, where, path);
   });
+}
+
+/**
+ * Tell `walk` of a row of a list of instances paired with the other document's: that instance
+ * where it is of its kind (`same`), to be walked into, and otherwise one put in its place
+ * (`visit`), which is not. True where it is walked into.
+ */
+function toldAsRow(walk: ReplacedWalk, place: ReplacedPlace): boolean {
+  const where = { ...place.at, definitions: walk.definitions };
+  if (!sameKindAt(where, place.value, place.other)) {
+    walk.visit(place);
+    return false;
+  }
+  walk.same?.(place);
+  return true;
 }
 
 /**
@@ -1874,7 +1903,9 @@ function instancesNamedAsLive(
   value: unknown,
   live: unknown,
   definitions: ShapeDefinitions,
-  where: ShapePlace = { definitions, path: [] }
+  where: ShapePlace = { definitions, path: [] },
+  /** Only a list's rows are named (`rowsUnderOwnIds`), a field's one instance left as it is. */
+  rowsOnly = false
 ): unknown {
   if (Array.isArray(value)) {
     if (!Array.isArray(live)) return value;
@@ -1886,7 +1917,13 @@ function instancesNamedAsLive(
     rows.forEach((row, index) => {
       const at = liveAt(index);
       if (at === undefined) return;
-      const named = instancesNamedAsLive(row, live[at], definitions, where);
+      const named = instancesNamedAsLive(
+        row,
+        live[at],
+        definitions,
+        where,
+        rowsOnly
+      );
       if (named === row) return;
       if (out === value) out = [...value];
       out[index] = named;
@@ -1894,6 +1931,8 @@ function instancesNamedAsLive(
     return out;
   }
   if (!isRecord(value) || !isRecord(live)) return value;
+  // What an instance of another kind holds is none of what the live one does.
+  if (!sameKindAt({ ...where, definitions }, value, live)) return value;
   const group = groupAt({ ...where, definitions }, value, live);
   let out = value;
   for (const key of Object.keys(value)) {
@@ -1902,16 +1941,41 @@ function instancesNamedAsLive(
         ? { ...where, path: [...where.path, key] }
         : { ...where, owner: group, path: [key] };
     const named = instancesNamedAsLive(
-      oneNamedAsLive(value[key], live[key], definitions, at),
+      rowsOnly
+        ? value[key]
+        : oneNamedAsLive(value[key], live[key], definitions, at),
       live[key],
       definitions,
-      at
+      at,
+      rowsOnly
     );
     if (named === value[key]) continue;
     if (out === value) out = { ...value };
     out[key] = named;
   }
   return out;
+}
+
+/**
+ * `document` with each row of a list of field-group instances, at every depth, under an id that
+ * names it apart from `stored`'s row of another kind (`rowsUnderOwnIds`). Every pass that pairs
+ * rows by id is given its documents after this one step, a save's against the live document and a
+ * waiting change's too, so none has to tell two kinds under one id itself.
+ */
+export function namedApart(
+  document: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  definitions: ShapeDefinitions
+): Record<string, unknown> {
+  if (!definitions.judgesInstances) return document;
+  const place = { definitions, path: [] };
+  return instancesNamedAsLive(
+    document,
+    inShapeOf(stored, document, place),
+    definitions,
+    place,
+    true
+  ) as Record<string, unknown>;
 }
 
 /**

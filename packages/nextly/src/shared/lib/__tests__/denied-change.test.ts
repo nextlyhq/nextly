@@ -20,6 +20,7 @@ import { NextlyError } from "../../../errors";
 import {
   declaredFieldNames,
   keepDeniedAtStored,
+  namedApart,
   keepPendingWhereDenied,
   pathsKeptFromCaller,
   resolvePromotedDocument,
@@ -3489,5 +3490,84 @@ describe("keepDeniedAtStored, inside the live instance held back in place of ano
       replacedAsNew: nested,
     });
     expect(innerOf(kept)).toEqual({ id: "m1", _componentType: "chip" });
+  });
+});
+
+// A list `rows` of cards and heroes, each holding one button or link in `lead`.
+describe("a row of another kind than the stored one under its id", () => {
+  const type = currentFieldGroupTypeKey;
+  const definitions = (judgesInstances = true): ShapeDefinitions => ({
+    ...byType({
+      oneOfSeveral: (owner, path) => owner !== undefined && path[0] === "lead",
+      holdsGroups: (owner, path) =>
+        path.length === 1 &&
+        path[0] === (owner === undefined ? "rows" : "lead"),
+    }),
+    judgesInstances,
+  });
+
+  it("is judged as created in place of the live one by a publish", async () => {
+    // A card's note is not the publisher's to set; the live hero under its id holds the same one.
+    await expect(
+      resolvePromotedDocument({
+        before: { rows: [{ id: "a", [type]: "card", note: "same" }] },
+        live: { rows: [{ id: "a", [type]: "hero", note: "same" }] },
+        slug: "posts",
+        definitions: definitions(false),
+        applyRules: document => {
+          for (const row of document.rows as Record<string, unknown>[]) {
+            if (row[type] === "card") delete row.note;
+          }
+          return Promise.resolve();
+        },
+      })
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+  });
+
+  it("gives the instance it holds no id of the stored row's", async () => {
+    const lead = (more: Record<string, unknown>) => ({
+      lead: [{ [type]: "button", ...more }],
+    });
+    const update = { rows: [{ [type]: "card", ...lead({ label: "x" }) }] };
+    const { kept } = await keepDeniedAtStored({
+      definitions: definitions(),
+      replacedAsNew: definitions(),
+      update,
+      // Stored before rows were given ids, so the two pair by place.
+      stored: { rows: [{ [type]: "hero", ...lead({ id: "b", label: "y" }) }] },
+      applyRules: allow,
+    });
+    expect(kept).toEqual(update);
+  });
+
+  it("is named apart once, and any other document is given back as it is", () => {
+    const stored = {
+      rows: [
+        { id: "a", [type]: "hero" },
+        { id: "b", [type]: "card" },
+      ],
+    };
+    const own = {
+      rows: [
+        { id: "b", [type]: "card" },
+        { id: "c", [type]: "hero" },
+      ],
+    };
+    expect(namedApart(own, stored, definitions())).toBe(own);
+    const sent = { rows: [{ id: "a", [type]: "card" }, ...own.rows] };
+    expect(namedApart(sent, stored, definitions(false))).toBe(sent);
+    const named = namedApart(sent, stored, definitions());
+    const [row] = named.rows as Record<string, unknown>[];
+    expect(row.id).not.toBe("a");
+    // Named already, against the same document or the one a save of it leaves.
+    expect(namedApart(named, stored, definitions())).toBe(named);
+    expect(namedApart(named, named, definitions())).toBe(named);
+    // Sent again under the first id, it is the row the save before named.
+    const again = namedApart(
+      sent,
+      { rows: [...stored.rows, row] },
+      definitions()
+    );
+    expect((again.rows as Record<string, unknown>[])[0].id).toBe(row.id);
   });
 });

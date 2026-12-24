@@ -630,6 +630,26 @@ describe("one instance of several component types, live in a list", () => {
     ).toEqual({ ...structure, title: null });
   });
 
+  it("lays a live row's text on the waiting row of its kind alone", async () => {
+    const list = { ...lead, repeatable: true };
+    const keys = await partKeysOf([list], {
+      components: (slug: string) => [
+        { type: "text", name: "title" },
+        ...(slug === "hero" ? [{ type: "number", name: "size" }] : []),
+      ],
+    });
+    const waiting = (kind: string) =>
+      combinedDraft(
+        {},
+        { shared: row({ lead: [{ id: I1, _componentType: kind }] }) },
+        { keys, live: { lead: [hero("Hola")] } }
+      ).lead;
+    expect(waiting("hero")).toMatchObject([{ title: "Hola" }]);
+    expect(waiting("cta")).toEqual([
+      { id: I1, _componentType: "cta", title: null },
+    ]);
+  });
+
   // A field offering one field group still names each instance's and matches it by id: a block
   // under another id is a new row, as the save makes it, not the live block filled in.
   it("tells a new block of a field offering one field group by its id", async () => {

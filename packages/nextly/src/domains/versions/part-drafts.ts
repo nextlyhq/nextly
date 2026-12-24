@@ -813,8 +813,12 @@ function liveTextOnHeld(
   const liveRows = keyedById(live);
   const out: Record<string, unknown> = {};
   for (const [key, entry] of Object.entries(overlay)) {
+    const heldRow = heldRows.get(key);
+    const liveRow = liveRows.get(key);
+    // A row of another kind under the live one's id takes none of its text either.
+    if (isAnother(heldRow, liveRow)) continue;
     out[key] = isPlainObject(entry)
-      ? liveLevelOnHeld(entry, heldRows.get(key), liveRows.get(key), shape)
+      ? liveLevelOnHeld(entry, heldRow, liveRow, shape)
       : entry;
   }
   return out;
