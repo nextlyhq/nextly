@@ -45,11 +45,15 @@ import {
   type NextCacheModule,
 } from "../../../../runtime/cache/next-cache-revalidator";
 import { nextlySiteSettingsTags } from "../../../../runtime/cache/nextly-tags";
-import { ledgerFor } from "../../../../runtime/cache/tag-expiry-ledger";
+import {
+  ledgerFor,
+  type TagExpiryLedger,
+} from "../../../../runtime/cache/tag-expiry-ledger";
 import {
   TAG_LOOKUP_TTL_MS,
   isEntryExpired,
   localNow,
+  publishTagExpiryLedger,
   refreshTagExpiries,
 } from "../../../../runtime/cache/tag-expiry-view";
 import { cacheTagExpiriesTables } from "../../../../schemas/cache-tag-expiries";
@@ -307,6 +311,39 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
       { door: "site" }
     );
     expect(next.revalidatePath).toHaveBeenCalledTimes(2);
+    expect(purged).toMatchObject({ status: "failed", exitCode: 1 });
+  });
+
+  it("fails a tag purge on the site whose ledger refuses the write, rather than reporting it done", async () => {
+    const site = await install(dialect);
+    const next = {
+      revalidateTag:
+        vi.fn<(tag: string, profile?: string | { expire?: number }) => void>(),
+      revalidatePath: vi.fn<(path: string, type?: "page" | "layout") => void>(),
+    } satisfies NextCacheModule;
+    const nextAdapter = new NextCacheRevalidator(() => next);
+    container.register<CacheRevalidator>("cacheRevalidator", () => nextAdapter);
+    // The ledger every instance reads, refusing the write, as a database that does not answer
+    // does. Next.js still accepts the tag: only the ledger says the other instances were missed.
+    const record = vi.fn<TagExpiryLedger["record"]>(() =>
+      Promise.reject(new Error("the database refused the write"))
+    );
+    const refusing: TagExpiryLedger = {
+      record,
+      expiriesOf: () => Promise.resolve(undefined),
+      prune: () => Promise.resolve(0),
+    };
+    publishTagExpiryLedger(refusing);
+
+    const purged = await run(
+      site.list,
+      "cache.purge",
+      { tag: POSTS_TAG },
+      site.sam,
+      { door: "site" }
+    );
+    expect(next.revalidateTag).toHaveBeenCalledWith(POSTS_TAG, { expire: 0 });
+    expect(record).toHaveBeenCalled();
     expect(purged).toMatchObject({ status: "failed", exitCode: 1 });
   });
 

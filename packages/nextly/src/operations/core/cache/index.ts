@@ -37,6 +37,7 @@ import type {
   RevalidationIntent,
 } from "../../../revalidation/types";
 import { nextlySiteSettingsTags } from "../../../runtime/cache/nextly-tags";
+import { expireTags } from "../../../runtime/cache/tag-expiry-view";
 import {
   defineOperation,
   type Door,
@@ -175,6 +176,29 @@ function refuseUnfinishedPurge(outcome: FlushOutcome | void): void {
   }
 }
 
+/**
+ * On the site's door, Next.js's cache handlers record the purge's tags in the expiry ledger every
+ * instance reads, and a write the ledger refuses is held there for a retry without a word to the
+ * caller: an instance that never learns of the tags keeps serving its copy. So the purge records
+ * them itself, as the handlers do (a second record of an expiry changes nothing), and refuses
+ * where the ledger refused. With no ledger, or no table for it yet, there is no other instance to
+ * reach. On this machine the hand-off revalidator already says what it could not record.
+ */
+async function refuseUnrecordedOnSite(
+  door: Door,
+  tags: readonly string[]
+): Promise<void> {
+  if (door !== "site" || tags.length === 0) return;
+  if ((await expireTags(tags)) === "failed") {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "cache-purge-tags-unrecorded",
+        unrecorded: tags.length,
+      },
+    });
+  }
+}
+
 /** What one purge expires: the tag and path named, or every Nextly tag where neither is. */
 async function intentOf(input: PurgeInput): Promise<RevalidationIntent> {
   const tags =
@@ -257,6 +281,7 @@ const purge = defineOperation({
     const intent = await intentOf(input);
     const outcome = await revalidator().flush([intent]);
     refuseUnfinishedPurge(outcome);
+    await refuseUnrecordedOnSite(context.door, intent.tags);
     return {
       scope:
         input.tag === undefined && input.path === undefined
