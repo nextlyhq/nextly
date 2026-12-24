@@ -4,8 +4,8 @@
  *
  * Its verdict holds back a part that is not in a stage allowing publishing with a current
  * approval: one given under the definition attached now, whose content is still what goes live.
- * A Single's saves do not withdraw its approval, so its content is compared with the approval's
- * digest. "Publish without review" lets a person who holds it, or trusted code, with a reason, and
+ * A save withdraws an approval whose content it changes; content changed any other way is found by
+ * comparing it with the approval's digest. "Publish without review" lets a person who holds it, or trusted code, with a reason, and
  * refuses an API key, a visitor, a person who does not hold it and a request with no reason. An
  * unpublish, and a collection with no workflow, are never held.
  *
@@ -14,8 +14,8 @@
  * live under is kept in the history; a publish without review is recorded with its reason. A
  * part whose review state moved after the judgement refuses the whole publish, writing nothing.
  *
- * The plausible broken gates: one that checks only that an approval exists (an edited Single goes
- * live), one that closes the cycle without comparing the revision (a step that lands in between
+ * The plausible broken gates: one that checks only that an approval exists (content nobody
+ * approved goes live), one that closes the cycle without comparing the revision (a step that lands in between
  * is lost), and one that takes the reason or the caller's kind on trust.
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
@@ -30,6 +30,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type {
   PublishCaller,
@@ -233,6 +234,12 @@ async function judgeAndSettle(
   });
 }
 
+/** What the gate holds back when asked on a transaction, which then writes nothing. */
+const judged = (question: PublishGateQuestion) =>
+  app().adapter.transaction(
+    async tx => (await gate().judge(tx, question)).refusals
+  );
+
 /** Everything the document's history records, as one string to search. */
 async function historyOf(
   kind: "collection" | "single",
@@ -272,6 +279,62 @@ async function bannerWith(title: string) {
   );
   if (!newest?.versionNo) throw new Error("the Banner has no recorded version");
   return { id, newest };
+}
+
+const banner = { kind: "single", slug: BANNER } as const;
+
+/** The Banner, its newest content approved by rita. */
+async function approvedBanner(): Promise<{ id: string; part: ReviewPart }> {
+  const { id, newest } = await bannerWith("Approved banner");
+  const part: ReviewPart = {
+    scopeKind: "single",
+    scopeSlug: BANNER,
+    entryId: id,
+    part: null,
+  };
+  const at = new Date("2026-11-02T10:00:00.000Z");
+  await createReviewState(
+    stateDb(),
+    part,
+    {
+      stage: "approved",
+      enteredAt: at,
+      definitionHash: HASH,
+      approval: {
+        versionNo: newest.versionNo!,
+        digest: approvalDigest(newest.snapshot, "single"),
+        by: "rita",
+        at,
+      },
+    },
+    "gated"
+  );
+  return { id, part };
+}
+
+/** Changes the document's newest recorded content in the table, as no save does. */
+async function storeContentDirectly(
+  part: ReviewPart,
+  change: Doc
+): Promise<void> {
+  const { scopeKind, scopeSlug, entryId } = part;
+  const newest = await app().adapter.transaction(tx =>
+    new VersionsRepository(tx as unknown as VersionsDbApi).findNewest({
+      scopeKind,
+      scopeSlug,
+      entryId,
+    })
+  );
+  if (!newest) throw new Error(`${scopeSlug} has no recorded version`);
+  const { snapshot } = newest;
+  const stored = (
+    typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot
+  ) as Doc;
+  await app().adapter.update(
+    VERSIONS_TABLE,
+    { snapshot: { ...stored, ...change } },
+    { and: [{ column: "id", op: "=", value: newest.id }] }
+  );
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -336,48 +399,57 @@ describe.each(getConfiguredTestDialects())(
         ]);
       });
 
-      it("a Single whose content changed after its approval, and lets the approved content through", async () => {
+      it("a Single edited after its approval, whose save withdraws it, and lets the approved content through", async () => {
         await boot(dialect);
-        const approved = await bannerWith("Approved banner");
-        await createReviewState(
-          stateDb(),
-          {
-            scopeKind: "single",
-            scopeSlug: BANNER,
-            entryId: approved.id,
-            part: null,
-          },
-          {
-            stage: "approved",
-            enteredAt: new Date("2026-11-02T10:00:00.000Z"),
-            definitionHash: HASH,
-            approval: {
-              versionNo: approved.newest.versionNo!,
-              digest: approvalDigest(approved.newest.snapshot, "single"),
-              by: "rita",
-              at: new Date("2026-11-02T10:00:00.000Z"),
-            },
-          },
-          "gated"
-        );
-        const banner = { kind: "single", slug: BANNER } as const;
+        const { id, part } = await approvedBanner();
 
-        const asApproved = await app().adapter.transaction(tx =>
-          gate().judge(tx, publishing(banner, approved.id))
-        );
+        expect(await judged(publishing(banner, id))).toEqual([]);
         await bannerWith("Edited after approval");
-        const asEdited = await app().adapter.transaction(tx =>
-          gate().judge(tx, publishing(banner, approved.id))
-        );
 
-        expect(asApproved.refusals).toEqual([]);
-        expect(asEdited.refusals).toEqual([
+        // Held by the stage the save returned it to: there is no approval left to compare.
+        expect(await judged(publishing(banner, id))).toEqual([
           expect.objectContaining({
             code: "NOT_APPROVED",
-            message: expect.stringContaining("changed since it was approved"),
+            message: expect.stringContaining('is in "Review"'),
           }),
         ]);
+        expect((await readReviewState(stateDb(), part))?.approval).toBeNull();
       });
+
+      // The approval stands and its content does not: the one case the stored digest catches,
+      // since every save withdraws an approval it changes.
+      it.each([
+        [
+          "an entry",
+          async () => {
+            const id = await approvedPage();
+            return { scope: pages, id, part: pagePart(id) };
+          },
+        ],
+        [
+          "a Single",
+          async () => ({ scope: banner, ...(await approvedBanner()) }),
+        ],
+      ])(
+        "%s whose content is not what was approved, though no save changed it",
+        async (_what, approved) => {
+          await boot(dialect);
+          const { scope, id, part } = await approved();
+          expect(await judged(publishing(scope, id))).toEqual([]);
+
+          await storeContentDirectly(part, { title: "Written past the save" });
+
+          expect(
+            (await readReviewState(stateDb(), part))?.approval
+          ).not.toBeNull();
+          expect(await judged(publishing(scope, id))).toEqual([
+            expect.objectContaining({
+              code: "NOT_APPROVED",
+              message: expect.stringContaining("changed since it was approved"),
+            }),
+          ]);
+        }
+      );
     });
 
     describe("lets through", () => {

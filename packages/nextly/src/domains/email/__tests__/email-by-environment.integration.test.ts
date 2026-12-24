@@ -33,6 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import { setCatchAllAddress } from "../../environments/catch-all/store";
 import type { SiteEnvironment } from "../../environments/environments";
 import type { MetaService } from "../../meta/services/meta-service";
@@ -172,6 +173,7 @@ afterEach(async () => {
   await smtp?.close();
   smtp = undefined;
   vi.unstubAllEnvs();
+  _resetEnvCache();
   vi.restoreAllMocks();
 });
 
@@ -294,6 +296,9 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("a staging site sends a staff member's password reset to its catch-all address too, naming them", async () => {
+      // The reset link needs the site's address, which outside a request only this gives.
+      vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+      _resetEnvCache();
       const { t, received } = await site(dialect, "staging");
       await setCatchAllAddress(
         t.getService("metaService") as unknown as MetaService,

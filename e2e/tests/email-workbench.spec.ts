@@ -116,7 +116,9 @@ for (const theme of ["light", "dark"] as const)
           "From inside its card"
         ).toBeLessThanOrEqual(envelope.y + envelope.height);
 
-        await page.getByRole("button", { name: "Details" }).click();
+        await page
+          .getByRole("button", { name: "Details", exact: true })
+          .click();
         await expect(page.getByTestId("workbench-sheet")).toBeVisible();
         const preview = await box(page, "workbench-preview");
         const sheet = await box(page, "workbench-sheet");

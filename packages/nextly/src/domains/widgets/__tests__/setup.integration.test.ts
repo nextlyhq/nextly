@@ -20,8 +20,9 @@
  * - "You're all set" said once: the load that finds every step done records
  *   it, and the next layout read carries no setup card and offers no Resume;
  *   restoring a skipped step from it brings the card back;
- * - "Set up email" ticked by a provider that is on and whose test send was
- *   accepted, with the reason a plugin that sends email gives;
+ * - "Set up email" ticked by the provider the site's mail goes out through,
+ *   the default one that is on, once its test send was accepted, with the
+ *   reason a plugin that sends email gives;
  * - registries that cannot be listed make setup "not known", never a step
  *   shown open.
  *
@@ -547,7 +548,7 @@ describe.each(getConfiguredTestDialects())(
       expect([...(await readSetupState(other)).skipped]).toEqual([]);
     });
 
-    it("ticks Set up email once a provider is on and its test send was accepted, naming why a plugin needs it", async () => {
+    it("ticks Set up email once the default provider is on and its test send was accepted, naming why a plugin needs it", async () => {
       const h = await boot(dialect, [mailer]);
       const service = h.t.getService(
         "emailProviderService"
@@ -574,8 +575,12 @@ describe.each(getConfiguredTestDialects())(
       });
       expect((await stepsFor(h.owner)).byKind.email?.status).toBe("open");
 
-      // Turned on: done.
+      // On, and not the default: a send that names no provider does not go through it.
       await service.updateProvider(provider.id, { isActive: true });
+      expect((await stepsFor(h.owner)).byKind.email?.status).toBe("open");
+
+      // The default: done.
+      await service.updateProvider(provider.id, { isDefault: true });
       expect((await stepsFor(h.owner)).byKind.email).toEqual({
         kind: "email",
         status: "done",
