@@ -28,6 +28,7 @@ import type {
 import type { NextlyServiceConfig } from "../di/register";
 import { clearRegistryRowCache } from "../domains/dynamic-collections/services/collection-row-cache";
 import { declaredSlugsOf } from "../domains/dynamic-collections/services/removed-from-code";
+import { forgetEveryCompanionReadiness } from "../domains/i18n/runtime/companion-readiness";
 import { consoleLogger } from "../shared/types";
 
 import { isProductionStart } from "./production-start";
@@ -160,8 +161,12 @@ interface ReloadDeps {
  */
 async function runReload(label: string, creates: boolean): Promise<boolean> {
   // A reload follows a change to the registry made outside the registry
-  // services (a migration, a schema apply), so the cached rows go first.
+  // services (a migration, a schema apply), so the cached rows go first, and
+  // with them every remembered translation-table verdict: the change may have
+  // made or dropped one, which a production process otherwise remembers until
+  // it learns of a schema change.
   clearRegistryRowCache();
+  forgetEveryCompanionReadiness();
   try {
     const deps = await resolveDeps(label, creates);
     if (!deps) return false;
