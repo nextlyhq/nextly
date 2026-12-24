@@ -40,12 +40,17 @@ your own route, call `await getNextly({ config })` before `getSession` or
 been initialised fails with an internal error, and the server log names this
 fix, rather than answering without the check.
 
+A browser sends the session cookie only to paths under `/admin`, so read it in
+a route that serves one, as below. A route at `app/api/...` never receives it,
+and always answers "no token". For a page of your site, see
+[Pages of your site](#pages-of-your-site).
+
 ```typescript
-// app/api/my-route/route.ts
+// app/admin/api/my-route/route.ts: under /admin, where the session cookie is sent
 import { getNextly } from "nextly";
 import { getSession } from "nextly/auth";
 
-import config from "../../../nextly.config";
+import config from "../../../../nextly.config";
 
 export async function GET(req: Request) {
   await getNextly({ config });
@@ -79,10 +84,11 @@ Custom user fields defined via `defineConfig({ users: { fields } })` are also su
 ### Requiring authentication
 
 ```typescript
+// app/admin/api/my-route/route.ts
 import { getNextly } from "nextly";
 import { requireAuth } from "nextly/auth";
 
-import config from "../../../nextly.config";
+import config from "../../../../nextly.config";
 
 export async function GET(req: Request) {
   await getNextly({ config });
@@ -91,6 +97,51 @@ export async function GET(req: Request) {
   return Response.json({ email: user.email });
 }
 ```
+
+## Pages of your site
+
+The session never leaves `/admin`, so a page of your site (`/members`, `/internal`) never receives it. There are two supported ways for a page to know who is signed in, one for each kind of person.
+
+### Members-only pages, for your site's visitors
+
+Visitors have accounts of their own through the [accounts plugin](/docs/plugins/accounts) (`@experimental`), on a cookie of their own. `requireAccount()` answers the signed-in visitor, or sends them to sign in and back:
+
+```tsx
+// app/members/page.tsx
+import { requireAccount } from "@nextlyhq/plugin-accounts/next";
+
+export default async function MembersPage() {
+  const account = await requireAccount({ returnTo: "/members" });
+  return <h1>Welcome back, {account.name}</h1>;
+}
+```
+
+### Staff-only pages, for the people who use the admin
+
+`getSignedInStaff()` (`@experimental`) tells a server component, a route handler or a server action whether someone is signed in to the admin, and who: their id, name and role slugs. It reads a "staff signed in" marker that sign-in sets on the whole site beside the session. The marker isn't a session: it's refused everywhere a session is read, it authorises nothing, and it ends with the sign-in. When nobody is signed in, `redirectToStaffSignIn()` sends the visitor to the admin's sign-in page and back to a path on your site:
+
+```tsx
+// app/internal/page.tsx
+import { getSignedInStaff, redirectToStaffSignIn } from "nextly/auth";
+
+export default async function InternalPage() {
+  const staff = await getSignedInStaff();
+  if (staff === null) {
+    return redirectToStaffSignIn({ returnTo: "/internal" });
+  }
+  if (!staff.roles.includes("editor")) {
+    return <p>Only editors can see this page.</p>;
+  }
+  return <h1>Hello, {staff.name}</h1>;
+}
+```
+
+The marker lasts as long as the access token it was issued with (15 minutes) and is renewed with it, while the admin is open. A page reads "no one" once the person signs out, once their sessions are ended or their account is deactivated (within a few seconds, as a session is), and once the marker expires.
+
+### What never to do
+
+- **Never use `nextly.login()` to sign a person in** from a page, a route or a server action. It's for trusted server code acting on its own behalf: it skips a second factor and every plugin's sign-in hooks, and its token lasts a day. People sign in at the admin, or as visitors through the accounts plugin.
+- **Never copy the session cookie, or its token, to a wider path or another cookie.** The session is scoped to `/admin` so that no page of your site, and no third-party route on it, ever receives the credential that can act as the person in the admin. Read who is signed in with `getSignedInStaff()` instead.
 
 ## When an account may hold a session
 
