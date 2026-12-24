@@ -301,6 +301,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Two commits, so a pull request's merge commit has its base, `HEAD^1`,
+          # for the formatting step below to compare with.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Setup pnpm
@@ -339,6 +342,32 @@ jobs:
       - name: Comment convention
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm check:comments
+
+      # The files a change adds or edits are formatted as the commit hook
+      # formats them. The hook is the only other place formatting is enforced,
+      # and a commit that skips it (a web edit, a bot, `HUSKY=0`) lands
+      # unformatted until someone else's hook reformats it inside an unrelated
+      # pull request. `scripts/check-format.mjs` reads which files from
+      # `lint-staged.config.mjs` and runs Prettier as the hook does, and it
+      # never judges a file the change does not touch.
+      #
+      # In this job because it runs on every pull request: the build job skips
+      # a change the scope calls inert, and a Markdown-only change is one.
+      # Compared with `HEAD^1`, a pull request's base, and in the merge queue
+      # with the queue's base, for the reason the changeset step in the build
+      # job gives. A push has no change to judge, so it does not run there.
+      - name: Formatting of the files this change adds or edits
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          base="HEAD^1"
+          if [ -n "$QUEUE_BASE" ]; then
+            git fetch --quiet --no-tags --depth=1 origin "$QUEUE_BASE"
+            base="$QUEUE_BASE"
+          fi
+          node scripts/check-format.mjs --base "$base"
 
       - name: Docs and README claims
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
@@ -2619,28 +2648,35 @@ jobs:
 
   # The exit demo, against a PRODUCTION build.
   #
-  # POST-MERGE ONLY, which is the whole design of this job. It needs `next build`
-  # before `next start`, and that is not a variation on the dev-server suite
-  # above — it is the environment the suite exists for. A production build
-  # resolves modules, bundles and prerenders differently enough that a route can
-  # answer 500 on every path there while serving correctly under `next dev`, so
-  # a suite that boots a dev server certifies the one environment in which that
-  # class of failure cannot appear.
+  # It needs `next build` before `next start`, and that is not a variation on
+  # the dev-server suite above: it is the environment the suite exists for. A
+  # production build resolves modules, bundles and prerenders differently enough
+  # that a route can answer 500 on every path there while serving correctly
+  # under `next dev`, so a suite that boots a dev server certifies the one
+  # environment in which that class of failure cannot appear.
   #
-  # Running it on every pull request would roughly double the most expensive job
-  # in this pipeline: `Browser tests` already spends 10.8-14.7 minutes against a
-  # 20-minute budget, and a production build lands on top of that. The tiered
-  # arrangement this follows is the ordinary one — a fast subset on the pull
-  # request, the full suite as a gate on merge — and it fits how this repository
-  # already reads verdicts: only one check blocks a merge, so a job reporting on
-  # `main`'s health is worth more here than a fourth check on a branch.
+  # On every push to `main` and `dev`, as before. On a pull request, only when
+  # it changes what this suite tests or how it is built and started: the
+  # production specs and their harness, the playground's Next config, start
+  # script and instrumentation, `nextly`'s Next config helpers and cache
+  # handlers, or this workflow. Or when a person asks with the
+  # `ci:production-e2e` label, read from the next push after it is added. A
+  # change elsewhere that breaks it is still caught on the push after the merge.
+  #
+  # Kept to those paths because runners are shared and pull request runs
+  # already queue: measured on 24 Dec 2026, the job took 3.7 minutes median and
+  # 7.4 at most over its 20 finished runs (17 Oct to 15 Nov), and 118 of the
+  # 1,991 pull requests opened in November touched these paths. A path added
+  # here starts from those numbers.
+  #
+  # A draft runs it once it is marked ready, as every heavy job here does.
   #
   # `needs: [ci]` keeps it behind the fast tests. A production build is a poor
   # way to discover a type error.
   e2e-production:
     name: Production browser tests
     needs: [ci]
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true)
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -2648,7 +2684,7 @@ jobs:
       name: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) && 'turbo-cache' || 'turbo-cache-read' }}
       deployment: false
     # Higher than `Browser tests` because the build is inside the budget rather
-    # than done for it. The suite itself is two specs.
+    # than done for it.
     timeout-minutes: 30
 
     # Job-wide, so every turbo here reads the cache the Restore step put in
@@ -2664,24 +2700,48 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request's merge base has to be present for the scope's diff;
+          # anything the comparison cannot read runs the job
+          # (`scripts/change-scope.mjs`).
+          fetch-depth: 0
           # Nothing here pushes; keep the token out of git config.
           persist-credentials: false
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
+      # A pull request only. Every path is inert EXCEPT these: an inclusion
+      # list, as `dev-reload` uses.
+      - name: Decide
+        id: decide
+        if: github.event_name == 'pull_request'
+        env:
+          SCOPE_TITLE: Production browser tests scope
+          INERT_PATHS: '^(?!(e2e/tests/production/.*|e2e/playwright\.production\.config\.ts|e2e/production-server\.mjs|e2e/support/empty-install\.ts|e2e/package\.json|apps/playground/next\.config\.ts|apps/playground/instrumentation\.ts|apps/playground/package\.json|packages/nextly/src/(next|next-runtime-includes|cache-handler|cache-handlers)\.ts|\.github/workflows/ci\.yml)$)'
+        run: node scripts/change-scope.mjs
+
+      # The one answer every step below reads: a push always runs, and a pull
+      # request runs when the scope says it can be affected or it carries the
+      # label. A Decide that could not answer leaves `inert` empty, which runs.
+      - name: Whether to run
+        id: scope
+        run: echo "run=${{ github.event_name == 'push' || steps.decide.outputs.inert != 'true' || contains(github.event.pull_request.labels.*.name, 'ci:production-e2e') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup pnpm
+        if: steps.scope.outputs.run == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
       - name: Restore pnpm store
+        if: steps.scope.outputs.run == 'true'
         uses: ./.github/actions/pnpm-store
 
       # Scoped to this job for the reason the job above documents at length: six
       # jobs cache `.turbo` on one commit and build different filter sets, so a
       # key without `github.job` hands a reader someone else's `dist`.
       - name: Restore Turbo cache
+        if: steps.scope.outputs.run == 'true'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
@@ -2690,10 +2750,11 @@ jobs:
             turbo-v2-${{ runner.os }}-${{ github.job }}-
 
       - name: Install dependencies
+        if: steps.scope.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
 
       - name: Save pnpm store
-        if: github.event_name == 'push'
+        if: steps.scope.outputs.run == 'true' && github.event_name == 'push'
         uses: ./.github/actions/pnpm-store
         with:
           save: "true"
@@ -2701,32 +2762,37 @@ jobs:
       # Cache, Chromium, and apt only if Chromium cannot start without it; the
       # action says why each step is as it is.
       - name: Chromium and its system libraries
+        if: steps.scope.outputs.run == 'true'
         uses: ./.github/actions/chromium
 
       # The playground loads the admin and the plugins from their built output,
       # so a stale dist is a stale test — and here it would be a stale test of
       # the one thing this job exists to check.
       - name: Build packages
+        if: steps.scope.outputs.run == 'true'
         run: pnpm turbo build --filter='./packages/*'
 
       # The config runs `next build` then `next start` itself, on its own port
       # and its own database, so nothing here has to arrange that.
       - name: Run production browser tests
+        if: steps.scope.outputs.run == 'true'
         run: pnpm --filter @nextlyhq/e2e test:e2e:prod
 
       # Its own folder, matching the port and database this config already keeps
       # separate: run both suites on one machine and a shared folder means
       # whichever finished last is the only report either of them has.
       - name: Upload report
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.scope.outputs.run == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report-production
           path: e2e/.playwright/report-production
           retention-days: 7
 
+      # Saved from a push alone, as the pnpm store is: a pull request's cache
+      # is scoped to its branch and read by nothing after it.
       - name: Save Turbo cache
-        if: success()
+        if: success() && github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
