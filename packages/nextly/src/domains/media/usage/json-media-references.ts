@@ -10,6 +10,7 @@
  * @module domains/media/usage/json-media-references
  */
 import type { JsonFieldMediaReferences } from "../../../collections/fields/types/json";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 
 import type { DeclaredJsonReferences } from "./media-references";
 import type { UsageSubjectKind } from "./media-usage-store";
@@ -32,12 +33,15 @@ function keyOf(kind: UsageSubjectKind, slug: string, field: string): string {
   return `${kind}\u0000${slug}\u0000${field}`;
 }
 
-/** Each top-level `json` field of `entity` that declares its media, by name. */
+/**
+ * Each `json` field stored on `entity`'s own row that declares its media, by
+ * name: one inside a group with no name is stored there too.
+ */
 function declaredFields(
   entity: DeclaringEntity
 ): [string, JsonFieldMediaReferences][] {
   const fields = Array.isArray(entity.fields) ? entity.fields : [];
-  return fields.flatMap(field => {
+  return fieldsStoredOnRow(fields as readonly unknown[]).flatMap(field => {
     const { type, name, mediaReferences } = (field ?? {}) as {
       type?: unknown;
       name?: unknown;
