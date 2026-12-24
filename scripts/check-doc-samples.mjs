@@ -31,17 +31,15 @@ import { writeFileSync } from "node:fs";
 
 import { auditDocs, auditBasis } from "./check-doc-samples/audit.mjs";
 import {
-  identityOf,
+  fingerprintOf,
   located,
   positionsByKey,
   readBaseline,
   compareToBaseline,
   BASELINE,
   reportComparison,
-  sampleKeys,
 } from "./check-doc-samples/baseline.mjs";
 import { requireBuiltPackages } from "./check-doc-samples/compile.mjs";
-import { pageOf } from "./check-doc-samples/diagnostics.mjs";
 import { workspaceSetProblems } from "./check-doc-samples/reader-owned.mjs";
 
 export {
@@ -116,6 +114,7 @@ export {
   identityOf,
   compareToBaseline,
   contentKeyOf,
+  fingerprintOf,
   located,
   normalisedSource,
   positionsByKey,
@@ -166,36 +165,11 @@ async function main() {
     [...byFile].map(([file, lines]) => [file, lines.length])
   );
 
-  // What each page is failing ON, not just how many times. A count is a weak
-  // invariant: a change that removes one finding and introduces a different one
-  // leaves it equal, so neither the worse nor the better branch fires and a
-  // newly broken sample is accepted. Identities close that, and they are held
-  // by each sample's content, so samples added or moved elsewhere on a page
-  // leave every other sample's findings matched.
-  const keys = sampleKeys(audit.samples);
+  // What each page is failing on, held by each sample's content
+  // (`fingerprintOf`), and where each sample sits now, for the report.
+  const fingerprint = fingerprintOf(audit);
   const positions = positionsByKey(audit.samples);
   const locate = (file, identity) => located(file, identity, positions);
-  const fingerprint = Object.fromEntries(
-    [...byFile].map(([file, lines]) => {
-      const counts = {};
-      for (const line of lines) {
-        const key = identityOf(line, keys);
-        counts[key] = (counts[key] ?? 0) + 1;
-      }
-      return [file, counts];
-    })
-  );
-  // Everything the audit set aside ratchets alongside the findings, each marked
-  // with why. They are NOT findings: they do not raise a page's count and no
-  // page is charged for them. What they now cannot do is change without anybody
-  // noticing, which is what let three separate buckets absorb a newly broken
-  // sample while every number the gate reads stood still.
-  for (const d of audit.setAside) {
-    const file = pageOf(d.text);
-    const key = `${d.mark} ${identityOf(d.text, keys)}`;
-    fingerprint[file] = fingerprint[file] ?? {};
-    fingerprint[file][key] = (fingerprint[file][key] ?? 0) + 1;
-  }
 
   if (process.argv.includes("--write-baseline")) {
     // Refuses to record LESS coverage than the baseline already holds, unless

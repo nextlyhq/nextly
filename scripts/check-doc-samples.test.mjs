@@ -15,6 +15,7 @@ import {
   declaredValuesIn,
   extensionFor,
   extractFrom,
+  fingerprintOf,
   identityOf,
   isModule,
   located,
@@ -294,6 +295,30 @@ describe("the baseline over samples that move, change and repeat", () => {
     // The control: the page's finding count is 2 before and after.
     expect(verdict.worse).toEqual([]);
     expect(verdict.better).toEqual([]);
+  });
+
+  it("fingerprints an audit by content, counting two identical samples' findings as two", () => {
+    const samples = extractFrom(
+      "markdown-dir",
+      page(BROKEN, BROKEN),
+      "docs/a.mdx"
+    );
+    const key = sampleKeys(samples).get("docs/a.mdx#0");
+
+    const fingerprint = fingerprintOf({
+      samples,
+      byFile: new Map([["docs/a.mdx", [finding(0), finding(1)]]]),
+      setAside: [{ mark: "context", text: finding(1) }],
+    });
+
+    // Both samples have the same content, so one identity, counted twice; the
+    // set-aside one is held apart by its mark.
+    expect(fingerprint).toEqual({
+      "docs/a.mdx": {
+        [`${key} error TS2304: Cannot find name 'Post'.`]: 2,
+        [`context ${key} error TS2304: Cannot find name 'Post'.`]: 1,
+      },
+    });
   });
 
   it("reports a gained and a lost finding by page, position now and message, never by key", () => {

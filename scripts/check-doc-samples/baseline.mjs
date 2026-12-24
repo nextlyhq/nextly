@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { pageOf } from "./diagnostics.mjs";
 import { ROOT } from "./samples.mjs";
 
 /**
@@ -165,6 +166,39 @@ export function identityOf(line, keys, root = ROOT) {
     );
   }
   return `${key} ${message}`;
+}
+
+/**
+ * What each page is failing ON, not just how many times, from an audit: each
+ * finding's identity with how often it occurs, per page.
+ *
+ * A count is a weak invariant: a change that removes one finding and
+ * introduces a different one leaves it equal, so neither the worse nor the
+ * better branch fires and a newly broken sample is accepted. Identities close
+ * that, and they are held by each sample's content, so samples added or moved
+ * elsewhere on a page leave every other sample's findings matched.
+ *
+ * Everything the audit set aside ratchets alongside the findings, each marked
+ * with why. They are NOT findings: they do not raise a page's count and no
+ * page is charged for them. What they now cannot do is change without anybody
+ * noticing, which is what let three separate buckets absorb a newly broken
+ * sample while every number the gate reads stood still.
+ */
+export function fingerprintOf({ byFile, setAside, samples }) {
+  const keys = sampleKeys(samples);
+  const fingerprint = {};
+  const count = (file, key) => {
+    fingerprint[file] = fingerprint[file] ?? {};
+    fingerprint[file][key] = (fingerprint[file][key] ?? 0) + 1;
+  };
+  for (const [file, lines] of byFile) {
+    fingerprint[file] = fingerprint[file] ?? {};
+    for (const line of lines) count(file, identityOf(line, keys));
+  }
+  for (const d of setAside) {
+    count(pageOf(d.text), `${d.mark} ${identityOf(d.text, keys)}`);
+  }
+  return fingerprint;
 }
 
 /** The content key inside an identity, or null for one held by message alone. */
