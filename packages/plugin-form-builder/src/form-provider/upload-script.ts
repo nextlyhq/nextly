@@ -290,7 +290,12 @@ function uploadField(input) {
   // Before any other listener on the form, so a held send reaches none of
   // them; the send made once the uploads end reaches them all.
   form.addEventListener("submit", event => {
-    if (uploadsOutOfSight.has(input)) return;
+    // Hidden, its files hold no send; one they held is let go, so the end of
+    // its upload doesn't make it again after this one.
+    if (uploadsOutOfSight.has(input)) {
+      if (held) releaseSend();
+      return;
+    }
     const uploading = rows.some(row => row.state === "uploading");
     const failed = rows.find(row => row.state === "failed");
     if (!uploading && !failed) return;

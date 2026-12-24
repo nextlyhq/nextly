@@ -189,6 +189,32 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
 /** The rules the document adopted from the script, as it last set them. */
 let adopted: string[] = [];
 
+/** One upload the page's script started, answered by the test. */
+class FakeUpload {
+  private loaded: (() => void)[] = [];
+  status = 0;
+  responseText = "";
+  upload = { addEventListener: () => undefined };
+  constructor() {
+    uploads.push(this);
+  }
+  addEventListener(type: string, listener: () => void): void {
+    if (type === "load") this.loaded.push(listener);
+  }
+  open(): void {}
+  send(): void {}
+  abort(): void {}
+  /** The upload route's answer: the file kept under `fileId`. */
+  done(fileId: string): void {
+    this.status = 201;
+    this.responseText = JSON.stringify({ fileId });
+    for (const listener of this.loaded) listener();
+  }
+}
+
+/** The uploads the page started, in order. */
+let uploads: FakeUpload[] = [];
+
 /** The page's window: a browser's, of jsdom's making. */
 let win: PageWindow | undefined;
 
@@ -201,6 +227,8 @@ function browser(html: string, { styles = true } = {}): Document {
   win = new JSDOM(`<!doctype html><body>${html}</body>`, {
     runScripts: "outside-only",
   }).window;
+  uploads = [];
+  Object.assign(win, { XMLHttpRequest: FakeUpload });
   if (!styles) {
     Object.assign(win, { CSSStyleSheet: undefined });
     return win.document;
@@ -1128,6 +1156,65 @@ describe("a page that can't adopt the script's styles", () => {
     // Still in sight, so nothing the visitor typed is set aside.
     expect(order.control("postcode").value).toBe("12345 nope");
     expect(order.drawn).toBe(windowOf().document.body.innerHTML);
+  });
+});
+
+/** A file picked in `input`, as a visitor picks one. */
+function pickFile(input: HTMLInputElement, name: string): void {
+  const win = windowOf();
+  Object.defineProperty(input, "files", {
+    configurable: true,
+    value: [new win.File(["x"], name, { type: "application/pdf" })],
+  });
+  input.dispatchEvent(new win.Event("change", { bubbles: true }));
+}
+
+/** Asks the form to send, as its button does; whether a send went. */
+function sendCounter(form: HTMLFormElement) {
+  let sent = 0;
+  form.addEventListener("submit", event => {
+    if (!event.defaultPrevented) sent += 1;
+    event.preventDefault();
+  });
+  return {
+    send: () => form.requestSubmit(),
+    sent: () => sent,
+  };
+}
+
+describe("a send held while a file uploads", () => {
+  it("is let go when the field is hidden and sent, never made again once the upload ends", async () => {
+    const row = formOf([
+      {
+        type: "radio",
+        name: "method",
+        label: "How you get it",
+        defaultValue: "pickup",
+        options: [
+          { value: "pickup", label: "Pick up" },
+          { value: "delivery", label: "Delivery" },
+        ],
+      },
+      {
+        type: "file",
+        name: "plan",
+        label: "Floor plan",
+        conditionalLogic: forDelivery,
+      },
+    ]);
+    const on = await page(row);
+    const counter = sendCounter(on.form);
+    on.choice("method", "delivery").click();
+    pickFile(on.control("plan"), "plan.pdf");
+    // Must-be-found: the upload holds the send.
+    counter.send();
+    expect(counter.sent()).toBe(0);
+    on.choice("method", "pickup").click();
+    counter.send();
+    expect(counter.sent()).toBe(1);
+    uploads[0]?.done("file-1");
+    // The visitor's one send went; the upload's end makes no other.
+    expect(counter.sent()).toBe(1);
   });
 });
 
