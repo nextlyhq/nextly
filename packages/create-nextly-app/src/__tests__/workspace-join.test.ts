@@ -117,6 +117,33 @@ describe("the workspace a new project sits inside", () => {
     ).toBeUndefined();
   });
 
+  // npm, Bun and Yarn read members from package.json alone, so a
+  // pnpm-workspace.yaml beside their project (this CLI's build allowlist, or
+  // a list nobody installs from) makes no workspace a project could join.
+  it.each([
+    ["npm", "package-lock.json", '{"private":true}'],
+    ["Bun", "bun.lock", '{"private":true}'],
+    ["Yarn", "yarn.lock", '{"private":true}'],
+    [
+      "npm, named by its packageManager field",
+      undefined,
+      '{"packageManager":"npm@11.4.2"}',
+    ],
+  ])(
+    "is none for a project on %s whose only workspace file is pnpm's",
+    async (_manager, lockfile, pkg) => {
+      await file("package.json", pkg);
+      if (lockfile) await file(lockfile, "");
+      await file(
+        "pnpm-workspace.yaml",
+        "packages:\n  - apps/*\nallowBuilds:\n  esbuild: true\n"
+      );
+      expect(
+        await findEnclosingWorkspace(join(repo, "apps/site"))
+      ).toBeUndefined();
+    }
+  );
+
   it("is a package.json with workspaces, in the array and the object form", async () => {
     await file(
       "package.json",
@@ -574,6 +601,22 @@ describe("a scaffold inside a workspace", () => {
       ]);
     }
   );
+
+  it("stands alone under an npm project whose only workspace file is pnpm's, installed in its own folder", async () => {
+    // npm installs members from package.json alone: an entry added to this
+    // YAML would leave the new project with no dependencies installed.
+    const yaml = "packages:\n  - packages/*\nallowBuilds:\n  esbuild: true\n";
+    await file("package.json", '{"private":true}');
+    await file("package-lock.json", "{}");
+    await file("pnpm-workspace.yaml", yaml);
+    const { code, installs } = await run(["--join-workspace"], USER_AGENTS.npm);
+    expect(code).toBe(0);
+    expect(await read("pnpm-workspace.yaml")).toBe(yaml);
+    expect(await read("package.json")).toBe('{"private":true}');
+    expect(installs).toEqual([
+      expect.objectContaining({ manager: "npm", cwd: join(repo, "apps/site") }),
+    ]);
+  });
 
   it("makes no repository in a project that joins a workspace outside any repository", async () => {
     // Outside a repository, a scaffold would otherwise make one in the new

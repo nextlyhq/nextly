@@ -147,6 +147,17 @@ describe("an app no workspace lists", () => {
     expect(await detectAppPackageManager(await app("tools/web"))).toBe("pnpm");
   });
 
+  // npm reads members from package.json alone, so a pnpm-workspace.yaml
+  // listing the app under an npm project lists it for nobody who installs it.
+  it("keeps the launcher's manager under an npm project whose only workspace file is pnpm's", async () => {
+    launchedBy("pnpm");
+    await file("package.json", '{"private":true}');
+    await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+    await file("package-lock.json", "");
+
+    expect(await detectAppPackageManager(await app("apps/web"))).toBe("pnpm");
+  });
+
   it("keeps the launcher's manager under a workspace that lists other folders", async () => {
     launchedBy("npm");
     await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");

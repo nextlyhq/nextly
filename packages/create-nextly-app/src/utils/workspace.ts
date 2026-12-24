@@ -98,10 +98,11 @@ async function workspaceListing(
 /**
  * The workspace file `dir` declares, and the member globs it lists (none
  * where it lists no list): its `pnpm-workspace.yaml`, or its `package.json`
- * `workspaces` (an array, or Yarn 1's `{ packages: [...] }`). Where it
- * declares both, the one its package manager reads, as its lockfile or
- * `packageManager` field names it: npm, Bun and Yarn read `package.json`, and
- * pnpm, or a root that names none, `pnpm-workspace.yaml`. The one answer both
+ * `workspaces` (an array, or Yarn 1's `{ packages: [...] }`), whichever its
+ * package manager reads, as its lockfile or `packageManager` field names it:
+ * npm, Bun and Yarn read `package.json` alone, so under one of them a
+ * `pnpm-workspace.yaml` without `workspaces` beside it declares none; pnpm,
+ * or a root that names none, reads `pnpm-workspace.yaml`. The one answer both
  * lookups below take, so the list edited is the list the install reads.
  */
 async function workspaceManifest(
@@ -128,14 +129,15 @@ async function workspaceManifest(
     file: "pnpm-workspace.yaml" as const,
     globs: globsIn(yaml ?? "", "pnpm-workspace.yaml"),
   });
-  if (yaml !== undefined && declaresWorkspaces) {
+  if (yaml !== undefined) {
     const manager =
       (await lockfileManager(dir)) ?? (await declaredAppPackageManager(dir));
-    return manager !== undefined && manager !== "pnpm"
-      ? fromPackageJson()
-      : fromYaml();
+    if (manager === undefined || manager === "pnpm") return fromYaml();
+    // npm, Bun and Yarn read members from package.json alone: beside their
+    // lockfile or `packageManager` field, a pnpm-workspace.yaml (this CLI's
+    // build allowlist, say) declares no workspace they would install.
+    return declaresWorkspaces ? fromPackageJson() : undefined;
   }
-  if (yaml !== undefined) return fromYaml();
   return declaresWorkspaces ? fromPackageJson() : undefined;
 }
 
