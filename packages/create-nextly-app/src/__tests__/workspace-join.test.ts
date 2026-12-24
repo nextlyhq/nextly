@@ -216,6 +216,15 @@ describe("adding a project to the workspace's list", () => {
     );
   });
 
+  it("finds a quoted packages key, in a block and a flow list", () => {
+    expect(withYamlPackage('"packages":\n  - apps/*\n', "x")).toBe(
+      '"packages":\n  - apps/*\n  - "x"\n'
+    );
+    expect(withYamlPackage("'packages': [apps/*]\n", "x")).toBe(
+      "'packages': [apps/*, \"x\"]\n"
+    );
+  });
+
   it("keeps a file's CRLF line ends", () => {
     expect(withYamlPackage("packages:\r\n  - apps/*\r\n", "x")).toBe(
       'packages:\r\n  - apps/*\r\n  - "x"\r\n'
@@ -242,6 +251,15 @@ describe("adding a project to the workspace's list", () => {
         "x"
       )
     ).toBe('{"workspaces":{"packages":["a", "x"],"nohoist":["b"]}}');
+  });
+
+  it("edits the last workspaces key, the one JSON.parse reads, where the file has two", () => {
+    expect(
+      withJsonWorkspace(
+        '{"workspaces":["old/*"],"name":"r","workspaces":["new/*"]}',
+        "x"
+      )
+    ).toBe('{"workspaces":["old/*"],"name":"r","workspaces":["new/*", "x"]}');
   });
 
   it("reads a key named workspaces inside a string or a nested object as no list", () => {
