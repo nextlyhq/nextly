@@ -39,6 +39,7 @@ import { NextlyError } from "../../errors";
 import type { JobState } from "../../schemas/jobs/types";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 
+import { jobsPageFilter, recentJobsFilter } from "./job-list-filters";
 import { normalizeJobSlug } from "./job-registry";
 import {
   endSetAsideJobIn,
@@ -228,20 +229,6 @@ const SUMMARY_COLUMNS = [
   "createdAt",
   "updatedAt",
 ] as const satisfies readonly (keyof JobRow)[];
-
-/**
- * A Stuck job: still queued with the mark set. A discarded Stuck job keeps its
- * mark once cancelled, and must not count: newer discarded rows would
- * otherwise fill a window and push out the jobs a reader asked for. One
- * condition, so the list reads that narrow to Stuck jobs agree on which those
- * are.
- */
-const IS_STUCK: NonNullable<WhereClause["and"]>[number] = {
-  and: [
-    { column: "state", op: "=", value: "pending" },
-    { column: "stuckSince", op: "IS NOT NULL" },
-  ],
-};
 
 /**
  * A job as a monitor needs it: exactly the columns the summary query selects.
@@ -565,25 +552,7 @@ export class JobsRepository {
     // database and into memory for nothing.
     return this.db.select<JobSummaryRow>(JOBS, {
       columns: [...SUMMARY_COLUMNS],
-      ...(() => {
-        // Typed as the adapter's where clause, so the shared Stuck condition fits beside these.
-        const conditions: NonNullable<WhereClause["and"]> = [];
-        if (input.states !== undefined && input.states.length > 0) {
-          const inStates: NonNullable<WhereClause["and"]>[number] = {
-            column: "state",
-            op: "IN",
-            value: [...input.states],
-          };
-          conditions.push(
-            input.stuck === "also" ? { or: [inStates, IS_STUCK] } : inStates
-          );
-        }
-        if (input.stuck === "only") conditions.push(IS_STUCK);
-        if (input.slug !== undefined) {
-          conditions.push({ column: "slug", op: "=", value: input.slug });
-        }
-        return conditions.length === 0 ? {} : { where: { and: conditions } };
-      })(),
+      ...recentJobsFilter(input),
       orderBy: [{ column: "updatedAt", direction: "desc" }],
       limit: input.limit,
     });
@@ -617,36 +586,11 @@ export class JobsRepository {
     /** Only jobs queued before this one, in the page's order. */
     before?: { createdAt: Date; id: string };
   }): Promise<JobSummaryRow[]> {
-    const conditions: NonNullable<WhereClause["and"]> = [];
-    if (input.states !== undefined) {
-      // No state asked for means no job, never every job.
-      if (input.states.length === 0) return [];
-      conditions.push({ column: "state", op: "IN", value: [...input.states] });
-    }
-    if (input.stuck === "only") conditions.push(IS_STUCK);
-    if (input.exceptSlugs !== undefined && input.exceptSlugs.length > 0) {
-      conditions.push({
-        column: "slug",
-        op: "NOT IN",
-        value: [...input.exceptSlugs],
-      });
-    }
-    if (input.before !== undefined) {
-      conditions.push({
-        or: [
-          { column: "createdAt", op: "<", value: input.before.createdAt },
-          {
-            and: [
-              { column: "createdAt", op: "=", value: input.before.createdAt },
-              { column: "id", op: "<", value: input.before.id },
-            ],
-          },
-        ],
-      });
-    }
+    const filter = jobsPageFilter(input);
+    if (filter === null) return [];
     return this.db.select<JobSummaryRow>(JOBS, {
       columns: [...SUMMARY_COLUMNS],
-      ...(conditions.length === 0 ? {} : { where: { and: conditions } }),
+      ...filter,
       orderBy: [
         { column: "createdAt", direction: "desc" },
         { column: "id", direction: "desc" },
