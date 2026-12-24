@@ -142,7 +142,10 @@ function bareInvocations(name, block) {
 /** The escalation delay the SCRIPT enforces, in minutes. */
 function escalationMinutes(text) {
   const found = /^KILL_AFTER=(\d+)m$/m.exec(text);
-  expect(found, "run-with-budget.sh declares KILL_AFTER in minutes").not.toBeNull();
+  expect(
+    found,
+    "run-with-budget.sh declares KILL_AFTER in minutes"
+  ).not.toBeNull();
   return Number(found[1]);
 }
 
@@ -182,8 +185,7 @@ describe("integration.yml", () => {
     // number here would agree today and drift the first time the script's
     // changed alone — and the drift would only show as a job cancelled during
     // an escalation this guard had certified there was room for.
-    const floor =
-      Number(budget[1]) + escalationMinutes(script) + SETUP_MINUTES;
+    const floor = Number(budget[1]) + escalationMinutes(script) + SETUP_MINUTES;
     const ceilings = jobTimeouts(workflow);
 
     // The jobs that RUN the budgeted step are the ones that owe the floor. A
@@ -214,5 +216,64 @@ describe("integration.yml", () => {
         `${id} leaves no room above the budget`
       ).toBeGreaterThanOrEqual(floor);
     }
+  });
+});
+
+describe("the leg check over every form a leg can be written in", () => {
+  /** The bare lane invocations the check finds in a workflow's text. */
+  function bareIn(text) {
+    return workflowSteps(text).flatMap(step =>
+      bareInvocations(step.name, step.block)
+    );
+  }
+
+  // `integration.yml` writes every leg as `run: |` today, so the check over
+  // the real file cannot show that a leg in another form is read. These
+  // fixtures can: a reader that skipped the form returns no step, and the
+  // check then passes over the unwrapped lane it exists to catch.
+  it("finds an unwrapped lane in a folded block, naming the step", () => {
+    const text = [
+      "jobs:",
+      "  integration-mysql:",
+      "    steps:",
+      "      - name: Run integration tests (mysql)",
+      "        run: >",
+      "          pnpm",
+      "          lane:test:integration:mysql",
+    ].join("\n");
+
+    expect(bareIn(text)).toEqual([
+      "Run integration tests (mysql): pnpm lane:test:integration:mysql",
+    ]);
+  });
+
+  it("finds an unwrapped lane in a step written as a list item", () => {
+    const text = [
+      "jobs:",
+      "  integration-mysql:",
+      "    steps:",
+      "      - run: pnpm lane:test:integration:mysql",
+    ].join("\n");
+
+    expect(bareIn(text)).toEqual([
+      "(unnamed step): pnpm lane:test:integration:mysql",
+    ]);
+  });
+
+  it("passes a lane a folded block runs through the wrapper", () => {
+    // The other side of the two cases above: folding joins the wrapper's lines
+    // into the one command that invokes the lane, so a wrapped leg is not
+    // reported because it was written folded.
+    const text = [
+      "jobs:",
+      "  integration-mysql:",
+      "    steps:",
+      "      - run: >-",
+      `          ${WRAPPER}`,
+      "          pnpm lane:test:integration:mysql",
+    ].join("\n");
+
+    expect(bareIn(text)).toEqual([]);
+    expect(workflowSteps(text)).toHaveLength(1);
   });
 });
