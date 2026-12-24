@@ -440,10 +440,6 @@ import {
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
 import {
-  translatedAsStored,
-  translationColumnsOf,
-} from "../../i18n/translated-as-stored";
-import {
   answerWithTexts,
   besideWritten,
   NO_TRANSLATION,
@@ -452,6 +448,10 @@ import {
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../../i18n/translated-as-stored";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
@@ -608,6 +608,7 @@ import {
   restoredFromOf,
   type FieldSources,
 } from "../../versions/restored-from";
+import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
   asIdSet,
   differingFields,
@@ -695,7 +696,6 @@ import {
   type FilterConditionSources,
 } from "../query/filter-condition";
 import { withSystemTextFields } from "../system-text-fields";
-import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 
 import {
   PUBLISH_ALL_LOCALES,

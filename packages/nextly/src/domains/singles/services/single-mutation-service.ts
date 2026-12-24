@@ -324,7 +324,6 @@ import {
   type StoredTranslation,
 } from "../../i18n/stored-translation";
 import { translatedAsStored } from "../../i18n/translated-as-stored";
-import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
@@ -426,6 +425,7 @@ import {
   type FieldSources,
 } from "../../versions/restored-from";
 import { shapeDraftSnapshot } from "../../versions/shape-draft-snapshot";
+import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
   asIdSet,
   differingFields,

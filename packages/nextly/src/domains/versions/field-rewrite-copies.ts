@@ -15,8 +15,8 @@
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
-import type { RequestActor } from "../../auth/request-actor";
 import { withRuleLanguage } from "../../auth/access/rule-language";
+import type { RequestActor } from "../../auth/request-actor";
 import { isFieldGroupField } from "../../collections/fields/guards";
 import { NextlyError } from "../../errors";
 import {

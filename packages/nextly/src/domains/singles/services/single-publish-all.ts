@@ -173,7 +173,6 @@ import {
   partKeysOf,
   SHARED_DRAFT_SLOT,
 } from "../../versions/part-drafts";
-import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
   judgeSharedValues,
   type LanguageOutcome,
@@ -196,6 +195,7 @@ import {
   storedLanguageOutcomes,
   withVerdictState,
 } from "../../versions/publish-all-plan";
+import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
   type FieldNameReader,
   readableFieldNames,
