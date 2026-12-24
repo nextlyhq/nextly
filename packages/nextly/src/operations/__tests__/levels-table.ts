@@ -166,6 +166,17 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // Expires the site's cached pages: stored content is untouched, and a second purge only makes
+  // pages rebuild again. Run on this machine through the ledger, or in the site for a path; kept
+  // off the chat door.
+  "cache.purge": {
+    level: "change",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // An agent's request for a new API key: making a key hands control over, so it is critical, and
   // each approved run makes another. Only a site makes keys, under the sign-in its door resolved.
   "api-keys.request": {

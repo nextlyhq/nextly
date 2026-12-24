@@ -151,4 +151,10 @@ export interface FlushOutcome {
    * retry, and lost if it stops first. Absent when there are none.
    */
   keptInProcess?: string[];
+  /**
+   * The paths it could not revalidate, after a retry. A path carries no tag to hand off, so a
+   * write's tags beside it still expire its reads; a caller that revalidates a path alone, as a
+   * purge of one page does, has nothing else to say it happened. Absent when there are none.
+   */
+  failedPaths?: string[];
 }
