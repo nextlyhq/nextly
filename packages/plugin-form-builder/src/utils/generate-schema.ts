@@ -722,6 +722,40 @@ function transformFieldValue(value: unknown, field: FormField): unknown {
   }
 
   switch (field.type) {
+    case "consent":
+      // The answer as stored, with the form's text rather than any the
+      // visitor sent.
+      return consentAnswerOf(value, field);
+
+    case "select":
+      // Ensure array for multi-select
+      if (field.allowMultiple) {
+        if (!Array.isArray(value)) {
+          return trimmedOther(value ? [value] : [], field);
+        }
+        return trimmedOther(value, field);
+      }
+      return value;
+
+    case "radio":
+      return trimmedOther(value, field);
+
+    default:
+      return coercedAnswer(field.type, value);
+  }
+}
+
+/**
+ * A built-in field's answer as kept, for the types whose answer reads
+ * nothing of the field but its type: a number from its text where it reads
+ * as one, a ticked box as true or false, a text trimmed; any other type's,
+ * and null or undefined, as given. Reads nothing outside itself: the
+ * plugin's page script carries it as written (`condition-script`), so a
+ * page reads each answer as the server keeps it.
+ */
+export function coercedAnswer(type: string, value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  switch (type) {
     case "number":
       // Coerce to number
       if (typeof value === "string") {
@@ -744,33 +778,17 @@ function transformFieldValue(value: unknown, field: FormField): unknown {
     case "textarea":
     case "hidden":
       // Trim strings
-      if (typeof value === "string") {
-        return value.trim();
-      }
-      return value;
-
-    case "consent":
-      // The answer as stored, with the form's text rather than any the
-      // visitor sent.
-      return consentAnswerOf(value, field);
-
-    case "select":
-      // Ensure array for multi-select
-      if (field.allowMultiple) {
-        if (!Array.isArray(value)) {
-          return trimmedOther(value ? [value] : [], field);
-        }
-        return trimmedOther(value, field);
-      }
-      return value;
-
-    case "radio":
-      return trimmedOther(value, field);
+      return typeof value === "string" ? value.trim() : value;
 
     default:
       return value;
   }
 }
+
+/** The functions here the page script carries as written. */
+export const ANSWER_RULES: readonly ((...args: never[]) => unknown)[] = [
+  coercedAnswer,
+];
 
 // ============================================================
 // Validation Helper

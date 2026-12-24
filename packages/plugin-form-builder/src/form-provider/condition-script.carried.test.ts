@@ -14,6 +14,8 @@ import {
   postedPicks,
 } from "../utils/other-choice";
 
+import { ANSWER_RULES, coercedAnswer } from "../utils/generate-schema";
+
 import { botCheckScriptRoute } from "./bot-check-script";
 import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
 
@@ -65,6 +67,44 @@ const GROUPS: [string, readonly Rule[], (run: Record<string, Rule>) => void][] =
             expect(
               (run.postedAnswer as typeof postedAnswer)(shape, values)
             ).toEqual(postedAnswer(shape, values));
+          }
+        }
+      },
+    ],
+    [
+      "an answer coerced by its field's type (utils/generate-schema)",
+      ANSWER_RULES,
+      run => {
+        const values: unknown[] = [
+          "12.5",
+          "x",
+          "on",
+          "1",
+          "no",
+          "  t  ",
+          3,
+          true,
+          null,
+          undefined,
+          ["a"],
+        ];
+        for (const type of [
+          "number",
+          "checkbox",
+          "text",
+          "email",
+          "phone",
+          "url",
+          "textarea",
+          "hidden",
+          "date",
+          "radio",
+        ]) {
+          for (const value of values) {
+            expect(
+              (run.coercedAnswer as typeof coercedAnswer)(type, value),
+              `${type} ${JSON.stringify(value)}`
+            ).toEqual(coercedAnswer(type, value));
           }
         }
       },

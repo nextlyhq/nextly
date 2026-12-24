@@ -42,6 +42,7 @@ import {
   CONDITION_RULES,
   fieldsHiddenByCondition,
 } from "../utils/evaluate-conditions";
+import { ANSWER_RULES, coercedAnswer } from "../utils/generate-schema";
 import { OTHER_CHOICE_RULES, postedPicks } from "../utils/other-choice";
 
 import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
@@ -90,6 +91,8 @@ const stripHtmlTags = ${String(stripHtmlTags)};
 const conditionPicks = ${carried(OTHER_CHOICE_RULES, postedPicks)};
 // A field's answer from its posted values: the server's own.
 const conditionPosted = ${carried(POSTED_ANSWER_RULES, postedAnswer)};
+// An answer coerced by its field's type: the server's own.
+const conditionCoerced = ${carried(ANSWER_RULES, coercedAnswer)};
 // The forms readied, kept here rather than marked on the page, as the
 // choices' part keeps its own; each is judged again as it is answered.
 const conditionForms = new Set();
@@ -149,23 +152,10 @@ function conditionValues(posted, name, type) {
 // then read by the kind of answer it gives (\`transformFormData\`).
 function conditionAnswer(type, values) {
   if (values.length === 0) return undefined;
-  const value = conditionPosted(type.shape, values);
-  switch (type.kind) {
-    case "number": {
-      if (typeof value !== "string") return value;
-      const number = parseFloat(value);
-      return Number.isNaN(number) ? value : number;
-    }
-    case "checkbox":
-      // A ticked box, as the server reads one: "on".
-      return true;
-    case "consent":
-      return { agreed: true, text: type.text };
-    case "text":
-      return typeof value === "string" ? stripHtmlTags(value) : value;
-    default:
-      return value;
-  }
+  const posted = conditionPosted(type.shape, values);
+  if (type.kind === "consent") return { agreed: true, text: type.text };
+  const value = conditionCoerced(type.type, posted);
+  return type.kind === "text" && typeof value === "string" ? stripHtmlTags(value) : value;
 }
 function conditionBlank(value) {
   return value === undefined || value === "" || (Array.isArray(value) && value.length === 0);

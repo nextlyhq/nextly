@@ -454,6 +454,8 @@ export type AnswerType = (
   readonly otherText?: string;
   /** How its posted values make its answer (`postedAnswer`). */
   readonly shape?: PostedShape;
+  /** The field's type, which its answer is coerced by (`coercedAnswer`). */
+  readonly type?: string;
 };
 
 /** Field types whose answer is kept trimmed. */
@@ -561,7 +563,14 @@ export function answerTypesOf(
       const described = describedOf(each);
       if (described === undefined) return [];
       return [
-        [each.name, { ...answerTypeOf(each), shape: postedShapeOf(described) }],
+        [
+          each.name,
+          {
+            ...answerTypeOf(each),
+            shape: postedShapeOf(described),
+            type: each.type,
+          },
+        ],
       ];
     })
   );
