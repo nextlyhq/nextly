@@ -77,9 +77,12 @@ export async function applyComponentReadAccess(
   componentFields: ComponentFieldMap,
   caller: ComponentReadCaller
 ): Promise<void> {
-  const judge = (declaredComponentDecides: boolean) =>
+  const judge = (
+    document: Record<string, unknown>,
+    declaredComponentDecides: boolean
+  ) =>
     forEachFieldGroupInstance(
-      entry,
+      document,
       fields,
       componentFields,
       ({ instance, slug }) =>
@@ -99,12 +102,80 @@ export async function applyComponentReadAccess(
         declaredComponentDecides,
         // A live read withholds what no rules can judge; a version keeps it.
         withholdMalformed: caller.declaredComponentDecides === true,
+        // A version's dynamic-zone blocks keep the types they were captured under.
+        liveZones: caller.declaredComponentDecides === true,
       }
     );
-  await judge(caller.declaredComponentDecides === true);
+  if (caller.declaredComponentDecides === true) {
+    await judge(entry, true);
+    return;
+  }
   // Also by the field group its field declares: a version may have been recorded when the field
-  // declared a different group.
-  if (caller.declaredComponentDecides !== true) await judge(true);
+  // declared a different group. Each judges the whole document as stored, on a copy of its own,
+  // and what either withholds is withheld, so neither's rules see the other's removals.
+  const byRecorded = structuredClone(entry);
+  const byDeclared = structuredClone(entry);
+  await judge(byRecorded, false);
+  await judge(byDeclared, true);
+  keepWhatBothKept(entry, byRecorded, byDeclared);
+}
+
+/**
+ * Remove from `value`, in place and at every depth, each field `one` or `other` lacks: two copies
+ * of it, each judged by read rules that remove fields and nothing else. A container held as JSON
+ * text is opened to be compared, and written back as text where something in it was removed.
+ */
+function keepWhatBothKept(
+  value: Record<string, unknown>,
+  one: Record<string, unknown>,
+  other: Record<string, unknown>
+): void {
+  for (const key of Object.keys(value)) {
+    if (!Object.hasOwn(one, key) || !Object.hasOwn(other, key)) {
+      delete value[key];
+      continue;
+    }
+    value[key] = keptOf(value[key], one[key], other[key]);
+  }
+}
+
+/** `value` with what `one` or `other` removed from it removed too (`keepWhatBothKept`). */
+function keptOf(value: unknown, one: unknown, other: unknown): unknown {
+  if (typeof value === "string") {
+    const opened = openedText(value);
+    if (opened === undefined) return value;
+    const kept = keptOf(opened, openedText(one), openedText(other));
+    return JSON.stringify(kept) === JSON.stringify(opened)
+      ? value
+      : JSON.stringify(kept);
+  }
+  // A copy may hold a container opened where the document holds its text, or the other way round.
+  const first = openedText(one);
+  const second = openedText(other);
+  if (Array.isArray(value)) {
+    return value.map((item: unknown, index) =>
+      keptOf(
+        item,
+        Array.isArray(first) ? first[index] : undefined,
+        Array.isArray(second) ? second[index] : undefined
+      )
+    );
+  }
+  if (isRecord(value) && isRecord(first) && isRecord(second)) {
+    keepWhatBothKept(value, first, second);
+  }
+  return value;
+}
+
+/** A container held as JSON text, opened; undefined for anything else. */
+function openedText(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    const opened: unknown = JSON.parse(value);
+    return Array.isArray(opened) || isRecord(opened) ? opened : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

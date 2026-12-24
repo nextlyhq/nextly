@@ -75,14 +75,16 @@ export function nameOf(field: FieldConfig): string | undefined {
 export function componentInstances(
   field: FieldConfig,
   value: unknown,
-  declaredComponentDecides: boolean
+  declaredComponentDecides: boolean,
+  /** Whether a dynamic zone's block is judged by the types the zone allows now; by default, as above. */
+  liveZone: boolean = declaredComponentDecides
 ): { slug: string | null; instance: Record<string, unknown> }[] {
   const { single, many } = extractFieldGroupReferences(field);
   const allowed = fieldGroupSlugList(field);
   return rowsOf(value).flatMap(instance =>
     judgingSlugs(readFieldGroupType(instance), {
       single,
-      zone: declaredComponentDecides && many !== undefined ? allowed : null,
+      zone: liveZone && many !== undefined ? allowed : null,
       declaredComponentDecides,
     }).map(slug => ({ slug, instance }))
   );
@@ -163,6 +165,12 @@ export async function forEachFieldGroupInstance(
      * the save, which refuses it as invalid.
      */
     withholdMalformed?: boolean;
+    /**
+     * Whether a dynamic zone's block is judged by the types the zone allows now, withheld whole
+     * where it allows none of them; by default where `declaredComponentDecides`. A version's block
+     * keeps the type it was captured under, which may be one the zone no longer offers.
+     */
+    liveZones?: boolean;
   }
 ): Promise<void> {
   await walkLevel(entry, fields, false, new WeakSet(), undefined);
@@ -251,7 +259,8 @@ export async function forEachFieldGroupInstance(
     for (const { slug, instance } of componentInstances(
       field,
       instances,
-      options.declaredComponentDecides
+      options.declaredComponentDecides,
+      options.liveZones ?? options.declaredComponentDecides
     )) {
       if (slug === null) {
         withholdWhole(instance);

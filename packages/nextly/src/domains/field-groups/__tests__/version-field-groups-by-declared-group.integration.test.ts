@@ -18,6 +18,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
+import { buildClaims } from "../../../auth/jwt/claims";
+import { signAccessToken } from "../../../auth/jwt/sign";
 import {
   defineCollection,
   defineFieldGroup,
@@ -35,7 +37,8 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import type { ServiceContainer } from "../../../services";
+import { createDynamicHandlers } from "../../../routeHandler";
+import { ServiceContainer } from "../../../services/index";
 import {
   fieldGroupTypeKeys,
   readFieldGroupType,
@@ -47,6 +50,12 @@ const WRITER = "declared-group-writer";
 const MAKER = "declared-group-maker";
 const notTheWriter = ({ user }: { user?: { id?: string } | null }) =>
   user?.id !== WRITER;
+/** Shown unless its instance is private: a rule that reads a sibling. */
+const unlessPrivate = ({ data }: { data?: Record<string, unknown> }) =>
+  data?.visibility !== "private";
+/** Shown where its instance's secret says so: a rule that reads a sibling withheld from the writer. */
+const whereAllowed = ({ data }: { data?: Record<string, unknown> }) =>
+  data?.secret === "allowed";
 /** An instance claiming `slug` under every spelling of the type key. */
 const claiming = (slug: string): Doc =>
   Object.fromEntries(fieldGroupTypeKeys.map(key => [key, slug]));
@@ -116,6 +125,16 @@ describeEachDialect("a version's field groups", dialect => {
               }),
               fieldGroup({ name: "banner", component: "hero" }),
               fieldGroup({ name: "legacy", component: "former" }),
+              fieldGroup({ name: "screened", component: "screen" }),
+              fieldGroup({ name: "screenCover", component: "screen_cover" }),
+              fieldGroup({ name: "listed", component: "listing" }),
+              fieldGroup({ name: "listingCover", component: "listing_cover" }),
+              fieldGroup({ name: "gated", component: "gate" }),
+              fieldGroup({
+                name: "blocks",
+                components: ["hero"],
+                repeatable: true,
+              }),
             ],
           }),
         ],
@@ -130,6 +149,42 @@ describeEachDialect("a version's field groups", dialect => {
           defineFieldGroup({
             slug: "hero",
             fields: [text({ name: "label" }), text({ name: "note" })],
+          }),
+          // Two pairs of groups, each with a rule that reads a sibling the other's rules withhold.
+          defineFieldGroup({
+            slug: "screen",
+            fields: [
+              text({ name: "visibility" }),
+              text({ name: "note", access: { read: unlessPrivate } }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "screen_cover",
+            fields: [
+              text({ name: "visibility", access: { read: notTheWriter } }),
+              text({ name: "note" }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "listing",
+            fields: [
+              text({ name: "visibility", access: { read: notTheWriter } }),
+              text({ name: "note" }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "listing_cover",
+            fields: [
+              text({ name: "visibility" }),
+              text({ name: "note", access: { read: unlessPrivate } }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "gate",
+            fields: [
+              text({ name: "secret", access: { read: notTheWriter } }),
+              text({ name: "label", access: { read: whereAllowed } }),
+            ],
           }),
           // The group a field used to declare, for a version recorded under it.
           defineFieldGroup({
@@ -169,6 +224,51 @@ describeEachDialect("a version's field groups", dialect => {
       vi.unstubAllEnvs();
       await rm(basePath, { recursive: true, force: true });
     });
+
+    /** Requests by `person` signed in, with a session as the admin sends it, not a key. */
+    async function sessionRequests(person: string) {
+      const role = await new ServiceContainer(
+        t.adapter
+      ).roles.ensureSuperAdminRole();
+      const token = await signAccessToken(
+        buildClaims({
+          userId: person,
+          email: `${person}@declared-group.test`,
+          name: person,
+          image: null,
+          roleIds: [String(role.id)],
+          sessionEpoch: 0,
+        }),
+        process.env.NEXTLY_SECRET ?? ""
+      );
+      const handlers = createDynamicHandlers();
+      const send = async (method: "GET", path: string) => {
+        const response = await handlers[method](
+          new Request(`http://localhost/api/${path}`, {
+            method,
+            headers: {
+              origin: "http://localhost",
+              cookie: `nextly_session=${token}`,
+            },
+          }),
+          {
+            params: Promise.resolve({ params: path.split("?")[0].split("/") }),
+          }
+        );
+        const json = (await response.json()) as Doc;
+        return {
+          status: response.status,
+          json,
+          doc: (json.item ?? json.data ?? json) as Doc,
+        };
+      };
+      const ok = async (answer: ReturnType<typeof send>): Promise<Doc> => {
+        const { status, json } = await answer;
+        expect(status, JSON.stringify(json)).toBeLessThan(300);
+        return (json.item ?? json.data ?? json) as Doc;
+      };
+      return { send, ok };
+    }
 
     /** A document the maker saved with `note`, and its address. */
     async function made(kind: Kind, collection = "priced"): Promise<string> {
@@ -215,7 +315,7 @@ describeEachDialect("a version's field groups", dialect => {
     async function shown(kind: Kind, path: string) {
       const out: Record<string, (Doc | undefined)[]> = {};
       for (const [who, reader] of [
-        ["person", await documentRequests(t, WRITER)],
+        ["person", await sessionRequests(WRITER)],
         ["read-only key", await documentRequests(t, WRITER, "read-only")],
       ] as const) {
         const versions = await storedVersions(path);
@@ -291,12 +391,11 @@ describeEachDialect("a version's field groups", dialect => {
       120_000
     );
 
-    /** Version `n` of `path` as stored, recorded under `slug` and with `more` laid on its pricing. */
-    async function recordedUnder(
+    /** Version `n` of `path` as stored, changed by `edit` and written back. */
+    async function editedVersion(
       path: string,
       n: number,
-      slug: string,
-      more: Doc = {}
+      edit: (snapshot: Doc) => void
     ) {
       const rows = (await t.adapter.select(
         "nextly_versions" as never,
@@ -312,21 +411,32 @@ describeEachDialect("a version's field groups", dialect => {
       const snapshot = (
         asText ? JSON.parse(row.snapshot as string) : row?.snapshot
       ) as Doc;
-      // The group a version holds may be recorded as its column's JSON text.
-      const detailsAsText = typeof snapshot.details === "string";
-      const details = (
-        detailsAsText
-          ? JSON.parse(snapshot.details as string)
-          : snapshot.details
-      ) as Doc;
-      Object.assign(one(details.pricing) as Doc, claiming(slug), more);
-      snapshot.details = detailsAsText ? JSON.stringify(details) : details;
+      edit(snapshot);
       await t.adapter.update(
         "nextly_versions" as never,
         { snapshot: asText ? JSON.stringify(snapshot) : snapshot } as never,
         { and: [{ column: "id", op: "=", value: row?.id }] } as never
       );
     }
+
+    /** Version `n` of `path`, its pricing recorded under `slug` and with `more` laid on it. */
+    const recordedUnder = (
+      path: string,
+      n: number,
+      slug: string,
+      more: Doc = {}
+    ) =>
+      editedVersion(path, n, snapshot => {
+        // The group a version holds may be recorded as its column's JSON text.
+        const detailsAsText = typeof snapshot.details === "string";
+        const details = (
+          detailsAsText
+            ? JSON.parse(snapshot.details as string)
+            : snapshot.details
+        ) as Doc;
+        Object.assign(one(details.pricing) as Doc, claiming(slug), more);
+        snapshot.details = detailsAsText ? JSON.stringify(details) : details;
+      });
 
     it("restores by the group its field declares", async () => {
       const path = await made("entry", "priced_drafts");
@@ -368,6 +478,92 @@ describeEachDialect("a version's field groups", dialect => {
       expect(read?.caption).toBe("c");
       expect(read?.label).toBe("a");
       expect(read?.note).toBeUndefined();
+    }, 120_000);
+
+    it.each([
+      ["screened", "screen_cover"],
+      ["listed", "listing_cover"],
+    ] as const)(
+      "a version's field rules see the whole instance: %s",
+      async (field, recorded) => {
+        const maker = await documentRequests(t, MAKER);
+        const created = await maker.ok(
+          maker.send("POST", "collections/priced_drafts/entries", {
+            title: "one",
+            [field]: { visibility: "private", note: NOTE },
+            status: "published",
+          })
+        );
+        const path = `collections/priced_drafts/entries/${String(created.id)}`;
+        const [first] = await storedVersions(path);
+        await editedVersion(path, Number(first.n), snapshot => {
+          Object.assign(one(snapshot[field]) as Doc, claiming(recorded));
+        });
+        const writer = await documentRequests(t, WRITER);
+        const version = await writer.ok(
+          writer.send("GET", `${path}/versions/${String(first.n)}`)
+        );
+        const read = one((version.snapshot as Doc)[field]);
+        // Each group's rule on the note reads the instance as stored, its private visibility included.
+        expect(read?.note).toBeUndefined();
+        expect(read?.visibility).toBeUndefined();
+      },
+      120_000
+    );
+
+    it("a version's field rules see the whole instance: one group", async () => {
+      const maker = await documentRequests(t, MAKER);
+      const created = await maker.ok(
+        maker.send("POST", "collections/priced_drafts/entries", {
+          title: "one",
+          gated: { secret: "allowed", label: "shown" },
+          status: "published",
+        })
+      );
+      const path = `collections/priced_drafts/entries/${String(created.id)}`;
+      const [first] = await storedVersions(path);
+      const writer = await sessionRequests(WRITER);
+      const version = await writer.ok(
+        writer.send("GET", `${path}/versions/${String(first.n)}`)
+      );
+      const read = one((version.snapshot as Doc).gated);
+      // The label's rule reads the secret as stored, though the secret itself is withheld.
+      expect(read?.secret).toBeUndefined();
+      expect(read?.label).toBe("shown");
+    }, 120_000);
+
+    it("reads a version's block of a type its field no longer offers", async () => {
+      const maker = await documentRequests(t, MAKER);
+      const created = await maker.ok(
+        maker.send("POST", "collections/priced_drafts/entries", {
+          title: "one",
+          blocks: [{ ...claiming("hero"), label: "x" }],
+          status: "published",
+        })
+      );
+      const path = `collections/priced_drafts/entries/${String(created.id)}`;
+      const [first] = await storedVersions(path);
+      // As blocks captured when the field offered `former` and `screen_cover` too.
+      await editedVersion(path, Number(first.n), snapshot => {
+        const [block] = snapshot.blocks as Doc[];
+        for (const key of fieldGroupTypeKeys) delete block[key];
+        Object.assign(block, claiming("former"), { caption: "c" });
+        (snapshot.blocks as Doc[]).push({
+          ...claiming("screen_cover"),
+          visibility: "private",
+          note: "n",
+        });
+      });
+      const writer = await sessionRequests(WRITER);
+      const version = await writer.ok(
+        writer.send("GET", `${path}/versions/${String(first.n)}`)
+      );
+      const [block, covered] = (version.snapshot as Doc).blocks as Doc[];
+      expect(block?.caption).toBe("c");
+      expect(block?.label).toBe("x");
+      // Judged by its own type's rules.
+      expect(covered?.note).toBe("n");
+      expect(covered?.visibility).toBeUndefined();
     }, 120_000);
   });
 });
