@@ -4,7 +4,6 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { ExtensionSchema } from "../../extension/build-extension-schema";
 import type {
   NextlySchemaSnapshot,
   Operation,
@@ -72,33 +71,6 @@ const live: NextlySchemaSnapshot = { tables: [liveTable] };
 const desired: NextlySchemaSnapshot = {
   tables: [{ name: POSTS, columns: [headline], indexes: [ownIndex] }],
 };
-
-/** A compiled schema in which only `ids` add an element to the posts table. */
-function schemaFrom(
-  ids: readonly string[]
-): Pick<
-  ExtensionSchema,
-  "owners" | "elementOwners" | "entityColumns" | "entityIndexes"
-> {
-  return {
-    owners: new Map(),
-    elementOwners: new Map(),
-    entityColumns: new Map([
-      [
-        POSTS,
-        ids.map(id => ({
-          key: `${id}Col`,
-          name: `${id}_col`,
-          kind: "shortText" as const,
-          nullable: true,
-          hidden: true,
-          contributedBy: { kind: "plugin" as const, id },
-        })),
-      ],
-    ]),
-    entityIndexes: new Map(),
-  };
-}
 
 describe("contributedElements", () => {
   it("reads both records: element owners and an entity table's hidden columns, enum checks and indexes", () => {
