@@ -349,6 +349,55 @@ interface StoredField {
   options?: unknown;
 }
 
+/**
+ * Whether a stored field's values are kept per language on a Single that is
+ * (or is not) translated, by the one rule storage uses. Only the members that
+ * rule reads are handed to it, each where it has the type the rule expects.
+ */
+function fieldLocalized(field: StoredField, singleLocalized: boolean): boolean {
+  return isFieldLocalized(
+    {
+      type: field.type,
+      name: field.name ?? "",
+      ...(typeof field.localized === "boolean"
+        ? { localized: field.localized }
+        : {}),
+      ...(typeof field.virtual === "boolean" ? { virtual: field.virtual } : {}),
+      options: field.options,
+    },
+    singleLocalized
+  );
+}
+
+/** A stored relation target, where it is one slug or a list of them. */
+function relationTargetOf(value: unknown): string | string[] | undefined {
+  if (typeof value === "string") return value;
+  return Array.isArray(value) && value.every(slug => typeof slug === "string")
+    ? value
+    : undefined;
+}
+
+/**
+ * The optional details of a stored field this surface publishes, each only
+ * where it holds the type declared for it: a contributed field type may store
+ * anything under these names. An absent detail stays absent: writing
+ * `undefined` would put the key in `Object.keys` and in an `in` check while
+ * the type says the member is optional.
+ */
+function optionalDetailsOf(
+  field: StoredField
+): Pick<SerializedFieldConfig, "name" | "label" | "required" | "relationTo"> {
+  const target = relationTargetOf(field.relationTo);
+  return {
+    ...(field.name === undefined ? {} : { name: field.name }),
+    ...(typeof field.label === "string" ? { label: field.label } : {}),
+    ...(typeof field.required === "boolean"
+      ? { required: field.required }
+      : {}),
+    ...(target === undefined ? {} : { relationTo: target }),
+  };
+}
+
 function toSerializedField(
   field: StoredField,
   singleLocalized: boolean
@@ -361,35 +410,9 @@ function toSerializedField(
   // published because it appears here, not because nobody excluded it.
   const serialized: SerializedFieldConfig = {
     type: field.type,
-    localized: isFieldLocalized(
-      {
-        type: field.type,
-        name: field.name ?? "",
-        ...(typeof field.localized === "boolean"
-          ? { localized: field.localized }
-          : {}),
-        ...(typeof field.virtual === "boolean"
-          ? { virtual: field.virtual }
-          : {}),
-        options: field.options,
-      },
-      singleLocalized
-    ),
+    localized: fieldLocalized(field, singleLocalized),
+    ...optionalDetailsOf(field),
   };
-  // Assigned conditionally so an absent name stays absent. Writing `undefined`
-  // would put the key in `Object.keys` and in a `in` check while the type says
-  // the member is optional. Each detail is published only where it holds the
-  // type declared for it, since a contributed field type may store anything.
-  if (field.name !== undefined) serialized.name = field.name;
-  if (typeof field.label === "string") serialized.label = field.label;
-  if (typeof field.required === "boolean") serialized.required = field.required;
-  const target = field.relationTo;
-  if (
-    typeof target === "string" ||
-    (Array.isArray(target) && target.every(slug => typeof slug === "string"))
-  ) {
-    serialized.relationTo = target;
-  }
   const nested = field.fields;
   if (typeHasNestedFields(field.type) && Array.isArray(nested)) {
     // A nested field is translated by its own flag under the same Single.

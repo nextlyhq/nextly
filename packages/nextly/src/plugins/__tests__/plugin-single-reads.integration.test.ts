@@ -30,6 +30,7 @@ import {
 import { grantPublic } from "../../__tests__/helpers/public-role";
 import { defineSingle, text } from "../../config";
 import { calculateSchemaHash } from "../../domains/schema/services/schema-hash";
+import type { HookHandler } from "../../hooks/types";
 import { definePlugin } from "../../plugins";
 import type { AuthUserId } from "../../types/auth";
 import type { PluginSinglesService } from "../plugin-singles";
@@ -68,7 +69,7 @@ describe.each(getConfiguredTestDialects())(
     let t: TestNextly;
     let singles: PluginSinglesService;
     /** The staff Single's read hook, which every read it answers must run. */
-    const afterRead = vi.fn(async (ctx: { data: unknown }) => ctx.data);
+    const afterRead = vi.fn<HookHandler>(async context => context.data);
 
     const probe = definePlugin({
       name: "@acme/single-reader",

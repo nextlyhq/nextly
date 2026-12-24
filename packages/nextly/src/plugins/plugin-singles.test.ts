@@ -5,7 +5,11 @@ import type { SingleEntryService } from "../domains/singles/services/single-entr
 import { SingleRegistryService } from "../domains/singles/services/single-registry-service";
 import type { Logger } from "../shared/types";
 import { createPluginContext, PLUGIN_SERVICE_NAMES } from "./plugin-context";
-import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
+import {
+  type SerializedFieldConfig,
+  toPluginSingleRecord,
+  wrapSinglesForPlugin,
+} from "./plugin-singles";
 
 /**
  * The content service, for a test that only lists: asked for, it fails the
@@ -527,7 +531,35 @@ describe("pagination passes through to the registry", () => {
 describe("a listed Single's record beside a collection's", () => {
   // The same field definitions, as a collection's record gives them (its
   // stored `FieldDefinition`s, verbatim) and as a Single's record gives them.
-  const FIELDS = [
+  /** A field as a collection's record gives it: its stored definition. */
+  interface StoredFieldDef {
+    name: string;
+    type: string;
+    label?: string;
+    required?: boolean;
+    localized?: boolean;
+    relationTo?: string | string[];
+    fields?: StoredFieldDef[];
+  }
+
+  /** The details both records give a field, side by side. */
+  const details = ({
+    name,
+    type,
+    label,
+    required,
+    localized,
+    relationTo,
+  }: SerializedFieldConfig | StoredFieldDef) => ({
+    name,
+    type,
+    label,
+    required,
+    localized,
+    relationTo,
+  });
+
+  const FIELDS: StoredFieldDef[] = [
     {
       name: "title",
       type: "text",
@@ -584,30 +616,17 @@ describe("a listed Single's record beside a collection's", () => {
   it("gives every field the details a collection's record gives it", () => {
     const record = toPluginSingleRecord(singleRow());
 
-    const pairs: Array<[Record<string, unknown>, Record<string, unknown>]> = [];
+    const pairs: Array<[SerializedFieldConfig, StoredFieldDef]> = [];
     record.fields.forEach((field, index) => {
-      pairs.push([field as Record<string, unknown>, FIELDS[index]!]);
+      const stored = FIELDS[index]!;
+      pairs.push([field, stored]);
       (field.fields ?? []).forEach((child, childIndex) => {
-        pairs.push([
-          child as Record<string, unknown>,
-          (FIELDS[index]!.fields ?? [])[childIndex]!,
-        ]);
+        pairs.push([child, (stored.fields ?? [])[childIndex]!]);
       });
     });
     expect(pairs).toHaveLength(5);
     for (const [published, stored] of pairs) {
-      for (const detail of [
-        "name",
-        "type",
-        "label",
-        "required",
-        "localized",
-        "relationTo",
-      ]) {
-        expect(published[detail], `${String(stored.name)}.${detail}`).toEqual(
-          stored[detail]
-        );
-      }
+      expect(details(published), stored.name).toEqual(details(stored));
     }
   });
 
