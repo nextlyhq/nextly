@@ -29,6 +29,7 @@ import {
   SYSTEM_WRITE_POLICY,
 } from "../domains/auth/system-write-policy";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { EmailProviderService } from "../services/email/email-provider-service";
 
 import { readJsonBody } from "./read-json-body";
@@ -114,7 +115,7 @@ export const GET = withErrorHandler(
  * Response: `{ "data": EmailProvider }`; created provider with masked
  * configuration. Status 201.
  */
-export const POST = withErrorHandler(
+const handlePost = withErrorHandler(
   async (request: Request): Promise<Response> => {
     // The permission check already RESOLVES the caller; this handler discarded
     // it. These standalone handlers are a published surface an app may mount
@@ -146,3 +147,6 @@ export const POST = withErrorHandler(
     });
   }
 );
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);

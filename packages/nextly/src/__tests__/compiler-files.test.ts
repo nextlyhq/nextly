@@ -50,10 +50,12 @@ try {
   await vitest.close();
 }`;
   // Without this run's own Vitest variables, so the child resolves the config
-  // as a fresh run would.
-  const env = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST"))
-  );
+  // as a fresh run would. A copy of the environment, keeping its declared type,
+  // with those variables deleted from it.
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of Object.keys(env)) {
+    if (name.startsWith("VITEST")) delete env[name];
+  }
   const result = spawnSync(
     process.execPath,
     ["--input-type=module", "-e", script],
