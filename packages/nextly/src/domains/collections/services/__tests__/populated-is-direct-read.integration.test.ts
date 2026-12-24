@@ -4,9 +4,10 @@
  * remains: its field-group values, its translated values, its field rules'
  * answers, and what its hooks return, from code, stored and field-level.
  *
- * Its collection's `afterRead` hooks run for it once per read and language,
- * however many fields reach it, and are told they run for a populated
- * document (`populated`), which a direct read never tells them.
+ * Its `afterRead` hooks, from code, stored and field-level, run for it once
+ * per read and language, however many fields reach it, and each is told it
+ * runs for a populated document (`populated`), which a direct read never
+ * tells them.
  *
  * An editor who asks to see working drafts gets a populated document's
  * working draft where a direct read with the same ask shows it; a visitor
@@ -155,12 +156,12 @@ describe.each(getConfiguredTestDialects())(
                 localized: false,
                 hooks: {
                   afterRead: [
-                    ({ data, collection }) => {
+                    ({ data, collection, populated }) => {
                       calls.push({
                         hook: "field",
                         collection,
                         ids: docsOf(data).map(doc => doc.id),
-                        populated: undefined,
+                        populated,
                       });
                       return FIELD_STAMP;
                     },
@@ -285,7 +286,7 @@ describe.each(getConfiguredTestDialects())(
             hook: "stored",
             collection: context.collection,
             ids: docs.map(doc => doc.id),
-            populated: undefined,
+            populated: context.populated,
           });
           // Stamped in place: an `undefined` answer keeps the data it was handed.
           for (const doc of docs) doc.storedStamp = STORED_STAMP;
@@ -470,19 +471,26 @@ describe.each(getConfiguredTestDialects())(
         depth: 1,
       });
       // The first target is reached through `one` and `many`, the second
-      // through `many` alone: each is handed to each hook once.
+      // through `many` alone: each is handed to each hook once, and every
+      // hook is told the document is a populated one.
+      const hooks = ["code", "stored", "field"] as const;
       for (const id of [ids.first, ids.second]) {
-        for (const hook of ["code", "stored", "field"] as const) {
-          expect(callsFor(hook, id), `${hook} hook, ${id}`).toHaveLength(1);
+        for (const hook of hooks) {
+          const made = callsFor(hook, id);
+          expect(made, `${hook} hook, ${id}`).toHaveLength(1);
+          expect(made[0]?.populated, `${hook} hook, ${id}`).toBe(true);
         }
-        expect(callsFor("code", id)[0]?.populated).toBe(true);
       }
 
-      // A direct read of the same document is not told it is populated.
+      // A direct read of the same document runs each hook and tells none of
+      // them it is populated.
       calls.length = 0;
       await read(TARGETS, ids.first, { ...callers.visitor, locale: "en" });
-      expect(callsFor("code", ids.first)).toHaveLength(1);
-      expect(callsFor("code", ids.first)[0]?.populated).toBeUndefined();
+      for (const hook of hooks) {
+        const made = callsFor(hook, ids.first);
+        expect(made, `${hook} hook`).toHaveLength(1);
+        expect(made[0]?.populated, `${hook} hook`).toBeUndefined();
+      }
     });
 
     it("gives a visitor the published version, as a direct read does", async () => {

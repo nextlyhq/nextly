@@ -294,7 +294,9 @@ export interface HookContext<T = any> extends HookLanguageContext {
    * directly; absent otherwise. A populated document is what a direct read of
    * it returns, so its collection's hooks run for it too, once per read and
    * language however many fields reach it; a hook that should not run there
-   * returns early on this. Set by the core alone.
+   * returns early on this. Set by the core alone. A stored hook's context
+   * extends this one and carries it the same way, and a field hook's has its
+   * own ({@link FieldHookContext.populated}).
    */
   populated?: true;
 
@@ -518,6 +520,14 @@ export interface FieldHookContext<T = unknown> extends HookLanguageContext {
 
   /** @experimental As {@link HookContext.principal}. */
   principal?: Principal;
+
+  /**
+   * @experimental As {@link HookContext.populated}: `true` on the `afterRead`
+   * hook of a field of a document a read populated through a relationship,
+   * absent otherwise, so a field hook can tell the two reads apart as a
+   * collection's hook does.
+   */
+  populated?: true;
 }
 
 /**
