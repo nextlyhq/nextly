@@ -2621,8 +2621,8 @@ jobs:
   # production specs and their harness, the playground's Next config, start
   # script and instrumentation, `nextly`'s Next config helpers and cache
   # handlers, or this workflow. Or when a person asks with the
-  # `ci:production-e2e` label, read from the pull request's next push. A change
-  # elsewhere that breaks it is still caught on the push after the merge.
+  # `ci:production-e2e` label, read from the next push after it is added. A
+  # change elsewhere that breaks it is still caught on the push after the merge.
   #
   # Kept to those paths because runners are shared and pull request runs
   # already queue: measured on 24 Dec 2026, the job took 3.7 minutes median and
