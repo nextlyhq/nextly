@@ -209,6 +209,15 @@ function enumerateWrites(): RoutedWrite[] {
         ? []
         : frontier.flatMap(params => longerPrefixes(params, words));
   }
+  // The operations table's own rows, each asked at its path with an id for every value: the
+  // router answers them from that table, and growing a segment at a time from the root does
+  // not reach the deepest of them (a suggestion's accept: seven segments, three ids).
+  for (const operation of REST_OPERATIONS) {
+    noteWrites(
+      operation.path.map(part => (isValueSegment(part) ? ID : part)),
+      found
+    );
+  }
   return [...found.values()];
 }
 
