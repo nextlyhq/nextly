@@ -459,7 +459,10 @@ describe("a scaffold inside a workspace", () => {
   async function run(
     args: string[],
     agent: string
-  ): Promise<{ code: number; installs: { manager: string; cwd: string }[] }> {
+  ): Promise<{
+    code: number;
+    installs: { manager: string; args: string[]; cwd: string }[];
+  }> {
     const work = join(repo, "apps");
     await mkdir(work, { recursive: true });
     captureConsole();
@@ -533,9 +536,15 @@ describe("a scaffold inside a workspace", () => {
     const yaml = await read("pnpm-workspace.yaml");
     expect(yaml).toContain('  - "apps/site"');
     expect(yaml).toContain("better-sqlite3");
+    // The scaffold's whole native-build set, its template's ESLint resolver
+    // included: pnpm 11 refuses an install with a build left unapproved.
+    expect(yaml).toContain("unrs-resolver");
     expect(installs).toEqual([
       expect.objectContaining({ manager: "pnpm", cwd: repo }),
     ]);
+    // Recursive, so a root that sets `recursiveInstall: false` still
+    // installs the member it just took in.
+    expect(installs[0]?.args).toEqual(["install", "--recursive"]);
     expect(existsSync(join(repo, "apps/site/pnpm-workspace.yaml"))).toBe(false);
     expect(git(["log", "--format=%H"], repo)).toBe(history);
   });
