@@ -4,11 +4,12 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { isSanitizedFieldType } from "../handlers/prepare-submission";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import { BUILT_IN_FORM_FIELD_TYPES, type AnyFormField } from "../types";
 import { BUILT_IN_VISITOR_WORDS } from "../utils/visitor-words";
 
-import { describeField, FIELD_KINDS } from "./describe-fields";
+import { answerTypesOf, describeField, FIELD_KINDS } from "./describe-fields";
 
 const field = (type: string, extra: object = {}): AnyFormField =>
   ({ type, name: `${type}-answer`, label: `A ${type}`, ...extra }) as never;
@@ -230,6 +231,31 @@ describe("the plugin's field types, described", () => {
       "forms-required-said": "obligatorio",
     });
     expect(days({})?.provider).not.toHaveProperty("forms-required");
+  });
+
+  it("tells the page which answers the server cleans of markup, by the server's own rule", () => {
+    // Must-be-found: the server cleans some types and not others.
+    expect(BUILT_IN_FORM_FIELD_TYPES.some(isSanitizedFieldType)).toBe(true);
+    expect(BUILT_IN_FORM_FIELD_TYPES.every(isSanitizedFieldType)).toBe(false);
+    const stored = BUILT_IN_FORM_FIELD_TYPES.map(type => field(type));
+    const reader = field("text", {
+      name: "reader",
+      conditionalLogic: {
+        enabled: true,
+        action: "show",
+        operator: "OR",
+        conditions: stored.map(each => ({
+          field: each.name,
+          comparison: "isNotEmpty",
+        })),
+      },
+    });
+    const types = answerTypesOf(reader, stored, each => describeField(each));
+    for (const each of stored) {
+      expect(types?.[each.name]?.clean === true, each.type).toBe(
+        isSanitizedFieldType(each.type)
+      );
+    }
   });
 
   it("describes no type another plugin added, which no plain control draws", () => {

@@ -18,6 +18,7 @@ import type {
 } from "@nextlyhq/plugin-sdk/blocks";
 
 import { hiddenPrefillOf } from "../config/hidden-prefill";
+import { isSanitizedFieldType } from "../handlers/prepare-submission";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
 import { pickLimitsOf, pickRuleWords } from "../utils/choice-limits";
@@ -434,44 +435,34 @@ function requiredWhileShown(
 }
 
 /**
- * The kind of answer a field gives a condition, as the server reads a post
- * of it (`transformFormData`): a number, a ticked box, a consent with the
- * words agreed to, several picks or files, a trimmed text, or the value as
- * sent. `stored` for a hidden field whose value is, or may be, the stored
- * form's, which a page never has.
+ * How the plugin's page script reads a field's answer for a condition, each
+ * part the server's own rule: how its posted values make it (`shape`,
+ * `postedAnswer`), its "Other" choice (`postedPicks`), its type, which its
+ * answer is coerced by (`coercedAnswer`, or `consentAnswerOf` with the
+ * words agreed to), and whether the server cleans it of markup (`clean`).
+ * `stored` for a hidden field whose value is, or may be, the stored form's,
+ * which a page never has.
  */
-export type AnswerType = (
-  | { readonly kind: "number" | "checkbox" | "many" | "files" | "text" }
-  | { readonly kind: "consent"; readonly text?: string }
-  | { readonly kind: "plain" | "stored" }
-) & {
-  /**
-   * For a field offering Other: its tick's value and the name its box's
-   * words post under, which the server folds into the answer
-   * (`postedPicks`).
-   */
+export interface AnswerType {
+  readonly type: string;
+  readonly shape: PostedShape;
+  readonly clean?: true;
+  /** A consent's words. */
+  readonly text?: string;
+  /** For a field offering Other: its tick's value, and its box's name. */
   readonly other?: string;
   readonly otherText?: string;
-  /** How its posted values make its answer (`postedAnswer`). */
-  readonly shape?: PostedShape;
-  /** The field's type, which its answer is coerced by (`coercedAnswer`). */
-  readonly type?: string;
-};
+  readonly stored?: true;
+}
 
-/** Field types whose answer is kept trimmed. */
-const TRIMMED: ReadonlySet<string> = new Set([
-  "text",
-  "email",
-  "phone",
-  "url",
-  "textarea",
-]);
+/** A field as stored, read for what its answer is. */
+type StoredField = Record<string, unknown>;
 
 /**
  * Whether a hidden field has a stored value its post falls back to, as the
  * server reads one (`storedHiddenOf`). An empty one reads as no answer.
  */
-function storedFallback(raw: Record<string, unknown>): boolean {
+function storedFallback(raw: StoredField): boolean {
   const value = raw.defaultValue;
   return (
     (typeof value === "number" && Number.isFinite(value)) ||
@@ -479,56 +470,35 @@ function storedFallback(raw: Record<string, unknown>): boolean {
   );
 }
 
-/** A field as stored, read for what its answer is. */
-type StoredField = Record<string, unknown>;
-
-/** A consent's answer: agreed, with the words agreed to where it has some. */
-function consentAnswerType(raw: StoredField): AnswerType {
-  const text = raw.agreementText;
-  return typeof text === "string"
-    ? { kind: "consent", text }
-    : { kind: "consent" };
-}
-
 /**
- * A hidden field's answer: the stored form's where it isn't filled from the
- * page, or is filled from it with a stored value to fall back to, which the
- * page is never given; otherwise the text the page fills it with.
+ * Whether a hidden field's answer is the stored form's: where it isn't
+ * filled from the page, or is with a stored value to fall back to, which
+ * the page is never given.
  */
-function hiddenAnswerType(raw: StoredField): AnswerType {
-  return {
-    kind:
-      hiddenPrefillOf(raw) === undefined || storedFallback(raw)
-        ? "stored"
-        : "text",
-  };
+function storedAnswer(raw: StoredField): boolean {
+  return (
+    raw.type === "hidden" &&
+    (hiddenPrefillOf(raw) === undefined || storedFallback(raw))
+  );
 }
 
-/** {@link AnswerType} by field type, where it is not a text's or as sent. */
-const ANSWER_TYPES: ReadonlyMap<string, (raw: StoredField) => AnswerType> =
-  new Map<string, (raw: StoredField) => AnswerType>([
-    ["number", () => ({ kind: "number" })],
-    ["checkbox", () => ({ kind: "checkbox" })],
-    ["consent", consentAnswerType],
-    [
-      "select",
-      raw => ({ kind: raw.allowMultiple === true ? "many" : "plain" }),
-    ],
-    ["file", raw => ({ kind: raw.multiple === true ? "files" : "plain" })],
-    ["hidden", hiddenAnswerType],
-  ]);
-
-/** {@link AnswerType} for one stored field. */
-function answerTypeOf(field: AnyFormField): AnswerType {
+/** {@link AnswerType} for one stored field, described as `described`. */
+function answerTypeOf(
+  field: AnyFormField,
+  described: FormFieldDescription
+): AnswerType {
   const raw = field as unknown as StoredField;
-  const own = ANSWER_TYPES.get(field.type);
-  const kind: AnswerType =
-    own !== undefined
-      ? own(raw)
-      : { kind: TRIMMED.has(field.type) ? "text" : "plain" };
-  return otherChoiceOf(field) === undefined
-    ? kind
-    : { ...kind, other: OTHER_VALUE, otherText: otherTextName(field.name) };
+  const text = raw.agreementText;
+  return {
+    type: field.type,
+    shape: postedShapeOf(described),
+    ...(isSanitizedFieldType(field.type) ? { clean: true } : {}),
+    ...(field.type === "consent" && typeof text === "string" ? { text } : {}),
+    ...(otherChoiceOf(field) === undefined
+      ? {}
+      : { other: OTHER_VALUE, otherText: otherTextName(field.name) }),
+    ...(storedAnswer(raw) ? { stored: true } : {}),
+  };
 }
 
 /**
@@ -562,16 +532,7 @@ export function answerTypesOf(
       if (!names.has(each.name)) return [];
       const described = describedOf(each);
       if (described === undefined) return [];
-      return [
-        [
-          each.name,
-          {
-            ...answerTypeOf(each),
-            shape: postedShapeOf(described),
-            type: each.type,
-          },
-        ],
-      ];
+      return [[each.name, answerTypeOf(each, described)]];
     })
   );
 }

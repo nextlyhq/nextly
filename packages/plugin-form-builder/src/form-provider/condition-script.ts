@@ -158,7 +158,7 @@ function conditionAnswer(type, values) {
   const posted = conditionPosted(type.shape, values);
   if (type.type === "consent") return conditionConsent(posted, { agreementText: type.text });
   const value = conditionCoerced(type.type, posted);
-  return type.kind === "text" && typeof value === "string" ? stripHtmlTags(value) : value;
+  return type.clean && typeof value === "string" ? stripHtmlTags(value) : value;
 }
 function conditionBlank(value) {
   return value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
@@ -252,7 +252,7 @@ function conditionServerOnly(fields) {
   const byName = new Map(fields.map(field => [field.name, field]));
   const left = new Set(
     fields
-      .filter(field => Object.values(field.types).some(type => type && type.kind === "stored") || conditionInLoop(field, byName))
+      .filter(field => Object.values(field.types).some(type => type && type.stored === true) || conditionInLoop(field, byName))
       .map(field => field.name)
   );
   for (let grew = true; grew; ) {
