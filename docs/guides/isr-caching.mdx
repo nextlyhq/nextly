@@ -468,6 +468,13 @@ starts in this file: the `nextly` and config imports and the last line,
 without `cachedRead` and its registration. Its reads are then cached with
 `unstable_cache`.
 
+While one request fills a `use cache` entry, another request reading the same
+key waits for that fill, so it gets the new value rather than starting a second
+render. It waits one second at most: past that it renders the value itself, and
+the fill no longer counts as under way, so a fill that hangs, or one on an
+instance frozen mid-fill, holds no page. Set the wait with
+[`cache.fillWaitMs`](/docs/configuration/nextly-config#cache).
+
 ## Revalidate profiles
 
 Next.js 16 asks your own code to call `revalidateTag` with a profile, and
