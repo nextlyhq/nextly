@@ -88,6 +88,25 @@ const withUnmigratedColumn = {
   },
 };
 
+/**
+ * The plugin as its first release shipped it: its first table, the one module
+ * that creates it, and the version that module ends at. A plugin declares the
+ * version its newest module ends at, so an earlier release is its earlier
+ * modules, never the current plugin stopped short.
+ */
+const firstRelease = {
+  ...shelfPlugin,
+  schemaVersion: 1,
+  contributes: {
+    ...shelfPlugin.contributes,
+    schema: {
+      ...shelfPlugin.contributes!.schema!,
+      tables: [books],
+      migrations: migrations.slice(0, 1),
+    },
+  },
+};
+
 describe("the fixture's modules", () => {
   it("are two, one table each, so a stopping point between them means something", () => {
     expect(migrations).toHaveLength(2);
@@ -164,11 +183,10 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("starts on an earlier release's modules, then takes the rest as the upgrade's run does", async () => {
-      // The plugin as the first release declared it: the version its first module ends at.
       current = await createTestNextly({
         ...on(dialect),
-        plugins: [{ ...shelfPlugin, schemaVersion: 1 }],
-        pluginMigrations: { through: { [SHELF_PLUGIN]: first } },
+        plugins: [firstRelease],
+        pluginMigrations: true,
       });
       expect(await current.adapter.tableExists("shelf__books")).toBe(true);
       expect(await current.adapter.tableExists("shelf__labels")).toBe(false);

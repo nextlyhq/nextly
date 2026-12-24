@@ -11,15 +11,15 @@
  *
  * which writes the next module to `./migrations` beside this file.
  */
-import { definePlugin } from "@nextlyhq/plugin-sdk";
+import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
 
 import { migrations } from "./migrations";
 import { books, labels, PREFIX } from "./schema";
 
 /** The name the migration ledger knows it by. */
-export const SHELF_PLUGIN = "shelf-fixture";
+export const SHELF_PLUGIN: string = "shelf-fixture";
 
-export const shelfPlugin = definePlugin({
+export const shelfPlugin: PluginDefinition = definePlugin({
   name: SHELF_PLUGIN,
   version: "0.0.0",
   nextly: "*",

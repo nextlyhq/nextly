@@ -122,12 +122,17 @@ helpers test the path an install takes:
   none of your modules is refused before anything is applied, and the refusal lists
   the modules the plugin has.
 - `createTestNextly`'s `pluginMigrations` option lays the database down first:
-  core's tables, then each plugin's modules through the same runner (stopping where
-  `through` says, keyed by plugin name), with the plugin recorded as installed. Then
-  it starts the instance as a production start does. The development push is off, so
-  the instance runs on the tables your modules made and nothing else. A plugin whose
-  `schemaVersion` is ahead of its applied modules is refused with
-  `PLUGIN_SCHEMA_BEHIND`, just as an install's start would refuse it.
+  core's tables, then each plugin's modules through the same runner, with the plugin
+  recorded as installed. Then it starts the instance as a production start does. The
+  development push is off, so the instance runs on the tables your modules made and
+  nothing else. A plugin whose `schemaVersion` is ahead of its applied modules is
+  refused with `PLUGIN_SCHEMA_BEHIND`, just as an install's start would refuse it:
+  `pluginMigrations: { through: { [plugin.name]: "<module>" } }` stops a plugin short
+  to test that refusal.
+
+A plugin declares the version its newest module ends at, so to start as an earlier
+release stood, give the test the plugin as that release shipped it: its earlier
+modules, and the version they end at.
 
 ```ts
 import {
@@ -137,19 +142,19 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { shopPlugin } from "../src";
+// The plugin as its previous release shipped it: that release's modules, and
+// the version the newest of them ends at. Kept as a fixture beside the test.
+import { shopPluginAsReleased } from "./fixtures/previous-release";
 
 describe.each(getConfiguredTestDialects())(
   "an install's upgrade (%s)",
   dialect => {
     it("starts on the previous release's modules, then takes this release's", async () => {
-      // The previous release's modules, and a production start on them, with
-      // the plugin declaring the version that release declared.
+      // The previous release's modules, and a production start on them.
       const t = await createTestNextly({
         ...(dialect === "sqlite" ? {} : { dialect }),
-        plugins: [{ ...shopPlugin, schemaVersion: 1 }],
-        pluginMigrations: {
-          through: { [shopPlugin.name]: "20261014_081712_081_create_carts" },
-        },
+        plugins: [shopPluginAsReleased],
+        pluginMigrations: true,
       });
       expect(await t.adapter.tableExists("shop__carts")).toBe(true);
 

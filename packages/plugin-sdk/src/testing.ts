@@ -52,14 +52,20 @@ export {
  * ```ts
  * import { applyPluginMigrations, createTestNextly } from "@nextlyhq/plugin-sdk/testing";
  *
- * // The previous release's modules, then a production start on them.
+ * // The plugin as its previous release shipped it (its earlier modules and
+ * // the version they end at), and a production start on what they made.
  * const t = await createTestNextly({
- *   plugins: [myPlugin],
- *   pluginMigrations: { through: { [myPlugin.name]: "0001_orders" } },
+ *   plugins: [myPluginAsReleased],
+ *   pluginMigrations: true,
  * });
  * // This release's modules, applied as the upgrade's `nextly migrate` would.
  * await applyPluginMigrations(t, myPlugin);
  * ```
+ *
+ * `pluginMigrations: { through: { [myPlugin.name]: "<module>" } }` stops the
+ * current plugin short instead: its start is then refused with
+ * `PLUGIN_SCHEMA_BEHIND`, as an install's start refuses a plugin ahead of its
+ * applied modules.
  *
  * @experimental Until a second plugin has used it.
  */

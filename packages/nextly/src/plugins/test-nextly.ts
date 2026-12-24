@@ -427,9 +427,13 @@ export interface CreateTestNextlyOptions {
    * each plugin in `plugins` that ships migration modules has them applied
    * through the command's runner, and is recorded as installed, as
    * `nextly plugins install` records it (`applyPluginMigrations`). `through`
-   * stops a plugin at the module it names, by plugin name, as an install of an
-   * earlier release would stand; a name that is not one of the plugin's
-   * modules is refused before anything is applied.
+   * stops a plugin at the module it names, by plugin name; a name that is not
+   * one of the plugin's modules is refused before anything is applied. A
+   * plugin stopped short still declares the version its newest module ends
+   * at, so its start is refused as behind (below), which is what a test of
+   * that refusal wants. To start as an earlier release stood, give the plugin
+   * as that release shipped it: its earlier modules, and the version they end
+   * at.
    *
    * The start is then a production start: the development push is off, so
    * the instance runs on the tables the modules made and nothing else, and a
