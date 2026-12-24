@@ -45,10 +45,7 @@ import { container } from "../../di/container";
 import { getAuthLogger } from "../../lib/logger";
 import { RBAC_EPOCH_ROW_ID, rbacEpochTables } from "../../schemas/rbac-epoch";
 import { coalesce } from "../../shared/lib/coalesce";
-import {
-  adapterForReads,
-  readExecutorOfView,
-} from "../../shared/lib/read-transaction-scope";
+import { inReadScope } from "../../shared/lib/read-transaction-scope";
 import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 
 /**
@@ -261,6 +258,14 @@ function inTransaction(): boolean {
     : false;
 }
 
+/**
+ * Whether the calling flow's reads are routed to a transaction it holds
+ * (`runReadsInTransaction`, as a plugin's `ctx.db.transaction` routes them).
+ */
+function readsRouted(): boolean {
+  return inReadScope() && inTransaction();
+}
+
 function executor(): EpochExecutor {
   return adapter().getDrizzle();
 }
@@ -361,6 +366,10 @@ export function epochIsTrustworthy(): boolean {
  * own freshness window.
  */
 export function stampIsCurrent(stamp: string): boolean {
+  // Nothing is current while reads are routed to a transaction: what a cache
+  // tier would read there is that transaction's view, uncommitted or (on
+  // MySQL) an old snapshot, and must neither be served nor kept for anyone.
+  if (readsRouted()) return false;
   // Nothing is current while a retirement is running. The caches it is emptying
   // are not all empty yet and the epoch has not moved, so the comparison below
   // would compare two values that have not changed since the answer was
@@ -400,6 +409,14 @@ export async function refreshEpoch(options?: {
   force?: boolean;
 }): Promise<string> {
   const force = options?.force === true;
+  // While reads are routed to a transaction, the stamp answered is one no
+  // later comparison matches, so anything a cache tier keeps under it is
+  // never served (`stampIsCurrent` refuses meanwhile too). A forced read
+  // still waits for the commit, below.
+  if (readsRouted()) {
+    if (force) void afterCommit(adapter(), () => refreshEpoch({ force: true }));
+    return `routed:${randomUUID()}`;
+  }
   if (!force && Date.now() - state.readAt < EPOCH_TTL_MS) return currentEpoch();
   // Inside a transaction the calling flow holds, the shared row is never read:
   // it is a counter every instance reads, so it is read on the pool, never
@@ -590,12 +607,9 @@ async function selectSharedRow(): Promise<EpochRow[]> {
  * statement rather than a second one — so seeding an empty store cannot drift
  * from bumping a live one.
  */
-async function raiseSharedRevision(
-  by: number,
-  on: EpochExecutor = executor()
-): Promise<void> {
+async function raiseSharedRevision(by: number): Promise<void> {
   const table = epochTable();
-  const insert = on.insert(table).values({
+  const insert = executor().insert(table).values({
     id: RBAC_EPOCH_ROW_ID,
     revision: by,
     // Only ever written when the row is CREATED; the conflict branch below
@@ -654,19 +668,15 @@ async function persistPendingBumps(): Promise<void> {
  * cache until the shared row accepts it.
  */
 export async function bumpEpoch(): Promise<string> {
-  // Inside a transaction whose reads run on its own connection (a plugin's
-  // `ctx.db.transaction`), the bump is written there, with the change it
-  // invalidates for: committed with it, and gone with it on a rollback. The
-  // re-read waits for the commit (`refreshEpoch`).
-  const onTransaction = inTransaction()
-    ? (readExecutorOfView(adapterForReads(adapter())) as
-        | EpochExecutor
-        | undefined)
-    : undefined;
-  if (onTransaction !== undefined) {
-    await raiseSharedRevision(1, onTransaction);
+  // Inside a transaction the calling flow holds, the bump is made once it
+  // commits, and not at all if it rolls back: the install-wide row is never
+  // written, nor its lock held, inside a caller's transaction. Until then
+  // this process trusts no cached answer (`epochIsTrustworthy`), as after a
+  // write it hasn't read back.
+  if (inTransaction()) {
     state.observed = false;
-    return refreshEpoch({ force: true });
+    void afterCommit(adapter(), () => bumpEpoch());
+    return refreshEpoch();
   }
   state.pendingBumps += 1;
   return refreshEpoch({ force: true });

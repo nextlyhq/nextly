@@ -46,6 +46,7 @@ import {
   inReadScope,
   readExecutorOfView,
 } from "../../shared/lib/read-transaction-scope";
+import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 import { consoleLogger } from "../../shared/types";
 
 import {
@@ -124,6 +125,19 @@ function executorInScope(executor?: unknown): unknown {
 
 function getAdapter(): DrizzleAdapter {
   return container.get<DrizzleAdapter>("adapter");
+}
+
+/**
+ * Whether the calling flow is inside a transaction on the adapter. An adapter
+ * that can't say (a stand-in with only the query surface) is taken as not.
+ */
+function transactionOpenOnAdapter(): boolean {
+  const adapter = getAdapter() as Partial<
+    Pick<DrizzleAdapter, "transactionOpenInFlow">
+  >;
+  return typeof adapter.transactionOpenInFlow === "function"
+    ? adapter.transactionOpenInFlow()
+    : false;
 }
 
 export type PermissionCheck = { action: string; resource: string };
@@ -1415,6 +1429,15 @@ async function aheadOfGrantsChange<T>(
  * version write that fails is owed rather than lost; see `bumpEpoch`.
  */
 async function publishRetirement(): Promise<void> {
+  // Inside a transaction the calling flow holds, made once it commits, and
+  // not at all if it rolls back: the retired answers are emptied and the
+  // epoch published on the pool, never inside a caller's transaction, whose
+  // connection a pool of one would wait for and whose rollback would leave
+  // them done for a change that never happened.
+  if (transactionOpenOnAdapter()) {
+    void afterCommit(getAdapter(), () => publishRetirement());
+    return;
+  }
   await duringRetirement(async () => {
     // Where the stored answers were turned off, no instance on a release that
     // reads them reads any, so there is nothing to empty and nothing to
