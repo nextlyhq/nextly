@@ -14,10 +14,12 @@
  *   with) holds the send while it shows and is empty, the browser saying
  *   why in its own words, as for any required field, and its label gains
  *   the star. Hidden, it asks for nothing.
- * - **A hidden field never holds the send.** Its refusal is cleared, and a
+ * - **A hidden field never holds the send.** Its refusal is cleared, a
  *   text it holds that the browser would refuse (an email it can't read) is
- *   set aside while it is hidden and put back if it shows again. The server
- *   ignores a hidden field's answer.
+ *   set aside while it is hidden and put back if it shows again, and its
+ *   files, still uploading or failed, are passed over by the uploads' part
+ *   (`uploadsOutOfSight`, which that part declares). The server ignores a
+ *   hidden field's answer.
  *
  * As the choices' part does, it never changes what the framework drew: it
  * shows and hides through a style sheet the document adopts, and refuses
@@ -158,6 +160,8 @@ function conditionControls(field) {
 // hold the send (a hidden control the browser can't focus would); put back
 // when the field shows.
 function conditionHide(field) {
+  // Its files, uploading or failed, hold no send while it is hidden.
+  if (field.element.type === "file") uploadsOutOfSight.add(field.element);
   for (const control of conditionControls(field)) {
     if (typeof control.setCustomValidity === "function") control.setCustomValidity("");
     const text = control.tagName === "TEXTAREA" || (control.tagName === "INPUT" && !/^(checkbox|radio|file|hidden)$/.test(control.type));
@@ -168,6 +172,7 @@ function conditionHide(field) {
   }
 }
 function conditionShow(field) {
+  uploadsOutOfSight.delete(field.element);
   for (const control of conditionControls(field)) {
     if (!conditionKept.has(control)) continue;
     if (control.value === "") control.value = conditionKept.get(control);

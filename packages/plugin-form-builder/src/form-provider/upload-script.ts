@@ -18,7 +18,8 @@
  *
  * A send made while a file still uploads is held, the send button saying so,
  * and made once every upload ends; a send with a file that failed is held
- * until it is tried again or removed.
+ * until it is tried again or removed. A field a condition hides holds no
+ * send (`condition-script`), and holds it again once it shows.
  *
  * @module form-provider/upload-script
  */
@@ -28,6 +29,10 @@
  * the `data-forms-*` values the form's description put on the file input.
  */
 export const UPLOAD_SCRIPT = `
+// File inputs whose field a condition hides now, kept by the conditions'
+// part of this module: their files hold no send, since the server ignores a
+// hidden field's answer and a visitor can't reach them to try again.
+const uploadsOutOfSight = new WeakSet();
 const UPLOAD_STYLE_ID = "nextly-forms-files-style";
 const UPLOAD_STYLE = [
   ".nx-forms-files{list-style:none;margin:.5em 0 0;padding:0;display:grid;gap:.375em}",
@@ -285,6 +290,7 @@ function uploadField(input) {
   // Before any other listener on the form, so a held send reaches none of
   // them; the send made once the uploads end reaches them all.
   form.addEventListener("submit", event => {
+    if (uploadsOutOfSight.has(input)) return;
     const uploading = rows.some(row => row.state === "uploading");
     const failed = rows.find(row => row.state === "failed");
     if (!uploading && !failed) return;

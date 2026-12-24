@@ -991,6 +991,59 @@ describe("a condition reading a field the page leaves to the server", () => {
   });
 });
 
+describe("a file field whose upload failed", () => {
+  it("holds no send while its field is hidden, and holds it again once it shows", async () => {
+    const row = formOf([
+      {
+        type: "radio",
+        name: "method",
+        label: "How you get it",
+        defaultValue: "pickup",
+        options: [
+          { value: "pickup", label: "Pick up" },
+          { value: "delivery", label: "Delivery" },
+        ],
+      },
+      {
+        type: "file",
+        name: "plan",
+        label: "Floor plan",
+        // Smaller than the file picked, so it is refused before it is sent.
+        maxFileSize: 1,
+        conditionalLogic: forDelivery,
+      },
+    ]);
+    const on = await page(row);
+    const win = windowOf();
+    const input = on.control("plan");
+    // Must-be-found: the uploads' part readies the field.
+    expect(input.dataset.formsUpload).toBeDefined();
+    on.choice("method", "delivery").click();
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [
+        new win.File(["too big"], "plan.pdf", { type: "application/pdf" }),
+      ],
+    });
+    input.dispatchEvent(new win.Event("change", { bubbles: true }));
+    /** Whether a send now is held. */
+    const held = () => {
+      const send = new win.Event("submit", { bubbles: true, cancelable: true });
+      on.form.dispatchEvent(send);
+      return send.defaultPrevented;
+    };
+    // Shown, the failed file holds the send, as it always has.
+    expect(held()).toBe(true);
+    on.choice("method", "pickup").click();
+    const before = win.document.activeElement;
+    expect(held()).toBe(false);
+    // Nothing out of sight is focused.
+    expect(win.document.activeElement).toBe(before);
+    on.choice("method", "delivery").click();
+    expect(held()).toBe(true);
+  });
+});
+
 describe("the page and the server", () => {
   it.each(SHAPES)("hide the same fields: %s", async (_, fields, answers) => {
     const row = formOf(fields);
