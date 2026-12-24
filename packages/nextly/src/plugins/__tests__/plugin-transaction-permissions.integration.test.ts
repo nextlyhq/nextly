@@ -375,7 +375,7 @@ describe.each(getConfiguredTestDialects())(
       ["an answer about a subject"],
       ["an answer about a name"],
     ] as const)(
-      "keeps no %s read inside a rolled-back transaction for the rest of the request",
+      "does not reuse %s read inside a rolled-back transaction later in the request",
       async memo => {
         const { t, ctx } = await boot(dialect);
         const { id } = await noteAndReader(t);
