@@ -1,18 +1,23 @@
 import { readFile } from "node:fs/promises";
 import path from "path";
 
-import { parse } from "@babel/parser";
-import type { Node, ObjectMember, SpreadElement } from "@babel/types";
+import type { Expression, Node, ObjectExpression } from "@babel/types";
 import fs from "fs-extra";
 
 import type { ProjectInfo } from "../types";
-import { walkNodes } from "../utils/template/plugin-lists";
 
 import type { GeneratedFiles } from "./generated-files";
 import {
   ADMIN_COMPONENT_MAP_FILES,
   type MediaRouteTemplates,
 } from "./media-routes";
+import {
+  configObject,
+  exportedValue,
+  mayHide,
+  parseBody,
+  propertyValue,
+} from "./next-config";
 import { nothingYet, writeNew } from "./write-new";
 
 /**
@@ -75,63 +80,67 @@ async function usesSrcLayout(cwd: string): Promise<boolean> {
 }
 
 /**
- * The path a config's `typescript.outputFile` names: null where no
- * `typescript` settings name one; undefined where one is written other than
- * as a string in place, where two settings disagree, or where the config does
- * not parse.
+ * The path a config's `typescript.outputFile` names: null where the config
+ * names none, so the generator's default applies; undefined where the config
+ * does not parse, its object cannot be read where it is written, or the
+ * setting, or the settings holding it, could be set where they cannot be
+ * seen (a spread, a computed key, an accessor). Read with the readers the
+ * Next config step uses, so both configs are read one way.
+ *
+ * Only `defineConfig`'s call is read through: any other call may set the
+ * path itself, and the file it writes could then not be told.
  */
 function namedTypesFile(configText: string): string | null | undefined {
-  let program: Node;
-  try {
-    program = parse(configText, {
-      sourceType: "module",
-      plugins: ["typescript", "jsx"],
-    }).program;
-  } catch {
+  const body = parseBody(configText, "nextly.config.ts");
+  if (body === null) return undefined;
+  const exported = exportedValue(body);
+  if (typeof exported === "string") return undefined;
+  const value = definedConfig(exported);
+  const config = value ? configObject(value, body, 0, false) : undefined;
+  if (config === undefined || typeof config === "string") return undefined;
+  const settings = settingOf(config, "typescript");
+  if (settings === null || settings === undefined) return settings;
+  if (settings.type !== "ObjectExpression") return undefined;
+  const outputFile = settingOf(settings, "outputFile");
+  if (outputFile === null || outputFile === undefined) return outputFile;
+  return stringInPlace(outputFile);
+}
+
+/**
+ * The value a config exports with `defineConfig`'s call read through: the
+ * one argument `defineConfig({ ... })` is handed, or the exported value as it
+ * is when it is no call to `defineConfig`. Undefined for a `defineConfig`
+ * call handed anything else.
+ */
+function definedConfig(exported: Expression): Expression | undefined {
+  if (
+    exported.type !== "CallExpression" ||
+    exported.callee.type !== "Identifier" ||
+    exported.callee.name !== "defineConfig"
+  ) {
+    return exported;
+  }
+  const [only, ...rest] = exported.arguments;
+  return rest.length === 0 &&
+    only !== undefined &&
+    only.type !== "SpreadElement" &&
+    only.type !== "ArgumentPlaceholder"
+    ? only
+    : undefined;
+}
+
+/**
+ * The value `name` has in an object written in place: null where it has
+ * none; undefined where a property could set it unseen.
+ */
+function settingOf(
+  object: ObjectExpression,
+  name: string
+): Node | null | undefined {
+  if (object.properties.some(property => mayHide(property, [name]))) {
     return undefined;
   }
-  const answers = new Set<string | null | undefined>();
-  walkNodes(program, node => {
-    if (node.type === "ObjectProperty" && keyNamed(node, "typescript")) {
-      answers.add(outputFileIn(node.value));
-    }
-  });
-  if (answers.size > 1) return undefined;
-  return answers.size === 0 ? null : [...answers][0];
-}
-
-/**
- * The `outputFile` one `typescript` settings object names: null where it
- * names none, undefined where the settings or the path are written any other
- * way than in place (a spread or computed key could set it unseen).
- */
-function outputFileIn(settings: Node): string | null | undefined {
-  if (settings.type !== "ObjectExpression") return undefined;
-  let named: string | null = null;
-  for (const property of settings.properties) {
-    if (!readInPlace(property)) return undefined;
-    if (!keyNamed(property, "outputFile")) continue;
-    const literal =
-      property.type === "ObjectProperty"
-        ? stringInPlace(property.value)
-        : undefined;
-    if (literal === undefined) return undefined;
-    named = literal;
-  }
-  return named;
-}
-
-/**
- * Whether a settings property can be read where it is written: not a spread,
- * and not a computed key, which could name `outputFile` unseen.
- */
-function readInPlace(
-  property: ObjectMember | SpreadElement
-): property is ObjectMember {
-  return (
-    property.type !== "SpreadElement" &&
-    (!property.computed || property.key.type === "StringLiteral")
-  );
+  return propertyValue(object, name) ?? null;
 }
 
 /** A string written in place: a string, or a template with no placeholder in it. */
@@ -141,15 +150,6 @@ function stringInPlace(value: Node): string | undefined {
     return value.quasis[0]?.value.cooked ?? undefined;
   }
   return undefined;
-}
-
-/** Whether a property's key is `name`, written as a name or a string. */
-function keyNamed(property: ObjectMember, name: string): boolean {
-  const key = property.key;
-  return (
-    (!property.computed && key.type === "Identifier" && key.name === name) ||
-    (key.type === "StringLiteral" && key.value === name)
-  );
 }
 
 /**

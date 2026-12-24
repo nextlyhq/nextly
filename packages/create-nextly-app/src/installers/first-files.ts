@@ -119,7 +119,7 @@ export async function writeExistingAppTypes(
   if (typesFile === undefined) {
     return {
       written: false,
-      why: `nextly.config.ts sets typescript.outputFile some other way than a path written in place (a variable, a call or a spread), so the file the types would go to cannot be told, and they were not generated, so that no file of yours is written over. Run ${command.shown} to generate them.`,
+      why: `Where nextly.config.ts puts the types cannot be read from it: typescript.outputFile, or the config holding it, is set through a variable, a call other than defineConfig, or a spread. So the file the types would go to cannot be told, and they were not generated, so that no file of yours is written over. Run ${command.shown} to generate them.`,
     };
   }
   let present: string | null;

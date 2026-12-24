@@ -237,6 +237,21 @@ describe("the file an existing app's types go to", () => {
       "a spread",
       'const types = { outputFile: "./custom-types.ts" };\nexport default {\n  typescript: { ...types },\n};\n',
     ],
+    // One level up: the `typescript` settings themselves set where they
+    // can't be seen, so no default may be assumed either.
+    [
+      "a computed typescript key",
+      'const key = "typescript";\nexport default defineConfig({\n  [key]: { outputFile: "./custom-types.ts" },\n});\n',
+    ],
+    [
+      "a spread of the whole config",
+      'const base = { typescript: { outputFile: "./custom-types.ts" } };\nexport default defineConfig({ ...base });\n',
+    ],
+    // A wrapper other than defineConfig may set the path itself.
+    [
+      "a call other than defineConfig",
+      'export default withTypes({\n  typescript: { outputFile: "./custom-types.ts" },\n});\n',
+    ],
   ])(
     "is not guessed where the config names it through %s: nothing is generated, and the person is told",
     async (_how, text) => {
