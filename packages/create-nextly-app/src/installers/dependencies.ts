@@ -181,17 +181,7 @@ export async function installDependencies(
     // yalc file: links cause Turbopack to resolve conditional dynamic imports.
     // A plugin scaffold imports @nextlyhq/plugin-sdk directly, so it is linked
     // too; otherwise the local packages would run against the published SDK.
-    const yalcPackages = [
-      ...new Set([
-        "nextly",
-        "@nextlyhq/admin",
-        "@nextlyhq/ui",
-        "@nextlyhq/adapter-drizzle",
-        ...ALL_ADAPTER_PACKAGES,
-        ...pluginPackages,
-        ...(projectType === "plugin" ? ["@nextlyhq/plugin-sdk"] : []),
-      ]),
-    ];
+    const yalcPackages = freshYalcPackages(projectType);
 
     // Step 1: Install non-@nextlyhq packages
     await execa(pm, ["install"], { cwd });
@@ -213,6 +203,26 @@ export async function installDependencies(
 }
 
 /**
+ * The packages a new project takes from the local yalc store: Nextly's own,
+ * every adapter (yalc file: links cause Turbopack to resolve conditional
+ * dynamic imports), the template's plugins, and the plugin SDK for a plugin
+ * scaffold, which imports it directly.
+ */
+function freshYalcPackages(projectType: ProjectType | undefined): string[] {
+  return [
+    ...new Set([
+      "nextly",
+      "@nextlyhq/admin",
+      "@nextlyhq/ui",
+      "@nextlyhq/adapter-drizzle",
+      ...ALL_ADAPTER_PACKAGES,
+      ...templatePluginPackages(projectType),
+      ...(projectType === "plugin" ? ["@nextlyhq/plugin-sdk"] : []),
+    ]),
+  ];
+}
+
+/**
  * A new project that joined the workspace it sits inside: its native builds
  * approved in the workspace's settings, in the form its manager and that
  * manager's version read (the root's workspace file or package.json, as for
@@ -224,7 +234,10 @@ export async function installDependencies(
 export async function installFromWorkspaceRoot(
   appDir: string,
   root: string,
-  pm: PackageManager
+  pm: PackageManager,
+  /** Where Nextly's packages come from; a yalc source adds them in the project, between two root installs. */
+  source: NextlySource,
+  projectType: ProjectType | undefined
 ): Promise<string[]> {
   const notes = await approveNativeBuilds(
     appDir,
@@ -233,6 +246,15 @@ export async function installFromWorkspaceRoot(
   );
   try {
     await execa(pm, ["install"], { cwd: root });
+    // A yalc source's package.json leaves Nextly's packages out, as a fresh
+    // scaffold's does: they are added from the local store in the project,
+    // then the root installs again to resolve what they bring.
+    if (source.kind === "yalc") {
+      for (const pkg of freshYalcPackages(projectType)) {
+        await execa("yalc", ["add", pkg], { cwd: appDir });
+      }
+      await execa(pm, ["install"], { cwd: root });
+    }
   } catch (error) {
     // The approvals were written before the install, so a failed one says
     // what changed in the root as well as why it stopped.

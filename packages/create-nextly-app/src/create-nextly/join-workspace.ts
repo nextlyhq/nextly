@@ -17,6 +17,7 @@ import {
   addToWorkspace,
   JOINABLE_MANAGERS,
   turboNote,
+  WorkspaceJoinRefused,
   workspaceEntry,
   workspaceJoinMessage,
   type EnclosingWorkspace,
@@ -78,7 +79,14 @@ async function joinOrNot(input: {
     if (p.isCancel(answer)) return "cancelled";
     if (!answer) return { joined: false };
   }
-  await addToWorkspace(targetDir, workspace);
+  try {
+    await addToWorkspace(targetDir, workspace);
+  } catch (error) {
+    // Left as it was: the steps to join by hand are printed next.
+    if (!(error instanceof WorkspaceJoinRefused)) throw error;
+    p.log.warn(error.message);
+    return { joined: false };
+  }
   p.log.info(`Added "${folder}" to the workspace's list in ${workspace.file}.`);
   return { joined: true, root: workspace.dir };
 }

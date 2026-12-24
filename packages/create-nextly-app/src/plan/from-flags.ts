@@ -17,7 +17,10 @@ import type {
   DatabaseType,
   StartTemplate,
 } from "../types";
-import { detectAppPackageManager, detectPackageManager } from "../utils/detect";
+import {
+  detectAppPackageManager,
+  newProjectPackageManager,
+} from "../utils/detect";
 
 import { answerApplies, resolvePlan } from "./resolve";
 import {
@@ -371,7 +374,7 @@ export async function planEnvironment(
     detectedCodingTools: CODING_TOOLS,
     detectedPackageManager: options.existingApp
       ? await detectAppPackageManager(folder)
-      : await detectPackageManager(folder),
+      : await newProjectPackageManager(folder, { emptied: false }),
     gitAvailable: onPath("git", env),
     insideGitRepository: insideGitRepository(folder),
   };

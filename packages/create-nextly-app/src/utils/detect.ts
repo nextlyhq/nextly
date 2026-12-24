@@ -7,6 +7,7 @@ import type { PackageManager, ProjectInfo } from "../types";
 
 import { detectPmFromUserAgent } from "./detect-pm-from-user-agent";
 import {
+  findEnclosingWorkspace,
   findWorkspaceRoot,
   lockfileManager,
   lockfileManagers,
@@ -34,13 +35,24 @@ export async function detectPackageManager(
 
 /**
  * The manager a new project in `targetDir` installs with, read before
- * anything is written there: as {@link detectPackageManager} reads it, or,
- * for a folder to be emptied first, the launcher, since no lockfile is left.
+ * anything is written there, the one answer the plan, a dry run and the
+ * scaffold all give: the manager of a workspace it sits inside
+ * ({@link workspaceManager}), whichever command started this one; otherwise
+ * as {@link detectPackageManager} reads it, or, for a folder to be emptied
+ * first, the launcher, since no lockfile is left. A workspace that cannot be
+ * read is no workspace here, as it is to the scaffold.
  */
 export async function newProjectPackageManager(
   targetDir: string,
   options: { emptied: boolean }
 ): Promise<PackageManager> {
+  const workspace = await findEnclosingWorkspace(targetDir).catch(
+    () => undefined
+  );
+  const fromWorkspace = workspace
+    ? await workspaceManager(workspace).catch(() => undefined)
+    : undefined;
+  if (fromWorkspace) return fromWorkspace;
   return options.emptied ? launcher() : detectPackageManager(targetDir);
 }
 

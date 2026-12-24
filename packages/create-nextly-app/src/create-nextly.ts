@@ -116,7 +116,6 @@ import { guidedUsage } from "./usage-data/guided";
 import { activeInstall, usageDoneLine } from "./usage-data/run";
 import {
   detectAppPackageManager,
-  detectPackageManager,
   detectPluginPackage,
   detectProject,
   newProjectPackageManager,
@@ -741,6 +740,25 @@ export async function createNextly(
         ? cwd
         : path.join(cwd, projectName)
       : undefined;
+  // A workspace the project lands inside decides its manager, whichever
+  // command started this one; a different one named on the command line is
+  // refused here, before the plan is reported, a dry run ends or anything is
+  // written. A failure to look only loses the workspace, never the scaffold.
+  const enclosing =
+    newProjectDir === undefined
+      ? undefined
+      : await findEnclosingWorkspace(newProjectDir).catch(() => undefined);
+  const refusal = workspaceManagerRefusal(
+    enclosing,
+    enclosing
+      ? await workspaceManager(enclosing).catch(() => undefined)
+      : undefined,
+    options.packageManager
+  );
+  if (refusal) {
+    p.cancel(refusal, "refused");
+    return stopInstall(2, { step: "review", error_code: "unknown" });
+  }
   options.onAnswered?.(asked, findings, {
     packageManager:
       newProjectDir === undefined
@@ -777,26 +795,6 @@ export async function createNextly(
   if (isFreshProject && projectName) {
     const targetDir = installInCwd ? cwd : path.join(cwd, projectName);
 
-    // A workspace the project lands inside decides its manager, whichever
-    // command started this one; a different one named on the command line
-    // is refused here, before anything is written. A failure to look only
-    // loses the workspace, never the scaffold.
-    const enclosing = await findEnclosingWorkspace(targetDir).catch(
-      () => undefined
-    );
-    const enclosingManager = enclosing
-      ? await workspaceManager(enclosing).catch(() => undefined)
-      : undefined;
-    const refusal = workspaceManagerRefusal(
-      enclosing,
-      enclosingManager,
-      options.packageManager
-    );
-    if (refusal) {
-      p.cancel(refusal, "refused");
-      return stopInstall(2, { step: "review", error_code: "unknown" });
-    }
-
     const s = p.spinner();
     activeInstall()?.reach("create_files");
 
@@ -825,8 +823,7 @@ export async function createNextly(
       // lockfile yet, so nothing else could answer.
       scaffoldPackageManager =
         options.packageManager ??
-        enclosingManager ??
-        (await detectPackageManager(targetDir));
+        (await newProjectPackageManager(targetDir, { emptied: false }));
 
       await copyTemplate({
         projectName,
@@ -1009,7 +1006,9 @@ export async function createNextly(
         ? await installFromWorkspaceRoot(
             cwd,
             workspaceRoot,
-            projectInfo.packageManager
+            projectInfo.packageManager,
+            source,
+            projectType
           )
         : await installDependencies(
             cwd,

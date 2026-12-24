@@ -90,20 +90,16 @@ async function workspaceListing(
 ): Promise<{ globs: string[]; pnpm: boolean } | undefined> {
   const pnpmFile = path.join(dir, "pnpm-workspace.yaml");
   if (await fs.pathExists(pnpmFile)) {
-    const globs = stringsAt(
-      readYaml(await fs.readFile(pnpmFile, "utf-8")),
-      "packages"
+    const globs = globsIn(
+      await fs.readFile(pnpmFile, "utf-8"),
+      "pnpm-workspace.yaml"
     );
     if (globs) return { globs, pnpm: true };
   }
   const pkgFile = path.join(dir, "package.json");
   if (await fs.pathExists(pkgFile)) {
-    const pkg: unknown = await fs.readJson(pkgFile).catch(() => undefined);
-    const workspaces = isObject(pkg) ? pkg.workspaces : undefined;
     // npm, Bun and Yarn take an array; Yarn 1 also takes `{ packages: [...] }`.
-    const globs = Array.isArray(workspaces)
-      ? strings(workspaces)
-      : stringsAt(workspaces, "packages");
+    const globs = globsIn(await fs.readFile(pkgFile, "utf-8"), "package.json");
     if (globs) return { globs, pnpm: false };
   }
   return undefined;
@@ -138,12 +134,15 @@ function stringsAt(value: unknown, key: string): string[] | undefined {
  * manager reads them; a hand-written subset took those for literals.
  */
 function listsMember(globs: readonly string[], relative: string): boolean {
-  const matches = (glob: string) =>
-    picomatch(glob.replace(/^\.\//, "").replace(/\/+$/, ""))(relative);
   return (
-    globs.some(glob => !glob.startsWith("!") && matches(glob)) &&
-    !globs.some(glob => glob.startsWith("!") && matches(glob.slice(1)))
+    globs.some(glob => !glob.startsWith("!") && globMatches(glob, relative)) &&
+    excludingGlob(globs, relative) === undefined
   );
+}
+
+/** Whether one member glob, `./` and trailing slashes aside, matches `relative`. */
+function globMatches(glob: string, relative: string): boolean {
+  return picomatch(glob.replace(/^\.\//, "").replace(/\/+$/, ""))(relative);
 }
 
 /** A workspace that a folder sits inside, and the file that declares it. */
@@ -220,10 +219,26 @@ export function workspaceEntry(
 }
 
 /**
+ * Why a folder could not be added to a workspace's list. The join is not
+ * made, and the person is given the steps to make it by hand.
+ */
+export class WorkspaceJoinRefused extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkspaceJoinRefused";
+  }
+}
+
+/**
  * Add the folder's exact path to the workspace's list, editing the file's
  * text at one place so every other byte, its comments and formatting with
  * them, stays as it was. A glob is never widened, and a folder already listed
  * is left alone. Says whether the list changed.
+ *
+ * Refused, with nothing written, when the entry would not make the folder a
+ * member (a `!` pattern still leaves it out), and when the edited file does
+ * not read back as the list before it plus the one entry: a layout the edit
+ * does not know is left for the person rather than corrupted.
  */
 export async function addToWorkspace(
   targetDir: string,
@@ -233,41 +248,105 @@ export async function addToWorkspace(
   const file = path.join(workspace.dir, workspace.file);
   const text = await fs.readFile(file, "utf-8");
   const entry = workspaceEntry(targetDir, workspace);
-  const edited =
-    workspace.file === "pnpm-workspace.yaml"
-      ? withYamlPackage(text, entry)
-      : withJsonWorkspace(text, entry);
+  const before = globsIn(text, workspace.file) ?? [];
+  const excluding = excludingGlob([...before, entry], entry);
+  if (excluding !== undefined) {
+    throw new WorkspaceJoinRefused(
+      `"${entry}" would stay out of the workspace: the pattern "${excluding}" in ${workspace.file} leaves it out, so adding it to the list would not make it a member.`
+    );
+  }
+  const edited = editedList(text, workspace.file, entry);
+  const after =
+    edited === undefined ? undefined : globsIn(edited, workspace.file);
+  if (
+    edited === undefined ||
+    after === undefined ||
+    JSON.stringify(after) !== JSON.stringify([...before, entry])
+  ) {
+    throw new WorkspaceJoinRefused(
+      `${workspace.file} could not be edited to add "${entry}" without changing anything else in it, so it was left as it was.`
+    );
+  }
   await fs.writeFile(file, edited, "utf-8");
   return true;
 }
 
+/** The text with `entry` added to its list, or undefined where the edit cannot be made. */
+function editedList(
+  text: string,
+  file: EnclosingWorkspace["file"],
+  entry: string
+): string | undefined {
+  try {
+    return file === "pnpm-workspace.yaml"
+      ? withYamlPackage(text, entry)
+      : withJsonWorkspace(text, entry);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The member globs a workspace file's text declares, read as its package
+ * manager reads them; undefined where the text declares no list (or reads as
+ * no YAML or JSON at all).
+ */
+function globsIn(
+  text: string,
+  file: EnclosingWorkspace["file"]
+): string[] | undefined {
+  if (file === "pnpm-workspace.yaml")
+    return stringsAt(readYaml(text), "packages");
+  let pkg: unknown;
+  try {
+    pkg = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  const workspaces = isObject(pkg) ? pkg.workspaces : undefined;
+  return Array.isArray(workspaces)
+    ? strings(workspaces)
+    : stringsAt(workspaces, "packages");
+}
+
+/** The `!` glob that leaves `relative` out of `globs`, if one does. */
+function excludingGlob(
+  globs: readonly string[],
+  relative: string
+): string | undefined {
+  return globs.find(
+    glob => glob.startsWith("!") && globMatches(glob.slice(1), relative)
+  );
+}
+
 /**
  * `pnpm-workspace.yaml` with `entry` added to `packages`: after the block
- * list's last item, with its indent; into a flow list before its `]`; or, with
- * no `packages` key, as a new block at the end.
+ * list's last item, with its indent (none included); into a flow list, on one
+ * line or several, before its `]`; or, with no `packages` key, as a new block
+ * at the end. A layout none of these fits is left for {@link addToWorkspace}'s
+ * read-back to refuse.
  */
 export function withYamlPackage(text: string, entry: string): string {
   const quoted = JSON.stringify(entry);
   const newline = text.includes("\r\n") ? "\r\n" : "\n";
-  const lines = text.split(/\r?\n/);
-  const keyAt = lines.findIndex(line => /^packages\s*:/.test(line));
-  if (keyAt === -1) {
+  const key = /^packages\s*:[ \t]*/m.exec(text);
+  if (key === null) {
     const separator = text === "" || /\r?\n$/.test(text) ? "" : newline;
     return `${text}${separator}packages:${newline}  - ${quoted}${newline}`;
   }
-  const flow = /^(packages\s*:\s*\[)(.*)\](.*)$/.exec(lines[keyAt]);
-  if (flow) {
-    const inside = flow[2].trim();
-    lines[keyAt] =
-      `${flow[1]}${inside === "" ? quoted : `${flow[2].replace(/\s*$/, "")}, ${quoted}`}]${flow[3]}`;
-    return lines.join(newline);
+  const valueAt = key.index + key[0].length;
+  if (text[valueAt] === "[") {
+    return withinFlowList(text, valueAt, quoted, newline);
   }
+  const lines = text.split(/\r?\n/);
+  const keyAt = text.slice(0, key.index).split(/\r?\n/).length - 1;
   // The block list: the lines after the key that are items, or comments or
-  // blank lines between them. The new item goes after the last item.
+  // blank lines between them. The new item goes after the last item, with
+  // its indent, which YAML allows to be none.
   let last = keyAt;
   let indent = "  ";
   for (let i = keyAt + 1; i < lines.length; i++) {
-    const item = /^(\s+)-(\s|$)/.exec(lines[i]);
+    const item = /^([ \t]*)-(\s|$)/.exec(lines[i]);
     if (item) {
       last = i;
       indent = item[1];
@@ -278,6 +357,50 @@ export function withYamlPackage(text: string, entry: string): string {
   }
   lines.splice(last + 1, 0, `${indent}- ${quoted}`);
   return lines.join(newline);
+}
+
+/**
+ * The text with `quoted` added to the flow list opening at `open`: after its
+ * last item, with a comma unless one is already there, on a line of its own
+ * with the last item's indent where the list spans lines.
+ */
+function withinFlowList(
+  text: string,
+  open: number,
+  quoted: string,
+  newline: string
+): string {
+  const close = flowListClose(text, open);
+  const inside = text.slice(open + 1, close);
+  if (inside.trim() === "") {
+    return `${text.slice(0, open + 1)}${quoted}${text.slice(close)}`;
+  }
+  const lastEnd = open + 1 + inside.replace(/\s*$/, "").length;
+  const comma = text[lastEnd - 1] === "," ? "" : ",";
+  if (!inside.includes("\n")) {
+    return `${text.slice(0, lastEnd)}${comma} ${quoted}${text.slice(lastEnd)}`;
+  }
+  const lineStart = text.lastIndexOf("\n", lastEnd - 1) + 1;
+  const indent = /^[ \t]*/.exec(text.slice(lineStart))?.[0] ?? "  ";
+  return `${text.slice(0, lastEnd)}${comma}${newline}${indent}${quoted}${text.slice(lastEnd)}`;
+}
+
+/** The offset of the `]` closing the flow list at `open`, quoted strings and nesting read. */
+function flowListClose(text: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    const char = text[i];
+    if (char === '"' || char === "'") {
+      const end = text.indexOf(char, i + 1);
+      if (end === -1) break;
+      i = end;
+    } else if (char === "[" || char === "{") depth++;
+    else if (char === "]" || char === "}") {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  throw new WorkspaceJoinRefused("An unclosed list in pnpm-workspace.yaml.");
 }
 
 /**
