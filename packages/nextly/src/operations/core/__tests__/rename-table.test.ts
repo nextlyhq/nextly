@@ -39,7 +39,7 @@ const RENAME_TABLE: readonly {
     operation: `telemetry.${verb}`,
   })),
   // New with the operation list: each is its own name, with no older one to answer to.
-  ...["list", "get", "cancel", "resume"].map(verb => ({
+  ...["list", "get", "run", "retry", "cancel", "resume"].map(verb => ({
     today: `jobs ${verb}`,
     becomes: `jobs ${verb}`,
     operation: `jobs.${verb}`,
@@ -68,6 +68,12 @@ const RENAME_TABLE: readonly {
     today: `plugins ${verb}`,
     becomes: `plugins ${verb}`,
     operation: `plugins.${verb}`,
+  })),
+  // New with the operation list: each is its own name, with no older one to answer to.
+  ...["list", "get", "test", "redeliver"].map(verb => ({
+    today: `webhooks ${verb}`,
+    becomes: `webhooks ${verb}`,
+    operation: `webhooks.${verb}`,
   })),
   { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
 ];

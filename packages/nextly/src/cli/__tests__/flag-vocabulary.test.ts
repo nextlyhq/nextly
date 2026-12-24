@@ -161,6 +161,8 @@ const WRITES = [
   "init",
   "jobs cancel",
   "jobs resume",
+  "jobs retry",
+  "jobs run",
   "login",
   "logout",
   "media make-thumbnails",
@@ -192,6 +194,8 @@ const WRITES = [
   "users create",
   "users create-admin",
   "users:create-admin",
+  "webhooks redeliver",
+  "webhooks test",
   "webhooks:prune",
   "workflow:move-stranded",
 ];
@@ -244,6 +248,9 @@ const READS = [
   "trash",
   "trash list",
   "users",
+  "webhooks",
+  "webhooks get",
+  "webhooks list",
   "whoami",
   "workflow:stranded",
 ];

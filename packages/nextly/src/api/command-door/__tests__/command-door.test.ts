@@ -41,8 +41,11 @@ import {
 } from "../../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../../auth/cli-credentials/service";
 import { createErrorResponse } from "../../../auth/middleware/error-response";
+import { Container, container } from "../../../di/container";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
+import { JobRegistry } from "../../../domains/jobs/job-registry";
+import type { JobsRepository } from "../../../domains/jobs/jobs-repository";
 import {
   COMMAND_DOOR_LIMIT_RULES,
   createCommandDoorLimits,
@@ -626,6 +629,25 @@ describe("the command door's limits", () => {
 });
 
 describe("the command door's runs", () => {
+  // A site's job queue, empty: a person who follows every run is shown its queued jobs beside the
+  // runs, and a site always has one. Lent for each test, and taken back after it.
+  let lentQueue: ReturnType<Container["restore"]> | undefined;
+  beforeEach(() => {
+    const emptyQueue: Pick<JobsRepository, "listPage" | "findById"> = {
+      listPage: () => Promise.resolve([]),
+      findById: () => Promise.resolve(null),
+    };
+    lentQueue = container.restore(
+      new Container()
+        .register("jobsRepository", () => emptyQueue)
+        .register("jobRegistry", () => new JobRegistry())
+    );
+  });
+  afterEach(() => {
+    if (lentQueue !== undefined) container.withdraw(lentQueue);
+    lentQueue = undefined;
+  });
+
   it("runs an operation the site door offers, answered with its outcome", async () => {
     const door = await doorAt("read-only");
     const response = await door.call("POST", bearer(door.signIn), undefined, {
