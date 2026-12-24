@@ -196,7 +196,10 @@ import {
   relationshipValidationView,
 } from "../../../shared/lib/field-transform";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
-import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
+import {
+  decimalTextAsNumbers,
+  holdDecimalTextAsNumbers,
+} from "../../../shared/lib/decimal-text";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import { onWrittenOf } from "../../../shared/lib/on-written";
 import {
@@ -20212,6 +20215,9 @@ export class CollectionMutationService extends BaseService {
         locale: params.locale,
         overrideAccess: params.overrideAccess,
       });
+      // A decimal sent as its text is the number it names before any rule judges the save, so the
+      // same number written either way is no change to a field its writer may not change.
+      holdDecimalTextAsNumbers(finalData, fields);
       // The save as sent, before the rules keep a denied value at the row's: a save held over
       // another writer's pending change is judged against what it sent.
       const sent = finalData;

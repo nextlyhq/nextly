@@ -29,6 +29,7 @@ import {
   defineSingle,
   fieldGroup,
   group,
+  json,
   number,
   repeater,
   text,
@@ -100,12 +101,23 @@ describeEachDialect("a decimal written as its text", dialect => {
           versions: { drafts: true },
           fields: [
             text({ name: "title" }),
-            // Nobody may change it once it is written.
-            decimal("big", {
-              precision: 20,
-              scale: 4,
-              access: { update: () => false },
+            // Nobody may change these once they are written. Inside groups: a field rule keeps a
+            // group's child at its stored value, and judges a value sent there.
+            group({
+              name: "rate",
+              fields: [decimal("value", { access: { update: () => false } })],
             }),
+            group({
+              name: "exactRate",
+              fields: [
+                decimal("big", {
+                  precision: 20,
+                  scale: 4,
+                  access: { update: () => false },
+                }),
+              ],
+            }),
+            json({ name: "data", access: { update: () => false } }),
           ],
         }),
       ],
@@ -250,6 +262,7 @@ describeEachDialect("a decimal written as its text", dialect => {
   for (const [spelling, written] of [
     ["padded", " 5"],
     ["padded after", "5 "],
+    ["a plus", "+1.250"],
     ["an exponent", "5e2"],
     // As SQLite spells a small decimal it reads back: a field group row's own decimal only.
     ["an exponent as SQLite reads one back", "1.2e-05"],
@@ -270,7 +283,7 @@ describeEachDialect("a decimal written as its text", dialect => {
       await by.ok(
         save(path, {
           score: "-5.250",
-          geo: { latitude: "+1.5" },
+          geo: { latitude: "1.5" },
           status: "published",
         })
       );
@@ -311,48 +324,83 @@ describeEachDialect("a decimal written as its text", dialect => {
     expect((await read(path)).score).toBe(5);
   });
 
-  // Exact columns only: SQLite keeps a decimal as a floating-point number, which holds no more
-  // digits than a JavaScript number does.
-  if (dialect !== "sqlite") {
-    it("refuses a change to a field its writer may not change by the decimal's digits, never as a rounded number", async () => {
-      const made = await t.nextly.create({
-        collection: LOCKED,
-        data: { title: "locked", big: LONG, status: "published" },
-        overrideAccess: true,
-      });
-      const id = String((made.item as { id: unknown }).id);
-      const path = `collections/${LOCKED}/entries/${id}`;
-      const table = await tableOf(LOCKED);
-      const stored = async () =>
-        String(
-          (
-            (await t.adapter.executeQuery(
-              `SELECT big FROM ${table} WHERE id = '${id}'`
-            )) as unknown as Array<{ big: unknown }>
-          )[0]?.big
-        );
-      expect(Number(await stored())).toBe(Number(LONG));
-      expect(await stored()).toMatch(/^1234567890123456\.1234/);
-
-      // A change waits that holds the field as a read gives it, a number no longer than a double
-      // keeps, made by trusted code that may write it: a held save of the field by a writer who may
-      // not is judged against it and the live value, and refused where it is neither.
-      const asRead = await read(path);
-      await t.nextly.update({
-        collection: LOCKED,
-        id,
-        data: { title: "held", big: asRead.big },
-        overrideAccess: true,
-      });
-
-      // Its last digit changed: a JavaScript number would not tell the two apart; the digits do.
-      const changed = await save(path, { title: "held again", big: LONG_NEXT });
-      expect(changed.status, JSON.stringify(changed.json)).toBe(400);
-      expect(JSON.stringify(changed.json)).toContain("FORBIDDEN");
-
-      // Resent as it was read: the same value, no change, so the save goes through.
-      await by.ok(save(path, { title: "held once more", big: asRead.big }));
-      expect(await stored()).toMatch(/^1234567890123456\.1234/);
+  /** A published locked entry, with a change waiting that trusted code made; its id and address. */
+  async function lockedWithWaitingChange(
+    live: Doc,
+    waiting: Doc
+  ): Promise<{ id: string; path: string }> {
+    const made = await t.nextly.create({
+      collection: LOCKED,
+      data: { title: "locked", ...live, status: "published" },
+      overrideAccess: true,
     });
+    const id = String((made.item as { id: unknown }).id);
+    await t.nextly.update({
+      collection: LOCKED,
+      id,
+      data: { title: "held", ...waiting, _overwrite: true },
+      overrideAccess: true,
+    });
+    return { id, path: `collections/${LOCKED}/entries/${id}` };
   }
+
+  it("takes a decimal sent as its text as no change to a field its writer may not change", async () => {
+    const { path } = await lockedWithWaitingChange(
+      { rate: { value: 5 } },
+      { rate: { value: 5 } }
+    );
+    await by.ok(save(path, { title: "held again", rate: { value: "5.000" } }));
+    // The control: another number is a change, refused.
+    const changed = await save(path, {
+      title: "held again",
+      rate: { value: "5.001" },
+    });
+    expect(changed.status, JSON.stringify(changed.json)).toBe(400);
+    expect(JSON.stringify(changed.json)).toContain("FORBIDDEN");
+  });
+
+  it("refuses publishing a JSON field's number turned into text by a publisher who may not change it", async () => {
+    const { id, path } = await lockedWithWaitingChange(
+      { data: { v: 1 } },
+      { data: { v: "1" } }
+    );
+    const published = await by.send("POST", `${path}/publish`, {
+      locales: "all",
+      shared: true,
+      _overwrite: true,
+    });
+    expect(published.status, JSON.stringify(published.json)).toBe(400);
+    expect(JSON.stringify(published.json)).toContain("data");
+    const live = (await t.nextly.findByID({
+      collection: LOCKED,
+      id,
+      overrideAccess: true,
+    } as never)) as unknown as Doc;
+    expect((live.data as Doc).v).toBe(1);
+  });
+
+  it("refuses a change to a decimal its writer may not change by its digits, never as a rounded number", async () => {
+    // As a group holds it: its text, since no JavaScript number holds it exactly.
+    const { id, path } = await lockedWithWaitingChange(
+      { exactRate: { big: LONG } },
+      { exactRate: { big: LONG } }
+    );
+    // Its last digit changed: a JavaScript number would not tell the two apart; the digits do.
+    const changed = await save(path, {
+      title: "held again",
+      exactRate: { big: LONG_NEXT },
+    });
+    expect(changed.status, JSON.stringify(changed.json)).toBe(400);
+    expect(JSON.stringify(changed.json)).toContain("FORBIDDEN");
+    // Resent as it was read: the same value, no change, so the save goes through.
+    await by.ok(
+      save(path, { title: "held once more", exactRate: { big: LONG } })
+    );
+    const live = (await t.nextly.findByID({
+      collection: LOCKED,
+      id,
+      overrideAccess: true,
+    } as never)) as unknown as Doc;
+    expect((live.exactRate as Doc).big).toBe(LONG);
+  });
 });

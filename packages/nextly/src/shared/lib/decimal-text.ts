@@ -7,8 +7,6 @@
  *
  * @module shared/lib/decimal-text
  */
-import { isDeepStrictEqual } from "node:util";
-
 import {
   exactNumber,
   keptByDouble,
@@ -16,18 +14,38 @@ import {
 import { addressableFields } from "../addressable-fields";
 
 /**
- * As a database writes a decimal: digits, at most one point. SQLite keeps one
- * as a floating-point number, which it writes with an exponent where it is
- * very small or very large (`"1.2e-05"`, `"1.0e+22"`); no other exponent is one.
+ * A decimal as a database writes one and a person types one, strictly: an
+ * optional minus, digits, and an optional fraction. No plus, no exponent, no
+ * space around it, no thousands separator, nothing empty.
  */
-const DECIMAL_TEXT = /^-?(\d+(\.\d+)?|\d\.\d+e[+-]\d{2,3})$/;
+const WELL_FORMED_DECIMAL = /^-?\d+(\.\d+)?$/;
 
-/** Whether `value` is a decimal written as text, as a read of one gives it. */
-export function isDecimalText(value: unknown): value is string {
+/**
+ * SQLite keeps a decimal as a floating-point number, which it writes with an
+ * exponent where it is very small or very large (`"1.2e-05"`, `"1.0e+22"`); no
+ * other exponent is one.
+ */
+const SQLITE_EXPONENT = /^-?\d\.\d+e[+-]\d{2,3}$/;
+
+/** Whether `value` is a decimal written as text in the strict spelling a write takes. */
+export function isWellFormedDecimal(value: unknown): value is string {
   return (
     typeof value === "string" &&
-    DECIMAL_TEXT.test(value) &&
+    WELL_FORMED_DECIMAL.test(value) &&
     Number.isFinite(Number(value))
+  );
+}
+
+/**
+ * Whether `value` is a decimal written as text, as a read of one gives it: the strict spelling
+ * (`isWellFormedDecimal`), or SQLite's with an exponent.
+ */
+export function isDecimalText(value: unknown): value is string {
+  return (
+    isWellFormedDecimal(value) ||
+    (typeof value === "string" &&
+      SQLITE_EXPONENT.test(value) &&
+      Number.isFinite(Number(value)))
   );
 }
 
@@ -53,22 +71,6 @@ function exactValueOf(value: unknown): string | null {
   return isDecimalText(value) ? exactNumber(value) : null;
 }
 
-/**
- * A decimal as a write takes one written as text, strictly: an optional sign, digits, and an
- * optional fraction. No exponent, no space around it, no thousands separator, nothing empty: the
- * spelling a decimal column gives back and a person types.
- */
-const WELL_FORMED_DECIMAL = /^[+-]?\d+(\.\d+)?$/;
-
-/** Whether `value` is a decimal written as text in the strict spelling a write takes. */
-export function isWellFormedDecimal(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    WELL_FORMED_DECIMAL.test(value) &&
-    Number.isFinite(Number(value))
-  );
-}
-
 /** What a field is read as here: its type, how it is stored, and what it holds. */
 type FieldShape = {
   readonly name?: unknown;
@@ -85,37 +87,6 @@ export function isDecimalField(field: FieldShape | undefined): boolean {
     field.dbType === "decimal" &&
     field.hasMany !== true
   );
-}
-
-/**
- * Whether two copies of one stored value are the same, at any depth: a number and a decimal's
- * strict text are the same where they name exactly the same number, compared by their digits
- * (`sameDecimal`), so two long decimals one JavaScript number cannot tell apart stay two values.
- * A decimal column may hand its value back as text, a version may hold that text, and a write may
- * send either. Anything else is compared as it is: two texts are never read as numbers, so a text
- * field's value is compared character by character.
- */
-export function sameWithDecimalText(a: unknown, b: unknown): boolean {
-  if (typeof a === "number" && isWellFormedDecimal(b)) return sameDecimal(a, b);
-  if (typeof b === "number" && isWellFormedDecimal(a)) return sameDecimal(a, b);
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((item, at) => sameWithDecimalText(item, b[at]))
-    );
-  }
-  if (isPlainRecord(a) && isPlainRecord(b)) {
-    const keys = Object.keys(a);
-    return (
-      keys.length === Object.keys(b).length &&
-      keys.every(
-        key => Object.hasOwn(b, key) && sameWithDecimalText(a[key], b[key])
-      )
-    );
-  }
-  return isDeepStrictEqual(a, b);
 }
 
 /** A plain object, as a decoded document's values are. */
@@ -169,6 +140,20 @@ export function decimalTextAsNumbersIn(
   fields: unknown
 ): Record<string, unknown> {
   return rowDecimalsAsNumbers(document, fields);
+}
+
+/**
+ * A write's payload, in place, with each of its fields' decimals as `decimalTextAsNumbersIn` holds
+ * them, before the field rules judge it: a decimal sent as its text ("5.000") is the number it names,
+ * so the same number written either way is no change, while a field's other values, a JSON field's
+ * among them, keep their types.
+ */
+export function holdDecimalTextAsNumbers(
+  document: Record<string, unknown>,
+  fields: unknown
+): void {
+  const held = rowDecimalsAsNumbers(document, fields);
+  if (held !== document) Object.assign(document, held);
 }
 
 /** One group's or row's values with their decimals as numbers (`decimalTextAsNumbers`). */

@@ -12,7 +12,7 @@
  */
 import type { FieldConfig } from "../../collections/fields/types";
 import { addressableFields } from "../../shared/addressable-fields";
-import { decimalByValue } from "../../shared/lib/decimal-text";
+import { decimalByValue, isDecimalField } from "../../shared/lib/decimal-text";
 import { storedAtThisLevel } from "../../shared/lib/field-level-registry";
 
 import {
@@ -31,16 +31,6 @@ export function fieldsOfRow(fields: readonly FieldConfig[]): FieldConfig[] {
       descendInto: storedAtThisLevel,
     }) as FieldConfig[]
   ).filter(field => typeof field.name === "string");
-}
-
-/** Whether a field of a field group is a decimal column, read as its text. */
-export function isDecimalOfRow(field: FieldConfig | undefined): boolean {
-  const { type, dbType, hasMany } = (field ?? {}) as {
-    type?: unknown;
-    dbType?: unknown;
-    hasMany?: unknown;
-  };
-  return type === "number" && dbType === "decimal" && hasMany !== true;
 }
 
 /** The field groups a field places, or none for any other field. */
@@ -65,7 +55,7 @@ function decimalView(
     const inside = new Set([...open, slug]);
     const views = new Map<string, View>();
     for (const own of fieldsOfRow(fieldsOf.get(slug) ?? [])) {
-      const view = isDecimalOfRow(own)
+      const view = isDecimalField(own)
         ? decimalByValue
         : decimalView(own, fieldsOf, inside);
       if (view) views.set(own.name as string, view);
@@ -96,7 +86,7 @@ function decimalView(
  * back: the same number written either way is no difference.
  */
 function ownDecimalView(field: FieldConfig): View | null {
-  if (isDecimalOfRow(field)) return decimalByValue;
+  if (isDecimalField(field)) return decimalByValue;
   if (field.type !== "group" && field.type !== "repeater") return null;
   const views = new Map<string, View>();
   for (const own of addressableFields(

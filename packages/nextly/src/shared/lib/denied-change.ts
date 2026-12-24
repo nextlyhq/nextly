@@ -39,7 +39,6 @@ import {
 } from "../../domains/field-groups/storage/field-group-type-key";
 import { NextlyError } from "../../errors";
 
-import { sameWithDecimalText } from "./decimal-text";
 import { detachData } from "./detach";
 import type { ValidationIssue } from "./entry-validation";
 import { pairRowsById, rowId, type RowKey, storedIndexOf } from "./row-pairing";
@@ -2520,13 +2519,11 @@ function leafPaths(value: unknown, prefix: string): string[] {
  * A pending change is JSON, so a timestamp reaches here as the ISO string it
  * was serialised to, while the live row comes back from the driver as a `Date`.
  * Compared as they are, every date-bearing field the publisher may not write
- * reads as an edit and refuses a publish that touches nothing. A decimal is the
- * other value that arrives in two: a number, or the text its exact column, or a
- * version, gives back. The two are one value only where they name exactly the
- * same number (`sameWithDecimalText`, by their digits).
+ * reads as an edit and refuses a publish that touches nothing. Of text, number,
+ * boolean, JSON, group and date, only the date arrives in two representations.
  */
 function sameStoredValue(a: unknown, b: unknown): boolean {
-  return sameWithDecimalText(asComparable(a), asComparable(b));
+  return isDeepStrictEqual(asComparable(a), asComparable(b));
 }
 
 /** A value in one representation: instants as their ISO string, at any depth. */
