@@ -246,22 +246,45 @@ function conditionFilesListed(field) {
 function conditionHolder(field) {
   return ":has(> [id=" + JSON.stringify(field.slotId) + "])";
 }
-// The fields left to the server: the field shows and asks for nothing, as
-// without a script. One whose condition reads an answer the page never has
-// (a hidden field's stored value), and one whose condition reads such a
-// field, directly or through others: the page can't know whether that one
-// shows, so whether its answer counts.
+// The names of the fields a field's condition reads, a path by its first part.
+function conditionReads(field) {
+  return (Array.isArray(field.logic.conditions) ? field.logic.conditions : [])
+    .map(condition => String(condition && condition.field).split(".")[0]);
+}
+// Whether a field's condition reads, directly or through others, its own
+// field: a loop, which no order settles. The server judges a loop from the
+// answers it is sent, so the page can't say which of its fields shows.
+function conditionInLoop(field, byName) {
+  const seen = new Set();
+  const pending = conditionReads(field);
+  while (pending.length > 0) {
+    const name = pending.pop();
+    if (name === field.name) return true;
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const read = byName.get(name);
+    if (read) pending.push(...conditionReads(read));
+  }
+  return false;
+}
+// The fields left to the server: the field shows and asks for nothing, and
+// its answer is sent, as without a script. One whose condition reads an
+// answer the page never has (a hidden field's stored value), one in a loop
+// of conditions, and one whose condition reads such a field, directly or
+// through others: the page can't know whether that one shows, so whether its
+// answer counts.
 function conditionServerOnly(fields) {
+  const byName = new Map(fields.map(field => [field.name, field]));
   const left = new Set(
-    fields.filter(field => Object.values(field.types).some(type => type && type.kind === "stored")).map(field => field.name)
+    fields
+      .filter(field => Object.values(field.types).some(type => type && type.kind === "stored") || conditionInLoop(field, byName))
+      .map(field => field.name)
   );
   for (let grew = true; grew; ) {
     grew = false;
     for (const field of fields) {
       if (left.has(field.name)) continue;
-      const reads = (Array.isArray(field.logic.conditions) ? field.logic.conditions : [])
-        .map(condition => String(condition && condition.field).split(".")[0]);
-      if (reads.some(name => left.has(name))) {
+      if (conditionReads(field).some(name => left.has(name))) {
         left.add(field.name);
         grew = true;
       }

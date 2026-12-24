@@ -608,16 +608,9 @@ const SHAPES: [string, object[], ((on: Page) => void | Promise<void>)[]][] = [
     ],
   ],
   [
-    "a loop, two fields reading each other",
+    "one way, no loop: b read from a, a from nothing",
     [
-      {
-        type: "text",
-        name: "a",
-        label: "A",
-        conditionalLogic: when([{ field: "b", comparison: "isNotEmpty" }], {
-          action: "hide",
-        }),
-      },
+      { type: "text", name: "a", label: "A" },
       {
         type: "text",
         name: "b",
@@ -670,6 +663,46 @@ describe("a condition the page can't judge alone", () => {
         'input[name="source"]'
       )?.value
     ).toBe("");
+  });
+});
+
+describe("conditions that read each other in a loop", () => {
+  it("are left to the server: both fields show, keep their answers in the send, and the server takes it", async () => {
+    // Each hidden while the other is answered, each answered by default:
+    // no order settles them, and the server judges a loop from the answers
+    // it is sent, so the page can't decide which shows.
+    const hiddenWhenAnswered = (other: string) =>
+      when([{ field: other, comparison: "isNotEmpty" }], { action: "hide" });
+    const row = formOf([
+      {
+        type: "text",
+        name: "a",
+        label: "A",
+        required: true,
+        defaultValue: "x",
+        conditionalLogic: hiddenWhenAnswered("b"),
+      },
+      {
+        type: "text",
+        name: "b",
+        label: "B",
+        required: true,
+        defaultValue: "x",
+        conditionalLogic: hiddenWhenAnswered("a"),
+      },
+    ]);
+    const on = await page(row);
+    expect(on.hidden()).toEqual(new Set());
+    expect(on.starred("a")).toBe(false);
+    expect(on.form.checkValidity()).toBe(true);
+    expect(postOf(on.form).answers).toEqual(
+      new Map([
+        ["a", ["x"]],
+        ["b", ["x"]],
+      ])
+    );
+    // The server takes the send: nothing it asks for is missing.
+    expect((await serverJudges(row, on.form)).refused).toEqual([]);
   });
 });
 
