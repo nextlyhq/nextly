@@ -380,6 +380,19 @@ export { isLocaleSelector } from "nextly";
 export { previewUrlFromTemplate, readableTitleText } from "nextly/config";
 
 /**
+ * The value a copy of a document is given where its source's would collide.
+ * @experimental `firstFreeCopyValue("Spring sale", isTaken)` answers the
+ *   first of "Spring sale (Copy)", "Spring sale (Copy 2)", … that `isTaken`
+ *   says is free, the same value the core's duplicate gives a required unique
+ *   text, so a plugin naming a copy apart from its siblings spells "a copy"
+ *   as the core does. `copyValue("Spring sale")` is the first of them, the
+ *   title a duplicate gives its copy. Intended to be stable;
+ *   `plugin-page-builder`'s template copies exercise both, and they graduate
+ *   per D55 once that ships in a release.
+ */
+export { copyValue, firstFreeCopyValue } from "nextly/config";
+
+/**
  * Whether a Single's own name is its author's.
  * @experimental `ownIdentityFieldNames` answers which of `title` and `slug`
  *   a Single's author declared as fields of their own, read from its

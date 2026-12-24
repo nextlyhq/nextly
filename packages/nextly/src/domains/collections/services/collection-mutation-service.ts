@@ -848,7 +848,7 @@ import {
   collectionTableName,
   generateSlug,
 } from "./collection-utils";
-import type { SourceReadCopy } from "./copied-from";
+import { hookCopiedFrom, type SourceReadCopy } from "./copied-from";
 import { declaresUniqueTitleIndex } from "./declared-collection-fields";
 import {
   addressSourceOnSave,
@@ -9771,6 +9771,8 @@ export class CollectionMutationService extends BaseService {
       user: params.user,
       context: sharedContext,
       req: requestFacts,
+      // The entry this create copies, from the core's own read of it alone.
+      ...hookCopiedFrom(params.copiedFrom),
     });
 
     const modifiedData = await this.hookService.hookRegistry.execute(
@@ -10116,6 +10118,7 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
             sharedContext,
             req: requestFacts,
+            ...hookCopiedFrom(params.copiedFrom),
           });
 
           // Field-level beforeChange hooks transform the final stored value
@@ -15578,6 +15581,21 @@ export class CollectionMutationService extends BaseService {
     }
     return this.inWriteTries(tries =>
       this.setLifecycleAllLocales(WITHDRAW_ALL_LOCALES, params, tries)
+    );
+  }
+
+  /**
+   * The collection's declared fields, as its registry record holds them: what a duplicate reads
+   * to tell which of its values the collection keeps unique, a field made unique in the Schema
+   * Builder included.
+   *
+   * @experimental
+   */
+  async declaredFieldsOf(
+    collectionName: string
+  ): Promise<readonly FieldDefinition[]> {
+    return collectionFields(
+      await this.collectionService.getCollection(collectionName)
     );
   }
 
@@ -26186,6 +26204,8 @@ export class CollectionMutationService extends BaseService {
           // do not re-enter the pool from inside the transaction.
           executor: tx.getDrizzle(),
           req: requestFacts,
+          // The entry this create copies, from the core's own read of it alone.
+          ...hookCopiedFrom(params.copiedFrom),
         });
 
         const modifiedData = await this.hookService.hookRegistry.execute(
@@ -26343,6 +26363,7 @@ export class CollectionMutationService extends BaseService {
           sharedContext,
           executor: tx.getDrizzle(),
           req: requestFacts,
+          ...hookCopiedFrom(params.copiedFrom),
         });
         await runFieldHooks({
           kind: "collection",

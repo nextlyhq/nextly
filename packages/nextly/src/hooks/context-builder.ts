@@ -40,6 +40,9 @@ export interface BuildContextOptions<T = any> {
   /** See {@link HookContext.storedStatus}. */
   storedStatus?: string | null;
 
+  /** See {@link HookContext.copiedFrom}: the core's own, never a caller's. */
+  copiedFrom?: HookContext["copiedFrom"];
+
   /**
    * User ID performing the operation (if authenticated)
    */
@@ -155,6 +158,11 @@ export function buildContext<T = any>(
     ...(options.storedStatus === undefined
       ? {}
       : { storedStatus: options.storedStatus }),
+    // Only where a create copies a stored entry, so every other context reads
+    // exactly as before.
+    ...(options.copiedFrom === undefined
+      ? {}
+      : { copiedFrom: options.copiedFrom }),
     user,
     context,
     req: options.req,
@@ -231,6 +239,10 @@ export function cloneContext<T>(context: HookContext<T>): HookContext<T> {
     ...(context.storedStatus === undefined
       ? {}
       : { storedStatus: context.storedStatus }),
+    // Frozen where the core set it, so shared rather than copied.
+    ...(context.copiedFrom === undefined
+      ? {}
+      : { copiedFrom: context.copiedFrom }),
     user: context.user ? { ...context.user } : undefined,
     context: { ...context.context },
     req: context.req

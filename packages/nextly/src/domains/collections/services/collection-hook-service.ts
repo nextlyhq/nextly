@@ -232,6 +232,8 @@ export class CollectionHookService {
     originalData?: Record<string, unknown>;
     /** `HookContext.storedStatus`, given to the code hooks. */
     storedStatus?: string | null;
+    /** `HookContext.copiedFrom`, given to the code hooks of a create that copies. */
+    copiedFrom?: HookContext["copiedFrom"];
     executor?: unknown;
   }): Promise<void> {
     const { collection, operation, data, storedHooks } = options;
@@ -247,6 +249,9 @@ export class CollectionHookService {
         ...(options.storedStatus === undefined
           ? {}
           : { storedStatus: options.storedStatus }),
+        ...(options.copiedFrom === undefined
+          ? {}
+          : { copiedFrom: options.copiedFrom }),
         user: options.user,
         context: sharedContext,
         req: options.req,

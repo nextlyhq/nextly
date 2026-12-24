@@ -35,12 +35,16 @@ function build(source: CollectionServiceResult) {
     message: "Created",
     data: { id: "copy" },
   });
+  // A collection with no unique field: the copy's values are the source's.
+  const declaredFieldsOf = vi
+    .fn<CollectionMutationService["declaredFieldsOf"]>()
+    .mockResolvedValue([]);
   const service = new CollectionBulkService(
     createMockAdapter(createMockDb({ rows: [] })) as never,
     silentLogger as never,
     {} as CollectionAccessService,
     { getEntry } as unknown as CollectionQueryService,
-    { createEntry } as unknown as CollectionMutationService
+    { createEntry, declaredFieldsOf } as unknown as CollectionMutationService
   );
   return { service, getEntry, createEntry };
 }

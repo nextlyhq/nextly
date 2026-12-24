@@ -45,6 +45,7 @@ import {
   sameValuesVersionRequirement,
   versionRequiredFor,
 } from "../../versions/stale-version";
+import { copyValue, firstFreeCopyValue } from "../copy-value";
 
 import type { CollectionAccessService } from "./collection-access-service";
 import type {
@@ -712,44 +713,99 @@ function batchDeleteRowGate(
 }
 
 /**
- * What a duplicate creates from the caller's read of its source: every field
- * but the system ones (id, timestamps) and the unique slug, " (Copy)" after a
- * title-like field, and the caller's overrides on top.
+ * The fields a duplicate never copies: the system's own (auto-generated) and
+ * the slug, which the create derives afresh from the copy's title.
  */
-function duplicateDataOf(
+const UNCOPIED_FIELDS = new Set(["id", "createdAt", "updatedAt", "slug"]);
+
+/** The title-like fields a copy is marked as one in: "Spring sale (Copy)". */
+const TITLE_FIELDS = new Set(["title", "name", "label", "subject"]);
+
+/** The field types a unique value can be given a free copy of: text. */
+const COPYABLE_UNIQUE_TYPES = new Set(["text", "textarea"]);
+
+/** A declared field, as much as a duplicate reads of it. */
+interface DuplicatedField {
+  readonly name?: unknown;
+  readonly type?: unknown;
+  readonly unique?: unknown;
+  readonly required?: unknown;
+}
+
+/**
+ * What a duplicate creates from the caller's read of its source: every field
+ * but the system ones and the slug, a title-like field marked as a copy, each
+ * value the collection keeps unique made free, and the caller's overrides on
+ * top.
+ *
+ * A unique value would collide with its source's, refused by the column's
+ * index or by a plugin's guard naming the holder, so it is never copied as it
+ * is. A unique text that is required or names the entry (a title-like field)
+ * gets the first free copy of its value ("X (Copy)", "X (Copy 2)", …), as a
+ * generated slug is de-duplicated. Any other unique value is cleared, which a
+ * required one then refuses by its field's name: a value of another kind
+ * cannot be invented.
+ */
+async function duplicateDataOf(
   sourceEntry: Record<string, unknown>,
-  overrides: Record<string, unknown> | undefined
-): Record<string, unknown> {
+  overrides: Record<string, unknown> | undefined,
+  fields: readonly DuplicatedField[],
+  isTaken: (field: string, candidate: string) => Promise<boolean>
+): Promise<Record<string, unknown>> {
+  const unique = uniqueFieldsByName(fields);
   const duplicateData: Record<string, unknown> = {};
-
-  // System fields to exclude (auto-generated or need special handling)
-  const excludedFields = new Set([
-    "id",
-    "createdAt",
-    "updatedAt",
-    "slug", // Unique field - should be cleared
-  ]);
-
-  // Copy all fields from source entry
   for (const [key, value] of Object.entries(sourceEntry)) {
-    if (!excludedFields.has(key)) {
-      duplicateData[key] = value;
+    if (UNCOPIED_FIELDS.has(key)) continue;
+    const rule = unique.get(key);
+    duplicateData[key] =
+      rule === undefined
+        ? copiedValue(key, value)
+        : await freeUniqueValue(key, value, rule, isTaken);
+  }
+  // The caller's overrides win, a unique value of its own among them.
+  return overrides ? { ...duplicateData, ...overrides } : duplicateData;
+}
+
+/** The collection's fields that hold a unique value, by name. */
+function uniqueFieldsByName(
+  fields: readonly DuplicatedField[]
+): ReadonlyMap<string, DuplicatedField> {
+  const unique = new Map<string, DuplicatedField>();
+  for (const field of fields) {
+    if (field.unique === true && typeof field.name === "string") {
+      unique.set(field.name, field);
     }
   }
+  return unique;
+}
 
-  // Append " (Copy)" to common title fields
-  const titleFields = ["title", "name", "label", "subject"];
-  for (const field of titleFields) {
-    if (duplicateData[field] && typeof duplicateData[field] === "string") {
-      duplicateData[field] = `${duplicateData[field]} (Copy)`;
-    }
-  }
+/** A value no unique rule holds: a title-like text marked as a copy, any other as it is. */
+function copiedValue(key: string, value: unknown): unknown {
+  return TITLE_FIELDS.has(key) && typeof value === "string" && value !== ""
+    ? copyValue(value)
+    : value;
+}
 
-  // Apply field overrides if provided
-  if (overrides) {
-    Object.assign(duplicateData, overrides);
+/**
+ * A unique value made free: the first free copy of a text that is required
+ * or names the entry, and none (null) for any other.
+ */
+async function freeUniqueValue(
+  key: string,
+  value: unknown,
+  rule: DuplicatedField,
+  isTaken: (field: string, candidate: string) => Promise<boolean>
+): Promise<unknown> {
+  const namesOrRequired = rule.required === true || TITLE_FIELDS.has(key);
+  if (
+    !namesOrRequired ||
+    !COPYABLE_UNIQUE_TYPES.has(String(rule.type)) ||
+    typeof value !== "string" ||
+    value === ""
+  ) {
+    return null;
   }
-  return duplicateData;
+  return firstFreeCopyValue(value, candidate => isTaken(key, candidate));
 }
 
 /** What {@link CollectionBulkService.createFromSource} is asked. */
@@ -876,7 +932,20 @@ export class CollectionBulkService extends BaseService {
       source: { collection: params.collectionName, id: params.entryId },
       // The live row is copied, never a pending working draft.
       sourceView: "live",
-      data: sourceEntry => duplicateDataOf(sourceEntry, params.overrides),
+      // Built once the source read has succeeded, so a source the caller may
+      // not read is refused before the collection's unique columns are asked.
+      data: async sourceEntry =>
+        duplicateDataOf(
+          sourceEntry,
+          params.overrides,
+          await this.mutationService.declaredFieldsOf(params.collectionName),
+          (field, candidate) =>
+            this.mutationService.checkFieldUniqueness(
+              params.collectionName,
+              field,
+              candidate
+            )
+        ),
       user: params.user,
       overrideAccess: params.overrideAccess,
       trusted: params.trusted,
@@ -909,7 +978,9 @@ export class CollectionBulkService extends BaseService {
       /** What to create, or how to build it from the caller's read of the source. */
       data:
         | Record<string, unknown>
-        | ((source: Record<string, unknown>) => Record<string, unknown>);
+        | ((
+            source: Record<string, unknown>
+          ) => Record<string, unknown> | Promise<Record<string, unknown>>);
       /**
        * Which of the source the caller reads. `live`: the live row, as a
        * duplicate copies it. `editor` (the default): as the editor's own read
@@ -981,9 +1052,11 @@ export class CollectionBulkService extends BaseService {
 
       // 2. What the copy tells its validators, minted from that read alone.
       const copiedFrom = readSourceCopy(params.source, sourceResult);
+      // Awaited: a builder may read (a duplicate asks which unique values are
+      // free), and a plain one answers at once.
       const data =
         typeof params.data === "function"
-          ? params.data(sourceResult.data as Record<string, unknown>)
+          ? await params.data(sourceResult.data as Record<string, unknown>)
           : params.data;
 
       // 3. Create the new entry using createEntry (inherits all hooks and
