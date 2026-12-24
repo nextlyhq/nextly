@@ -6594,8 +6594,9 @@ export class CollectionMutationService extends BaseService {
     if (!pending || !row) return null;
     // Judged under the lock, once there is a pending change to rewrite and
     // before it is written: with none, the answer is the one it always was.
+    // As committed now (`current`), as the pending change is read.
     const before = await this.refuseIfPendingChangeMoved(
-      tx,
+      current,
       version.judging,
       version.holder
     );
@@ -6613,7 +6614,9 @@ export class CollectionMutationService extends BaseService {
         locale: draftLocale,
       }
     );
-    const took = await takeLiveSharedValuesInto(tx, this.versionCapture, {
+    // As committed now (`current`), as the pending change is: the base the change is judged
+    // against, and the draft it rewrites, are read through it; what it writes is the transaction's.
+    const took = await takeLiveSharedValuesInto(current, this.versionCapture, {
       ref,
       locale: draftLocale,
       shared,
@@ -12688,9 +12691,11 @@ export class CollectionMutationService extends BaseService {
           // Judged under the lock, once the caller is known to still be
           // allowed to move the entry and before anything is written: the
           // entry's own row, then every language it moves. A refusal throws,
-          // rolling back whatever this transaction would have moved.
+          // rolling back whatever this transaction would have moved. Every language is read as
+          // committed now (`current`), as this transaction's other reads of them are: this is the
+          // publish's one check of each language's version.
           const mainBefore = await refuseIfMainMoved(
-            tx,
+            current,
             this.dialect,
             versionCheck,
             {
@@ -21188,8 +21193,9 @@ export class CollectionMutationService extends BaseService {
           // before this lock. Elsewhere the view is the transaction itself.
           // The other reads below that judge the save (the review gate, a held
           // expectation, the shared change going live, the relations it
-          // requires) or that it records (the prior status, the revision, the
-          // version) read through it too.
+          // requires) or that it records (the revision, the version) read
+          // through it too, except those of a translation row the write may
+          // insert, which stay on `tx` (see the promoted live document below).
           const current = lockingReads(tx, this.dialect);
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
@@ -21591,6 +21597,24 @@ export class CollectionMutationService extends BaseService {
             });
           }
           storeAsWorkingDraft = holdDecision.hold;
+          // A held save writes no translation row, so its language is judged again here as
+          // committed now (`current`). The check above reads the language plainly, as a write that
+          // inserts the row must (a locking read of a row not there yet takes a gap lock); on MySQL
+          // that plain read answers from the transaction's first snapshot, where another writer's
+          // change of the language is not yet made.
+          if (storeAsWorkingDraft) {
+            await refuseIfMainMoved(
+              current,
+              this.dialect,
+              versionCheck,
+              {
+                table: tableName,
+                id: params.entryId,
+                languages: judgedLanguages,
+              },
+              staleWrite
+            );
+          }
           // Whether this write promotes the held change: the one answer the promotion below and
           // the shared-part check that judges what it promotes both read. A document that can
           // keep no pending change promotes none, a draft left from before included.
@@ -22011,8 +22035,12 @@ export class CollectionMutationService extends BaseService {
               // (`sharedFieldsJudged`): every one, or kept by part, the
               // language's copy of a translated component's shared parts.
               if (documentLocalized) {
+                // On `tx`, not the current-read view: it reads the written language's
+                // translation row before the promoted upsert inserts it, and on MySQL a locking
+                // read of a row not there yet takes a gap lock two first translations can
+                // deadlock on. The claim's compare-and-set catches a row written since.
                 const { live, shared, views, byHand } =
-                  await this.liveSharedDocument(current, {
+                  await this.liveSharedDocument(tx, {
                     collectionName: params.collectionName,
                     entryId: params.entryId,
                     tableName,
@@ -22030,8 +22058,9 @@ export class CollectionMutationService extends BaseService {
                       keys: promoteKeys,
                       parts: () => promoteRepo.findAllWorkingDrafts(promoteRef),
                       liveIn: async locale =>
+                        // On `tx`, for the reason the live document above is.
                         (
-                          await this.languageDocumentsOnTx(current, {
+                          await this.languageDocumentsOnTx(tx, {
                             row: preUpdateRow as Record<string, unknown>,
                             collectionName: params.collectionName,
                             entryId: params.entryId,
@@ -22047,7 +22076,11 @@ export class CollectionMutationService extends BaseService {
                   outOfDateShared = leftOverRefused(leftOver, live);
                   throw new SharedValuesOutOfDateError();
                 }
-                const stale = await outOfDateSharedFields(tx, {
+                // The base the promoted change began from, as committed now (`current`), as
+                // the change itself is read: on MySQL a plain read answers from the
+                // transaction's first snapshot, where a change saved since has no base, and its
+                // shared edit would be refused as behind the live value.
+                const stale = await outOfDateSharedFields(current, {
                   ref: {
                     scopeKind: "collection",
                     scopeSlug: params.collectionName,
@@ -22284,8 +22317,10 @@ export class CollectionMutationService extends BaseService {
             localizedUpdate &&
             typeof localizedUpdate.companionData._status === "string"
           ) {
+            // On `tx`: a locking read of the language's row before the write inserts it would
+            // take a gap lock (see the promoted live document above).
             localizedPreviousStatus = await this.readLocaleStatus(
-              current,
+              tx,
               localizedUpdate,
               params.entryId
             );
@@ -22303,10 +22338,9 @@ export class CollectionMutationService extends BaseService {
               : null;
           const promotedLocaleRowExists =
             promotedLocaleCompanion && localizedUpdate
-              ? await companionRowExists(
-                  current.getDrizzle<
-                    Parameters<typeof companionRowExists>[0]
-                  >(),
+              ? // On `tx`, for the same reason: the row may not be there yet.
+                await companionRowExists(
+                  tx.getDrizzle<Parameters<typeof companionRowExists>[0]>(),
                   promotedLocaleCompanion.table,
                   params.entryId,
                   localizedUpdate.writeLocale,

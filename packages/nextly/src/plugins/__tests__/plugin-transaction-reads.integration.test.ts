@@ -19,11 +19,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../config";
 import { storedEpochRevision } from "../../__tests__/fixtures/epoch-row";
+import { readsUnderLock } from "../../database/locking-reads";
+import { CollectionMutationService } from "../../domains/collections/services/collection-mutation-service";
 import {
   grantTo,
   userWhoMay,
 } from "../../__tests__/fixtures/permission-holders";
 import { documentRequests } from "../../domains/field-groups/__tests__/helpers/document-requests";
+import {
+  _resetPerLanguageStorage,
+  setPerLanguageStorage,
+} from "../../domains/i18n/per-language-storage";
 import type { VersionsDbApi } from "../../domains/versions/db-api";
 import { VersionsRepository } from "../../domains/versions/versions-repository";
 import { setWebhookAuditEnabled } from "../../domains/webhooks/recording-activation";
@@ -43,6 +49,7 @@ const LANGUAGES = "ptr_languages";
 const TEXTS = "ptr_texts";
 const DELETES = "ptr_deletes";
 const RULED = "ptr_ruled";
+const SHARED = "ptr_shared";
 
 /** The languages a delete of DELETES was asked in. */
 const deleteAsked: unknown[] = [];
@@ -135,6 +142,18 @@ async function boot(
           },
         },
         fields: [text({ name: "title", localized: true })],
+      }),
+      // As LANGUAGES, with a shared value beside the translated one.
+      defineCollection({
+        slug: SHARED,
+        status: true,
+        localized: true,
+        versions: { drafts: true },
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "tagline", localized: false }),
+        ],
       }),
       // As LANGUAGES, with a publish rule that allows English alone.
       defineCollection({
@@ -722,6 +741,250 @@ describe.each(getConfiguredTestDialects())(
           "the plugin's",
           "summary 1",
         ]);
+      },
+      60_000
+    );
+
+    // Tables laid out as before per-language storage, where each language's held change carries
+    // the shared values too. A published entry; the plugin reads it, another writer starts a held
+    // change of the shared value, and the plugin publishes naming only the status. A held change's
+    // shared value is judged against the base it began from, read under the row lock as committed
+    // now, as the change itself is; on MySQL, opened REPEATABLE READ by name, a plain read there
+    // would answer from the transaction's first snapshot, where the change has no base, and the
+    // shared edit would be refused as behind the live value though nothing has gone live since.
+    it.skipIf(dialect === "sqlite")(
+      "publishes a shared value another writer's held change set after the transaction read it",
+      async () => {
+        setPerLanguageStorage(false);
+        onTeardown(() => _resetPerLanguageStorage());
+        const { t, ctx } = await boot(dialect);
+        const made = (await t.nextly.create({
+          collection: SHARED,
+          locale: "en",
+          overrideAccess: true,
+          data: { title: "english", tagline: "shared 0", status: "published" },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(SHARED, id, {
+              as: "system",
+              locale: "en",
+            }),
+          () =>
+            ctx.services.collections.updateEntry(
+              SHARED,
+              id,
+              { status: "published", _overwrite: true },
+              { as: "system", locale: "en" }
+            )
+        );
+        await run.isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await t.nextly.update({
+          collection: SHARED,
+          id,
+          locale: "en",
+          overrideAccess: true,
+          data: { tagline: "shared 1", _overwrite: true },
+        } as never);
+        run.release();
+        const outcome = await run.done.then(
+          () => "published",
+          (error: unknown) => error
+        );
+
+        const live = (await t.nextly.findByID({
+          collection: SHARED,
+          id,
+          locale: "en",
+          overrideAccess: true,
+        } as never)) as unknown as Record<string, unknown>;
+        expect(live["tagline"]).toBe("shared 1");
+        expect(outcome).toBe("published");
+      },
+      60_000
+    );
+
+    // English and French are drafts; a caller holds every language's version, the plugin reads the
+    // entry, another writer edits the French translation alone, and the plugin publishes every
+    // language at the version the caller holds. Each language's version is judged under the row
+    // lock as committed now, so the French edit leaves it out of date and nothing goes live. On
+    // MySQL, opened REPEATABLE READ by name, a plain read there would answer from the transaction's
+    // first snapshot, where French is still as the caller saw it.
+    it.skipIf(dialect === "sqlite")(
+      "refuses a publish of every language at a version another writer's translation edit left behind",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${LANGUAGES}/entries?locale=en&fallback-locale=none`,
+            { title: "english", status: "draft" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${LANGUAGES}/entries/${id}`;
+        await by.ok(by.save(path, "fr", { title: "un", status: "draft" }));
+        const version = (
+          (await t.nextly.findByID({
+            collection: LANGUAGES,
+            id,
+            locale: "*",
+            overrideAccess: true,
+            status: "all",
+          } as never)) as unknown as Record<string, unknown>
+        )[DOCUMENT_VERSION_KEY];
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(LANGUAGES, id, {
+              as: "system",
+              locale: "fr",
+            }),
+          () =>
+            (
+              t.getService("collectionsHandler") as unknown as {
+                publishAllLocales(p: Record<string, unknown>): Promise<unknown>;
+              }
+            ).publishAllLocales({
+              collectionName: LANGUAGES,
+              entryId: id,
+              overrideAccess: true,
+              data: { [DOCUMENT_VERSION_KEY]: version },
+            })
+        );
+        await run.isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await by.ok(by.save(path, "fr", { title: "deux" }));
+        run.release();
+        // Answered as a refusal, or thrown with the plugin's transaction rolled back.
+        const refusal = (await run.done.then(
+          answer => answer,
+          (error: unknown) => error
+        )) as { success?: boolean; statusCode?: number };
+
+        expect(await partStates(t, dialect, id)).toEqual({
+          shared: "draft",
+          en: "draft",
+          fr: "draft",
+        });
+        expect(refusal.success).not.toBe(true);
+        expect(refusal.statusCode, JSON.stringify(refusal)).toBe(409);
+      },
+      60_000
+    );
+
+    // English is live and French a draft; a caller holds French's version, the plugin reads the
+    // entry, another writer edits the French translation, and the plugin saves French at that
+    // version, with a change to the live shared value, which holds the save. A held save's language
+    // is judged again under the row lock as committed now: the French edit left the version out of
+    // date, so the save is refused rather than held, to put its French back over the edit at the
+    // next publish. On MySQL, opened REPEATABLE READ by name, a plain read there would answer from
+    // the transaction's first snapshot, where French is still as the caller saw it.
+    it.skipIf(dialect === "sqlite")(
+      "refuses a held save at a version another writer's edit of its language left behind",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${SHARED}/entries?locale=en&fallback-locale=none`,
+            { title: "english", tagline: "shared 0", status: "published" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${SHARED}/entries/${id}`;
+        await by.ok(by.save(path, "fr", { title: "un", status: "draft" }));
+        const version = (
+          (await t.nextly.findByID({
+            collection: SHARED,
+            id,
+            locale: "fr",
+            overrideAccess: true,
+            status: "all",
+          } as never)) as unknown as Record<string, unknown>
+        )[DOCUMENT_VERSION_KEY];
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(SHARED, id, {
+              as: "system",
+              locale: "fr",
+            }),
+          () =>
+            ctx.services.collections.updateEntry(
+              SHARED,
+              id,
+              {
+                title: "the plugin's",
+                tagline: "shared 1",
+                [DOCUMENT_VERSION_KEY]: version,
+              },
+              { as: "system", locale: "fr" }
+            )
+        );
+        await run.isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await by.ok(by.save(path, "fr", { title: "deux" }));
+        run.release();
+        const outcome = await run.done.then(
+          () => "saved",
+          (error: unknown) => (NextlyError.is(error) ? error.code : error)
+        );
+
+        expect(outcome).toBe("STALE_VERSION");
+        const french = (await t.nextly.findByID({
+          collection: SHARED,
+          id,
+          locale: "fr",
+          overrideAccess: true,
+          draft: true,
+        } as never)) as unknown as Record<string, unknown>;
+        expect([french["title"], french["tagline"]]).toEqual([
+          "deux",
+          "shared 0",
+        ]);
+      },
+      60_000
+    );
+
+    // A live save of a language reads that language's stored status before the write, which may
+    // insert the language's row. The read stays a plain read on the transaction, never a locking
+    // read: on MySQL a locking read of a row not there yet takes a gap lock, and two documents
+    // writing their first translations into one gap would deadlock on it.
+    it.skipIf(dialect !== "mysql")(
+      "reads a language's prior status plainly before its row is written",
+      async () => {
+        const { t } = await boot(dialect);
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${LANGUAGES}/entries?locale=en&fallback-locale=none`,
+            { title: "english", status: "published" }
+          )
+        );
+        const path = `collections/${LANGUAGES}/entries/${String(created.id)}`;
+        const prior = vi.spyOn(
+          CollectionMutationService.prototype as unknown as {
+            readLocaleStatus(tx: { getDrizzle(): unknown }): Promise<unknown>;
+          },
+          "readLocaleStatus"
+        );
+
+        await by.ok(by.save(path, "fr", { title: "un", status: "published" }));
+
+        expect(prior).toHaveBeenCalled();
+        for (const [tx] of prior.mock.calls) {
+          expect(readsUnderLock(tx.getDrizzle())).toBe(false);
+        }
       },
       60_000
     );
