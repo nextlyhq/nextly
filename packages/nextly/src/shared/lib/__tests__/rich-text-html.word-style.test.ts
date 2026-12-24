@@ -77,3 +77,39 @@ describe("bold words wearing a word style, in the default output", () => {
     expect(html({ format: BOLD })).toContain('style="font-weight:700"');
   });
 });
+
+describe("a word style on words in a code block", () => {
+  const code = (token: Record<string, unknown>): string =>
+    convertRichTextToHtml({
+      root: {
+        type: "root",
+        children: [
+          { type: "code", children: [{ type: "code-highlight", ...token }] },
+        ],
+      },
+    } as unknown as RichTextValue) ?? "";
+
+  it("draws a token with its style's class around its syntax class, as the page does", () => {
+    expect(
+      code({
+        text: "const",
+        highlightType: "keyword",
+        $: { wordStyle: "accent" },
+      })
+    ).toMatch(
+      /<span class="nx-w-accent"><span class="[^"]+">const<\/span><\/span>/
+    );
+  });
+
+  it("draws an untyped token's words with the style's class alone", () => {
+    expect(code({ text: "x", $: { wordStyle: "accent" } })).toContain(
+      '<span class="nx-w-accent">x</span>'
+    );
+  });
+
+  it("lets no unusable id through", () => {
+    expect(
+      code({ text: "x", highlightType: "keyword", $: { wordStyle: "Accent" } })
+    ).not.toContain("nx-w-");
+  });
+});

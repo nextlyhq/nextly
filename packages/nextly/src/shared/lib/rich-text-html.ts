@@ -561,7 +561,8 @@ function serializeCodeNode(
  * node; emitting it as a class hands the site the same information, so it can
  * colour code with its own tokens instead of receiving colours it cannot
  * change. Text with no type is emitted bare rather than wrapped in an
- * element that would say nothing.
+ * element that would say nothing. A word style on the token is its class
+ * around that, as on any other words and as the React renderer draws it.
  */
 function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   const text = escapeHtml(node.text || "");
@@ -569,9 +570,14 @@ function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   // disagree about which class a token type gets — or about which types are
   // safe to write into a class attribute at all.
   const className = codeTokenClass(node.highlightType);
-  if (className === undefined) return text;
-
-  return `<span class="${className}">${text}</span>`;
+  const token =
+    className === undefined
+      ? text
+      : `<span class="${className}">${text}</span>`;
+  const wordStyle = wordStyleOf(node);
+  return wordStyle === undefined
+    ? token
+    : `<span class="${wordStyleClassName(wordStyle)}">${token}</span>`;
 }
 
 function serializeHorizontalRuleNode(ctx: RenderContext): string {

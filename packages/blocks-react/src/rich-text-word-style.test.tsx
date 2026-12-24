@@ -72,3 +72,42 @@ describe("a word style on a few words, as the page draws it", () => {
     expect(html).toBe('<span class="nx-w-small-print">Small</span>');
   });
 });
+
+describe("a word style on words in a code block, as the page draws it", () => {
+  const code = (...children: RichTextNode[]): RichTextValue => ({
+    root: { type: "root", children: [{ type: "code", children }] },
+  });
+
+  it("draws a token with its style's class around its syntax class", () => {
+    const html = renderToStaticMarkup(
+      <RichText
+        value={code(
+          {
+            type: "code-highlight",
+            text: "const",
+            highlightType: "keyword",
+            $: { wordStyle: "accent" },
+          },
+          { type: "code-highlight", text: " x", highlightType: "keyword" }
+        )}
+      />
+    );
+    expect(html).toMatch(
+      /<span class="nx-w-accent"><span class="[^"]+">const<\/span><\/span>/
+    );
+    expect(html.match(/nx-w-accent/g)).toHaveLength(1);
+  });
+
+  it("draws an untyped token's words with the style's class alone", () => {
+    const html = renderToStaticMarkup(
+      <RichText
+        value={code({
+          type: "code-highlight",
+          text: "x",
+          $: { wordStyle: "accent" },
+        })}
+      />
+    );
+    expect(html).toContain('<span class="nx-w-accent">x</span>');
+  });
+});
