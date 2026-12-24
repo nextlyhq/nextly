@@ -35,6 +35,9 @@ const localesOf = (...codes: string[]): LocalizationConfig => ({
 /** The site's locales once the workspace answer is in; two unless a case says otherwise. */
 let siteLocales: LocalizationConfig = localesOf("en", "fr");
 
+/** The site's plugins, none unless a case says otherwise. */
+let sitePlugins: object[] = [];
+
 const EVERYTHING: Partial<AdminCapabilities> = {
   isSuperAdmin: true,
   canViewCollections: true,
@@ -143,7 +146,7 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
     answers.workspacePending
       ? {}
       : {
-          plugins: [],
+          plugins: sitePlugins,
           showBuilder: false,
           locales: siteLocales,
           // Posts has translated fields, and the reader may update it below,
@@ -192,10 +195,15 @@ const lists = vi.hoisted(() => ({
   generalSingles: [] as { slug: string; admin: object }[],
   contentMenuSingles: [] as { slug: string; admin: object }[],
 }));
+/** Whether the general list has answered before the reader's access has. */
+let listsKnownWhilePending = false;
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   NAV_COLLECTIONS_PARAMS: {},
   useCollections: () => ({
-    data: answers.contentLoading ? undefined : { items: lists.general },
+    data:
+      answers.contentLoading && !listsKnownWhilePending
+        ? undefined
+        : { items: lists.general },
     isLoading: answers.contentLoading,
     isError: false,
   }),
@@ -242,6 +250,8 @@ afterEach(() => {
   lists.generalSingles = [];
   lists.contentMenuSingles = [];
   siteLocales = localesOf("en", "fr");
+  sitePlugins = [];
+  listsKnownWhilePending = false;
   routedPath = "/admin";
 });
 
@@ -395,6 +405,55 @@ describe("the rail's Content entry and internal collections", () => {
     lists.contentMenuSingles = [{ slug: "plugin-state", admin: {} }];
     render(<DualSidebar />);
     expect(railLabels()).toContain("Content");
+  });
+});
+
+describe("the panel beside a plugin's own collection while its answers arrive", () => {
+  const FORMS = "standalone-acme-forms";
+  const section = () => screen.getByTestId("panel").dataset.section;
+  const readsForms = { forms: { canRead: true } };
+
+  beforeEach(() => {
+    routedPath = "/admin/collections/forms/f1/versions";
+    lists.general = [{ name: "forms", admin: { isPlugin: true } }];
+    lists.contentMenu = [];
+    listsKnownWhilePending = true;
+    sitePlugins = [
+      { name: "@acme/forms", placement: "standalone", collections: ["forms"] },
+    ];
+    Object.assign(CONTENT_ANSWER, readsForms);
+  });
+  afterEach(() => {
+    delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;
+  });
+
+  it("stays the plugin's from the collections' answer to the reader's", () => {
+    answers = {
+      workspacePending: false,
+      permissionsLoading: true,
+      contentLoading: true,
+    };
+    const { rerender } = render(<DualSidebar />);
+    expect(section()).toBe(FORMS);
+
+    answers = { ...answers, contentLoading: false };
+    rerender(<DualSidebar />);
+    expect(section()).toBe(FORMS);
+
+    answers = { ...answers, permissionsLoading: false };
+    rerender(<DualSidebar />);
+    expect(section()).toBe(FORMS);
+  });
+
+  it("is no section's once the answer shows the reader no entry of the plugin's", () => {
+    delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    render(<DualSidebar />);
+    expect(section()).not.toBe(FORMS);
   });
 });
 

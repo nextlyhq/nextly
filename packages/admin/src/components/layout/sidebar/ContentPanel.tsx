@@ -1,7 +1,8 @@
 /**
  * The Content panel, top to bottom: one box, "Search or jump to…", that opens
  * the command palette and never filters the panel (`PaletteSearchBox`); the
- * person's Recent items (`RecentItems`), hidden when they have none; the
+ * person's Recent items (`RecentItems`), hidden when they have none and are
+ * opening none; the
  * Views' place, which today holds "Waiting for my review" where reviews can
  * wait for the reader; then the Content menu's headings as the server arranges
  * them for the reader (`ContentCollections`). Pinned takes its place between
@@ -36,8 +37,9 @@ import {
 
 import { ContentCollections } from "./ContentCollections";
 import { useContentFolds } from "./lib/content-folds";
+import { useOpenedRecent } from "./lib/recent-rows";
 import { PanelGhostRows } from "./RailColumn";
-import { RECENT_IN_PANEL, RecentItems } from "./RecentItems";
+import { RecentItems } from "./RecentItems";
 import { PaletteSearchBox } from "./SidebarSearch";
 
 /**
@@ -94,6 +96,21 @@ function usePanelArrangement() {
 }
 
 /**
+ * What the panel's Recent draws. The person's items are waited for with the
+ * headings (`arriving`), so the list does not move down when they arrive; a
+ * read that failed lists none. The document being opened has its row from
+ * the first draw, before it is recorded, for the same reason.
+ */
+function usePanelRecent() {
+  const recent = useRecentItems();
+  return {
+    items: recent.data ?? [],
+    opened: useOpenedRecent(),
+    arriving: recent.isPending && !recent.isError,
+  };
+}
+
+/**
  * Keep the list, Single or View a link in the panel opens as the person's
  * last one. Caught once for the whole panel, as the click goes by: it never
  * stops or delays the link, and only a change is sent.
@@ -123,10 +140,8 @@ export function ContentPanel({
   const { groups, arranging, leadsWithReviews } = usePanelArrangement();
   const folds = useContentFolds();
   const keepLastList = useKeepLastList();
-  // The person's recent items, waited for with the headings so the list
-  // does not move down when they arrive; a read that failed hides Recent.
-  const recent = useRecentItems();
-  const waiting = arranging || (recent.isPending && !recent.isError);
+  const { arriving, ...recent } = usePanelRecent();
+  const waiting = arranging || arriving;
 
   // How many plugin menu items each heading lists, beside its types.
   const pluginTotals = usePluginMatchCounts("");
@@ -139,12 +154,7 @@ export function ContentPanel({
 
       {/* Outside the Content nav: opening a recent item is not choosing the
           list Content opens next. */}
-      {waiting ? null : (
-        <RecentItems
-          items={(recent.data ?? []).slice(0, RECENT_IN_PANEL)}
-          isActive={isActive}
-        />
-      )}
+      {waiting ? null : <RecentItems {...recent} isActive={isActive} />}
 
       <nav
         aria-label="Content"

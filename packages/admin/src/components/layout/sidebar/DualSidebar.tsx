@@ -481,6 +481,13 @@ export function DualSidebar({
     contentSections.singlesLoading,
   ]);
 
+  // Until the reader's access has answered, a plugin's own entry holds its
+  // screens as it does for a reader it shows to: read as refused meanwhile,
+  // the page would be in no section, and its panel would close and open again.
+  const placedStandalonePlugins =
+    hasPermissionDataPending || contentAnswerPending
+      ? standalonePlugins
+      : visibleStandalonePlugins;
   const activeCategory = useMemo(
     () =>
       resolveActiveSection({
@@ -488,14 +495,14 @@ export function DualSidebar({
         from: route?.searchParams?.from,
         collections: collectionsData?.items,
         getCollectionPlacement,
-        standalonePlugins: visibleStandalonePlugins,
+        standalonePlugins: placedStandalonePlugins,
         showBuilder,
       }) ?? "dashboard",
     [
       pathname,
       collectionsData,
       getCollectionPlacement,
-      visibleStandalonePlugins,
+      placedStandalonePlugins,
       route,
       showBuilder,
     ]
@@ -641,7 +648,12 @@ export function DualSidebar({
           settled={rail.settled}
           // The rail's foot: the reader's Inbox and account menu, the same on
           // every page.
-          foot={<RailAccount className="mt-4 shrink-0" />}
+          foot={
+            <RailAccount
+              placement={mobile ? "drawer" : "rail"}
+              className="mt-4 shrink-0"
+            />
+          }
           search={<RailSearchButton />}
         >
           {rail.items.map(item => {

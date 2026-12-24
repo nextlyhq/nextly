@@ -439,9 +439,30 @@ export function RailFootGhost({
 const PANEL_ROW_WIDTHS = [96, 120, 70, 104, 88, 112, 76, 100] as const;
 
 /**
- * Neutral rows in the place of a panel's links not known yet: an icon's
+ * One neutral row in the place of a panel's link not known yet: an icon's
  * square and a name's bar, at a link's height. `as="li"` inside a menu list.
  */
+export function PanelGhostRow({
+  as: Row = "div",
+  width = PANEL_ROW_WIDTHS[0],
+}: {
+  as?: "div" | "li";
+  /** The name's bar, in pixels. */
+  width?: number;
+}): JSX.Element {
+  return (
+    <Row
+      aria-hidden="true"
+      data-testid="panel-ghost-row"
+      className="flex h-8 items-center gap-2 p-2"
+    >
+      <Skeleton still className="size-4 shrink-0 rounded-sm" />
+      <Skeleton still className="h-3 max-w-full" style={{ width }} />
+    </Row>
+  );
+}
+
+/** Neutral rows in the place of a panel's links, as one row draws them. */
 export function PanelGhostRows({
   as: Row = "div",
 }: {
@@ -450,15 +471,7 @@ export function PanelGhostRows({
   return (
     <>
       {PANEL_ROW_WIDTHS.map(width => (
-        <Row
-          key={width}
-          aria-hidden="true"
-          data-testid="panel-ghost-row"
-          className="flex h-8 items-center gap-2 p-2"
-        >
-          <Skeleton still className="size-4 shrink-0 rounded-sm" />
-          <Skeleton still className="h-3 max-w-full" style={{ width }} />
-        </Row>
+        <PanelGhostRow key={width} as={Row} width={width} />
       ))}
     </>
   );

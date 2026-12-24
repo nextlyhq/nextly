@@ -1,8 +1,9 @@
 /**
  * The Content panel's "Recent": the entries and Singles the person opened
  * last in their editor, newest first, each by its title and one click back to
- * it. Hidden when there are none. The server leaves out what the person may
- * no longer read and what was deleted, titles included.
+ * it. The one being opened leads from the first draw (`recentRows`). Hidden
+ * when there are none. The server leaves out what the person may no longer
+ * read and what was deleted, titles included.
  */
 import { useQueryClient } from "@tanstack/react-query";
 import { type JSX, useEffect, useId, useRef } from "react";
@@ -21,25 +22,37 @@ import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { cn } from "@admin/lib/utils";
 
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
+import { type OpenedRecent, recentRows } from "./lib/recent-rows";
+import { PanelGhostRow } from "./RailColumn";
 
 /** How many of the person's items the panel lists: its list stays short. */
-export const RECENT_IN_PANEL = 3;
+const RECENT_IN_PANEL = 3;
 
 export function RecentItems({
   items,
+  opened = null,
   isActive,
 }: {
   /** The person's items, newest first, as the server answered them. */
   items: readonly RecentItem[];
+  /** The document the page is opening, which leads the list. */
+  opened?: OpenedRecent | null;
   isActive: (href?: string, exact?: boolean) => boolean;
 }): JSX.Element | null {
   const labelId = useId();
-  const addressOf = useDocumentAddress();
-  const recordPick = useRecordPick();
   useReadAgainOnNavigation();
-  if (items.length === 0) return null;
+  const rows = recentRows(items, opened, RECENT_IN_PANEL);
+  if (rows.length === 0) return null;
   return (
-    <nav aria-labelledby={labelId} className="space-y-1">
+    <nav
+      aria-labelledby={labelId}
+      // With no row left to show, its place is kept until the next page, so
+      // the menu below stays where it is; it is not seen or announced.
+      className={cn(
+        "space-y-1",
+        rows.every(row => row.kind === "gone") && "invisible"
+      )}
+    >
       {/* The panel's group heading, as its folds draw theirs; Recent does not
           fold, so it is a label rather than a button. */}
       <div
@@ -49,40 +62,56 @@ export function RecentItems({
         Recent
       </div>
       <SidebarMenu>
-        {items.map(item => {
-          const href = recentItemHref(item, addressOf);
-          const current = isActive(href, true);
-          return (
-            <SidebarMenuItem
-              key={`${item.targetType}:${item.targetSlug}:${item.entryId}`}
-            >
-              <SidebarMenuButton
-                asChild
-                tooltip={item.title}
-                isActive={current}
-              >
-                <Link
-                  href={href}
-                  aria-current={current ? "page" : undefined}
-                  // Recorded here as well as by the editor: what it opens in
-                  // (a plugin's document view, say) may record nothing.
-                  onClick={() => recordPick(recentTargetOf(item))}
-                >
-                  <Clock
-                    aria-hidden="true"
-                    className={cn(
-                      "h-4 w-4 shrink-0",
-                      !current && "text-muted-foreground"
-                    )}
-                  />
-                  <span className="min-w-0 truncate">{item.title}</span>
-                </Link>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          );
+        {rows.map(row => {
+          switch (row.kind) {
+            case "item":
+              return (
+                <RecentLink key={row.key} item={row.item} isActive={isActive} />
+              );
+            case "opening":
+              return <PanelGhostRow key={row.key} as="li" />;
+            case "gone":
+              return <li key={row.key} aria-hidden="true" className="h-8" />;
+          }
         })}
       </SidebarMenu>
     </nav>
+  );
+}
+
+/** One item: its title on one line, cut short where it is long. */
+function RecentLink({
+  item,
+  isActive,
+}: {
+  item: RecentItem;
+  isActive: (href?: string, exact?: boolean) => boolean;
+}): JSX.Element {
+  const addressOf = useDocumentAddress();
+  const recordPick = useRecordPick();
+  const href = recentItemHref(item, addressOf);
+  const current = isActive(href, true);
+  return (
+    <SidebarMenuItem>
+      <SidebarMenuButton asChild tooltip={item.title} isActive={current}>
+        <Link
+          href={href}
+          aria-current={current ? "page" : undefined}
+          // Recorded here as well as by the editor: what it opens in
+          // (a plugin's document view, say) may record nothing.
+          onClick={() => recordPick(recentTargetOf(item))}
+        >
+          <Clock
+            aria-hidden="true"
+            className={cn(
+              "h-4 w-4 shrink-0",
+              !current && "text-muted-foreground"
+            )}
+          />
+          <span className="min-w-0 truncate">{item.title}</span>
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
   );
 }
 

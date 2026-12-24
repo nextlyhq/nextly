@@ -189,6 +189,17 @@ describe("the rail's account foot", () => {
   });
 });
 
+describe("the account controls in the phone's drawer", () => {
+  it("stack as the rail's foot does, and open above, inside the window", () => {
+    mockBranding = { plugins: [], showBuilder: true } as AdminBranding;
+    render(<RailAccount placement="drawer" />);
+    expect(screen.getByTestId("rail-account").className).toContain("flex-col");
+    for (const control of ["inbox", "help", "account-menu"]) {
+      expect(screen.getByTestId(control)).toHaveAttribute("data-side", "top");
+    }
+  });
+});
+
 describe("the account controls drawn in the top bar", () => {
   afterEach(() => {
     document.querySelectorAll("nextjs-portal").forEach(node => node.remove());

@@ -58,6 +58,8 @@ export interface PageProps {
 export interface RouteResult {
   Component: React.ComponentType<PageProps>;
   params: Record<string, string | string[]>;
+  /** The dynamic route (`ROUTES`) the address matched; absent for an exact one. */
+  pattern?: string;
   searchParams: Record<string, string | string[] | undefined>;
   routeType?: "public" | "private";
   requiredPermission?: string | string[];
@@ -438,6 +440,7 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
     return {
       Component: dynamic.component,
       params: dynamic.params,
+      pattern: dynamic.pattern,
       searchParams: parseSearchParams(rawSearch),
       routeType: dynamic.routeType,
       requiredPermission:
