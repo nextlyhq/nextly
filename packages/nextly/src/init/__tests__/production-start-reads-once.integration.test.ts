@@ -475,14 +475,18 @@ describe.each(getConfiguredTestDialects())(
         expect(texts(() => true).some(text => REPAIR_SCAN_MS.test(text))).toBe(
           true
         );
-        const collection = await getService(
-          "collectionRegistryService"
-        ).getCollection(KEPT);
+        // The registry's listing, as a screen or a widget listing the
+        // collections reads it: the start keeps its own read of it, made
+        // before the repair.
+        const listed = (
+          await getService(
+            "collectionRegistryService"
+          ).getAllCollectionsForRead()
+        ).find(collection => collection.slug === KEPT);
+        expect(listed).toBeDefined();
         // Read as the repair left it, not the date from before it, which as
         // seconds lies tens of thousands of years ahead.
-        expect(new Date(collection.createdAt).getUTCFullYear()).toBeLessThan(
-          3000
-        );
+        expect(new Date(listed!.createdAt).getUTCFullYear()).toBeLessThan(3000);
       },
       180_000
     );
