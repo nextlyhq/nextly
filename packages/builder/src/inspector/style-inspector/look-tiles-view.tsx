@@ -32,7 +32,7 @@ import {
   ComponentFieldsContext,
   StyleExposeControl,
 } from "../component-fields-panel";
-import { SettingSlot } from "../settings-filter";
+import { SettingSlot, useSettingShown } from "../settings-filter";
 import { sectionEntries, type SettingEntry } from "../settings-index";
 
 import { AppliedStyleRow } from "./applied-style-row";
@@ -412,6 +412,12 @@ export function LookTiles({
   React.useEffect(() => () => endRun(keyRun), []);
   // Whether "Change" has the cards open.
   const [open, setOpen] = React.useState(false);
+  // The cards close when the filter hides their row ("Set here" on and the
+  // default style chosen from the keyboard), so they are never left open
+  // with their "Change" gone. They are drawn outside the row, so hiding it
+  // does not hide them.
+  const shown = useSettingShown([BLOCK_STYLE_ID], "style");
+  if (open && !shown) setOpen(false);
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;

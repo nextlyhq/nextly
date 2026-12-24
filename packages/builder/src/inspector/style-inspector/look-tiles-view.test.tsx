@@ -818,6 +818,17 @@ describe("a block style changed from the keyboard", () => {
     expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
   });
 
+  it("closes the cards when a key chooses the default under Set here", () => {
+    // Hero worn, so Set here keeps the row; the default chosen from the
+    // keyboard leaves the block nothing of its own, so the row goes, and the
+    // cards, drawn outside it, go with it rather than stay open without it.
+    mountWithNotices(nodeOf("core/section", [lookId("core/section", "hero")]));
+    fireEvent.click(setHereButton());
+    blockStyleCards();
+    fireEvent.click(tile("Plain"), { detail: 0 });
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+  });
+
   it("goes when a click chooses after it, so its Undo can't overwrite that choice", () => {
     mountWithNotices(nodeOf("core/button"));
     fireEvent.click(tile("Secondary"), { detail: 0 });

@@ -176,7 +176,10 @@ export const SettingTabContext: React.Context<SettingTab | undefined> =
   React.createContext<SettingTab | undefined>(undefined);
 
 /** Whether any of a row's settings is kept on its tab. */
-function useSettingShown(ids: readonly string[], tab?: SettingTab): boolean {
+export function useSettingShown(
+  ids: readonly string[],
+  tab?: SettingTab
+): boolean {
   const match = useSettingsMatch();
   const drawnOn = React.useContext(SettingTabContext);
   const on = tab ?? drawnOn;
