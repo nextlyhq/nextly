@@ -11,7 +11,12 @@
  * language instead of one field; a removed row's entry read back or left behind; and a second
  * list of translatable types beside the rule top-level fields are classified by.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  clearFieldFunctions,
+  registerFieldFunctions,
+} from "../../shared/lib/field-level-registry";
 
 import {
   assembleSharedStructure,
@@ -20,6 +25,7 @@ import {
   fieldsTurningTranslatedInside,
   heldOverlayOf,
   heldOverlayOn,
+  heldOverlayWhole,
   holdsUnkeyedText,
   keepsTranslationsInside,
   overlayOver,
@@ -29,6 +35,7 @@ import {
   withHeldElsewhere,
   type SharedStructureShape,
   type StructuredField,
+  UNPLACED,
 } from "./shared-structure";
 
 const SLIDES = {
@@ -1220,5 +1227,424 @@ describe("a language's held text of one field group instance, kept by its instan
         GROUP
       )
     ).toEqual({ words: "W de" });
+  });
+});
+
+describe("a language's held text of a row, naming the row's field group", () => {
+  const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const Y = "1f0c2b5e-0000-4000-8000-0000000000bb";
+  const hidden = { read: () => false };
+  const line = (name: string, more: object = {}) => ({
+    name,
+    type: "text",
+    ...more,
+  });
+  /** Each field group by slug: `quote` keeps its note back, `plain` and `card` nothing. */
+  const GROUPS: Record<string, StructuredField[]> = {
+    quote: [line("words"), line("note", { access: hidden })],
+    plain: [line("words"), line("note")],
+    // `meta` is a group in one and a text in the other; `lead` holds a quote or a plain one.
+    deep: [
+      { name: "meta", type: "group", fields: [line("note"), line("label")] },
+      { name: "lead", type: "component", component: "quote" } as never,
+    ],
+    flat: [
+      line("meta"),
+      { name: "lead", type: "group", fields: [line("note"), line("label")] },
+    ],
+  };
+  const shapeOf = (slugs: string[], repeatable = true) => {
+    const field: object = {
+      name: "items",
+      type: "component",
+      repeatable,
+      ...(slugs.length === 1 ? { component: slugs[0] } : { components: slugs }),
+    };
+    return componentStructureShape(
+      field as StructuredField,
+      slug => GROUPS[slug]
+    )!;
+  };
+  const row = (kind: string, more: object = {}) => ({
+    id: X,
+    _componentType: kind,
+    ...more,
+  });
+  const heldOf = (value: unknown, shape: SharedStructureShape) => {
+    const { structure, overlay } = splitSharedStructure(value, shape);
+    return heldOverlayOf(overlay, structure, shape);
+  };
+
+  beforeEach(() => {
+    for (const [slug, fields] of Object.entries(GROUPS)) {
+      registerFieldFunctions("fieldGroup", slug, fields);
+    }
+  });
+  afterEach(() => clearFieldFunctions());
+
+  it("is laid on a row of that field group alone, and names it nowhere else", () => {
+    const shape = shapeOf(["quote", "plain"]);
+    const held = heldOf([row("quote", { words: "w", note: "n" })], shape);
+    expect(held).toEqual({
+      [X]: { _componentType: "quote", words: "w", note: "n" },
+    });
+    expect(heldOverlayOn(held, [row("quote")], shape)).toEqual({
+      [X]: { words: "w", note: "n" },
+    });
+    expect(heldOverlayOn(held, [row("plain")], shape)).toEqual({ [X]: {} });
+  });
+
+  it("is told by the one field group its field offers, whatever a row says", () => {
+    const plain = shapeOf(["plain"]);
+    const held = heldOf([row("quote", { words: "w", note: "n" })], plain);
+    expect(held).toEqual({
+      [X]: { _componentType: "plain", words: "w", note: "n" },
+    });
+    // Held while the field offered both: of the one it no longer offers, laid on none of its rows.
+    const both = shapeOf(["quote", "plain"]);
+    const earlier = heldOf([row("quote", { words: "w", note: "n" })], both);
+    for (const kind of ["quote", "plain"]) {
+      expect(heldOverlayOn(earlier, [row(kind)], plain), kind).toEqual({
+        [X]: {},
+      });
+    }
+  });
+
+  it("is laid by the field group of one instance without an id, and on the same one given an id", () => {
+    const shape = shapeOf(["quote", "plain"], false);
+    const { id: _id, ...named } = row("quote", { words: "w", note: "n" });
+    const held = heldOf(named, shape);
+    expect(heldOverlayOn(held, { _componentType: "quote" }, shape)).toEqual({
+      words: "w",
+      note: "n",
+    });
+    expect(heldOverlayOn(held, row("quote"), shape)).toEqual({
+      words: "w",
+      note: "n",
+    });
+    expect(heldOverlayOn(held, { _componentType: "plain" }, shape)).toEqual({});
+    // One sent under the key itself is told by its field group all the same.
+    const [key] = Object.keys(held as object);
+    expect(
+      heldOverlayOn(held, { id: key, _componentType: "plain" }, shape)
+    ).toEqual({});
+    // Its field offering one alone since: none of the other's text.
+    const alone = shapeOf(["plain"], false);
+    expect(
+      heldOverlayOn(held, { _componentType: "plain" }, alone)
+    ).not.toHaveProperty("note");
+  });
+
+  it("naming none, is laid but for each name another registered field group guards", () => {
+    const old = { [X]: { words: "w", note: "n" } };
+    // Whether or not the field offers the one that guards it.
+    for (const slugs of [["plain"], ["quote", "plain"]]) {
+      const shape = shapeOf(slugs);
+      expect(heldOverlayOn(old, [row("plain")], shape), slugs.join()).toEqual({
+        [X]: { words: "w" },
+      });
+    }
+    const shape = shapeOf(["quote", "plain"]);
+    expect(heldOverlayOn(old, [row("quote")], shape)).toEqual(old);
+    // A row naming no field group is of none that guards it.
+    expect(heldOverlayOn(old, [{ id: X }], shape)).toEqual({
+      [X]: { words: "w" },
+    });
+    // With no read rule anywhere, all of it.
+    clearFieldFunctions();
+    expect(heldOverlayOn(old, [row("plain")], shape)).toEqual(old);
+  });
+
+  it("naming none, is not laid under a name whose value holds a guarded one, whatever type each has", () => {
+    const shape = shapeOf(["deep", "flat"]);
+    const old = {
+      [X]: {
+        meta: { note: "n", label: "l" },
+        lead: { note: "n", label: "l" },
+      },
+    };
+    expect(heldOverlayOn(old, [row("flat", { lead: {} })], shape)).toEqual({
+      [X]: {},
+    });
+  });
+
+  it("naming none, is held back by a rule that could keep it back, and by none written `true`", () => {
+    const old = { [X]: { words: "w", note: "n" } };
+    const shape = shapeOf(["plain"]);
+    const laidUnder = (read: unknown) => {
+      clearFieldFunctions();
+      registerFieldFunctions("fieldGroup", "quote", [
+        line("note", { access: { read } }),
+      ]);
+      return heldOverlayOn(old, [row("plain")], shape);
+    };
+    expect(laidUnder(true)).toEqual(old);
+    // What a field inside one written `true` keeps back is kept back all the same.
+    clearFieldFunctions();
+    registerFieldFunctions("fieldGroup", "quote", [
+      {
+        name: "words",
+        type: "group",
+        access: { read: true },
+        fields: [line("note", { access: { read: false } })],
+      },
+    ]);
+    expect(heldOverlayOn(old, [row("plain")], shape)).toEqual({
+      [X]: { words: "w" },
+    });
+    expect(laidUnder(false)).toEqual({ [X]: { words: "w" } });
+    expect(laidUnder(() => true)).toEqual({ [X]: { words: "w" } });
+  });
+
+  it("naming none, is laid under a name holding a rich text document, whatever keys its nodes have", () => {
+    const shape = shapeOf(["plain"]);
+    const document = (more: object = {}) => ({
+      root: {
+        type: "root",
+        children: [{ type: "link", note: "a node's own" }],
+        ...more,
+      },
+    });
+    const laid = (words: unknown) =>
+      heldOverlayOn({ [X]: { words } }, [row("plain")], shape);
+    expect(laid(document())).toEqual({ [X]: { words: document() } });
+    // Anything else is read as the container it may be, one with a key beside its root included.
+    for (const other of [
+      { ...document(), note: "beside it" },
+      document({ type: "group" }),
+      document({ children: { row: { note: "n" } } }),
+    ]) {
+      expect(laid(other), JSON.stringify(other)).toEqual({ [X]: {} });
+    }
+    // The field's own name comes first: guarded, its document is held back as any text is.
+    expect(
+      heldOverlayOn({ [X]: { note: document() } }, [row("plain")], shape)
+    ).toEqual({ [X]: {} });
+    // A container kept as JSON text is read before it is searched.
+    expect(laid(JSON.stringify({ note: "n" }))).toEqual({ [X]: {} });
+  });
+
+  it("kept as a list of rows, or as JSON text, is read as the text it holds", () => {
+    const shape = shapeOf(["quote", "plain"]);
+    const rows = [row("quote", { words: "w", note: "n" })];
+    for (const held of [
+      rows,
+      JSON.stringify(rows),
+      JSON.stringify(heldOf(rows, shape)),
+    ]) {
+      expect(heldOverlayOn(held, [row("plain")], shape)).toEqual({ [X]: {} });
+      expect(heldOverlayOn(held, [row("quote")], shape)).toEqual({
+        [X]: { words: "w", note: "n" },
+      });
+    }
+    // Rows held whole naming another field group than the one their field offers now.
+    expect(heldOverlayOn(rows, [row("plain")], shapeOf(["plain"]))).toEqual({
+      [X]: {},
+    });
+  });
+
+  it("keeps what is laid on nothing beside it, name by name, until a save writes that name", () => {
+    const shape = shapeOf(["quote", "plain"]);
+    const structure = [row("plain")];
+    const old = { [X]: { words: "w", note: "n" } };
+    const save = (values: object, before: unknown) =>
+      withHeldElsewhere(
+        heldOf([row("plain", values)], shape),
+        before,
+        structure,
+        shape
+      );
+    const kept = save({ words: "new", note: null }, old);
+    expect(kept).toEqual({
+      [X]: {
+        _componentType: "plain",
+        words: "new",
+        note: null,
+        [UNPLACED]: { note: "n" },
+      },
+    });
+    expect(heldOverlayOn(kept, structure, shape)).toEqual({
+      [X]: { words: "new", note: null },
+    });
+    // Kept through the next save, one that wrote no text of the row among them.
+    expect(save({}, kept)).toEqual({
+      [X]: { _componentType: "plain", [UNPLACED]: { note: "n" } },
+    });
+    expect(save({ note: "typed" }, kept)).toEqual({
+      [X]: { _componentType: "plain", note: "typed" },
+    });
+    // The text it has live, written back as it was read, is no change of it; another text is.
+    const over = (note: string) =>
+      withHeldElsewhere(
+        heldOf([row("plain", { note })], shape),
+        old,
+        structure,
+        shape,
+        heldOf([row("plain", { note: "live" })], shape)
+      );
+    expect(over("live")).toEqual({
+      [X]: { _componentType: "plain", note: "live", [UNPLACED]: { note: "n" } },
+    });
+    expect(over("typed")).toEqual({
+      [X]: { _componentType: "plain", note: "typed" },
+    });
+    // Whole, for a copy: told apart still, the field group left out.
+    expect(heldOverlayWhole(kept, structure, shape)).toEqual({
+      [X]: { words: "new", note: null, [UNPLACED]: { note: "n" } },
+    });
+    expect(heldOverlayWhole(old, structure, shape)).toEqual({
+      [X]: { words: "w", [UNPLACED]: { note: "n" } },
+    });
+    expect(heldOverlayWhole(kept, [row("quote")], shape)).toEqual({
+      [X]: { [UNPLACED]: { words: "new", note: "n" } },
+    });
+  });
+
+  // Broken by comparing what is inside a container with nothing: what it has live, written back as
+  // it was read, would pass for a change of it.
+  it("keeps it beside text written back as it was, inside a group and a repeater's row too", () => {
+    const block = shapeOf(["quote", "plain"], false);
+    const at = (kind: "group" | "repeater"): SharedStructureShape => ({
+      kind,
+      texts: [],
+      inner: { block, items: shapeOf(["quote", "plain"]) },
+    });
+    const level = (note: string) => ({
+      block: row("plain", { note }),
+      items: [row("plain", { note })],
+    });
+    const old = {
+      block: { [X]: { note: "n" } },
+      items: { [X]: { note: "n" } },
+    };
+    const kept = {
+      _componentType: "plain",
+      note: "live",
+      [UNPLACED]: { note: "n" },
+    };
+    const both = { block: { [X]: kept }, items: { [X]: kept } };
+    for (const [kind, holding, held, after] of [
+      ["group", (value: object) => value, old, both],
+      [
+        "repeater",
+        (value: object) => [{ id: Y, ...value }],
+        { [Y]: old },
+        { [Y]: both },
+      ],
+    ] as const) {
+      const shape = at(kind);
+      const live = holding(level("live"));
+      expect(
+        withHeldElsewhere(
+          heldOf(live, shape),
+          held,
+          live,
+          shape,
+          heldOf(live, shape)
+        ),
+        kind
+      ).toEqual(after);
+      const typed = holding(level("typed"));
+      expect(
+        JSON.stringify(
+          withHeldElsewhere(
+            heldOf(typed, shape),
+            held,
+            typed,
+            shape,
+            heldOf(live, shape)
+          )
+        ),
+        kind
+      ).not.toContain(UNPLACED);
+    }
+  });
+
+  it("whole, tells one block's guarded text apart, its own field group's included", () => {
+    const shape = shapeOf(["quote", "plain"], false);
+    const quoted = row("quote", { words: "w", note: "n" });
+    expect(heldOverlayWhole(heldOf(quoted, shape), quoted, shape)).toEqual({
+      words: "w",
+      [UNPLACED]: { note: "n" },
+    });
+    // A row's is kept by its id, where a reader asks every field group of it.
+    const list = shapeOf(["quote", "plain"]);
+    expect(heldOverlayWhole(heldOf([quoted], list), [quoted], list)).toEqual({
+      [X]: { words: "w", note: "n" },
+    });
+  });
+
+  it("leaves a key of its own that a value was sent under out of the structure and the text", () => {
+    const shape = shapeOf(["quote", "plain"]);
+    const { structure, overlay } = splitSharedStructure(
+      [row("plain", { words: "w", [UNPLACED]: { note: "sent" } })],
+      shape
+    );
+    expect(structure).toEqual([row("plain")]);
+    expect(overlay).toEqual({ [X]: { words: "w" } });
+  });
+
+  it("keeps nothing inside a row that was held inside one of another field group", () => {
+    GROUPS.outer = [
+      { name: "lead", type: "component", components: ["quote", "plain"] },
+      line("title"),
+    ] as never;
+    GROUPS.other = GROUPS.outer;
+    const shape = shapeOf(["outer", "other"]);
+    const inner = (id: string) => ({ id, _componentType: "plain", words: id });
+    const before = heldOf([row("outer", { lead: inner(X) })], shape);
+    const now = [row("other", { title: "t", lead: inner(Y) })];
+    expect(withHeldElsewhere(heldOf(now, shape), before, now, shape)).toEqual(
+      heldOf(now, shape)
+    );
+    // The same one put back finds it.
+    const same = [row("outer", { title: "t", lead: inner(Y) })];
+    expect(
+      JSON.stringify(
+        withHeldElsewhere(heldOf(same, shape), before, same, shape)
+      )
+    ).toContain(X.concat('":{'));
+  });
+});
+
+describe("a container named as the shape names what a field offers", () => {
+  it("is told apart from it where its text turns translated, a field group of that name too", () => {
+    const text = (localized?: boolean) => ({
+      name: "price",
+      type: "text",
+      ...(localized === undefined ? {} : { localized }),
+    });
+    const inBox = (localized?: boolean): StructuredField[] => [
+      {
+        name: "box",
+        type: "group",
+        fields: [
+          { name: "label", type: "text" },
+          { name: "offers", type: "repeater", fields: [text(localized)] },
+        ],
+      },
+    ];
+    expect(
+      componentFieldsChangingTranslation("card", inBox(false), inBox())
+    ).toEqual(["box"]);
+    // Read through a field group by that slug: one whose own fields change says so.
+    const placing: StructuredField[] = [
+      {
+        name: "lead",
+        type: "component",
+        components: ["offers", "card"],
+      } as never,
+    ];
+    let reads = 0;
+    expect(
+      componentFieldsChangingTranslation("page", placing, placing, slug =>
+        slug === "offers"
+          ? [
+              { name: "label", type: "text" },
+              text(reads++ > 0 ? undefined : false),
+            ]
+          : [{ name: "label", type: "text" }]
+      )
+    ).toEqual(["lead"]);
   });
 });

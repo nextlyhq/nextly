@@ -13,15 +13,22 @@
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
 import { addressableFields } from "../../shared/addressable-fields";
-import { openNestedContainer } from "../../shared/lib/field-level-registry";
-import { isTextByInstance } from "../i18n/shared-structure";
+import {
+  fieldGroupsWithReadRules,
+  getFieldFunctions,
+  openNestedContainer,
+} from "../../shared/lib/field-level-registry";
+import { isTextByInstance, UNPLACED } from "../i18n/shared-structure";
 
 import { COMPONENT_META_KEYS } from "./services/field-group-utils";
 import {
   extractFieldGroupReferences,
   fieldGroupSlugList,
 } from "./storage/field-group-field-type";
-import { readFieldGroupType } from "./storage/field-group-type-key";
+import {
+  clearFieldGroupType,
+  readFieldGroupType,
+} from "./storage/field-group-type-key";
 
 /** Field-group field schemas, keyed by field-group slug. */
 export type ComponentFieldMap = ReadonlyMap<string, readonly FieldConfig[]>;
@@ -300,12 +307,17 @@ export async function forEachFieldGroupInstance(
     // A language's held draft keeps such a field's text by the id of the instance it was written
     // for (`heldOverlayOf`), and a list's by its row's: each entry is an instance's text, judged
     // as that instance.
+    const heldTexts = new Set<Record<string, unknown>>();
     const instances =
       alone || options.versionRead === true
-        ? rows.flatMap(row => heldTextByInstance(row) ?? [row])
+        ? rows.flatMap(row => {
+            const texts = heldTextByInstance(row);
+            texts?.forEach(text => heldTexts.add(text));
+            return texts ?? [row];
+          })
         : rows;
-    const judgeAs = async (slug: string, instance: Record<string, unknown>) => {
-      await visit({
+    const ask = (slug: string, instance: Record<string, unknown>) =>
+      visit({
         instance,
         slug,
         field: nameOf(field) ?? "",
@@ -314,6 +326,8 @@ export async function forEachFieldGroupInstance(
         inline,
         outer,
       });
+    const judgeAs = async (slug: string, instance: Record<string, unknown>) => {
+      await ask(slug, instance);
       const inner = componentFields.get(slug);
       if (inner) {
         // The instance's own fields are stored as it is: a field group placed directly in a stored
@@ -330,9 +344,9 @@ export async function forEachFieldGroupInstance(
       }
     };
     for (const row of instances) {
-      if (options.versionRead === true && namesNoType(row)) {
-        await judgeByEveryOffered(row, typesOffered(field), judgeAs);
-        continue;
+      if (options.versionRead === true) {
+        const held = heldTexts.has(row);
+        if (await judgedNamingNone(row, field, held, judgeAs, ask)) continue;
       }
       for (const { slug, instance } of componentInstances(
         field,
@@ -347,19 +361,47 @@ export async function forEachFieldGroupInstance(
   }
 
   /**
+   * Judge what a version's `row` holds that is laid on nothing, and the row itself where it names no
+   * type, in place; whether it names none, and so is judged. `held` says it is a language's held
+   * text.
+   */
+  async function judgedNamingNone(
+    row: Record<string, unknown>,
+    field: FieldConfig,
+    held: boolean,
+    judgeAs: (slug: string, instance: Record<string, unknown>) => Promise<void>,
+    ask: (slug: string, instance: Record<string, unknown>) => Promise<void>
+  ): Promise<boolean> {
+    await judgeUnplaced(row, ask);
+    const type = readFieldGroupType(row);
+    // Text of a field group nothing is known of any more is judged as text that names none.
+    if (type !== undefined && held && !isKnown(type)) {
+      clearFieldGroupType(row);
+    }
+    if (!namesNoType(row)) return false;
+    await judgeByEveryOffered(
+      row,
+      typesOffered(field),
+      judgeAs,
+      held ? await judgedByRegistered(row, ask) : []
+    );
+    return true;
+  }
+
+  /**
    * Judge a version's instance that names no type by every type its field offers, in place: each
    * judges a copy of its own of the instance as the version holds it, and what any of them
    * withholds is withheld. So is a value under a name none of them declares, which no rule could
    * speak for; the keys every instance is stored with stay. With an offered type whose fields are
-   * not known, the instance is withheld whole.
+   * not known, the instance is withheld whole. `copies` are more of it, judged already.
    */
   async function judgeByEveryOffered(
     instance: Record<string, unknown>,
     offered: readonly string[],
-    judgeAs: (slug: string, instance: Record<string, unknown>) => Promise<void>
+    judgeAs: (slug: string, instance: Record<string, unknown>) => Promise<void>,
+    copies: Record<string, unknown>[]
   ): Promise<void> {
-    const declared = new Set<string>(COMPONENT_META_KEYS);
-    const copies: Record<string, unknown>[] = [];
+    const declared = new Set<string>([...COMPONENT_META_KEYS, UNPLACED]);
     for (const slug of offered) {
       const own = componentFields.get(slug);
       if (own === undefined) {
@@ -380,6 +422,43 @@ export async function forEachFieldGroupInstance(
     }
   }
 
+  /** Whether anything tells what a field group's text is judged by: its fields, or its rules. */
+  function isKnown(slug: string): boolean {
+    return (
+      componentFields.get(slug) !== undefined ||
+      getFieldFunctions("fieldGroup", slug) !== undefined
+    );
+  }
+
+  /**
+   * A copy of `text`, a language's held text, for each registered field group with a read rule,
+   * judged by it at every depth: whose text it is is not known, and that one's field may offer it no
+   * longer.
+   */
+  async function judgedByRegistered(
+    text: Record<string, unknown>,
+    ask: (slug: string, instance: Record<string, unknown>) => Promise<void>
+  ): Promise<Record<string, unknown>[]> {
+    const copies: Record<string, unknown>[] = [];
+    for (const slug of fieldGroupsWithReadRules().keys()) {
+      const copy = structuredClone(text);
+      for (const held of recordsIn(copy)) await ask(slug, held);
+      copies.push(copy);
+    }
+    return copies;
+  }
+
+  /** Judge what `row`, a row's text, holds that is laid on nothing (`UNPLACED`), in place. */
+  async function judgeUnplaced(
+    row: Record<string, unknown>,
+    ask: (slug: string, instance: Record<string, unknown>) => Promise<void>
+  ): Promise<void> {
+    const text = row[UNPLACED];
+    if (!isRecord(text)) return;
+    keepWhatAllKept(text, await judgedByRegistered(text, ask));
+    if (Object.keys(text).length === 0) delete row[UNPLACED];
+  }
+
   /**
    * The entries of `row` where it is a language's held text kept by instance id rather than an
    * instance: told by the one test its writer's keys meet (`isTextByInstance`), and naming no field
@@ -393,6 +472,13 @@ export async function forEachFieldGroupInstance(
     }
     return Object.values(row).filter(isRecord);
   }
+}
+
+/** `value`, where it is a record, and every record it holds, at any depth. */
+function recordsIn(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) return value.flatMap(recordsIn);
+  if (!isRecord(value)) return [];
+  return [value, ...Object.values(value).flatMap(recordsIn)];
 }
 
 /**

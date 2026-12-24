@@ -35,6 +35,7 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import { asRowBackedRelationFields } from "../../field-groups/services/field-group-utils";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
+import { isTextByInstance } from "../../i18n/shared-structure";
 import { mediaIdOfCopySource } from "../../media/copies/media-copies";
 import {
   isBlockDocument,
@@ -730,7 +731,8 @@ function instanceFields(
 /**
  * A field group's instances: one, or a list for a repeatable one; in a
  * translation overlay, a repeatable one's instances keyed by instance id, as
- * a repeater's rows are (`shared-structure`).
+ * a repeater's rows are, and one instance's where its text is
+ * (`shared-structure`).
  */
 function walkFieldGroup(
   field: FieldConfig,
@@ -747,7 +749,9 @@ function walkFieldGroup(
   };
   if (Array.isArray(value)) return mapItems(value, one);
   const repeatable = (field as { repeatable?: unknown }).repeatable === true;
-  return walk.overlay && repeatable && isRecord(value)
+  return walk.overlay &&
+    isRecord(value) &&
+    (repeatable || isTextByInstance(value))
     ? mapValues(value, one)
     : one(value);
 }

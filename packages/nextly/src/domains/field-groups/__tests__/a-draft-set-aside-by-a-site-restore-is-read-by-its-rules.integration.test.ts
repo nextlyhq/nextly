@@ -2,8 +2,9 @@
  * A site restore keeps each language's waiting draft in the document's history, as a version
  * holding that language's text alone: a field offering several field groups holds its blocks' text
  * without the group each is of, and a list's by row id. Read from history, that text is judged by
- * every group the field offers, or by the one it declares: a reader no rule holds back is shown
- * all of it, and one a rule holds back is shown the rest.
+ * every group the field offers, or by the one it declares, and what is told apart in one block's by
+ * every registered one with a read rule: a reader no rule holds back is shown all of it, and one a
+ * rule holds back is shown the rest.
  *
  * Run on per-language storage, as every installation stores languages.
  */
@@ -36,6 +37,7 @@ import {
   prepareRestore,
   restoreEntry,
 } from "../../data/restore-write/restore-entry";
+import { UNPLACED } from "../../i18n/shared-structure";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
@@ -210,7 +212,8 @@ describeEachDialect("a draft set aside by a site restore", dialect => {
     for (const person of [MAKER, EDITOR]) {
       expect(await readBy(person), person).toEqual({
         title: "wartet",
-        block: whole,
+        // Kept under no id, one block's guarded text is told apart.
+        block: { words: "wartet", [UNPLACED]: { secret: "wartet secret" } },
         notes: [whole],
         blocks: [whole],
       });

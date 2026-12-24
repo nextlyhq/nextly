@@ -13,6 +13,7 @@ import {
   heldOverlayOf,
   splitSharedStructure,
   type SharedStructureShape,
+  UNPLACED,
 } from "../../i18n/shared-structure";
 import {
   forEachFieldGroupInstance,
@@ -791,5 +792,81 @@ describe("a container that reaches itself", () => {
     expect(
       fieldsCarryingReadRules("collection", shape, components, "posts")
     ).toEqual(["banner"]);
+  });
+});
+
+describe("applyComponentReadAccess over a language's held text", () => {
+  const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const plain = [
+    { name: "words", type: "text" },
+    { name: "note", type: "text" },
+    { name: "meta", type: "group", fields: [{ name: "note", type: "text" }] },
+  ];
+  const zone = fields({
+    name: "items",
+    type: "component",
+    components: ["plain", "card"],
+    repeatable: true,
+  });
+  const known = new Map([
+    ["plain", plain as unknown as FieldConfig[]],
+    ["card", plain as unknown as FieldConfig[]],
+  ]);
+  const read = async (entry: Record<string, unknown>) => {
+    await applyComponentReadAccess(entry, zone, known, caller);
+    return entry;
+  };
+
+  it("asks the rules of a field group the field doesn't offer where the text names none", async () => {
+    registerFieldFunctions("fieldGroup", "quote", [
+      { name: "note", type: "text", access: denied },
+    ]);
+    expect(
+      await read({
+        items: { [X]: { words: "w", note: "n", meta: { note: "n" } } },
+      })
+    ).toEqual({ items: { [X]: { words: "w", meta: {} } } });
+    clearFieldFunctions();
+    registerFieldFunctions("fieldGroup", "quote", [
+      { name: "note", type: "text", access: { read: () => true } },
+    ]);
+    const whole = { items: { [X]: { words: "w", note: "n" } } };
+    expect(await read(structuredClone(whole))).toEqual(whole);
+  });
+
+  it("judges text by the field group it names, and as naming none where that one isn't known", async () => {
+    registerFieldFunctions("fieldGroup", "card", [
+      { name: "note", type: "text", access: denied },
+    ]);
+    const named = (type: string) => ({
+      items: { [X]: { _componentType: type, words: "w", note: "n" } },
+    });
+    expect(await read(named("plain"))).toEqual(named("plain"));
+    expect(await read(named("card"))).toEqual({
+      items: { [X]: { _componentType: "card", words: "w" } },
+    });
+    expect(await read(named("gone"))).toEqual({
+      items: { [X]: { words: "w" } },
+    });
+  });
+
+  it("judges what is laid on nothing as text that names none", async () => {
+    registerFieldFunctions("fieldGroup", "card", [
+      { name: "note", type: "text", access: denied },
+    ]);
+    const held = {
+      _componentType: "plain",
+      words: "w",
+      [UNPLACED]: { note: "n", words: "old" },
+    };
+    expect(await read({ items: { [X]: held } })).toEqual({
+      items: {
+        [X]: {
+          _componentType: "plain",
+          words: "w",
+          [UNPLACED]: { words: "old" },
+        },
+      },
+    });
   });
 });

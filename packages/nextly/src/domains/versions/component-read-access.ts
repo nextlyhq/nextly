@@ -37,7 +37,7 @@ import {
   fieldGroupSlugList,
 } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
-import { isTextByInstance } from "../i18n/shared-structure";
+import { isTextByInstance, UNPLACED } from "../i18n/shared-structure";
 
 import { isListField } from "./diff/field-cardinality";
 
@@ -232,7 +232,7 @@ function keysLost(
   after: Record<string, unknown>
 ): string[] {
   if (!isFieldGroupField(field)) return [];
-  return Object.keys(before).filter(key => !(key in after));
+  return Object.keys(before).filter(key => key !== UNPLACED && !(key in after));
 }
 
 /**

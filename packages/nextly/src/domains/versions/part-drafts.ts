@@ -54,6 +54,7 @@ import {
   componentStructureShape,
   heldOverlayOf,
   heldOverlayOn,
+  heldOverlayWhole,
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
@@ -916,19 +917,23 @@ function structureShares(
  * a field group holding one keyed by its id, as a list's rows are (`heldOverlayOf`), so a publish
  * lays it only on that instance. Text the language's draft `before` held for an instance the
  * shared part has since put another in place of is kept beside it (`withHeldElsewhere`): the
- * language's until it publishes or discards, laid on nothing meanwhile.
+ * language's until it publishes or discards, laid on nothing meanwhile. `replaced` is the document
+ * the save replaced, which tells what of the text the save changed.
  */
 function heldTextShares(
   document: Record<string, unknown>,
   keys: PartKeys,
-  before: Record<string, unknown>
+  before: Record<string, unknown>,
+  replaced: Record<string, unknown>
 ): Record<string, unknown> {
   return sharesOf(document, keys, (split, shape, name) => {
+    const was = splitSharedStructure(replaced[name], shape);
     const held = withHeldElsewhere(
       heldOverlayOf(split.overlay, split.structure, shape),
       before[name],
       split.structure,
-      shape
+      shape,
+      heldOverlayOf(was.overlay, was.structure, shape)
     );
     return held === undefined ? undefined : { value: held };
   });
@@ -1120,7 +1125,8 @@ export async function storePartDrafts(
         ...heldTextShares(
           document,
           input.keys,
-          valuesOf(input.existing.language)
+          valuesOf(input.existing.language),
+          input.before
         ),
       },
       createdBy: input.createdBy,
@@ -1149,7 +1155,8 @@ export function publishedChangeIds(promotesHeldChange: boolean): {
  * (`heldOverlayOf`), so a version made of the draft holds no key only a held draft reads. Laid on
  * the structure the draft's text goes on: `structures`, the shared draft's values, where it holds
  * the field, else `live`, the document as it stands. Text held for an instance that structure does
- * not hold is left out, as a publish leaves it: which instance it was is never guessed.
+ * not hold is left out, as a publish leaves it: which instance it was is never guessed. Text a
+ * publish lays on nothing in the instance there is kept, told apart (`heldOverlayWhole`).
  */
 export function heldDraftAsText(
   snapshot: Record<string, unknown>,
@@ -1163,7 +1170,7 @@ export function heldDraftAsText(
     const held = snapshot[name];
     const from = Object.hasOwn(structures, name) ? structures : live;
     const { structure } = splitSharedStructure(from[name], shape);
-    const text = heldOverlayOn(held, structure, shape);
+    const text = heldOverlayWhole(held, structure, shape);
     if (text === held) continue;
     if (out === snapshot) out = { ...snapshot };
     out[name] = text;
