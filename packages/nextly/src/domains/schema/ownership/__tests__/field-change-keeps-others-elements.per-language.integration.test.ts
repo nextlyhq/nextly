@@ -35,6 +35,7 @@ import { dispatchCollections } from "../../../../dispatcher/handlers/collection-
 import { dispatchComponents } from "../../../../dispatcher/handlers/component-dispatcher";
 import { dispatchSingles } from "../../../../dispatcher/handlers/single-dispatcher";
 import { NextlyError } from "../../../../errors/nextly-error";
+import { definePlugin } from "../../../../plugins/plugin-context";
 import {
   createTestNextly,
   type CreateTestNextlyOptions,
@@ -58,6 +59,16 @@ const DB = { migrationsDir: "./migrations", uiSchemaFile: "./ui-schema.json" };
 const LOCALIZATION = { locales: ["en", "es"], defaultLocale: "en" };
 const PLUGIN = "@t/plc-indexer";
 const INDEX = "plc_code_idx";
+/**
+ * The plugin, listed in the configuration and declaring nothing: its recorded index stays its own,
+ * and a change that would take it is refused. Not listed, it is a removed plugin, whose index on a
+ * removed column alone goes with it.
+ */
+const LISTED = definePlugin({
+  name: PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+});
 
 /** The Builder's collection and the one declared in code. */
 const BUILT = "plc_posts";
@@ -111,7 +122,8 @@ describe.each(getConfiguredTestDialects())(
 
     /** The app on a database both its starts reach, with `collections` declared in code. */
     async function start(
-      collections: CreateTestNextlyOptions["collections"] = []
+      collections: CreateTestNextlyOptions["collections"] = [],
+      plugins: CreateTestNextlyOptions["plugins"] = []
     ): Promise<TestNextly> {
       let url = `file:${join(basePath, "app.db")}`;
       if (dialect !== "sqlite") {
@@ -131,6 +143,7 @@ describe.each(getConfiguredTestDialects())(
         db: DB,
         localization: LOCALIZATION,
         collections,
+        plugins,
       });
       return instance;
     }
@@ -232,8 +245,10 @@ describe.each(getConfiguredTestDialects())(
       resolutions: { [name]: { action: "confirm_drop" } },
     });
 
-    async function bootBuilt(): Promise<TestNextly> {
-      const t = await start();
+    async function bootBuilt(
+      plugins: CreateTestNextlyOptions["plugins"] = []
+    ): Promise<TestNextly> {
+      const t = await start([], plugins);
       await dispatchCollections(
         {} as ServiceContainer,
         "createCollection",
@@ -511,7 +526,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it("refuses a Builder save removing a translated field whose per-language column a plugin's index is built on, changing nothing", async () => {
-      const t = await bootBuilt();
+      const t = await bootBuilt([LISTED]);
       expect(await save(t, FIELDS, { localized: true })).toBeUndefined();
       const table = await tableHolding(t, BUILT_TABLE, "code");
       expect(table).toBe(companionTableOf(BUILT_TABLE));
@@ -527,8 +542,56 @@ describe.each(getConfiguredTestDialects())(
       expect(await shapeOf(t, table)).toEqual(before);
     });
 
-    it("refuses a Builder save removing a number field whose column a plugin's index is built on, changing nothing", async () => {
+    it("a Builder save removing a translated field whose per-language column a removed plugin's index stands on alone: refused on SQLite and MySQL before anything changes, and the column and the index go on PostgreSQL", async () => {
       const t = await bootBuilt();
+      expect(await save(t, FIELDS, { localized: true })).toBeUndefined();
+      const table = await tableHolding(t, BUILT_TABLE, "code");
+      expect(table).toBe(companionTableOf(BUILT_TABLE));
+      // The plugin is not listed: its index goes with the column it alone stands on.
+      await buildIndex(t, table, "code", true);
+      const before = {
+        main: await shapeOf(t, BUILT_TABLE),
+        translations: await shapeOf(t, table),
+      };
+
+      const saved = await save(t, without("code"), {
+        localized: true,
+        ...dropping("code"),
+      });
+
+      if (dialect === "sqlite") {
+        // The per-language table's reconcile drops the column alone, which SQLite refuses while the
+        // index stands, after the entity's own table changed: refused before either.
+        expect(NextlyError.is(saved), String(saved)).toBe(true);
+        const message = (saved as NextlyError).publicMessage;
+        for (const part of [INDEX, PLUGIN, "SQLite", "nothing was changed"]) {
+          expect(message).toContain(part);
+        }
+        expect({
+          main: await shapeOf(t, BUILT_TABLE),
+          translations: await shapeOf(t, table),
+        }).toEqual(before);
+      } else if (dialect === "mysql") {
+        // MySQL indexes the text column by a prefix, whose columns the check cannot read: refused,
+        // as any index it cannot tell the columns of is, rather than removed blind.
+        expect(NextlyError.is(saved), String(saved)).toBe(true);
+        expect((saved as NextlyError).publicMessage).toContain(
+          "cannot be told"
+        );
+        expect({
+          main: await shapeOf(t, BUILT_TABLE),
+          translations: await shapeOf(t, table),
+        }).toEqual(before);
+      } else {
+        expect(saved, String(saved)).toBeUndefined();
+        const after = await shapeOf(t, table);
+        expect(after.columns).not.toContain("code");
+        expect(after.indexes).not.toContain(INDEX);
+      }
+    });
+
+    it("refuses a Builder save removing a number field whose column a plugin's index is built on, changing nothing", async () => {
+      const t = await bootBuilt([LISTED]);
       const table = await tableHolding(t, BUILT_TABLE, "rank");
       await buildIndex(t, table, "rank", false);
       const before = await shapeOf(t, table);
@@ -540,7 +603,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("refuses a Builder save removing an untranslated text field whose per-language column a plugin's index is built on, changing nothing", async () => {
-      const t = await bootBuilt();
+      const t = await bootBuilt([LISTED]);
       const table = await tableHolding(t, BUILT_TABLE, "code");
       expect(table).toBe(companionTableOf(BUILT_TABLE));
       await buildIndex(t, table, "code", true);
@@ -578,7 +641,7 @@ describe.each(getConfiguredTestDialects())(
     ])(
       "refuses a Single's save through $road that removes a text field whose per-language column a plugin's index is built on, before its migration file is written or run",
       async ({ send }) => {
-        const t = await start();
+        const t = await start([], [LISTED]);
         await dispatchSingles(
           "createSingle",
           {},
@@ -701,7 +764,7 @@ describe.each(getConfiguredTestDialects())(
             ...(withRank ? [number({ name: "rank" })] : []),
           ],
         });
-      const t = await start([coded(true)]);
+      const t = await start([coded(true)], [LISTED]);
       const table = await tableHolding(t, CODED_TABLE, "rank");
       await buildIndex(t, table, "rank", false);
       const before = await shapeOf(t, table);

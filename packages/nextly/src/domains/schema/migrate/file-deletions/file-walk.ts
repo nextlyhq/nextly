@@ -457,7 +457,7 @@ export class FileWalk {
       return;
     }
     const live = this.columnOrigin(table, column);
-    this.emit({ kind: "column", table, column: live });
+    this.emit({ kind: "column", table, column: live, dropped: true });
     const names = this.columnsOf(table);
     names.renamed.delete(column);
     names.away.add(live);
@@ -777,9 +777,9 @@ export class FileWalk {
         ? undefined
         : declared.get(carriedAs(current, declared, filled) ?? "");
     if (twinColumn === undefined) {
-      // Gone before the rebuild already, or left out by it.
+      // Gone before the rebuild already, or left out by it: dropped with the old table.
       if (current !== undefined) {
-        this.emit({ kind: "column", table, column: liveColumn });
+        this.emit({ kind: "column", table, column: liveColumn, dropped: true });
       }
       after.away.add(liveColumn);
       return;
