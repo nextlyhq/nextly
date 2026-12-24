@@ -12,14 +12,10 @@
  * segments and nowhere near a declared one is the shape it cannot see.
  */
 import type { ParsedRoute } from "../../../route-handler/routes/parsed-route";
+import { REST_OPERATION_RESOURCES } from "../table";
 
 /** The resources the table owns: every route under them is the table's. */
-export const TABLE_RESOURCES = [
-  "collections",
-  "singles",
-  "me",
-  "api-keys",
-] as const;
+export const TABLE_RESOURCES = [...REST_OPERATION_RESOURCES];
 
 /** The methods the router answers. */
 export const WALK_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;

@@ -1,5 +1,6 @@
 /**
- * The routes that give tools access: API keys, and signing the CLI in.
+ * Signing the command line in, and the declared route tables the router reads.
+ * API keys' routes are rows of the operations table (`api/rest-operations`).
  */
 
 import type { OperationType, ServiceType } from "@nextly/services/dispatcher";
@@ -7,81 +8,6 @@ import type { OperationType, ServiceType } from "@nextly/services/dispatcher";
 import { matchRoute } from "../../api/rest-operations/match";
 
 import type { ParsedRoute } from "./parsed-route";
-
-export function parseApiKeyRoutes(
-  id: string | undefined,
-  subresource: string | undefined,
-  httpMethod: string,
-  routeParams: Record<string, string>
-): ParsedRoute | null {
-  if (!id && httpMethod === "GET") {
-    // GET /api/api-keys → list all keys for authenticated user
-    return {
-      service: "apiKeys",
-      operation: "list",
-      method: "listApiKeys",
-      routeParams,
-    };
-  }
-
-  if (!id && httpMethod === "POST") {
-    // POST /api/api-keys → create a new API key (session-only)
-    return {
-      service: "apiKeys",
-      operation: "create",
-      method: "createApiKey",
-      routeParams,
-    };
-  }
-
-  if (id === "abilities" && !subresource && httpMethod === "GET") {
-    // GET /api/api-keys/abilities → what a key of the asked type and role
-    // would be able to do, before it is created (@experimental). Matched
-    // before `:id`, which would otherwise read "abilities" as a key's id,
-    // and only with nothing after it: a longer path is not this endpoint.
-    return {
-      service: "apiKeys",
-      operation: "single",
-      method: "getApiKeyAbilities",
-      routeParams,
-    };
-  }
-
-  if (id && httpMethod === "GET") {
-    // GET /api/api-keys/:id → get single key metadata
-    routeParams.apiKeyId = id;
-    return {
-      service: "apiKeys",
-      operation: "single",
-      method: "getApiKeyById",
-      routeParams,
-    };
-  }
-
-  if (id && httpMethod === "PATCH") {
-    // PATCH /api/api-keys/:id → update name or description (session-only)
-    routeParams.apiKeyId = id;
-    return {
-      service: "apiKeys",
-      operation: "update",
-      method: "updateApiKey",
-      routeParams,
-    };
-  }
-
-  if (id && httpMethod === "DELETE") {
-    // DELETE /api/api-keys/:id → revoke key (session-only)
-    routeParams.apiKeyId = id;
-    return {
-      service: "apiKeys",
-      operation: "delete",
-      method: "revokeApiKey",
-      routeParams,
-    };
-  }
-
-  return null;
-}
 
 /**
  * Routes as data: each row a verb, a path whose `:name` parts are read into
@@ -93,6 +19,10 @@ export type RouteTable = ReadonlyArray<{
   path: readonly string[];
   method: string;
   operation: OperationType;
+  /** The service whose method answers it, where the table names one per row. */
+  service?: ServiceType;
+  /** Whether a longer path is answered too, its further segments ignored. */
+  trailing?: boolean;
 }>;
 
 /**
@@ -210,12 +140,13 @@ const CLI_SIGN_IN_ROUTES: RouteTable = [
 ];
 
 /**
- * The route of `table` that `params` and `httpMethod` name, as `service`'s,
- * or null: only a path of exactly a row's length matches, so a longer path
- * is not mistaken for a shorter route.
+ * The route of `table` that `params` and `httpMethod` name, as its row's
+ * service or else `service`'s, or null. The shared matcher decides: a path of
+ * exactly a row's length, or longer for a row marked `trailing`, and of several
+ * matches the most specific (`api/rest-operations/match`).
  */
 export function parseRouteTable(
-  service: ServiceType,
+  service: ServiceType | undefined,
   table: RouteTable,
   params: readonly string[],
   httpMethod: string,
@@ -227,7 +158,7 @@ export function parseRouteTable(
   // The path's own parts win over a query parameter of the same name.
   Object.assign(routeParams, matched.named);
   return {
-    service,
+    service: matched.route.service ?? service,
     operation: matched.route.operation,
     method: matched.route.method,
     routeParams,

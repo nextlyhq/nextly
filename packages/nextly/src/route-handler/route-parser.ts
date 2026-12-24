@@ -5,15 +5,19 @@
  * Extracted from routeHandler.ts for better separation of concerns.
  */
 
+import {
+  REST_OPERATION_RESOURCES,
+  REST_OPERATIONS,
+} from "../api/rest-operations/table";
+
 // The parsers for each route area live in `./routes/`, one module per area;
 // this file keeps the dispatch and re-exports what it always exported, so
 // every import of it keeps working.
 
 import { parseActivityLogRoutes } from "./routes/activity-log";
 import { parseAIRoutes } from "./routes/ai";
-import { parseApiKeyRoutes, parseCliSignInRoutes } from "./routes/api-access";
+import { parseCliSignInRoutes, parseRouteTable } from "./routes/api-access";
 import { parseApprovalPageRoutes } from "./routes/approvals";
-import { parseCollectionRoutes } from "./routes/collections";
 import { parseComponentRoutes } from "./routes/components";
 import { parseDashboardRoutes } from "./routes/dashboard";
 import { parseDocumentLockRoutes } from "./routes/document-locks";
@@ -34,21 +38,8 @@ import {
 import { parseReleaseRoutes } from "./routes/releases";
 import { parseRoleRoutes, parsePermissionRoutes } from "./routes/roles";
 import { parseSchemaRoutes } from "./routes/schema";
-import { parseSingleRoutes } from "./routes/singles";
-import {
-  parseSingleTranslationRoute,
-  parseTranslationRoutes,
-} from "./routes/translations";
-import {
-  parseMeRoutes,
-  parseUserRoutes,
-  parseUserFieldRoutes,
-} from "./routes/users";
-import {
-  parseDocumentEventRoutes,
-  parseCollectionEntryVersionRoutes,
-  parseSingleVersionRoutes,
-} from "./routes/versions";
+import { parseTranslationRoutes } from "./routes/translations";
+import { parseUserRoutes, parseUserFieldRoutes } from "./routes/users";
 import { parseWebhookRoutes } from "./routes/webhooks";
 import { parseWorkflowRoutes } from "./routes/workflows";
 
@@ -204,15 +195,16 @@ export function parseRestRoute(
   const [resource, id, subresource, subId, ...additionalParams] = params;
   const routeParams = routeParamsFromSearch(searchParams);
 
-  // Handle /api/me endpoint for current user
-  // For /api/me/permissions, id = "permissions" (sub-resource)
-  if (resource === "me") {
-    const result = parseMeRoutes(
+  // Collections and their entries, Singles and their documents, the caller (`/me`) and API
+  // keys: every route under these resources is a row of the operations table, which the
+  // OpenAPI document is built from too, so the router answers them from the table alone.
+  if (resource !== undefined && REST_OPERATION_RESOURCES.has(resource)) {
+    const result = parseRouteTable(
+      undefined,
+      REST_OPERATIONS,
+      params,
       httpMethod,
-      id,
-      params.length > 2,
-      routeParams,
-      params.slice(2)
+      routeParams
     );
     if (result) return result;
   }
@@ -268,19 +260,6 @@ export function parseRestRoute(
     );
     if (result) return result;
   }
-
-  // A document's events, nested under it; matched before the entry and
-  // version routes, which would otherwise claim the path.
-  const eventResult = parseDocumentEventRoutes(
-    resource,
-    id,
-    subresource,
-    subId,
-    additionalParams,
-    httpMethod,
-    routeParams
-  );
-  if (eventResult) return eventResult;
 
   // A subject's events by subject (`/content-events?subject=…`): a release's,
   // or a deleted document's, whose entry route no longer exists. Its handler
@@ -348,58 +327,9 @@ export function parseRestRoute(
     }
   }
 
-  // Handle Collections endpoints
-  if (resource === "collections") {
-    // Nested version history is matched first: it sits deeper than the entry
-    // routes below, which would otherwise claim the path.
-    const versionResult = parseCollectionEntryVersionRoutes(
-      id,
-      subresource,
-      subId,
-      additionalParams,
-      httpMethod,
-      routeParams
-    );
-    if (versionResult) return versionResult;
-
-    const result = parseCollectionRoutes(
-      id,
-      subresource,
-      subId,
-      httpMethod,
-      routeParams,
-      additionalParams
-    );
-    if (result) return result;
-  }
-
   // Handle Permissions endpoints
   if (resource === "permissions") {
     const result = parsePermissionRoutes(id, httpMethod, routeParams);
-    if (result) return result;
-  }
-
-  // Handle Singles endpoints (globals)
-  if (resource === "singles") {
-    // Version history is matched before the schema/document routes so
-    // `/singles/{slug}/versions` is not read as a sub-resource of the document.
-    const versionResult = parseSingleVersionRoutes(
-      id,
-      subresource,
-      subId,
-      additionalParams,
-      httpMethod,
-      routeParams
-    );
-    if (versionResult) return versionResult;
-
-    const result =
-      parseSingleTranslationRoute(
-        id,
-        params.slice(2),
-        httpMethod,
-        routeParams
-      ) ?? parseSingleRoutes(id, subresource, subId, httpMethod, routeParams);
     if (result) return result;
   }
 
@@ -483,12 +413,6 @@ export function parseRestRoute(
       httpMethod,
       routeParams
     );
-    if (result) return result;
-  }
-
-  // Handle API Keys endpoints
-  if (resource === "api-keys") {
-    const result = parseApiKeyRoutes(id, subresource, httpMethod, routeParams);
     if (result) return result;
   }
 

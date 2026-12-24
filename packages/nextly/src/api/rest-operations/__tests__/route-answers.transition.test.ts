@@ -21,7 +21,11 @@ import { REST_OPERATIONS } from "../table";
 
 import { walkAnswers, type WalkedAnswer } from "./route-walk";
 
-const FIXTURE = join(__dirname, "fixtures", "route-answers.json");
+/**
+ * The recorded answers, kept outside the repository: about 50 MB, since several routes answer any
+ * number of trailing segments and the walk asks them all. `NEXTLY_ROUTE_ANSWERS` names the file.
+ */
+const FIXTURE = process.env.NEXTLY_ROUTE_ANSWERS ?? join(__dirname, "route-answers.json");
 
 /** The router as the walk asks it. */
 const router = (segments: readonly string[], method: string) =>

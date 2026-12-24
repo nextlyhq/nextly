@@ -107,6 +107,17 @@ const READ_API_KEYS: RestAuth = {
 // The operations
 // ============================================================================
 
+/**
+ * The resources whose every route is a row below: the router answers a path under any of them
+ * from this table alone.
+ */
+export const REST_OPERATION_RESOURCES: ReadonlySet<string> = new Set([
+  "collections",
+  "singles",
+  "me",
+  "api-keys",
+]);
+
 export const REST_OPERATIONS: readonly RestOperation[] = [
   // --------------------------------------------------------------------------
   // Collection definitions: the Schema Builder's own routes, so internal. The
