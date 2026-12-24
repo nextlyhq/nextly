@@ -43,9 +43,17 @@ export const USE_CACHE_HANDLER_BRAND = Symbol.for("nextly/use-cache-handler");
 /** Where Next.js keeps its `"use cache"` handlers by kind (`next/dist/server/use-cache/handlers.js`). */
 const NEXT_CACHE_HANDLERS = Symbol.for("@next/cache-handlers-map");
 
+/**
+ * Where Next.js records the handlers it made itself rather than took from the
+ * app's `cacheHandlers` or from a host (same file): its `isBuiltInCacheHandler`
+ * asks this Set.
+ */
+const NEXT_BUILT_IN_HANDLERS = Symbol.for("@next/cache-handlers-built-in");
+
 const globalForShared = globalThis as unknown as {
   __nextly_incremental_handler_in_use?: boolean;
   __nextly_unshared_reads_warned?: boolean;
+  __nextly_remote_kind_decided?: boolean;
 };
 
 /** Called as Next.js constructs nextly's incremental handler: it serves this process. */
@@ -53,16 +61,61 @@ export function markIncrementalHandlerInUse(): void {
   globalForShared.__nextly_incremental_handler_in_use = true;
 }
 
-/** Whether Next.js serves plain `"use cache"` through nextly's handler. */
-function useCacheHandlerServesDefault(): boolean {
-  const handlers = (globalThis as Record<symbol, unknown>)[NEXT_CACHE_HANDLERS];
-  if (!(handlers instanceof Map)) return false;
-  const handler: unknown = handlers.get("default");
+/** Whether `handler` is nextly's `"use cache"` handler, from whichever copy of its module. */
+function isNextlysUseCacheHandler(handler: unknown): boolean {
   return (
     typeof handler === "object" &&
     handler !== null &&
     (handler as Record<symbol, unknown>)[USE_CACHE_HANDLER_BRAND] === true
   );
+}
+
+/** Next.js's `"use cache"` handlers by kind, or `undefined` before it registers any. */
+function nextCacheHandlers(): Map<unknown, unknown> | undefined {
+  const handlers = (globalThis as Record<symbol, unknown>)[NEXT_CACHE_HANDLERS];
+  return handlers instanceof Map ? handlers : undefined;
+}
+
+/** Whether Next.js serves plain `"use cache"` through nextly's handler. */
+function useCacheHandlerServesDefault(): boolean {
+  return isNextlysUseCacheHandler(nextCacheHandlers()?.get("default"));
+}
+
+/**
+ * Has nextly's `"use cache"` handler serve `"use cache: remote"` too, when
+ * nothing else does. Under `next start`, Next.js serves the remote kind
+ * through a handler of its own unless `cacheHandlers.remote` names another,
+ * and with `cacheMaxMemorySize: 0`, as nextly's handlers need, that handler
+ * keeps nothing: every remote read would render afresh. A host that supplies
+ * a remote cache (Vercel does) puts it in place of Next.js's own.
+ *
+ * So the remote kind is taken only while all of these hold: nextly's handler
+ * serves `default`; the remote kind is still one of the handlers Next.js made
+ * itself; and Next.js's registry and its record of those exist at all. An
+ * app's `cacheHandlers.remote` and a host's handler are never replaced, and a
+ * Next.js that keeps either record elsewhere is left as it is.
+ *
+ * Called as Next.js constructs nextly's incremental handler, which it does
+ * only once it has registered every `cacheHandlers` entry (see the module
+ * comment), so the registry is settled and no render has begun. Decided once
+ * per process, the first time the registry exists.
+ */
+export function takeUnservedRemoteKind(): void {
+  if (globalForShared.__nextly_remote_kind_decided === true) return;
+  const handlers = nextCacheHandlers();
+  // No registry yet (no `cacheHandlers` registered): asked again next time.
+  if (handlers === undefined) return;
+  globalForShared.__nextly_remote_kind_decided = true;
+  const builtIn = (globalThis as Record<symbol, unknown>)[
+    NEXT_BUILT_IN_HANDLERS
+  ];
+  if (!(builtIn instanceof Set)) return;
+  const own = handlers.get("default");
+  if (!isNextlysUseCacheHandler(own)) return;
+  if (!builtIn.has(handlers.get("remote"))) return;
+  // The handler is already among those Next.js tells of every tag expiry and
+  // refresh, as the default kind's; the remote kind now reads it as well.
+  handlers.set("remote", own);
 }
 
 /**

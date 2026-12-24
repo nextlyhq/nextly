@@ -24,7 +24,10 @@ import {
   noteProfileExpiredAtOnce,
   type TagExpiryDurations,
 } from "./revalidate-profile";
-import { markIncrementalHandlerInUse } from "./shared-handlers";
+import {
+  markIncrementalHandlerInUse,
+  takeUnservedRemoteKind,
+} from "./shared-handlers";
 import {
   expireTags,
   isEntryExpired,
@@ -257,6 +260,10 @@ export default class NextlyIncrementalCacheHandler {
   // before it renders, so reads this process caches keep their lifetimes.
   constructor(ctx?: CacheHandlerContext) {
     markIncrementalHandlerInUse();
+    // Next.js constructs this only once every `cacheHandlers` entry is
+    // registered, and before it renders: the point where `"use cache:
+    // remote"` can be given nextly's handler when nothing else serves it.
+    takeUnservedRemoteKind();
     this.fromBuild = buildOutputReader(ctx);
   }
 
