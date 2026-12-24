@@ -12,7 +12,10 @@ import { COLLECTION_DELETE_LIMIT } from "nextly/config";
 
 const LIMIT = COLLECTION_DELETE_LIMIT.toLocaleString("en-US");
 
-/** Beside the selected count once the selection holds the limit. */
+/**
+ * With the selected count once the selection holds the limit, so the bar reads
+ * "500 selected, the most you can delete at a time".
+ */
 export const COLLECTION_SELECTION_AT_LIMIT =
   "the most you can delete at a time";
 

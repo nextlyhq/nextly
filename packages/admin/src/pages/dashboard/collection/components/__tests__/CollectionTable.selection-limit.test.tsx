@@ -111,13 +111,14 @@ describe("CollectionTable's selection limit", () => {
 
     const bar = await screen.findByRole("region", { name: "Bulk actions" });
     expect(bar.textContent).toContain(
-      `${String(COLLECTION_DELETE_LIMIT)} collections selected, ${COLLECTION_SELECTION_AT_LIMIT}`
+      `${String(COLLECTION_DELETE_LIMIT)} selected, ${COLLECTION_SELECTION_AT_LIMIT}`
     );
     expect(warning).toHaveBeenCalledWith(
       COLLECTION_SELECTION_LIMIT_NOTICE.title,
       undefined
     );
-    // The words as the admin's owner chose them.
+    // The words as the admin's owner chose them: the bar reads
+    // "500 selected, the most you can delete at a time".
     expect(COLLECTION_SELECTION_LIMIT_NOTICE.title).toBe(
       "You can delete up to 500 collections at a time"
     );
