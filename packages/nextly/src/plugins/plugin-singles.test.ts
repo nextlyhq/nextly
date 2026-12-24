@@ -77,7 +77,7 @@ describe("wrapSinglesForPlugin", () => {
     expect(touched).toEqual(["listSingles"]);
   });
 
-  it("exposes exactly one method", async () => {
+  it("exposes exactly its two methods, the listing and the content read", async () => {
     // Pairs with the test above, which watches what the wrapper REACHES. This
     // watches what a plugin can CALL — a method added here that forwards
     // nowhere would satisfy the other test and still widen the surface.
@@ -85,7 +85,7 @@ describe("wrapSinglesForPlugin", () => {
 
     const surface = wrapSinglesForPlugin(registry, noRead);
 
-    expect(Object.keys(surface)).toEqual(["list"]);
+    expect(Object.keys(surface)).toEqual(["list", "get"]);
   });
 });
 
@@ -478,8 +478,17 @@ describe("what a listed field publishes", () => {
       fields: [{ name: "body", type: "blocks", pluginOptions: { secret: 1 } }],
     });
 
-    expect(Object.keys(published).sort()).toEqual(["fields", "name", "type"]);
-    expect(Object.keys(published.fields![0]!).sort()).toEqual(["name", "type"]);
+    expect(Object.keys(published).sort()).toEqual([
+      "fields",
+      "localized",
+      "name",
+      "type",
+    ]);
+    expect(Object.keys(published.fields![0]!).sort()).toEqual([
+      "localized",
+      "name",
+      "type",
+    ]);
   });
 });
 

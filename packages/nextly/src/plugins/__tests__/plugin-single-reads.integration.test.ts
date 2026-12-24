@@ -54,7 +54,7 @@ const MARKED = "marked_banner";
 const READER = "single-reader";
 /** Holds the read of HOURS and its update, so may see its draft. */
 const EDITOR = "single-editor";
-/** Holds nothing. */
+/** Holds the read of another Single only, never STAFF's. */
 const OUTSIDER = "single-outsider";
 
 const asPerson = (id: string): ServiceOpts => ({
@@ -121,7 +121,7 @@ describe.each(getConfiguredTestDialects())(
       await userWhoMay(t, READER, "read", [STAFF, HOURS]);
       await userWhoMay(t, EDITOR, "read", [HOURS]);
       await grantTo(t, EDITOR, "update", [HOURS]);
-      await userWhoMay(t, OUTSIDER, "read", []);
+      await userWhoMay(t, OUTSIDER, "read", [MARKED]);
 
       await t.nextly.updateSingle({
         slug: STAFF,
