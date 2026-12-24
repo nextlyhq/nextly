@@ -491,6 +491,9 @@ export async function build(): Promise<InlineRichTextEditor> {
     const selection = lexical.$getSelection();
     if (!lexical.$isRangeSelection(selection)) return;
     if (!selection.isCollapsed()) {
+      // The word style too: it is a look the words wear, so clearing the
+      // formatting takes it off the selected characters, as None does.
+      wordStyles.$apply(null);
       for (const node of selection.extract()) {
         if (!$isTextNode(node)) continue;
         if (node.getFormat() !== 0) node.setFormat(0);

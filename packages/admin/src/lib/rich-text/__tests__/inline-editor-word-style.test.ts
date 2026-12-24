@@ -157,6 +157,28 @@ describe("a word style on the selected words", () => {
     session.detach();
   });
 
+  it("takes the style off the selected words with Clear formatting, keeping it on the rest", async () => {
+    const { session, element } = await attach(
+      passage(
+        words("Grow "),
+        words("your", { $: { wordStyle: "accent" } }),
+        words(" and "),
+        words("keep", { $: { wordStyle: "accent" } })
+      )
+    );
+    session.focus(0);
+    await settle();
+    // "Grow your" and the start of " and ": the second marked word is outside.
+    selectAcross(element, [0, 0], [2, 2]);
+    await settle();
+    session.clearFormatting();
+    expect(runsOf(session).map(run => [run.text, run.$])).toEqual([
+      ["Grow your and ", undefined],
+      ["keep", { wordStyle: "accent" }],
+    ]);
+    session.detach();
+  });
+
   it("names no style for runs the selection only touches at their edge", async () => {
     const { session, element } = await attach(
       passage(
