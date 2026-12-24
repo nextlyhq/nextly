@@ -215,12 +215,14 @@ export function keepsContentPerLanguage(
  * (`appLocalization`). A language Settings removed is in no list and is served to nobody, so it
  * does not count. Only the checks of a shared change ask this: whether content is kept per
  * language (`keepsContentPerLanguage`) stays the storage's answer, however many languages there
- * are. A site whose list is not known is answered no, so those checks still run.
+ * are. A site that never set languages up has a list of one, the language its values are stored
+ * under (`IMPLICIT_LANGUAGE`). No list, or an empty one, is a list that is not known, answered no,
+ * so those checks still run.
  */
 export function hasOneLanguage(
   localization: SanitizedLocalizationConfig | undefined
 ): boolean {
-  return localization !== undefined && localization.locales.length <= 1;
+  return localization?.locales.length === 1;
 }
 
 /**

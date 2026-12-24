@@ -103,6 +103,7 @@ describe("hasOneLanguage", () => {
     expect(hasOneLanguage(listOf("en", "fr"))).toBe(false);
     expect(hasOneLanguage(listOf("en", "fr", "de"))).toBe(false);
     expect(hasOneLanguage(undefined)).toBe(false);
+    expect(hasOneLanguage({ ...listOf("en"), locales: [] })).toBe(false);
   });
 });
 

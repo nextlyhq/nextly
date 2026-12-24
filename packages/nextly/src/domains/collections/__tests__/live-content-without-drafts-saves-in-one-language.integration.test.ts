@@ -15,7 +15,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   grantTo,
@@ -35,6 +35,7 @@ import {
   relationship,
   text,
 } from "../../../config";
+import { clearServices } from "../../../di/register";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -42,7 +43,10 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import type { LanguageRegistry } from "../../i18n/language-registry";
 import type { LanguageSettingsService } from "../../i18n/services/language-settings-service";
+import { defineWorkflow } from "../../workflows/define-workflow";
+import { WITHOUT_REVIEW_KEY } from "../services/save-door-gate";
 
 type Doc = Record<string, unknown>;
 
@@ -55,6 +59,8 @@ const LIVE = "ld_live";
 const SEALED = "ld_sealed";
 /** Drafts kept: an edit of a published entry waits for a publish. */
 const DRAFTED = "ld_drafted";
+/** Drafts kept, and a review to pass before anything goes live. */
+const REVIEWED = "ld_reviewed";
 /** Marked translated, with Draft/Published and no drafts. */
 const TRANSLATED = "ld_translated";
 const HOME = "ld_home";
@@ -85,6 +91,26 @@ const START = {
   card: { heading: "h", size: 1 },
 } as const;
 
+const review = defineWorkflow({
+  slug: "ld-review",
+  label: "Review",
+  stages: [
+    { name: "draft", label: "Draft" },
+    { name: "approved", label: "Approved", allowsPublish: true },
+  ],
+  steps: [
+    {
+      name: "approve",
+      label: "Approve",
+      kind: "approve",
+      from: "draft",
+      to: "approved",
+      permission: "ld-sign-off",
+      primary: true,
+    },
+  ],
+});
+
 interface Site {
   t: TestNextly;
   person: string;
@@ -98,10 +124,13 @@ interface Site {
 
 async function siteIn(
   dialect: TestDialect,
-  languages: readonly string[] | undefined
+  languages: readonly string[] | undefined,
+  /** The database of an earlier start, for a later one over the same content. */
+  adapter?: TestNextly["adapter"]
 ): Promise<Site> {
   const t = await createTestNextly({
     dialect,
+    ...(adapter ? { adapter } : {}),
     seedPublic: true,
     ...(languages
       ? {
@@ -136,6 +165,14 @@ async function siteIn(
         slug: DRAFTED,
         status: true,
         versions: { drafts: true },
+        access: { read: () => true },
+        fields: sharedFields(),
+      }),
+      defineCollection({
+        slug: REVIEWED,
+        status: true,
+        versions: { drafts: true },
+        workflow: review,
         access: { read: () => true },
         fields: sharedFields(),
       }),
@@ -174,15 +211,21 @@ async function siteIn(
     LIVE,
     SEALED,
     DRAFTED,
+    REVIEWED,
     ...(languages ? [TRANSLATED] : []),
     HOME,
     DRAFTED_HOME,
   ];
-  for (const who of [EDITOR, PUBLISHER, READER]) {
-    await userWhoMay(t, who, "read", slugs);
+  // A later start finds the people the first one was given.
+  if (adapter === undefined) {
+    for (const who of [EDITOR, PUBLISHER, READER]) {
+      await userWhoMay(t, who, "read", slugs);
+    }
+    for (const who of [EDITOR, PUBLISHER]) {
+      await grantTo(t, who, "update", slugs);
+    }
+    await grantTo(t, PUBLISHER, "publish", slugs);
   }
-  for (const who of [EDITOR, PUBLISHER]) await grantTo(t, who, "update", slugs);
-  await grantTo(t, PUBLISHER, "publish", slugs);
   const person = await t.nextly.create({
     collection: PEOPLE as never,
     data: { name: "Ada" },
@@ -339,6 +382,15 @@ const STATUSES = [
 
 const errorCode = (answer: { json: Doc }): unknown =>
   (answer.json.error as Doc | undefined)?.code;
+
+/** A refusal's code, then the code of each problem it lists; nothing for a save. */
+const refusalCodes = (answer: { json: Doc }): unknown[] => {
+  const error = answer.json.error as
+    | { code?: unknown; data?: { errors?: { code?: unknown }[] } }
+    | undefined;
+  if (error === undefined) return [];
+  return [error.code, ...(error.data?.errors ?? []).map(({ code }) => code)];
+};
 
 describe.each(getConfiguredTestDialects())(
   "a save of live content that can hold no draft (%s)",
@@ -533,6 +585,42 @@ describe.each(getConfiguredTestDialects())(
           expect(published.status, JSON.stringify(published.json)).toBe(200);
         });
 
+        it("under a workflow, a number meets the review a text does", async () => {
+          const id = await entryOf(site, REVIEWED, {
+            [WITHOUT_REVIEW_KEY]: { reason: "Set up as published" },
+          });
+          /** What each way of saving `data` answers: who saves, and the status it names. */
+          const answersTo = async (data: Doc) => {
+            const answers: unknown[] = [];
+            for (const who of [EDITOR, PUBLISHER]) {
+              for (const { status } of STATUSES) {
+                const answer = await site.send(who, entryPath(REVIEWED, id), {
+                  ...data,
+                  ...status,
+                  _overwrite: true,
+                });
+                answers.push([answer.status, ...refusalCodes(answer)]);
+              }
+            }
+            return answers;
+          };
+
+          const text = await answersTo({ title: "New" });
+          const shared = await answersTo({ price: 20 });
+
+          // Held with no status named; refused with "published", for one who may not publish and,
+          // for want of an approval, for one who may.
+          expect(text).toEqual([
+            [200],
+            [403, "FORBIDDEN"],
+            [200],
+            [400, "VALIDATION_ERROR", "NOT_APPROVED"],
+          ]);
+          expect(shared).toEqual(text);
+          const seen = await visitorSees(site, REVIEWED, id);
+          expect([seen.title, seen.price]).toEqual(["Title", 10]);
+        });
+
         it("where drafts are kept, the change waits, and publishing it asks for publish", async () => {
           const id = await entryOf(site, DRAFTED);
           await liveSingle(site, DRAFTED_HOME);
@@ -699,21 +787,111 @@ describe.each(getConfiguredTestDialects())(
 
         const alone = await save(11);
         await settings.change({ kind: "add", code: "fr", label: "French" });
+        await site.t.nextly.update({
+          collection: LIVE as never,
+          id,
+          locale: "fr",
+          data: { title: "Titre", _overwrite: true },
+        } as never);
+        const frenchBefore = await visitorSees(site, LIVE, id, "fr");
         const withFrench = await save(12);
         await settings.change({ kind: "remove", code: "fr" });
         const aloneAgain = await save(13);
-        // The language taken off the list is served to nobody: a visitor asking for it reads the
-        // one that is left.
-        const inFrench = await visitorSees(site, LIVE, id, "fr");
+        const frenchRemoved = await visitorSees(site, LIVE, id, "fr");
         await settings.change({ kind: "add", code: "fr", label: "French" });
         const backAgain = await save(14);
+        const frenchBack = await visitorSees(site, LIVE, id, "fr");
 
         expect(
           [alone, withFrench, aloneAgain, backAgain].map(({ status }) => status)
         ).toEqual([200, 409, 200, 409]);
-        expect(inFrench.price).toBe(13);
-        // Brought back, the language shows the shared value as it is now.
-        expect((await visitorSees(site, LIVE, id, "fr")).price).toBe(13);
+        // Its own text shows while it is a language of the site. Removed, it is served to nobody:
+        // a visitor asking for it reads the language that is left. Brought back, it shows its text
+        // again, and the shared value as it is now.
+        expect(
+          [frenchBefore, frenchRemoved, frenchBack].map(doc => [
+            doc.title,
+            doc.price,
+          ])
+        ).toEqual([
+          ["Titre", 11],
+          ["Title", 13],
+          ["Titre", 13],
+        ]);
+      });
+    });
+
+    // The three ways a site can come to have no list of its own: never set up, started again over a
+    // database that stores none, and one that can't be read, which is no list of one language.
+    describe("a site whose languages were never set up", () => {
+      const listOf = (t: TestNextly) =>
+        (t.getService("languageRegistry") as LanguageRegistry)
+          .current()
+          ?.locales.map(({ code }) => code);
+
+      it("has one language, on its first start and on a later one, and saves", async () => {
+        const first = await siteIn(dialect, undefined);
+        // A start over a database handed to it takes its dialect from here.
+        vi.stubEnv("DB_DIALECT", dialect);
+        try {
+          expect(await first.t.adapter.select("nextly_languages")).toEqual([]);
+          expect(listOf(first.t)).toEqual(["en"]);
+
+          clearServices();
+          const later = await siteIn(dialect, undefined, first.t.adapter);
+          expect(await later.t.adapter.select("nextly_languages")).toEqual([]);
+          expect(listOf(later.t)).toEqual(["en"]);
+
+          const id = await entryOf(later, LIVE);
+          const answer = await later.send(EDITOR, entryPath(LIVE, id), {
+            price: 20,
+            _overwrite: true,
+          });
+          expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+          expect((await visitorSees(later, LIVE, id)).price).toBe(20);
+        } finally {
+          vi.unstubAllEnvs();
+          // The first start made the database, so ending it removes it.
+          await first.t.destroy();
+        }
+      });
+
+      it("saves nothing while its languages can't be read, and does not start", async () => {
+        const site = await siteIn(dialect, undefined);
+        const quote = dialect === "mysql" ? "`" : '"';
+        const column = (from: string, to: string) =>
+          (
+            site.t.adapter as unknown as {
+              executeQuery(sql: string): Promise<unknown>;
+            }
+          ).executeQuery(
+            `ALTER TABLE ${quote}nextly_languages${quote} RENAME COLUMN ${quote}${from}${quote} TO ${quote}${to}${quote}`
+          );
+        try {
+          const id = await entryOf(site, LIVE);
+          await column("revision", "revision_away");
+          // Past the interval a list already read is trusted for.
+          await new Promise(resolve => setTimeout(resolve, 1100));
+
+          // The request ends on the failed read, before any save.
+          await expect(
+            site.send(EDITOR, entryPath(LIVE, id), {
+              price: 20,
+              _overwrite: true,
+            })
+          ).rejects.toThrow("nextly_languages");
+          const [row] = await site.t.adapter.select<Doc>(`dc_${LIVE}`, {
+            where: { and: [{ column: "id", op: "=", value: id }] },
+          });
+          expect(Number(row?.price)).toBe(10);
+
+          clearServices();
+          await expect(
+            siteIn(dialect, undefined, site.t.adapter)
+          ).rejects.toThrow("nextly_languages");
+        } finally {
+          await site.t.destroy();
+        }
       });
     });
   }
