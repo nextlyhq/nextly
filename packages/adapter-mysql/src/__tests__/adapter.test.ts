@@ -769,7 +769,7 @@ describe("@nextly/adapter-mysql", () => {
         ]);
         const reported = adapter.getCapabilities().transactionIsolation;
         expect(reported?.level).toBe("repeatable read");
-        expect(reported?.warning).toContain("binlog_format=ROW (or MIXED)");
+        expect(reported?.warning).toContain("binlog_format=MIXED");
         // Reported, not logged: Nextly prints it once for each adapter it uses,
         // so a log here would show it twice where the adapter has a logger.
         expect(logger.warn).not.toHaveBeenCalled();

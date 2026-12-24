@@ -634,7 +634,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         // Decided before `connected` is set, so no transaction opens before
         // it. READ COMMITTED unless the site keeps REPEATABLE READ, or the
         // server's binary log is statement-based (a write at READ COMMITTED
-        // would be refused), or its sessions start with autocommit off (a
+        // would be refused), or its sessions start with autocommit off (any
         // level set for the next transaction would be). Those cases' warning
         // is reported on the capabilities, not logged here: Nextly prints it
         // once for every adapter it uses, and an application using the

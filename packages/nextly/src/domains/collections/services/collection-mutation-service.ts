@@ -29111,12 +29111,12 @@ export class CollectionMutationService extends BaseService {
   /**
    * The options a write's own transaction opens with, given the
    * in-transaction handlers it runs: with any, it reads committed on every
-   * dialect. A handler may serialize writes with a row lock and then judge
-   * what other writes stored; under MySQL's default, REPEATABLE READ, its
-   * reads would answer from the snapshot the transaction's first read took,
-   * before the writer it waited for committed. PostgreSQL reads committed
-   * already, and SQLite runs one writer at a time. A write running none keeps
-   * the dialect's default.
+   * dialect, whatever level a MySQL site keeps. A handler may serialize writes
+   * with a row lock and then judge what other writes stored; at REPEATABLE
+   * READ its reads would answer from the snapshot the transaction's first read
+   * took, before the writer it waited for committed. PostgreSQL reads
+   * committed already, and SQLite runs one writer at a time. A write running
+   * none opens at the adapter's own level.
    */
   private writeTransactionOptions(
     handlers: InTransactionHandlerSet,

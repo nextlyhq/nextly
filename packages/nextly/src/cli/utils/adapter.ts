@@ -15,7 +15,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
   publishedMysqlTransactionIsolation,
-  transactionIsolationWarnings,
+  showTransactionIsolationWarnings,
 } from "../../database/mysql-transaction-isolation";
 import {
   activePostgresSchema,
@@ -420,8 +420,9 @@ async function createForTarget(
 
 /**
  * Prints what `adapter` reports it could not keep about its transactions' level, and where the
- * configured level could not apply (`transactionIsolationWarnings`), once for a command's adapter,
- * as a start prints them for its own (`resolveAdapter`): the adapter logs none of it itself.
+ * configured level could not apply (`showTransactionIsolationWarnings`), once for a command's
+ * adapter, as a start prints them for its own (`resolveAdapter`), one the command goes on to make
+ * included: the adapter logs none of it itself.
  * Through the command's logger, else on the run's line (standard error, kept back by `--quiet`),
  * so a command's `--json` output stays one document.
  */
@@ -430,14 +431,10 @@ function warnOfTransactionIsolation(
   configured: ReturnType<typeof publishedMysqlTransactionIsolation>,
   logger: Logger | undefined
 ): void {
-  for (const warning of transactionIsolationWarnings(
-    adapter,
-    configured,
-    false
-  )) {
+  showTransactionIsolationWarnings(adapter, configured, false, warning => {
     if (logger) logger.warn(warning);
     else announceStart(warning);
-  }
+  });
 }
 
 /** The failures that came after a database had opened, while its open was finished. */

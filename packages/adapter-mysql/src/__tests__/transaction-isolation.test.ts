@@ -11,9 +11,10 @@
 // varied on its own. Where sessions start with autocommit off, the level is
 // reported as REPEATABLE READ and NOTHING is sent: a decision that sent
 // REPEATABLE READ there would be refused just as READ COMMITTED is (error
-// 1568), so what is sent is checked apart from what is reported. A site's own
-// "repeatable read" must never warn, and each warning must name the setting
-// that fixes it.
+// 1568), so what is sent is checked apart from what is reported. That holds for
+// a site's own "repeatable read" too: the refusal is of any level, not of READ
+// COMMITTED. Elsewhere the site's own choice must never warn, and each warning
+// must name the setting it is about.
 
 import { describe, expect, it } from "vitest";
 
@@ -81,8 +82,10 @@ describe("the level the adapter's transactions open at", () => {
         expect(decided.send).toBe("repeatable read");
         expect(decided.report.warning).toContain("binlog_format=STATEMENT");
         expect(decided.report.warning).toContain(
-          "binlog_format=ROW (or MIXED)"
+          "binlog_format=MIXED, the smaller change, or ROW"
         );
+        // Said of the server, before anyone changes it for one app.
+        expect(decided.report.warning).toContain("every other app");
       }
     }
   );
@@ -90,7 +93,11 @@ describe("the level the adapter's transactions open at", () => {
   it.each(["OFF", "0", "off"])(
     "reports REPEATABLE READ and sends no level where sessions start with autocommit %s, warning and naming the fix",
     autocommit => {
-      for (const configured of [undefined, "read committed"] as const) {
+      for (const configured of [
+        undefined,
+        "read committed",
+        "repeatable read",
+      ] as const) {
         const decided = decideTransactionIsolation(configured, {
           logBin: "OFF",
           format: "ROW",
@@ -100,6 +107,7 @@ describe("the level the adapter's transactions open at", () => {
         expect(decided.send).toBeUndefined();
         expect(decided.report.warning).toContain("autocommit off");
         expect(decided.report.warning).toContain("autocommit=1");
+        expect(decided.report.warning).toContain("every other app");
       }
     }
   );
@@ -112,15 +120,27 @@ describe("the level the adapter's transactions open at", () => {
     });
     expect(decided.report.level).toBe("repeatable read");
     expect(decided.send).toBeUndefined();
-    expect(decided.report.warning).toContain("binlog_format=ROW (or MIXED)");
+    expect(decided.report.warning).toContain("binlog_format=MIXED");
     expect(decided.report.warning).toContain("autocommit=1");
   });
 
-  it("keeps REPEATABLE READ when the site asks for it, sent, with no warning whatever the server", () => {
+  it("warns of autocommit alone, and sends no level, where the site asks for REPEATABLE READ on a server with both", () => {
+    const decided = decideTransactionIsolation("repeatable read", {
+      logBin: "ON",
+      format: "STATEMENT",
+      autocommit: "OFF",
+    });
+    expect(decided.report.level).toBe("repeatable read");
+    expect(decided.send).toBeUndefined();
+    expect(decided.report.warning).toContain("autocommit=1");
+    // The site asked for the level the binary log keeps.
+    expect(decided.report.warning).not.toContain("binlog_format");
+  });
+
+  it("keeps REPEATABLE READ when the site asks for it, sent, with no warning, whatever the server logs", () => {
     for (const settings of [
       withLog("ON", "STATEMENT"),
       withLog("ON", "ROW"),
-      { logBin: "OFF", format: "ROW", autocommit: "OFF" },
       undefined,
     ]) {
       expect(decideTransactionIsolation("repeatable read", settings)).toEqual({

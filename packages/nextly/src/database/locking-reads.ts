@@ -1,14 +1,16 @@
 /**
  * A transaction whose reads answer what is stored now.
  *
- * On MySQL, at its default REPEATABLE READ, a transaction's plain reads answer
- * from the snapshot its first plain read took, so a write another transaction
- * committed since is missed, while the same transaction's deletes and updates
+ * On MySQL at REPEATABLE READ, which a site or its server may keep, a
+ * transaction's plain reads answer from the snapshot its first plain read took,
+ * so a write another transaction committed since is missed, while the same
+ * transaction's deletes and updates
  * act on the rows as they stand. A caller that judges a write by what it reads
  * (a restore writing over a document: what it removes, what no update may
  * change) reads through this view, whose every read is a locking read with a
  * shared lock (`FOR SHARE`): the latest committed rows, held against change
- * until the transaction ends. Other readers may share the lock.
+ * until the transaction ends, at READ COMMITTED too. Other readers may share
+ * the lock.
  *
  * Only MySQL needs it. PostgreSQL reads what committed before each statement
  * at its default, and fails a write over a row changed since its snapshot at

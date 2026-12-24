@@ -759,9 +759,8 @@ describe.each(getConfiguredTestDialects())(
         ]);
         expect(waitOutcome.status).toBe("fulfilled");
         if (releaseOutcome.status === "rejected") {
-          // MySQL reads a transaction's rows from its snapshot, so a release
-          // that met a wait committed after it began is refused, as a
-          // conflict to retry, with nothing done. Retried, it sees the wait.
+          // On MySQL a release that met a wait its reads did not see is
+          // refused, as a conflict to retry, with nothing done. Retried, it sees the wait.
           expect(dialect).toBe("mysql");
           expect(NextlyError.isCode(releaseOutcome.reason, "CONFLICT")).toBe(
             true

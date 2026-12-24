@@ -10,7 +10,7 @@
  * REPEATABLE READ (`MySqlAdapterConfig.transactionIsolation`).
  *
  * Two server settings keep REPEATABLE READ instead, each with a warning
- * naming the fix; the adapter reads them once, when it connects:
+ * naming the setting; the adapter reads them once, when it connects:
  *
  * - READ COMMITTED needs row-based binary logging. With the binary log on and
  *   `binlog_format=STATEMENT`, InnoDB refuses a write made at READ COMMITTED
@@ -21,9 +21,9 @@
  *   begins, which MySQL refuses while a transaction is open on the connection
  *   (error 1568). Where sessions start with autocommit off, a pooled statement
  *   leaves one open, and the refused transaction would lose the write that
- *   statement made. There no level is sent, as before the adapter set one:
- *   transactions run at the session's own level, and `START TRANSACTION`
- *   commits what the statement left open.
+ *   statement made. There no level is sent, a configured `"repeatable read"`
+ *   included: transactions run at the session's own level, and `START
+ *   TRANSACTION` commits what the statement left open.
  *
  * @module transaction-isolation
  */
@@ -73,22 +73,29 @@ export interface IsolationDecision {
   readonly send: ConfiguredIsolation | undefined;
 }
 
-/** The fixes the warnings name, in one place so the warnings and their tests agree. */
-const BINLOG_FIX = "binlog_format=ROW (or MIXED)";
-const AUTOCOMMIT_FIX = "autocommit=1";
+/**
+ * What each warning says before anyone changes the setting it names: it is
+ * the whole server's, so other apps on that server are changed with it.
+ */
+const SERVER_WIDE =
+  "It is a server-wide setting, so it also changes every other app on that server: check with whoever runs the server first.";
+
+/** Where the docs say what each setting changes, and for whom. */
+const DOCS =
+  "See https://nextlyhq.com/docs/database/mysql#transaction-isolation";
 
 /** The warning where the binary log is statement-based. */
 const STATEMENT_LOG_WARNING =
   "MySQL's binary log is statement-based (binlog_format=STATEMENT), and InnoDB refuses writes made at READ COMMITTED under it, " +
-  "so Nextly opens its MySQL transactions at REPEATABLE READ: a plain read made after a row lock can then answer from an older snapshot " +
-  `than the commit the lock waited for. Set ${BINLOG_FIX} on the server to have them read committed data, as on PostgreSQL.`;
+  "so Nextly opens its MySQL transactions at REPEATABLE READ. For READ COMMITTED, as on PostgreSQL, the server needs " +
+  `binlog_format=MIXED, the smaller change, or ROW. ${SERVER_WIDE} ${DOCS}`;
 
 /** The warning where sessions start with autocommit off. */
 const AUTOCOMMIT_OFF_WARNING =
-  "MySQL sessions start with autocommit off, so a pooled connection can hold a transaction a statement left open, where MySQL refuses " +
-  "a level set for the next transaction (error 1568). Nextly therefore sets none, and its MySQL transactions run at the session's own " +
-  "level, InnoDB's REPEATABLE READ: a plain read made after a row lock can then answer from an older snapshot than the commit the lock " +
-  `waited for. Set ${AUTOCOMMIT_FIX} on the server to have them read committed data, as on PostgreSQL.`;
+  "MySQL sessions start with autocommit off, so a statement can leave a transaction open on its connection, where MySQL refuses a " +
+  "level set for the next one (error 1568). Nextly therefore sets no level, and its MySQL transactions run at the session's own, " +
+  "REPEATABLE READ unless the server says otherwise. For Nextly to set the level, the server needs " +
+  `autocommit=1. ${SERVER_WIDE} ${DOCS}`;
 
 /**
  * The adapter's own `transactionIsolation` option, checked where the adapter
@@ -116,13 +123,14 @@ export function configuredIsolationFrom(
  * The level the adapter's transactions open at when the call names none, and
  * the warning to show when the configured level could not be kept.
  *
+ * - Sessions that start with autocommit off: REPEATABLE READ, the session's
+ *   own level, with a warning; nothing is sent, whichever level is configured,
+ *   since MySQL refuses any level set inside the transaction a pooled
+ *   statement left open, and the write that statement made would be lost.
  * - Configured `"repeatable read"`: REPEATABLE READ, as asked, with no warning,
  *   sent before each transaction.
  * - The binary log on and statement-based: REPEATABLE READ, with a warning,
  *   since a write at READ COMMITTED would be refused; sent before each one.
- * - Sessions that start with autocommit off: REPEATABLE READ, the session's
- *   own level, with a warning; nothing is sent, since MySQL refuses a level
- *   set inside the transaction a pooled statement left open.
  * - Anything else, including a server that reports none of the settings:
  *   READ COMMITTED. MySQL-compatible servers without the binary-log variables
  *   (Vitess and TiDB among them) log rows or nothing, never statements.
@@ -135,20 +143,23 @@ export function decideTransactionIsolation(
   configured: ConfiguredIsolation | undefined,
   settings: SessionSettings | undefined
 ): IsolationDecision {
-  if (configured === "repeatable read") {
-    return decision({ level: "repeatable read" }, "repeatable read");
-  }
-  const statementLog = settings !== undefined && logsStatements(settings);
+  const asked = configured === "repeatable read";
   const autocommitOff = settings !== undefined && startsInTransaction(settings);
-  if (!statementLog && !autocommitOff) {
+  // Of no concern to a site that asked for REPEATABLE READ, which the log takes.
+  const statementLog =
+    !asked && settings !== undefined && logsStatements(settings);
+  if (!asked && !statementLog && !autocommitOff) {
     return decision({ level: "read committed" }, "read committed");
   }
-  const warning = [
+  const warnings = [
     ...(statementLog ? [STATEMENT_LOG_WARNING] : []),
     ...(autocommitOff ? [AUTOCOMMIT_OFF_WARNING] : []),
-  ].join(" ");
+  ];
   return decision(
-    { level: "repeatable read", warning },
+    {
+      level: "repeatable read",
+      ...(warnings.length === 0 ? {} : { warning: warnings.join(" ") }),
+    },
     autocommitOff ? undefined : "repeatable read"
   );
 }

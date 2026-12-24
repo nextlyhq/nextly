@@ -38,13 +38,14 @@
  *
  * What a plain read sees is the removal's isolation, a Single's write's:
  *
- * - PostgreSQL. READ COMMITTED: each read sees the latest commit.
- * - MySQL. A Single's write keeps REPEATABLE READ, so each read answers from
- *   the transaction's snapshot. A page write that committed after that
- *   snapshot changed a blocks value, so it took the graph lock and wrote the
- *   lock row, and the lock's compare-and-set has refused this removal before
- *   it reads (`holdCompositionGraph`, `isGraphSnapshotRefusal`), a refusal
- *   the remove routes read again and write once more on (`stale-retry`).
+ * - PostgreSQL and MySQL. READ COMMITTED: each read sees the latest commit.
+ *   Where the removal reads at REPEATABLE READ (a MySQL site or server that
+ *   keeps it, or a caller's own transaction), each read answers from the
+ *   transaction's snapshot. A page write that committed after that snapshot
+ *   changed a blocks value, so it took the graph lock and wrote the lock row,
+ *   and the lock's compare-and-set has refused this removal before it reads
+ *   (`holdCompositionGraph`, `isGraphSnapshotRefusal`), a refusal the remove
+ *   routes read again and write once more on (`stale-retry`).
  * - SQLite. Every read runs on the one connection, inside the removal's open
  *   transaction, which `BEGIN IMMEDIATE` let in once every other writer had
  *   finished: everything committed is seen.

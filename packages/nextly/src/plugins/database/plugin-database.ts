@@ -80,8 +80,8 @@ export interface PortableSelect<TDefinition> {
    * @experimental Read the rows locked until the transaction ends:
    * `update` (`FOR UPDATE`) keeps any other transaction from changing or
    * locking them, `share` (`FOR SHARE`) only from changing them. Either reads
-   * the latest committed rows, which on MySQL a plain read inside a
-   * transaction does not: it reads the snapshot its first read took. Meant
+   * the latest committed rows, which a plain read inside a transaction at
+   * REPEATABLE READ does not: it reads the snapshot its first read took. Meant
    * for `tx` inside `ctx.db.transaction` or an in-transaction hook; on the
    * pooled `ctx.db` the lock ends with the statement. SQLite runs one writer
    * at a time, so there it reads the rows as a plain read does. Refused in a

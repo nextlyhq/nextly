@@ -17,7 +17,7 @@ import {
 } from "../../database/factory";
 import {
   mysqlTransactionIsolationFrom,
-  transactionIsolationWarnings,
+  showTransactionIsolationWarnings,
   type MysqlTransactionIsolation,
 } from "../../database/mysql-transaction-isolation";
 import type { SchemaRegistry } from "../../database/schema-registry";
@@ -356,11 +356,12 @@ function announceBuiltAdapter(adapter: DrizzleAdapter, logger: Logger): void {
  * Prints, as warnings, what the adapter reports it could not keep about the
  * level its transactions open at, as the adapter wrote it, and where
  * `db.mysql.transactionIsolation` was given but could not apply
- * (`transactionIsolationWarnings`). Printed here, once for each adapter a
+ * (`showTransactionIsolationWarnings`). Printed here for each adapter a
  * start uses, provided or built: the adapter reports its warning and logs
- * none of it itself, so it is shown once, and an adapter built from the
- * environment, which has no logger, still has it shown. A CLI command prints
- * the same for its own adapter (`createForTarget`).
+ * none of it itself, and one built from the environment, which has no logger,
+ * still has it shown. A CLI command prints the same for its own adapter
+ * (`createForTarget`), and a start handed that adapter prints none of it
+ * again.
  */
 function warnOfTransactionIsolation(
   adapter: DrizzleAdapter,
@@ -368,13 +369,9 @@ function warnOfTransactionIsolation(
   configured: MysqlTransactionIsolation | undefined,
   provided: boolean
 ): void {
-  for (const warning of transactionIsolationWarnings(
-    adapter,
-    configured,
-    provided
-  )) {
+  showTransactionIsolationWarnings(adapter, configured, provided, warning => {
     logger.warn?.(warning);
-  }
+  });
 }
 
 /** What a start may do to the database's structure. */

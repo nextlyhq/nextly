@@ -296,13 +296,14 @@ export interface MySqlAdapterConfig extends BaseAdapterConfig {
    * `binlog_format` set to `STATEMENT`, InnoDB refuses its writes (MySQL error
    * 1665). The adapter reads both settings when it connects, and on such a
    * server opens its transactions at REPEATABLE READ instead and warns, naming
-   * `binlog_format=ROW` (or `MIXED`) as the fix. Where the server's sessions
-   * start with autocommit off, a pooled statement leaves a transaction open,
-   * inside which MySQL refuses the level (error 1568): there the adapter sends
-   * none, so its transactions run at the session's own level (InnoDB's
-   * REPEATABLE READ), and warns, naming `autocommit=1` as the fix. Both
-   * warnings are reported on `getCapabilities().transactionIsolation`, not
-   * logged by the adapter.
+   * `binlog_format`. Where the server's sessions start with autocommit off, a
+   * pooled statement leaves a transaction open, inside which MySQL refuses the
+   * level (error 1568): there the adapter sends none, whichever level this
+   * names, so its transactions run at the session's own level (InnoDB's
+   * default is REPEATABLE READ), and warns, naming `autocommit`. Both are
+   * server-wide settings, so changing one changes every other app on that
+   * server. Both warnings are reported on
+   * `getCapabilities().transactionIsolation`, not logged by the adapter.
    *
    * A value that is neither level is refused where the adapter is made.
    *

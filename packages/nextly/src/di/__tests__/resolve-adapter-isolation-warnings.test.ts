@@ -16,10 +16,13 @@ import { join } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createCliAdapter } from "../../cli/utils/adapter";
+import { createLogger } from "../../cli/utils/logger";
+import { publishMysqlTransactionIsolation } from "../../database/mysql-transaction-isolation";
 import { _resetEnvCache } from "../../shared/lib/env";
 import { resolveAdapter } from "../boot/boot-schema";
 
-/** A start's logger, recording each warning. */
+/** A logger, a start's or a command's, recording each warning. */
 function recordingLogger() {
   const warnings: string[] = [];
   return {
@@ -78,6 +81,36 @@ describe("the warnings a start prints about its adapter's transaction level", ()
         expect.stringContaining("applies to MySQL only"),
       ]);
     } finally {
+      await adapter.disconnect();
+    }
+  });
+
+  it("prints nothing again when a command starts the site on the adapter it opened", async () => {
+    dir = mkdtempSync(join(tmpdir(), "nextly-resolve-adapter-isolation-"));
+    const { warnings, logger } = recordingLogger();
+    const commandLogger = createLogger();
+    vi.spyOn(commandLogger, "warn").mockImplementation(message => {
+      warnings.push(message);
+    });
+    publishMysqlTransactionIsolation("repeatable read");
+
+    const adapter = await createCliAdapter({
+      dialect: "sqlite",
+      databaseUrl: `file:${join(dir, "site.db")}`,
+      logger: commandLogger,
+    });
+    try {
+      await resolveAdapter(
+        adapter as unknown as DrizzleAdapter,
+        logger,
+        undefined,
+        { createsSchema: false, mysqlTransactionIsolation: "repeatable read" }
+      );
+      expect(warnings).toEqual([
+        expect.stringContaining("applies to MySQL only"),
+      ]);
+    } finally {
+      publishMysqlTransactionIsolation(undefined);
       await adapter.disconnect();
     }
   });

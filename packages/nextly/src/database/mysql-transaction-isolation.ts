@@ -90,6 +90,55 @@ export function transactionIsolationWarnings(
 }
 
 /**
+ * What was already shown of each adapter's transactions' level, kept on
+ * `globalThis` so every copy of this module shares it: a command opens an
+ * adapter, and the site it may start is handed that same adapter.
+ */
+const SHOWN = Symbol.for("nextly/transaction-isolation-warnings-shown");
+
+function shownOf(adapter: object): Set<string> {
+  const holder = globalThis as unknown as Record<
+    symbol,
+    WeakMap<object, Set<string>>
+  >;
+  holder[SHOWN] ??= new WeakMap();
+  const known = holder[SHOWN].get(adapter);
+  if (known !== undefined) return known;
+  const shown = new Set<string>();
+  holder[SHOWN].set(adapter, shown);
+  return shown;
+}
+
+/**
+ * Prints `adapter`'s warnings ({@link transactionIsolationWarnings}) through
+ * `print`, each once for that adapter whoever prints it: the command that
+ * opened it, or a start it was handed to. A warning `print` throws on counts
+ * as not shown.
+ *
+ * @param adapter - The connected adapter
+ * @param configured - `db.mysql.transactionIsolation`, checked
+ * @param provided - Whether the application built the adapter and passed it in
+ * @param print - Shows one warning
+ */
+export function showTransactionIsolationWarnings(
+  adapter: ReportingAdapter,
+  configured: MysqlTransactionIsolation | undefined,
+  provided: boolean,
+  print: (warning: string) => void
+): void {
+  const shown = shownOf(adapter);
+  for (const warning of transactionIsolationWarnings(
+    adapter,
+    configured,
+    provided
+  )) {
+    if (shown.has(warning)) continue;
+    print(warning);
+    shown.add(warning);
+  }
+}
+
+/**
  * The value the CLI's last config load published, for the adapter each
  * command opens. Published on every load, an unset one included, so a later
  * load that drops the setting does not keep an earlier load's value.

@@ -10,6 +10,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import { getDialectTables } from "../../../database/index";
 import {
   createTestNextly,
@@ -209,8 +210,8 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
-    // MySQL's default isolation gives a transaction one snapshot from its
-    // first read: an action committed after that read must still be found.
+    // At REPEATABLE READ MySQL gives a transaction one snapshot from its first
+    // read: an action committed after that read must still be found.
     it.runIf(dialect === "mysql")(
       "erases an action committed after the deletion's transaction first read",
       async () => {
@@ -226,7 +227,8 @@ describe.each(getConfiguredTestDialects())(
         const jobs = jobsTables(dialect).nextlyJobs;
         const drizzle = handle.adapter.getDrizzle() as unknown as {
           transaction<T>(
-            work: (tx: JobActionsErasureDb) => Promise<T>
+            work: (tx: JobActionsErasureDb) => Promise<T>,
+            options?: ReturnType<typeof keptSnapshot>
           ): Promise<T>;
         };
 
@@ -248,7 +250,7 @@ describe.each(getConfiguredTestDialects())(
           snapshotTaken();
           await committed;
           await erasePersonFromJobActions(tx, gone, dialect);
-        });
+        }, keptSnapshot(dialect));
         await taken;
         await cancelJob(installedJobPersonActionDeps(), {
           id: job,

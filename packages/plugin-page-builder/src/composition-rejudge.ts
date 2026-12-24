@@ -262,16 +262,16 @@ async function addedReferenceIssues(
  * the two would wait on each other until the database refused one. What the
  * plain read sees is this write's isolation. Per dialect:
  *
- * - PostgreSQL. READ COMMITTED: the read sees the latest commit and waits on
- *   no row lock. A removal that held the graph lock before this write
+ * - PostgreSQL and MySQL. READ COMMITTED: the read sees the latest commit and
+ *   waits on no row lock. A removal that held the graph lock before this write
  *   committed before the lock was granted, so what it removed is gone here;
  *   one that comes after waits at the lock, and then finds this page.
- * - MySQL. A collection's write opens at READ COMMITTED, so its read is as
- *   fresh as PostgreSQL's. A Single's write keeps REPEATABLE READ, so its
- *   read answers from the transaction's snapshot: a removal that committed
- *   after that snapshot took the graph lock and wrote the lock row, and the
- *   lock's compare-and-set has refused this write, to save again, before the
- *   read is made (`holdCompositionGraph`).
+ *   Where the write reads at REPEATABLE READ (a MySQL site or server that
+ *   keeps it, or a caller's own transaction), its read answers from the
+ *   transaction's snapshot: a removal that committed after that snapshot took
+ *   the graph lock and wrote the lock row, and the lock's compare-and-set has
+ *   refused this write, to save again, before the read is made
+ *   (`holdCompositionGraph`).
  * - SQLite. One connection, on which the read runs inside this write's open
  *   transaction. It sees everything committed before the transaction began,
  *   which `BEGIN IMMEDIATE` lets in only once every other writer has

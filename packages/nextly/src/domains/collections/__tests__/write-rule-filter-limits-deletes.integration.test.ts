@@ -18,6 +18,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { keptSnapshot } from "../../../__tests__/helpers/kept-snapshot";
 import {
   grantTo,
   userWhoMay,
@@ -487,9 +488,9 @@ describe.each(dialects)(
   }
 );
 
-// The databases that lock a row a transaction reads. MySQL's default
-// REPEATABLE READ fixes a transaction's snapshot at its first read, so there a
-// row seen early can differ from the row a later lock holds; PostgreSQL's
+// The databases that lock a row a transaction reads. On MySQL the transaction
+// is opened at REPEATABLE READ, which fixes its snapshot at its first read, so
+// there a row seen early can differ from the row a later lock holds; PostgreSQL's
 // READ COMMITTED reads afresh, and the case pins its locking read alike.
 const lockingDialects = getConfiguredTestDialects().filter(
   dialect => dialect !== "sqlite"
@@ -552,7 +553,7 @@ describe.skipIf(lockingDialects.length === 0).each(lockingDialects)(
             entryId: own,
             user: { id: AUTHOR },
           });
-        })
+        }, keptSnapshot(dialect))
         .then(
           (result): { result?: Deleted; error?: unknown } => ({ result }),
           (error: unknown): { result?: Deleted; error?: unknown } => ({

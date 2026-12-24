@@ -198,10 +198,11 @@ export interface DatabaseConfig {
      *
      * READ COMMITTED needs row-based binary logging. On a server whose binary
      * log is on with `binlog_format=STATEMENT`, the adapter keeps REPEATABLE
-     * READ whatever this says, naming `binlog_format=ROW` (or `MIXED`) as the
-     * fix. Where the server's sessions start with autocommit off, it keeps
-     * REPEATABLE READ too, setting no level, naming `autocommit=1`. Nextly
-     * prints either warning at start and in each CLI command.
+     * READ whatever this says. Where the server's sessions start with
+     * autocommit off, it sets no level whatever this says, so transactions run
+     * at the session's own, InnoDB's REPEATABLE READ by default. Nextly prints
+     * a warning naming the server setting for either, at start and in each CLI
+     * command.
      *
      * Applies to the adapter Nextly builds from the environment, at start and
      * in every CLI command; `initDatabase()` and the service dispatcher's
