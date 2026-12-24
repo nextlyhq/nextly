@@ -4,7 +4,8 @@
  * operator's terminal (it can retitle the window, hide text or move the cursor) instead of reading
  * as text. Each view is checked: the list's table, `get`'s lines, and a delete's plan and answer.
  * A local file's name is printed the same way: an upload's plan, and its refusals, name it as
- * text, while the file itself is still read by its real name.
+ * text, while the file itself is still read by its real name. The name holds the controls this
+ * platform allows in one, so these cases run on Windows too.
  *
  * What separates these from plausible broken ones: escaping `get`'s lines alone leaves the list's
  * cells raw, and escaping the text views alone leaves the delete's plan raw; each case reaches one.
@@ -120,14 +121,24 @@ describe("media's terminal text", () => {
   });
 });
 
+/**
+ * Control characters a file's name can hold on this platform. Windows refuses C0 controls (an
+ * escape, a bell, a newline) in a name but allows DEL and the C1 controls, among them U+009B,
+ * which a terminal reads as the start of an escape sequence; elsewhere a name holds all of them.
+ * Either way the name on disk holds real control characters, so each case runs on every platform.
+ */
+const CONTROLS_IN_A_NAME =
+  process.platform === "win32"
+    ? "\u007f\u009b"
+    : "\u001b]0;\u0007\nline\u007f\u009b";
+
 describe("media upload's terminal text", () => {
   let folder = "";
   let hostileFile = "";
 
   beforeAll(async () => {
     folder = await mkdtemp(join(tmpdir(), "media-terminal-text-"));
-    // A name a file system allows: an escape, a bell, a newline and DEL are all legal in it.
-    hostileFile = join(folder, `menu\u001b]0;owned\u0007\nline\u007f.pdf`);
+    hostileFile = join(folder, `menu${CONTROLS_IN_A_NAME}owned.pdf`);
     await writeFile(hostileFile, "%PDF-1.4\n");
   });
 
