@@ -620,10 +620,14 @@ function askLedger(view: ViewState, ledger: TagExpiryLedger, tags: string[]) {
     const markLookup =
       marks === undefined
         ? undefined
-        : await marks.marksOf(tags).catch((error: unknown) => {
-            warnOnce("the cache tag stale marks could not be read", error);
-            return MARKS_UNREAD;
-          });
+        : // Typed, since an inferred return widens the unique symbol to
+          // `symbol` and the answer could no longer be told from a lookup.
+          await marks
+            .marksOf(tags)
+            .catch((error: unknown): typeof MARKS_UNREAD => {
+              warnOnce("the cache tag stale marks could not be read", error);
+              return MARKS_UNREAD;
+            });
     return [expiries, markLookup] as const;
   });
 }
