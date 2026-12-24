@@ -213,6 +213,38 @@ export async function installDependencies(
 }
 
 /**
+ * A new project that joined the workspace it sits inside: its native builds
+ * approved in the workspace's settings, in the form its manager and that
+ * manager's version read (the root's workspace file or package.json, as for
+ * an existing member app), then the workspace installed from its root, which
+ * installs and links the project with the rest. Its own folder holds no
+ * workspace file, so an install there would run without the root's settings.
+ * Returns what changed in the root's settings, for the caller to show.
+ */
+export async function installFromWorkspaceRoot(
+  appDir: string,
+  root: string,
+  pm: PackageManager
+): Promise<string[]> {
+  const notes = await approveNativeBuilds(
+    appDir,
+    pm,
+    pm === "pnpm" ? await readPnpmVersion(root) : undefined
+  );
+  try {
+    await execa(pm, ["install"], { cwd: root });
+  } catch (error) {
+    // The approvals were written before the install, so a failed one says
+    // what changed in the root as well as why it stopped.
+    if (notes.length === 0) throw error;
+    throw new Error(`${(error as Error).message}\n\n${notes.join("\n")}`, {
+      cause: error,
+    });
+  }
+  return notes;
+}
+
+/**
  * Existing project: add Nextly's packages to its package.json, plus the dev
  * dependencies reading `nextly.config.ts` needs, which a fresh scaffold writes
  * into its package.json and nothing else installs: `nextly` takes esbuild only

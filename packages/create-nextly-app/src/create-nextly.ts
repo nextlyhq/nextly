@@ -33,6 +33,7 @@ import {
 import { reportGeneratedFiles } from "./generators/report";
 import {
   installDependencies,
+  installFromWorkspaceRoot,
   nextlyPackagesToInstall,
 } from "./installers/dependencies";
 import {
@@ -107,6 +108,10 @@ import type {
   StartTemplate,
 } from "./types";
 import { stopInstall } from "./usage-data/exit";
+import {
+  settleWorkspace,
+  workspaceManagerRefusal,
+} from "./create-nextly/join-workspace";
 import { guidedUsage } from "./usage-data/guided";
 import { activeInstall, usageDoneLine } from "./usage-data/run";
 import {
@@ -115,19 +120,13 @@ import {
   detectPluginPackage,
   detectProject,
   newProjectPackageManager,
+  workspaceManager,
 } from "./utils/detect";
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
 import { binaryRunner, scriptRunner } from "./utils/package-manager-commands";
 import { pluginNodeRefusal } from "./utils/plugin-node";
-import {
-  NATIVE_BUILD_DEPENDENCIES,
-  copyTemplate,
-  resolveTemplatePath,
-} from "./utils/template";
-import {
-  findEnclosingWorkspace,
-  workspaceJoinMessage,
-} from "./utils/workspace";
+import { copyTemplate, resolveTemplatePath } from "./utils/template";
+import { findEnclosingWorkspace } from "./utils/workspace";
 
 /**
  * Main entry point for scaffolding Nextly in a Next.js project.
@@ -167,11 +166,14 @@ export async function createNextly(
   // answers with "." or "./", so it has to be mutable.
   let installInCwd = options.installInCwd ?? false;
   let { cwd = process.cwd() } = options;
-  // Set when a new pnpm project lands inside another pnpm or package-manager
-  // workspace. Its own install is then skipped: it would run without the
-  // workspace's settings (its allowed native builds among them), and the
-  // workspace's own install from its root is what the person runs instead.
-  let joinsWorkspace = false;
+  // Set when a new project lands inside a workspace and does not join it. Its
+  // own install is then skipped: it would run without the workspace's
+  // settings (its allowed native builds among them), and the steps to join
+  // and install from the root are printed instead.
+  let standsApart = false;
+  // Set when a new project joined the workspace it sits inside: the root it
+  // installs from (see settleWorkspace).
+  let workspaceRoot: string | undefined;
 
   let isFreshProject = false;
   let projectName: string | undefined;
@@ -775,6 +777,26 @@ export async function createNextly(
   if (isFreshProject && projectName) {
     const targetDir = installInCwd ? cwd : path.join(cwd, projectName);
 
+    // A workspace the project lands inside decides its manager, whichever
+    // command started this one; a different one named on the command line
+    // is refused here, before anything is written. A failure to look only
+    // loses the workspace, never the scaffold.
+    const enclosing = await findEnclosingWorkspace(targetDir).catch(
+      () => undefined
+    );
+    const enclosingManager = enclosing
+      ? await workspaceManager(enclosing).catch(() => undefined)
+      : undefined;
+    const refusal = workspaceManagerRefusal(
+      enclosing,
+      enclosingManager,
+      options.packageManager
+    );
+    if (refusal) {
+      p.cancel(refusal, "refused");
+      return stopInstall(2, { step: "review", error_code: "unknown" });
+    }
+
     const s = p.spinner();
     activeInstall()?.reach("create_files");
 
@@ -802,7 +824,9 @@ export async function createNextly(
       // manager that will run the install a moment later; the target has no
       // lockfile yet, so nothing else could answer.
       scaffoldPackageManager =
-        options.packageManager ?? (await detectPackageManager(targetDir));
+        options.packageManager ??
+        enclosingManager ??
+        (await detectPackageManager(targetDir));
 
       await copyTemplate({
         projectName,
@@ -828,23 +852,24 @@ export async function createNextly(
 
       s.stop("Project scaffolded");
 
-      // A pnpm project inside another workspace got no workspace file of its
-      // own (see copyTemplate), so the person is told how to join that one.
-      // A failure to look only loses the advice, never the scaffold.
-      if (scaffoldPackageManager === "pnpm") {
-        const enclosing = await findEnclosingWorkspace(targetDir).catch(
-          () => undefined
-        );
-        if (enclosing) {
-          joinsWorkspace = true;
-          p.log.info(
-            workspaceJoinMessage(
-              targetDir,
-              enclosing,
-              NATIVE_BUILD_DEPENDENCIES
-            )
-          );
+      // A project inside a workspace got no workspace file of its own (see
+      // copyTemplate). It joins that one's list if the person says so, and
+      // installs from its root; otherwise it stands apart, with the steps to
+      // join printed.
+      if (enclosing) {
+        const outcome = await settleWorkspace({
+          targetDir,
+          workspace: enclosing,
+          manager: scaffoldPackageManager,
+          join: options.joinWorkspace === true,
+          canAsk: options.interactive !== false && !defaults,
+        });
+        if (outcome === "cancelled") {
+          p.cancel("Cancelled.");
+          return;
         }
+        if (outcome.joined) workspaceRoot = outcome.root;
+        else standsApart = true;
       }
     } catch (error) {
       s.stop("Scaffolding failed");
@@ -953,7 +978,7 @@ export async function createNextly(
 
   // --- Install dependencies ---
 
-  if (skipInstall || joinsWorkspace) {
+  if (skipInstall || standsApart) {
     p.log.warn(
       skipInstall
         ? "Skipping dependency installation (--skip-install)"
@@ -978,17 +1003,25 @@ export async function createNextly(
     s.start("Installing dependencies...");
     activeInstall()?.reach("install_dependencies");
     try {
-      const settingsChanged = await installDependencies(
-        cwd,
-        projectInfo,
-        database,
-        source,
-        isFreshProject,
-        projectType,
-        options.packageManager !== undefined,
-        // An existing app gets the hosting packages added here.
-        options.host
-      );
+      // A project that joined its workspace installs from the root, with the
+      // native builds approved there.
+      const settingsChanged = workspaceRoot
+        ? await installFromWorkspaceRoot(
+            cwd,
+            workspaceRoot,
+            projectInfo.packageManager
+          )
+        : await installDependencies(
+            cwd,
+            projectInfo,
+            database,
+            source,
+            isFreshProject,
+            projectType,
+            options.packageManager !== undefined,
+            // An existing app gets the hosting packages added here.
+            options.host
+          );
       s.stop("Dependencies installed");
       // What the install changed in the project's own settings files, said
       // after the spinner so each line stays on screen.
@@ -1105,7 +1138,7 @@ export async function createNextly(
   const makesRepository =
     isFreshProject && options.git !== false && !insideGitRepository(cwd);
   // Nothing was installed here to run the project's CLI with.
-  const installed = !skipInstall && !joinsWorkspace;
+  const installed = !skipInstall && !standsApart;
   /** The commands for the steps after the features, in order. */
   const stepsAfterFeatures = (): string[] => [
     ...(writesFirstFiles ? firstFilesCommands(projectInfo.packageManager) : []),
@@ -1133,7 +1166,7 @@ export async function createNextly(
     plugAndPlay =
       projectInfo.packageManager === "yarn" &&
       (await fs.pathExists(path.join(cwd, ".pnp.cjs")));
-    if (skipInstall || joinsWorkspace || !databaseKnown || plugAndPlay) {
+    if (skipInstall || standsApart || !databaseKnown || plugAndPlay) {
       featuresLeft.push(
         ...features.map(feature =>
           featureCommand(feature, projectInfo.packageManager)

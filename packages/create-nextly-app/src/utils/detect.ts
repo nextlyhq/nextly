@@ -10,6 +10,7 @@ import {
   findWorkspaceRoot,
   lockfileManager,
   lockfileManagers,
+  type EnclosingWorkspace,
 } from "./workspace";
 
 /**
@@ -130,7 +131,7 @@ export async function packageManagerSignals(
  * or by `devEngines.packageManager`, which Corepack enforces: installing with
  * another fails part-way. Undefined when it declares none.
  */
-async function declaredAppPackageManager(
+export async function declaredAppPackageManager(
   cwd: string
 ): Promise<PackageManager | undefined> {
   let manifest: {
@@ -152,6 +153,23 @@ async function declaredAppPackageManager(
             | undefined
         )?.name;
   return PACKAGE_MANAGERS.find(manager => manager === name);
+}
+
+/**
+ * The manager that runs the workspace a new project sits inside: its root's
+ * lockfile, then its `packageManager` or `devEngines` declaration, then pnpm
+ * for a `pnpm-workspace.yaml`; undefined for a `workspaces` list nothing else
+ * names, which npm, Bun and Yarn all read. Whichever command started this
+ * one, as for an app that already exists (see {@link detectAppPackageManager}).
+ */
+export async function workspaceManager(
+  workspace: EnclosingWorkspace
+): Promise<PackageManager | undefined> {
+  return (
+    (await lockfileManager(workspace.dir)) ??
+    (await declaredAppPackageManager(workspace.dir)) ??
+    (workspace.file === "pnpm-workspace.yaml" ? "pnpm" : undefined)
+  );
 }
 
 const launcher = (): PackageManager =>
