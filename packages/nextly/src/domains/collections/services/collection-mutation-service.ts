@@ -593,6 +593,7 @@ import {
   holdsPendingChange,
   partKeysOf,
   partsPromoted,
+  takesItsLanguageDown,
   partsWritten,
   publishedChangeIds,
   SHARED_DRAFT_SLOT,
@@ -3479,6 +3480,8 @@ export class CollectionMutationService extends BaseService {
      * write that leaves the held change held is read.
      */
     heldBase?: boolean;
+    /** See `asItsEditorsSeeIt`'s `takesItsLanguageDown`. */
+    takesItsLanguageDown?: boolean;
     /**
      * The paths that hold a value kept from the stored row because a rule
      * denies it to this writer, with the value each path holds, so the
@@ -3528,7 +3531,9 @@ export class CollectionMutationService extends BaseService {
       unread: await unreadBy({
         entity: { kind: "collection", slug: args.collectionName },
         id: args.storedId,
-        stored: () => this.asItsEditorsSeeIt(args),
+        // What its writer was shown: the whole held change, the shared part included.
+        stored: () =>
+          this.asItsEditorsSeeIt({ ...args, takesItsLanguageDown: false }),
         fields: args.fields as unknown as FieldConfig[],
         source: this.fieldGroupDataService,
         access,
@@ -3571,6 +3576,11 @@ export class CollectionMutationService extends BaseService {
     params: { locale?: string };
     executor?: unknown;
     tx?: TransactionContext;
+    /**
+     * Whether the save takes its language down (`takesItsLanguageDown`): its document is then the
+     * language's own part over the live entry, the shared part left held.
+     */
+    takesItsLanguageDown?: boolean;
   }): Promise<Record<string, unknown>> {
     const collection = (await this.collectionService.getCollection(
       args.collectionName,
@@ -3600,7 +3610,8 @@ export class CollectionMutationService extends BaseService {
       shown.draftLocale,
       args.stored,
       args.fields,
-      args.executor
+      args.executor,
+      { sharedPart: args.takesItsLanguageDown !== true }
     );
   }
 
@@ -8466,10 +8477,11 @@ export class CollectionMutationService extends BaseService {
   /**
    * A language's own committed status, read on `tx`: its translation's `_status` where the
    * collection's translations carry one, the main row then standing for the shared part; the main
-   * row's `mainStatus` otherwise.
+   * row's `mainStatus` otherwise. Without `tx`, read on the pool, as a save's rules are judged
+   * before its transaction opens.
    */
   private async ownLanguageStatusOn(
-    tx: TransactionContext,
+    tx: TransactionContext | undefined,
     args: {
       collectionName: string;
       entryId: string;
@@ -8479,16 +8491,22 @@ export class CollectionMutationService extends BaseService {
   ): Promise<unknown> {
     const companion = await this.fileManager.loadCompanionSchema(
       args.collectionName,
-      tx.getDrizzle()
+      tx?.getDrizzle()
     );
     if (!companion?.hasStatus || args.locale === undefined) {
       return args.mainStatus;
     }
     const statuses = await readCompanionLocaleStatusAll(
-      tx.getDrizzle<Parameters<typeof readCompanionLocaleStatusAll>[0]>(),
+      (tx === undefined ? this.db : tx.getDrizzle()) as Parameters<
+        typeof readCompanionLocaleStatusAll
+      >[0],
       companion.table,
       args.entryId,
-      cachedCompanionReadiness(this.adapter, companion.companionTableName)
+      // The verdict a transaction reads is the one remembered; before one, it is resolved, as
+      // `translationIn` resolves it.
+      tx === undefined
+        ? await resolveCompanionSchemaReadiness(this.adapter, companion)
+        : cachedCompanionReadiness(this.adapter, companion.companionTableName)
     );
     return statuses.get(args.locale) ?? null;
   }
@@ -20766,6 +20784,17 @@ export class CollectionMutationService extends BaseService {
           isSlugTaken,
         });
       }
+      // Whether this save takes its language down, its rules then reading the language's own
+      // held part over the live entry: its language's status read on the pool, as the rules are
+      // judged before the transaction, which reads it again under the row lock.
+      const takesDown = await takesItsLanguageDown(sent.status, () =>
+        this.ownLanguageStatusOn(undefined, {
+          collectionName: params.collectionName,
+          entryId: String(existingEntry.id),
+          locale: params.locale ?? this.localization?.defaultLocale,
+          mainStatus: (existingEntry as { status?: unknown }).status,
+        })
+      );
       // Judged once however often the update is made: what it took out or kept
       // is in the data kept after it, below.
       const { storedPaths, storedValues, putBack } = await tries.once(
@@ -20792,6 +20821,7 @@ export class CollectionMutationService extends BaseService {
                 idlessCopies: restorePolicyOf(params.sourceVersionNo),
                 // This save holds the held change or publishes it.
                 heldBase: true,
+                takesItsLanguageDown: takesDown,
               })
           )
       );

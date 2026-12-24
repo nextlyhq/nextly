@@ -434,6 +434,7 @@ import {
   SHARED_DRAFT_SLOT,
   sharedFieldsJudged,
   storePartDrafts,
+  takesItsLanguageDown,
   withPendingChange,
   withRowIds,
 } from "../../versions/part-drafts";
@@ -1279,6 +1280,11 @@ export class SingleMutationService extends BaseService {
      * caller's the save joins (`readBeforeTransaction`). Without one, they run on the pool.
      */
     tx?: TransactionContext;
+    /**
+     * Whether the save takes its language down (`takesItsLanguageDown`): its document is then the
+     * language's own part over the live Single, the shared part left held.
+     */
+    takesItsLanguageDown?: boolean;
   }): Promise<Record<string, unknown>> {
     const { singleMeta, stored } = args;
     const fields = singleMeta.fields ?? [];
@@ -1311,7 +1317,8 @@ export class SingleMutationService extends BaseService {
           overlay.draftLocale,
           stored,
           singleMeta.fields,
-          executor
+          executor,
+          { sharedPart: args.takesItsLanguageDown !== true }
         )
       : stored;
     const shown = detachData(seen);
@@ -1440,6 +1447,40 @@ export class SingleMutationService extends BaseService {
       dialect: this.adapter.dialect,
       status: publishesPerLanguage(singleMeta),
     });
+  }
+
+  /**
+   * A language's own committed status of the Single, read before its save's transaction
+   * (`readBeforeTransaction`): its translation's `_status` where the translations carry one and
+   * their table is there to read, the Single's own `mainStatus` otherwise. The save's transaction
+   * reads it again under the row lock.
+   */
+  private async ownLanguageStatusBeforeTransaction(args: {
+    singleMeta: DynamicSingleRecord;
+    documentId: string;
+    locale: string | undefined;
+    mainStatus: unknown;
+  }): Promise<unknown> {
+    const companion = this.translationsOf(args.singleMeta);
+    if (companion === null || !companion.hasStatus || args.locale === undefined)
+      return args.mainStatus;
+    const readiness = await resolveCompanionReadiness(this.adapter, {
+      companionTableName: companion.companionTableName,
+      mainTableName: args.singleMeta.tableName,
+      localizedColumns: companion.localizedFields.map(f => f.column),
+    });
+    if (readiness !== "ready") return args.mainStatus;
+    const statuses = await this.readBeforeTransaction(tx =>
+      readCompanionLocaleStatusAll(
+        (tx ?? this.adapter).getDrizzle<
+          Parameters<typeof readCompanionLocaleStatusAll>[0]
+        >(),
+        companion.table,
+        args.documentId,
+        cachedCompanionReadiness(this.adapter, companion.companionTableName)
+      )
+    );
+    return statuses.get(args.locale) ?? null;
   }
 
   /**
@@ -2057,7 +2098,7 @@ export class SingleMutationService extends BaseService {
             // through this same walk (`fieldGroupsAsSaved`).
             await applyInlineFieldGroupWriteAccess({
               data,
-              fields: singleMeta.fields as unknown as FieldConfig[],
+              fields: singleMeta.fields,
               source: this.fieldGroupDataService,
               operation: "update",
               access: {
@@ -4377,18 +4418,33 @@ export class SingleMutationService extends BaseService {
       // publish puts live. Read only where a rule can read it, before the
       // Single's transaction, on a caller's where one is open
       // (`readBeforeTransaction`).
+      // A save taking its language down writes the language's own held part over the live
+      // Single and leaves the shared part held, so its rules read that.
       const ruleEntry = hasFieldAccessRule("single", slug, "update")
         ? {
             ...storedForAccess,
-            ...(await this.readBeforeTransaction(tx =>
-              this.asItsEditorsSeeIt({
-                slug,
-                singleMeta,
-                stored: storedInLanguage,
-                locale: options.locale,
-                tx,
-              })
-            )),
+            ...(await (async () => {
+              const takesDown = await takesItsLanguageDown(
+                currentData.status,
+                () =>
+                  this.ownLanguageStatusBeforeTransaction({
+                    singleMeta,
+                    documentId: String(documentId),
+                    locale: options.locale ?? this.localization?.defaultLocale,
+                    mainStatus: (existingDoc as { status?: unknown }).status,
+                  })
+              );
+              return this.readBeforeTransaction(tx =>
+                this.asItsEditorsSeeIt({
+                  slug,
+                  singleMeta,
+                  stored: storedInLanguage,
+                  locale: options.locale,
+                  tx,
+                  takesItsLanguageDown: takesDown,
+                })
+              );
+            })()),
           }
         : undefined;
       const { storedPaths, storedValues, putBack } =
