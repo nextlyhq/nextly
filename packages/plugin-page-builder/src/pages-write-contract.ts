@@ -109,12 +109,10 @@ export interface CreatePageRequest {
    */
   readonly slug?: string;
   /**
-   * @experimental The page's header & footer set by id, or null for the
-   * site default. Sent with {@link noHeaderFooter} as the Header & footer
-   * menu writes them.
+   * @experimental True for a page drawn with no header or footer, kept as
+   * None on each part. A page names no header & footer set: a create that
+   * names one (`layout`) is refused.
    */
-  readonly layout?: string | null;
-  /** @experimental True for a page drawn with no header or footer. */
   readonly noHeaderFooter?: boolean;
   /**
    * @experimental The starter page the new page starts from, by the id the
