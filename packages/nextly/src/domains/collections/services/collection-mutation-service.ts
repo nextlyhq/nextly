@@ -232,7 +232,7 @@ import { editsOver } from "../../audit/lifecycle-fields";
 import { willRecordMutationActivity } from "../../audit/record-activity";
 import {
   partsMovesRecord,
-  recordSaveEvent,
+  type recordSaveEvent,
   recordTransitionEvents,
   recordWriteEvent,
   type StatusMove,
@@ -449,10 +449,7 @@ import {
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
-import {
-  translatedAsStored,
-  translationColumnsOf,
-} from "../../i18n/translated-as-stored";
+import { translatedAsStored } from "../../i18n/translated-as-stored";
 import { releaseTakenAddresses } from "../../public-addresses/trash-address-calls";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { poolCanSpareOne } from "../../schema/busy-table/watch-connection";
@@ -707,8 +704,10 @@ import type { SensitiveFieldSource } from "../../webhooks/sensitive-fields";
 import { statusEventsFor } from "../../webhooks/status-events";
 import type { WebhookResource } from "../../webhooks/types";
 import {
+  recordSaveWithdrawingApprovals,
   releaseWorkflowPinsOnPublish,
-  withdrawApprovalsOnSave,
+  translatedInPlace,
+  withdrawApprovalsOnRewrite,
 } from "../../workflows/approval-follows-content";
 import { workflowAttachedTo } from "../../workflows/registry";
 import {
@@ -1664,7 +1663,8 @@ export class CollectionMutationService extends BaseService {
   /**
    * A save in this document's history; see `recordSaveEvent`. Every save that records a version
    * comes through here, so here, on the same transaction, a save that changed an approved part
-   * also withdraws that approval (`withdrawApprovalsOnSave`). `inPlaceTranslated` names the
+   * also withdraws that approval (`recordSaveWithdrawingApprovals`, the step a Single's save takes
+   * too). `inPlaceTranslated` names the
    * translated fields of a save written in place on a translated document, which changes what
    * every language shows of the fields they share; a held save, or one on a document without
    * translations, leaves it out.
@@ -1676,54 +1676,12 @@ export class CollectionMutationService extends BaseService {
     save: Omit<Parameters<typeof recordSaveEvent>[2], "subject">,
     inPlaceTranslated: readonly string[] | null = null
   ): Promise<void> {
-    try {
-      await recordSaveEvent(
-        tx,
-        { adapter: this.adapter },
-        { subject: { kind: "collection", slug: collection, id }, ...save }
-      );
-      await withdrawApprovalsOnSave(
-        tx,
-        { adapter: this.adapter },
-        {
-          document: {
-            scopeKind: "collection",
-            scopeSlug: collection,
-            entryId: id,
-          },
-          versionNo: save.versionNo,
-          locale: save.locale ?? null,
-          actor: save.actor,
-          personName: save.personName ?? null,
-          inPlaceTranslated,
-        }
-      );
-    } catch (err) {
-      // See `recordHistoryEvent`: the transaction must not keep the write, and a save that left
-      // an approval standing over content it no longer covers must not be kept either.
-      throw markWriteIntegrityFailure(err);
-    }
-  }
-
-  /**
-   * The translated fields of a collection written in place, for the approvals a save withdraws
-   * (`recordSaveHistory`): every field a language keeps on its own, or null when the collection
-   * keeps no translations. `collection` is the collection's record as the write read it, which
-   * `readCollectionWriteMeta` hands over untyped, so its `localized` flag is read by a guard.
-   */
-  private translatedFieldsOf(
-    collection: unknown,
-    fields: readonly FieldDefinition[]
-  ): string[] | null {
-    const localized =
-      typeof collection === "object" &&
-      collection !== null &&
-      "localized" in collection &&
-      collection.localized === true;
-    if (!localized) return null;
-    // As the storage keeps them (`translatedAsStored`): a relation kept in a junction is every
-    // language's, whatever it declares.
-    return [...translatedAsStored(translationColumnsOf(fields), fields).whole];
+    await recordSaveWithdrawingApprovals(
+      tx,
+      { adapter: this.adapter },
+      { subject: { kind: "collection", slug: collection, id }, ...save },
+      inPlaceTranslated
+    );
   }
 
   /**
@@ -8297,35 +8255,21 @@ export class CollectionMutationService extends BaseService {
     }[]
   ): Promise<void> {
     const { params } = args;
-    for (const save of saves) {
-      try {
-        await withdrawApprovalsOnSave(
-          tx,
-          { adapter: this.adapter },
-          {
-            document: {
-              scopeKind: "collection",
-              scopeSlug: params.collectionName,
-              entryId: params.entryId,
-            },
-            versionNo: save.versionNo,
-            locale: save.locale,
-            actor: args.actor,
-            personName: params.user?.name ?? null,
-            // The live copy's change is judged in every language it reaches:
-            // a shared value is shown in each, so each language's approval is
-            // judged with it laid over, as an in-place save's is.
-            inPlaceTranslated: save.live
-              ? this.translatedFieldsOf(args.collection, args.fields)
-              : null,
-          }
-        );
-      } catch (err) {
-        // As every save's: the rewrite must not stand over an approval it
-        // could not withdraw.
-        throw markWriteIntegrityFailure(err);
-      }
-    }
+    await withdrawApprovalsOnRewrite(
+      tx,
+      { adapter: this.adapter },
+      {
+        document: {
+          scopeKind: "collection",
+          scopeSlug: params.collectionName,
+          entryId: params.entryId,
+        },
+        actor: args.actor,
+        personName: params.user?.name ?? null,
+        inPlaceTranslated: translatedInPlace(args.collection, args.fields),
+      },
+      saves
+    );
   }
 
   private async readCompanionSlugsAllLocales(
@@ -23141,7 +23085,7 @@ export class CollectionMutationService extends BaseService {
                     sourceVersionNo: params.sourceVersionNo ?? null,
                   },
                   // Written in place: every language shows the shared values it wrote.
-                  this.translatedFieldsOf(collection, fields)
+                  translatedInPlace(collection, fields)
                 );
               }
 
@@ -27823,7 +27767,7 @@ export class CollectionMutationService extends BaseService {
           toState: version.status,
           versionNo: version.versionNo,
         },
-        this.translatedFieldsOf(args.collection, args.fields)
+        translatedInPlace(args.collection, args.fields)
       );
     }
     const eventFields = await this.webhookFieldTree(
@@ -30956,7 +30900,7 @@ export class CollectionMutationService extends BaseService {
             versionNo,
           },
           // Written in place: every language shows the shared values it wrote.
-          this.translatedFieldsOf(collection, fields)
+          translatedInPlace(collection, fields)
         );
       }
       // Expanded whatever the webhook opt-out: the in-process event below,
