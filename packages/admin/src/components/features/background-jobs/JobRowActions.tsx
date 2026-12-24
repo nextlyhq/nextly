@@ -1,9 +1,11 @@
 "use client";
 
 /**
- * A job row's "…" menu: Retry on a failed job, Cancel on one that hasn't
- * finished, and the one-line question Cancel asks first. A row with nothing
- * to offer, a sweep's among them, draws no menu.
+ * A job row's "…" menu: Retry on a failed job and "Retry now" on a Stuck
+ * one, Discard on a failed or Stuck job and Cancel on one that hasn't
+ * finished, and the one-line question Discard and Cancel ask first. A row
+ * with nothing to offer, a sweep's that isn't Stuck among them, draws no
+ * menu.
  *
  * The menu is named for its job ("Actions for email:send, failed, last
  * activity 25 minutes ago"), so a screen-reader user moving down a list of
@@ -47,7 +49,9 @@ import { useJobAction } from "@admin/hooks/queries/useJobs";
 import type { JobAction, JobListItem } from "@admin/types/jobs";
 
 import {
+  cancelDialogWords,
   cancelLine,
+  jobActionLabel,
   jobActionOutcome,
   jobActionRefusal,
   jobActionsOffered,
@@ -167,10 +171,10 @@ export function JobRowActions({
       // Awaited here rather than told through the mutation's callbacks, which
       // are not called once this row's menu has gone with the job's change.
       const { item } = await mutation.mutateAsync({ id: job.id, action });
-      const words = jobActionOutcome(action, item);
+      const words = jobActionOutcome(action, item, job);
       toast.success(words.title, { description: words.description });
     } catch (error) {
-      const words = jobActionRefusal(action, error);
+      const words = jobActionRefusal(action, error, job);
       toast.error(words.title, { description: words.description });
     } finally {
       sending.current = false;
@@ -188,6 +192,9 @@ export function JobRowActions({
   };
 
   const line = cancelLine(job, now);
+  // Discard on a job that already stopped working, Cancel otherwise: the
+  // same request, named for what it does to this job.
+  const dialog = cancelDialogWords(job);
   return (
     <>
       {offered.length > 0 && (
@@ -207,7 +214,7 @@ export function JobRowActions({
             {offered.includes("retry") && (
               <DropdownMenuItem onSelect={() => void send("retry")}>
                 <RotateCcw className="h-4 w-4" aria-hidden />
-                Retry
+                {jobActionLabel("retry", job)}
               </DropdownMenuItem>
             )}
             {offered.includes("retry") && offered.includes("cancel") && (
@@ -219,7 +226,7 @@ export function JobRowActions({
                 onSelect={() => setAsking(true)}
               >
                 <XCircle className="h-4 w-4" aria-hidden />
-                Cancel…
+                {jobActionLabel("cancel", job)}…
               </DropdownMenuItem>
             )}
           </DropdownMenuContent>
@@ -254,7 +261,7 @@ export function JobRowActions({
               tabIndex={-1}
               className="outline-none"
             >
-              Cancel this job?
+              {dialog.title}
             </AlertDialogTitle>
             <AlertDialogDescription>{line}</AlertDialogDescription>
           </AlertDialogHeader>
@@ -268,7 +275,7 @@ export function JobRowActions({
               aria-disabled={mutation.isPending ? true : undefined}
               onClick={() => void confirmCancel()}
             >
-              {mutation.isPending ? "Cancelling…" : "Cancel job"}
+              {mutation.isPending ? dialog.sending : dialog.confirm}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

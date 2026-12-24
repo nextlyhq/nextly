@@ -170,6 +170,9 @@ export {
   PopoverAnchor,
 } from "./components/popover";
 
+/** @experimental */
+export { DismissableLayer } from "./components/dismissable-layer";
+
 // Components — Dialog. Exercised by page-builder.
 /** @public */
 export {
@@ -542,6 +545,12 @@ export type {
 } from "./lib/shortcuts/react";
 /** @experimental The binding shape, and the manager for a host that drives its own events. */
 export { createShortcutManager } from "./lib/shortcuts/manager";
+/**
+ * @experimental Declares an editing surface (a canvas, an editor's panel): spread onto its
+ * element, and a shortcut opening on a plain character, a single key or a sequence, is held to the
+ * typing rule inside it, so a word typed there runs none.
+ */
+export { EDITING_SHORTCUT_SCOPE } from "./lib/shortcuts/manager";
 /**
  * @experimental The types a host needs to register shortcuts and inspect what is active:
  * `ShortcutBinding` is one shortcut, `ShortcutLayerOptions` its precedence and blocking policy,

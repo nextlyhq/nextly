@@ -31,7 +31,10 @@ import type { HookRegistry } from "../../hooks/hook-registry";
 import { getHookRegistry } from "../../hooks/hook-registry";
 import { holdPluginsReady } from "../../init/start-in-flight";
 import { subscribeArchiveRebuilds } from "../../plugins/archive/rebuild-on-import";
-import { setPluginAuthDepsResolver } from "../../plugins/plugin-auth-provider";
+import {
+  closeAiAppAudiences,
+  setPluginAuthDepsResolver,
+} from "../../plugins/plugin-auth-provider";
 import type { PluginGrants } from "../../plugins/plugin-consent";
 import type {
   AdapterTransactions,
@@ -75,6 +78,10 @@ import { container, type Container } from "../container";
 import { getService } from "../service-access";
 
 import type { PluginBootContributions } from "./boot-config";
+import {
+  codedPluginStartError,
+  pluginStartMessage,
+} from "./plugin-start-error";
 import { globalForReg } from "./registry-state";
 import type {
   NextlyServiceConfig,
@@ -113,15 +120,17 @@ async function sealEveryPlugin(
 }
 
 /**
- * What a plugin's failed start tells the operator: a boot failure reaches them
- * through the log, and a NextlyError keeps what to change in `logMessage`,
- * behind its generic public text.
+ * Throws what a plugin's failed `init` stops the start with, the plugin's
+ * own error as its cause: a coded one comes back inside core's error with its
+ * code and log context logged, a plain one with the message a failed start
+ * has always had (`plugin-start-error`).
  */
-function operatorMessageOf(error: unknown): string {
-  if (NextlyError.is(error) && error.logMessage !== undefined) {
-    return error.logMessage;
-  }
-  return error instanceof Error ? error.message : String(error);
+function throwInitFailure(pluginName: string, error: unknown): never {
+  const coded = codedPluginStartError(pluginName, "initialization", error);
+  if (coded) throw coded;
+  throw new Error(pluginStartMessage(pluginName, "initialization", error), {
+    cause: error,
+  });
 }
 
 /**
@@ -483,15 +492,12 @@ export async function initializePlugins(
         );
         logger.info?.(`Plugin "${plugin.name}" initialized`);
       } catch (error) {
-        const message = operatorMessageOf(error);
         // A plugin that cannot finish starting has not started — and nothing
         // that DID start may survive the boot that is now failing. See
         // `destroyInitializedPlugins` for why this loop runs here rather than
         // in the caller.
         await destroyInitializedPlugins();
-        throw new Error(
-          `Plugin "${plugin.name}" initialization failed: ${message}`
-        );
+        throwInitFailure(plugin.name, error);
       }
     }
 
@@ -502,6 +508,10 @@ export async function initializePlugins(
       version: plugin.version,
     });
   }
+
+  // Every `init` has run: the AI-app audiences each door registered there are
+  // the ones this boot serves, and a later `registerAudience` throws.
+  closeAiAppAudiences();
 
   // The started plugins' archive `rebuild`s, subscribed to the event a data
   // run's end announces, recorded with the plugins' subscriptions, which the

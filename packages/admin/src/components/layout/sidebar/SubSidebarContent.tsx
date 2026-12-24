@@ -19,6 +19,7 @@ import { isStandaloneEntryId } from "./lib/place-standalone-plugins";
 import {
   isSettingsNavItemActive,
   visibleSettingsNav,
+  type SettingsNavAccess,
 } from "./lib/settings-nav";
 import { MediaSidebarContent } from "./MediaSidebarContent";
 import type { MainMenuCategory } from "./sidebar-types";
@@ -48,8 +49,8 @@ interface SubSidebarContentProps {
   // Navigation — typed with optional href to satisfy child component contracts
   isActive: (href?: string, exact?: boolean) => boolean;
   hasPermission: (permission: string) => boolean;
-  canAccessApiKeys: boolean;
-  canAccessWebhooks: boolean;
+  /** What the Settings panel's gates are asked of this reader. */
+  navAccess: SettingsNavAccess;
   // Plugin collections for standalone sections
   pluginCollectionsForSection: ApiCollection[];
   // Branding
@@ -65,8 +66,7 @@ export function SubSidebarContent({
   onPluginSearchChange,
   isActive,
   hasPermission,
-  canAccessApiKeys,
-  canAccessWebhooks,
+  navAccess,
   pluginCollectionsForSection,
   showBuilder,
 }: SubSidebarContentProps): JSX.Element | null {
@@ -190,10 +190,7 @@ export function SubSidebarContent({
   if (selectedMain === "settings") {
     // With the pages plugins host in Settings placed in their groups, each
     // gated as its route is.
-    const groups = visibleSettingsNav(
-      { hasPermission, canAccessApiKeys, canAccessWebhooks },
-      settingsNav
-    );
+    const groups = visibleSettingsNav(navAccess, settingsNav);
 
     return (
       <div className="space-y-8 px-4 py-6">

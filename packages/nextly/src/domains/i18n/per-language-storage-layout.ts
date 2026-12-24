@@ -91,8 +91,12 @@ type LayoutAdapter = IdentifierCaseAdapter;
  * The translatable columns `entity` would keep on its main table if it were not stored per
  * language: the columns its companion is given, read from the companion's own spec so the two
  * cannot disagree about which fields are translatable.
+ *
+ * Exported as the one answer to "which of an entity's columns are translatable": the start's
+ * check of a Single's leftover columns (`init/underscored-single-columns`) asks it too, so the
+ * columns it calls stranded are exactly the ones the localisation upgrade would have moved.
  */
-function translatableColumns(
+export function translatableColumns(
   entity: LaidOutEntity,
   dialect: SupportedDialect
 ): string[] {

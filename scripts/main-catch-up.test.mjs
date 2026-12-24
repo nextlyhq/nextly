@@ -169,6 +169,31 @@ describe("the catch-up on main's newest commit", () => {
     expect(dispatched()).toEqual([dispatchOf("ci.yml")]);
   });
 
+  it("counts a CI run whose production browser tests reached no verdict as not tested, and starts one", async () => {
+    // Every other job judged the commit. The production tests are the only
+    // check of a production build after a merge, and a push run rarely reaches
+    // them, so a commit is not tested until they have a verdict too.
+    for (const conclusion of ["skipped", "cancelled"]) {
+      const productionMissing = workflow => ({
+        jobs: WORKFLOWS[workflow].map(name => job(name, name === "Production browser tests" ? conclusion : "success")),
+      });
+      const { fetchImpl, dispatched } = api(routesWith((_, id) => ({ id, event: "push", status: "completed" }), productionMissing));
+      expect(await main(env, { fetchImpl, now: NOW }), conclusion).toBe(0);
+      expect(dispatched(), conclusion).toEqual([dispatchOf("ci.yml")]);
+    }
+  });
+
+  it("starts nothing once the production browser tests reached a verdict, a failure included", async () => {
+    for (const conclusion of ["success", "failure"]) {
+      const productionJudged = workflow => ({
+        jobs: WORKFLOWS[workflow].map(name => job(name, name === "Production browser tests" ? conclusion : "success")),
+      });
+      const { fetchImpl, dispatched } = api(routesWith((_, id) => ({ id, event: "push", status: "completed" }), productionJudged));
+      expect(await main(env, { fetchImpl, now: NOW }), conclusion).toBe(0);
+      expect(dispatched(), conclusion).toEqual([]);
+    }
+  });
+
   it("starts a run of each workflow on main when the newest commit's runs were superseded", async () => {
     const { fetchImpl, calls, dispatched } = api(routesWith((_, id) => ({ id, event: "push", status: "completed" }), skippedJobs));
     expect(await main(env, { fetchImpl })).toBe(0);
@@ -256,12 +281,17 @@ describe("the jobs it reads as testing a commit", () => {
   const workflowFile = name => load(readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8"));
   const listedName = job => String(job.name).replace(/\$\{\{[^}]*\}\}\)$/, "");
 
-  it("ci.yml: every job CI gate needs, a matrix job by its name before the matrix value, and Browser tests", () => {
-    // Browser tests are not in the gate (they do not block a merge), but a
-    // commit whose browser suite never reached a verdict is not tested: a red
-    // browser run on main is how a broken admin first shows.
+  it("ci.yml: every job CI gate needs, a matrix job by its name before the matrix value, Browser tests and Production browser tests", () => {
+    // Neither browser suite is in the gate (they do not block a merge), but a
+    // commit whose browser suites never reached a verdict is not tested: a red
+    // browser run on main is how a broken admin first shows, and the production
+    // suite is the only check of a production build after a merge.
     const ci = workflowFile("ci.yml");
-    expect(WORKFLOWS["ci.yml"]).toEqual([...ci.jobs.gate.needs.map(id => listedName(ci.jobs[id])), listedName(ci.jobs.e2e)]);
+    expect(WORKFLOWS["ci.yml"]).toEqual([
+      ...ci.jobs.gate.needs.map(id => listedName(ci.jobs[id])),
+      listedName(ci.jobs.e2e),
+      listedName(ci.jobs["e2e-production"]),
+    ]);
   });
 
   it("integration.yml: every job that runs a suite, the same jobs its superseded check reads", () => {

@@ -102,3 +102,19 @@ describe("the instructions store's reads", () => {
     expect(reads).toEqual([1]);
   });
 });
+
+describe("making the instructions store", () => {
+  it("reads nothing of the site, and its services when first used", async () => {
+    // A start's context may not carry the services yet: making the store
+    // touches none of it, and a read takes what the site holds by then.
+    const site: Partial<{
+      -readonly [K in keyof InstructionsSite]: InstructionsSite[K];
+    }> = {};
+    const store = instructionsStore(site as unknown as InstructionsSite);
+    const { site: holding, reads } = siteHolding(ROWS.slice(0, 2));
+    Object.assign(site, holding);
+
+    expect(await store.readAll()).toHaveLength(2);
+    expect(reads).toEqual([1]);
+  });
+});

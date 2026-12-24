@@ -30,7 +30,6 @@ import {
 import { createAdapter } from "../../../database/factory";
 import { CollectionRegistryService } from "../../../domains/collections/services/collection-registry-service";
 import { loadedDialect } from "../../../database/dialect-tables";
-import { container } from "../../../di/container";
 import { MIGRATION_TARGET } from "../../../domains/field-groups/migration/target";
 import { buildFieldGroupRegistryTable } from "../../../domains/field-groups/storage/registry-schemas";
 import { setNonInteractive } from "../../../domains/schema/migrate/can-prompt";
@@ -43,17 +42,14 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import {
-  installTagExpiryLedger,
-  withdrawTagExpiryLedger,
-} from "../../../runtime/cache/ledger-wiring";
-import { tagExpiryLedgerPublished } from "../../../runtime/cache/tag-expiry-view";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import type { CommandContext } from "../../program";
 import { createLogger } from "../../utils/logger";
 import { runMigrate } from "../migrate";
 import { runMigrateCreate } from "../migrate-create";
 import { runMigrateDown } from "../migrate-down";
+
+import { asItsOwnProcess } from "./helpers/as-its-own-process";
 
 /** The config the commands load, set by each step before it runs them. */
 const loaded = vi.hoisted(() => ({
@@ -160,13 +156,14 @@ function tick(): void {
  * `nextly migrate:create --name=<name> --non-interactive` over `config`, at
  * the next tick of the clock, or at `at`, which names the file by that time.
  * Where nobody can be asked, a file that deletes data (a dropped table, a
- * changed type) is written only under consent, which `consent` gives.
+ * changed type) is written only under consent, which `options` gives, as it
+ * asks for a blank file, one with no snapshot.
  */
 async function migrateCreate(
   config: unknown,
   name: string,
   at?: Date,
-  consent: { acceptDataLoss?: boolean } = {}
+  options: { acceptDataLoss?: boolean; blank?: boolean } = {}
 ): Promise<string> {
   loaded.config = config;
   if (at === undefined) tick();
@@ -174,7 +171,7 @@ async function migrateCreate(
   const { context, said } = command();
   setNonInteractive(true);
   const code = await exiting(() =>
-    runMigrateCreate(name, { cwd: dir, ...consent }, context)
+    runMigrateCreate(name, { cwd: dir, ...options }, context)
   ).finally(() => setNonInteractive(false));
   expect(code, said.join("\n")).toBeUndefined();
   const file = readdirSync(join(dir, "migrations")).find(f =>
@@ -230,30 +227,9 @@ async function migrated(
   expect(code, said.join("\n")).toBeUndefined();
 }
 
-/**
- * `run`, a `nextly migrate:down`, as its own process runs it: with none of the booted instance's
- * services and no tag expiry ledger of its own published, all put back afterwards whatever `run`
- * did.
- *
- * The command opens its own connection and lends its own services on it (`withCommandServicesLent`),
- * but a name the process registered already, and a ledger already published, stay the process's.
- * Here those are the booted instance's, on a second connection: on SQLite a grants write inside the
- * DOWN's transaction reached them and waited behind the transaction's own write lock. A real
- * `migrate:down` is a process of its own with nothing registered, and a development start's migrate
- * runs on the instance's one adapter, so neither has a second connection to wait on.
- */
-async function asItsOwnProcess<T>(run: () => Promise<T>): Promise<T> {
-  const booted = container.detach();
-  const ledgerWasPublished = tagExpiryLedgerPublished();
-  if (ledgerWasPublished) withdrawTagExpiryLedger();
-  try {
-    return await run();
-  } finally {
-    container.restore(booted);
-    if (ledgerWasPublished) {
-      installTagExpiryLedger(instance!.adapter as unknown as DrizzleAdapter);
-    }
-  }
+/** `run` as a process of its own, beside the instance this suite booted. */
+function asOwnProcess<T>(run: () => Promise<T>): Promise<T> {
+  return asItsOwnProcess(instance!.adapter as unknown as DrizzleAdapter, run);
 }
 
 /** `nextly migrate:down --step <step>`, consenting to what it deletes, which must succeed. */
@@ -262,7 +238,7 @@ async function migratedDown(config: unknown, step = 1): Promise<void> {
   tick();
   const { context, said } = command();
   setNonInteractive(true);
-  const code = await asItsOwnProcess(() =>
+  const code = await asOwnProcess(() =>
     exiting(() =>
       runMigrateDown({ cwd: dir, step, acceptDataLoss: true }, context)
     )
@@ -1759,7 +1735,7 @@ describe.each(getConfiguredTestDialects())(
           setNonInteractive(true);
           // The command itself throws; its action turns that into an exit.
           await expect(
-            asItsOwnProcess(() =>
+            asOwnProcess(() =>
               runMigrateDown({ cwd: dir, acceptDataLoss: true }, context)
             ).finally(() => setNonInteractive(false))
           ).rejects.toThrow(/registry row refused/);
@@ -1778,6 +1754,113 @@ describe.each(getConfiguredTestDialects())(
             dialect
           ).isFileApplied(describe)
         ).toBe(true);
+      });
+    });
+
+    // The newest migration a rollback leaves may have no snapshot: a file
+    // written by hand, or a translations table's. What the registry stood at
+    // there is what the snapshot before it records.
+    describe("migrate:down to a migration with no snapshot of its own", () => {
+      /** Each migration file with no snapshot beside it, in run order. */
+      function withoutSnapshot(): string[] {
+        const meta = readdirSync(join(dir, "migrations", "meta"));
+        return readdirSync(join(dir, "migrations"))
+          .filter(f => f.endsWith(".sql"))
+          .filter(f => !meta.includes(f.replace(/\.sql$/, ".snapshot.json")))
+          .sort();
+      }
+
+      it("undoes a changed row and removes an added one, and leaves a row it did not change", async () => {
+        const site = (described: string, added: boolean) =>
+          defineConfig({
+            collections: [
+              defineCollection({
+                slug: "rr_posts",
+                description: described,
+                fields: [text({ name: "title" })],
+              }),
+              defineCollection({
+                slug: "rr_kept",
+                description: "Kept",
+                fields: [text({ name: "label" })],
+              }),
+              ...(added
+                ? [
+                    defineCollection({
+                      slug: "rr_tags",
+                      fields: [text({ name: "label" })],
+                    }),
+                  ]
+                : []),
+            ],
+            db: { migrationsDir: "./migrations" },
+          });
+        const first = site("Posts", false);
+        await migrateCreate(first, "create");
+        const blank = await migrateCreate(first, "by_hand", undefined, {
+          blank: true,
+        });
+        expect(withoutSnapshot()).toEqual([blank]);
+        await migrated(first);
+
+        const later = site("All posts", true);
+        await migrateCreate(later, "later");
+        await migrated(later);
+        const db = (
+          instance!.adapter as unknown as DrizzleAdapter
+        ).getDrizzle<Selecting>();
+        const { tables } = loadedDialect(dialect);
+        const { eq } = await import("drizzle-orm");
+        await db
+          .update(tables.dynamicCollections)
+          .set({ description: "kept by another writer" })
+          .where(eq(tables.dynamicCollections.slug, "rr_kept"));
+
+        await migratedDown(later);
+        const rows = await registryRows(instance!, dialect);
+        expect(
+          rows.collections.map(row => [row.slug, row.description]).sort()
+        ).toEqual([
+          ["rr_kept", "kept by another writer"],
+          ["rr_posts", "Posts"],
+        ]);
+      });
+
+      it("puts back the fields of a translated collection whose files end with its translations table's", async () => {
+        const translated = (...extra: ReturnType<typeof number>[]) =>
+          defineConfig({
+            localization: { locales: ["en", "de"], defaultLocale: "en" },
+            collections: [
+              defineCollection({
+                slug: "rr_posts",
+                localized: true,
+                fields: [text({ name: "title", localized: true }), ...extra],
+              }),
+            ],
+            db: { migrationsDir: "./migrations" },
+          });
+        await migrateCreate(translated(), "create_posts");
+        const files = readdirSync(join(dir, "migrations"))
+          .filter(f => f.endsWith(".sql"))
+          .sort();
+        // The premise: the last file of those that make it has no snapshot.
+        expect(withoutSnapshot()).toContain(files.at(-1));
+        await migrated(translated());
+        const before = fieldNames(
+          await collectionRow(instance!, dialect, "rr_posts")
+        );
+
+        const counted = translated(number({ name: "views" }));
+        await migrateCreate(counted, "add_views");
+        await migrated(counted);
+        expect(
+          fieldNames(await collectionRow(instance!, dialect, "rr_posts"))
+        ).toContain("views");
+
+        await migratedDown(counted);
+        expect(
+          fieldNames(await collectionRow(instance!, dialect, "rr_posts"))
+        ).toEqual(before);
       });
     });
 
@@ -1881,6 +1964,24 @@ describe.each(getConfiguredTestDialects())(
         await asEarlierRelease(await migrateCreate(posts("Posts"), "create"));
         const withBody = posts("Posts", text({ name: "body" }));
         await asEarlierRelease(await migrateCreate(withBody, "add_body"));
+        await migrated(withBody);
+        // As an earlier release left the database: no record.
+        await (instance!.adapter as unknown as DrizzleAdapter).executeQuery(
+          `DELETE FROM ${q}nextly_meta${q} WHERE ${q}key${q} = 'registry_record'`
+        );
+        const before = await registryRows(instance!, dialect);
+
+        await migratedDown(withBody);
+        expect(await registryRows(instance!, dialect)).toEqual(before);
+      });
+
+      it("migrate:down to a migration with no snapshot after one of them leaves the rows as they are", async () => {
+        await asEarlierRelease(await migrateCreate(posts("Posts"), "create"));
+        await migrateCreate(posts("Posts"), "by_hand", undefined, {
+          blank: true,
+        });
+        const withBody = posts("Posts", text({ name: "body" }));
+        await migrateCreate(withBody, "add_body");
         await migrated(withBody);
         // As an earlier release left the database: no record.
         await (instance!.adapter as unknown as DrizzleAdapter).executeQuery(

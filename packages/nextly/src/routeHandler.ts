@@ -93,7 +93,6 @@ import {
 import { createCorsMiddleware } from "./middleware/cors";
 import { defaultRestCallerReaders } from "./middleware/rest-callers";
 import {
-  currentRestLimitGate,
   openRestLimitGate,
   runWithRestLimitGate,
   type RestLimitTarget,
@@ -168,6 +167,10 @@ import {
   applyGlobalDateFormatting,
   privateToSignedIn,
 } from "./route-handler/request/responses";
+import {
+  builtInRouteBody,
+  claimForBuiltIn,
+} from "./route-handler/request/session-write-checks";
 import {
   bumpSchemaVersion,
   servedSchemaVersion,
@@ -336,12 +339,12 @@ async function serveServiceRequest(
     // missing route, which the setup card's probe reads as "no sample
     // content", rather than a malformed one.
     if (isSampleContentPath(params)) {
-      return withinBuiltInLimit(() =>
+      return withinBuiltInLimit(req, () =>
         Promise.resolve(sampleContentNotShipped(req))
       );
     }
 
-    return withinBuiltInLimit(() =>
+    return withinBuiltInLimit(req, () =>
       Promise.resolve(
         new Response(
           JSON.stringify({
@@ -357,8 +360,15 @@ async function serveServiceRequest(
     );
   }
 
-  // The built-in router serves this request: its REST limit, before any work.
-  const refusedBuiltIn = await currentRestLimitGate()?.settle("core");
+  // The built-in router serves this request, so its claim holds before any
+  // work and before any branch below: the REST limit, the origin of a write
+  // the session cookie authenticates, and a JSON body for a route that reads
+  // one (`route-handler/request/session-write-checks`). Asked here, after the
+  // parse, so every route the router serves is asked it without being named.
+  const refusedBuiltIn = await claimForBuiltIn(
+    req,
+    builtInRouteBody(service, method)
+  );
   if (refusedBuiltIn) return refusedBuiltIn;
 
   // The builder writes DDL straight to the live database, so it is off in
@@ -504,6 +514,16 @@ async function serveServiceRequest(
     if (method === "retryJob" || method === "cancelJob") {
       const { jobActionRoute } = await import("./api/jobs-action-route");
       return jobActionRoute(method, routeParams?.jobId ?? "")(req);
+    }
+    // The "Email system alerts" setting. Imported when asked for, as the
+    // person actions are.
+    if (method === "readAlertEmails" || method === "changeAlertEmails") {
+      const { getSystemAlertEmails, updateSystemAlertEmails } = await import(
+        "./api/system-alert-emails"
+      );
+      return method === "readAlertEmails"
+        ? getSystemAlertEmails(req)
+        : updateSystemAlertEmails(req);
     }
     throw NextlyError.notFound({
       message: `Unknown jobs operation: ${method}`,
@@ -954,7 +974,7 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
   // Each branch the built-in router answers before `handleServiceRequest`
   // passes the REST limit first, as that function's own routes do.
   if (params[0] === "admin-meta" && params[1] === "workspace") {
-    return withinBuiltInLimit(() => handleAdminMetaWorkspaceRequest(req));
+    return withinBuiltInLimit(req, () => handleAdminMetaWorkspaceRequest(req));
   }
   // One plugin's panel numbers, for the signed-in reader: matched here for the
   // same reason, before the public payload's branch.
@@ -963,7 +983,7 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[0] === "admin-meta" &&
     params[1] === "plugin-panel-numbers"
   ) {
-    return withinBuiltInLimit(() => getPluginPanelNumbers(req));
+    return withinBuiltInLimit(req, () => getPluginPanelNumbers(req));
   }
   // The signed-in reader's content types, internal ones left out: matched here
   // for the same reason, before the public payload's branch.
@@ -972,7 +992,7 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
     params[0] === "admin-meta" &&
     params[1] === "content-menu"
   ) {
-    return withinBuiltInLimit(() => getContentMenu(req));
+    return withinBuiltInLimit(req, () => getContentMenu(req));
   }
   // The admin's search of entries and Singles by title, for a person's
   // session only: the handler signs the person in and refuses an API key
@@ -984,18 +1004,18 @@ async function handleGet(req: Request, params: string[]): Promise<Response> {
   ) {
     // One language list from start to end, as every REST read: the search
     // reads titles in the site's default language as it is now.
-    return withinBuiltInLimit(() =>
+    return withinBuiltInLimit(req, () =>
       withCurrentLanguages(() => getAdminSearch(req))
     );
   }
   if (params[0] === "admin-meta") {
-    return withinBuiltInLimit(() => handleAdminMetaRequest());
+    return withinBuiltInLimit(req, () => handleAdminMetaRequest());
   }
   if (params[0] === "dev-reload" && isDevServerRuntime()) {
-    return withinBuiltInLimit(() => devReloadStream());
+    return withinBuiltInLimit(req, () => devReloadStream());
   }
   if (isWidgetPreviewsPath(params) && isDevServerRuntime()) {
-    return withinBuiltInLimit(() => widgetPreviewsRead(req));
+    return withinBuiltInLimit(req, () => widgetPreviewsRead(req));
   }
   return handleServiceRequest(req, params, "GET");
 }
@@ -1022,8 +1042,14 @@ async function handlePut(req: Request, params: string[]) {
 }
 
 async function handlePatch(req: Request, params: string[]) {
+  // A write the built-in router answers before its route table: its claim
+  // holds as every routed write's does, its body read as JSON.
   if (params[0] === "admin-meta" && params[1] === "sidebar-groups") {
-    return withinBuiltInLimit(() => handleAdminMetaSidebarGroups(req));
+    return withinBuiltInLimit(
+      req,
+      () => handleAdminMetaSidebarGroups(req),
+      "json"
+    );
   }
   return handleServiceRequest(req, params, "PATCH");
 }

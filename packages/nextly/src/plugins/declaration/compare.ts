@@ -345,6 +345,12 @@ function compareAccess(
       "decides who is signed in",
       "capabilities.auth.login or a determineUser auth hook"
     ),
+    ...compareFlag(
+      access.aiAppPasses === true,
+      reach.issuesAiAppPasses,
+      "lets AI apps act for the people who connect them",
+      "capabilities.auth.aiAppPasses"
+    ),
     ...compareSuperAdminEmails(
       access.superAdminEmails ?? [],
       definition.contributes?.superAdminEmails ?? []
@@ -640,11 +646,12 @@ function compareAdmin(
 /**
  * @experimental Every way `declaration` disagrees with `definition`, the
  * plugin's own definition: its Nextly range, the plugins it requires or works
- * with, the capabilities it provides, what it may access, its tables, collections and Singles, the content
- * types it extends, its install and uninstall steps, the commands and agent
- * tools it registers, whether it sends email, and where it shows in the
- * admin (its pages and their places, its main, settings and setup pages, its
- * icon and its tint). Empty when they agree.
+ * with, the capabilities it provides, what it may access, its tables,
+ * collections and Singles, the content types it extends, its install and
+ * uninstall steps, the commands and agent tools it registers, whether it
+ * sends email, and where it shows in the admin (its pages and their places,
+ * its main, settings and setup pages, its icon and its tint). Empty when they
+ * agree.
  *
  * Names are compared as the plugin declares them, before a site renames
  * anything.

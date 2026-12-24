@@ -78,26 +78,33 @@ const SHADOW: CssValueLeaf = {
   tokenKinds: ["shadow"],
 };
 
-const WEIGHT: StyleProperty["shape"] = {
-  kind: "union",
-  of: [
-    {
-      kind: "keyword",
-      cssProperty: `${PREFIX}current-weight`,
-      tokenKinds: [],
-      values: ["normal", "bold"],
-      maxParts: 1,
-      soloValues: [],
-    } satisfies KeywordLeaf,
-    {
-      kind: "number",
-      cssProperty: `${PREFIX}current-weight`,
-      tokenKinds: ["fontWeight", "number"],
-      min: 1,
-      max: 1000,
-    } satisfies NumberLeaf,
-  ],
-};
+/**
+ * How bold a link looks, as a keyword or a number: one shape for each look
+ * that has a weight (the current page's link and the current section's), so
+ * the two rows offer the same choices.
+ */
+function weight(name: string): StyleProperty["shape"] {
+  return {
+    kind: "union",
+    of: [
+      {
+        kind: "keyword",
+        cssProperty: `${PREFIX}${name}`,
+        tokenKinds: [],
+        values: ["normal", "bold"],
+        maxParts: 1,
+        soloValues: [],
+      } satisfies KeywordLeaf,
+      {
+        kind: "number",
+        cssProperty: `${PREFIX}${name}`,
+        tokenKinds: ["fontWeight", "number"],
+        min: 1,
+        max: 1000,
+      } satisfies NumberLeaf,
+    ],
+  };
+}
 
 /** The group's rows, in the order an editor lists them. @experimental */
 export const MENU_STYLE_PROPERTIES: readonly StyleProperty[] = [
@@ -157,7 +164,7 @@ export const MENU_STYLE_PROPERTIES: readonly StyleProperty[] = [
   ),
   entry(
     "menuCurrentWeight",
-    WEIGHT,
+    weight("current-weight"),
     "How bold the link to the page being read is."
   ),
   entry(
@@ -169,6 +176,13 @@ export const MENU_STYLE_PROPERTIES: readonly StyleProperty[] = [
     "menuAreaBackground",
     color("area-background"),
     "The background of the link to the part of the site the page is in."
+  ),
+  // Unset by default: the link keeps the weight it inherits, as before the
+  // row existed.
+  entry(
+    "menuAreaWeight",
+    weight("area-weight"),
+    "How bold the link to the part of the site the page is in is."
   ),
   entry(
     "menuDropdownBackground",

@@ -53,6 +53,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "init",
   "login",
   "logout",
+  // A server for coding tools that serves many operations over one connection, so not one.
+  "mcp",
   "media make-thumbnails",
   "media move-uploads",
   "media orphans",
@@ -83,7 +85,6 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "trash empty",
   "trash list",
   "trash restore",
-  "upgrade",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",

@@ -31,7 +31,12 @@
  *
  * A script may be written INLINE (`run: pnpm test`) as well as as a block
  * scalar, and both are ordinary YAML. Reading only `run: |` makes a step with
- * an inline command invisible.
+ * an inline command invisible. A block may be literal (`|`) or folded (`>`),
+ * either with a chomping mark, and a step may carry its command on the line
+ * that opens it (`- run: …`). A reader that knew only `run: |` read a folded
+ * block as the one-character command `>` and dropped a list-item step whole.
+ * A block header it cannot place throws, naming the file and line, rather than
+ * being guessed at.
  *
  * And `timeout-minutes` is legal on a STEP as well as on a job, so a matcher
  * that ignores indentation records a step's value as its job's ceiling — which
@@ -91,18 +96,138 @@ function applyBoundary(state, line) {
 }
 
 /**
+ * A `run:` key on a line, alone or as the first key of a list item.
+ *
+ * `- run: cmd` is a step whose command sits on the line that opens it. A
+ * pattern anchored at `run:` never matched that line, so the step was opened
+ * with no command and dropped from the answer.
+ */
+const RUN_KEY = /^(\s*)(-\s+)?run:(.*)$/;
+
+/**
+ * A block scalar's header: `|` or `>`, then at most one chomping mark and one
+ * indentation number, in either order, then only a comment.
+ *
+ * A plain YAML value cannot start with `|` or `>`, so a value that does and is
+ * not this shape is a header this reader cannot place, not an inline command.
+ */
+const BLOCK_HEADER = /^([|>])(?:([-+])([1-9])?|([1-9])([-+])?)?\s*(?:#.*)?$/;
+
+/**
+ * The lines of a folded block, kept with their blank lines, up to its end.
+ *
+ * Unlike {@link blockBody}, blank lines are KEPT: in a folded block a blank
+ * line is a line break, and dropping it would join two commands into one.
+ * Trailing blank lines are left out, as the reader returns no line breaks at
+ * the end of a script.
+ */
+function foldedLines(lines, from, indent) {
+  const kept = [];
+
+  for (let i = from; i < lines.length; i += 1) {
+    if (lines[i].trim() !== "" && indentOf(lines[i]) <= indent) break;
+    kept.push(lines[i]);
+  }
+  while (kept.length > 0 && kept[kept.length - 1].trim() === "") kept.pop();
+
+  return kept;
+}
+
+/**
+ * A folded block (`>`) as YAML folds it.
+ *
+ * Lines at the block's own indentation are joined by one space, a blank line
+ * between them is a line break, and a MORE-indented line keeps the line breaks
+ * on both sides of it and its extra spaces. The block's indentation is the
+ * header's number, counted from the key, or else its first line's.
+ *
+ * Returned without its indentation, unlike a literal block, which keeps its
+ * lines as written for the callers that already read it that way: a folded
+ * block's lines are not the script's lines, so there is no indentation of
+ * them left to keep.
+ */
+function foldedBody(lines, from, indent, explicit) {
+  const kept = foldedLines(lines, from, indent);
+  const first = kept.find(line => line.trim() !== "");
+  if (first === undefined) return "";
+  const content = explicit === undefined ? indentOf(first) : indent + explicit;
+
+  let folded = "";
+  const fold = { blanks: 0, read: false, deeper: false };
+
+  for (const raw of kept) {
+    if (raw.trim() === "") {
+      fold.blanks += 1;
+      continue;
+    }
+    const line = raw.slice(content);
+    const deeper = /^\s/.test(line);
+    folded += foldSeparator(fold, deeper) + line;
+    fold.deeper = deeper;
+    fold.read = true;
+    fold.blanks = 0;
+  }
+
+  return folded;
+}
+
+/**
+ * What YAML puts between a folded block's previous line and this one.
+ *
+ * A space only between two lines at the block's own indentation with nothing
+ * between them. A blank line becomes a line break there, and a MORE-indented
+ * line, or the line after one, keeps its own line break as well.
+ */
+function foldSeparator(fold, deeper) {
+  if (deeper) return "\n".repeat(fold.read ? fold.blanks + 1 : fold.blanks);
+  if (fold.deeper) return "\n".repeat(fold.blanks + 1);
+  if (fold.blanks > 0) return "\n".repeat(fold.blanks);
+  return fold.read ? " " : "";
+}
+
+/**
+ * The block a header opens, read the way its mark says.
+ *
+ * Throws, naming the file, the line and the header, on one this reader cannot
+ * place. Reading it as an inline command or as nothing would drop the step's
+ * real command without a word, and a gate would pass over what it hides.
+ */
+function blockScript(lines, index, indent, header, source) {
+  const parsed = BLOCK_HEADER.exec(header);
+  if (parsed === null) {
+    throw new Error(
+      `${source}:${String(index + 1)}: \`run: ${header}\` is a block header this reader cannot read`
+    );
+  }
+  if (parsed[1] === "|") return blockBody(lines, index + 1, indent);
+  const number = parsed[3] ?? parsed[4];
+  return foldedBody(
+    lines,
+    index + 1,
+    indent,
+    number === undefined ? undefined : Number(number)
+  );
+}
+
+/**
  * The script a `run:` line carries: the inline command, or the block below it.
  *
- * Returns null when the line opens no script at all. Both YAML forms are read,
- * because a step written `run: pnpm test` is as ordinary as one written
- * `run: |`, and a reader that saw only the second would report a step with an
- * inline command as running nothing.
+ * Returns null when the line opens no script at all. Every YAML form is read —
+ * inline, literal and folded blocks with any chomping mark, and a step written
+ * as a list item — because each is ordinary YAML, and a form the reader skipped
+ * would be a step a gate cannot see. The block's end is measured from the
+ * column of `run` itself, which a list item's `- ` moves right.
  */
-function runScript(lines, index) {
-  const run = /^(\s*)run:(\s*\|)?(.*)$/.exec(lines[index]);
+function runScript(lines, index, source) {
+  const run = RUN_KEY.exec(lines[index]);
   if (run === null) return null;
-  if (run[2] !== undefined) return blockBody(lines, index + 1, run[1].length);
-  return run[3].trim() === "" ? null : run[3].trim();
+  const value = run[3].trim();
+  if (value === "") return null;
+  const indent = run[1].length + (run[2] ?? "").length;
+  if (value.startsWith("|") || value.startsWith(">")) {
+    return blockScript(lines, index, indent, value, source);
+  }
+  return value;
 }
 
 /** Record a script against the step that owns it. */
@@ -114,7 +239,7 @@ function recordRun(state, script) {
 /** One line's effect: it may open a step, and it may open that step's script. */
 function readStepLine(state, lines, index) {
   applyBoundary(state, lines[index]);
-  const script = runScript(lines, index);
+  const script = runScript(lines, index, state.source);
   if (script !== null) recordRun(state, script);
 }
 
@@ -128,12 +253,23 @@ function readStepLine(state, lines, index) {
  * scalar's indentation instead, which ends where `env:` or the next step's
  * comments begin.
  *
+ * Throws on a `run:` block header it cannot read, naming `source` and the
+ * line, rather than returning the file's steps without that one.
+ *
  * @param {string} text the workflow file's contents
+ * @param {string} [source] the file's path, for the error a header it cannot
+ *   read throws
  * @returns {{name: string|null, block: string}[]} every step's script, in order
  */
-export function workflowSteps(text) {
+export function workflowSteps(text, source = "workflow") {
   const lines = text.split("\n");
-  const state = { steps: [], owner: null, stepIndent: null, opened: false };
+  const state = {
+    steps: [],
+    owner: null,
+    stepIndent: null,
+    opened: false,
+    source,
+  };
 
   for (let i = 0; i < lines.length; i += 1) readStepLine(state, lines, i);
 
@@ -167,18 +303,23 @@ function jobTimeoutOn(line) {
   return found === null ? null : Number(found[1]);
 }
 
-/** Walk `jobs:`, handing each line to a visitor once inside it. */
+/**
+ * Walk `jobs:`, handing each line to a visitor once inside it, with the line's
+ * index in the file and the file's lines for a visitor that reads ahead.
+ */
 function walkJobs(text, visit) {
   let job = null;
   let inJobs = false;
+  const lines = text.split("\n");
 
-  for (const line of text.split("\n")) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     if (!inJobs) {
       inJobs = line.trimEnd() === "jobs:";
       continue;
     }
     job = jobKeyOn(line) ?? job;
-    visit(job, line);
+    visit(job, line, index, lines);
   }
 }
 
@@ -242,4 +383,89 @@ export function jobTimeouts(text) {
     if (minutes !== null && job !== null) timeouts.set(job, minutes);
   });
   return timeouts;
+}
+
+/**
+ * Each job's steps, keyed by job id, in file order.
+ *
+ * The same step reading as {@link workflowSteps}, started afresh at each job,
+ * so a step is credited to the job it sits in. A check over one job's steps,
+ * or over the jobs a gate needs, reads them here rather than splitting the
+ * file again, which would be a second idea of where a job begins. A job with
+ * no `run:` step is present with an empty list, not absent.
+ *
+ * @param {string} text the workflow file's contents
+ * @param {string} [source] the file's path, for the error a header it cannot
+ *   read throws
+ * @returns {Map<string, {name: string|null, block: string}[]>} job id to its
+ *   steps' scripts
+ */
+export function jobSteps(text, source = "workflow") {
+  const byJob = new Map();
+  let state = null;
+  walkJobs(text, (job, line, index, lines) => {
+    if (jobKeyOn(line) !== null) {
+      state = {
+        steps: [],
+        owner: null,
+        stepIndent: null,
+        opened: false,
+        source,
+      };
+      byJob.set(job, state.steps);
+      return;
+    }
+    if (state !== null) readStepLine(state, lines, index);
+  });
+  return byJob;
+}
+
+/** A job's own `needs:` key on this line, and what follows it on the line. */
+function needsOn(line) {
+  const found = /^ {4}needs:(.*)$/.exec(line);
+  return found === null ? null : found[1].replace(/\s+#.*$/, "").trim();
+}
+
+/**
+ * The jobs a job needs, as its `needs:` names them, or an empty list when it
+ * has none.
+ *
+ * All three ways YAML writes the key are read: one job inline
+ * (`needs: build`), a flow list (`needs: [a, b]`) and a block list of
+ * `- name` items below it. Four spaces exactly, for the reason
+ * {@link jobTimeouts} reads its key at four: a deeper `needs:` is not the
+ * job's.
+ *
+ * @param {string} text the workflow file's contents
+ * @param {string} jobId the job whose `needs` to read
+ * @returns {string[]} the ids it needs, in the order written
+ */
+export function jobNeeds(text, jobId) {
+  const needed = [];
+  walkJobs(text, (job, line, index, lines) => {
+    if (job !== jobId) return;
+    const value = needsOn(line);
+    if (value === null) return;
+    if (value.startsWith("[")) {
+      needed.push(
+        ...value
+          .replace(/^\[|\]$/g, "")
+          .split(",")
+          .map(name => name.trim())
+          .filter(Boolean)
+      );
+      return;
+    }
+    if (value !== "") {
+      needed.push(value);
+      return;
+    }
+    for (let i = index + 1; i < lines.length; i += 1) {
+      if (lines[i].trim() === "" || lines[i].trim().startsWith("#")) continue;
+      const item = /^ {6,}-\s+([A-Za-z0-9_-]+)\s*(?:#.*)?$/.exec(lines[i]);
+      if (item === null) break;
+      needed.push(item[1]);
+    }
+  });
+  return needed;
 }

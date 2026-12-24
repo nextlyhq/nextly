@@ -7,7 +7,7 @@
 import { connection } from "next/server";
 import { getNextly } from "nextly";
 
-import { readNote, writeNote, writeRefused } from "../../../lib/note";
+import { readNote, writeBody, writeNote } from "../../../lib/note";
 import config from "../../../nextly.config";
 
 export async function GET(): Promise<Response> {
@@ -18,12 +18,9 @@ export async function GET(): Promise<Response> {
 }
 
 export async function POST(request: Request): Promise<Response> {
-  const refused = writeRefused(request);
-  if (refused) return refused;
-  const body = (await request.json().catch(() => null)) as {
-    value?: unknown;
-  } | null;
-  if (typeof body?.value !== "string") {
+  const body = await writeBody(request);
+  if (body instanceof Response) return body;
+  if (typeof body.value !== "string") {
     return Response.json({ error: "value must be a string" }, { status: 400 });
   }
   await writeNote(await getNextly({ config }), body.value);

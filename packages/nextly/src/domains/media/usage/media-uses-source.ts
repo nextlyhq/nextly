@@ -27,6 +27,7 @@ import {
   readableSingleColumns,
 } from "../../../services/lib/readable-documents";
 import { configuredLocales } from "../../i18n/configured-locales";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 
 import { keptAddresses } from "./address-uses";
 import { listMediaUsagePage } from "./media-usage-store";
@@ -198,12 +199,15 @@ async function contentHeadings(
   return new Map(answers.flatMap(answer => [...answer]));
 }
 
-/** The names of a collection's or Single's fields now. */
+/**
+ * The names of the fields a collection's or Single's row holds now, those
+ * inside a group with no name among them.
+ */
 function fieldNames(
   record: { fields?: readonly unknown[] } | null
 ): Set<string> {
   const names = new Set<string>();
-  for (const field of record?.fields ?? []) {
+  for (const field of fieldsStoredOnRow(record?.fields ?? [])) {
     const name = (field as { name?: unknown } | null)?.name;
     if (typeof name === "string" && name !== "") names.add(name);
   }

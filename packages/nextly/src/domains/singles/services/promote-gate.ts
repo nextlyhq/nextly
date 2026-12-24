@@ -38,6 +38,7 @@ import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { NextlyError } from "../../../errors";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
+import { comparableDecimalsIn } from "../../../shared/lib/decimal-text";
 import {
   declaredFieldNames,
   keepDeniedAtStored,
@@ -353,9 +354,11 @@ export interface PromoteGateContext {
   /**
    * The status the promoted document is written with. A snapshot keeps the
    * status it was saved under, which for a pending draft is a draft's, while
-   * the write publishes it; a rule that depends on the lifecycle reads this one.
+   * the write publishes it; a rule that depends on the lifecycle reads this one. Undefined for a
+   * document with no lifecycle, whose `status` field, where it has one, is its own and is judged
+   * as the document holds it.
    */
-  status: "published";
+  status: "published" | undefined;
   localizedFieldNames: Set<string>;
   /**
    * The fields each language holds a value of its own for, judged per
@@ -365,6 +368,12 @@ export interface PromoteGateContext {
    */
   perLanguageFieldNames?: Set<string>;
   enforceLocalizedRequired: boolean;
+  /**
+   * Whether the field rules alone are asked, and not the schema: a shared change asked in each
+   * language that shows it (`sharedChangeRefusalsWhereShown`), whose values the publishing side
+   * validates once, and whose languages' own values are each one's own publish's to validate.
+   */
+  fieldRulesOnly?: boolean;
 }
 
 /**
@@ -442,6 +451,7 @@ export async function promotionIssues(
       locale,
       ctx
     );
+    if (ctx.fieldRulesOnly === true) continue;
     const issues = await schemaIssues(resolved, ctx, locale);
     if (issues.length > 0) return issues;
   }
@@ -511,14 +521,21 @@ async function promotedDocument(
           update: ctx.callerData,
           stored: promoted,
           applyRules: promotionRules(ctx, live),
+          // A field's one instance the caller sends without its id is the one held, as the save
+          // stores it, at any depth: never kept beside it, nor refused for its id.
+          definitions: shapeDefinitionsIn(ctx.fields, slug =>
+            ctx.componentFields?.(slug)
+          ),
         })
       ).kept
     );
   }
   // Written with the status it publishes, whatever its snapshot was saved
   // under. Set before the field rules run as well as before validation, so a
-  // rule reading the document's status judges the one that goes live.
-  promoted.status = ctx.status;
+  // rule reading the document's status judges the one that goes live. None
+  // where the document has no lifecycle: a field of its own named `status`
+  // stays as the document holds it.
+  if (ctx.status !== undefined) promoted.status = ctx.status;
   return promoted;
 }
 
@@ -549,9 +566,13 @@ async function resolveForLocale(
   locale: string | null,
   ctx: PromoteGateContext
 ): Promise<Record<string, unknown>> {
+  // Both with their declared decimals in the one form a comparison sees for each number
+  // (`comparableDecimalsIn`), so a decimal held as text on one side and as a number, or spelled
+  // otherwise, on the other is no change.
+  const liveDecimals = comparableDecimalsIn(live, ctx.fields);
   return resolvePromotedDocument({
-    before: promoted,
-    live,
+    before: comparableDecimalsIn(promoted, ctx.fields),
+    live: liveDecimals,
     // No caller-provenance exemption here, deliberately, and it is the one
     // input this path withholds.
     //
@@ -564,7 +585,7 @@ async function resolveForLocale(
     // Refusing is what this path already did, and it is safe: with nothing
     // denied allowed to change, the snapshot's own copy of a denied field
     // already equals live, so writing it changes nothing.
-    applyRules: promotionRules(ctx, live),
+    applyRules: promotionRules(ctx, liveDecimals),
     // What this Single declares, its field groups' schemas included, so a field
     // named like one of the store's own columns is judged as the content it is
     // rather than skipped as metadata.

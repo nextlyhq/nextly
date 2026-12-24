@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-ai",
-  "version": "0.0.2-alpha.105",
+  "version": "0.0.2-alpha.106",
   "description": "AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
   "license": "MIT",
   "type": "module",
@@ -26,7 +26,7 @@
   "nextly": {
     "format": 1,
     "displayName": "AI",
-    "core": ">=0.0.2-alpha.105",
+    "core": ">=0.0.2-alpha.106",
     "databases": [
       "postgresql",
       "mysql",
@@ -53,7 +53,14 @@
         "api.mistral.ai",
         "ai-gateway.vercel.sh"
       ],
-      "timeoutSeconds": 75
+      "timeoutSeconds": 75,
+      "superAdminEmails": [
+        {
+          "event": "providers-changed",
+          "label": "AI providers changed in the config",
+          "why": "Content may now be sent to an AI provider or address it was not sent to before."
+        }
+      ]
     },
     "tables": [
       "settings",
@@ -158,9 +165,9 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@nextlyhq/admin": "0.0.2-alpha.105",
+    "@nextlyhq/admin": "0.0.2-alpha.106",
     "@nextlyhq/plugin-sdk": "workspace:*",
-    "nextly": "0.0.2-alpha.105",
+    "nextly": "0.0.2-alpha.106",
     "react": "^19.3.0"
   },
   "peerDependenciesMeta": {

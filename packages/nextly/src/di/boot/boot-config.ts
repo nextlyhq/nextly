@@ -81,6 +81,10 @@ import { assertNoLegacyFieldGroupKey } from "../../shared/legacy-field-group-key
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
 import { configurationProblems } from "../../shared/lib/config-problems";
 
+import {
+  codedPluginStartError,
+  pluginStartMessage,
+} from "./plugin-start-error";
 import type { NextlyServiceConfig } from "./service-config";
 
 // ============================================================
@@ -665,9 +669,17 @@ async function applyPluginConfigTransformers(
     try {
       transformed = plugin.setup(transformed);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
+      // The plugin's own error stays the cause, as a failed `init`'s does
+      // (`plugin-start-error`).
+      const coded = codedPluginStartError(
+        plugin.name,
+        "setup transformer",
+        error
+      );
+      if (coded) throw coded;
       throw new Error(
-        `Plugin "${plugin.name}" setup transformer failed: ${message}`
+        pluginStartMessage(plugin.name, "setup transformer", error),
+        { cause: error }
       );
     }
   }

@@ -31,6 +31,7 @@ import {
   ALWAYS_IN_APP,
   CRITICAL_NO_EMAIL_REASON,
   CRITICAL_REASON,
+  CRITICAL_SITE_EMAIL_OFF_REASON,
   EMAIL_NOT_SET_UP,
   EMAIL_TIMING_WORDS,
   NEVER_EMAILED,
@@ -289,6 +290,18 @@ function useShownSetting(row: NoticeSetting, resetting: boolean): ShownSetting {
 }
 
 /**
+ * Why a kind's In the app is locked on, in words: where the site sends no
+ * email, or has turned this kind's email off, a critical kind is locked on
+ * for that reason, not because its Email is off.
+ */
+function inAppLockReason(row: NoticeSetting, emailSetUp: boolean): string {
+  if (!row.critical) return CRITICAL_REASON;
+  if (!emailSetUp) return CRITICAL_NO_EMAIL_REASON;
+  if (row.siteEmail === "off") return CRITICAL_SITE_EMAIL_OFF_REASON;
+  return CRITICAL_REASON;
+}
+
+/**
  * In the app: a switch, or "always" only where the server holds it on, a
  * never-emailed kind that is also critical. Any other keeps its switch.
  */
@@ -309,13 +322,9 @@ function InAppCell({
     <SettingSwitch
       label={label}
       checked={shown.inApp}
-      // The server decides the lock; only its words are chosen here. Where
-      // the site sends no email, a critical kind is locked on for that
-      // reason, not because its Email is off.
+      // The server decides the lock; only its words are chosen here.
       locked={row.locked.inApp}
-      reason={
-        row.critical && !emailSetUp ? CRITICAL_NO_EMAIL_REASON : CRITICAL_REASON
-      }
+      reason={inAppLockReason(row, emailSetUp)}
       saving={shown.saving}
       onChange={value => shown.save({ inApp: value })}
     />

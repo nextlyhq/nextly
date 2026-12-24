@@ -115,6 +115,27 @@ vi.mock(
   }
 );
 
+// The page's read budget, lowered where a test needs a page of rows with no
+// readable work to end the page.
+const pageBudget = vi.hoisted(() => ({
+  value: undefined as number | undefined,
+}));
+vi.mock(
+  "../../domains/i18n/services/translation-queue-service",
+  async importActual => {
+    const actual =
+      await importActual<
+        typeof import("../../domains/i18n/services/translation-queue-service")
+      >();
+    return {
+      ...actual,
+      get QUEUE_PAGE_READ_BUDGET() {
+        return pageBudget.value ?? actual.QUEUE_PAGE_READ_BUDGET;
+      },
+    };
+  }
+);
+
 import { expireCompanionReadiness } from "../../domains/i18n/runtime/companion-readiness";
 import { registerHook, unregisterHook } from "../../hooks";
 import type { HookHandler } from "../../hooks/types";
@@ -129,6 +150,7 @@ import type { CollectionsHandler } from "../../services/collections-handler";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
+  pageBudget.value = undefined;
   lookup.fails.clear();
   draftRead.fails.clear();
   probe.fails.clear();
@@ -165,6 +187,12 @@ interface QueueBody {
     nextCursor?: string;
     notConsulted?: string[];
     unanswerable?: string[];
+    counts?: {
+      all: number;
+      missing: number;
+      outOfDate: number;
+      exact: boolean;
+    };
   };
 }
 
@@ -462,6 +490,9 @@ describe("the translation queue, per field", () => {
       `UPDATE dc_pages SET updated_at = updated_at - 60 WHERE id = '${visible}'`
     );
 
+    // The read budget is what ends a page of hidden-only rows: at two rows the
+    // page stops after them instead of reading on to the visible one.
+    pageBudget.value = 2;
     // A limit of two fills the first read with the two hidden-only rows: the
     // first page holds nothing, and its cursor moves on past them.
     const pages = await wholeQueue("locale=de&state=missing&limit=2");
@@ -533,9 +564,10 @@ describe("the translation queue, per field", () => {
     await adapter.executeQuery(
       `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
     );
-    // A read hook hands each page back oldest first.
+    // A read hook hands each page back oldest first. A read of one document
+    // (the queue reads each listed document's texts) is handed back as it is.
     const turnAround: HookHandler = ctx =>
-      [...(ctx.data as Record<string, unknown>[])].reverse();
+      Array.isArray(ctx.data) ? [...ctx.data].reverse() : ctx.data;
     registerHook("afterRead", "pages", turnAround);
 
     try {
@@ -571,9 +603,10 @@ describe("the translation queue, per field", () => {
     await adapter.executeQuery(
       `UPDATE dc_pages SET updated_at = 1767225590 WHERE id = '${middle}'`
     );
-    // A read hook hands back only the first row of each page.
+    // A read hook hands back only the first row of each page. A read of one
+    // document is handed back as it is.
     const firstOnly: HookHandler = ctx =>
-      (ctx.data as Record<string, unknown>[]).slice(0, 1);
+      Array.isArray(ctx.data) ? ctx.data.slice(0, 1) : ctx.data;
     registerHook("afterRead", "pages", firstOnly);
 
     try {
@@ -1374,6 +1407,43 @@ describe("the translation queue, per field", () => {
     const { items, meta } = await queue("locale=de&state=missing");
     expect(items.map(d => d.collection)).toEqual(["pages"]);
     expect(meta.notConsulted).toEqual(expect.arrayContaining(["banner"]));
+  });
+
+  it("says its counts are a floor where a source's stamp-column probe fails, whichever filter is asked", async () => {
+    const t = await boot();
+    await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "A note" },
+    });
+    probe.fails.add("dc_notes_locales");
+    // The notes are left out of every read, and named; their work is not
+    // counted, so no count can say there is none. A `missing` page probes
+    // nothing for itself: its count probes, and is told the same.
+    for (const state of ["all", "outOfDate", "missing"]) {
+      const { meta } = await queue(`locale=de&state=${state}`);
+      expect(meta.counts?.exact).toBe(false);
+    }
+  });
+
+  it("says its counts are a floor where a source cannot tell what is out of date", async () => {
+    const t = await boot();
+    await t.nextly.create({
+      collection: "notes",
+      locale: "en",
+      data: { body: "A note" },
+    });
+    await (
+      t.adapter as unknown as {
+        executeQuery(statement: string): Promise<unknown>;
+      }
+    ).executeQuery("ALTER TABLE dc_notes_locales DROP COLUMN _updated_at");
+    expireCompanionReadiness(t.adapter as never);
+
+    // Its missing half is counted; its out-of-date half cannot be asked.
+    const { meta } = await queue("locale=de&state=missing");
+    expect(meta.counts?.exact).toBe(false);
+    expect(meta.counts?.missing).toBeGreaterThanOrEqual(1);
   });
 
   it("names a source whose stamp-column probe fails as not consulted, and resumes it where it stood", async () => {
