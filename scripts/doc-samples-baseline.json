@@ -193,16 +193,16 @@
       "compiled": 1
     },
     "docs/jobs/index.mdx": {
-      "samples": 7,
-      "compiled": 7
+      "samples": 8,
+      "compiled": 8
     },
     "docs/localization/index.mdx": {
       "samples": 9,
       "compiled": 6
     },
     "docs/notices/index.mdx": {
-      "samples": 2,
-      "compiled": 2
+      "samples": 4,
+      "compiled": 4
     },
     "docs/page-builder/code-and-admin-settings.mdx": {
       "samples": 1,
@@ -281,8 +281,8 @@
       "compiled": 21
     },
     "docs/plugins/ai-tasks.mdx": {
-      "samples": 1,
-      "compiled": 1
+      "samples": 3,
+      "compiled": 2
     },
     "docs/plugins/api-reference.mdx": {
       "samples": 43,
@@ -704,7 +704,7 @@
       "reader-file #1 error TS2307: Cannot find module './jobs/send-digest' or its corresponding type declarations.": 1
     },
     "docs/notices/index.mdx": {
-      "reader-file #1 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #3 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/page-builder/contributed-blocks.mdx": {
       "reader-file #1 error TS2307: Cannot find module './blocks' or its corresponding type declarations.": 1,
@@ -731,6 +731,9 @@
     },
     "docs/page-builder/starter-pages.mdx": {
       "reader-file #1 error TS2307: Cannot find module './app/starter-pages' or its corresponding type declarations.": 1
+    },
+    "docs/plugins/ai-tasks.mdx": {
+      "reader-file #1 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/api-reference.mdx": {
       "reader-file #31 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1
