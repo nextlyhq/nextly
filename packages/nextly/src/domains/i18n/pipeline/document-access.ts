@@ -28,6 +28,7 @@ import type { RequestActor } from "../../../auth/request-actor";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors";
 import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope";
+import { issueHookExemptRead } from "../../../services/collections/trust-grant";
 import {
   applyFieldReadAccess,
   applyFieldWriteAccess,
@@ -123,6 +124,12 @@ export interface DocumentReadOptions {
    * the caller to `locale` reads it rather than refusing it whole.
    */
   everyLanguage?: boolean;
+  /**
+   * The document as stored: no read hook runs (`issueHookExemptRead`), so each value is the one
+   * a save reads, not one a hook presents. What a field's type does to make a value readable
+   * still runs.
+   */
+  hooksWaived?: boolean;
 }
 
 /**
@@ -159,6 +166,9 @@ export async function readDocumentIn(
       : {}),
     // Relations stay ids: a value is compared and shown as it is stored.
     depth: 0,
+    ...(options.hooksWaived === true
+      ? { hookExemptRead: issueHookExemptRead([document.slug]) }
+      : {}),
   };
   return withRuleLanguage(
     registeredReadLanguagesFor(locale, false),
@@ -187,16 +197,18 @@ export async function readDocumentIn(
 /**
  * The document as it is stored in `locale`, for a check that asks the field write rules ahead of a
  * save to read its body over (`applyFieldWriteAccess`'s `entry`), as the save reads its stored
- * entry: read as trusted code reads it, every field included and none filled from another
- * language. Null where there is no document, and where the document declares no field update
- * rule, which leaves nothing to read it.
+ * entry: read as trusted code reads it, every field included, none filled from another language
+ * and no read hook run. Null where there is no document, and where the document declares no field
+ * update rule, which leaves nothing to read it.
  */
 export async function storedForWriteRules(
   document: TranslatedDocument,
   locale: string | undefined
 ): Promise<Record<string, unknown> | null> {
   if (!hasFieldAccessRule(document.kind, document.slug, "update")) return null;
-  return readDocumentIn(document, { overrideAccess: true }, locale);
+  return readDocumentIn(document, { overrideAccess: true }, locale, {
+    hooksWaived: true,
+  });
 }
 
 /** The document's id, or null for a Single with none yet. */

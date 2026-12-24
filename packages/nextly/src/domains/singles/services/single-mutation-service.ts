@@ -107,6 +107,7 @@ import {
   applyFieldWriteAccess,
   attachFieldValidators,
   callerAccessGrants,
+  hasFieldAccessRule,
   runFieldHooks,
   resolvedCallerGrants,
   type CallerGrants,
@@ -390,6 +391,7 @@ import {
   proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
   rewriteChangesShared,
+  rewriteCopyStanding,
   rewriteShownIn,
   type RewriteCopiesDecided,
   type RewriteLiveShared,
@@ -3864,6 +3866,20 @@ export class SingleMutationService extends BaseService {
       // is recorded, and refuses it once every hook has run.
       // `putBack`: the instances this pass put back in place of a removal it refused, which a held
       // change holds as it held them (`keepDeniedFieldGroupsInDraft`).
+      // What the Single's rules read the save over: the held change over the
+      // live document, where one is kept, which a held save adds to and a
+      // publish puts live. Read only where a rule can read it.
+      const ruleEntry = hasFieldAccessRule("single", slug, "update")
+        ? {
+            ...storedForAccess,
+            ...(await this.asItsEditorsSeeIt({
+              slug,
+              singleMeta,
+              stored: storedInLanguage,
+              locale: options.locale,
+            })),
+          }
+        : undefined;
       const { storedPaths, storedValues, putBack } =
         await storedFieldRead.fieldAccessPass(
           options.context,
@@ -3873,6 +3889,7 @@ export class SingleMutationService extends BaseService {
             keepDeniedAtStoredOnUpdate({
               data: currentData,
               stored: storedForAccess,
+              ...(ruleEntry === undefined ? {} : { entry: ruleEntry }),
               storedIn: {
                 locales: storedLocales,
                 read: locale => storedFieldGroupsIn(locale),
@@ -10413,26 +10430,37 @@ export class SingleMutationService extends BaseService {
     // Each other language showing a shared rewrite is asked its field rules of the copy as it is
     // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`.
     const liveIn = new Map<string, Promise<Record<string, unknown>>>();
+    const liveDocumentIn = (locale: string) => {
+      const read =
+        liveIn.get(locale) ??
+        this.rewriteLiveSingle(
+          tx,
+          { ...args, translatedIn: locale },
+          entryId
+        ).then(live => live.document);
+      liveIn.set(locale, read);
+      return read;
+    };
     let keys: ReturnType<typeof partKeysOf> | undefined;
     await judgeRewriteCopies(decided, (copy, value, current) =>
       judgeRewrittenCopy({
         languages: judgedIn,
         copy,
-        own: () =>
+        // Over the copy's own document in its language (`rewriteCopyStanding`).
+        own: async () =>
           this.assertSingleRewriteAllowed(tx, args, entryId, {
             copy,
             value,
             current,
+            standing: await rewriteCopyStanding({
+              copy,
+              decided,
+              live: liveBefore.document,
+              liveIn: liveDocumentIn,
+            }),
           }),
         shownIn: async locale => {
-          const read =
-            liveIn.get(locale) ??
-            this.rewriteLiveSingle(
-              tx,
-              { ...args, translatedIn: locale },
-              entryId
-            ).then(live => live.document);
-          liveIn.set(locale, read);
+          const read = liveDocumentIn(locale);
           keys ??= partKeysOf(singleMeta.fields, {
             executor: tx.getDrizzle(),
           });
@@ -10721,7 +10749,13 @@ export class SingleMutationService extends BaseService {
     tx: TransactionContext,
     args: SingleRewriteInTx,
     entryId: string,
-    judged: { copy: FieldRewriteCopy; value: unknown; current: unknown }
+    judged: {
+      copy: FieldRewriteCopy;
+      value: unknown;
+      current: unknown;
+      /** The copy's own document, which its rules read the new value over. */
+      standing?: Record<string, unknown>;
+    }
   ): Promise<void> {
     const { singleMeta, field, call, companion } = args;
     const { copy, value } = judged;

@@ -833,8 +833,8 @@ async function dropFieldsTheWriterMayNotWrite(
  * The document as stored in the language the restore writes, which the update
  * reads the restored values over, so a rule reading a field the restore leaves
  * out reads its stored value in the probe as it will in the update. A read
- * that fails leaves the probe to judge the restored values alone, as the
- * update remains the authority; one whose rule could not run ends the request.
+ * that fails ends the restore: the probe never judges the restored values
+ * without the document they are laid over.
  *
  * Loaded when asked: the translation pipeline's document access reaches back
  * into this module through the Single services, so a static import would
@@ -844,20 +844,15 @@ async function storedForProbe(
   args: RestoreVersionArgs,
   locale: string | undefined
 ): Promise<Record<string, unknown> | null> {
-  try {
-    const { storedForWriteRules } = await import(
-      "../i18n/pipeline/document-access"
-    );
-    return await storedForWriteRules(
-      args.scopeKind === "single"
-        ? { kind: "single", slug: args.slug }
-        : { kind: "collection", slug: args.slug, id: args.entryId },
-      locale
-    );
-  } catch (error) {
-    rethrowIfRuleCouldNotRun(error);
-    return null;
-  }
+  const { storedForWriteRules } = await import(
+    "../i18n/pipeline/document-access"
+  );
+  return storedForWriteRules(
+    args.scopeKind === "single"
+      ? { kind: "single", slug: args.slug }
+      : { kind: "collection", slug: args.slug, id: args.entryId },
+    locale
+  );
 }
 
 /**

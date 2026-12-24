@@ -821,6 +821,14 @@ export async function readableWithoutEntry(
  * (`ruleEntryAfterWrite`): `stored`, where the caller gives the entry, with
  * `data` laid over it. A nested row is judged on itself, as it is written
  * whole.
+ *
+ * A refused field is not written, so the entry as the write leaves it holds
+ * its stored value, not the one sent: the rules are asked again on the entry
+ * with every refused field back at its stored value (or absent, where nothing
+ * is stored), and again with what that pass refuses, until two passes refuse
+ * the same fields. A value the writer may not set therefore never decides
+ * another field's rule, either way. Rules that never settle (each reading the
+ * other's verdict) refuse every field any pass refused.
  */
 async function applyWriteAccessRec(
   data: Record<string, unknown>,
@@ -835,11 +843,19 @@ async function applyWriteAccessRec(
   // value must see what the level held when it was entered, not what an
   // earlier-registered field's recursion left behind. Skipped entirely when no
   // rule at this level will run.
-  const detached = levelHasAccessCallback(fns, operation)
-    ? ruleEntryAfterWrite({ stored, change: data })
+  const sent = levelHasAccessCallback(fns, operation)
+    ? detachData(data)
     : undefined;
-  const snapshot = detached && asStored ? asStored(detached) : detached;
-  const denied: string[] = [];
+  // The entry as the write leaves it, with each refused field left out of what it sends.
+  const without = (from: Record<string, unknown>, refused: Set<string>) => {
+    const change = Object.fromEntries(
+      Object.entries(from).filter(([name]) => !refused.has(name))
+    );
+    const after = ruleEntryAfterWrite({ stored, change });
+    return asStored ? asStored(after) : after;
+  };
+  const snapshot = sent ? without(sent, new Set()) : undefined;
+  let denied = new Set<string>();
   for (const [name, entry] of Object.entries(fns)) {
     if (!(name in data)) continue;
     if (entry.fields) {
@@ -850,9 +866,50 @@ async function applyWriteAccessRec(
     const fn = entry.access?.[operation];
     if (!fn) continue;
     const allowed = await fieldRuleAllows(fn, operation, ctx, snapshot, name);
-    if (!allowed) denied.push(name);
+    if (!allowed) denied.add(name);
+  }
+  if (sent && denied.size > 0) {
+    const ruled = Object.entries(fns).filter(
+      ([name, entry]) => entry.access?.[operation] && name in data
+    ).length;
+    denied = await settledRefusals(denied, ruled + 1, async refused => {
+      const again = without(sent, refused);
+      const next = new Set<string>();
+      for (const [name, entry] of Object.entries(fns)) {
+        const fn = entry.access?.[operation];
+        if (!fn || !(name in data)) continue;
+        if (!(await fieldRuleAllows(fn, operation, ctx, again, name))) {
+          next.add(name);
+        }
+      }
+      return next;
+    });
   }
   for (const name of denied) delete data[name];
+}
+
+/**
+ * The fields refused once each refused field stands at its stored value:
+ * `pass` asked with the last answer until it answers with the same fields, at
+ * most `limit` times (one pass for each field a rule judges, and one more).
+ * Where no answer settles, every field any pass refused.
+ */
+async function settledRefusals(
+  first: Set<string>,
+  limit: number,
+  pass: (refused: Set<string>) => Promise<Set<string>>
+): Promise<Set<string>> {
+  const everRefused = new Set(first);
+  let current = first;
+  for (let left = limit; left > 0; left -= 1) {
+    const next = await pass(current);
+    if (next.size === current.size && [...next].every(n => current.has(n))) {
+      return next;
+    }
+    for (const name of next) everRefused.add(name);
+    current = next;
+  }
+  return everRefused;
 }
 
 /**

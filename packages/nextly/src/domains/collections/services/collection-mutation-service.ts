@@ -547,6 +547,7 @@ import {
   proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
   rewriteChangesShared,
+  rewriteCopyStanding,
   rewriteShownIn,
   type RewriteCopiesDecided,
   rewrittenCopies,
@@ -3448,9 +3449,16 @@ export class CollectionMutationService extends BaseService {
       access,
       executor: args.executor,
     });
+    const stored = await storedIn.read(args.params.locale);
     return keepDeniedAtStoredOnUpdate({
       data: args.data,
-      stored: await storedIn.read(args.params.locale),
+      stored,
+      // What the entry's rules read the save over: the held change over the
+      // live entry, where one is kept, which a held save adds to and a
+      // publish puts live. Read only where a rule can read it.
+      ...(hasFieldAccessRule("collection", args.collectionName, "update")
+        ? { entry: { ...stored, ...(await this.asItsEditorsSeeIt(args)) } }
+        : {}),
       storedIn,
       unread: await unreadBy({
         entity: { kind: "collection", slug: args.collectionName },
@@ -3985,14 +3993,14 @@ export class CollectionMutationService extends BaseService {
       ? await this.resolvedGrants(params.user, undefined)
       : null;
     const reads = await this.goingLiveReadsOf(params.collectionName, rows);
-    // The documents a promotion's rules compare against, read for the whole
-    // batch.
+    // The documents a promotion's rules compare against, and the status
+    // write's rules read it over, read for the whole batch.
     const live =
-      grants === null || drafts.size === 0
+      grants === null
         ? new Map<string, Record<string, unknown>>()
         : await this.storedDocumentsOf({
             collectionName: params.collectionName,
-            rows: new Map([...rows].filter(([id]) => drafts.has(id))),
+            rows,
             tableName: collectionTableName(collection, params.collectionName),
             fields: shared.fields,
             manyToManyFields: shared.manyToManyFields,
@@ -4010,6 +4018,12 @@ export class CollectionMutationService extends BaseService {
               entryId,
               user: params.user,
               grants,
+              // The entry as the release's write builds on it: its held change over it, which
+              // the write promotes, where one is kept.
+              entry: {
+                ...live.get(entryId),
+                ...snapshotRecord(drafts.get(entryId)?.snapshot),
+              },
             });
       if (denied.length > 0) {
         issues.set(entryId, denied);
@@ -4753,6 +4767,8 @@ export class CollectionMutationService extends BaseService {
       entryId: string;
       user: UserContext;
       grants: () => Promise<CallerGrants>;
+      /** The entry the write's status is laid over, which the rules read it over. */
+      entry?: Record<string, unknown>;
     }
   ): Promise<ValidationIssue[]> {
     const patch = { ...shared.finalData };
@@ -4765,6 +4781,7 @@ export class CollectionMutationService extends BaseService {
       overrideAccess: false,
       grants: args.grants,
       id: args.entryId,
+      ...(args.entry === undefined ? {} : { entry: args.entry }),
     });
     return Object.keys(shared.finalData)
       .filter(field => !(field in patch))
@@ -7162,20 +7179,32 @@ export class CollectionMutationService extends BaseService {
     // Each other language showing a shared rewrite is asked its field rules of the copy as it is
     // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`.
     const liveIn = new Map<string, Promise<Record<string, unknown>>>();
+    const liveDocumentIn = (locale: string) => {
+      const read =
+        liveIn.get(locale) ??
+        this.rewriteLiveDocument(tx, args, locale).then(live => live.document);
+      liveIn.set(locale, read);
+      return read;
+    };
     let keys: ReturnType<typeof partKeysOf> | undefined;
     await judgeRewriteCopies(decided, (copy, value, current) =>
       judgeRewrittenCopy({
         languages: judgedIn,
         copy,
-        own: () =>
-          this.assertRewrittenValueAllowed(tx, args, copy, { value, current }),
+        // Over the copy's own document in its language (`rewriteCopyStanding`).
+        own: async () =>
+          this.assertRewrittenValueAllowed(tx, args, copy, {
+            value,
+            current,
+            standing: await rewriteCopyStanding({
+              copy,
+              decided,
+              live: liveBefore.document,
+              liveIn: liveDocumentIn,
+            }),
+          }),
         shownIn: async locale => {
-          const read =
-            liveIn.get(locale) ??
-            this.rewriteLiveDocument(tx, args, locale).then(
-              live => live.document
-            );
-          liveIn.set(locale, read);
+          const read = liveDocumentIn(locale);
           keys ??= partKeysOf(args.fields, { executor: tx.getDrizzle() });
           const live = await read;
           await this.refuseRewrittenValueByFieldRules(tx, args, copy, {
@@ -7506,7 +7535,12 @@ export class CollectionMutationService extends BaseService {
     tx: TransactionContext,
     args: RewrittenValueJudged,
     copy: FieldRewriteCopy,
-    judged: { value: unknown; current: unknown }
+    judged: {
+      value: unknown;
+      current: unknown;
+      /** The copy's own document, which its rules read the new value over. */
+      standing?: Record<string, unknown>;
+    }
   ): Promise<void> {
     const { params, fields, field } = args;
     const written = this.rewritePayloadValue(args, judged.value);

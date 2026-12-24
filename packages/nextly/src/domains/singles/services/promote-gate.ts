@@ -517,7 +517,8 @@ async function promotedDocument(
         await keepDeniedAtStored({
           update: ctx.callerData,
           stored: promoted,
-          applyRules: promotionRules(ctx, live),
+          // Read over the promoted document, as the publish leaves it.
+          applyRules: promotionRules(ctx, live, promoted),
         })
       ).kept
     );
@@ -595,7 +596,9 @@ async function resolveForLocale(
  */
 function promotionRules(
   ctx: PromoteGateContext,
-  live: Record<string, unknown>
+  live: Record<string, unknown>,
+  /** The document the rules read a part of it over, where they judge less than the whole. */
+  entry?: Record<string, unknown>
 ): (document: Record<string, unknown>) => Promise<void> {
   return async document => {
     await applyFieldWriteAccess({
@@ -608,6 +611,7 @@ function promotionRules(
       overrideAccess: ctx.overrideAccess,
       grants: ctx.grants,
       id: ctx.entryId,
+      ...(entry === undefined ? {} : { entry }),
     });
     await applyFieldGroupWriteAccessToDocument({
       document,

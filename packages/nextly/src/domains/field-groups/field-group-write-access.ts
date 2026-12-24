@@ -92,9 +92,10 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   /**
    * The entity's own field rules on the document it is given, in place: run
    * first, so a group of the entity's that a rule removes whole is not walked
-   * for the field groups inside it. Handed `stored` as the entry the rules
-   * read the document over (`applyFieldWriteAccess`'s `entry`), so a rule
-   * reading a field the update leaves alone reads its stored value.
+   * for the field groups inside it. Handed `entry`, else `stored`, as the
+   * document the rules read the update over (`applyFieldWriteAccess`'s
+   * `entry`), so a rule reading a field the update leaves alone reads the
+   * value the entry holds there.
    */
   ownRules: (
     document: Record<string, unknown>,
@@ -107,6 +108,12 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   storedIn?: StoredFieldGroupsInLanguages;
   /** What the writer may not read of the document they save; see {@link unreadBy}. */
   unread?: UnreadValues;
+  /**
+   * The document the entity's own rules read the update over, where it is not `stored`: the
+   * entry the save builds on, the held change over the live document where one is kept, since a
+   * held save adds to that change and a publish puts it live.
+   */
+  entry?: Record<string, unknown>;
 }): Promise<{
   storedPaths: ReadonlySet<string>;
   storedValues: ReadonlyMap<string, unknown>;
@@ -142,7 +149,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     update: params.data,
     stored: params.stored,
     applyRules: async document => {
-      await params.ownRules(document, params.stored);
+      await params.ownRules(document, params.entry ?? params.stored);
       await applyInlineFieldGroupWriteAccess({
         data: document,
         fields: params.fields,
@@ -634,6 +641,16 @@ export async function keepDeniedInDraft(params: {
     applyRules: document => params.applyRules(document, params.replaces),
     settled,
   });
+  // A field the rules deny whole is left out of `kept`: it stays as the change it replaces holds
+  // it, or absent where that holds none, rather than as the save sent it.
+  for (const name of Object.keys(update)) {
+    if (Object.hasOwn(kept, name)) continue;
+    if (Object.hasOwn(params.replaces, name)) {
+      params.draft[name] = detachData(params.replaces[name]);
+    } else {
+      delete params.draft[name];
+    }
+  }
   Object.assign(params.draft, kept);
 }
 

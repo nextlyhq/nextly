@@ -84,16 +84,15 @@ describe("a field write rule reads the entry as the write leaves it", () => {
       const data: Doc = { label: "changed", status: "published" };
       await update(data, { title: "One", tier, label: "first" });
       expect(Object.hasOwn(data, "label")).toBe(kept);
-      // Handed the whole entry, the write laid over it.
-      expect(seen).toEqual([
-        {
-          id: "entry-1",
-          title: "One",
-          tier,
-          label: "changed",
-          status: "published",
-        },
-      ]);
+      // Handed the whole entry, the write laid over it, on every ask.
+      expect(seen[0]).toEqual({
+        id: "entry-1",
+        title: "One",
+        tier,
+        label: "changed",
+        status: "published",
+      });
+      for (const ask of seen) expect(ask.tier).toBe(tier);
     }
   );
 
@@ -148,6 +147,74 @@ describe("a field write rule reads the entry as the write leaves it", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.lines).toEqual([{ caption: "stored" }]);
     expect(seen[0]?.planted).toBeUndefined();
+  });
+});
+
+describe("a refused value never decides another field's rule", () => {
+  /**
+   * The writer may not change `tier`; `label` may change only while the tier is not "fixed"
+   * (`refusing`), or only while it is "open" (`allowing`, the rule a refused tier would otherwise
+   * wrongly refuse).
+   */
+  function registerLockedTier(labelRule: "refusing" | "allowing"): void {
+    registerFieldFunctions("collection", "pages", [
+      { name: "tier", access: { update: () => false } },
+      {
+        name: "label",
+        access: {
+          update: ({ data }: { data?: Doc }) =>
+            labelRule === "refusing"
+              ? data?.tier !== "fixed"
+              : data?.tier === "open",
+        },
+      },
+    ]);
+  }
+
+  it.each([
+    { stored: "fixed", sent: "open", kept: false },
+    { stored: "open", sent: "fixed", kept: true },
+  ])(
+    "reads a refused tier at its stored value (stored $stored, sent $sent)",
+    async ({ stored, sent, kept }) => {
+      registerLockedTier("refusing");
+      const data: Doc = { tier: sent, label: "changed" };
+      await update(data, { tier: stored, label: "first" });
+      expect(Object.hasOwn(data, "tier")).toBe(false);
+      expect(Object.hasOwn(data, "label")).toBe(kept);
+    }
+  );
+
+  it.each([
+    { stored: "open", sent: "fixed", kept: true },
+    { stored: "fixed", sent: "open", kept: false },
+  ])(
+    "lets a rule that allows by the tier read it at its stored value (stored $stored, sent $sent)",
+    async ({ stored, sent, kept }) => {
+      registerLockedTier("allowing");
+      const data: Doc = { tier: sent, label: "changed" };
+      await update(data, { tier: stored, label: "first" });
+      expect(Object.hasOwn(data, "tier")).toBe(false);
+      expect(Object.hasOwn(data, "label")).toBe(kept);
+    }
+  );
+
+  it("refuses both of two rules that each turn on the other's verdict", async () => {
+    // `a` may change only while `b` is not "first", and `b` only while `a` is "first": each
+    // verdict turns the other, so no answer settles and both stay as stored.
+    registerFieldFunctions("collection", "pages", [
+      {
+        name: "a",
+        access: { update: ({ data }: { data?: Doc }) => data?.b !== "first" },
+      },
+      {
+        name: "b",
+        access: { update: ({ data }: { data?: Doc }) => data?.a === "first" },
+      },
+    ]);
+    const data: Doc = { a: "changed", b: "changed" };
+    await update(data, { a: "first", b: "first" });
+    expect(data).toEqual({});
   });
 });
 
