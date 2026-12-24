@@ -37,7 +37,7 @@ import {
 import { SettingSlot, useSettingShown } from "../settings-filter";
 import { sectionEntries, type SettingEntry } from "../settings-index";
 
-import { AppliedStyleRow } from "./applied-style-row";
+import { AppliedStyleRow, type CardsCloseFocus } from "./applied-style-row";
 import {
   boundLooksOf,
   lookChoice,
@@ -488,6 +488,14 @@ export function LookTiles({
   React.useEffect(() => () => endRun(keyRun), [selectedId]);
   const setOpen = (next: boolean): void =>
     setOpenFor(next ? selectedId : undefined);
+  // The block the cards were last opened for, and the one selected now, read
+  // as they close: closed by another block's selection, they leave focus
+  // where it is, never pulling it from the canvas back to "Change".
+  const openedFor = React.useRef<string | undefined>(undefined);
+  const selectedNow = React.useRef(selectedId);
+  selectedNow.current = selectedId;
+  const closeFocus = (): CardsCloseFocus =>
+    openedFor.current === selectedNow.current ? "change" : "stay";
   // The cards close when the filter hides their row ("Set here" on and the
   // default style chosen from the keyboard), so they are never left open
   // with their "Change" gone. They are drawn outside the row, so hiding it
@@ -502,6 +510,7 @@ export function LookTiles({
     if (next) {
       endRun(keyRun);
       own.reset();
+      openedFor.current = selectedId;
     }
     setOpen(next);
   };
@@ -596,6 +605,7 @@ export function LookTiles({
         swatch={swatch}
         open={open}
         onOpenChange={openCards}
+        closeFocus={closeFocus}
       >
         <div
           className="nx-look-tiles"

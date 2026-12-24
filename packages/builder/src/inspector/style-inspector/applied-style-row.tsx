@@ -24,11 +24,20 @@ import {
   BlockPopupSteps,
 } from "../../popups/block-popover";
 
+/**
+ * Where focus goes as the cards close: back to "Change" where the person
+ * closed them (Escape, a press outside, a choice), or left where it is where
+ * they closed by themselves (another block selected on the canvas, whose
+ * frame holds the focus the click put there).
+ */
+export type CardsCloseFocus = "change" | "stay";
+
 export function AppliedStyleRow({
   name,
   swatch,
   open,
   onOpenChange,
+  closeFocus,
   children,
 }: {
   /** The block style the block wears, by its name. */
@@ -37,6 +46,8 @@ export function AppliedStyleRow({
   readonly swatch: string | undefined;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** Asked as the cards close, where focus goes then. */
+  readonly closeFocus: () => CardsCloseFocus;
   /** The block style cards, drawn while "Change" is open. */
   readonly children: React.ReactNode;
 }): React.JSX.Element {
@@ -75,6 +86,9 @@ export function AppliedStyleRow({
             align="end"
             aria-labelledby={labelId}
             className="nx-builder-tokens nx-applied-style__cards"
+            onCloseAutoFocus={event => {
+              if (closeFocus() === "stay") event.preventDefault();
+            }}
           >
             {children}
           </BlockPopoverContent>

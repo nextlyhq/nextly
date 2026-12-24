@@ -419,6 +419,11 @@ describe("the cards and the selection", () => {
   );
   const cardsOpen = (): boolean =>
     screen.queryByRole("dialog", { name: "Applied style" }) !== null;
+  // The popup hands focus back a task after it closes.
+  const settled = (): Promise<void> =>
+    act(async () => {
+      await new Promise(done => setTimeout(done, 0));
+    });
 
   it("closes the cards when another block is selected, and keeps them closed on coming back", () => {
     const { rerender } = render(panel("first"));
@@ -429,6 +434,35 @@ describe("the cards and the selection", () => {
     expect(cardsOpen()).toBe(false);
     rerender(panel("first"));
     expect(cardsOpen()).toBe(false);
+  });
+
+  it("leaves focus on the canvas when another block's selection closes the cards", async () => {
+    // The canvas is a frame of its own: focus going into it is never heard
+    // in the panel's document, so the cards stay open until the selection
+    // moves, and focus must stay where the click put it.
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const canvas = frame.contentDocument?.createElement("button");
+    if (canvas === undefined) throw new Error("no frame");
+    frame.contentDocument?.body.append(canvas);
+    const { rerender } = render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    blockStyleCards();
+    act(() => canvas.focus());
+    rerender(panel("second"));
+    await settled();
+    expect(cardsOpen()).toBe(false);
+    expect(document.activeElement).not.toBe(changeAppliedStyle());
+    frame.remove();
+  });
+
+  it("gives focus back to Change when the person closes the cards", async () => {
+    render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.keyDown(blockStyleCards(), { key: "Escape" });
+    await settled();
+    expect(cardsOpen()).toBe(false);
+    expect(document.activeElement).toBe(changeAppliedStyle());
   });
 
   it("closes the cards when another Section is selected, so they never act on it", () => {
