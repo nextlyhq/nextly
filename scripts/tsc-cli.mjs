@@ -68,11 +68,32 @@ export function killedMessage(signal, checkers) {
 }
 
 /**
+ * Refuses to start the compiler from a test in a project that runs its files
+ * side by side: `NEXTLY_COMPILER_TESTS` is `refused` there, set by
+ * `packages/nextly/vitest.config.ts`. Each compiler run there takes about
+ * 5 GB, and three at once took a 16 GB machine past its memory, so nextly runs
+ * the tests that start one in a project of their own, one at a time. A test
+ * file that imports this module joins that project by itself; one that reaches
+ * it through a helper of its own lands here instead, and is told so rather
+ * than run beside the others.
+ */
+function refuseOutsideTheCompilerProject(args) {
+  if (process.env.NEXTLY_COMPILER_TESTS !== "refused") return;
+  throw new Error(
+    `tsc ${args.join(" ")} was started by a test in a project that runs its ` +
+      "files side by side. A test that runs the compiler must import " +
+      "scripts/tsc-cli.mjs itself, so it runs in the compiler project, one " +
+      "file at a time (packages/nextly/src/__tests__/compiler-files.ts)."
+  );
+}
+
+/**
  * Runs `tsc` with `args` from `cwd`, through this Node so it starts the same
  * way on every platform, and returns its exit status, the signal that ended it
  * if one did, and everything it printed.
  */
 function runTsc(args, cwd) {
+  refuseOutsideTheCompilerProject(args);
   const result = spawnSync(process.execPath, [tscEntry(), ...args], {
     cwd,
     encoding: "utf8",
