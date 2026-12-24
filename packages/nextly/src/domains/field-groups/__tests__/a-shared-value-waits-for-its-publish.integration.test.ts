@@ -139,6 +139,9 @@ const stampedUpdate = ({ data }: { data?: Record<string, unknown> }) => {
   if (lines?.[0]) lines[0].caption = "mutated";
   return true;
 };
+/** The banner's caption a rule reads in the document it is handed. */
+const bannerCaptionOf = (data: unknown) =>
+  (data as { banner?: { caption?: unknown } } | undefined)?.banner?.caption;
 const HOLDERS = ["an entry", "the Single"] as const;
 type Holder = (typeof HOLDERS)[number];
 /** The ways a save is sent: the editor's Save draft, a status-less save, and `?draft=true`. */
@@ -322,6 +325,40 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       read: () => true,
       update: () => true,
       publish: () => true,
+    };
+    // A group with a translated caption and a shared tone, and shared fields whose rules, in French,
+    // read that caption, French's own text: one let change only while it is "approved", one
+    // refused while it is "locked".
+    const vettedShape = {
+      localized: true,
+      status: true,
+      versions: { drafts: true, maxPerDoc: false as const },
+      fields: [
+        text({ name: "title" }),
+        group({
+          name: "banner",
+          fields: [
+            text({ name: "caption" }),
+            text({ name: "tone", localized: false }),
+          ],
+        }),
+        text({
+          name: "vetted",
+          localized: false,
+          access: {
+            update: ({ data, locale }: { data?: unknown; locale?: string }) =>
+              locale !== "fr" || bannerCaptionOf(data) === "approved",
+          },
+        }),
+        text({
+          name: "frozen",
+          localized: false,
+          access: {
+            update: ({ data, locale }: { data?: unknown; locale?: string }) =>
+              locale !== "fr" || bannerCaptionOf(data) !== "locked",
+          },
+        }),
+      ],
     };
     // A translated value required where the language does not fall back, and a shared value.
     const requiredShape = {
@@ -535,6 +572,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             access: { create: () => true, ...ruledAccess },
           }),
           defineCollection({
+            slug: "wait_vetted",
+            ...vettedShape,
+            access: { create: () => true, ...ruledAccess },
+          }),
+          defineCollection({
             slug: "wait_required",
             ...requiredShape,
             access: { create: () => true, ...ruledAccess },
@@ -559,6 +601,16 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           defineSingle({
             slug: "wait_ruled_home",
             ...ruledShape,
+            access: ruledAccess,
+          }),
+          defineSingle({
+            slug: "wait_vetted_home",
+            ...vettedShape,
+            access: ruledAccess,
+          }),
+          defineSingle({
+            slug: "wait_priced_home",
+            ...pricedShape,
             access: ruledAccess,
           }),
           defineSingle({
@@ -616,6 +668,9 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           "wait_priced",
           "wait_required",
           "wait_required_home",
+          "wait_priced_home",
+          "wait_vetted",
+          "wait_vetted_home",
         ];
         await userWhoMay(t, person, "read", ruled);
         for (const action of ["create", "update", "publish"]) {
@@ -3830,6 +3885,137 @@ describeEachDialect("a shared value waits for its publish", dialect => {
               ?.caption
           ).toBe(locale);
         }
+      }
+    );
+
+    // French's held change sets the banner's caption and a shared value whose French rule reads
+    // that caption, and the publish route puts French live with the shared part. Pinned as it is:
+    // a "locked" caption refuses the value it guards wherever it is held; an "approved" caption
+    // lets its value go live on a Single, while an entry's own promotion refuses it, its rules
+    // asked of the live document too, where the caption is not yet approved.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["approved", "locked"] as const).map(caption => ({
+          what,
+          caption,
+          reach: perLanguageStorage
+            ? "production-reachable"
+            : "kept-whole only",
+        }))
+      )
+    )(
+      "judges $what's shared change with French's pending $caption caption through the publish route [$reach]",
+      async ({ what, caption }) => {
+        const { path, everywhere } = await ruledPath(what, {
+          collection: "wait_vetted",
+          single: "wait_vetted_home",
+        });
+        const field = caption === "approved" ? "vetted" : "frozen";
+        for (const locale of ["en", "fr"]) {
+          await everywhere.ok(
+            everywhere.save(path, locale, {
+              title: locale === "en" ? "one" : "un",
+              banner: { caption: locale, tone: "live" },
+              [field]: "live",
+              status: "published",
+            })
+          );
+        }
+        // Held. A save's own rule reads what the save sends: the approved caption goes with the
+        // value it lets change, and the locked one after the value it refuses.
+        if (caption === "approved") {
+          await everywhere.ok(
+            everywhere.save(path, "fr", {
+              [field]: "held",
+              banner: { caption, tone: "live" },
+            })
+          );
+        } else {
+          await everywhere.ok(everywhere.save(path, "fr", { [field]: "held" }));
+          await everywhere.ok(
+            everywhere.save(path, "fr", { banner: { caption, tone: "live" } })
+          );
+        }
+        const answer = await everywhere.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        const english = await by.read(path, "en");
+        if (caption === "approved" && what === "the Single") {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          expect(english[field]).toBe("held");
+          return;
+        }
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        const named = (
+          (
+            answer.json.error as
+              | { data?: { errors?: { path?: string; code?: string }[] } }
+              | undefined
+          )?.data?.errors ?? []
+        ).map(issue => `${issue.path} ${issue.code}`);
+        expect(named).toContain(`${field} FORBIDDEN`);
+        expect(english[field]).toBe("live");
+      }
+    );
+
+    // A publish's preview reports what its publish refuses. English goes live with the shared part,
+    // holding a change to a shared value French's rule refuses this publisher, while French is live:
+    // the publish asks French's rule as French shows the change, and its preview reports that
+    // refusal as a blocker before the publish gives it.
+    it.each(
+      HOLDERS.map(what => ({
+        what,
+        reach: perLanguageStorage ? "production-reachable" : "kept-whole only",
+      }))
+    )(
+      "previews the refusal French's rule gives $what's English publish of a held shared change [$reach]",
+      async ({ what }) => {
+        const everywhere = await documentRequests(t, RULED_EVERYWHERE);
+        let path = "singles/wait_priced_home";
+        if (what === "an entry") {
+          const created = await everywhere.ok(
+            everywhere.send(
+              "POST",
+              "collections/wait_priced/entries?locale=en&fallback-locale=none",
+              { title: "one", status: "draft" }
+            )
+          );
+          path = `collections/wait_priced/entries/${String(created.id)}`;
+        }
+        for (const locale of ["en", "fr"]) {
+          await everywhere.ok(
+            everywhere.save(path, locale, {
+              title: locale === "en" ? "one" : "un",
+              priced: "live",
+              status: "published",
+            })
+          );
+        }
+        // Held: French is live and the save changes the shared part.
+        await everywhere.ok(everywhere.save(path, "en", { priced: "held" }));
+        const publisher = await documentRequests(t, RULED_PUBLISHER);
+        const parts = { locales: ["en"], shared: true };
+        const preview = await publisher.publish(path, {
+          ...parts,
+          describe: true,
+        });
+        const named = (json: Record<string, unknown>) =>
+          (
+            (
+              json.error as
+                | { data?: { errors?: { path?: string; code?: string }[] } }
+                | undefined
+            )?.data?.errors ?? []
+          ).map(issue => `${issue.path} ${issue.code}`);
+        expect(preview.status, JSON.stringify(preview.json)).toBe(400);
+        expect(named(preview.json)).toContain(
+          "priced pending-change-forbidden"
+        );
+        const answer = await publisher.publish(path, parts);
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(named(answer.json)).toContain("priced FORBIDDEN");
+        expect((await by.read(path, "en")).priced).toBe("live");
       }
     );
   });

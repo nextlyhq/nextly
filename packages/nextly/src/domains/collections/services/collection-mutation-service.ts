@@ -352,12 +352,11 @@ import {
 import { COMPANION_DEFAULT_STATUS } from "../../i18n/migration/generate-up";
 import {
   keepsContentPerLanguage,
+  keepsOneStatusForEveryLanguageIn,
+  keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
-import {
-  publishesPerLanguage,
-  storesPerLanguage,
-} from "../../i18n/per-language-storage";
+import { storesPerLanguage } from "../../i18n/per-language-storage";
 import {
   forgetDocumentSuggestions,
   forgetRemovedRowsSuggestions,
@@ -1001,6 +1000,19 @@ interface SharedSaveJudged {
   liveShared?: () => Promise<
     SharedComparison & { live: Record<string, unknown> }
   >;
+}
+
+/**
+ * The refusal of `ask`, asked once in each of `languages`, each time told that one and all of them
+ * (`askEachLanguage`), the first refusal answering; asked once, in the language the rules are
+ * already told, where `languages` is empty.
+ */
+async function refusalAskedIn<R>(
+  languages: readonly string[],
+  ask: () => Promise<R | null>
+): Promise<R | null> {
+  if (languages.length === 0) return ask();
+  return (await askEachLanguage(languages, ask))?.refusal ?? null;
 }
 
 export class CollectionMutationService extends BaseService {
@@ -5375,6 +5387,53 @@ export class CollectionMutationService extends BaseService {
    * depth, read on `tx` where one is given. None without the field-group
    * service, which a boot without field groups does not register.
    */
+  /**
+   * The languages a status move of an entry of `collection` is asked in one by one: every
+   * configured language where its content differs by language but its one status is every
+   * language's (`keepsContentPerLanguage` without `keepsStatusPerLanguageIn`); none otherwise,
+   * where the move is asked once, in the language the write names.
+   */
+  private async oneStatusMoveLanguages(
+    collection: unknown,
+    executor?: unknown
+  ): Promise<string[]> {
+    if (this.keepsStatusPerLanguageOf(collection)) return [];
+    if (!(await this.keepsContentPerLanguageOf(collection, executor))) {
+      return [];
+    }
+    return this.localization?.locales.map(language => language.code) ?? [];
+  }
+
+  /**
+   * Whether the collection keeps a status of its own in each language, as its storage does
+   * (`keepsStatusPerLanguageIn`): the one answer every decision about a language's own status of
+   * an entry reads.
+   */
+  private keepsStatusPerLanguageOf(collection: unknown): boolean {
+    return keepsStatusPerLanguageIn(this.statusShapeOf(collection));
+  }
+
+  /**
+   * Whether the collection is marked translated but keeps one status for every language
+   * (`keepsOneStatusForEveryLanguageIn`), read from the same shape as its own status per language.
+   */
+  private keepsOneStatusForEveryLanguageOf(collection: unknown): boolean {
+    return keepsOneStatusForEveryLanguageIn(this.statusShapeOf(collection));
+  }
+
+  /** What a collection's answers about its languages' statuses are read from. */
+  private statusShapeOf(collection: unknown): {
+    localized: unknown;
+    status: unknown;
+    fields: readonly unknown[];
+  } {
+    return {
+      localized: (collection as { localized?: unknown }).localized,
+      status: (collection as { status?: unknown }).status,
+      fields: collectionFields(collection),
+    };
+  }
+
   /**
    * Whether the collection keeps any of its content per language (`keepsContentPerLanguage`): the
    * answer its rules' language reads, so every shared check of an entry reads the same one. Its
@@ -14197,7 +14256,11 @@ export class CollectionMutationService extends BaseService {
       status: save.status,
       locale: save.locale,
       everyLanguage: save.everyLanguage,
-      translated: shape.localized === true && !!this.localization,
+      // A language's own part moves alone only where it keeps a status of its own
+      // (`keepsStatusPerLanguageIn`); one status is every language's, so its save moves the whole
+      // document, as the publish route's gate reads it from the translations table.
+      translated:
+        this.keepsStatusPerLanguageOf(collection) && !!this.localization,
       configured: (this.localization?.locales ?? []).map(l => l.code),
       defaultLocale: this.localization?.defaultLocale,
       caller: publishCallerOf(params),
@@ -14353,11 +14416,17 @@ export class CollectionMutationService extends BaseService {
       args.storedBefore.get(null) ?? [...args.storedBefore.values()][0];
     if (live === undefined) return;
     // Every language that shows the shared part once this publish is done: each one where
-    // everything moves, else the chosen ones and those already live.
+    // everything moves, else the chosen ones and those already live. Where no language keeps a
+    // status of its own, the entry's one status is every language's, so a publish moving the
+    // shared part shows it in every language.
+    const everyLanguageShows =
+      movesShared(args.caller.parts) &&
+      !this.keepsStatusPerLanguageOf(args.collection);
     const showing = (this.localization?.locales ?? [])
       .map(language => language.code)
       .filter(
         locale =>
+          everyLanguageShows ||
           movesLanguage(args.caller.parts, locale) ||
           args.prior.get(locale) === "published"
       );
@@ -14453,19 +14522,36 @@ export class CollectionMutationService extends BaseService {
           )
         );
       },
-      ask: (locale, shown, standing) =>
-        withRuleLanguage(writeLanguagesFor(this.localization, locale), () =>
-          this.sharedChangeIssuesIn(args.context(locale), {
-            collectionName: args.collectionName,
-            entryId: args.storedId,
-            snapshot: shown,
-            restoreCtx: args.restoreCtx,
-            standing,
-            user: args.user,
-            authenticatedScope: args.authenticatedScope,
-            grants: args.grants,
-          })
-        ),
+      ask: async (locale, shown, standing) => {
+        // The field groups' schemas the change is read and judged by: the write's, or where it
+        // resolved none, read on the transaction, so a field group the change holds is read
+        // whole and asked its own rules too.
+        const context = args.context(locale);
+        const schemas =
+          context.splitComponentSchemas ??
+          args.restoreCtx.componentSchemas ??
+          (await resolveComponentSchemas(
+            args.fields as unknown as FieldConfig[],
+            tx.getDrizzle()
+          ));
+        return withRuleLanguage(
+          writeLanguagesFor(this.localization, locale),
+          () =>
+            this.sharedChangeIssuesIn(
+              { ...context, splitComponentSchemas: schemas },
+              {
+                collectionName: args.collectionName,
+                entryId: args.storedId,
+                snapshot: shown,
+                restoreCtx: { ...args.restoreCtx, componentSchemas: schemas },
+                standing,
+                user: args.user,
+                authenticatedScope: args.authenticatedScope,
+                grants: args.grants,
+              }
+            )
+        );
+      },
     });
     if (issues.length > 0) throw NextlyError.validation({ errors: issues });
   }
@@ -14687,6 +14773,26 @@ export class CollectionMutationService extends BaseService {
       componentSchemas: args.componentSchemas ?? null,
       restoreContext: args.restoreCtx,
     });
+    // A field group the save patches, merged onto the instance it patches: the held change's,
+    // or, where none is held, the live one, so the change holds the whole instance a rule reads,
+    // its untouched children included.
+    const instances = Object.fromEntries(
+      args.fields.flatMap(field =>
+        isFieldGroupField(field)
+          ? Object.hasOwn(document, field.name)
+            ? [[field.name, document[field.name]]]
+            : Object.hasOwn(comparison.live, field.name)
+              ? [[field.name, comparison.live[field.name]]]
+              : []
+          : []
+      )
+    );
+    const patched = mergeComponentPatches(
+      instances,
+      args.save.components,
+      args.fields as unknown as FieldConfig[],
+      args.componentSchemas ?? null
+    );
     // The system `title` and `slug`, which no declared field names, as the write sends them.
     const system = inFieldShape(
       namedFieldShapes(this.sharedJudgedFields(args.fields)),
@@ -14695,9 +14801,11 @@ export class CollectionMutationService extends BaseService {
     return Object.fromEntries(
       names.map(name => [
         name,
-        Object.hasOwn(mergedPromoteData, name)
-          ? mergedPromoteData[name]
-          : system[name],
+        Object.hasOwn(patched, name)
+          ? patched[name]
+          : Object.hasOwn(mergedPromoteData, name)
+            ? mergedPromoteData[name]
+            : system[name],
       ])
     );
   }
@@ -15205,7 +15313,7 @@ export class CollectionMutationService extends BaseService {
       changedBy: actorForWrite(params.actor, params.user),
       publishes:
         storesPerLanguage(state.collection) &&
-        !publishesPerLanguage(state.collection) &&
+        !this.keepsStatusPerLanguageOf(state.collection) &&
         !state.held &&
         state.status === "published",
       ownsStatus: "document",
@@ -15423,7 +15531,12 @@ export class CollectionMutationService extends BaseService {
     }
     const state: PartsState = {
       configured,
-      translated: collection.localized === true,
+      // Languages are published one at a time only where each keeps a status of its own
+      // (`keepsStatusPerLanguageIn`): with one status for every language, as with no translations
+      // table, the entry is published whole.
+      translated: this.keepsStatusPerLanguageOf(collection),
+      sharedMovesEveryLanguage:
+        this.keepsOneStatusForEveryLanguageOf(collection),
       defaultLocale,
       sharedLive: args.row.status === "published",
       languages,
@@ -17672,22 +17785,31 @@ export class CollectionMutationService extends BaseService {
     if ((collection as { status?: boolean }).status !== true) {
       return { publishDenied: null, unpublishDenied: null };
     }
+    // One status for every language on content that differs by language: a move of it is every
+    // language's, so each rule is asked once in each language, told that one and all of them, as
+    // the save of one entry asks it (`askEachLanguage`).
+    const everyLanguageAsked = await this.oneStatusMoveLanguages(
+      collection,
+      args.executor
+    );
     // Resolve both concurrently; each is judged on the caller's own grant (a
     // scoped API key on its scope), never route-authorized — the route attested
     // update/create, never publish/unpublish.
-    const asked = (operation: "publish" | "unpublish") =>
+    const askOnce = (operation: "publish" | "unpublish") => () =>
+      this.accessService.checkCollectionAccess({
+        collectionName: args.collectionName,
+        operation,
+        entryId: args.entryId,
+        user: args.accessUser,
+        overrideAccess: args.overrideAccess,
+        routeAuthorized: false,
+        authenticatedScope: args.authenticatedScope,
+        executor: args.executor,
+      });
+    const asked = async (operation: "publish" | "unpublish") =>
       operation === args.askedByCaller
-        ? Promise.resolve(null)
-        : this.accessService.checkCollectionAccess({
-            collectionName: args.collectionName,
-            operation,
-            entryId: args.entryId,
-            user: args.accessUser,
-            overrideAccess: args.overrideAccess,
-            routeAuthorized: false,
-            authenticatedScope: args.authenticatedScope,
-            executor: args.executor,
-          });
+        ? null
+        : refusalAskedIn(everyLanguageAsked, askOnce(operation));
     const [publishDenied, unpublishDenied] = await Promise.all([
       asked("publish"),
       asked("unpublish"),
@@ -19232,7 +19354,7 @@ export class CollectionMutationService extends BaseService {
           hasLifecycle: hasLifecycle(collection),
           fields: collectionFields(collection),
           localized: (collection as { localized?: unknown }).localized === true,
-          publishesPerLanguage: publishesPerLanguage(collection),
+          publishesPerLanguage: this.keepsStatusPerLanguageOf(collection),
           defaultLocale: this.localization?.defaultLocale,
         },
         body,
@@ -20253,7 +20375,7 @@ export class CollectionMutationService extends BaseService {
       // lock and once the save is written wherever the publish turns out to carry a shared change.
       const sharedPublishFilters: FilteredWriteCheck[] = [];
       // So is any publish of an entry that keeps content per language but one status for every
-      // language (`publishesPerLanguage` false): a publish that leaves it live moves no status, so
+      // language (`keepsStatusPerLanguageIn` false): a publish that leaves it live moves no status, so
       // the status rule told every language is not asked, yet a shared value it changes is every
       // language's (judged under the lock, while the entry is live).
       const sharedPublishAsked =
@@ -20261,7 +20383,7 @@ export class CollectionMutationService extends BaseService {
         !params.overrideAccess &&
         (isNonDefaultLocaleStatusWrite ||
           localizedUpdate?.hasStatus === true ||
-          (keepsPerLanguage && !publishesPerLanguage(collection))) &&
+          (keepsPerLanguage && !this.keepsStatusPerLanguageOf(collection))) &&
         transitionNextStatus === "published";
       const sharedPublishRefusal = sharedPublishAsked
         ? await withRuleLanguage(
@@ -20294,7 +20416,38 @@ export class CollectionMutationService extends BaseService {
       ) {
         const transitionOp =
           transitionNextStatus === "published" ? "publish" : "unpublish";
-        if (sweepAllLocales && transitionOp === "publish") {
+        // One status for every language on content that differs by language: a status this write
+        // moves is every language's, so the rule is asked once in each language, told that one
+        // and all of them, and any refusal refuses the write, as publishing every language asks
+        // it. Asked here, off the transaction's connection, whether or not the save's own gate
+        // already asked it in the language the save names.
+        const configuredLanguages =
+          this.localization?.locales.map(language => language.code) ?? [];
+        if (
+          keepsPerLanguage &&
+          !this.keepsStatusPerLanguageOf(collection) &&
+          configuredLanguages.length > 0
+        ) {
+          transitionGuard = {
+            op: transitionOp,
+            permissionDenied:
+              (await this.refusedInEachLanguage({
+                collectionName: params.collectionName,
+                entryId: params.entryId,
+                languages: configuredLanguages,
+                ask: () =>
+                  this.refusalOfLifecycleInLanguage(writeFilters, schema, {
+                    collectionName: params.collectionName,
+                    operation: transitionOp,
+                    entryId: params.entryId,
+                    user: accessUser,
+                    overrideAccess: params.overrideAccess,
+                    routeAuthorized: false,
+                    authenticatedScope: params.authenticatedScope,
+                  }),
+              })) ?? null,
+          };
+        } else if (sweepAllLocales && transitionOp === "publish") {
           // A write to every language that publishes asks the publish rule
           // once for each language it puts live, each time told that language
           // and all of them, as publishing every language does: a rule that
@@ -21054,7 +21207,7 @@ export class CollectionMutationService extends BaseService {
             sharedPublishAsked &&
             (writesOtherLanguage ||
               // One status for every language: every language shows the entry while it is live.
-              (!publishesPerLanguage(collection) &&
+              (!this.keepsStatusPerLanguageOf(collection) &&
                 lockedMainRowStatus === "published") ||
               (languageWritten !== undefined &&
                 (await this.isDocumentAlreadyPublic(
@@ -21168,9 +21321,9 @@ export class CollectionMutationService extends BaseService {
               user: params.user,
               authenticatedScope: params.authenticatedScope,
               grants: promoteGrants,
-              // No lifecycle, or one status for every language (`publishesPerLanguage`): every
+              // No lifecycle, or one status for every language (`keepsStatusPerLanguageIn`): every
               // language shows what this write puts live.
-              everyLanguageShows: !publishesPerLanguage(collection),
+              everyLanguageShows: !this.keepsStatusPerLanguageOf(collection),
             });
           }
 
@@ -24124,21 +24277,35 @@ export class CollectionMutationService extends BaseService {
       executor: tx.getDrizzle(),
       askedByCaller: named,
     });
-    if (!named || named === args.judgedLifecycle) return auth;
-    const denied = await this.refusalOfWriteInTransaction(
-      tx,
-      {
-        collectionName: args.collectionName,
-        operation: named,
-        entryId: args.entryId,
-        user: args.user,
-        overrideAccess: args.overrideAccess,
-        routeAuthorized: false,
-        authenticatedScope: args.authenticatedScope,
-        executor: tx.getDrizzle(),
-      },
-      args.filteredWrites
+    if (!named) return auth;
+    // A one-status move of content that differs by language is asked in each language, the
+    // caller's own judgement in the language it names included (`oneStatusMoveLanguages`).
+    const everyLanguageAsked = await this.oneStatusMoveLanguages(
+      await this.collectionService.getCollection(
+        args.collectionName,
+        tx.getDrizzle()
+      ),
+      tx.getDrizzle()
     );
+    if (named === args.judgedLifecycle && everyLanguageAsked.length === 0) {
+      return auth;
+    }
+    const askNamed = () =>
+      this.refusalOfWriteInTransaction(
+        tx,
+        {
+          collectionName: args.collectionName,
+          operation: named,
+          entryId: args.entryId,
+          user: args.user,
+          overrideAccess: args.overrideAccess,
+          routeAuthorized: false,
+          authenticatedScope: args.authenticatedScope,
+          executor: tx.getDrizzle(),
+        },
+        args.filteredWrites
+      );
+    const denied = await refusalAskedIn(everyLanguageAsked, askNamed);
     return named === "publish"
       ? { ...auth, publishDenied: denied }
       : { ...auth, unpublishDenied: denied };
@@ -28758,11 +28925,17 @@ export class CollectionMutationService extends BaseService {
         }));
       // The action this row's own gate already allowed stands as that answer:
       // its rule is not asked again with a chance to answer otherwise after
-      // the row's hooks have run.
+      // the row's hooks have run. Not for a one-status move of content that
+      // differs by language: the row's gate asked it once, in the language
+      // the write names, and the move is every language's, each asked above
+      // (`oneStatusMoveLanguages`).
+      const rowAnswerStands =
+        (await this.oneStatusMoveLanguages(collection, tx.getDrizzle()))
+          .length === 0;
       const transitionAuth: TransitionAuthorization =
-        rowAllowed === "publish"
+        rowAnswerStands && rowAllowed === "publish"
           ? { ...resolvedAuth, publishDenied: null }
-          : rowAllowed === "unpublish"
+          : rowAnswerStands && rowAllowed === "unpublish"
             ? { ...resolvedAuth, unpublishDenied: null }
             : resolvedAuth;
       const transitionDenied = await this.enforceTransitionUnderLock(tx, {
@@ -28891,15 +29064,13 @@ export class CollectionMutationService extends BaseService {
       // is asked as a publish of the shared part too, told every language, as the entry's own save
       // asks it. Asked on this transaction's connection, as this path's other rules are, and only
       // where the publish carries such a change. An entry whose languages share one status
-      // (`publishesPerLanguage` false) shows it in every language while it is live.
+      // (`keepsStatusPerLanguageIn` false) shows it in every language while it is live.
       if (
         params.overrideAccess !== true &&
         finalData.status === "published" &&
         sharedEdit === "hold" &&
         defaultLanguage !== undefined &&
-        ((!publishesPerLanguage(
-          collection as { localized?: unknown; status?: unknown }
-        ) &&
+        ((!this.keepsStatusPerLanguageOf(collection) &&
           existingEntry.status === "published") ||
           (await this.isDocumentAlreadyPublic(
             tx,
@@ -29014,7 +29185,7 @@ export class CollectionMutationService extends BaseService {
       // (`refuseSharedChangeOfPublish`), on this transaction's connection, wherever the entry keeps
       // any content per language (`keepsContentPerLanguage`, the answer the rules' language is
       // decided by). This path writes the default language and promotes no held change. Where the
-      // languages keep no status of their own (`publishesPerLanguage`), every language shows what
+      // languages keep no status of their own (`keepsStatusPerLanguageIn`), every language shows what
       // this write puts live.
       if (
         params.overrideAccess !== true &&
@@ -29058,9 +29229,7 @@ export class CollectionMutationService extends BaseService {
             params.authenticatedScope,
             tx.getDrizzle()
           ),
-          everyLanguageShows: !publishesPerLanguage(
-            collection as { localized?: unknown; status?: unknown }
-          ),
+          everyLanguageShows: !this.keepsStatusPerLanguageOf(collection),
         });
       }
 

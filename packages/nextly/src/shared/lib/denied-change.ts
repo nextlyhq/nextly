@@ -785,7 +785,17 @@ function isRefusal(
   if (isStoreBookkeeping(leaf, input.authoredFieldNames)) return false;
   if (pathExists(credited, leaf)) return false;
   const promoted = input.pending ?? input.before;
-  return !sameStoredValue(valueAt(promoted, leaf), valueAt(input.live, leaf));
+  const written = valueAt(promoted, leaf);
+  const stood = valueAt(input.live, leaf);
+  // An empty field (`null` or absent) on both sides is no change: removing an instance whose
+  // denied child holds nothing removes no value, as `removedAValue` reads it.
+  if (isEmptyField(written) && isEmptyField(stood)) return false;
+  return !sameStoredValue(written, stood);
+}
+
+/** Whether a field holds nothing: `null` or absent. */
+function isEmptyField(value: unknown): boolean {
+  return value === null || value === undefined;
 }
 
 /**

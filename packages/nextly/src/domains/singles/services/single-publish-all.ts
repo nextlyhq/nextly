@@ -120,6 +120,8 @@ import {
 } from "../../i18n/localization-source";
 import {
   keepsContentPerLanguage,
+  keepsOneStatusForEveryLanguageIn,
+  keepsStatusPerLanguageIn,
   perLanguageFieldNames,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
@@ -1688,8 +1690,15 @@ export class SinglePublishAllService extends BaseService {
     }
     return {
       configured: this.localization?.locales.map(locale => locale.code) ?? [],
+      // Languages are published one at a time only where each keeps a status of its own
+      // (`keepsStatusPerLanguageIn`): with one status for every language, as with no translations
+      // table, the Single is published whole.
       translated:
-        plan.singleMeta.localized === true && this.localization !== undefined,
+        keepsStatusPerLanguageIn(plan.singleMeta) &&
+        this.localization !== undefined,
+      sharedMovesEveryLanguage:
+        keepsOneStatusForEveryLanguageIn(plan.singleMeta) &&
+        this.localization !== undefined,
       defaultLocale: this.localization?.defaultLocale ?? "",
       sharedLive: row.status === "published",
       languages,
@@ -2330,20 +2339,10 @@ export class SinglePublishAllService extends BaseService {
       options,
       promoteGrants
     );
-    const judged = [...pending, ...alsoGoingLive];
-
-    await this.assertPendingChangesMayBePromoted(
-      tx,
-      plan,
-      lockedRow,
-      judged,
-      options,
-      promoteGrants,
-      promoteReads
-    );
-    await this.assertSharedChangeAllowedWhereShown(tx, plan, {
+    await this.assertPublishMayGoAhead(tx, plan, {
       lockedRow,
       pending,
+      alsoGoingLive,
       prior: priorCompanionStatuses,
       options,
       promoteGrants,
@@ -2737,11 +2736,16 @@ export class SinglePublishAllService extends BaseService {
       executor: tx.getDrizzle(),
     });
     // Every language that shows the shared part once this publish is done: each one it puts
-    // live, and each one already live.
+    // live, and each one already live. Where no language keeps a status of its own, the Single's
+    // one status is every language's, so a publish moving the shared part shows it in every
+    // language.
+    const everyLanguageShows =
+      movesShared(plan.parts) && !keepsStatusPerLanguageIn(plan.singleMeta);
     const showing = (this.localization?.locales ?? [])
       .map(language => language.code)
       .filter(
         locale =>
+          everyLanguageShows ||
           movesLanguage(plan.parts, locale) ||
           args.prior.get(locale) === "published"
       );
@@ -3659,14 +3663,15 @@ export class SinglePublishAllService extends BaseService {
           tx,
           plan,
           mainRow,
-          [
-            ...(verdict ? withVerdictState(stored, verdict) : stored),
+          {
+            pending: verdict ? withVerdictState(stored, verdict) : stored,
             // Of the parts the publish moves, as it judges them.
-            ...this.goingLiveAsStored(plan, stored, {
+            alsoGoingLive: this.goingLiveAsStored(plan, stored, {
               mainStatus: mainRow.status,
               companion: prior,
             }),
-          ],
+            prior,
+          },
           caller,
           nameIn(document?.live ?? mainRow)
         ))
@@ -3689,30 +3694,80 @@ export class SinglePublishAllService extends BaseService {
   }
 
   /**
-   * What the promotion's gate would refuse, asked as the publish asks it, as
-   * blockers rather than a refusal. A refusal that names no field is not one
-   * the preview can report, so it is thrown as the publish would throw it.
+   * Refuse the publish unless everything it puts live may go: every pending change, and each
+   * language it puts live as stored, through the promotion's gate; and a shared change in each
+   * language that shows it (`assertSharedChangeAllowedWhereShown`). The one judgement the publish
+   * makes and its preview reports.
+   */
+  private async assertPublishMayGoAhead(
+    tx: TransactionContext,
+    plan: PublishPlan,
+    args: {
+      /** The main row as this transaction read it. */
+      lockedRow: Record<string, unknown>;
+      /** The pending changes, carrying the shared values the publish writes. */
+      pending: readonly PendingChange[];
+      /** Each language the publish puts live as it is stored. */
+      alsoGoingLive: ReadonlyArray<{
+        locale: string | null;
+        snapshot: unknown;
+      }>;
+      /** Each stored translation's status before the publish. */
+      prior: ReadonlyMap<string, string | null>;
+      options: PublishAllSingleLocalesOptions;
+      promoteGrants?: () => Promise<CallerGrants>;
+      promoteReads?: boolean;
+    }
+  ): Promise<void> {
+    await this.assertPendingChangesMayBePromoted(
+      tx,
+      plan,
+      args.lockedRow,
+      [...args.pending, ...args.alsoGoingLive],
+      args.options,
+      args.promoteGrants,
+      args.promoteReads
+    );
+    await this.assertSharedChangeAllowedWhereShown(tx, plan, {
+      lockedRow: args.lockedRow,
+      pending: args.pending,
+      prior: args.prior,
+      options: args.options,
+      promoteGrants: args.promoteGrants,
+      promoteReads: args.promoteReads,
+    });
+  }
+
+  /**
+   * What the publish's judgement would refuse (`assertPublishMayGoAhead`), asked as the publish
+   * asks it, as blockers rather than a refusal. A refusal that names no field is not one the
+   * preview can report, so it is thrown as the publish would throw it.
    */
   private async promotionBlockersOf(
     tx: TransactionContext,
     plan: PublishPlan,
     mainRow: Record<string, unknown>,
-    judged: ReadonlyArray<{ locale: string | null; snapshot: unknown }>,
+    judged: {
+      pending: readonly PendingChange[];
+      alsoGoingLive: ReadonlyArray<{
+        locale: string | null;
+        snapshot: unknown;
+      }>;
+      prior: ReadonlyMap<string, string | null>;
+    },
     caller: SharedFieldsCaller,
     name: (
       fields: readonly string[]
     ) => Promise<{ named: string[]; hidden: number }>
   ): Promise<PublishAllBlocker[]> {
     try {
-      await this.assertPendingChangesMayBePromoted(
-        tx,
-        plan,
-        mainRow,
-        judged,
-        caller.options,
-        caller.promoteGrants,
-        caller.promoteReads
-      );
+      await this.assertPublishMayGoAhead(tx, plan, {
+        lockedRow: mainRow,
+        ...judged,
+        options: caller.options,
+        promoteGrants: caller.promoteGrants,
+        promoteReads: caller.promoteReads,
+      });
       return [];
     } catch (error) {
       const issues = promotionIssuesOf(error);

@@ -258,6 +258,7 @@ import {
 } from "../../i18n/localization-source";
 import {
   keepsContentPerLanguage,
+  keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
 import {
@@ -833,7 +834,8 @@ export class SingleMutationService extends BaseService {
     documentId: string;
     savedBy: RequestActor;
   }): Promise<void> {
-    const perLanguage = publishesPerLanguage(args.meta);
+    // Whether each language keeps a status of its own, as the storage does.
+    const perLanguage = keepsStatusPerLanguageIn(args.meta);
     await settleLanguagesPutLive({
       document: {
         scopeKind: "single",
@@ -3173,7 +3175,7 @@ export class SingleMutationService extends BaseService {
           hasLifecycle: hasLifecycle(meta),
           fields: (meta.fields ?? []) as unknown as SharedPartOf["fields"],
           localized: meta.localized === true,
-          publishesPerLanguage: publishesPerLanguage(meta),
+          publishesPerLanguage: keepsStatusPerLanguageIn(meta),
           defaultLocale: this.localization?.defaultLocale,
         },
         body,
@@ -4193,6 +4195,19 @@ export class SingleMutationService extends BaseService {
         op: "publish" | "unpublish";
         permissionDenied: SingleResult | null;
       } | null = null;
+      // Whether the Single keeps any of its content per language, the answer its rules' language
+      // reads: read once here, before the transaction, for every shared check of this save.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
+      // One status for every language on content that differs by language: a status this write
+      // moves is every language's, so its rule is asked once in each language, told that one and
+      // all of them, and any refusal refuses the write, whether or not the save's own gate
+      // already asked it in the language the save names.
+      const configuredLanguages =
+        this.localization?.locales.map(language => language.code) ?? [];
+      const movesEveryLanguage =
+        keepsPerLanguage &&
+        !keepsStatusPerLanguageIn(singleMeta) &&
+        configuredLanguages.length > 0;
       // A write to every language that publishes is judged under the lock,
       // once for each language it puts live (below), not once here.
       if (
@@ -4206,8 +4221,23 @@ export class SingleMutationService extends BaseService {
         // A status-only write already asked this gate before its hooks ran;
         // where they left the action as it was, that answer stands, so a rule
         // is not asked twice about one write, its hooks run between.
-        const permissionDenied =
-          transitionOp === gate
+        const askTransition = () =>
+          checkSingleAccess({
+            slug,
+            operation: transitionOp,
+            user: options.user,
+            overrideAccess: options.overrideAccess,
+            trusted: options.trusted,
+            routeAuthorized: false,
+            rbacAccessControlService: this.rbacAccessControlService,
+            visitor: this.fieldRuleVisitor,
+            authenticatedScope: options.authenticatedScope,
+            logger: this.logger,
+          });
+        const permissionDenied = movesEveryLanguage
+          ? ((await askEachLanguage(configuredLanguages, askTransition))
+              ?.refusal ?? null)
+          : transitionOp === gate
             ? null
             : await checkSingleAccess({
                 slug,
@@ -4237,15 +4267,12 @@ export class SingleMutationService extends BaseService {
         }
       }
 
-      // Whether the Single keeps any of its content per language, the answer its rules' language
-      // reads: read once here, before the transaction, for every shared check of this save.
-      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
       // As a collection entry's save: a publish of one language that carries a shared change is
       // also asked as a publish of the shared part, told every language; the default language's
       // only while another language is live. Asked here, off the transaction's connection; used
       // under the lock only where the publish turns out to carry one. So is any publish of a
       // Single that keeps content per language but one status for every language
-      // (`publishesPerLanguage` false): one that leaves it live moves no status, yet a shared value
+      // (`keepsStatusPerLanguageIn` false): one that leaves it live moves no status, yet a shared value
       // it changes is every language's (judged under the lock, while the Single is live).
       const sharedPublishRefusal =
         singleHasStatus &&
@@ -4254,7 +4281,7 @@ export class SingleMutationService extends BaseService {
         !sweepAllLocales &&
         this.localization !== undefined &&
         ((singleMeta as { localized?: boolean }).localized === true ||
-          (keepsPerLanguage && !publishesPerLanguage(singleMeta)))
+          (keepsPerLanguage && !keepsStatusPerLanguageIn(singleMeta)))
           ? await withRuleLanguage(
               writeLanguagesFor(this.localization, EVERY_LOCALE),
               () =>
@@ -5302,12 +5329,16 @@ export class SingleMutationService extends BaseService {
             });
             const names = [...(await sharedChangedOver(document)), ...links];
             if (names.length === 0) return undefined;
+            // A field group the save patches is merged onto the instance it patches: the held
+            // change's, or, where none is held, the live one, so the change holds the whole
+            // instance a rule reads.
+            const { live } = await liveShared();
             // The document the promotion writes: its scalars over the held change's, its field
             // groups merged as the promotion merges them, never a patch laid over one whole.
             const values: Record<string, unknown> = {
               ...document,
               ...inFieldShape(namedFieldShapes(fieldConfigs), mainPayload),
-              ...promotedComponentsOver(document),
+              ...promotedComponentsOver({ ...live, ...document }),
               ...manyToManyLinks,
             };
             return Object.fromEntries(names.map(name => [name, values[name]]));
@@ -5413,7 +5444,7 @@ export class SingleMutationService extends BaseService {
             (!writesDefaultLanguage ||
               liveElsewhere ||
               // One status for every language: every language shows the Single while it is live.
-              (!publishesPerLanguage(singleMeta) &&
+              (!keepsStatusPerLanguageIn(singleMeta) &&
                 preRowMainStatus === "published")) &&
             (changesLiveShared ||
               (promotesHeldDraft && (await promotedDraftChangesShared())))
@@ -5856,11 +5887,9 @@ export class SingleMutationService extends BaseService {
             !(options.overrideAccess === true && !options.routeAuthorized)
           ) {
             // Every language shows the change where the Single has no lifecycle, or its languages
-            // keep no status of their own (`publishesPerLanguage`), as where it has no translations
-            // table to keep one in.
-            const everyLanguageShows =
-              !publishesPerLanguage(singleMeta) ||
-              companion?.hasStatus !== true;
+            // keep no status of their own, as where it has no translations table to keep one in
+            // (`keepsStatusPerLanguageIn`).
+            const everyLanguageShows = !keepsStatusPerLanguageIn(singleMeta);
             // The language this save's own rules were asked in: the one it names, where no
             // translations table holds a language of its own for the main row as well.
             const askedIn = this.localization
@@ -5906,6 +5935,12 @@ export class SingleMutationService extends BaseService {
                     assertDraftsMayBePromoted([{ locale, snapshot: shown }], {
                       ...promoteGate,
                       callerData: undefined,
+                      // The lifecycle's status only where the Single has one: without it, a
+                      // field of its own named `status` is judged as the save leaves it.
+                      status:
+                        (singleMeta as { status?: boolean }).status === true
+                          ? promoteGate.status
+                          : undefined,
                       fieldRulesOnly: true,
                       liveStoredFor: () => Promise.resolve(standing),
                     })

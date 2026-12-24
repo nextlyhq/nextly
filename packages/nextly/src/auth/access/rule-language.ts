@@ -29,7 +29,10 @@ import {
   EVERY_LOCALE,
   EVERY_TRANSLATION,
 } from "../../domains/i18n/locale-selector";
-import { keepsContentPerLanguageIn } from "../../domains/i18n/per-language-fields";
+import {
+  keepsContentPerLanguageIn,
+  keepsStatusPerLanguageIn,
+} from "../../domains/i18n/per-language-fields";
 import { contentDiffersByLanguage } from "../../domains/i18n/per-language-storage";
 import {
   resolveLocaleChain,
@@ -177,6 +180,8 @@ export function queryWriteLanguagesFor(
 interface DeclaredContent {
   slug: string;
   localized?: boolean;
+  /** Whether it has Draft/Published. */
+  status?: boolean;
   fields?: readonly { type: string }[];
 }
 
@@ -257,16 +262,17 @@ function declaredContentOf(
 
 /**
  * Whether publishing or taking down what `target` stores moves one language alone: only where
- * each language keeps a status of its own, which an entity marked translated does. One not marked
- * translated keeps one status for every language, even where its values differ by language
- * (`contentDiffersByLanguage`), so publishing it or taking it down in one language moves it in
- * every language. `undefined` where the configuration does not declare it.
+ * each language keeps a status of its own, as its storage does (`keepsStatusPerLanguageIn`): a
+ * document marked translated with a translations table to hold each language's status. One not
+ * marked translated, or marked translated with no such table, keeps one status for every
+ * language, even where its values differ by language, so publishing it or taking it down in one
+ * language moves it in every language. `undefined` where the configuration does not declare it.
  */
 function statusKeptByLanguage(target: AccessRuleTarget): boolean | undefined {
   if (target.kind === "component") return undefined;
   const declared = declaredContentOf(target, registeredContent());
   if (declared === undefined) return undefined;
-  return declared.localized === true;
+  return keepsStatusPerLanguageIn(declared);
 }
 
 /**
@@ -283,17 +289,21 @@ export function languagesOfContent(
   /**
    * The operation the rule judges, where one is: a publish or an unpublish of an entity whose
    * languages share one status moves every language (`statusKeptByLanguage`), so its rule is told
-   * every language whatever language the request names.
+   * every language as the languages it involves, whatever language the request names. The
+   * language it is asked in stays: a rule asked once in each language (`askEachLanguage`) still
+   * judges each, and one keyed on the language alone judges the language named.
    */
   operation?: string
 ): RuleLanguage {
+  if (storedByLanguage(target) === false) return everyLanguage();
   if (
     (operation === "publish" || operation === "unpublish") &&
     statusKeptByLanguage(target) === false
   ) {
-    return everyLanguage();
+    const every = everyLanguage().locales;
+    return every.length === 0 ? language : { ...language, locales: every };
   }
-  return storedByLanguage(target) === false ? everyLanguage() : language;
+  return language;
 }
 
 /** {@link readLanguagesFor}, on the site's registered configuration. */
