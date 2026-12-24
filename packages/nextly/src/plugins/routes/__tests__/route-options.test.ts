@@ -797,3 +797,35 @@ describe("what a route declares reaching it takes", () => {
     ).toBeNull();
   });
 });
+
+describe("a route's describe", () => {
+  it("is taken as a plain object of summary, body and response", () => {
+    expect(
+      validateRouteOptions(
+        route({
+          describe: {
+            summary: "Add an item.",
+            body: { type: "object" },
+            response: { type: "object" },
+          },
+        })
+      )
+    ).toBeNull();
+    expect(validateRouteOptions(route({ describe: {} }))).toBeNull();
+  });
+
+  it.each([
+    ["not an object", "a summary"],
+    ["an array", []],
+    ["a key it does not know", { summary: "x", example: {} }],
+    ["a summary that is not text", { summary: 3 }],
+    ["a body that is not an object", { body: "string" }],
+    ["a response that is an array", { response: [] }],
+  ])("is refused when it holds %s", (_case, given) => {
+    expect(
+      validateRouteOptions(
+        route({ describe: given as unknown as PluginRoute["describe"] })
+      )
+    ).toMatch(/^describe/);
+  });
+});

@@ -23,7 +23,9 @@ import { describe, expect, it } from "vitest";
 
 import { apiKeyPermissionSlugsFor } from "../../../domains/auth/api-key-policy";
 import { buildOpenApiDocument, openApiPath } from "../openapi";
+import { pluginOperationsOf, type DocumentedRoute } from "../plugin-operations";
 import type { RestEnvelope } from "../operation";
+import type { PluginRoute } from "../../../plugins/routes/route-types";
 import { DECLARED_OPERATIONS } from "../declared";
 import { REST_OPERATIONS } from "../table";
 
@@ -388,5 +390,156 @@ describe("the REST operations' OpenAPI document", () => {
         expect(responses["5XX"]?.$ref).toBe("#/components/responses/Failed");
       }
     }
+  });
+});
+
+describe("the plugin routes in the document", () => {
+  const handler = () => new Response("ok");
+
+  /** A route of the `acme` plugin, at the path it is served at. */
+  function acme(
+    fullPath: string,
+    route: Partial<PluginRoute> & Pick<PluginRoute, "method">,
+    mount: "plugin" | "root" = "plugin"
+  ): DocumentedRoute {
+    return {
+      pluginName: "acme",
+      method: route.method,
+      fullPath,
+      mount,
+      route: { path: fullPath, handler, ...route },
+    };
+  }
+
+  const ROUTES: DocumentedRoute[] = [
+    acme("/plugins/acme/items", { method: "GET", public: true }),
+    acme("/plugins/acme/items", {
+      method: "POST",
+      requiredPermission: "create-acme-items",
+      describe: {
+        summary: "Add an item to the catalogue.",
+        body: {
+          type: "object",
+          required: ["name"],
+          properties: { name: { type: "string" } },
+        },
+        response: {
+          type: "object",
+          properties: { id: { type: "string" } },
+        },
+      },
+    }),
+    acme("/plugins/acme/items/:id", {
+      method: "GET",
+      requiredPermission: () => Promise.resolve("read-acme-items"),
+    }),
+    acme("/plugins/acme/items/:id", { method: "PATCH", checksAccess: true }),
+    acme("/plugins/acme/items/:id", { method: "DELETE", siteWide: false }),
+    acme("/plugins/acme/me", {
+      method: "GET",
+      principal: { kind: "acme:member" },
+    }),
+    acme("/plugins/acme/welcome", {
+      method: "GET",
+      principal: { kind: "acme:member", required: false },
+    }),
+    acme("/feeds/acme", { method: "GET", public: true }, "root"),
+    // A value where core has a word (`/collections/schema/…`): it takes words core declines.
+    acme("/collections/:x/stats", { method: "GET", public: true }, "root"),
+    // Core reads every collection name here first, so this is never asked.
+    acme(
+      "/collections/special/entries",
+      { method: "GET", public: true },
+      "root"
+    ),
+  ];
+  const operations = pluginOperationsOf(ROUTES);
+  const withPlugins = buildOpenApiDocument(
+    [...DECLARED_OPERATIONS, ...operations],
+    { version: "0.0.0" }
+  );
+  const pluginPaths = withPlugins.paths as Operations;
+  const at = (verb: string, path: string) =>
+    pluginPaths[path]?.[verb.toLowerCase()];
+
+  it("is a valid OpenAPI 3.1 document with every plugin route in it", () => {
+    expect(validate(withPlugins) ? [] : validate.errors).toEqual([]);
+  });
+
+  it("lists each route with its method, path, plugin and mount as declared, and nothing more", () => {
+    expect(operations).toHaveLength(ROUTES.length - 1);
+    for (const [verb, path, mount] of [
+      ["GET", "/plugins/acme/items", "plugin"],
+      ["POST", "/plugins/acme/items", "plugin"],
+      ["GET", "/plugins/acme/items/{id}", "plugin"],
+      ["PATCH", "/plugins/acme/items/{id}", "plugin"],
+      ["DELETE", "/plugins/acme/items/{id}", "plugin"],
+      ["GET", "/plugins/acme/me", "plugin"],
+      ["GET", "/plugins/acme/welcome", "plugin"],
+      ["GET", "/feeds/acme", "root"],
+      ["GET", "/collections/{x}/stats", "root"],
+    ] as const) {
+      const entry = at(verb, path);
+      expect(entry?.tags, `${verb} ${path}`).toEqual(["acme"]);
+      expect(entry?.["x-nextly-mount"], `${verb} ${path}`).toBe(mount);
+    }
+    expect(
+      (
+        at("GET", "/plugins/acme/items/{id}")?.parameters as { name: string }[]
+      ).map(parameter => parameter.name)
+    ).toEqual(["id"]);
+    // A root route core answers every request of is not in the document.
+    expect(at("GET", "/collections/special/entries")).toBeUndefined();
+  });
+
+  it("documents each route's auth mode as declared", () => {
+    expect(at("GET", "/plugins/acme/items")?.security).toEqual([{}]);
+    // A fixed permission, written back exactly as declared.
+    expect(at("POST", "/plugins/acme/items")?.["x-nextly-permission"]).toBe(
+      "create-acme-items"
+    );
+    // A permission decided when called, and a route that checks its caller itself: both behind a
+    // signed-in caller, and both listed as checked when called.
+    for (const verb of ["GET", "PATCH"]) {
+      const entry = at(verb, "/plugins/acme/items/{id}");
+      expect(entry?.security, verb).toEqual([{ session: [] }, { apiKey: [] }]);
+      expect(entry?.["x-nextly-permission"], verb).toBe("checked when called");
+    }
+    expect(at("DELETE", "/plugins/acme/items/{id}")?.security).toEqual([
+      { session: [] },
+      { apiKey: [] },
+    ]);
+    // The plugin's own kind of person, with a scheme of its own; a route that does not require
+    // one admits a request with none too.
+    expect(at("GET", "/plugins/acme/me")?.security).toEqual([
+      { "principal.acme.member": [] },
+    ]);
+    expect(at("GET", "/plugins/acme/welcome")?.security).toEqual([
+      { "principal.acme.member": [] },
+      {},
+    ]);
+    const schemes = (withPlugins.components as { securitySchemes: object })
+      .securitySchemes as Record<string, unknown>;
+    expect(Object.keys(schemes)).toContain("principal.acme.member");
+  });
+
+  it("carries what a plugin describes of a route, and only names the answer of one it does not", () => {
+    const described = at("POST", "/plugins/acme/items");
+    expect(described?.summary).toBe("Add an item to the catalogue.");
+    expect(JSON.stringify(described?.requestBody)).toContain(
+      '"required":["name"]'
+    );
+    const answer = (
+      described?.responses as Record<string, { content?: unknown }>
+    )["2XX"];
+    expect(JSON.stringify(answer?.content)).toContain('"id"');
+    const undescribed = (
+      at("GET", "/plugins/acme/items")?.responses as Record<
+        string,
+        { content?: unknown }
+      >
+    )["2XX"];
+    expect(undescribed?.content).toBeUndefined();
+    expect(at("GET", "/plugins/acme/items")?.requestBody).toBeUndefined();
   });
 });

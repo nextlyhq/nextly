@@ -988,6 +988,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PluginRouteCaller (type)",
   "PluginRouteCanOptions (type)",
   "PluginRouteContext (type)",
+  "PluginRouteDescription (type)",
   "PluginRouteHandler (type)",
   "PluginRouteIdentity (type)",
   "PluginRouteLimitKey (type)",
