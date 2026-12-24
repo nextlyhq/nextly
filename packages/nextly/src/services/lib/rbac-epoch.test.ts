@@ -882,3 +882,42 @@ describe("a bump a core transaction could not write", () => {
     expect(epochIsTrustworthy()).toBe(true);
   });
 });
+
+/**
+ * A process with no adapter registered (one that has not registered its services, or a unit run
+ * without a database) holds no transaction: the epoch is refreshed and bumped as it is outside one,
+ * and that read meets the missing adapter itself. So a refresh answers as an unreadable store does,
+ * and a bump stays owed, which no cached answer outlasts.
+ */
+describe("the epoch with no adapter registered", () => {
+  beforeEach(() => {
+    resetEpochForTests();
+    vi.useFakeTimers();
+    container.clear();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetEpochForTests();
+  });
+
+  it("refreshes as an unreadable store does, and reports it", async () => {
+    const said: string[] = [];
+    const previous = getAuthLogger();
+    setAuthLogger({ log: (_level, event) => said.push(String(event.message)) });
+
+    const epoch = await refreshEpoch();
+    setAuthLogger(previous);
+
+    expect(epoch).toBe(currentEpoch());
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("unreadable");
+  });
+
+  it("keeps a bump owed, so no cached answer is served after it", async () => {
+    await bumpEpoch();
+
+    expect(epochIsTrustworthy()).toBe(false);
+    expect(stampIsCurrent(currentEpoch())).toBe(false);
+  });
+});

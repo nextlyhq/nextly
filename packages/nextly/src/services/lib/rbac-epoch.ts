@@ -43,6 +43,7 @@ import { eq, sql } from "drizzle-orm";
 
 import { onFlowTransactionPart } from "../../database/flow-transaction-part";
 import { container } from "../../di/container";
+import { registeredAdapter } from "../../di/registered-adapter";
 import { getAuthLogger } from "../../lib/logger";
 import { RBAC_EPOCH_ROW_ID, rbacEpochTables } from "../../schemas/rbac-epoch";
 import { coalesce } from "../../shared/lib/coalesce";
@@ -251,10 +252,12 @@ function adapter(): DrizzleAdapter {
 
 /**
  * Whether the calling flow is inside a transaction on the adapter. An adapter
- * that can't say (a stand-in with only the query surface) is taken as not.
+ * that can't say (a stand-in with only the query surface), or none registered
+ * (`registeredAdapter`), is taken as not: the epoch is then refreshed as it is
+ * outside one, and that read meets the missing adapter itself.
  */
 function inTransaction(): boolean {
-  return transactionOpenOn(adapter);
+  return transactionOpenOn(registeredAdapter);
 }
 
 /**
@@ -262,7 +265,7 @@ function inTransaction(): boolean {
  * (`readsRoutedOn`, as a plugin's `ctx.db.transaction` routes them).
  */
 function readsRouted(): boolean {
-  return readsRoutedOn(adapter);
+  return readsRoutedOn(registeredAdapter);
 }
 
 function executor(): EpochExecutor {

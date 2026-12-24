@@ -23,9 +23,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 
-import { container } from "../../di/container";
+import { registeredAdapter } from "../../di/registered-adapter";
 import { readsRoutedOn } from "../../shared/lib/read-transaction-scope";
-
 import type { AuthenticatedScope } from "../authenticated-scope";
 
 import type { RuleFilter } from "./rule-answer";
@@ -198,9 +197,7 @@ export function routeVerdictFor(
  * answer was read from, and the request goes on after it.
  */
 function readsRouted(): boolean {
-  return readsRoutedOn(() =>
-    container.has("adapter") ? container.get<object>("adapter") : undefined
-  );
+  return readsRoutedOn(registeredAdapter);
 }
 
 /**

@@ -30,6 +30,7 @@ import { isDatabaseBusy } from "../../database/errors";
 import { onFlowTransactionPart } from "../../database/flow-transaction-part";
 import { env, getDialectTables } from "../../database/index";
 import { container } from "../../di/container";
+import { registeredAdapter } from "../../di/registered-adapter";
 import {
   PUBLIC_ROLE_SLUG,
   publicRoleMade,
@@ -121,7 +122,9 @@ function rbacQuery(executor?: unknown): RbacQueryExecutor {
  * pool and its caches answer as before.
  */
 function executorInScope(executor?: unknown): unknown {
-  if (executor !== undefined || !readsRoutedOn(getAdapter)) return executor;
+  if (executor !== undefined || !readsRoutedOn(registeredAdapter)) {
+    return executor;
+  }
   return readExecutorOfView(adapterForReads(getAdapter()));
 }
 
@@ -1424,7 +1427,7 @@ async function publishRetirement(): Promise<void> {
   // the pool, never inside that transaction, whose connection a pool of one
   // would wait for and whose rollback would leave them done for a change that
   // never happened.
-  if (readsRoutedOn(getAdapter)) {
+  if (readsRoutedOn(registeredAdapter)) {
     void afterCommit(getAdapter(), () => publishRetirement());
     return;
   }

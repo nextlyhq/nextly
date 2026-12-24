@@ -46,27 +46,27 @@ export async function onFlowTransactionPart<T>(
   adapter: Pick<DrizzleAdapter, "transaction" | "getCapabilities">,
   work: (tx: TransactionContext) => Promise<T>
 ): Promise<PartOutcome<T>> {
-  const dialect = adapter.getCapabilities().dialect as SupportedDialect;
+  const dialect: SupportedDialect = adapter.getCapabilities().dialect;
   return adapter.transaction(async tx => {
     parts += 1;
     const name = `nextly_part_${parts}`;
-    const { savepoint, rollbackToSavepoint, releaseSavepoint } = tx;
+    // Each called on `tx`, so it runs as the context's own method.
     const isolated =
-      savepoint !== undefined &&
-      rollbackToSavepoint !== undefined &&
-      releaseSavepoint !== undefined;
-    if (isolated) await savepoint.call(tx, name);
+      tx.savepoint !== undefined &&
+      tx.rollbackToSavepoint !== undefined &&
+      tx.releaseSavepoint !== undefined;
+    if (isolated) await tx.savepoint?.(name);
     try {
       const value = await work(tx);
-      if (isolated) await releaseSavepoint.call(tx, name);
+      if (isolated) await tx.releaseSavepoint?.(name);
       return { ok: true, value } as const;
     } catch (error) {
       if (dialect === "mysql" && isRetryableConflict(dialect, error)) {
         throw error;
       }
       if (isolated) {
-        await rollbackToSavepoint.call(tx, name);
-        await releaseSavepoint.call(tx, name);
+        await tx.rollbackToSavepoint?.(name);
+        await tx.releaseSavepoint?.(name);
       }
       return { ok: false, error } as const;
     }
