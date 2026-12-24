@@ -24,6 +24,7 @@ import { describe, expect, it } from "vitest";
 import { apiKeyPermissionSlugsFor } from "../../../domains/auth/api-key-policy";
 import { buildOpenApiDocument, openApiPath } from "../openapi";
 import type { RestEnvelope } from "../operation";
+import { DECLARED_OPERATIONS } from "../declared";
 import { REST_OPERATIONS } from "../table";
 
 /**
@@ -61,7 +62,11 @@ const validate = new Ajv2020({ strict: false, allErrors: true }).compile(
   OAS_31_SCHEMA
 );
 
-const document = buildOpenApiDocument(REST_OPERATIONS, { version: "0.0.0" });
+// Every declared operation: the general router's, the auth router's, the media routes' and the
+// health check's.
+const document = buildOpenApiDocument(DECLARED_OPERATIONS, {
+  version: "0.0.0",
+});
 
 type Operations = Record<string, Record<string, Record<string, unknown>>>;
 const paths = document.paths as Operations;
@@ -89,7 +94,7 @@ describe("the REST operations' OpenAPI document", () => {
   });
 
   it("lists every operation not marked internal, and none that is", () => {
-    for (const operation of REST_OPERATIONS) {
+    for (const operation of DECLARED_OPERATIONS) {
       const entry = documented(operation.verb, operation.path);
       if (operation.internal === true) {
         expect(
@@ -108,7 +113,8 @@ describe("the REST operations' OpenAPI document", () => {
       0
     );
     expect(listed).toBe(
-      REST_OPERATIONS.filter(operation => operation.internal !== true).length
+      DECLARED_OPERATIONS.filter(operation => operation.internal !== true)
+        .length
     );
   });
 
@@ -332,6 +338,45 @@ describe("the REST operations' OpenAPI document", () => {
       }
     ).properties.error.properties.code;
     expect(code.examples).toContain("NOT_FOUND");
+  });
+
+  it("lists the auth, media and health routes on the mounts that serve them", () => {
+    const servers = (verb: string, path: readonly string[]) =>
+      (documented(verb, path)?.servers as { url: string }[] | undefined)?.map(
+        server => server.url
+      );
+    // The public mount alone, both, the gated alone, and the admin's API by default.
+    expect(servers("GET", ["health"])).toEqual(["/api"]);
+    expect(servers("GET", ["media", ":mediaId"])).toEqual([
+      "/admin/api",
+      "/api",
+    ]);
+    expect(servers("DELETE", ["media", ":mediaId"])).toEqual(["/admin/api"]);
+    expect(servers("POST", ["auth", "login"])).toBeUndefined();
+  });
+
+  it("describes a file's bytes, a HEAD's empty answer, and what a handler-judged write needs", () => {
+    const bytes = documented("GET", ["media", ":mediaId", "raw"])
+      ?.responses as Record<string, { content?: Record<string, unknown> }>;
+    expect(Object.keys(bytes["2XX"]?.content ?? {})).toEqual([
+      "application/octet-stream",
+    ]);
+    expect(bytes["3XX"]).toBeDefined();
+    const head = documented("HEAD", ["health"])?.responses as Record<
+      string,
+      { content?: unknown }
+    >;
+    expect(head["2XX"]).toBeDefined();
+    expect(head["2XX"]?.content).toBeUndefined();
+    // The router asks a handler-judged route for no credential; the write says how it is held
+    // to this site.
+    const refresh = documented("POST", ["auth", "refresh"]);
+    expect(refresh?.security).toEqual([{}]);
+    expect(refresh?.["x-nextly-checked-by-handler"]).toBe(true);
+    expect(refresh?.["x-nextly-csrf"]).toBe("origin");
+    expect(documented("POST", ["auth", "login"])?.["x-nextly-csrf"]).toBe(
+      "token"
+    );
   });
 
   it("answers every refusal with the one error envelope", () => {

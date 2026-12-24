@@ -159,10 +159,13 @@ export {
   type OpenApiDocumentOptions,
 } from "./api/rest-operations/openapi";
 export type {
+  DeclaredOperation,
   RestAuth,
   RestEnvelope,
+  RestMount,
   RestOperation,
   RestStability,
   RestVerb,
 } from "./api/rest-operations/operation";
 export { REST_OPERATIONS } from "./api/rest-operations/table";
+export { DECLARED_OPERATIONS } from "./api/rest-operations/declared";
