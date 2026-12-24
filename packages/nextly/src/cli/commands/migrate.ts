@@ -366,6 +366,10 @@ import { provisionUserFieldStorage } from "../../domains/users/services/provisio
 import { UserExtSchemaService } from "../../domains/users/services/user-ext-schema-service";
 import { UserFieldDefinitionService } from "../../domains/users/services/user-field-definition-service";
 import { NextlyError, describeError } from "../../errors";
+import {
+  type DeclaredSingle,
+  strandedDropReason,
+} from "../../init/underscored-single-columns";
 import { configWatchAllowed } from "../../runtime/hmr-listener";
 import { getCoreTableNames } from "../../schemas/core-schema";
 import type { UserConfig } from "../../users/config/types";
@@ -1129,6 +1133,9 @@ export async function runMigrate(
           refuseDatabaseBehind: true,
           knownJunctions: resolvedSchema.knownJunctions,
           declared,
+          // The configuration's Singles, plugins' folded in: a file's drop of one's column an
+          // earlier release made under the wrong name is listed with why.
+          declaredSingles: configResult.config.singles,
           // What the core upgrade deletes is judged with the files' deletions,
           // by the run's one consent (`--accept-data-loss`, with
           // NEXTLY_ALLOW_CORE_DESTRUCTIVE honoured as deprecated for Nextly's own
@@ -1575,6 +1582,12 @@ export interface MigrateCoreDeps {
   knownJunctions?: ReadonlySet<string>;
   /** What the declared schema names, which old Builder files are judged against. */
   declared?: DeclaredNames;
+  /**
+   * The Singles the configuration declares. A pending file's drop of one's column an earlier
+   * release made under the wrong name is listed, and refused, with why (`strandedDropReason`).
+   * Absent, every drop is listed as it is.
+   */
+  declaredSingles?: readonly DeclaredSingle[];
   /**
    * The database's default language, which a file's answers are judged against
    * (`refuseAnswersInAnotherLanguage`). Absent, the one Settings stores, or the implicit one.
@@ -4703,6 +4716,9 @@ async function judgeFileDeletions(
       sources.set(deletion, source);
     }
   }
+  // A file's drop of a declared Single's column an earlier release made under the wrong name
+  // carries why, so the listing and the refusal name it as the development push does.
+  const reasonOf = strandedDropReason(deps.declaredSingles, deps.dialect);
   for (const { unit, deletions } of await pendingRunDeletions(
     units,
     deps.db,
@@ -4712,7 +4728,9 @@ async function judgeFileDeletions(
     true
   )) {
     const source = deletionSource(unit.label, unit.text);
-    for (const deletion of deletions) sources.set(deletion, source);
+    for (const deletion of deletions) {
+      sources.set(withDropReason(deletion, reasonOf), source);
+    }
   }
   // A refusal, or a no at the terminal (`DATA_LOSS_DECLINED`, exit 1),
   // throws before anything changes.
@@ -5110,6 +5128,22 @@ async function pendingRunDeletions(
           ...(retires === undefined ? {} : { retires }),
         });
   return units.map((unit, at) => ({ unit, deletions: perUnit[at] ?? [] }));
+}
+
+/**
+ * A column drop with what `reasonOf` knows of its column as its reason, where it has no reason
+ * yet and `reasonOf` says anything; every other deletion as it is. The reason only explains: the
+ * deletion's key, which the consent and an agreement match by, does not read it.
+ */
+function withDropReason(
+  deletion: Deletion,
+  reasonOf: (table: string, column: string) => string | undefined
+): Deletion {
+  if (deletion.kind !== "column" || deletion.reason !== undefined) {
+    return deletion;
+  }
+  const reason = reasonOf(deletion.table, deletion.column);
+  return reason === undefined ? deletion : { ...deletion, reason };
 }
 
 /**
