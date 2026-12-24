@@ -841,6 +841,26 @@ function toNotificationScope(scope: MigrationJournalScope): MigrationScope {
   return { kind: scope.kind, slug: scope.slug };
 }
 
+/**
+ * The plugins the running configuration lists, as one push reads them (`getActiveConfiguredPlugins`):
+ * as published, for the check of what the push removes, which reads no plugin as gone where no
+ * configuration is published yet; as a list, empty in that case, for what the push keeps of each
+ * plugin's elements (`kept-elements.ts`), which keeps a plugin's elements when it is not listed;
+ * and as the cache key's part.
+ */
+function pushConfiguredPlugins(): {
+  configured: ReadonlySet<string> | undefined;
+  listed: ReadonlySet<string>;
+  cacheKey: string[] | null;
+} {
+  const configured = getActiveConfiguredPlugins();
+  return {
+    configured,
+    listed: configured ?? new Set<string>(),
+    cacheKey: configured === undefined ? null : [...configured].sort(),
+  };
+}
+
 export class PushSchemaPipeline {
   constructor(
     private deps: PushSchemaPipelineDeps,
@@ -902,7 +922,8 @@ export class PushSchemaPipeline {
     const extensions = getActiveExtensionSchema(dialect);
     // Every plugin the configuration lists, published with the schema: which owners still have
     // their parts, read once for the whole push (`kept-elements.ts`, `removed-elements.ts`).
-    const configuredPlugins = getActiveConfiguredPlugins();
+    const plugins = pushConfiguredPlugins();
+    const configuredPlugins = plugins.configured;
     const scope = computeJournalScope(
       source,
       args.uiTargetSlug,
@@ -950,7 +971,7 @@ export class PushSchemaPipeline {
       desired: args.desired,
       extensions: extensions?.fingerprint ?? null,
       withheld: currentWithheldScopeFields(),
-      configuredPlugins: [...configuredPlugins].sort(),
+      configuredPlugins: plugins.cacheKey,
     };
     const cachedSnapshot = getCachedSnapshot();
     if (cachedSnapshot !== undefined && dequal(cacheKey, cachedSnapshot)) {
@@ -1211,7 +1232,7 @@ export class PushSchemaPipeline {
           db,
           dialect,
           schema: extensions,
-          configuredPlugins,
+          configuredPlugins: plugins.listed,
           managedTables: managedTableNames,
           live: liveSnapshot,
           record: true,

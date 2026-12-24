@@ -29,7 +29,8 @@
  * data-loss consent. One that also stands on another column is still refused, and so is a key from
  * the plugin's own table into a removed column, which is on a table the change does not touch.
  * SQLite cannot drop a column while an index stands on it, so there a migration file must also be
- * one the history vouches for to drop the index first, and anything else is refused
+ * one the history vouches for to drop the index first, and anything else is refused, as is a file
+ * whose recorded drop would reach an index of that name standing anywhere else on the database
  * (`going-indexes.ts`).
  *
  * An element another owner keeps elsewhere on a table the change keeps does not stop it.
@@ -60,6 +61,7 @@ import {
   readIndexUniqueness,
   readReferencingKeys,
   readReferencingTables,
+  readSqliteIndexNamed,
   type ReferencingKey,
 } from "../pipeline/live-table-facts";
 import {
@@ -80,6 +82,7 @@ import {
 } from "./dependent-elements";
 import {
   refuseCompanionGoingIndexes,
+  refuseMisplacedGoingIndexDrops,
   refuseUnhandledGoingIndexes,
   type FileHistory,
   type GoingWithColumn,
@@ -730,6 +733,17 @@ export async function refuseRunRemovingOthersElements(args: {
       going,
       statements: file.statements,
       history: file.history,
+    });
+    // And each drop of such an index the file's snapshot records reaches only the index it was
+    // written for: SQLite drops an index of that name wherever it stands on this database.
+    await refuseMisplacedGoingIndexDrops({
+      dialect: args.dialect,
+      entity,
+      drops: file.history?.drops ?? [],
+      standing: name =>
+        readingOthersElements(entity, () =>
+          readSqliteIndexNamed(args.db, name)
+        ),
     });
   }
 }

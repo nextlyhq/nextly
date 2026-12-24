@@ -1,9 +1,13 @@
 /**
  * Where a migration file drops an index of a plugin no longer in the configuration that goes with
- * the column the file removes, when the history does not record the index: after every statement
- * the caller leads the file with (a field move's checks), before the column's drop, and only where
- * the index stands when the file runs. Its way down makes the index again once the column is back.
+ * the column the file removes, when the history does not record the index. On SQLite, which
+ * refuses to drop a column an index stands on: after every statement the caller leads the file with
+ * (a field move's checks), before the column's drop, and only where the index stands when the file
+ * runs, with the index's table and column recorded in the snapshot for `nextly migrate` to check.
+ * PostgreSQL and MySQL drop the index with its column, so there the file names it nowhere. The way
+ * down brings the column back without the index, as the history before the file has it.
  */
+import { readdirSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,31 +89,45 @@ describe.each(DIALECTS)(
 
     const at = (sql: string, what: RegExp) => sql.search(what);
 
+    /** The snapshot `migrate:create` wrote beside the file of `step`. */
+    async function snapshotOf(step: number) {
+      const name = readdirSync(join(dir, "meta")).find(file =>
+        file.includes(`step_${step}`)
+      );
+      return JSON.parse(
+        await readFile(join(dir, "meta", name ?? ""), "utf-8")
+      ) as Record<string, unknown>;
+    }
+
     it.each([false, true])(
-      "drops it after the caller's first statements and before the column, unique: %s",
+      dialect === "sqlite"
+        ? "drops it after the caller's first statements and before the column, only where it stands, unique: %s"
+        : "leaves it to the column's drop, naming it nowhere, unique: %s",
       async unique => {
         await written(1, true);
 
         const { upSql, downSql } = await written(2, false, [going(unique)]);
 
+        // The way down brings the column back without it, as the history before the file has it.
+        expect(downSql).toMatch(/ADD[^;]*code/i);
+        expect(downSql).not.toContain(INDEX);
+        if (dialect !== "sqlite") {
+          // The database drops it with its column: the file says nothing of it, and records none.
+          expect(upSql).not.toContain(INDEX);
+          expect(upSql).toMatch(/DROP COLUMN[^;]*code/i);
+          expect((await snapshotOf(2)).goingIndexDrops).toBeUndefined();
+          return;
+        }
         const drop = at(upSql, new RegExp(`DROP INDEX[^;]*${INDEX}`));
         const column = at(upSql, /DROP COLUMN[^;]*code/i);
         expect(drop, upSql).toBeGreaterThan(at(upSql, new RegExp(STOP)));
         expect(drop, upSql).toBeLessThan(column);
         // Only where it stands when the file runs: a database may not hold it.
-        if (dialect === "mysql") {
-          expect(upSql).toContain("information_schema.STATISTICS");
-        } else {
-          expect(upSql).toMatch(
-            new RegExp(`DROP INDEX IF EXISTS [^;]*${INDEX}`)
-          );
-        }
-        // The way down makes it again once the column is back.
-        const made = at(
-          downSql,
-          new RegExp(`CREATE ${unique ? "UNIQUE " : ""}INDEX[^;]*${INDEX}`)
-        );
-        expect(made, downSql).toBeGreaterThan(at(downSql, /ADD[^;]*code/i));
+        expect(upSql).toMatch(new RegExp(`DROP INDEX IF EXISTS [^;]*${INDEX}`));
+        // Where it was found, for `nextly migrate` to check an index of that name stands there.
+        expect((await snapshotOf(2)).goingIndexDrops).toEqual([
+          { table: "dc_gid_posts", index: INDEX, column: "code" },
+        ]);
       }
     );
 
@@ -127,6 +145,7 @@ describe.each(DIALECTS)(
 
       // Dropped once, by the generated statement, and not by a guarded drop beside it.
       expect(upSql).not.toContain("information_schema.STATISTICS");
+      expect((await snapshotOf(2)).goingIndexDrops).toBeUndefined();
       expect(upSql).not.toMatch(
         new RegExp(`DROP INDEX[^;]*${name}[\\s\\S]*DROP INDEX[^;]*${name}`)
       );

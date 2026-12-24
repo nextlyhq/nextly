@@ -613,15 +613,23 @@ owner removes it first. Once the plugin is out of the config it cannot, so an
 index of its, unique or not, that stands on that column alone goes with the
 column. The development push, `nextly migrate:create` and `nextly migrate`
 name it, with its plugin, in the data-loss consent; a Schema Builder save's
-review asks about the field. Where the history does not record the index (a
-development push made it), the file `nextly migrate:create` writes drops it
-before the column, only where it stands, and makes it again on the way down.
-A departed plugin's index that also stands on another column, and a foreign
-key from the plugin's own table into the column, are still refused.
+review asks about the field. The way down brings the column back without the
+index. A departed plugin's index that also stands on another column, and a
+foreign key from the plugin's own table into the column, are still refused.
 
-PostgreSQL and MySQL drop such an index with its column. SQLite cannot drop a
-column an index stands on, so on SQLite `nextly migrate` runs the removal only
-from a file `nextly migrate:create` (or a Schema Builder save) wrote and that
+PostgreSQL and MySQL drop such an index with its column, so the file names it
+nowhere. SQLite cannot drop a column an index stands on: where the history
+does not record the index (a development push made it), the file
+`nextly migrate:create` writes on SQLite drops it before the column, only where
+an index of that name stands, and its snapshot records the table and column it
+stood on. SQLite names an index once for the whole database, so where an
+index of that name stands on another table or column, `nextly migrate` refuses
+the run before its first file
+([`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed)): give
+that index another name on that database, then run `nextly migrate` again.
+
+On SQLite, `nextly migrate` also runs the removal only from a file
+`nextly migrate:create` (or a Schema Builder save) wrote and that
 nobody has edited since, as its snapshot's hash shows, and only where the
 history before it records the index or the file drops it as the generator
 writes the drop. Any other file removing such a column, a correct hand-written

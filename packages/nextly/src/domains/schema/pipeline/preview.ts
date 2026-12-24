@@ -170,8 +170,9 @@ export async function previewDesiredSchema(
     db,
     dialect,
     schema: extensions,
-    // The plugins the configuration lists, as the apply reads them, so the preview keeps what it keeps.
-    configuredPlugins: getActiveConfiguredPlugins(),
+    // The plugins the configuration lists, as the apply reads them, so the preview keeps what it
+    // keeps: none before a configuration is published, as the apply reads it.
+    configuredPlugins: getActiveConfiguredPlugins() ?? new Set<string>(),
     managedTables: desiredSchemaTableNames(desired, extensions),
     live: liveSnapshot,
     record: false,

@@ -21,15 +21,15 @@
  *   the snapshot does not, and a table the file renames or drops takes its elements with it, where
  *   its rows no longer name them.
  * - No statement of the file names it: a file written by hand that drops or renames it is judged whole.
- *   One exception, judged as `nextly migrate`'s SQLite check of a going index judges a file
- *   (`going-indexes.ts`), from the file's hash and snapshots and never by reading its SQL: an index
- *   on one column the file's snapshots say it removes, where the file is the generator's text,
- *   unedited, and holds exactly the statements the generator drops such an index with where the
- *   history does not record it (`going-index-drops.ts`). The index goes with its column; the file's
- *   snapshots describe neither, so the database that holds it, and one that does not, both stand
- *   where the file's history says. Such an index is left out with no owner row too: the file's DOWN
- *   makes it again once its column is back, without the row the UP retired, and the file applied
- *   again drops it as before.
+ *   One exception, on SQLite, the one dialect whose file drops such an index itself, judged as
+ *   `nextly migrate`'s SQLite check of a going index judges a file (`going-indexes.ts`), from the
+ *   file's hash and snapshots and never by reading its SQL: an index on one column the file's
+ *   snapshots say it removes, where the file is the generator's text, unedited, and holds exactly
+ *   the statements the generator drops such an index with where the history does not record it
+ *   (`going-index-drops.ts`). The index goes with its column; the file's snapshots describe neither,
+ *   so the database that holds it, and one that does not, both stand where the file's history says.
+ *   Such an index is left out with no owner row too, as on a database where it was made by hand.
+ *   PostgreSQL and MySQL drop the index with its column, and their file names it nowhere.
  *
  * @module domains/schema/ownership/recorded-drift
  */
@@ -108,10 +108,10 @@ function columnsIn(snapshot: NextlySchemaSnapshot, table: string): Set<string> {
 
 /**
  * Whether the file drops the live index on `table` as the generator drops one that goes with the
- * column it alone stands on (`goingIndexStatements`): the index stands on one column, which the
- * file's snapshot before describes and its snapshot after does not, the file is the generator's
- * text, unedited, and it holds that drop exactly (`holdsGeneratedDrop`). Nothing is read of the
- * file's other statements.
+ * column it alone stands on (`goingIndexStatements`): on SQLite, the one dialect the generator
+ * writes such a drop for, the index stands on one column, which the file's snapshot before
+ * describes and its snapshot after does not, the file is the generator's text, unedited, and it
+ * holds that drop exactly (`holdsGeneratedDrop`). Nothing is read of the file's other statements.
  */
 function droppedWithItsColumn(args: {
   table: TableSpec;
@@ -123,6 +123,7 @@ function droppedWithItsColumn(args: {
   dialect: SupportedDialect;
 }): boolean {
   const { table, element } = args;
+  if (args.dialect !== "sqlite") return false;
   if (!args.generated || element.kind !== "index") return false;
   const index = table.indexes?.find(each => each.name === element.name);
   const column = index?.columns.length === 1 ? index.columns[0] : undefined;
@@ -191,8 +192,8 @@ export function withoutRecordedPluginElements(args: {
             (!namesIdentifier(statements, element.name) ||
               dropsAsGenerated(element))
         ),
-        // An index the file drops as a generated file drops one going with its column, whose row
-        // is gone: a run of the file's DOWN made it again without the row the UP retired.
+        // An index the file drops as a generated file drops one going with its column, with no
+        // row naming it: one made by hand on this database.
         ...(table.indexes ?? [])
           .map(index => ({ kind: "index" as const, name: index.name }))
           .filter(

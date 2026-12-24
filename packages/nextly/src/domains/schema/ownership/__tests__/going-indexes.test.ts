@@ -30,11 +30,13 @@ import type { NextlySchemaSnapshot } from "../../pipeline/diff/types";
 import {
   holdsGeneratedDrop,
   isGeneratedText,
+  refuseMisplacedGoingIndexDrops,
   refuseUnhandledGoingIndexes,
   runFileHistories,
   unhandledGoingIndexes,
   type FileHistory,
   type GoingWithColumn,
+  type StandingIndex,
 } from "../going-indexes";
 
 const TABLE = "dc_posts";
@@ -189,6 +191,101 @@ describe("refuseUnhandledGoingIndexes", () => {
   });
 });
 
+describe("refuseMisplacedGoingIndexDrops: on SQLite, a recorded drop reaches only the index it was written for", () => {
+  const DROP = { table: TABLE, index: INDEX, column: "code" };
+
+  /** The check of a file recording `DROP`, where `found` is what stands under the index's name. */
+  async function checked(
+    found: StandingIndex | undefined,
+    dialect: SupportedDialect = "sqlite",
+    drops = [DROP]
+  ): Promise<{ error: NextlyError | undefined; read: string[] }> {
+    const read: string[] = [];
+    try {
+      await refuseMisplacedGoingIndexDrops({
+        dialect,
+        entity: "Migration 20261224_remove_code.sql",
+        drops,
+        standing: name => {
+          read.push(name);
+          return Promise.resolve(found);
+        },
+      });
+      return { error: undefined, read };
+    } catch (error) {
+      if (error instanceof NextlyError) return { error, read };
+      throw error;
+    }
+  }
+
+  it("lets the file run where no index of that name stands, or it stands on that table and that one column alone", async () => {
+    expect((await checked(undefined)).error).toBeUndefined();
+    expect(
+      (await checked({ table: TABLE, name: INDEX, columns: ["code"] })).error
+    ).toBeUndefined();
+    // Names compared as SQLite compares them, without regard to case.
+    expect(
+      (
+        await checked({
+          table: TABLE.toUpperCase(),
+          name: INDEX.toUpperCase(),
+          columns: ["Code"],
+        })
+      ).error
+    ).toBeUndefined();
+  });
+
+  it.each<[string, StandingIndex]>([
+    [
+      "another column of the table",
+      { table: TABLE, name: INDEX, columns: ["title"] },
+    ],
+    ["another table", { table: "dc_pages", name: INDEX, columns: ["code"] }],
+    [
+      "that column and another",
+      { table: TABLE, name: INDEX, columns: ["code", "title"] },
+    ],
+    [
+      "more than whole columns",
+      { table: TABLE, name: INDEX, columns: undefined },
+    ],
+  ])(
+    "refuses, before anything runs, where the index of that name stands on %s",
+    async (_, found) => {
+      const { error } = await checked(found);
+      expect(error?.publicMessage).toContain(
+        "Migration 20261224_remove_code.sql"
+      );
+      expect(error?.publicMessage).toContain(`"${INDEX}"`);
+      expect(error?.publicMessage).toContain(`${TABLE}.code`);
+      expect(error?.publicMessage).toContain(found.table);
+      expect(error?.publicMessage).toContain("nothing was changed");
+      expect(error?.publicMessage).toMatch(
+        /Give that index another name on this database, then run `nextly migrate` again\.$/
+      );
+      // A refusal over an element the change would take that is not its own.
+      expect(error?.logContext).toMatchObject({
+        reason: "field-change-removes-others-elements",
+        indexes: [{ table: found.table, name: INDEX }],
+      });
+    }
+  );
+
+  it("reads nothing on PostgreSQL or MySQL, which write no such drop, nor for a file that records none", async () => {
+    const elsewhere = { table: "dc_pages", name: INDEX, columns: ["code"] };
+    for (const dialect of ["postgresql", "mysql"] as const) {
+      expect(await checked(elsewhere, dialect)).toEqual({
+        error: undefined,
+        read: [],
+      });
+    }
+    expect(await checked(elsewhere, "sqlite", [])).toEqual({
+      error: undefined,
+      read: [],
+    });
+  });
+});
+
 describe("runFileHistories: what the history says of each file of a run", () => {
   type File = { name: string; content: string };
   const file = (name: string, content = `-- ${name}`): File => ({
@@ -278,6 +375,26 @@ describe("runFileHistories: what the history says of each file of a run", () => 
       generated: false,
       before: snapshot(true),
     });
+  });
+
+  it("carries the indexes each pending file's own snapshot records it drops before their column", async () => {
+    const removing = file("b_remove_code");
+    const drops = [{ table: TABLE, index: INDEX, column: "code" }];
+    const histories = await runFileHistories(
+      [file("a"), removing],
+      new Set([removing]),
+      name =>
+        Promise.resolve(
+          name === "a"
+            ? { snapshot: snapshot(true), migrationHash: "x" }
+            : {
+                snapshot: snapshot(false),
+                migrationHash: "y",
+                goingIndexDrops: drops,
+              }
+        )
+    );
+    expect(histories.get(removing)?.drops).toEqual(drops);
   });
 });
 

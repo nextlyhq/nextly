@@ -1112,6 +1112,35 @@ async function readIndexDefinition(
   return rows[0]?.definition ?? undefined;
 }
 
+/**
+ * SQLite's index named `name`, compared without regard to case as SQLite compares an index's name,
+ * with the table it is on and the columns it stands on: undefined where they are more than whole
+ * columns (an expression, a partial index). None where the database has no index of that name.
+ * SQLite keeps one name space of indexes for the whole database, so a drop by name reaches this
+ * index whichever table it is on.
+ */
+export async function readSqliteIndexNamed(
+  db: unknown,
+  name: string
+): Promise<
+  { table: string; name: string; columns: string[] | undefined } | undefined
+> {
+  const rows = (await (db as SqliteAll).all(
+    sql`SELECT name, tbl_name AS tbl FROM sqlite_master
+        WHERE type = 'index' AND name = ${name} COLLATE NOCASE`
+  )) as { name: string; tbl: string }[];
+  const found = rows[0];
+  if (found === undefined) return undefined;
+  const index = (await readSqliteIndexes(db, found.tbl)).find(
+    each => each.name.toLowerCase() === found.name.toLowerCase()
+  );
+  return {
+    table: found.tbl,
+    name: found.name,
+    columns: index?.wholeColumns === true ? index.columns : undefined,
+  };
+}
+
 /** Every index on `tableName`, read once from the catalog of the dialect. */
 async function readIndexes(
   db: unknown,

@@ -1092,24 +1092,25 @@ describe.each(getConfiguredTestDialects())(
       expect(saved).toBeUndefined();
       expect(await columnsOf(t, table)).not.toContain("code");
       expect(await indexesOf(t, table)).not.toContain(index);
-      // The file's way down puts the index back once the column is restored.
-      const change = (await filesWritten()).find(
-        ([name, content]) =>
+      // The save's change file, apart from the file adopting the handed table.
+      const changes = (await filesWritten()).filter(
+        ([name]) =>
           name.endsWith(".sql") &&
           name.includes("fco_handed") &&
-          !name.includes("adopt") &&
-          content.includes(index)
+          !name.includes("adopt")
       );
-      expect(change, "the change file names the index").toBeDefined();
-      const [up, down = ""] = (change?.[1] ?? "").split("-- DOWN");
-      expect(up).toContain(index);
-      // The index is made again only once the column it stands on is back.
-      const madeAt = down.search(
-        new RegExp(`CREATE (UNIQUE )?INDEX[^;]*${index}`)
-      );
-      const restoredAt = down.search(/ADD (COLUMN )?[`"]?code[`"]?/i);
-      expect(restoredAt, down).toBeGreaterThanOrEqual(0);
-      expect(madeAt, down).toBeGreaterThan(restoredAt);
+      expect(changes.length, "the save wrote its change file").toBe(1);
+      const [up, down = ""] = (changes[0]?.[1] ?? "").split("-- DOWN");
+      // The way down brings the column back without the index, as the history before it has it.
+      expect(down).toMatch(/ADD (COLUMN )?[`"]?code[`"]?/i);
+      expect(down).not.toContain(index);
+      if (dialect === "sqlite") {
+        // SQLite cannot drop a column an index stands on: the file drops the index first.
+        expect(up).toContain(index);
+      } else {
+        // PostgreSQL and MySQL drop the index with its column: the file names it nowhere.
+        expect(up).not.toContain(index);
+      }
     });
 
     it("takes a removed plugin's index with its field on a later save, once an earlier save adopted the handed table", async () => {

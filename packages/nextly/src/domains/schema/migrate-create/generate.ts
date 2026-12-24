@@ -256,6 +256,7 @@ import {
   prepareSnapshot,
   snapshotPathOf,
   snapshotRecordsFieldGroups,
+  type GoingIndexDrop,
   type SnapshotFile,
 } from "./snapshot-io";
 import {
@@ -604,8 +605,9 @@ export interface GenerateArgs {
    * with its destructive mark.
    *
    * It answers with the indexes of plugins no longer in the configuration that go with a column the
-   * plan removes (`refuseRemovingOthersElements`): the file drops each the history does not record
-   * before its own statements, and makes it again on the way down (`going-index-drops.ts`).
+   * plan removes (`refuseRemovingOthersElements`): on SQLite the file drops each the history does
+   * not record before its own statements, and its snapshot records where each stood
+   * (`going-index-drops.ts`).
    */
   judgeDeletions?: (
     deletions: readonly Deletion[]
@@ -2023,18 +2025,18 @@ export async function generateMigration(
       )
     )
   );
+  // On SQLite, each removed plugin's index that goes with a column and that the history does not
+  // record is dropped before the file's own statements, and the snapshot records where it stood.
+  let goingIndexDrops: GoingIndexDrop[] = [];
   if (judged.all.length > 0) {
     const going = await args.judgeDeletions?.(judged.all);
-    // Each removed plugin's index that goes with a column and that the history does not record is
-    // dropped before the file's own statements, and made again last on the way down.
     const drops = goingIndexStatements({
       going: going ?? [],
       previous: previousSnapshot,
       dialect: args.dialect,
-      tablesBefore: previousSnapshot.tables,
     });
     sqlStatements.splice(ownStatementsAt, 0, ...drops.up);
-    downSqlStatements.push(...drops.down);
+    goingIndexDrops = drops.drops;
   }
 
   const sqlContent = formatMigrationFile({
@@ -2080,6 +2082,7 @@ export async function generateMigration(
     entities: settingsRecord,
     permissions: permissionRecord,
     fieldGroupNaming,
+    goingIndexDrops,
   });
 
   const writtenCompanions = companionFiles.map(({ spec, opts }) => ({
@@ -2630,6 +2633,8 @@ interface MigrationPair {
   now: Date;
   /** The field-group names the snapshot records this point of the history on. */
   fieldGroupNaming: FieldGroupNaming;
+  /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
+  goingIndexDrops?: readonly GoingIndexDrop[];
 }
 
 /**
@@ -2700,7 +2705,8 @@ async function writeMigrationPair(
               pair.permissions,
               await lineFrom(args.migrationsDir, pair.startedFrom),
               pair.fieldGroupNaming,
-              pair.owners
+              pair.owners,
+              pair.goingIndexDrops
             ),
           ...(pair.companions ?? []),
         ]);

@@ -24,6 +24,14 @@
  * same run that drops the index does not count: it has not run, and is not judged by its SQL. Once
  * the history records it applied, the database no longer holds the index, and nothing is asked.
  *
+ * SQLite names an index once for the whole database, so a file's drop of an index by name reaches
+ * an index of that name wherever it stands. The snapshot records, for each index the file drops
+ * first, the table and the one column it stood on where `migrate:create` found it
+ * (`SnapshotFile.goingIndexDrops`), and the run refuses the file before its first statement where
+ * an index of that name stands anywhere else on the database it runs on
+ * (`refuseMisplacedGoingIndexDrops`): another database's index of the name is not the one the file
+ * was written for, and may stand on a column the file keeps.
+ *
  * @module domains/schema/ownership/going-indexes
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
@@ -33,6 +41,7 @@ import type { Deletion } from "../migrate/data-loss-consent";
 import { matchesMigrationHash } from "../migrate/retired-entities";
 import { splitSqlStatements } from "../migrate/split-sql";
 import { guardedIndexDropStatements } from "../migrate-create/leftover-unique-indexes";
+import type { GoingIndexDrop } from "../migrate-create/snapshot-io";
 import type { NextlySchemaSnapshot } from "../pipeline/diff/types";
 
 /**
@@ -169,6 +178,11 @@ export interface FileHistory {
   generated: boolean;
   /** The schema the newest snapshot ordered before the file records, or null where none does. */
   before: NextlySchemaSnapshot | null;
+  /**
+   * The indexes the file's own snapshot records it drops before their column, with where each
+   * stood (`SnapshotFile.goingIndexDrops`); none where it records none.
+   */
+  drops?: readonly GoingIndexDrop[];
 }
 
 /**
@@ -220,6 +234,63 @@ export function refuseUnhandledGoingIndexes(args: {
   );
 }
 
+/** An index of a database, found by its name: what a recorded drop of that name would reach. */
+export interface StandingIndex {
+  /** The table it is on. */
+  table: string;
+  /** Its name, as the database spells it. */
+  name: string;
+  /**
+   * The columns it stands on, where it stands on their whole values; undefined where it reads more
+   * (an expression, or only the rows a condition picks), which no recorded drop is written for.
+   */
+  columns: readonly string[] | undefined;
+}
+
+/**
+ * Refuse, on SQLite and before the run's first file, a file whose snapshot records a drop of an
+ * index (`FileHistory.drops`) where an index of that name stands on this database other than as
+ * `migrate:create` found it: on another table, on another column, on that column and another, or
+ * on more than whole columns. The drop reaches such an index all the same, as SQLite names an index
+ * once for the whole database, and it is not the index the file was written to drop. No index of
+ * the name, or one on that table and that one column alone, lets the file run. `standing` reads the
+ * database's index of a name, compared without regard to case as SQLite compares it. PostgreSQL and
+ * MySQL write no such drop, and nothing is read there.
+ */
+export async function refuseMisplacedGoingIndexDrops(args: {
+  dialect: SupportedDialect;
+  /** How the refusal names the file: "Migration x.sql". */
+  entity: string;
+  drops: readonly GoingIndexDrop[];
+  standing: (index: string) => Promise<StandingIndex | undefined>;
+}): Promise<void> {
+  if (args.dialect !== "sqlite") return;
+  for (const drop of args.drops) {
+    const found = await args.standing(drop.index);
+    if (found === undefined) continue;
+    const columns = found.columns;
+    const asFound =
+      fold(found.table) === fold(drop.table) &&
+      columns?.length === 1 &&
+      fold(columns[0] ?? "") === fold(drop.column);
+    if (asFound) continue;
+    const where =
+      columns === undefined
+        ? `${found.table}, over more than its whole columns`
+        : `${found.table} (${columns.join(", ")})`;
+    throw NextlyError.conflict({
+      message:
+        `${args.entity}: it drops the index "${drop.index}" before removing ${drop.table}.${drop.column}, where \`nextly migrate:create\` found that index on the column alone. ` +
+        `On this database an index of that name stands on ${where}, which this file was not written to drop, and SQLite drops an index of that name wherever it stands, so nothing was changed. ` +
+        "Give that index another name on this database, then run `nextly migrate` again.",
+      logContext: {
+        reason: "field-change-removes-others-elements",
+        indexes: [{ table: found.table, name: found.name }],
+      },
+    });
+  }
+}
+
 /**
  * Refuse, on SQLite, a change whose per-language table reconcile would remove a column a departed
  * plugin's index goes with: the reconcile drops the column alone, which SQLite refuses while the
@@ -266,6 +337,8 @@ interface RecordedSnapshot {
   snapshot: NextlySchemaSnapshot;
   /** The hash of the file's text as written, where the snapshot records one. */
   migrationHash?: string;
+  /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
+  goingIndexDrops?: readonly GoingIndexDrop[];
 }
 
 /**
@@ -288,6 +361,9 @@ export async function runFileHistories<
       histories.set(file, {
         generated: isGeneratedText(file.content, target?.migrationHash),
         before,
+        // The file's own snapshot says which indexes it drops first, whatever its text now is: an
+        // edited file still holds the drop, and the check of where it reaches only refuses.
+        drops: target?.goingIndexDrops,
       });
     }
     before = target?.snapshot ?? before;

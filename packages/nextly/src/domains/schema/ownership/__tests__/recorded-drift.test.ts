@@ -344,10 +344,14 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
     'ALTER TABLE "dc_posts" DROP COLUMN "title"',
   ];
 
-  it.each<SupportedDialect>(["postgresql", "mysql", "sqlite"])(
-    "leaves it out where the generator's own file drops it exactly as the generator does, on %s",
+  it("leaves it out where the generator's own file drops it exactly as the generator does, on SQLite", () => {
+    expect(judged("sqlite", dropped("sqlite"))).toEqual([]);
+  });
+
+  it.each<SupportedDialect>(["postgresql", "mysql"])(
+    "keeps it on %s, where the generator writes no such drop: the column's drop takes the index, and a statement naming it is judged whole",
     dialect => {
-      expect(judged(dialect, dropped(dialect))).toEqual([]);
+      expect(judged(dialect, dropped(dialect))).toEqual(["plugin_title_idx"]);
     }
   );
 
@@ -360,7 +364,7 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
     }
   );
 
-  it("leaves it out with no owner row too, as after the file's DOWN made it again, and keeps an unowned index a statement written by hand drops", () => {
+  it("leaves it out with no owner row too, as where it was made by hand, and keeps an unowned index a statement written by hand drops", () => {
     expect(judged("sqlite", dropped("sqlite"), { rows: [] })).toEqual([]);
     expect(
       judged(
@@ -384,7 +388,7 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
 
   it("keeps it where the drop the file holds is written by hand, though the file is the generator's", () => {
     expect(
-      judged("postgresql", [
+      judged("sqlite", [
         'DROP INDEX "plugin_title_idx"',
         'ALTER TABLE "dc_posts" DROP COLUMN "title"',
       ])
@@ -392,17 +396,17 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
   });
 
   it("keeps it where the file keeps its column, or it stands on another column too", () => {
-    expect(
-      judged("postgresql", dropped("postgresql"), { target: before })
-    ).toEqual(["plugin_title_idx"]);
+    expect(judged("sqlite", dropped("sqlite"), { target: before })).toEqual([
+      "plugin_title_idx",
+    ]);
     const wider: TableSpec = {
       ...live(),
       indexes: [
         { name: "plugin_title_idx", columns: ["title", "id"], unique: true },
       ],
     };
-    expect(
-      judged("postgresql", dropped("postgresql"), { live: wider })
-    ).toEqual(["plugin_title_idx"]);
+    expect(judged("sqlite", dropped("sqlite"), { live: wider })).toEqual([
+      "plugin_title_idx",
+    ]);
   });
 });

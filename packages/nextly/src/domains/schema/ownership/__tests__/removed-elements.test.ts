@@ -564,6 +564,20 @@ describe("an index of a plugin no longer in the configuration, on a column the a
     }
   });
 
+  it("is refused, not taken with its column, where the configuration's plugins are not known, as before a configuration is published", async () => {
+    const result = await goingOrRefused(
+      columns("code"),
+      sources({
+        configured: null,
+        recorded: [recordedIndex],
+        indexColumns: { idx_code: ["code"] },
+      })
+    );
+
+    expect(result).toBeInstanceOf(NextlyError);
+    expect((result as NextlyError).publicMessage).toContain('index "idx_code"');
+  });
+
   it("is refused where its column only changes type, staying on the table", async () => {
     const result = await goingOrRefused(
       converted("code"),
