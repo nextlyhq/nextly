@@ -18,29 +18,7 @@
 
 import type { FieldConfig, DataFieldConfig } from "@nextly/collections";
 
-import {
-  isTextField,
-  isTextareaField,
-  isRichTextField,
-  isEmailField,
-  isPasswordField,
-  isCodeField,
-  isIconField,
-  isNumberField,
-  isCheckboxField,
-  isDateField,
-  isSelectField,
-  isRadioField,
-  isUploadField,
-  isRelationshipField,
-  isRepeaterField,
-  isGroupField,
-  isJSONField,
-  isChipsField,
-  isFieldGroupField,
-  isDataField,
-} from "../../../collections/fields/guards";
-import { declaresOwnId } from "../../../collections/fields/repeater-row-identity";
+import { isDateField, isDataField } from "../../../collections/fields/guards";
 import { NextlyError } from "../../../errors";
 import type { DynamicCollectionRecord } from "../../../schemas/dynamic-collections/types";
 import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-groups/types";
@@ -48,12 +26,11 @@ import type { DynamicSingleRecord } from "../../../schemas/dynamic-singles/types
 import type { UserFieldDefinitionRecord } from "../../../schemas/user-field-definitions/types";
 import { addressableFieldsOf } from "../../../shared/addressable-fields";
 import { DEFAULT_TYPESCRIPT_CONFIG } from "../../../shared/types/config";
-import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { currentFieldGroupTypeKey } from "../../field-groups/storage/field-group-type-key";
 import { workflowAttachedTo } from "../../workflows/registry";
-import { relationHoldsReferenceList } from "../field-rules";
 
 import { renderFieldMember } from "./field-nullability";
+import { type FieldShape, memberShapeOf } from "./field-shape";
 import {
   hasLifecycleStatus,
   lifecycleStatusMember,
@@ -68,7 +45,6 @@ import {
   pluginTsType,
   reserveAppliedGlobals,
 } from "./plugin-codegen";
-import { relationshipTargetSlug } from "./relationship-target-slug";
 
 // ============================================================
 // Types
@@ -910,12 +886,23 @@ export class TypeGenerator {
   ): string | undefined {
     const contributed = pluginTsType(field);
     if (contributed === undefined) return undefined;
+    this.recordContributedType(field, contributed);
+    return contributed;
+  }
+
+  /**
+   * Records a plugin's expression for `field` as emitted, with the imports
+   * the plugin declared for it, once that expression has been asked for.
+   */
+  private recordContributedType(
+    field: Parameters<typeof pluginTsType>[0],
+    contributed: string
+  ): void {
     this.pluginExpressions.set(field, contributed);
     this.pluginEmissions.push({
       expression: contributed,
       imported: pluginDeclaredImportNames(field, "tsImports"),
     });
-    return contributed;
   }
 
   /**
@@ -947,116 +934,94 @@ export class TypeGenerator {
     allCollections: DynamicCollectionRecord[] = [],
     allComponents: DynamicFieldGroupRecord[] = []
   ): string | null {
-    // Skip fields without names
-    if (!("name" in field) || !field.name) {
-      return null;
+    // What the field holds is decided in `field-shape.ts`, which the OpenAPI
+    // document reads too, so this only spells it as TypeScript.
+    const member = memberShapeOf(field);
+    if (member === null) return null;
+    if (member.shape.kind === "contributed") {
+      // A plugin's own expression, bracketed as contributed expressions are.
+      this.recordContributedType(member.field, member.shape.tsType);
+      return renderFieldMember(
+        member.name,
+        member.shape.tsType,
+        this.asShaped(member.field),
+        { contributed: true }
+      );
     }
+    return renderFieldMember(
+      member.name,
+      this.renderShape(member.shape, allCollections, allComponents),
+      this.asShaped(member.field)
+    );
+  }
 
-    const fieldName = field.name;
-
-    let tsType: string;
-
-    // Text fields (supports hasMany for array of strings)
-    if (isTextField(field)) {
-      const textField = field as { hasMany?: boolean };
-      tsType = textField.hasMany ? "string[]" : "string";
-    }
-    // Textarea fields
-    else if (isTextareaField(field)) {
-      tsType = "string";
-    }
-    // RichText fields (stored as HTML/Lexical JSON string)
-    else if (isRichTextField(field)) {
-      tsType = "string";
-    }
-    // Email fields
-    else if (isEmailField(field)) {
-      tsType = "string";
-    }
-    // Password fields
-    else if (isPasswordField(field)) {
-      tsType = "string";
-    }
-    // Code fields
-    else if (isCodeField(field)) {
-      tsType = "string";
-    }
-    // Icon fields: the icon id, such as "lucide:star"
-    else if (isIconField(field)) {
-      tsType = "string";
-    }
-    // Number fields (supports hasMany for array of numbers)
-    else if (isNumberField(field)) {
-      const numField = field as { hasMany?: boolean };
-      tsType = numField.hasMany ? "number[]" : "number";
-    }
-    // Checkbox fields
-    else if (isCheckboxField(field)) {
-      tsType = "boolean";
-    }
-    // Date fields
-    else if (isDateField(field)) {
-      tsType = "string";
-    }
-    // Select fields
-    else if (isSelectField(field)) {
-      tsType = this.buildSelectType(field);
-    }
-    // Radio fields
-    else if (isRadioField(field)) {
-      tsType = this.buildRadioType(field);
-    }
-    // Upload and relationship fields: both point at another collection's rows
-    else if (isUploadField(field) || isRelationshipField(field)) {
-      tsType = this.buildReferenceType(field, allCollections);
-    }
-    // Repeater fields
-    else if (isRepeaterField(field)) {
-      tsType = this.buildArrayType(field, allCollections, allComponents);
-    }
-    // Group fields
-    else if (isGroupField(field)) {
-      tsType = this.buildGroupType(field, allCollections, allComponents);
-    }
-    // JSON fields
-    else if (isJSONField(field)) {
-      tsType = "unknown";
-    }
-    // Chips fields (array of strings)
-    else if (isChipsField(field)) {
-      tsType = "string[]";
-    }
-    // Component fields
-    else if (isFieldGroupField(field)) {
-      tsType = this.buildComponentType(field, allComponents);
-    }
-    // Anything the built-ins above did not claim. A plugin-contributed type may
-    // state its own rendering; asked once, because the callback is plugin code
-    // and nothing requires it to be pure.
-    else {
-      const member = this.contributedMember(fieldName, field);
-      if (member !== undefined) {
-        return member;
-      } else {
-        // No rendering of its own, but the registry still knows what it stores.
-        // Re-entered as the storage primitive's built-in type so the branch
-        // above emits it, rather than degrading a number-backed type to
-        // `unknown` for want of a callback.
-        const storageType = pluginStorageFieldType(field);
-        const asStorage =
-          storageType === undefined
-            ? null
-            : this.generateFieldType(
-                this.asScalarStorageField(field, storageType),
-                allCollections,
-                allComponents
-              );
-        if (asStorage !== null) return asStorage;
-        tsType = "unknown";
+  /** A field's shape as a TypeScript type expression. */
+  private renderShape(
+    shape: FieldShape,
+    allCollections: DynamicCollectionRecord[],
+    allComponents: DynamicFieldGroupRecord[]
+  ): string {
+    switch (shape.kind) {
+      case "string":
+      case "number":
+      case "boolean":
+      case "unknown":
+        return shape.kind;
+      case "literals":
+        return shape.values
+          .map(value => `"${this.escapeString(value)}"`)
+          .join(" | ");
+      case "list": {
+        const item = this.renderShape(shape.of, allCollections, allComponents);
+        // A union of options binds looser than `[]`, so it is bracketed.
+        return shape.of.kind === "literals" ? `(${item})[]` : `${item}[]`;
       }
+      case "reference": {
+        const relationType = shape.targets
+          .map(
+            target =>
+              `string | ${this.relationTargetType(target, allCollections)}`
+          )
+          .join(" | ");
+        return shape.many ? `(${relationType})[]` : relationType;
+      }
+      case "rows": {
+        const properties = this.buildObjectProperties(
+          shape.fields,
+          allCollections,
+          allComponents
+        );
+        const rowId = shape.rowId
+          ? "    /** The row's saved id; send it back to keep the row's identity. */\n    id?: string;\n"
+          : "";
+        return `Array<{
+${rowId}${properties}
+  }>`;
+      }
+      case "group": {
+        const properties = this.buildObjectProperties(
+          shape.fields,
+          allCollections,
+          allComponents
+        );
+        return `{
+${properties}
+  }`;
+      }
+      case "record":
+        return "Record<string, unknown>";
+      case "fieldGroups": {
+        const base = shape.slugs
+          .map(slug => this.toComponentInterfaceName(slug))
+          .join(" | ");
+        if (!shape.repeatable) return base;
+        return shape.slugs.length > 1 ? `(${base})[]` : `${base}[]`;
+      }
+      case "contributed":
+        // Rendered as a member, with its brackets, before this is reached;
+        // nested fields are members too, so no shape holds one inside it.
+        return shape.tsType;
     }
-
-    return renderFieldMember(fieldName, tsType, this.asShaped(field));
   }
 
   /**
@@ -1155,219 +1120,10 @@ export class TypeGenerator {
   }
 
   /**
-   * Builds TypeScript type for select fields.
-   */
-  private buildSelectType(field: DataFieldConfig): string {
-    const selectField = field as {
-      options?: Array<{ value: string; label: string } | string>;
-      hasMany?: boolean;
-    };
-
-    if (!selectField.options || selectField.options.length === 0) {
-      return selectField.hasMany ? "string[]" : "string";
-    }
-
-    const values = selectField.options.map(opt => {
-      if (typeof opt === "string") {
-        return `"${this.escapeString(opt)}"`;
-      }
-      return `"${this.escapeString(opt.value)}"`;
-    });
-
-    const unionType = values.join(" | ");
-
-    if (selectField.hasMany) {
-      return `(${unionType})[]`;
-    }
-
-    return unionType;
-  }
-
-  /**
-   * Builds TypeScript type for radio fields.
-   */
-  private buildRadioType(field: DataFieldConfig): string {
-    const radioField = field as {
-      options?: Array<{ value: string; label: string } | string>;
-    };
-
-    if (!radioField.options || radioField.options.length === 0) {
-      return "string";
-    }
-
-    const values = radioField.options.map(opt => {
-      if (typeof opt === "string") {
-        return `"${this.escapeString(opt)}"`;
-      }
-      return `"${this.escapeString(opt.value)}"`;
-    });
-
-    return values.join(" | ");
-  }
-
-  /**
-   * The type of a field that points at another collection's rows, which an
-   * upload and a relationship both are: the id, or the populated row, for one
-   * target or a union over several, and an array of those when `hasMany`.
-   */
-  private buildReferenceType(
-    field: DataFieldConfig,
-    allCollections: DynamicCollectionRecord[]
-  ): string {
-    const reference = field as {
-      type?: string;
-      relationTo?: string | string[];
-      hasMany?: boolean;
-      options?: unknown;
-    };
-
-    // `relationTo` as a code-first field names it, else the `options.target` a Builder or
-    // registry field names it by, as reads resolve it; and an upload naming neither points at
-    // media, as reads expand it (the Builder's uploads name no target). Many-valued as reads
-    // serve it.
-    const relationTo =
-      reference.relationTo ??
-      relationshipTargetSlug(reference) ??
-      (reference.type === "upload" ? "media" : undefined);
-    const many = relationHoldsReferenceList(reference);
-
-    if (!relationTo) {
-      return many ? "string[]" : "string";
-    }
-
-    const targets = Array.isArray(relationTo) ? relationTo : [relationTo];
-    const relationType = targets
-      .map(rel => `string | ${this.relationTargetType(rel, allCollections)}`)
-      .join(" | ");
-
-    if (many) {
-      return `(${relationType})[]`;
-    }
-
-    return relationType;
-  }
-
-  /**
-   * Builds TypeScript type for repeater fields.
-   */
-  private buildArrayType(
-    field: DataFieldConfig,
-    allCollections: DynamicCollectionRecord[],
-    allComponents: DynamicFieldGroupRecord[] = []
-  ): string {
-    const arrayField = field as {
-      fields?: FieldConfig[];
-    };
-
-    if (!arrayField.fields || arrayField.fields.length === 0) {
-      return "unknown[]";
-    }
-
-    // Build inline object type for array items
-    const properties = this.buildObjectProperties(
-      arrayField.fields,
-      allCollections,
-      allComponents
-    );
-    // Each row is saved with an id, which a write keeps when it is sent
-    // back; optional, as a create may leave it out. Rows that declare an
-    // `id` field of their own hold the author's value there instead.
-    const rowId = declaresOwnId(arrayField.fields)
-      ? ""
-      : "    /** The row's saved id; send it back to keep the row's identity. */\n    id?: string;\n";
-
-    return `Array<{
-${rowId}${properties}
-  }>`;
-  }
-
-  /**
-   * Builds TypeScript type for group fields.
-   */
-  private buildGroupType(
-    field: DataFieldConfig,
-    allCollections: DynamicCollectionRecord[],
-    allComponents: DynamicFieldGroupRecord[] = []
-  ): string {
-    const groupField = field as {
-      fields?: FieldConfig[];
-    };
-
-    if (!groupField.fields || groupField.fields.length === 0) {
-      return "Record<string, unknown>";
-    }
-
-    // Build inline object type for group
-    const properties = this.buildObjectProperties(
-      groupField.fields,
-      allCollections,
-      allComponents
-    );
-
-    return `{
-${properties}
-  }`;
-  }
-
-  /**
-   * Builds TypeScript type for component fields.
-   *
-   * Handles:
-   * - Single component mode: returns ComponentNameComponent (or null if not required)
-   * - Multi-component mode (dynamic zone): returns union of component types
-   * - Repeatable: wraps in array
-   */
-  private buildComponentType(
-    field: DataFieldConfig,
-    _allComponents: DynamicFieldGroupRecord[]
-  ): string {
-    const componentField = field as {
-      component?: string;
-      fieldGroup?: string;
-      components?: string[];
-      fieldGroups?: string[];
-      repeatable?: boolean;
-    };
-
-    // Through the shared extractor: a migrated definition names its slugs
-    // under fieldGroup / fieldGroups, and missing them emitted `unknown` —
-    // dropping the static contract for every migrated field-group field.
-    const { single, many } = extractFieldGroupReferences(componentField);
-    const { repeatable } = componentField;
-
-    let baseType: string;
-
-    if (single !== undefined) {
-      // Single component mode
-      baseType = this.toComponentInterfaceName(single);
-    } else if (many !== undefined && many.length > 0) {
-      // Multi-component mode (dynamic zone) - create union type
-      const componentTypes = many.map(slug =>
-        this.toComponentInterfaceName(slug)
-      );
-      baseType = componentTypes.join(" | ");
-    } else {
-      // No component specified - fallback to unknown
-      return "unknown";
-    }
-
-    // Wrap in array if repeatable
-    if (repeatable) {
-      if (many !== undefined && many.length > 1) {
-        // Multi-component array needs parentheses
-        return `(${baseType})[]`;
-      }
-      return `${baseType}[]`;
-    }
-
-    return baseType;
-  }
-
-  /**
    * Builds object properties for nested fields (array items, groups).
    */
   private buildObjectProperties(
-    fields: FieldConfig[],
+    fields: readonly FieldConfig[],
     allCollections: DynamicCollectionRecord[],
     allComponents: DynamicFieldGroupRecord[] = []
   ): string {
