@@ -157,6 +157,40 @@ export function upgradeStepOf(text) {
   return steps.length === 0 ? null : steps.join("\n\n");
 }
 
+/** The most characters of a misspelt lead a refusal quotes. */
+const QUOTED_LEAD_LENGTH = 60;
+
+/**
+ * The places a text marks an upgrade step in a spelling {@link upgradeStepOf}
+ * does not read, each quoted from its first line; empty when there are none.
+ *
+ * Two spellings count: a heading naming compatibility (which the changelog
+ * would also read as a heading of its own, splitting the entry), and a
+ * paragraph opening in bold that names it some other way than the marker,
+ * such as `**Compatibility.**`, `**Compatibility: the whole sentence**` or
+ * `**For plugin authors (compatibility):**`. Each would print the step as an
+ * ordinary entry, one the cap may drop. The word anywhere else is prose.
+ */
+export function otherUpgradeStepSpellings(text) {
+  const leads = [];
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (/^#{1,6}\s/.test(trimmed) && /compatib/i.test(trimmed)) {
+      leads.push(trimmed);
+    }
+  }
+  for (const paragraph of paragraphsOf(text)) {
+    if (paragraph.startsWith(UPGRADE_STEP_MARKER)) continue;
+    const bold = /^(\*\*|__)([\s\S]+?)\1/.exec(paragraph);
+    if (bold && /compatib/i.test(bold[2])) leads.push(paragraph.split("\n")[0]);
+  }
+  return leads.map(lead =>
+    lead.length <= QUOTED_LEAD_LENGTH
+      ? lead
+      : `${lead.slice(0, QUOTED_LEAD_LENGTH)}…`
+  );
+}
+
 /** Comparison key that ignores whitespace differences between changelog copies. */
 function dedupeKey(heading, text) {
   return `${heading ?? ""}\n${text.replace(/\s+/g, " ").trim()}`;

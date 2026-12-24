@@ -39,6 +39,7 @@ import parseChangeset from "@changesets/parse";
 import micromatch from "micromatch";
 
 import { getWorkspacePackages } from "./lib.mjs";
+import { otherUpgradeStepSpellings } from "./release-notes.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -240,7 +241,7 @@ export function problemsWith(
   path,
   fileText,
   packages,
-  { coverage = true } = {}
+  { coverage = true, spelling = true } = {}
 ) {
   const releases = declaredReleases(fileText);
   if (releases === undefined) {
@@ -284,6 +285,18 @@ export function problemsWith(
     problems.push(
       `${path}: uses a bump other than \`${ALPHA_BUMP}\` (${wrongBump.join(", ")}). ` +
         `The group takes the largest bump in the release, so one of these moves every package.`
+    );
+  }
+  // `spelling: false` for the same files as `coverage: false`: history a
+  // prerelease has used and departure edits keep the words they were written
+  // with, and holding them to a marker they predate would rewrite the backlog.
+  const leads = spelling ? otherUpgradeStepSpellings(fileText) : [];
+  if (leads.length > 0) {
+    problems.push(
+      `${path}: marks an upgrade step as ${leads.map(lead => `"${lead}"`).join(", ")}. ` +
+        `Write it as a paragraph starting \`**Compatibility:**\`: the release notes read ` +
+        `only that spelling, and put the step first, under "Before you upgrade", where ` +
+        `the notes' length limit never cuts it.`
     );
   }
   return problems;
@@ -360,9 +373,10 @@ export function departureEdits(paths, readFile, readBase, workspaceNames) {
  * because the PR that adds a package is often exactly that one — and a stale
  * group makes every later changeset wrong while each of them passes.
  *
- * `notHeldToCoverage` are paths that keep every check but coverage: those
- * whose edit only took out a departed package ({@link departureEdits}), and
- * those a prerelease has already used ({@link releasedIn}).
+ * `notHeldToCoverage` are paths that keep every check but coverage and the
+ * upgrade step's spelling: those whose edit only took out a departed package
+ * ({@link departureEdits}), and those a prerelease has already used
+ * ({@link releasedIn}).
  */
 export function checkChangesets(
   paths,
@@ -393,6 +407,7 @@ export function checkChangesets(
     ...paths.flatMap(path =>
       problemsWith(path, readFile(path), packages, {
         coverage: !notHeldToCoverage.has(path),
+        spelling: !notHeldToCoverage.has(path),
       })
     ),
   ];

@@ -817,3 +817,70 @@ describe("running the script", () => {
     });
   }, 20_000);
 });
+
+describe("how a changeset marks an upgrade step", () => {
+  const withBody = body =>
+    changeset(
+      PACKAGES.map(name => [name, "patch"]),
+      body
+    );
+
+  it("takes a paragraph starting **Compatibility:**", () => {
+    const body =
+      "A production boot refuses a plugin never installed.\n\n**Compatibility:** run `nextly plugins install <name>` first.";
+    expect(problemsWith("a.md", withBody(body), PACKAGES)).toEqual([]);
+  });
+
+  // Each spelling a changeset in `.changeset/` has used for its upgrade step,
+  // beside the one the release notes read and the word used as prose.
+  const FOLDER = {
+    "marker.md": "Changed.\n\n**Compatibility:** nothing to do.",
+    "prose.md":
+      "Keeps compatibility with older builds, and this keeps **compatibility** mid-sentence.",
+    "heading-2.md": "Changed.\n\n## Compatibility\n\nRun the step.",
+    "heading-3.md": "Changed.\n\n### Compatibility\n\nRun the step.",
+    "bold-period.md": "Changed.\n\n**Compatibility.** Run the step.",
+    "bold-dash.md":
+      "Changed.\n\n**Compatibility — field groups** run the step.",
+    "bold-sentence.md":
+      "Changed.\n\n**Compatibility: history is checked first.** Run the step.",
+    "bold-scoped.md":
+      "Changed.\n\n**Compatibility (`@nextlyhq/builder`):** run the step.",
+    "bold-comma.md":
+      "Changed.\n\n**Compatibility, the data-loss consent:** run it.",
+    "bold-audience.md":
+      "Changed.\n\n**For plugin authors (compatibility):** run the step.",
+    "bold-wrapped.md":
+      "Changed.\n\n**Compatibility: older builds\nstop.** Run the step.",
+  };
+  const read = path => withBody(FOLDER[path]);
+
+  it("refuses every other spelling of it, naming the one to use", () => {
+    const paths = Object.keys(FOLDER);
+    const problems = checkChangesets(paths, read, CONFIG, WORKSPACE);
+
+    const refused = paths.filter(path =>
+      problems.some(problem => problem.startsWith(`${path}:`))
+    );
+    expect(refused).toEqual(
+      paths.filter(path => path !== "marker.md" && path !== "prose.md")
+    );
+    expect(problems).toHaveLength(refused.length);
+    for (const problem of problems) {
+      expect(problem).toContain("`**Compatibility:**`");
+    }
+    expect(problems.find(p => p.startsWith("bold-audience.md:"))).toContain(
+      '"**For plugin authors (compatibility):** run the step."'
+    );
+  });
+
+  it("leaves a released or departure-edited changeset's spelling as it was written", () => {
+    // The pair separates the exemption from a check that passes anything: the
+    // same file, judged in full, is refused.
+    const old = () => withBody(FOLDER["heading-2.md"]);
+    expect(
+      checkChangesets(["a.md"], old, CONFIG, WORKSPACE, new Set(["a.md"]))
+    ).toEqual([]);
+    expect(checkChangesets(["a.md"], old, CONFIG, WORKSPACE)).toHaveLength(1);
+  });
+});
