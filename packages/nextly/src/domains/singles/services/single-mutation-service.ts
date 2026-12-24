@@ -96,6 +96,7 @@ import {
   SYSTEM_TIMESTAMP_KEYS,
   convertTimestampsToCamelCase,
 } from "../../../shared/lib/case-conversion";
+import { holdDecimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import {
   keepDeniedAtStored,
   refusalIssues,
@@ -4230,6 +4231,9 @@ export class SingleMutationService extends BaseService {
       );
 
       const fieldConfigs = singleMeta.fields;
+      // A decimal sent as its text is the number it names before any rule judges the save, so the
+      // same number written either way is no change to a field its writer may not change.
+      holdDecimalTextAsNumbers(currentData, fieldConfigs);
 
       // The component schemas the hold decision needs, resolved OFF the
       // transaction: this reads the component registry, and a registry read
