@@ -174,7 +174,8 @@ let handlerConfig: GetNextlyOptions | undefined;
  * file's folder), and every `*-folder` mutation gates on the same action as
  * the equivalent media mutation.
  */
-const MEDIA_ACTION_BY_ROUTE: Partial<
+/** @internal Read by the media routes' transition check. */
+export const MEDIA_ACTION_BY_ROUTE: Partial<
   Record<ParsedMediaRoute["type"], "create" | "read" | "update" | "delete">
 > = {
   "list-media": "read",
@@ -205,7 +206,8 @@ const MEDIA_ACTION_BY_ROUTE: Partial<
 };
 
 /** Route types that only read — the sole surface the public mount serves. */
-const READ_ROUTE_TYPES = new Set<ParsedMediaRoute["type"]>([
+/** @internal Read by the media routes' transition check. */
+export const READ_ROUTE_TYPES = new Set<ParsedMediaRoute["type"]>([
   "list-media",
   "get-media",
   "list-folders",
@@ -421,7 +423,8 @@ function createAuthenticatedContext(userId: string): RequestContext {
 // Route Parsing
 // ============================================================
 
-interface ParsedMediaRoute {
+/** @internal A media request's route, as the media routes' transition check reads it. */
+export interface ParsedMediaRoute {
   type:
     | "list-media"
     | "upload-media"
@@ -454,7 +457,8 @@ interface ParsedMediaRoute {
   address?: string;
 }
 
-function parseMediaRoute(
+/** @internal Read by the media routes' transition check. */
+export function parseMediaRoute(
   path: string[] | undefined,
   method: string
 ): ParsedMediaRoute {
