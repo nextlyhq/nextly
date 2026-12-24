@@ -105,7 +105,7 @@ const TARGETS: readonly Target[] = [
 /** Table names of this file's own, so files sharing these slugs never share a table. */
 const ENTRIES = { true: "pv_pages", false: "pv_plain" } as const;
 /** Singles are one document each, so every case gets Singles of its own. */
-const SINGLE_CASES = 16;
+const SINGLE_CASES = 20;
 const singleSlug = (translated: boolean, slot: number) =>
   `pv_${translated ? "t" : "u"}${slot}`;
 
