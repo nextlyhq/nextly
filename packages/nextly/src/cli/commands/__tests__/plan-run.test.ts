@@ -29,8 +29,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DiscoveryDocument } from "../../../api/command-door/discovery/document";
 import type { PlanOperation } from "../../door-client/plan-on-site";
-import type { ReachedSite } from "../../door-client/site-run";
-import type { CliError } from "../../errors/cli-error";
+import { reachSiteChecked, type ReachedSite } from "../../door-client/site-run";
+import { CliError } from "../../errors/cli-error";
 import type { TerminalAnswer } from "../../site-questions";
 import type { SiteFetch } from "../login-site";
 import { registerPlanCommands } from "../plan.command";
@@ -293,6 +293,57 @@ describe("nextly plan run, before anything is sent", () => {
     expect(outcome.exitCode).toBe(2);
     expect(errorOf(outcome)?.code).toBe("SITE_OPERATION_NOT_OFFERED");
     expect(site.sent).toEqual([]);
+  });
+});
+
+describe("reaching the site for a plan", () => {
+  it("runs the plan's check on the site's discovery document before any credential is read", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "nextly-plan-reach-"));
+    try {
+      writeFileSync(
+        join(folder, "nextly.sites.json"),
+        JSON.stringify({ sites: { shop: { url: SITE, issuer: SITE } } })
+      );
+      const called: string[] = [];
+      // Only the discovery document answers: any other call is recorded and refused.
+      const fetch: SiteFetch = url => {
+        called.push(url);
+        return url.endsWith("/command/discovery")
+          ? Promise.resolve({
+              status: 200,
+              json: () => Promise.resolve(discoveryOf()),
+            })
+          : Promise.reject(new Error(`called ${url}`));
+      };
+      const openStore = vi.fn(() =>
+        Promise.reject(new Error("the sign-in store was opened"))
+      );
+      const refusal = new CliError("INPUT_REFUSED", {
+        what: "The plan's check refused it.",
+        why: "A test.",
+        next: "Nothing.",
+      });
+      await expect(
+        reachSiteChecked(
+          "shop",
+          {
+            projectFolder: folder,
+            fetch,
+            settingsFolder: folder,
+            openStore,
+            now: Date.now,
+            runner: () => Promise.resolve({ kind: "person" }),
+          },
+          () => {
+            throw refusal;
+          }
+        )
+      ).rejects.toBe(refusal);
+      expect(openStore).not.toHaveBeenCalled();
+      expect(called).toEqual([`${SITE}/admin/api/command/discovery`]);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
 

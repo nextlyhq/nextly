@@ -478,6 +478,10 @@ for (const dialect of getConfiguredTestDialects()) {
 
       const held = (await rowsSince(rowsBefore)).map(factsOf);
       expect(held).toHaveLength(4);
+      // Each row names the plan the request holds, not one made again.
+      expect(held.map(facts => facts.plan).sort()).toEqual(
+        stored?.items.map(each => each.planId).sort()
+      );
       for (const facts of held) {
         expect(facts).toMatchObject({
           outcome: "held",
