@@ -102,19 +102,26 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
 }
 
 /**
- * Whether `target`'s focus ring (2px around it) lies wholly inside the window
- * and every box that clips it: the rail's column, and for an entry the
- * scrolling list it sits in.
+ * Whether `target`'s focus ring, reaching `ring` px beyond its box, lies wholly
+ * inside the window and every box that clips it: the rail's column, and for
+ * an entry the scrolling list it sits in. A rail entry's ring reaches 4px (its
+ * 2px ring outside a 2px offset); the account menu's, 2px.
  */
+/** How far a rail entry's focus ring reaches: a 2px ring outside a 2px offset. */
+const ENTRY_RING = 4;
+
+/** How far the account menu's focus ring reaches: a 2px ring, no offset. */
+const ACCOUNT_RING = 2;
+
 async function ringInside(
   page: Page,
   target: Locator,
-  clips: Locator[]
+  clips: Locator[],
+  ring: number
 ): Promise<boolean> {
   const box = await target.boundingBox();
   const size = page.viewportSize();
   if (box === null || size === null) return false;
-  const ring = 2;
   const boxes = [{ x: 0, y: 0, width: size.width, height: size.height }];
   for (const clip of clips) {
     const clipBox = await clip.boundingBox();
@@ -154,9 +161,9 @@ test("keeps two entries in view on a window too short for the whole column, and 
   const last = lastEntry(page);
   await tabTo(page, last);
   await expect(last).toBeInViewport({ ratio: 1 });
-  expect(await ringInside(page, last, [railColumn(page), railList(page)])).toBe(
-    true
-  );
+  expect(
+    await ringInside(page, last, [railColumn(page), railList(page)], ENTRY_RING)
+  ).toBe(true);
 
   // The foot's last item, the account menu, is reached too, the column
   // scrolling to it, its focus ring unclipped.
@@ -165,7 +172,9 @@ test("keeps two entries in view on a window too short for the whole column, and 
   });
   await tabTo(page, account);
   await expect(account).toBeInViewport({ ratio: 1 });
-  expect(await ringInside(page, account, [railColumn(page)])).toBe(true);
+  expect(
+    await ringInside(page, account, [railColumn(page)], ACCOUNT_RING)
+  ).toBe(true);
 });
 
 test("leaves the column unscrolled where the window holds it", async ({
@@ -186,4 +195,33 @@ test("leaves the column unscrolled where the window holds it", async ({
   // The list takes the room the window gives it, more than its least height.
   const listHeight = await railList(page).evaluate(list => list.clientHeight);
   expect(listHeight).toBeGreaterThan(7 * 16);
+});
+
+test("keeps each entry's whole focus ring in view as the keyboard walks the list on a short window", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 480 });
+  await gotoAdmin(page, "/");
+  await waitForShellAnswers(page);
+
+  // Every entry in turn, as Tab reaches it: the list scrolls each into view,
+  // with room for the ring outside its offset, never flush with the edge.
+  const entries = railList(page).locator("a, button");
+  const count = await entries.count();
+  expect(count).toBeGreaterThan(2);
+  await tabTo(page, entries.first());
+  for (let index = 0; index < count; index += 1) {
+    const entry = entries.nth(index);
+    await expect(entry).toBeFocused();
+    expect(
+      await ringInside(
+        page,
+        entry,
+        [railColumn(page), railList(page)],
+        ENTRY_RING
+      ),
+      `entry ${index + 1} of ${count}`
+    ).toBe(true);
+    await page.keyboard.press("Tab");
+  }
 });

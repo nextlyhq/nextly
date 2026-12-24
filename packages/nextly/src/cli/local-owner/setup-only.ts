@@ -105,6 +105,10 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "migrate:resolve": "setup",
   "migrate:status": "setup",
   "permissions:cleanup": "super-admin",
+  // Sends a plan to a saved site through its command door alone, where the site's own rules judge
+  // the person; it reads no database here. A group that only leads to it is setup too.
+  plan: "setup",
+  "plan run": "setup",
   plugins: "setup",
   "plugins add": "setup",
   "plugins install": "setup",
