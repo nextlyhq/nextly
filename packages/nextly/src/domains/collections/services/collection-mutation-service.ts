@@ -3467,7 +3467,7 @@ export class CollectionMutationService extends BaseService {
       executor: args.executor,
       // The entry's own rules, in the same judgment: a group is written whole,
       // so a denied child of one keeps its stored value rather than clearing.
-      ownRules: document =>
+      ownRules: (document, entry) =>
         applyFieldWriteAccess({
           kind: "collection",
           slug: args.collectionName,
@@ -3478,6 +3478,7 @@ export class CollectionMutationService extends BaseService {
           overrideAccess: args.params.overrideAccess,
           id: args.storedId,
           grants,
+          entry,
         }),
     });
   }

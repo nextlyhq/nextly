@@ -3881,7 +3881,7 @@ export class SingleMutationService extends BaseService {
               source: this.fieldGroupDataService,
               access: singleWriteAccess,
               unread,
-              ownRules: document =>
+              ownRules: (document, entry) =>
                 applyFieldWriteAccess({
                   kind: "single",
                   slug,
@@ -3892,6 +3892,7 @@ export class SingleMutationService extends BaseService {
                   overrideAccess: options.overrideAccess,
                   id: documentId,
                   grants: writeGrants,
+                  entry,
                 }),
             })
         );
@@ -7042,7 +7043,7 @@ export class SingleMutationService extends BaseService {
                 fieldConfigs,
                 singleWriteAccess.overrideAccess
               ),
-              applyRules: document =>
+              applyRules: (document, entry) =>
                 applyFieldWriteAccess({
                   kind: "single",
                   slug,
@@ -7059,6 +7060,7 @@ export class SingleMutationService extends BaseService {
                     tx.getDrizzle(),
                     this.fieldRuleVisitor
                   ),
+                  entry,
                 }),
             });
             // The held field-group values, judged by their own rules before
@@ -9103,7 +9105,7 @@ export class SingleMutationService extends BaseService {
         source: this.fieldGroupDataService,
         access,
         executor,
-        ownRules: document =>
+        ownRules: (document, entry) =>
           applyFieldWriteAccess({
             kind: "single",
             slug: singleMeta.slug,
@@ -9113,6 +9115,7 @@ export class SingleMutationService extends BaseService {
             user: person,
             overrideAccess: false,
             grants,
+            entry,
           }),
       });
       // And the instances its field groups hold, as their own writes judge

@@ -66,6 +66,7 @@ import type { AccessRuleContext, AccessRuleTarget } from "../types/access";
 
 import { detachData } from "./detach";
 import type { ValidatableField } from "./entry-validation";
+import { ruleEntryAfterWrite } from "./rule-documents";
 
 type MaybePromise<T> = T | Promise<T>;
 
@@ -815,13 +816,19 @@ export async function readableWithoutEntry(
  * because an earlier-registered field was already deleted (registration
  * order must not change the outcome). Denied fields are removed only after
  * all rules at the level have run. Nested containers recurse first.
+ *
+ * At the top level the snapshot is the entry as the write leaves it
+ * (`ruleEntryAfterWrite`): `stored`, where the caller gives the entry, with
+ * `data` laid over it. A nested row is judged on itself, as it is written
+ * whole.
  */
 async function applyWriteAccessRec(
   data: Record<string, unknown>,
   fns: Record<string, FieldFunctions>,
   operation: "create" | "update",
   ctx: FieldRuleCaller,
-  asStored?: (snapshot: Record<string, unknown>) => Record<string, unknown>
+  asStored?: (snapshot: Record<string, unknown>) => Record<string, unknown>,
+  stored?: Record<string, unknown>
 ): Promise<void> {
   // Taken BEFORE the recursion below, which rewrites nested containers in
   // place as it redacts them: a rule at this level that reads into a nested
@@ -829,7 +836,7 @@ async function applyWriteAccessRec(
   // earlier-registered field's recursion left behind. Skipped entirely when no
   // rule at this level will run.
   const detached = levelHasAccessCallback(fns, operation)
-    ? detachData(data)
+    ? ruleEntryAfterWrite({ stored, change: data })
     : undefined;
   const snapshot = detached && asStored ? asStored(detached) : detached;
   const denied: string[] = [];
@@ -881,6 +888,15 @@ export async function applyFieldWriteAccess(opts: {
    * resolver; see {@link VisitorGrantsLoader}.
    */
   visitor?: VisitorGrantsLoader;
+  /**
+   * The entry as it is stored, in the language the write writes and in the
+   * representation `data` is in. A rule reads `data` as this entry with
+   * `data` laid over it (`ruleEntryAfterWrite`): the entry as the write
+   * leaves it, so a rule reading a field the write does not send reads that
+   * field's stored value. Absent for a create, which has no stored entry, and
+   * where `data` is already the whole entry.
+   */
+  entry?: Record<string, unknown>;
 }): Promise<void> {
   // Bypass for a caller that has SAID it is trusted, and only that. The read
   // side gates on the same single condition, and the two must agree: a rule
@@ -921,7 +937,8 @@ export async function applyFieldWriteAccess(opts: {
           opts.visitor
         ),
     },
-    asStoredFor(opts.kind, opts.id)
+    asStoredFor(opts.kind, opts.id),
+    opts.entry
   );
 }
 

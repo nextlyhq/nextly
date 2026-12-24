@@ -31,6 +31,7 @@ import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope"
 import {
   applyFieldReadAccess,
   applyFieldWriteAccess,
+  hasFieldAccessRule,
 } from "../../../shared/lib/field-level-registry";
 import type { UserContext } from "../../collections/services/collection-types";
 import {
@@ -133,7 +134,8 @@ export interface DocumentReadOptions {
 export async function readDocumentIn(
   document: TranslatedDocument,
   caller: DocumentCaller,
-  locale: string,
+  /** The language read; none reads the default, as a read naming none does. */
+  locale: string | undefined,
   options: DocumentReadOptions = {}
 ): Promise<Record<string, unknown> | null> {
   const asked = {
@@ -180,6 +182,21 @@ export async function readDocumentIn(
       );
     }
   );
+}
+
+/**
+ * The document as it is stored in `locale`, for a check that asks the field write rules ahead of a
+ * save to read its body over (`applyFieldWriteAccess`'s `entry`), as the save reads its stored
+ * entry: read as trusted code reads it, every field included and none filled from another
+ * language. Null where there is no document, and where the document declares no field update
+ * rule, which leaves nothing to read it.
+ */
+export async function storedForWriteRules(
+  document: TranslatedDocument,
+  locale: string | undefined
+): Promise<Record<string, unknown> | null> {
+  if (!hasFieldAccessRule(document.kind, document.slug, "update")) return null;
+  return readDocumentIn(document, { overrideAccess: true }, locale);
 }
 
 /** The document's id, or null for a Single with none yet. */
@@ -372,6 +389,9 @@ export async function editablePaths(
   if (caller.overrideAccess === true) return [...paths];
   const data: Record<string, unknown> = structuredClone({ ...body });
   const id = await documentIdOf(document);
+  // The document as stored in this language, which the rules read the body over, as the save
+  // they stand for reads it: a rule reading a field the body leaves out reads its stored value.
+  const entry = await storedForWriteRules(document, locale);
   await withRuleLanguage(registeredWriteLanguagesFor(locale), () =>
     applyFieldWriteAccess({
       kind: document.kind,
@@ -381,6 +401,7 @@ export async function editablePaths(
       user: caller.user,
       authenticatedScope: caller.authenticatedScope,
       ...(id === null ? {} : { id }),
+      ...(entry === null ? {} : { entry }),
     }).then(() => applyComponentUpdateRules(document, caller, data))
   );
   return paths.filter(path => holdsPath(data, path));

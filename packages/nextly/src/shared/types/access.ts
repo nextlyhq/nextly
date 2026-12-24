@@ -134,7 +134,14 @@ export interface AccessRuleContext {
    * field rule judging a stored entry has one.
    */
   id?: string;
-  /** The entry's data, where the rule is judging a known entry. */
+  /**
+   * The entry's data, where the rule is judging a known entry. A field's
+   * `create` or `update` rule reads the whole entry as the write would leave
+   * it: on an update, the entry as stored in the language written with the
+   * write's values laid over it, so a field the write leaves out reads its
+   * stored value. A rule on a field inside a group or a repeater reads the
+   * row it sits in.
+   */
   data?: Record<string, unknown>;
   /**
    * The one language this answer is for: the language a read reads or a

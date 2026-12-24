@@ -92,9 +92,14 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   /**
    * The entity's own field rules on the document it is given, in place: run
    * first, so a group of the entity's that a rule removes whole is not walked
-   * for the field groups inside it.
+   * for the field groups inside it. Handed `stored` as the entry the rules
+   * read the document over (`applyFieldWriteAccess`'s `entry`), so a rule
+   * reading a field the update leaves alone reads its stored value.
    */
-  ownRules: (document: Record<string, unknown>) => Promise<void>;
+  ownRules: (
+    document: Record<string, unknown>,
+    entry: Record<string, unknown>
+  ) => Promise<void>;
   /**
    * The stored instances in each of the entity's languages, so a removal is
    * judged in every language it removes; `stored` is the write's own.
@@ -137,7 +142,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     update: params.data,
     stored: params.stored,
     applyRules: async document => {
-      await params.ownRules(document);
+      await params.ownRules(document, params.stored);
       await applyInlineFieldGroupWriteAccess({
         data: document,
         fields: params.fields,
@@ -600,7 +605,15 @@ export async function keepDeniedInDraft(params: {
   names: readonly string[];
   /** Whether any rule can deny the writer a value (`judgesStoredValues`). */
   judged: boolean;
-  applyRules: (document: Record<string, unknown>) => Promise<void>;
+  /**
+   * The entity's own field rules, in place, handed `replaces` as the entry the rules read the
+   * document over (`applyFieldWriteAccess`'s `entry`): a rule reading a field the save leaves
+   * alone reads the value the held change keeps there.
+   */
+  applyRules: (
+    document: Record<string, unknown>,
+    entry: Record<string, unknown>
+  ) => Promise<void>;
   /** Where `replaces` is a waiting change: what the save's first pass put back from live. */
   putBack?: PutBackFromLive;
 }): Promise<void> {
@@ -618,7 +631,7 @@ export async function keepDeniedInDraft(params: {
   const { kept } = await keepDeniedAtStored({
     update,
     stored,
-    applyRules: params.applyRules,
+    applyRules: document => params.applyRules(document, params.replaces),
     settled,
   });
   Object.assign(params.draft, kept);

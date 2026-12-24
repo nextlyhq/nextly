@@ -1,0 +1,651 @@
+/**
+ * A field update rule reads `data` as the entry, in the language the write writes, as it will
+ * stand once the write is made: the stored entry with the write laid over it. A rule reading a
+ * sibling field the write does not send reads that sibling's stored value, on every door a write
+ * comes through, for an entry and a Single, in both storage layouts.
+ *
+ * The rule under test guards a shared `label` by a translated sibling, `tier`: `label` may change
+ * only while the entry's tier is not "fixed". English's tier is "fixed" or "open", French's
+ * "open". Every write sends `label` and leaves `tier` out, so only the stored sibling can decide:
+ * each door is asked twice with the same write, refused while English's stored tier is "fixed"
+ * and allowed while it is "open". The plausible broken builder hands the rule the write alone; it
+ * reads no tier there and allows both.
+ *
+ * Each language keeps its own tier, so a rule must read the tier of the language written. The site
+ * has three languages, and a translated `note` is guarded by the same rule: a German write is
+ * judged while German alone holds the refusing tier, and the default language and French the
+ * other, and the reverse. A rule handed another language's entry, the default's above all,
+ * answers each of those the wrong way.
+ *
+ * The writer holds read, update and publish on everything, so no rule but these can refuse.
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  text,
+} from "../../../config";
+import { mayWriteEntry } from "../../../plugins/entry-write-access";
+import {
+  describeEachDialect,
+  STORAGE_MODES,
+} from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { documentRequests } from "../../field-groups/__tests__/helpers/document-requests";
+import type { Doc } from "../../field-groups/__tests__/helpers/document-requests";
+
+/** May read, update and publish everything here; only `label`'s rule can refuse them. */
+const EDITOR = "rule-entry-editor";
+const EDITOR_CONTEXT = {
+  user: { id: EDITOR, email: `${EDITOR}@example.test` },
+};
+
+/** `label` may change only while the entry's tier is not "fixed". */
+const labelRule = ({ data }: { data?: Record<string, unknown> }) =>
+  data?.tier !== "fixed";
+
+/** Table names of this file's own, so files sharing slugs never share a table. */
+const PAGES = "rle_pages";
+/** The same shape, with `tier` hidden from the editor by a read rule. */
+const HIDDEN = "rle_hidden";
+/** A field group whose `stamp` is guarded by its own `tone`, as `label` is by `tier`. */
+const CARDS = "rle_cards";
+const CARD = "rle_card";
+/** Singles are one document each, so every case gets one of its own. */
+const SINGLE_CASES = 22;
+const HIDDEN_SINGLE_CASES = 4;
+const homeSingle = (slot: number) => `rle_home${slot}`;
+const hiddenSingle = (slot: number) => `rle_hidden_home${slot}`;
+
+const shape = (tierRead?: (args: { user?: unknown }) => boolean) => ({
+  localized: true,
+  status: true,
+  versions: { drafts: true, maxPerDoc: false as const },
+  fields: [
+    text({ name: "title" }),
+    // Translated: each language keeps its own.
+    text({
+      name: "tier",
+      ...(tierRead ? { access: { read: tierRead } } : {}),
+    }),
+    // Every language's, guarded by the tier of the language written.
+    text({ name: "label", localized: false, access: { update: labelRule } }),
+    // Translated, guarded the same way: a write of it reaches its own language alone.
+    text({ name: "note", access: { update: labelRule } }),
+  ],
+});
+/** Who may read `tier` on the hidden shape: anyone but the editor. */
+const notTheEditor = ({ user }: { user?: unknown }) =>
+  (user as { id?: unknown } | undefined)?.id !== EDITOR;
+
+/** Everything open: only `label`'s rule refuses. A Single has no `create` to open. */
+const singleAccess = {
+  read: () => true,
+  update: () => true,
+  publish: () => true,
+  unpublish: () => true,
+};
+const access = { ...singleAccess, create: () => true };
+
+const TIERS = ["fixed", "open"] as const;
+type Tier = (typeof TIERS)[number];
+const LOCALES = ["en", "fr", "de"] as const;
+type Locale = (typeof LOCALES)[number];
+const flip = (tier: Tier): Tier => (tier === "fixed" ? "open" : "fixed");
+/** German at `german`, and the default language and French at the other tier. */
+const germanAlone = (german: Tier): Record<Locale, Tier> => ({
+  en: flip(german),
+  fr: flip(german),
+  de: german,
+});
+const HOLDERS = ["an entry", "a Single"] as const;
+type Holder = (typeof HOLDERS)[number];
+
+describeEachDialect("a field rule reads the entry the save leaves", dialect => {
+  describe.each(STORAGE_MODES)("$name", ({ perLanguageStorage }) => {
+    let t: TestNextly;
+    let by: Awaited<ReturnType<typeof documentRequests>>;
+    let editor: Awaited<ReturnType<typeof documentRequests>>;
+    const next = { home: 0, hidden: 0 };
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        dialect,
+        perLanguageStorage,
+        seedPublic: true,
+        localization: { locales: [...LOCALES], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: CARD,
+            fields: [
+              text({ name: "tone" }),
+              text({
+                name: "stamp",
+                access: {
+                  update: ({ data }: { data?: Record<string, unknown> }) =>
+                    data?.tone !== "fixed",
+                },
+              }),
+            ],
+          }),
+        ],
+        collections: [
+          defineCollection({ slug: PAGES, ...shape(), access }),
+          defineCollection({ slug: HIDDEN, ...shape(notTheEditor), access }),
+          // No lifecycle: an instance's save is written as it is sent.
+          defineCollection({
+            slug: CARDS,
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "card", component: CARD }),
+            ],
+            access,
+          }),
+        ],
+        singles: [
+          ...Array.from({ length: SINGLE_CASES }, (_, slot) =>
+            defineSingle({
+              slug: homeSingle(slot),
+              ...shape(),
+              access: singleAccess,
+            })
+          ),
+          ...Array.from({ length: HIDDEN_SINGLE_CASES }, (_, slot) =>
+            defineSingle({
+              slug: hiddenSingle(slot),
+              ...shape(notTheEditor),
+              access: singleAccess,
+            })
+          ),
+        ],
+      });
+      // A PostgreSQL or MySQL leg that silently booted SQLite would prove nothing about it.
+      expect(t.adapter.dialect).toBe(dialect);
+      const slugs = [
+        PAGES,
+        HIDDEN,
+        CARDS,
+        ...Array.from({ length: SINGLE_CASES }, (_, slot) => homeSingle(slot)),
+        ...Array.from({ length: HIDDEN_SINGLE_CASES }, (_, slot) =>
+          hiddenSingle(slot)
+        ),
+      ];
+      await userWhoMay(t, EDITOR, "read", slugs);
+      for (const action of ["create", "update", "publish", "unpublish"]) {
+        await grantTo(t, EDITOR, action, slugs);
+      }
+      by = await documentRequests(t);
+      editor = await documentRequests(t, EDITOR);
+      next.home = 0;
+      next.hidden = 0;
+    }, 120_000);
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    /**
+     * A document live in every language, tier "open", `label` and `note` "first", written by a
+     * super admin, then each language's tier set as `tiers` gives it. Its path, its id where it
+     * is an entry, and its slug.
+     */
+    async function liveInAll(
+      what: Holder,
+      tiers: Record<Locale, Tier>,
+      hidden = false
+    ): Promise<{ path: string; id?: string; slug: string }> {
+      let path: string;
+      let id: string | undefined;
+      let slug: string;
+      if (what === "an entry") {
+        slug = hidden ? HIDDEN : PAGES;
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${slug}/entries?locale=en&fallback-locale=none`,
+            { title: "one", status: "draft" }
+          )
+        );
+        id = String(created.id);
+        path = `collections/${slug}/entries/${id}`;
+      } else {
+        slug = hidden ? hiddenSingle(next.hidden++) : homeSingle(next.home++);
+        path = `singles/${slug}`;
+      }
+      for (const locale of LOCALES) {
+        await by.ok(
+          by.save(path, locale, {
+            title: `one ${locale}`,
+            tier: "open",
+            label: "first",
+            note: "first",
+            status: "published",
+          })
+        );
+      }
+      await setTiers(path, tiers);
+      return { path, ...(id === undefined ? {} : { id }), slug };
+    }
+
+    /** Each language's tier as `tiers` gives it, written and published by a super admin. */
+    async function setTiers(path: string, tiers: Record<Locale, Tier>) {
+      for (const locale of LOCALES) {
+        await by.ok(
+          by.save(path, locale, { tier: tiers[locale], status: "published" })
+        );
+      }
+    }
+
+    /** English at `english`, French and German "open". */
+    const englishAt = (english: Tier): Record<Locale, Tier> => ({
+      en: english,
+      fr: "open",
+      de: "open",
+    });
+    const liveWithEnglishAt = (what: Holder, english: Tier, hidden = false) =>
+      liveInAll(what, englishAt(english), hidden);
+
+    /** `label` as English readers see it live, and as English's held change holds it. */
+    const liveLabel = async (path: string) => (await by.read(path, "en")).label;
+    const heldLabel = async (path: string) =>
+      (await by.read(path, "en", "&draft=1")).label;
+
+    /** `note` as a language's readers see it live, and as its held change holds it. */
+    const liveNote = async (path: string, locale: Locale) =>
+      (await by.read(path, locale)).note;
+    const heldNote = async (path: string, locale: Locale) =>
+      (await by.read(path, locale, "&draft=1")).note;
+
+    /** What a write let through: "changed" where the tier allows it, "first" otherwise. */
+    const expected = (english: Tier) =>
+      english === "open" ? "changed" : "first";
+
+    const cases = (holders: readonly Holder[]) =>
+      holders.flatMap(what => TIERS.map(english => ({ what, english })));
+
+    it.each(cases(HOLDERS))(
+      "reads English's stored $english tier on a status publish of $what that sends label alone",
+      async ({ what, english }) => {
+        const { path } = await liveWithEnglishAt(what, english);
+        const answer = await editor.save(path, "en", {
+          label: "changed",
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(await liveLabel(path)).toBe(expected(english));
+      }
+    );
+
+    it.each(cases(HOLDERS))(
+      "reads English's stored $english tier on a held save of $what that sends label alone",
+      async ({ what, english }) => {
+        const { path } = await liveWithEnglishAt(what, english);
+        const answer = await editor.save(path, "en", { label: "changed" });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        // Held: nothing goes live, and the held change carries label only where it is allowed.
+        expect(await liveLabel(path)).toBe("first");
+        expect(await heldLabel(path)).toBe(expected(english));
+      }
+    );
+
+    it.each(cases(HOLDERS))(
+      "reads English's stored $english tier on a Direct API publish of $what that sends label alone",
+      async ({ what, english }) => {
+        const { id, slug, path } = await liveWithEnglishAt(what, english);
+        const data = {
+          label: "changed",
+          status: "published",
+          _overwrite: true,
+        };
+        if (what === "an entry") {
+          await t.nextly.update({
+            collection: slug,
+            id: id as string,
+            data,
+            locale: "en",
+            overrideAccess: false,
+            user: EDITOR_CONTEXT.user,
+          } as never);
+        } else {
+          await t.nextly.updateSingle({
+            slug,
+            data,
+            locale: "en",
+            overrideAccess: false,
+            user: EDITOR_CONTEXT.user,
+          } as never);
+        }
+        expect(await liveLabel(path)).toBe(expected(english));
+      }
+    );
+
+    // The bulk and transactional doors write the default language, English.
+    const ENTRY_ONLY_DOORS = [
+      "a bulk update",
+      "a batch save",
+      "a save in a transaction",
+    ] as const;
+
+    it.each(
+      ENTRY_ONLY_DOORS.flatMap(door =>
+        TIERS.map(english => ({ door, english }))
+      )
+    )(
+      "reads English's stored $english tier on $door of an entry that sends label alone",
+      async ({ door, english }) => {
+        const { id, path } = await liveWithEnglishAt("an entry", english);
+        const data = {
+          label: "changed",
+          status: "published",
+          _overwrite: true,
+        };
+        const service = t.getService("collectionService");
+        if (door === "a bulk update") {
+          const answer = await editor.send(
+            "POST",
+            `collections/${PAGES}/entries/bulk-update`,
+            { ids: [id], data }
+          );
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        } else if (door === "a batch save") {
+          await service.updateMany(
+            PAGES,
+            [{ id: id as string, data }],
+            EDITOR_CONTEXT as never
+          );
+        } else {
+          await service.withTransaction(tx =>
+            service.updateEntryInTransaction(
+              tx,
+              PAGES,
+              id as string,
+              data,
+              EDITOR_CONTEXT as never
+            )
+          );
+        }
+        expect(await liveLabel(path)).toBe(expected(english));
+      }
+    );
+
+    // The publish route judges the held change it promotes on the document it writes: a held
+    // label allowed under an "open" tier, then a held tier of `english`, put live
+    // together. The control for the doors above.
+    it.each(cases(HOLDERS))(
+      "judges a publish of $what's held change by the $english tier it holds",
+      async ({ what, english }) => {
+        const { path } = await liveWithEnglishAt(what, "open");
+        await editor.ok(editor.save(path, "en", { label: "changed" }));
+        await editor.ok(editor.save(path, "en", { tier: english }));
+        const answer = await editor.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        if (english === "open") {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        } else {
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        }
+        expect(await liveLabel(path)).toBe(expected(english));
+      }
+    );
+
+    // The admin's save sends every field the editor was shown, and leaves out one a read rule
+    // hid from them that nobody changed: here `tier`. Its rule reads the stored tier all
+    // the same.
+    it.each(cases(HOLDERS))(
+      "reads English's stored $english tier on the admin's publish of $what when the editor may not read it",
+      async ({ what, english }) => {
+        const { path } = await liveWithEnglishAt(what, english, true);
+        // The editor is shown no tier.
+        expect(await editor.read(path, "en")).not.toHaveProperty("tier");
+        const answer = await editor.save(path, "en", {
+          title: "one",
+          label: "changed",
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(await liveLabel(path)).toBe(expected(english));
+      }
+    );
+
+    // A restore of `label` alone from a version that holds it changed is held as a draft, and
+    // judged on English's stored entry as a save is: what it reports as restored is what it
+    // holds.
+    it.each(cases(HOLDERS))(
+      "reads English's stored $english tier on a restore of $what's label alone",
+      async ({ what, english }) => {
+        const { path } = await liveWithEnglishAt(what, "open");
+        await by.ok(
+          by.save(path, "en", { label: "changed", status: "published" })
+        );
+        const { json } = await by.send("GET", `${path}/versions?limit=50`);
+        const changed = ((json.items ?? json.data) as Doc[])
+          .filter(version => version.locale === "en")
+          .map(version => Number(version.versionNo))
+          .sort((a, b) => b - a)[0];
+        // `label` back first, then the tier: a save setting both is judged on the tier
+        // it sets.
+        await by.ok(
+          by.save(path, "en", { label: "first", status: "published" })
+        );
+        await setTiers(path, englishAt(english));
+        const answer = await editor.send(
+          "POST",
+          `${path}/versions/${changed}/restore`,
+          { fields: ["label"], _overwrite: true }
+        );
+        if (english === "open") {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        } else {
+          // Nothing of the version may be brought back, and the restore says so.
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          expect(JSON.stringify(answer.json)).toContain("NOTHING_TO_RESTORE");
+        }
+        expect(await liveLabel(path)).toBe("first");
+        expect(await heldLabel(path)).toBe(expected(english));
+      }
+    );
+
+    // A plugin's check of a write before it makes it answers as the write will.
+    it.each(cases(HOLDERS))(
+      "answers a plugin's check of a publish of $what that sends label alone by English's stored $english tier",
+      async ({ what, english }) => {
+        const { id, slug, path } = await liveWithEnglishAt(what, english);
+        const write = {
+          fields: ["label"],
+          data: { label: "changed" },
+          status: "published",
+          locale: "en",
+        };
+        const allowed = await mayWriteEntry(
+          EDITOR_CONTEXT as never,
+          what === "an entry"
+            ? { collection: slug, id: id as string, ...write }
+            : { single: slug, ...write }
+        );
+        expect(allowed).toBe(english === "open");
+        // And the write it checked does what it said.
+        await editor.ok(
+          editor.save(path, "en", { label: "changed", status: "published" })
+        );
+        expect(await liveLabel(path)).toBe(expected(english));
+      }
+    );
+
+    // A field group's instance is saved key by key: its rules read the stored instance with the
+    // save laid over it.
+    it.each(TIERS)(
+      "reads a field group instance's stored %s tone on a save that sends its stamp alone",
+      async tone => {
+        const created = await by.ok(
+          by.send("POST", `collections/${CARDS}/entries?locale=en`, {
+            title: "one",
+            card: { tone, stamp: "first" },
+          })
+        );
+        const path = `collections/${CARDS}/entries/${String(created.id)}`;
+        const card = (await by.read(path, "en")).card as Doc;
+        const answer = await editor.save(path, "en", {
+          card: { id: card.id, stamp: "changed" },
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        const stored = (await by.read(path, "en")).card as Doc;
+        expect(stored.tone).toBe(tone);
+        expect(stored.stamp).toBe(tone === "open" ? "changed" : "first");
+      }
+    );
+
+    // German is neither the default language nor the only other one: each German write is
+    // judged while German alone holds the refusing tier, and while it alone holds the allowing
+    // one, so only German's own stored tier answers both.
+    const germanCases = (holders: readonly Holder[]) =>
+      holders.flatMap(what => TIERS.map(german => ({ what, german })));
+    /** The note German readers see as `german` allows, and every other language's unchanged. */
+    async function expectNotes(path: string, german: Tier) {
+      expect(await liveNote(path, "de")).toBe(expected(german));
+      expect(await liveNote(path, "en")).toBe("first");
+      expect(await liveNote(path, "fr")).toBe("first");
+    }
+
+    it.each(germanCases(HOLDERS))(
+      "reads German's own stored $german tier on a German status publish of $what that sends the note alone",
+      async ({ what, german }) => {
+        const { path } = await liveInAll(what, germanAlone(german));
+        const answer = await editor.save(path, "de", {
+          note: "changed",
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        await expectNotes(path, german);
+      }
+    );
+
+    it.each(germanCases(HOLDERS))(
+      "reads German's own stored $german tier on a German held save of $what that sends the note alone",
+      async ({ what, german }) => {
+        const { path } = await liveInAll(what, germanAlone(german));
+        const answer = await editor.save(path, "de", { note: "changed" });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(await liveNote(path, "de")).toBe("first");
+        expect(await heldNote(path, "de")).toBe(expected(german));
+      }
+    );
+
+    it.each(germanCases(HOLDERS))(
+      "reads German's own stored $german tier on a German Direct API publish of $what that sends the note alone",
+      async ({ what, german }) => {
+        const { id, slug, path } = await liveInAll(what, germanAlone(german));
+        const data = {
+          note: "changed",
+          status: "published",
+          _overwrite: true,
+        };
+        if (what === "an entry") {
+          await t.nextly.update({
+            collection: slug,
+            id: id as string,
+            data,
+            locale: "de",
+            overrideAccess: false,
+            user: EDITOR_CONTEXT.user,
+          } as never);
+        } else {
+          await t.nextly.updateSingle({
+            slug,
+            data,
+            locale: "de",
+            overrideAccess: false,
+            user: EDITOR_CONTEXT.user,
+          } as never);
+        }
+        await expectNotes(path, german);
+      }
+    );
+
+    it.each(germanCases(HOLDERS))(
+      "answers a plugin's check of a German publish of $what that sends the note alone by German's own stored $german tier",
+      async ({ what, german }) => {
+        const { id, slug, path } = await liveInAll(what, germanAlone(german));
+        const write = {
+          fields: ["note"],
+          data: { note: "changed" },
+          status: "published",
+          locale: "de",
+        };
+        const allowed = await mayWriteEntry(
+          EDITOR_CONTEXT as never,
+          what === "an entry"
+            ? { collection: slug, id: id as string, ...write }
+            : { single: slug, ...write }
+        );
+        expect(allowed).toBe(german === "open");
+        await editor.ok(
+          editor.save(path, "de", { note: "changed", status: "published" })
+        );
+        await expectNotes(path, german);
+      }
+    );
+
+    it.each(germanCases(HOLDERS))(
+      "reads German's own stored $german tier on a restore of $what's German note alone",
+      async ({ what, german }) => {
+        const { path } = await liveWithEnglishAt(what, "open");
+        await by.ok(
+          by.save(path, "de", { note: "changed", status: "published" })
+        );
+        const { json } = await by.send("GET", `${path}/versions?limit=50`);
+        const changed = ((json.items ?? json.data) as Doc[])
+          .filter(version => version.locale === "de")
+          .map(version => Number(version.versionNo))
+          .sort((a, b) => b - a)[0];
+        await by.ok(
+          by.save(path, "de", { note: "first", status: "published" })
+        );
+        await setTiers(path, germanAlone(german));
+        const answer = await editor.send(
+          "POST",
+          `${path}/versions/${changed}/restore`,
+          { fields: ["note"], _overwrite: true }
+        );
+        if (german === "open") {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        } else {
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          expect(JSON.stringify(answer.json)).toContain("NOTHING_TO_RESTORE");
+        }
+        expect(await liveNote(path, "de")).toBe("first");
+        expect(await heldNote(path, "de")).toBe(expected(german));
+      }
+    );
+
+    it.each(germanCases(HOLDERS))(
+      "reads German's own stored $german tier on the admin's German publish of $what when the editor may not read it",
+      async ({ what, german }) => {
+        const { path } = await liveInAll(what, germanAlone(german), true);
+        expect(await editor.read(path, "de")).not.toHaveProperty("tier");
+        const answer = await editor.save(path, "de", {
+          title: "one de",
+          note: "changed",
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        await expectNotes(path, german);
+      }
+    );
+  });
+});
