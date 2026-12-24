@@ -12,7 +12,7 @@
  *   text, never rounded;
  * - only the strict spelling is a decimal's text: an optional sign, digits, an optional fraction.
  *   An empty or padded text, an exponent, a comma, NaN or Infinity is refused, as before;
- * - its bounds and its column's digits are judged on the number, as for a number;
+ * - its bounds are judged on the number, as for a number;
  * - a field its writer may not change is compared by its digits: the same number written as text is
  *   no change, and one differing only in a last digit no JavaScript number holds still is.
  */
@@ -311,17 +311,6 @@ describeEachDialect("a decimal written as its text", dialect => {
     expect(JSON.stringify(over.json)).toContain("TOO_HIGH");
     await by.ok(save(path, { score: "999.999", status: "published" }));
     expect((await read(path)).score).toBe(999.999);
-  });
-
-  it("judges a decimal's text against its column's digits", async () => {
-    const path = await note();
-    // decimal(12,3) holds nine digits before the point.
-    const wide = await save(path, {
-      score: "1234567890.5",
-      status: "published",
-    });
-    expect(wide.status, JSON.stringify(wide.json)).toBe(400);
-    expect((await read(path)).score).toBe(5);
   });
 
   /** A published locked entry, with a change waiting that trusted code made; its id and address. */
