@@ -20,7 +20,11 @@ import {
 } from "@admin/hooks/queries/usePageCursors";
 import { useRouter } from "@admin/hooks/useRouter";
 import { describeActivityActor } from "@admin/lib/dashboard";
-import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
+import type { OpenedDocument } from "@admin/lib/navigation/document-address";
+import {
+  type OpenOptions,
+  useDocumentAddress,
+} from "@admin/lib/navigation/useDocumentAddress";
 import {
   type ContentViewChanger,
   type ContentViewCounts,
@@ -30,12 +34,16 @@ import {
   fetchContentViewPage,
 } from "@admin/services/contentViewsApi";
 
-/** The query keys of the Views, all under one root so a save can refresh them together. */
+/**
+ * The query keys of the Views, under the dashboard's root: every write that
+ * refreshes the dashboard (an entry saved, created or deleted, a Single
+ * saved) refreshes the Views' numbers and pages with it.
+ */
 const contentViewKeys = {
-  all: () => ["content-views"] as const,
-  counts: () => ["content-views", "counts"] as const,
+  all: () => ["dashboard", "content-views"] as const,
+  counts: () => ["dashboard", "content-views", "counts"] as const,
   page: (view: ContentViewName, limit: number, before: string | null) =>
-    ["content-views", "page", view, limit, before] as const,
+    ["dashboard", "content-views", "page", view, limit, before] as const,
 };
 
 /** How long the panel's numbers stand before a move to another page reads them again. */
@@ -111,6 +119,30 @@ function changerName(by: ContentViewChanger): string | undefined {
   return name === "" ? undefined : name;
 }
 
+/** The document a row names, as the admin's address rule takes it. */
+function documentOf(row: ContentViewRow): OpenedDocument {
+  return row.kind === "single"
+    ? { kind: "single", slug: row.slug }
+    : { kind: "collection", slug: row.slug, id: row.entryId };
+}
+
+/** The language a row's address opens, where the row names one. */
+function languageOf(row: ContentViewRow): OpenOptions | undefined {
+  return row.locale === null ? undefined : { locale: row.locale };
+}
+
+/** What a row adds where its View names it: who, the action, the release. */
+function extrasOf(
+  row: ContentViewRow
+): Pick<ContentViewListRow, "by" | "action" | "release"> {
+  const by = row.by ? changerName(row.by) : undefined;
+  return {
+    ...(by === undefined ? {} : { by }),
+    ...(row.action === undefined ? {} : { action: row.action }),
+    ...(row.release ? { release: row.release } : {}),
+  };
+}
+
 /**
  * A page of one View's rows. Each page past the first is read from the cursor
  * the page before handed back (`nextBefore`), as the waiting view walks its
@@ -136,6 +168,10 @@ export function useContentViewPage({
       ),
     // A page past the first is read only once its start is known.
     enabled: page === 1 || before !== undefined,
+    // Read again each time the page is opened: a write the dashboard's root
+    // does not hear of (a release scheduled or cancelled) still shows on the
+    // next visit, never a copy kept from before it.
+    staleTime: 0,
   });
   const nextBefore = query.data?.meta.nextBefore;
   // Recorded as the page arrives, so the Next it enables already knows where
@@ -145,23 +181,15 @@ export function useContentViewPage({
   const addressOf = useDocumentAddress();
   const rowOf = (row: ContentViewRow): ContentViewListRow => {
     const label = labels.get(contentTypeKey(row.kind, row.slug)) ?? row.slug;
-    const by = row.by ? changerName(row.by) : undefined;
     return {
       key: `${row.kind}:${row.slug}:${row.entryId}:${row.locale ?? "-"}`,
       title: row.title,
       // The admin's one rule for a document's address, in the row's own
       // language where it names one.
-      href: addressOf(
-        row.kind === "single"
-          ? { kind: "single", slug: row.slug }
-          : { kind: "collection", slug: row.slug, id: row.entryId },
-        row.locale === null ? undefined : { locale: row.locale }
-      ),
+      href: addressOf(documentOf(row), languageOf(row)),
       where: row.locale === null ? label : `${label} (${row.locale})`,
       at: row.at,
-      ...(by === undefined ? {} : { by }),
-      ...(row.action === undefined ? {} : { action: row.action }),
-      ...(row.release ? { release: row.release } : {}),
+      ...extrasOf(row),
     };
   };
   return {

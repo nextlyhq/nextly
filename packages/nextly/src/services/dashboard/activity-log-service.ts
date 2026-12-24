@@ -1699,11 +1699,7 @@ export class ActivityLogService extends BaseService {
         rows => saves.length + unseen(rows).length > limit
       );
       const met = unseen(visible.rows);
-      const shownAbove = await this.savedAtOrAbove(
-        met,
-        before,
-        options.statusChanges
-      );
+      const shownAbove = await this.savedAtOrAbove(met, before, where, options);
       for (const row of met) {
         const key = documentKeyOf(row);
         seen.add(key);
@@ -1723,31 +1719,43 @@ export class ActivityLogService extends BaseService {
    * Of the documents `rows` name, those with a save at or above `before`:
    * shown on an earlier page, whose latest save is not the one met below it.
    * One read, of those documents' saves alone; none when there are none.
+   *
+   * A save counts only where the page itself would show it: under the page's
+   * own `where`, and admitted for this reader by {@link authorizedRows}, as the
+   * walk admits the rows it shows. A newer save the reader may not see, such
+   * as one in a language they cannot read, was never shown above, so it
+   * cannot hide an older save they can see.
    */
   private async savedAtOrAbove(
     rows: readonly Record<string, unknown>[],
     before: ActivityCursor,
-    statusChanges: boolean | undefined
+    where: WhereClause,
+    options: RecentEditsOptions
   ): Promise<Set<string>> {
     const ids = [...new Set(rows.map(row => String(row.entryId)))];
-    if (ids.length === 0) return new Set();
+    const caller = options.caller;
+    if (ids.length === 0 || !caller) return new Set();
     const named = new Set(rows.map(documentKeyOf));
     const newer = await this.adapter.select<Record<string, unknown>>(TABLE, {
-      columns: ["subjectKind", "collection", "entryId", "action", "metadata"],
       where: {
         and: [
+          where,
           { column: "entryId", op: "IN", value: ids },
-          { column: "action", op: "IN", value: ["create", "update"] },
           atOrAbove(before),
         ],
       },
     });
+    const admitted = await this.authorizedRows(
+      newer.filter(row => named.has(documentKeyOf(row))),
+      await this.readableScope(),
+      caller
+    );
     const shown = new Set<string>();
-    for (const row of newer) {
-      const key = documentKeyOf(row);
-      if (!named.has(key)) continue;
-      if (!statusChanges && !isContentSave(row.action, row.metadata)) continue;
-      shown.add(key);
+    for (const row of admitted) {
+      if (!options.statusChanges && !isContentSave(row.action, row.metadata)) {
+        continue;
+      }
+      shown.add(documentKeyOf(row));
     }
     return shown;
   }
@@ -1843,6 +1851,15 @@ export class ActivityLogService extends BaseService {
     // so a read per page lets a transient failure drop one page's rows while
     // its neighbours keep theirs -- and the paging then reports a short feed as
     // though it were the whole answer.
+    const scope = await this.readableScope();
+    return this.refill(where, start, caller, scope, enough);
+  }
+
+  /**
+   * The registries and locales every visibility decision of this service
+   * reads, resolved once by the caller for all the rows it judges.
+   */
+  private async readableScope(): Promise<DocumentVisibilityScope> {
     const scope = await resolveDocumentVisibilityScope();
     if (scope.degraded) {
       // 🔴 REFUSE rather than answer, and this direction is the whole point of
@@ -1861,7 +1878,7 @@ export class ActivityLogService extends BaseService {
         logContext: { reason: "content-registry-unreachable" },
       });
     }
-    return this.refill(where, start, caller, scope, enough);
+    return scope;
   }
 
   /**

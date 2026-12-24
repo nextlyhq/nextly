@@ -6,11 +6,13 @@
  * scheduled alone). The pages are walked by the cursor each page hands back.
  * The server's read is stood in; the hook and the page are the real ones.
  */
+import { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor, within } from "@admin/__tests__/utils";
 
+import { refreshAfterEntryChange } from "@admin/hooks/queries/entry-cache";
 import type { ContentViewRow } from "@admin/services/contentViewsApi";
 
 import { ContentViewList } from "../ContentViewList";
@@ -233,5 +235,76 @@ describe("ContentViewList", () => {
 
     expect(await screen.findByText("No drafts.")).toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("keeps the pager on a page with no row the reader may open, so the pages past it are still reached", async () => {
+    api.get.mockImplementation(path =>
+      Promise.resolve(
+        path.includes("before=")
+          ? pageOf([
+              {
+                kind: "collection",
+                slug: "posts",
+                entryId: "e9",
+                locale: null,
+                title: "Past the window",
+                at: "2026-12-20T10:00:00.000Z",
+                by: person("u-ana", "Ana"),
+              },
+            ])
+          : pageOf([], "cursor-1")
+      )
+    );
+    render(<ContentViewList view="recent" />);
+
+    // 🔴 Not "nothing saved yet": the server read past this window, and
+    // more lies beyond it.
+    expect(
+      await screen.findByText("Nothing you can open on this page.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/has been saved yet/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Next" }));
+    await screen.findByRole("link", { name: "Past the window" });
+    expect(screen.getByRole("button", { name: "Previous" })).not.toBeDisabled();
+  });
+
+  it("reads the page again after a write refreshes the dashboard, and each time it is opened", async () => {
+    // Answers kept five minutes, as the admin's own client keeps them.
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: { retry: false, staleTime: 5 * 60 * 1000 },
+      },
+    });
+    api.get.mockResolvedValue(
+      pageOf([
+        {
+          kind: "collection",
+          slug: "posts",
+          entryId: "e1",
+          locale: null,
+          title: "A draft",
+          at: "2026-12-20T10:00:00.000Z",
+          by: person("u-ana", "Ana"),
+        },
+      ])
+    );
+    const reads = () =>
+      api.get.mock.calls.filter(([path]) =>
+        path.startsWith("/content-views/drafts")
+      ).length;
+    const first = render(<ContentViewList view="drafts" />, { queryClient });
+    await screen.findByRole("link", { name: "A draft" });
+    expect(reads()).toBe(1);
+
+    // An entry saved elsewhere refreshes what the dashboard reads, this page
+    // among it.
+    await refreshAfterEntryChange(queryClient, "posts", "e1");
+    await waitFor(() => expect(reads()).toBe(2));
+
+    // Opened again within the five minutes: read again, not the copy kept.
+    first.unmount();
+    render(<ContentViewList view="drafts" />, { queryClient });
+    await screen.findByRole("link", { name: "A draft" });
+    await waitFor(() => expect(reads()).toBe(3));
   });
 });

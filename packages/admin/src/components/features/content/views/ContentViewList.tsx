@@ -183,11 +183,20 @@ export function ContentViewList({
         <p role="alert" className="text-sm text-destructive">
           {apiErrorMessage(error, words.failed)}
         </p>
-      ) : !isLoading && rows.length === 0 ? (
+      ) : !isLoading && rows.length === 0 && !hasPrev && !hasNext ? (
         <p className="text-sm text-muted-foreground">{words.empty}</p>
       ) : (
         <>
-          <ViewTable view={view} rows={rows} />
+          {/* A window the server read past without one row the reader may
+              open is not the end of the View: it says so, and the pager
+              still leads on. */}
+          {!isLoading && rows.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Nothing you can open on this page.
+            </p>
+          ) : (
+            <ViewTable view={view} rows={rows} />
+          )}
           <ListPager
             label={`${words.title} pages`}
             page={page}

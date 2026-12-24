@@ -68,14 +68,33 @@ const RELEASES_PER_RUN = 100;
 /** The most runs of releases one walk reads. */
 const MAX_RELEASE_RUNS = 50;
 
+/** An instant as a position writes it: an ISO string, nothing longer. */
+const positionInstant = z.string().max(40).datetime({ offset: true });
+
+/** An id as a position writes it. */
+const positionId = z.string().min(1).max(255);
+
 /**
- * Where a walk stopped: the last member it read (shown or not) and its
- * release, so the next page continues past it.
+ * Where a walk stopped, as the View's own order states it: the last member's
+ * release by its scheduled instant (none sorts last), its creation instant and
+ * its id, then the member by when it was added and its id. A page continues
+ * past this point in that order, so a release that published or was cancelled
+ * since, and is no longer read, still has a place to continue from.
+ *
+ * Read back strictly: a value of any other shape is refused as a position
+ * this list never wrote. It only says where the walk resumes; what the walk
+ * then reads is still only scheduled releases, and each document is still
+ * read as the reader.
  */
-const scheduledPosition = z.object({
-  release: z.string().min(1).max(255),
-  member: z.string().min(1).max(255),
-});
+const scheduledPosition = z
+  .object({
+    at: positionInstant.nullable(),
+    made: positionInstant,
+    release: positionId,
+    added: positionInstant,
+    member: positionId,
+  })
+  .strict();
 type ScheduledPosition = z.infer<typeof scheduledPosition>;
 
 /** A member and the release it belongs to, in the View's order. */
@@ -99,11 +118,53 @@ function releases(): ReleasesRepository {
   return new ReleasesRepository(container.get<DrizzleAdapter>("adapter"));
 }
 
+/** Two ids in the order the database's id tiebreakers give them. */
+function compareIds(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 /** A release's members in the order they were added, then by id. */
 function inAddedOrder(a: ReleaseMemberRow, b: ReleaseMemberRow): number {
   const at = a.createdAt.getTime() - b.createdAt.getTime();
   if (at !== 0) return at;
-  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  return compareIds(a.id, b.id);
+}
+
+/** A member's place in the View's order, as a position writes it. */
+function positionOf({ release, member }: Scheduled): ScheduledPosition {
+  return {
+    at: release.scheduledAt ? release.scheduledAt.toISOString() : null,
+    made: release.createdAt.toISOString(),
+    release: release.id,
+    added: member.createdAt.toISOString(),
+    member: member.id,
+  };
+}
+
+/**
+ * Two instants of a position in order; none sorts after every instant, as
+ * the release order puts an unscheduled one, and two nones tie.
+ */
+function compareInstants(a: string | null, b: string | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return Date.parse(a) - Date.parse(b);
+}
+
+/**
+ * Two positions in the View's order: the releases' scheduled instants, their
+ * creation, their ids, then the members' added instants and ids, as
+ * `findReleases`' soonest order and {@link inAddedOrder} sort them.
+ */
+function comparePositions(a: ScheduledPosition, b: ScheduledPosition): number {
+  return (
+    compareInstants(a.at, b.at) ||
+    compareInstants(a.made, b.made) ||
+    compareIds(a.release, b.release) ||
+    compareInstants(a.added, b.added) ||
+    compareIds(a.member, b.member)
+  );
 }
 
 /**
@@ -123,20 +184,15 @@ function inRunOrder(
 }
 
 /**
- * A filter, kept across runs, that drops every member up to and including
- * `after`, so a page continues past where the one before stopped. With no
- * `after`, it drops nothing. It is asked of each member once, in order.
+ * Whether a member lies past `after` in the View's order; every member does
+ * with no `after`. Judged by the order's values, not by meeting `after`'s own
+ * member again, which may have left the scheduled set since.
  */
 function pastStart(
   after: ScheduledPosition | undefined
 ): (each: Scheduled) => boolean {
-  let passed = after === undefined;
-  return each => {
-    if (passed) return true;
-    passed =
-      each.release.id === after?.release && each.member.id === after.member;
-    return false;
-  };
+  return each =>
+    after === undefined || comparePositions(positionOf(each), after) > 0;
 }
 
 /**
@@ -225,7 +281,7 @@ async function walkScheduled(
     );
     for (const each of taken) {
       read += 1;
-      last = { release: each.release.id, member: each.member.id };
+      last = positionOf(each);
       const heading = listed(each.member)
         ? headings.get(headingKey(refOf(each.member)))
         : undefined;

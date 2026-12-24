@@ -660,6 +660,149 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     expect((await get("content-views/scheduled", barred)).status).toBe(404);
   });
 
+  /** One page of a View, as the route answers it, from `before` when given. */
+  async function onePage(
+    view: string,
+    cookie: string,
+    limit: number,
+    before?: string
+  ): Promise<{ items: ViewRow[]; nextBefore?: string }> {
+    const query = `limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`;
+    const response = await get(`content-views/${view}?${query}`, cookie);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const body = (await response.json()) as {
+      items: ViewRow[];
+      meta: { nextBefore?: string };
+    };
+    return {
+      items: body.items,
+      ...(body.meta.nextBefore ? { nextBefore: body.meta.nextBefore } : {}),
+    };
+  }
+
+  /** A position as a client could write one, in the route's own encoding. */
+  const forged = (position: unknown) =>
+    Buffer.from(JSON.stringify(position), "utf8").toString("base64url");
+
+  it("continues Scheduled past a page whose last release has published since", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const ids = await seedDrafts(t);
+    const now = Date.now();
+    const sooner = await release(t, {
+      title: "Sooner",
+      kind: "release",
+      when: new Date(now + DAY),
+      members: [{ slug: POSTS, entryId: ids.teamDraft, action: "publish" }],
+    });
+    await release(t, {
+      title: "Later",
+      kind: "release",
+      when: new Date(now + 2 * DAY),
+      members: [{ slug: PAGES, entryId: ids.pageDraft, action: "publish" }],
+    });
+
+    const first = await onePage("scheduled", admin, 1);
+    expect(first.items.map(row => row.entryId)).toEqual([ids.teamDraft]);
+    expect(first.nextBefore).toBeDefined();
+    // The release the first page ended in publishes before the next page is
+    // asked: it is no longer read, and the walk still continues past it.
+    await t.adapter.update(
+      RELEASES_TABLE,
+      { state: "published" },
+      { and: [{ column: "id", op: "=", value: sooner }] }
+    );
+    const second = await onePage("scheduled", admin, 1, first.nextBefore);
+    expect(second.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
+  });
+
+  it("answers a forged Scheduled position with nothing the reader's own walk does not list, and refuses one of another shape", async () => {
+    const t = await boot();
+    await owner(t);
+    await people(t);
+    await userWhoMay(t, THREE, "read", [
+      POSTS,
+      PAGES,
+      NOTES,
+      ABOUT,
+      "content-releases",
+    ]);
+    const three = await sessionOf(THREE);
+    const ids = await seedDrafts(t);
+    const now = Date.now();
+    // A release holding only the draft "three" may not read, soonest.
+    const hidden = await release(t, {
+      title: "Hidden",
+      kind: "release",
+      when: new Date(now + DAY / 2),
+      members: [{ slug: POSTS, entryId: ids.teamDraft, action: "publish" }],
+    });
+    await release(t, {
+      title: "Shown",
+      kind: "release",
+      when: new Date(now + DAY),
+      members: [
+        { slug: POSTS, entryId: ids.published, action: "unpublish" },
+        { slug: PAGES, entryId: ids.pageDraft, action: "publish" },
+      ],
+    });
+    const own = (await walk("scheduled", three)).map(row => row.entryId);
+    expect(own).toEqual([ids.published, ids.pageDraft]);
+
+    const [hiddenRelease] = await t.adapter.select<{ createdAt: Date }>(
+      RELEASES_TABLE,
+      { where: { and: [{ column: "id", op: "=", value: hidden }] } }
+    );
+    const [hiddenMember] = await t.adapter.select<{
+      id: string;
+      createdAt: Date;
+    }>(RELEASE_MEMBERS_TABLE, {
+      where: { and: [{ column: "releaseId", op: "=", value: hidden }] },
+    });
+    const iso = (value: Date | string) => new Date(value).toISOString();
+    const positions = [
+      // At the member the reader may not read, in the release holding it.
+      {
+        at: new Date(now + DAY / 2).toISOString(),
+        made: iso(hiddenRelease!.createdAt),
+        release: hidden,
+        added: iso(hiddenMember!.createdAt),
+        member: hiddenMember!.id,
+      },
+      // Before everything, naming no release there is.
+      {
+        at: "2000-01-01T00:00:00.000Z",
+        made: "2000-01-01T00:00:00.000Z",
+        release: "no-such-release",
+        added: "2000-01-01T00:00:00.000Z",
+        member: "no-such-member",
+      },
+    ];
+    for (const position of positions) {
+      const page = await onePage("scheduled", three, 50, forged(position));
+      const listed = page.items.map(row => row.entryId);
+      // 🔴 Only where the walk resumes: never a row the reader's own walk
+      // leaves out.
+      expect(listed.every(id => own.includes(id))).toBe(true);
+      expect(listed).not.toContain(ids.teamDraft);
+    }
+
+    // A position of any other shape is refused as one this list never wrote.
+    for (const before of [
+      "not base64 at all!",
+      forged({ release: hidden, member: hiddenMember!.id }),
+      forged({ ...positions[1], extra: true }),
+      forged({ ...positions[1], made: "yesterday" }),
+    ]) {
+      const response = await get(
+        `content-views/scheduled?limit=5&before=${encodeURIComponent(before)}`,
+        three
+      );
+      expect(response.status).toBe(400);
+    }
+  });
+
   it("lists each document's latest save by anyone, newest first, with who saved it, a page at a time", async () => {
     const t = await boot();
     const admin = await sessionOf(await owner(t));
@@ -689,6 +832,39 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     // A page at a time, the document saved twice is never shown again below.
     const paged = await walk("recent", admin, 1);
     expect(paged.map(row => row.entryId)).toEqual([page, post, note]);
+  });
+
+  it("keeps a document on a later page whose newer save, above the cursor, is one the reader cannot see", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const older = await create(t, ANA, PAGES, { title: "Older" }, at(60));
+    const newer = await create(t, BEN, PAGES, { title: "Newer" }, at(40));
+    // A save of the older page recorded in a language the site does not
+    // configure, dated above the first page's cursor: no reader sees it, so
+    // the older page was never shown above it.
+    await t.adapter.insert("activity_log", {
+      id: crypto.randomUUID(),
+      actor_type: "user",
+      user_id: BEN.id,
+      user_name: BEN.name,
+      user_email: BEN.email,
+      action: "update",
+      collection: PAGES,
+      entry_id: older,
+      entry_title: "Older, elsewhere",
+      subject_kind: "collection",
+      locale: "xx",
+      metadata: JSON.stringify({ changedFields: ["title"] }),
+      created_at: at(30),
+    });
+
+    const whole = await walk("recent", admin);
+    expect(whole.map(row => row.entryId)).toEqual([newer, older]);
+    // 🔴 A page at a time, the older page is still listed below the cursor:
+    // the unseen save above it does not count as having shown it.
+    const paged = await walk("recent", admin, 1);
+    expect(paged.map(row => row.entryId)).toEqual([newer, older]);
   });
 
   it("reads a bounded number of collections for one panel load's numbers, however many the site has", async () => {
