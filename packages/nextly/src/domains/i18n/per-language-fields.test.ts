@@ -95,7 +95,12 @@ describe("hasOneLanguage", () => {
   const listOf = (...codes: string[]) => ({
     defaultLocale: codes[0] ?? "en",
     fallback: true,
-    locales: codes.map(code => ({ code, label: code })),
+    locales: codes.map(code => ({
+      code,
+      label: code,
+      rtl: false,
+      fallbackLocale: [],
+    })),
   });
 
   it("answers yes for a list of one, and no for more or for a list that is not known", () => {
