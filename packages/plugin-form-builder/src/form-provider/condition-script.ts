@@ -42,25 +42,12 @@ import { CONSENT_RULES, consentAnswerOf } from "../utils/consent";
 import {
   CONDITION_RULES,
   fieldsHiddenByCondition,
+  namesRead,
 } from "../utils/evaluate-conditions";
 import { ANSWER_RULES, coercedAnswer, isBlank } from "../utils/generate-schema";
 import { OTHER_CHOICE_RULES, postedPicks } from "../utils/other-choice";
 
 import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
-
-/**
- * The server's own condition rules, as one expression the module runs:
- * each function as it is written, under the name it has here (a bundler
- * may rename them, and their calls to each other follow), the whole kept
- * in its own scope so nothing else in the module meets those names.
- */
-const RULES = `(() => {
-// A bundler keeping function names (esbuild's \`keepNames\`) names inner
-// functions through a helper of its own, which the page lacks.
-const __name = target => target;
-${CONDITION_RULES.map(rule => `const ${rule.name} = ${String(rule)};`).join("\n")}
-return ${fieldsHiddenByCondition.name};
-})()`;
 
 /**
  * A group of the server's own functions from one module, as one expression
@@ -83,7 +70,9 @@ return [${given.map(rule => rule.name).join(", ")}];
 export const CONDITION_SCRIPT: string = `
 {
 // Which of a form's fields its conditions hide: the server's own function.
-const conditionsHidden = ${RULES};
+// and the names of the fields a field's condition reads, a path by its
+// first part.
+const [conditionsHidden, conditionNamesRead] = ${carried(CONDITION_RULES, [fieldsHiddenByCondition, namesRead])};
 // A text answer as the server keeps it before judging a condition on it
 // (\`prepareSubmission\`): nextly's own \`stripHtmlTags\`, self-contained,
 // carried as written.
@@ -219,10 +208,9 @@ function conditionFilesListed(field) {
 function conditionHolder(field) {
   return ":has(> [id=" + JSON.stringify(field.slotId) + "])";
 }
-// The names of the fields a field's condition reads, a path by its first part.
+// The names of the fields a field's condition reads: the server's own.
 function conditionReads(field) {
-  return (Array.isArray(field.logic.conditions) ? field.logic.conditions : [])
-    .map(condition => String(condition && condition.field).split(".")[0]);
+  return conditionNamesRead({ name: field.name, conditionalLogic: field.logic });
 }
 // Whether a field's condition reads, directly or through others, its own
 // field: a loop, which no order settles. The server judges a loop from the

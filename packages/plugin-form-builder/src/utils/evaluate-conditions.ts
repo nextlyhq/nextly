@@ -435,7 +435,7 @@ export function getSupportedComparisonOperators(): ComparisonOperator[] {
  * has none. A path into an answer (`privacy.agreed`) reads the field its
  * first part names, as `getNestedValue` follows it.
  */
-function namesRead(field: AnyFormField): string[] {
+export function namesRead(field: AnyFormField): string[] {
   const logic = field.conditionalLogic;
   return logic?.enabled === true
     ? logic.conditions.map(condition =>

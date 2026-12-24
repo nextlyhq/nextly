@@ -14,8 +14,13 @@ import {
   postedPicks,
 } from "../utils/other-choice";
 
-import type { ConsentFormField } from "../types";
+import type { AnyFormField, ConsentFormField } from "../types";
 import { CONSENT_RULES, consentAnswerOf } from "../utils/consent";
+import {
+  CONDITION_RULES,
+  fieldsHiddenByCondition,
+  namesRead,
+} from "../utils/evaluate-conditions";
 import { ANSWER_RULES, coercedAnswer, isBlank } from "../utils/generate-schema";
 
 import { botCheckScriptRoute } from "./bot-check-script";
@@ -148,6 +153,44 @@ const GROUPS: [string, readonly Rule[], (run: Record<string, Rule>) => void][] =
             (run.consentAnswerOf as typeof consentAnswerOf)(value, field),
             JSON.stringify(value)
           ).toEqual(consentAnswerOf(value, field));
+        }
+      },
+    ],
+    [
+      "which fields conditions hide, and the names each reads (utils/evaluate-conditions)",
+      CONDITION_RULES,
+      run => {
+        const when = (field: string, comparison: string, value?: unknown) => ({
+          enabled: true,
+          action: "show",
+          operator: "AND",
+          conditions: [{ field, comparison, value }],
+        });
+        const fields = [
+          { name: "plan" },
+          { name: "privacy", conditionalLogic: when("plan", "equals", "pro") },
+          {
+            name: "newsletter",
+            conditionalLogic: when("privacy.agreed", "equals", true),
+          },
+        ] as unknown as AnyFormField[];
+        for (const field of fields) {
+          expect(
+            (run.namesRead as typeof namesRead)(field),
+            field.name
+          ).toEqual(namesRead(field));
+        }
+        for (const answers of [
+          { plan: "pro", privacy: { agreed: true } },
+          { plan: "basic", privacy: { agreed: true } },
+        ]) {
+          // A set made in the other context: compared by what it holds.
+          const hidden = (
+            run.fieldsHiddenByCondition as typeof fieldsHiddenByCondition
+          )(fields, answers);
+          expect([...hidden].sort()).toEqual(
+            [...fieldsHiddenByCondition(fields, answers)].sort()
+          );
         }
       },
     ],
