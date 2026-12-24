@@ -44,6 +44,8 @@ import {
 } from "../utils/evaluate-conditions";
 import { OTHER_CHOICE_RULES, postedPicks } from "../utils/other-choice";
 
+import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
+
 /**
  * The server's own condition rules, as one expression the module runs:
  * each function as it is written, under the name it has here (a bundler
@@ -86,6 +88,8 @@ const conditionsHidden = ${RULES};
 const stripHtmlTags = ${String(stripHtmlTags)};
 // A field's posted values as the server reads them: the server's own.
 const conditionPicks = ${carried(OTHER_CHOICE_RULES, postedPicks)};
+// A field's answer from its posted values: the server's own.
+const conditionPosted = ${carried(POSTED_ANSWER_RULES, postedAnswer)};
 // The forms readied, kept here rather than marked on the page, as the
 // choices' part keeps its own; each is judged again as it is answered.
 const conditionForms = new Set();
@@ -140,28 +144,27 @@ function conditionValues(posted, name, type) {
   const text = type.otherText === undefined ? undefined : posted.getAll(type.otherText).at(-1);
   return conditionPicks(sent, typeof text === "string" ? text : undefined, type.other);
 }
-// A field's answer as the server keeps it for its conditions
-// (\`transformFormData\`), by the kind of answer it gives.
+// A field's answer as the server keeps it for its conditions: made from its
+// posted values as the server makes it (\`postedAnswer\`, the server's own),
+// then read by the kind of answer it gives (\`transformFormData\`).
 function conditionAnswer(type, values) {
   if (values.length === 0) return undefined;
-  const last = values[values.length - 1];
+  const value = conditionPosted(type.shape, values);
   switch (type.kind) {
     case "number": {
-      const number = parseFloat(last);
-      return Number.isNaN(number) ? last : number;
+      if (typeof value !== "string") return value;
+      const number = parseFloat(value);
+      return Number.isNaN(number) ? value : number;
     }
     case "checkbox":
-      // A ticked box, whatever it sends, as the server reads one: "on".
+      // A ticked box, as the server reads one: "on".
       return true;
     case "consent":
       return { agreed: true, text: type.text };
-    case "many":
-    case "files":
-      return values;
     case "text":
-      return stripHtmlTags(last);
+      return typeof value === "string" ? stripHtmlTags(value) : value;
     default:
-      return last;
+      return value;
   }
 }
 function conditionBlank(value) {

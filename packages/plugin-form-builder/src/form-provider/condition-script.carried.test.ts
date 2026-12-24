@@ -15,6 +15,7 @@ import {
 } from "../utils/other-choice";
 
 import { botCheckScriptRoute } from "./bot-check-script";
+import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
 
 /** A function of the server's, as a group lists it. */
 type Rule = (...args: never[]) => unknown;
@@ -52,6 +53,19 @@ const GROUPS: [string, readonly Rule[], (run: Record<string, Rule>) => void][] =
           expect(
             (run.postedPicks as typeof postedPicks)(sent, text, other)
           ).toEqual(postedPicks(sent, text, other));
+        }
+      },
+    ],
+    [
+      "a field's answer from its posted values (form-provider/posted-answer)",
+      POSTED_ANSWER_RULES,
+      run => {
+        for (const shape of ["box", "all", "last"]) {
+          for (const values of [["a"], ["a", "b"]]) {
+            expect(
+              (run.postedAnswer as typeof postedAnswer)(shape, values)
+            ).toEqual(postedAnswer(shape, values));
+          }
         }
       },
     ],

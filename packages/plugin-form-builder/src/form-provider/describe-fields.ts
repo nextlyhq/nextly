@@ -33,6 +33,8 @@ import {
   type VisitorWords,
 } from "../utils/visitor-words";
 
+import { postedShapeOf, type PostedShape } from "./posted-answer";
+
 /** The control each of the plugin's own field types is drawn as. */
 export const FIELD_KINDS: Readonly<Record<string, FormFieldKind>> = {
   text: "text",
@@ -450,6 +452,8 @@ export type AnswerType = (
    */
   readonly other?: string;
   readonly otherText?: string;
+  /** How its posted values make its answer (`postedAnswer`). */
+  readonly shape?: PostedShape;
 };
 
 /** Field types whose answer is kept trimmed. */
@@ -534,7 +538,8 @@ function answerTypeOf(field: AnyFormField): AnswerType {
  */
 export function answerTypesOf(
   field: AnyFormField,
-  stored: readonly AnyFormField[]
+  stored: readonly AnyFormField[],
+  describedOf: (field: AnyFormField) => FormFieldDescription | undefined
 ): Record<string, AnswerType> | undefined {
   if (!conditional(field as unknown as Record<string, unknown>)) {
     return undefined;
@@ -551,11 +556,14 @@ export function answerTypesOf(
     ),
   ]);
   return Object.fromEntries(
-    stored
-      .filter(
-        each => names.has(each.name) && FIELD_KINDS[each.type] !== undefined
-      )
-      .map(each => [each.name, answerTypeOf(each)])
+    stored.flatMap(each => {
+      if (!names.has(each.name)) return [];
+      const described = describedOf(each);
+      if (described === undefined) return [];
+      return [
+        [each.name, { ...answerTypeOf(each), shape: postedShapeOf(described) }],
+      ];
+    })
   );
 }
 

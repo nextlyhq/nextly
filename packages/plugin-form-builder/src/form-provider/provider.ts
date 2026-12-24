@@ -64,6 +64,7 @@ import {
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
 import { answerTypesOf, describeField } from "./describe-fields";
+import { postedAnswer, postedShapeOf } from "./posted-answer";
 
 /** The provider's id, stored in every Form block that picks one of its forms. */
 export const FORMS_PROVIDER_ID = "forms";
@@ -279,9 +280,10 @@ function uploadAddressOf(
 function withAnswerTypes(
   described: FormFieldDescription,
   field: AnyFormField,
-  stored: readonly AnyFormField[]
+  stored: readonly AnyFormField[],
+  describedOf: (field: AnyFormField) => FormFieldDescription | undefined
 ): FormFieldDescription {
-  const types = answerTypesOf(field, stored);
+  const types = answerTypesOf(field, stored, describedOf);
   if (types === undefined) return described;
   return {
     ...described,
@@ -308,10 +310,12 @@ function describedFields(
     ? (row.fields as AnyFormField[])
     : [];
   const upload = uploadAddressOf(parts, row);
+  const describedOf = (field: AnyFormField) =>
+    describeField(field, parts.config.uploads, words);
   const fields = stored.flatMap(field => {
-    const own = describeField(field, parts.config.uploads, words);
+    const own = describedOf(field);
     if (own === undefined) return [];
-    const described = withAnswerTypes(own, field, stored);
+    const described = withAnswerTypes(own, field, stored, describedOf);
     // Read by the script alone, which fills the field from the page.
     const prefill = hiddenPrefillOf(field);
     if (prefill !== undefined) {
@@ -518,22 +522,8 @@ function submittedData(
       data[field.name] = cutPrefillValue(values[values.length - 1] ?? "");
       continue;
     }
-    if (field.kind === "checkbox" && field.options === undefined) {
-      // A ticked box, as the plugin reads one.
-      data[field.name] = "on";
-    } else if (
-      field.kind === "checkbox" ||
-      (field.kind === "file" && field.maxFiles !== undefined)
-    ) {
-      // Every one sent: a file field taking several takes the ids of every
-      // file the page's script uploaded as they were picked, as the JSON
-      // address takes them; one taking a single file, its last.
-      data[field.name] = values;
-    } else {
-      // The last one sent: a widget filling the answer writes after the page's
-      // own empty input.
-      data[field.name] = values[values.length - 1];
-    }
+    // A ticked box, every value sent, or the last one, by the field.
+    data[field.name] = postedAnswer(postedShapeOf(field), values);
   }
   return data;
 }
