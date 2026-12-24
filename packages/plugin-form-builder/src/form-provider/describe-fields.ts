@@ -498,9 +498,10 @@ function answerTypeOf(field: AnyFormField): AnswerType {
 
 /**
  * For a conditional field, the kind of answer it and each field its
- * condition reads give (`AnswerType`), by name, so the plugin's script reads
- * them from the page as the server reads them from a post. Only fields the
- * form has and a page can draw; nothing for a field with no condition.
+ * condition reads give (`AnswerType`), by name (a path's by the field its
+ * first part names), so the plugin's script reads them from the page as the
+ * server reads them from a post. Only fields the form has and a page can
+ * draw; nothing for a field with no condition.
  */
 export function answerTypesOf(
   field: AnyFormField,
@@ -509,9 +510,16 @@ export function answerTypesOf(
   if (!conditional(field as unknown as Record<string, unknown>)) {
     return undefined;
   }
+  // A condition may read into an answer by a path (`privacy.agreed`), which
+  // the server follows from the field its first part names
+  // (`getNestedValue`).
   const names = new Set([
     field.name,
-    ...(field.conditionalLogic?.conditions ?? []).map(each => each.field),
+    ...(field.conditionalLogic?.conditions ?? []).flatMap(each =>
+      typeof each.field === "string"
+        ? [each.field, each.field.split(".")[0] ?? each.field]
+        : []
+    ),
   ]);
   return Object.fromEntries(
     stored

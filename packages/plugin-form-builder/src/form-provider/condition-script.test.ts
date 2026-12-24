@@ -860,6 +860,26 @@ const SHAPES: [string, object[], ((on: Page) => void | Promise<void>)[]][] = [
     ],
   ],
   [
+    "a path into an answer, a consent's agreed",
+    [
+      {
+        type: "consent",
+        name: "privacy",
+        label: "Privacy",
+        agreementText: "I agree to the privacy notice.",
+      },
+      {
+        type: "email",
+        name: "newsletter",
+        label: "Newsletter address",
+        conditionalLogic: when([
+          { field: "privacy.agreed", comparison: "equals", value: true },
+        ]),
+      },
+    ],
+    [on => on.control("privacy").click(), on => on.control("privacy").click()],
+  ],
+  [
     "a loop, two fields reading each other",
     [
       {
