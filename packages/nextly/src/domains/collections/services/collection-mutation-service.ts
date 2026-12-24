@@ -163,6 +163,7 @@ import {
 } from "../../../shared/lib/case-conversion";
 import {
   declaredFieldNames,
+  keepDeniedAtStored,
   keepPendingWhereDenied,
   refusalIssues,
   resolvePromotedDocument,
@@ -8160,7 +8161,8 @@ export class CollectionMutationService extends BaseService {
       !mayChangeShared(
         this.sharedJudgedFields(args.fields),
         touched,
-        await this.translatedWholeOn(tx, args.collectionName, args.fields)
+        await this.translatedWholeOn(tx, args.collectionName, args.fields),
+        args.collection
       )
     ) {
       return [];
@@ -8199,7 +8201,7 @@ export class CollectionMutationService extends BaseService {
     tx: TransactionContext,
     args: Pick<
       SharedSaveJudged,
-      "collectionName" | "entryId" | "fields" | "save"
+      "collection" | "collectionName" | "entryId" | "fields" | "save"
     > & {
       /** The key the language's draft is kept under. */
       draftLocale: string | null;
@@ -8219,7 +8221,8 @@ export class CollectionMutationService extends BaseService {
       mayChangeShared(
         this.sharedJudgedFields(args.fields),
         this.keysSaveSends(args),
-        await this.translatedWholeOn(tx, args.collectionName, args.fields)
+        await this.translatedWholeOn(tx, args.collectionName, args.fields),
+        args.collection
       ) &&
       (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !== undefined
     );
@@ -8289,9 +8292,11 @@ export class CollectionMutationService extends BaseService {
     );
     return [
       ...differingFields(
-        comparedSharedFields(comparison.shared, args.fields).filter(name =>
-          against.judged.has(name)
-        ),
+        comparedSharedFields(
+          comparison.shared,
+          args.fields,
+          args.collection
+        ).filter(name => against.judged.has(name)),
         intended,
         comparison.live,
         comparison.views
@@ -14374,6 +14379,7 @@ export class CollectionMutationService extends BaseService {
       if (change.locale === null) continue;
       const snapshot = snapshotRecord(change.snapshot);
       for (const name of await this.sharedEditsOfWholeChange(tx, {
+        collection: args.collection,
         collectionName: args.collectionName,
         entryId: args.entryId,
         row: args.row,
@@ -14740,6 +14746,10 @@ export class CollectionMutationService extends BaseService {
         CollectionMutationService["foldWorkingDraft"]
       >[1]["callerSplit"];
       restoreCtx: RestoreSchemaContext;
+      /** Who writes, whose field-group rules keep a child they may not set at its stored value. */
+      user: UserContext | undefined;
+      authenticatedScope?: AuthenticatedScope;
+      grants: () => Promise<CallerGrants>;
     }
   ): Promise<Record<string, unknown> | undefined> {
     const draft = args.promotes
@@ -14777,21 +14787,40 @@ export class CollectionMutationService extends BaseService {
     });
     // A field group the save patches, merged onto the instance it patches: the held change's,
     // or, where none is held, the live one, so the change holds the whole instance a rule reads,
-    // its untouched children included.
+    // its untouched children included. Each field group stored at the document's own level, one
+    // laid out in a group with no name among them (`directComponentFields`), as the write stores it.
     const instances = Object.fromEntries(
-      args.fields.flatMap(field =>
-        isFieldGroupField(field)
-          ? Object.hasOwn(document, field.name)
-            ? [[field.name, document[field.name]]]
-            : Object.hasOwn(comparison.live, field.name)
-              ? [[field.name, comparison.live[field.name]]]
-              : []
-          : []
+      directComponentFields(args.fields).flatMap(field =>
+        Object.hasOwn(document, field.name)
+          ? [[field.name, document[field.name]]]
+          : Object.hasOwn(comparison.live, field.name)
+            ? [[field.name, comparison.live[field.name]]]
+            : []
       )
     );
+    // The field groups as the save stores them. The save's field gate leaves an instance kept in
+    // its own table to the field-group save, which keeps each child its writer may not set at its
+    // stored value (`keepContainersAtStored`): judged here the same way, every field group's own
+    // rules, so a value that save keeps is no change another language is asked about, and one it
+    // writes is.
+    const { kept: stored } = await keepDeniedAtStored({
+      update: args.save.components,
+      stored: instances,
+      applyRules: data =>
+        applyInlineFieldGroupWriteAccess({
+          data,
+          fields: args.fields as unknown as FieldConfig[],
+          source: this.fieldGroupDataService,
+          operation: "update",
+          access: { ...this.fieldGroupAccess(args), grants: args.grants },
+          executor: tx.getDrizzle(),
+          stored: instances,
+          inlineOnly: false,
+        }),
+    });
     const patched = mergeComponentPatches(
       instances,
-      args.save.components,
+      stored,
       args.fields as unknown as FieldConfig[],
       args.componentSchemas ?? null
     );
@@ -15518,6 +15547,7 @@ export class CollectionMutationService extends BaseService {
           translated,
           args.withSharedEdits === true && !draftsKeptByPart()
             ? await this.sharedEditsOfWholeChange(tx, {
+                collection,
                 collectionName: args.collectionName,
                 entryId: args.entryId,
                 row: args.row,
@@ -15559,6 +15589,8 @@ export class CollectionMutationService extends BaseService {
   private async sharedEditsOfWholeChange(
     tx: TransactionContext,
     args: {
+      /** The collection's record, which says whether `status` is the lifecycle's. */
+      collection: unknown;
       collectionName: string;
       entryId: string;
       /** The entry's main row, as the caller read it. */
@@ -15590,6 +15622,7 @@ export class CollectionMutationService extends BaseService {
     return wholeChangeSharedEdits({
       comparison,
       fields,
+      entity: args.collection,
       // Each container's shape read with the components it places, as the write splits it.
       refs: await withComponentShapes(
         args.companion?.localizedFields ?? [],
@@ -21161,6 +21194,7 @@ export class CollectionMutationService extends BaseService {
             transitionNextStatus !== "published" &&
             !changesLiveShared &&
             (await this.continuesHeldWork(tx, {
+              collection,
               collectionName: params.collectionName,
               entryId: params.entryId,
               fields,
@@ -29129,6 +29163,7 @@ export class CollectionMutationService extends BaseService {
           finalData.status !== "published" &&
           sharedEdit !== "hold" &&
           (await this.continuesHeldWork(tx, {
+            collection,
             collectionName: params.collectionName,
             entryId,
             fields,

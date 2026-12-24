@@ -95,7 +95,10 @@ import {
   SYSTEM_TIMESTAMP_KEYS,
   convertTimestampsToCamelCase,
 } from "../../../shared/lib/case-conversion";
-import { refusalIssues } from "../../../shared/lib/denied-change";
+import {
+  keepDeniedAtStored,
+  refusalIssues,
+} from "../../../shared/lib/denied-change";
 import { detachData } from "../../../shared/lib/detach";
 import {
   hookChangedWholeNumberIssues,
@@ -211,6 +214,7 @@ import {
   type DirectField,
 } from "../../field-groups/direct-component-fields";
 import {
+  applyInlineFieldGroupWriteAccess,
   judgesStoredValues,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
@@ -948,7 +952,12 @@ export class SingleMutationService extends BaseService {
       args.companion?.localizedFields,
       args.fieldConfigs
     );
-    const edited = mayChangeShared(args.fieldConfigs, touched, translated.whole)
+    const edited = mayChangeShared(
+      args.fieldConfigs,
+      touched,
+      translated.whole,
+      args.singleMeta
+    )
       ? await this.sharedValuesSaveChanges(tx, { ...args, values, touched })
       : [];
     const links = await this.linksChanged(tx, {
@@ -997,8 +1006,8 @@ export class SingleMutationService extends BaseService {
     // Each structured container by its shared structure alone: its text is its language's.
     return [
       ...differingFields(
-        comparedSharedFields(shared, args.fieldConfigs).filter(name =>
-          judged.has(name)
+        comparedSharedFields(shared, args.fieldConfigs, args.singleMeta).filter(
+          name => judged.has(name)
         ),
         intended,
         live,
@@ -5301,12 +5310,13 @@ export class SingleMutationService extends BaseService {
           // held change's, a patch winning per sub-field. The one merge the promotion and the check
           // of what it puts live in another language both read.
           const promotedComponentsOver = (
-            snapshot: Record<string, unknown>
+            snapshot: Record<string, unknown>,
+            components: Record<string, unknown> = attemptComponentFields
           ): Record<string, unknown> =>
             mergeComponentPatches(
               draftComponentValues(snapshot, fieldConfigs),
               tagComponentTypes(
-                attemptComponentFields,
+                components,
                 fieldConfigs,
                 componentSlug =>
                   singleComponentSchemas?.get(componentSlug)?.fields
@@ -5337,12 +5347,33 @@ export class SingleMutationService extends BaseService {
             // change's, or, where none is held, the live one, so the change holds the whole
             // instance a rule reads.
             const { live } = await liveShared();
+            const instances = { ...live, ...document };
+            // The field groups as the save stores them. The save's field gate leaves an instance
+            // kept in its own table to the field-group save, which keeps each child its writer
+            // may not set at its stored value (`keepContainersAtStored`): judged here the same
+            // way, every field group's own rules, so a value that save keeps is no change another
+            // language is asked about, and one it writes is.
+            const { kept: stored } = await keepDeniedAtStored({
+              update: attemptComponentFields,
+              stored: instances,
+              applyRules: data =>
+                applyInlineFieldGroupWriteAccess({
+                  data,
+                  fields: fieldConfigs,
+                  source: this.fieldGroupDataService,
+                  operation: "update",
+                  access: singleWriteAccess,
+                  executor: tx.getDrizzle(),
+                  stored: instances,
+                  inlineOnly: false,
+                }),
+            });
             // The document the promotion writes: its scalars over the held change's, its field
             // groups merged as the promotion merges them, never a patch laid over one whole.
             const values: Record<string, unknown> = {
               ...document,
               ...inFieldShape(namedFieldShapes(fieldConfigs), mainPayload),
-              ...promotedComponentsOver({ ...live, ...document }),
+              ...promotedComponentsOver(instances, stored),
               ...manyToManyLinks,
             };
             return Object.fromEntries(names.map(name => [name, values[name]]));
@@ -5381,7 +5412,8 @@ export class SingleMutationService extends BaseService {
                   (companionPhysicallyExists ? companion : null)
                     ?.localizedFields,
                   fieldConfigs
-                ).whole
+                ).whole,
+                singleMeta
               ) &&
               (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !==
                 undefined

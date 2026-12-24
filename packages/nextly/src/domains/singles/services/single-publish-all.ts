@@ -1677,6 +1677,7 @@ export class SinglePublishAllService extends BaseService {
             : wholeChangeSharedEdits({
                 comparison: live,
                 fields: plan.fieldConfigs,
+                entity: plan.singleMeta,
                 // Each container's shape read with the components it places, as the write
                 // splits it.
                 refs: await withComponentShapes(
@@ -2853,6 +2854,7 @@ export class SinglePublishAllService extends BaseService {
       for (const name of wholeChangeSharedEdits({
         comparison: live,
         fields: plan.fieldConfigs,
+        entity: plan.singleMeta,
         refs,
         change: snapshot,
       })) {
