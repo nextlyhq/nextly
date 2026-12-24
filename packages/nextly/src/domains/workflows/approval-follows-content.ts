@@ -31,16 +31,22 @@ import { z } from "zod";
 import { webhookActorOf, type RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
+import { markWriteIntegrityFailure } from "../../shared/write-integrity";
 import {
   contentEventKind,
   registerContentEventKind,
   type ContentEventKind,
 } from "../content-events/kinds";
 import {
+  recordSaveEvent,
   recordWriteEvent,
   type StatusMove,
   type WriteEventDeps,
 } from "../content-events/write-event";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../i18n/translated-as-stored";
 import { liveColumnNames } from "../schema/pipeline/diff/introspect-live";
 import { lockDocument } from "../versions/history-locks";
 import { snapshotRecord } from "../versions/shared-publish-base";
@@ -701,4 +707,59 @@ export async function withdrawDocumentApprovalsUnderEarlierDefinitions(
   for (const stale of found) {
     await withdrawUnderDefinition(tx, adapter, registered, stale);
   }
+}
+
+/**
+ * A save in a document's history (`recordSaveEvent`) and, on the same transaction, each approval it
+ * left behind withdrawn (`withdrawApprovalsOnSave`): the one step every save of an entry or a Single
+ * that records a version takes, so a save of either that changes approved content withdraws that
+ * approval alike. `inPlaceTranslated` is as {@link RecordedSave} names it. A failure of either is
+ * the write's: the transaction must keep neither a save its history missed nor one that left an
+ * approval standing over content it no longer covers (`markWriteIntegrityFailure`).
+ */
+export async function recordSaveWithdrawingApprovals(
+  tx: TransactionContext,
+  deps: WriteEventDeps,
+  save: Parameters<typeof recordSaveEvent>[2] & {
+    subject: { kind: ReviewDocument["scopeKind"]; slug: string; id: string };
+  },
+  inPlaceTranslated: readonly string[] | null
+): Promise<void> {
+  try {
+    await recordSaveEvent(tx, deps, save);
+    await withdrawApprovalsOnSave(tx, deps, {
+      document: {
+        scopeKind: save.subject.kind,
+        scopeSlug: save.subject.slug,
+        entryId: save.subject.id,
+      },
+      versionNo: save.versionNo,
+      locale: save.locale ?? null,
+      actor: save.actor,
+      personName: save.personName ?? null,
+      inPlaceTranslated,
+    });
+  } catch (err) {
+    throw markWriteIntegrityFailure(err);
+  }
+}
+
+/**
+ * The translated fields of a document written in place, for the approvals its save withdraws
+ * (`RecordedSave.inPlaceTranslated`): every field a language keeps on its own, as the storage keeps
+ * them (`translatedAsStored`: a relation kept in a junction is every language's, whatever it
+ * declares), or null when the collection or Single keeps no translations. `entity` is its record
+ * as the write read it, whose `localized` flag is read by a guard.
+ */
+export function translatedInPlace(
+  entity: unknown,
+  fields: readonly unknown[]
+): string[] | null {
+  const localized =
+    typeof entity === "object" &&
+    entity !== null &&
+    "localized" in entity &&
+    entity.localized === true;
+  if (!localized) return null;
+  return [...translatedAsStored(translationColumnsOf(fields), fields).whole];
 }
