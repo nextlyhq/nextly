@@ -262,14 +262,18 @@ describe.each(getConfiguredTestDialects())(
             await (tx.getDrizzle() as UserRolesWriter)
               .insert(userRoles)
               .values({ id: randomUUID(), userId: person, roleId: role });
-            // Waits on the row's lock past the bound, and fails.
-            await bumpEpoch();
-            unlock();
+            // Waits on the row's lock past the bound, and fails. The other
+            // connection lets go either way, so a case that fails ends.
+            try {
+              await bumpEpoch();
+            } finally {
+              unlock();
+            }
           },
           { timeoutMs: 1_000 }
         );
+        await Promise.allSettled([writing, holding]);
         await writing;
-        await holding;
 
         expect((await seen(t, t.adapter, person, role)).granted).toBe(true);
         expect(await storedEpochRevision(t.adapter, t.adapter)).toBe(

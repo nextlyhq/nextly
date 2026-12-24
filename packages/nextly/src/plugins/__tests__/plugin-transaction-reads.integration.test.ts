@@ -18,6 +18,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../config";
+import { storedEpochRevision } from "../../__tests__/fixtures/epoch-row";
 import { documentRequests } from "../../domains/field-groups/__tests__/helpers/document-requests";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
@@ -289,6 +290,11 @@ describe.each(getConfiguredTestDialects())(
             as: "system",
             locale: "fr",
           });
+          // A read of the stored rows on the transaction itself, so its
+          // snapshot is taken here whatever the read above was answered from.
+          await t.adapter.transaction((tx: { getDrizzle(): unknown }) =>
+            storedEpochRevision(t.adapter, tx)
+          );
           opened();
           await gate;
           await ctx.services.collections.updateEntry(
