@@ -287,6 +287,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     summary: "Read the caller's own recovery point for a Single.",
     auth: READ,
     envelope: "document",
+    orNull: true,
     stability: "stable",
   },
   {

@@ -11,7 +11,14 @@ import {
 } from "../../schemas/_zod/api-keys";
 
 import type { RestOperation } from "./operation";
-import { PERSON, READ_API_KEYS, SIGNED_IN } from "./table-auth";
+import {
+  CREATE_API_KEYS,
+  DELETE_API_KEYS,
+  PERSON,
+  READ_API_KEYS,
+  SIGNED_IN,
+  UPDATE_API_KEYS,
+} from "./table-auth";
 
 export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
   // --------------------------------------------------------------------------
@@ -160,12 +167,13 @@ export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
   },
 
   // --------------------------------------------------------------------------
-  // API keys. Their handlers own their auth: reading keys takes
-  // `read-api-keys` or `update-api-keys`, from a person or a key; creating,
-  // changing and revoking one is a signed-in person's alone, never a key's,
-  // with the permission named in each summary. The abilities read is
-  // internal: it is the key form's summary before a key is created, and its
-  // shape follows that screen.
+  // API keys. Their handlers own their auth, and the rows read it from the
+  // same policy (`table-auth.ts`): reading keys takes `read-api-keys` or
+  // `update-api-keys`, from a person or a key; creating, changing and revoking
+  // one takes its own permission or `update-api-keys`, from a signed-in person
+  // alone, never a key. The abilities read is internal: it is the key form's
+  // summary before a key is created, judged as creation is, and its shape
+  // follows that screen.
   // --------------------------------------------------------------------------
   {
     id: "listApiKeys",
@@ -187,7 +195,7 @@ export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
     method: "createApiKey",
     operation: "create",
     summary: 'Create API key; "forAgent": true marks it as an agent\'s.',
-    auth: PERSON,
+    auth: CREATE_API_KEYS,
     body: CreateApiKeySchema,
     envelope: "mutation",
     stability: "stable",
@@ -201,7 +209,7 @@ export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
     operation: "single",
     summary:
       "Say what a key of the asked type and role would be able to do, before it is created (needs create-api-keys or update-api-keys).",
-    auth: PERSON,
+    auth: CREATE_API_KEYS,
     envelope: "list",
     stability: "experimental",
     internal: true,
@@ -227,7 +235,7 @@ export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
     method: "updateApiKey",
     operation: "update",
     summary: "Update any key's name, description or agent mark (forAgent).",
-    auth: PERSON,
+    auth: UPDATE_API_KEYS,
     body: UpdateApiKeySchema,
     envelope: "mutation",
     stability: "stable",
@@ -241,7 +249,7 @@ export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
     method: "revokeApiKey",
     operation: "delete",
     summary: "Revoke any API key.",
-    auth: PERSON,
+    auth: DELETE_API_KEYS,
     envelope: "action",
     stability: "stable",
     trailing: true,
