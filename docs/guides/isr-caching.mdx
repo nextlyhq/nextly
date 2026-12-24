@@ -483,13 +483,18 @@ instance that made the call starts at once; the others within about five
 seconds, as with an expiry. Once the profile's `expire` has passed, an entry
 that was not refreshed in time is gone, and its next read waits for a fresh
 render. An entry refreshed inside the window stays: it was rendered after the
-mark.
+mark. A later mark sets the window's end again, as on Next.js's own cache, so a
+`"max"` sweep every hour keeps the window open rather than letting it end a
+week after the first one.
 
 Without a profile, `updateTag` and `revalidateTag(tag, { expire: 0 })` expire
 the tag at once, as they always have: the next read of each entry waits for a
 fresh render. Nextly's own writes always expire at once, so an unpublished
 entry is never served stale. An expiry also wins over a mark: `"max"` after
-`{ expire: 0 }`, or before it, never brings the old copy back.
+`{ expire: 0 }`, or before it, never brings the old copy back. Where your own
+code reacts to content being deleted or unpublished, a webhook for instance,
+use `updateTag` or `{ expire: 0 }` there too: `"max"` would serve each cached
+entry of it once more while it refreshes.
 
 The marks are kept in your database, in the `nextly_cache_tag_stale_marks`
 table that `nextly migrate` creates, beside the expiries. Until that table
