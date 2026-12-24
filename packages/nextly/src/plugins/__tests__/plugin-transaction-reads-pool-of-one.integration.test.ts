@@ -20,6 +20,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import { documentRequests } from "../../domains/field-groups/__tests__/helpers/document-requests";
 import { defineCollection, text } from "../../config";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
@@ -82,7 +83,7 @@ async function boot(
   let ctx: PluginContext | undefined;
   current = await createTestNextly({
     dialect,
-    localization: { locales: ["en", "fr"], defaultLocale: "en" },
+    localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
     plugins: [
       definePlugin({
         name: "@test/plugin-transaction-reads",
@@ -391,6 +392,96 @@ describe.each(getConfiguredTestDialects())(
       } as never)) as unknown as Record<string, unknown>;
       expect(live["title"]).toBe("live");
     }, 60_000);
+
+    // The held-save case of `a-shared-value-waits-for-its-publish`, inside a
+    // plugin's transaction on a pool of one, with three languages. The save
+    // of a shared value while some languages are live is held, and the hold
+    // reads the entry, its languages' statuses and its working draft before
+    // it writes. The pool's one connection is the one the transaction holds,
+    // so the save completes only if every one of those reads runs on the
+    // transaction: one through the pool would wait for it, and the run's
+    // escape check fails a case whose flow reached the pool meanwhile. The
+    // bound is short, so a read that waits fails the case quickly.
+    it.each(["the plugin's services", "a save on a held transaction"] as const)(
+      "holds a shared value saved through %s inside a plugin's transaction on a pool of one connection until every language publishes",
+      async way => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        // Live in English, French and German, its shared credit "live".
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${TRANSLATED}/entries?locale=en&fallback-locale=none`,
+            { title: "one", status: "published" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${TRANSLATED}/entries/${id}`;
+        await by.ok(
+          by.save(path, "en", {
+            title: "one",
+            credit: "live",
+            status: "published",
+          })
+        );
+        for (const [locale, title] of [
+          ["fr", "un"],
+          ["de", "eins"],
+        ] as const) {
+          await by.ok(by.save(path, locale, { title, status: "draft" }));
+          await by.ok(by.publish(path, { locales: [locale] }));
+        }
+        // English taken down: French and German stay live.
+        await by.ok(
+          by.send("POST", `${path}/unpublish`, {
+            locales: ["en"],
+            _overwrite: true,
+          })
+        );
+
+        const service = t.getService("collectionService") as unknown as {
+          withTransaction<T>(work: (tx: unknown) => Promise<T>): Promise<T>;
+          updateEntryInTransaction(
+            tx: unknown,
+            collection: string,
+            id: string,
+            data: Record<string, unknown>,
+            context: Record<string, unknown>
+          ): Promise<unknown>;
+        };
+        await within(
+          ctx.db.transaction(() =>
+            way === "the plugin's services"
+              ? ctx.services.collections.updateEntry(
+                  TRANSLATED,
+                  id,
+                  { credit: "held", _overwrite: true },
+                  { as: "system" }
+                )
+              : service.withTransaction(tx =>
+                  service.updateEntryInTransaction(
+                    tx,
+                    TRANSLATED,
+                    id,
+                    { credit: "held", _overwrite: true },
+                    { overrideAccess: true }
+                  )
+                )
+          ),
+          10_000
+        );
+
+        // Held: neither live language shows it.
+        expect((await by.read(path, "fr")).credit).toBe("live");
+        expect((await by.read(path, "de")).credit).toBe("live");
+        // A publish of every language takes it live in each.
+        await by.ok(by.publish(path, { locales: "all" }));
+        for (const locale of ["en", "fr", "de"]) {
+          expect((await by.read(path, locale)).credit).toBe("held");
+        }
+      },
+      60_000
+    );
 
     it("completes a save in each draft layout on a pool of one connection", async () => {
       const { t, ctx } = await boot(dialect);
