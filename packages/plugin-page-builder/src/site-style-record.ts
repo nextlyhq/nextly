@@ -401,7 +401,9 @@ function storedSettingsOf(raw: Record<string, unknown>): {
   for (const read of SETTING_READERS.map(reader => reader(raw))) {
     Object.assign(value, read.kept);
     if (read.issue !== undefined) issues.push(read.issue);
-    issues.push(...(read.issues ?? []));
+    // One at a time: a reader's report is site data's, of any length, and a
+    // spread of a long one overflows the call stack.
+    for (const issue of read.issues ?? []) issues.push(issue);
   }
   return { value, issues };
 }
@@ -437,7 +439,7 @@ export function checkStoredTokens(
   });
 
   const settings = storedSettingsOf(raw);
-  issues.push(...settings.issues);
+  for (const issue of settings.issues) issues.push(issue);
   const set: SiteTokenSet = { tokens, ...settings.value };
   issues.push(...tokenEmissionIssues(set, policy));
   return { value: set, issues };

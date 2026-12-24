@@ -147,17 +147,42 @@ function isWordStyleSize(value: unknown): value is number {
   );
 }
 
+/** How many of one style's unknown parts are named; the rest are counted. */
+const UNKNOWN_KEYS_NAMED = 5;
+
+/**
+ * How many issues a list is reported with at most. A stored list is site
+ * data of any size, and a report is read by a person.
+ */
+const MAX_WORD_STYLE_ISSUES = 100;
+
 /** The issues with one stored entry, named by `label`. */
 function entryIssues(
   entry: Record<string, unknown>,
   at: string,
   label: string
 ): ValidationIssue[] {
-  const issues: ValidationIssue[] = Object.keys(entry)
-    .filter(key => !WORD_STYLE_KEYS.has(key))
-    .map(key =>
-      refusal(`${at}/${key}`, `${label} has no "${key.slice(0, 40)}".`)
+  const issues: ValidationIssue[] = [];
+  // Counted in one pass, never gathered: a stored entry can hold any number
+  // of keys, and only the first few are worth naming.
+  let unknown = 0;
+  for (const key in entry) {
+    if (!Object.hasOwn(entry, key) || WORD_STYLE_KEYS.has(key)) continue;
+    unknown++;
+    if (unknown <= UNKNOWN_KEYS_NAMED) {
+      issues.push(
+        refusal(`${at}/${key}`, `${label} has no "${key.slice(0, 40)}".`)
+      );
+    }
+  }
+  if (unknown > UNKNOWN_KEYS_NAMED) {
+    issues.push(
+      refusal(
+        at,
+        `${label} has ${String(unknown - UNKNOWN_KEYS_NAMED)} more parts it has no use for.`
+      )
     );
+  }
   if (!isWordStyleId(entry.id)) {
     issues.push(
       refusal(
@@ -242,22 +267,27 @@ export function wordStylesIssues(
     ];
   }
   const issues: ValidationIssue[] = [];
+  let unreported = 0;
+  const report = (issue: ValidationIssue): void => {
+    if (issues.length < MAX_WORD_STYLE_ISSUES) issues.push(issue);
+    else unreported++;
+  };
   const ids = new Set<string>();
   const names = new Set<string>();
   value.forEach((entry: unknown, index) => {
     const at = `${path}/${index}`;
     if (!isPlainRecord(entry)) {
-      issues.push(refusal(at, `Word style ${index + 1} is not a style.`));
+      report(refusal(at, `Word style ${index + 1} is not a style.`));
       return;
     }
     const label =
       typeof entry.name === "string" && entry.name.trim() !== ""
         ? `"${entry.name.slice(0, 40)}"`
         : `Word style ${index + 1}`;
-    issues.push(...entryIssues(entry, at, label));
+    for (const issue of entryIssues(entry, at, label)) report(issue);
     if (typeof entry.id === "string") {
       if (ids.has(entry.id)) {
-        issues.push(
+        report(
           refusal(`${at}/id`, `Two word styles have the id "${entry.id}".`)
         );
       }
@@ -266,13 +296,19 @@ export function wordStylesIssues(
     if (typeof entry.name === "string") {
       const named = entry.name.trim().toLowerCase();
       if (names.has(named)) {
-        issues.push(
-          refusal(`${at}/name`, `Two word styles are named ${label}.`)
-        );
+        report(refusal(`${at}/name`, `Two word styles are named ${label}.`));
       }
       names.add(named);
     }
   });
+  if (unreported > 0) {
+    issues.push(
+      refusal(
+        path,
+        `And ${String(unreported)} more issues with the word styles.`
+      )
+    );
+  }
   return issues;
 }
 

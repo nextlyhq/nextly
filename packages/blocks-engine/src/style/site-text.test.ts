@@ -260,6 +260,70 @@ describe("reading a stated map", () => {
   it("refuses a map that is not one", () => {
     expect(siteTextIssues([])).toHaveLength(1);
   });
+
+  it("names a few of a row's unknown parts and counts the rest, however many", () => {
+    const body: Record<string, unknown> = { fontSize: "16px" };
+    for (let index = 0; index < 150_000; index++) body[`extra${index}`] = 1;
+    const issues = siteTextIssues({ body, h1: { fontSize: "a lot" } });
+    const unknown = issues.filter(issue =>
+      issue.path.startsWith("siteText/body/extra")
+    );
+    expect(unknown.map(issue => issue.path)).toEqual([
+      "siteText/body/extra0",
+      "siteText/body/extra1",
+      "siteText/body/extra2",
+      "siteText/body/extra3",
+      "siteText/body/extra4",
+    ]);
+    expect(issues.find(issue => issue.path === "siteText/body")?.message).toBe(
+      "Body has 149995 more parts it has no use for."
+    );
+    // The other rows are still judged.
+    expect(issues.some(issue => issue.path === "siteText/h1/fontSize")).toBe(
+      true
+    );
+  });
+
+  it("stops at a bounded number of issues, and still names every row it refuses", () => {
+    const value: Record<string, unknown> = {};
+    for (let index = 0; index < 150_000; index++) value[`row${index}`] = {};
+    for (const role of ["body", "h1", "h2", "h3", "h4", "h5", "h6"]) {
+      const row: Record<string, unknown> = {
+        fontSize: "a lot",
+        lineHeight: "a lot",
+      };
+      for (let index = 0; index < 20; index++) row[`extra${index}`] = 1;
+      value[role] = row;
+    }
+    value.caption = { fontSize: "a lot" };
+    const issues = siteTextIssues(value);
+    // Fifty, each refused row's first past them, and the two counts.
+    expect(issues.length).toBeLessThanOrEqual(50 + SITE_TEXT_ROLES.length + 2);
+    const unknownRows = issues.filter(issue =>
+      issue.path.startsWith("siteText/row")
+    );
+    expect(unknownRows).toHaveLength(5);
+    expect(issues.map(issue => issue.message)).toContain(
+      "And 149995 more names that are not rows of Site text."
+    );
+    expect(issues.at(-1)?.message).toMatch(
+      /^And \d+ more issues with Site text\.$/
+    );
+    // Each refused row is still named, so a reader takes every one of them off.
+    const rows = new Set(issues.map(issue => issue.path.split("/")[1]));
+    for (const role of [
+      "body",
+      "h1",
+      "h2",
+      "h3",
+      "h4",
+      "h5",
+      "h6",
+      "caption",
+    ]) {
+      expect(rows.has(role), role).toBe(true);
+    }
+  });
 });
 
 describe("what uses a variable", () => {

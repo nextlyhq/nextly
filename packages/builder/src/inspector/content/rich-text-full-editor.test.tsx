@@ -105,7 +105,7 @@ interface AttachedWith {
  * A stand-in for the shared editor: each attachment keeps a passage, made a
  * heading by the H2 verb, and tells the host what is under the caret.
  */
-function sharedEditor(setsColours = false) {
+function sharedEditor(setsColours = false, stylesWords = true) {
   const attached: {
     element: HTMLElement;
     value: unknown;
@@ -127,7 +127,7 @@ function sharedEditor(setsColours = false) {
       link: vi.fn(),
       selection: vi.fn(() => undefined),
       clearFormatting: vi.fn(),
-      wordStyle: vi.fn(),
+      ...(stylesWords ? { wordStyle: vi.fn() } : {}),
       /** The author selecting words: the selection told to the host. */
       select: (state: Record<string, unknown>) => told?.(state),
       ...(setsColours ? { setStyle: vi.fn() } : {}),
@@ -167,9 +167,11 @@ function drawPanel(
     onCommit?: (name: string, value: unknown) => unknown;
     /** An editor that sets colours, beside a canvas whose site has one. */
     colours?: boolean;
+    /** An editor without the word-style verb. */
+    noWordStyle?: boolean;
   } = {}
 ) {
-  const editor = sharedEditor(options.colours);
+  const editor = sharedEditor(options.colours, options.noWordStyle !== true);
   const openPassages = createOpenPassages();
   const services = {
     ...(options.load === false
@@ -364,6 +366,12 @@ describe("the full editor", () => {
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^None/ }));
     expect(editor.sessions[0]?.wordStyle).toHaveBeenCalledWith(null);
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("offers no word styles where the editor has no verb for them", async () => {
+    await openFullEditor({ noWordStyle: true });
+    expect(screen.getByRole("toolbar")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Word style" })).toBeNull();
   });
 
   it("presses the editor's own verbs, and says which block is on", async () => {
