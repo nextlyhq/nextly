@@ -289,6 +289,16 @@ export interface HookContext<T = any> extends HookLanguageContext {
   copiedFrom?: Readonly<{ collection: string; id: string }>;
 
   /**
+   * @experimental `true` on the `afterRead` hooks of a document a read
+   * populated through a relationship, rather than one the read asked for
+   * directly; absent otherwise. A populated document is what a direct read of
+   * it returns, so its collection's hooks run for it too, once per read and
+   * language however many fields reach it; a hook that should not run there
+   * returns early on this. Set by the core alone.
+   */
+  populated?: true;
+
+  /**
    * User performing the operation (if authenticated)
    *
    * Contains user ID and any additional user data passed from the request.
