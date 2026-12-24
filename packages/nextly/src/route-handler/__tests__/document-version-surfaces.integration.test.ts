@@ -33,6 +33,7 @@ const SETTINGS = "rev_settings";
 
 let services: PluginRouteContext["services"]["collections"] | undefined;
 let versions: PluginRouteContext["services"]["versions"] | undefined;
+let singles: PluginRouteContext["services"]["singles"] | undefined;
 
 const probe = definePlugin({
   name: "document-version-probe",
@@ -41,6 +42,7 @@ const probe = definePlugin({
   init: ctx => {
     services = ctx.services.collections;
     versions = ctx.services.versions;
+    singles = ctx.services.singles;
   },
 });
 
@@ -50,6 +52,7 @@ afterEach(async () => {
   current = undefined;
   services = undefined;
   versions = undefined;
+  singles = undefined;
 });
 
 const OPEN = {
@@ -281,6 +284,34 @@ describe.each(getConfiguredTestDialects())(
         data: Record<string, unknown>[];
       };
       expect(listed.data.map(item => item._rev)).toEqual(["2"]);
+    });
+
+    it("the plugin service returns it from its Singles read, as REST and the Direct API do", async () => {
+      const t = await boot(dialect);
+      // The Direct API's read makes the document, at version 1; the plugin's
+      // read creates nothing, so it reads the document that read made.
+      const viaDirect = (await t.nextly.findSingle({
+        slug: SETTINGS as never,
+        overrideAccess: true,
+      } as never)) as Record<string, unknown>;
+      expect(viaDirect._rev).toBe("1");
+
+      const viaPlugin = await singles!.get(SETTINGS, undefined, SYSTEM);
+      const viaRest = docOf(await rest("GET", ["singles", SETTINGS]));
+      expect(viaPlugin._rev).toBe(viaDirect._rev);
+      expect(viaPlugin._rev).toBe(viaRest._rev);
+
+      // Saved, the version every door reads moves together.
+      await t.nextly.updateSingle({
+        slug: SETTINGS as never,
+        data: { notice: "second", _rev: viaPlugin._rev },
+        overrideAccess: true,
+      } as never);
+      const after = await singles!.get(SETTINGS, undefined, SYSTEM);
+      expect(after._rev).toBe("2");
+      expect(after._rev).toBe(
+        docOf(await rest("GET", ["singles", SETTINGS]))._rev
+      );
     });
 
     it("a trusted plugin's discard of a held draft changes the version a read gives", async () => {
