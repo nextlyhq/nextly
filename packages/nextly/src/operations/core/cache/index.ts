@@ -33,6 +33,7 @@ import { readRevalidateConfig } from "../../../revalidation/intent-builders";
 import { NoopRevalidator } from "../../../revalidation/noop-revalidator";
 import type {
   CacheRevalidator,
+  FlushOutcome,
   RevalidationIntent,
 } from "../../../revalidation/types";
 import { nextlySiteSettingsTags } from "../../../runtime/cache/nextly-tags";
@@ -141,6 +142,32 @@ async function everyNextlyTag(): Promise<string[]> {
   ];
 }
 
+/**
+ * Refuses a purge the flush did not finish, rather than reporting it done: a tag kept only in
+ * this process reaches no instance and is lost when the command ends, and a path that could not
+ * be revalidated has no ledger to carry it, so that page was not purged.
+ */
+function refuseUnfinishedPurge(outcome: FlushOutcome | void): void {
+  const kept = outcome?.keptInProcess ?? [];
+  if (kept.length > 0) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "cache-purge-tags-unrecorded",
+        unrecorded: kept.length,
+      },
+    });
+  }
+  const failedPaths = outcome?.failedPaths ?? [];
+  if (failedPaths.length > 0) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "cache-purge-paths-failed",
+        failed: failedPaths.length,
+      },
+    });
+  }
+}
+
 /** What one purge expires: the tag and path named, or every Nextly tag where neither is. */
 async function intentOf(input: PurgeInput): Promise<RevalidationIntent> {
   const tags =
@@ -222,27 +249,7 @@ const purge = defineOperation({
     refusePathHere(context.door, input);
     const intent = await intentOf(input);
     const outcome = await revalidator().flush([intent]);
-    // A tag kept only in this process reaches no instance, and is lost when the command ends:
-    // the purge did not happen, so it says so rather than reporting it done.
-    const kept = outcome?.keptInProcess ?? [];
-    if (kept.length > 0) {
-      throw NextlyError.internal({
-        logContext: {
-          reason: "cache-purge-tags-unrecorded",
-          unrecorded: kept.length,
-        },
-      });
-    }
-    // A path that could not be revalidated has no ledger to carry it: that page was not purged.
-    const failedPaths = outcome?.failedPaths ?? [];
-    if (failedPaths.length > 0) {
-      throw NextlyError.internal({
-        logContext: {
-          reason: "cache-purge-paths-failed",
-          failed: failedPaths.length,
-        },
-      });
-    }
+    refuseUnfinishedPurge(outcome);
     return {
       scope:
         input.tag === undefined && input.path === undefined
