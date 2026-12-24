@@ -2026,6 +2026,41 @@ describe("useDocumentLock: someone else's change to the document held", () => {
     expect(result.current.change).toBeNull();
   });
 
+  it("does not report the editor's own save whose answer is still on its way", async () => {
+    // The save is out and the server stored it as version 2; the beat's answer names version 2
+    // before the save's own answer moves the copy off version 1. The editor's own write.
+    patch.mockResolvedValue(renewedWith(changeTo("2")));
+    const { result } = renderHook(() =>
+      useDocumentLock({
+        ...ref,
+        version: () => "1",
+        // The save is still out: any version may be the one it made.
+        ownWrite: () => true,
+      })
+    );
+    await waitFor(() => expect(result.current.state.status).toBe("held-by-me"));
+
+    await beat();
+    expect(result.current.change).toBeNull();
+  });
+
+  it("still reports someone else's change made after the editor's own save", async () => {
+    patch.mockResolvedValue(renewedWith(changeTo("3")));
+    const { result } = renderHook(() =>
+      useDocumentLock({
+        ...ref,
+        version: () => "2",
+        ownWrite: version => version === "2",
+      })
+    );
+    await waitFor(() => expect(result.current.state.status).toBe("held-by-me"));
+
+    await beat();
+    await waitFor(() =>
+      expect(result.current.change?.change.currentVersion).toBe("3")
+    );
+  });
+
   it("tells each change once, and a newer one again", async () => {
     patch.mockResolvedValue(renewedWith(changeTo("2")));
     const { result } = renderHook(() =>
