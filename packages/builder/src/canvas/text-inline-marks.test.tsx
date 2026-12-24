@@ -131,6 +131,18 @@ describe("what a finished Text edit writes", () => {
     });
   });
 
+  it("writes the words' word style by its id, and a changed style as a change", () => {
+    registerText();
+    const doc = documentWith("Grow");
+    const before = paragraph(words("Grow"));
+    const styled = paragraph({ ...words("Grow"), $: { wordStyle: "accent" } });
+    expect(richInlineTextOp(doc, "t", "text", styled, before, "Grow")).toEqual({
+      kind: "update",
+      id: "t",
+      patch: { props: { text: styled } },
+    });
+  });
+
   it("writes nothing for an edit that changed nothing but the editor's own fields", () => {
     registerText();
     const doc = documentWith("Same");
@@ -231,11 +243,23 @@ describe("opening a Text on the canvas", () => {
       "bold",
       "italic",
       "link",
+      "wordStyle",
       "colour",
       "highlight",
       "clear",
       "turnInto",
     ]);
+  });
+
+  it("draws a word style's words with the page's class, and hands the bar the editor's Word style", async () => {
+    const live = { ...session(), wordStyle: vi.fn() };
+    const { attach } = await openText({ live });
+    const options = attach.mock.calls[0]?.[2] as {
+      wordStyles?: { classOf: (id: string) => string | undefined };
+    };
+    expect(options.wordStyles?.classOf("small-print")).toBe("nx-w-small-print");
+    formatBar.get().target?.session.wordStyle?.("accent");
+    expect(live.wordStyle).toHaveBeenCalledWith("accent");
   });
 
   it("opens the address field on ⌘K when words are selected, and keeps it from the page", async () => {

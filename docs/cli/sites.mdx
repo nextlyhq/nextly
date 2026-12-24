@@ -126,6 +126,16 @@ Nothing a terminal can send approves it: no answer, flag or command. The request
 
 Only an address on the site's own origin is opened or drawn. A link to anywhere else is printed and nothing more.
 
+### Batch your changes into one plan
+
+An agent with several changes to make on a live site, any of which may need a person's approval, should send them as one plan with [`nextly plan run`](/docs/cli/plan-run) rather than one command at a time: the person is asked once, on one approval page, instead of once per change. List the commands in a JSON file (or pipe them in with `-`), each with its `--data`:
+
+```bash
+nextly plan run changes.json --site live
+```
+
+Where any change needs approval, the whole plan waits as one request; otherwise every change runs now, in order, stopping at the first that fails. The changes in one plan must not depend on each other: each is planned against the site as it is before the first runs. Try it with `--dry-run` first to see the combined summary and whether it would run, wait or be refused.
+
 ### When a run asks first
 
 A change you run on a live site from your own terminal asks before it is sent. The command line asks the site for the run's plan with a dry run, prints it, then asks:

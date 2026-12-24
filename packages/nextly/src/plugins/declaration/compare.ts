@@ -33,6 +33,7 @@ export type PluginDeclarationDifferenceKind =
   | "core"
   | "requires"
   | "works-with"
+  | "provides"
   | "tables"
   | "collections"
   | "singles"
@@ -645,11 +646,12 @@ function compareAdmin(
 /**
  * @experimental Every way `declaration` disagrees with `definition`, the
  * plugin's own definition: its Nextly range, the plugins it requires or works
- * with, what it may access, its tables, collections and Singles, the content
- * types it extends, its install and uninstall steps, the commands and agent
- * tools it registers, whether it sends email, and where it shows in the
- * admin (its pages and their places, its main, settings and setup pages, its
- * icon and its tint). Empty when they agree.
+ * with, the capabilities it provides, what it may access, its tables,
+ * collections and Singles, the content types it extends, its install and
+ * uninstall steps, the commands and agent tools it registers, whether it
+ * sends email, and where it shows in the admin (its pages and their places,
+ * its main, settings and setup pages, its icon and its tint). Empty when they
+ * agree.
  *
  * Names are compared as the plugin declares them, before a site renames
  * anything.
@@ -684,6 +686,17 @@ export function comparePluginPackageDeclaration(
       "optionalDependsOn",
       declaration.plugins?.worksWith ?? {},
       definition.optionalDependsOn ?? {}
+    ),
+    // The capabilities the plugin provides (core's "ai", "page-metadata"),
+    // which core finds the providing plugin by. A declaration that leaves
+    // `provides` out is read as providing nothing, so a plugin's own test
+    // holds the two lists to each other; the install is what lets an older
+    // manifest without the field through.
+    ...compareNames(
+      "provides",
+      "capability it provides",
+      declaration.provides ?? [],
+      definition.provides ?? []
     ),
     ...compareAccess(declaration, definition),
     ...compareNames(

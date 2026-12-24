@@ -3,7 +3,11 @@ import { describe, expect, it } from "vitest";
 import { pageBuilder } from "../plugin";
 
 import { BLOCKS_TYPE } from "./blocks-type";
-import { ROLE_RIGHT_DECLARATIONS, roleRightRefusal } from "./role-rights";
+import {
+  allowedEditKinds,
+  ROLE_RIGHT_DECLARATIONS,
+  roleRightRefusal,
+} from "./role-rights";
 
 describe("the Page Builder's page editor permissions", () => {
   it("declares six, with these names and one-line descriptions, under one heading", () => {
@@ -96,5 +100,30 @@ describe("the Page Builder's page editor permissions", () => {
     expect(roleRightRefusal("Content", ["layout", "customValues"])).toBe(
       'Content: this change needs "Change layout and spacing" and "Use custom values", which your role doesn\'t have.'
     );
+  });
+});
+
+describe("the kinds of change a role's switches let it make", () => {
+  it("allows each kind whose switch the judgement asks for it is held, and no other", () => {
+    // The editor's answer, from the same table the server's judgement asks.
+    expect([...allowedEditKinds(() => true)]).toEqual([
+      "content",
+      "structure",
+      "layout",
+      "customValues",
+      "code",
+    ]);
+    expect([...allowedEditKinds(() => false)]).toEqual([]);
+    const wordsOnly = allowedEditKinds(
+      slug => slug === "edit-page-builder-content"
+    );
+    expect([...wordsOnly]).toEqual(["content"]);
+    expect([
+      ...allowedEditKinds(slug => slug === "edit-page-builder-code"),
+    ]).toEqual(["code"]);
+    // The design switch covers no page write: Design is judged by its routes.
+    expect([
+      ...allowedEditKinds(slug => slug === "edit-page-builder-design-system"),
+    ]).toEqual([]);
   });
 });

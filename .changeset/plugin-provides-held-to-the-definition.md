@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Rewriting one field of a collection entry (`rewriteField`) now lives in its own module, `collection-mutation/rewrite-field.ts`, which the collection mutation service calls with a context of what it needs. The code moved unchanged: a rewrite judges, writes and records exactly as before.
+`nextly plugins add` now holds a plugin's `provides` to its definition. When the package's declaration names `provides`, a plugin whose definition provides other capabilities is refused with `PLUGIN_DECLARATION_DISAGREES`, naming each one, and every project file is put back. A declaration that leaves `provides` out still installs, as plugin versions published before the field existed do. `checkPluginPackageDeclaration` compares the two lists strictly, reading a missing `provides` as none, so a plugin's own test catches the gap before it publishes. The SEO plugin's declaration now names `provides: ["page-metadata"]`.

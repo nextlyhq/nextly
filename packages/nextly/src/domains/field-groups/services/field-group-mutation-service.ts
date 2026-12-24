@@ -47,6 +47,7 @@ import {
   attachFieldValidators,
   callerAccessGrants,
   getFieldFunctions,
+  hasFieldAccessRule,
   type CallerGrants,
   type VisitorGrantsLoader,
 } from "../../../shared/lib/field-level-registry";
@@ -3709,6 +3710,20 @@ export class FieldGroupMutationService extends BaseService {
       });
     }
     if (access.overrideAccess) return new Set();
+    // The instance as it is stored, in the write's language. An existing
+    // instance is written key by key, so its rules read `data` as this with
+    // the save laid over it (`applyFieldWriteAccess`'s `entry`): a rule
+    // reading a field the save leaves out reads its stored value. Its
+    // translated values are read whole where an update rule can read them.
+    const whole =
+      mode === "update" && storedId !== undefined
+        ? await this.storedInstance(
+            slug,
+            storedId,
+            componentFields,
+            hasFieldAccessRule("fieldGroup", slug, "update")
+          )
+        : undefined;
     const judge = (data: Record<string, unknown>) =>
       applyFieldWriteAccess({
         kind: "fieldGroup",
@@ -3723,11 +3738,13 @@ export class FieldGroupMutationService extends BaseService {
         // single field group's row is updated whatever id is sent.
         id: mode === "update" ? storedId : undefined,
         grants: access.grants,
+        ...(whole === undefined ? {} : { entry: whole }),
       });
+    // Its containers, from the same read (`storedContainerValues`).
     const stored =
-      mode === "update" && storedId !== undefined
-        ? await this.storedContainerValues(slug, storedId, componentFields)
-        : undefined;
+      whole === undefined
+        ? undefined
+        : storedContainers(whole, componentFields);
     if (!stored || storedId === undefined) {
       await judge(instance);
       return new Set();
@@ -3780,7 +3797,13 @@ export class FieldGroupMutationService extends BaseService {
   private async storedInstance(
     slug: string,
     instanceId: string,
-    componentFields: readonly FieldConfig[]
+    componentFields: readonly FieldConfig[],
+    /**
+     * Whether every translated value is read, a plain one included, as a
+     * field rule reads them; otherwise only where a container is translated
+     * (`translatedRow`), which is all the restoring of containers reads.
+     */
+    everyTranslated = false
   ): Promise<Record<string, unknown>> {
     const instance = {
       ...storedFieldValues(
@@ -3792,7 +3815,8 @@ export class FieldGroupMutationService extends BaseService {
     const translated = await this.translatedRow(
       slug,
       instanceId,
-      componentFields
+      componentFields,
+      everyTranslated
     );
     if (translated) {
       fillCompanionFields({
@@ -3815,7 +3839,9 @@ export class FieldGroupMutationService extends BaseService {
   private async translatedRow(
     slug: string,
     instanceId: string,
-    componentFields: readonly FieldConfig[]
+    componentFields: readonly FieldConfig[],
+    /** Read though no container is translated, for every translated value. */
+    everyTranslated = false
   ): Promise<
     | {
         row: Record<string, unknown> | undefined;
@@ -3827,6 +3853,7 @@ export class FieldGroupMutationService extends BaseService {
     const scope = writeScope.getStore();
     if (!scope || !this.localization) return undefined;
     if (
+      !everyTranslated &&
       !componentFields.some(field =>
         Array.isArray((field as { fields?: unknown }).fields)
       )

@@ -114,6 +114,7 @@ import {
 } from "./variable-usage-view";
 import { VariablePreview } from "./variable-value-controls";
 import { useVariablesTransfer } from "./variables-transfer";
+import { TypeTabWordStyles, WORD_STYLES_FOLD } from "./word-styles-section";
 
 export { colourGroupFoldKey } from "./colours-tab-foot"; // for the style guide
 export { SPACING_STEPS_FOLD } from "./tokens-panel-sections"; // for the style guide
@@ -458,6 +459,15 @@ function VariablesView({
           supplied={supplied?.siteText}
           // The text styles a row may follow ("Heading 1 uses Display").
           classes={hosted.classes}
+        />
+        {/* Then the site's word styles, offered in the text toolbar. */}
+        <TypeTabWordStyles
+          groups={hosted.groups}
+          fold={sectionFold(hosted.folds, WORD_STYLES_FOLD, searching)}
+          tokens={tokens}
+          onChange={onChange}
+          readOnly={readOnly}
+          mode={mode}
         />
         <TypeTabRange
           groups={hosted.groups}

@@ -21,6 +21,13 @@ export interface UseRowSelectionOptions {
    * @param maxAllowed - Maximum allowed selections
    */
   onMaxSelectionsReached?: (attemptedCount: number, maxAllowed: number) => void;
+
+  /**
+   * The words the warning shows when a selection stops at `maxSelections`, in
+   * place of the generic "items" ones. For a list whose limit is the server's,
+   * so the person is told what the limit is for, not only that one exists.
+   */
+  limitNotice?: { title: string; description?: string };
 }
 
 /**

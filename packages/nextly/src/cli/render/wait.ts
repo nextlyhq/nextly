@@ -54,6 +54,22 @@ export function detachedLines(id: string): string[] {
   ];
 }
 
+/**
+ * What a person reads of a background run started and not waited for: its ID, and how to follow
+ * it, on the saved site `site` where it was started there. For a single run and for each command
+ * of a plan that started one.
+ *
+ * @experimental
+ */
+export function startedLines(id: string, site: string | undefined): string[] {
+  const where = site === undefined ? "" : ` --site ${site}`;
+  return [
+    `Runs in the background as ${id}.`,
+    `  Check it:  nextly jobs get ${id}${where}`,
+    `  Cancel it: nextly jobs cancel ${id}${where}`,
+  ];
+}
+
 /** A wait the person can stop with Ctrl+C: its signal, and how to stop listening. */
 export interface InterruptibleWait {
   readonly signal: AbortSignal;
