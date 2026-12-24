@@ -3945,7 +3945,10 @@ export class CollectionMutationService extends BaseService {
     fields: FieldDefinition[]
   ): Record<string, unknown> {
     const out = { ...row };
-    for (const field of fields) {
+    // The fields whose columns the row holds, those inside a group with no name among them
+    // (`fieldsStoredOnRow`), as `serializeJsonFieldValues` writes them: each is opened, so the
+    // field groups inside it are recorded under the group their field declares.
+    for (const field of fieldsStoredOnRow(fields)) {
       const value = out[field.name];
       if (
         isJsonFieldType(field.type, field) &&

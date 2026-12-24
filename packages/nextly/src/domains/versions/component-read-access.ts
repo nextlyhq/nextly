@@ -55,7 +55,8 @@ export interface ComponentReadCaller {
    * Set for a live document: a field declared with one component judges its
    * value by that component, whatever type the value claims, since a hook may
    * retag it. Unset for a version, whose snapshot keeps the component it was
-   * captured under, which is the one its values were written against.
+   * captured under, which is the one its values were written against, and by
+   * the one its field declares as well.
    */
   declaredComponentDecides?: boolean;
 }
@@ -76,29 +77,34 @@ export async function applyComponentReadAccess(
   componentFields: ComponentFieldMap,
   caller: ComponentReadCaller
 ): Promise<void> {
-  await forEachFieldGroupInstance(
-    entry,
-    fields,
-    componentFields,
-    ({ instance, slug }) =>
-      applyFieldReadAccess(
-        {
-          kind: "fieldGroup",
-          slug,
-          entry: instance,
-          user: caller.user,
-          authenticatedScope: caller.authenticatedScope,
-          grants: caller.grants,
-          overrideAccess: false,
-        },
-        caller.redactions
-      ),
-    {
-      declaredComponentDecides: caller.declaredComponentDecides === true,
-      // A live read withholds what no rules can judge; a version keeps it.
-      withholdMalformed: caller.declaredComponentDecides === true,
-    }
-  );
+  const judge = (declaredComponentDecides: boolean) =>
+    forEachFieldGroupInstance(
+      entry,
+      fields,
+      componentFields,
+      ({ instance, slug }) =>
+        applyFieldReadAccess(
+          {
+            kind: "fieldGroup",
+            slug,
+            entry: instance,
+            user: caller.user,
+            authenticatedScope: caller.authenticatedScope,
+            grants: caller.grants,
+            overrideAccess: false,
+          },
+          caller.redactions
+        ),
+      {
+        declaredComponentDecides,
+        // A live read withholds what no rules can judge; a version keeps it.
+        withholdMalformed: caller.declaredComponentDecides === true,
+      }
+    );
+  await judge(caller.declaredComponentDecides === true);
+  // Also by the field group its field declares: a version may have been recorded when the field
+  // declared a different group.
+  if (caller.declaredComponentDecides !== true) await judge(true);
 }
 
 /**
