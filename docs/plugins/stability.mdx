@@ -77,6 +77,8 @@ These ship today but carry no guarantee yet — use them, but expect change:
 - `ctx.db.contributed(table, columns)` — reading and writing the hidden
   columns a plugin contributed to a table it does not own
 - `createTestNextly`'s `pluginConsent` option
+- `untilSomeoneWaitsOnALock` (`@nextlyhq/plugin-sdk/testing`), the lock-wait barrier
+  for race tests
 - `ctx.hooks` plugin registration (`PluginHookRegistry`, `HookType`, `HookHandler`)
 - The in-transaction hook phase: `ctx.hooks.onInTransaction` / `offInTransaction`,
   `InTransactionHandler`, `InTransactionContext`

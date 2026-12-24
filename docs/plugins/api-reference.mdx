@@ -406,6 +406,8 @@ createTestNextly(opts: {
 }): Promise<{ nextly; getService; hooks; events; adapter; basePath; destroy }>;
 
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
+untilSomeoneWaitsOnALock(t: TestNextly, opts?: { timeoutMs?: number }): Promise<void>;
+  // @experimental; PostgreSQL and MySQL: resolves once another session in the test's database waits on a lock
 ```
 
 `nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
