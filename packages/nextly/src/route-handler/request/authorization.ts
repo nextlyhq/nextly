@@ -26,6 +26,7 @@ import {
   ensureServicesInitialized,
   getHandlerConfig,
 } from "..";
+import { REST_OPERATIONS } from "../../api/rest-operations/table";
 import { COLLECTION_DEFINITION_PERMISSIONS } from "../../auth/collection-definition-policy";
 import { LIST_READ_GATES, requireListRead } from "../../auth/list-read-gates";
 import { container } from "../../di/container";
@@ -107,123 +108,35 @@ const GRANT_ONLY_WRITE_METHODS: ReadonlySet<string> = new Set([
   "bulkDeleteEntries",
 ]);
 
-export const COLLECTION_ENTRY_METHODS = new Set([
-  "listEntries",
-  "createEntry",
-  "getEntry",
-  "updateEntry",
-  "deleteEntry",
-  "bulkDeleteEntries",
-  "bulkUpdateEntries",
-  "bulkUpdateByQuery",
-  "countEntries",
-  "duplicateEntry",
-  "publishAllLocales",
-  "unpublishAllLocales",
-  "publishParts",
-  "unpublishParts",
-  // What publishing every language would do. A read, but admitted on the
-  // publish grant as the publish is (LIFECYCLE_ROUTE_ACTIONS).
-  "previewPublishAllLocales",
-  // Version history is guarded by the same per-collection read permission as
-  // the entry itself; the document-level rules run inside the methods.
-  "listEntryVersions",
-  // The entry's content events, guarded the same way.
-  "listEntryEvents",
-  "getEntryVersion",
-  "getEntryVersionDiff",
-  // Restoring writes the document, so the route parser marks it an `update`
-  // operation and this resolves to the `update-{slug}` permission.
-  "restoreEntryVersion",
-  // Naming a version writes history rather than the document, but it is still
-  // a write and resolves to the same permission.
-  "setEntryVersionLabel",
-  // Marking a version seen changes only the caller's own marker; the route
-  // parser marks it a `read`, so it resolves to `read-{slug}`.
-  "markEntryVersionSeen",
-  // Discarding the working draft reverts the document to its live row; the
-  // route parser marks it an `update` operation, so it resolves to the
-  // `update-{slug}` permission rather than a definition mutation's settings grants.
-  "discardWorkingDraft",
-  // Taking the live shared values rewrites the pending change, as a discard
-  // does, so it is authorized as an update of the entry too.
-  "takeLiveSharedValues",
-  // Discarding the shared changes in a language's pending work only removes
-  // pending work: an update of the entry, as a discard is.
-  "discardSharedChanges",
-  // Storing a recovery point writes the entry's content into history, so it is
-  // authorized as an update of the entry like a discard is.
-  "autosaveEntry",
-  // Reading one back is a read of the entry's own content.
-  "getEntryAutosave",
-  // What changed in a translated field's source is a read of the entry's own
-  // content; keeping its translation is authorized as an update of it.
-  "getEntrySourceChange",
-  "keepEntryTranslation",
-  // The entry's translatable texts are a read of it; accepting a suggestion
-  // writes one of them, and dismissing one decides about it, so each is
-  // authorized as an update.
-  "getEntryTranslationUnits",
-  "acceptEntrySuggestion",
-  "dismissEntrySuggestion",
-]);
+/**
+ * The methods of `service`'s routes whose access is judged on the collection or Single the path
+ * names (its `<action>-<slug>` permission), read from the operations table the router answers
+ * from: a route the table declares is judged here with no second list to keep in step.
+ */
+function entityMethodsOf(
+  service: "collections" | "singles"
+): ReadonlySet<string> {
+  return new Set(
+    REST_OPERATIONS.filter(
+      operation =>
+        operation.service === service &&
+        operation.auth.kind === "permission" &&
+        operation.auth.target === "entity"
+    ).map(operation => operation.method)
+  );
+}
+
+/** Collection entry methods (read and write entries, not schema definitions). */
+export const COLLECTION_ENTRY_METHODS: ReadonlySet<string> =
+  entityMethodsOf("collections");
 
 /**
  * Single document methods (read/update content, not schema definitions).
  *
  * Carries the same fallthrough hazard as `COLLECTION_ENTRY_METHODS` above.
  */
-export const SINGLE_DOCUMENT_METHODS = new Set([
-  "getSingleDocument",
-  "updateSingleDocument",
-  // Read-only history for the document, guarded by the same read permission.
-  "listSingleVersions",
-  // The document's content events, guarded the same way.
-  "listSingleEvents",
-  "getSingleVersion",
-  "getSingleVersionDiff",
-  // A write, authorized as an update of the document.
-  "restoreSingleVersion",
-  // Changes only the caller's own marker, so it is named in the read branch
-  // below and resolves to `read`.
-  "markSingleVersionSeen",
-  // Also a write. Deliberately absent from the read allowlist below, so the
-  // action resolves to `update` by default.
-  "setSingleVersionLabel",
-  // A write for the same reason as the collection entry's autosave, and left
-  // out of the read branch below so it resolves to `update`.
-  "autosaveSingle",
-  // The matching read. Named in the read branch below, so it resolves to
-  // `read` rather than demanding update permission by sharing this set.
-  "getSingleAutosave",
-  // Publishing every language writes the document's status, so the route parser
-  // marks it an `update` and this resolves it to `update-{slug}` rather than a
-  // definition mutation's settings grants. The service checks `publish-{slug}`
-  // on top, which no route-level gate can express.
-  "publishAllSingleLocales",
-  // What publishing every language would do, without doing it. A read, but
-  // admitted on the publish grant as the publish is (LIFECYCLE_ROUTE_ACTIONS).
-  "previewPublishAllSingleLocales",
-  // Publishing or unpublishing chosen parts of the Single: admitted on the grant of that action,
-  // as a collection entry's are (LIFECYCLE_ROUTE_ACTIONS), never on a definition's.
-  "publishSingleParts",
-  "unpublishSingleParts",
-  // Discarding the working draft reverts the document to its live row. Left out
-  // of the read branch below so it resolves to `update-{slug}`: a caller who may
-  // not update the document may not throw away its pending edits either.
-  "discardSingleWorkingDraft",
-  // Taking the live shared values rewrites the pending change: an update too.
-  "takeLiveSingleSharedValues",
-  // Discarding the shared changes in a language's pending work: an update too.
-  "discardSingleSharedChanges",
-  // A read, named in the read branch below; keeping a translation is an update.
-  "getSingleSourceChange",
-  "keepSingleTranslation",
-  // The same for its translatable texts, and for a suggestion for one.
-  "getSingleTranslationUnits",
-  "acceptSingleSuggestion",
-  "dismissSingleSuggestion",
-]);
+export const SINGLE_DOCUMENT_METHODS: ReadonlySet<string> =
+  entityMethodsOf("singles");
 
 /**
  * Read methods that still need resolved role slugs, even though reads normally
@@ -422,18 +335,15 @@ const LIFECYCLE_ROUTE_ACTIONS: Readonly<
  * carrying no credential, may reach: reading, counting and the plain writes of
  * one entry or document, judged by the Public role. A version, an event, an
  * autosave, a bulk write and every lifecycle route still need a signed-in
- * caller: a visitor reads published content only and never publishes.
+ * caller: a visitor reads published content only and never publishes. Read from the operations
+ * table's routes marked as admitting a visitor.
  */
-const VISITOR_METHODS: ReadonlySet<string> = new Set([
-  "listEntries",
-  "countEntries",
-  "getEntry",
-  "createEntry",
-  "updateEntry",
-  "deleteEntry",
-  "getSingleDocument",
-  "updateSingleDocument",
-]);
+const VISITOR_METHODS: ReadonlySet<string> = new Set(
+  REST_OPERATIONS.filter(
+    operation =>
+      operation.auth.kind === "permission" && operation.auth.visitor === true
+  ).map(operation => operation.method)
+);
 
 /** Whether a route serves a visitor: an entry or document method it admits one at. */
 export function servesVisitor(service: string, method: string): boolean {

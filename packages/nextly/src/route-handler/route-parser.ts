@@ -197,16 +197,18 @@ export function parseRestRoute(
 
   // Collections and their entries, Singles and their documents, the caller (`/me`) and API
   // keys: every route under these resources is a row of the operations table, which the
-  // OpenAPI document is built from too, so the router answers them from the table alone.
+  // OpenAPI document is built from too. The router answers them from the table alone: a path
+  // the table does not declare is answered with nothing, so no branch below can answer one.
   if (resource !== undefined && REST_OPERATION_RESOURCES.has(resource)) {
-    const result = parseRouteTable(
-      undefined,
-      REST_OPERATIONS,
-      params,
-      httpMethod,
-      routeParams
+    return (
+      parseRouteTable(
+        undefined,
+        REST_OPERATIONS,
+        params,
+        httpMethod,
+        routeParams
+      ) ?? {}
     );
-    if (result) return result;
   }
 
   // Handle Users endpoints
