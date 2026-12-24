@@ -96,28 +96,56 @@ export interface PartsField {
   translatable: boolean;
 }
 
+/** One stored language as the checks below read it. */
+export interface PartsLanguageState {
+  live: boolean;
+  values: Readonly<Record<string, unknown>>;
+  /**
+   * The shared fields this language's pending change edits, where a language's change holds
+   * the shared values too (without per-language storage): publishing it writes them.
+   */
+  pendingSharedEdits?: readonly string[];
+}
+
+/**
+ * One stored language with its pending change, as a publish of chosen parts judges it: its stored
+ * values with the change's translated values laid over them, since a publish promotes that change,
+ * and the shared fields the change edits where they are judged. A language with a change and no
+ * stored row yet is judged on the change alone, never filled from another language.
+ */
+export function languageWithChange(
+  stored: PartsLanguageState | undefined,
+  change: Readonly<Record<string, unknown>>,
+  translated: ReadonlySet<string>,
+  sharedEdits?: readonly string[]
+): PartsLanguageState {
+  const pending = Object.fromEntries(
+    Object.entries(change).filter(([name]) => translated.has(name))
+  );
+  return {
+    live: stored?.live ?? false,
+    values: { ...stored?.values, ...pending },
+    ...(sharedEdits === undefined ? {} : { pendingSharedEdits: sharedEdits }),
+  };
+}
+
 /** The entry before the request, as the checks below read it. */
 export interface PartsState {
   /** The site's languages, in its order. */
   configured: readonly string[];
   /** Whether the collection is translated: one that is not has no languages of its own. */
   translated: boolean;
+  /**
+   * Whether the document is marked translated but keeps one status for every language
+   * (`keepsOneStatusForEveryLanguageIn`): its shared part going live, or coming down, moves every
+   * language with it.
+   */
+  sharedMovesEveryLanguage: boolean;
   defaultLocale: string;
   /** Whether the shared part is live: the entry's own publishing state. */
   sharedLive: boolean;
   /** Each stored language's own publishing state and its own values, never fallback-filled. */
-  languages: ReadonlyMap<
-    string,
-    {
-      live: boolean;
-      values: Readonly<Record<string, unknown>>;
-      /**
-       * The shared fields this language's pending change edits, where a language's change holds
-       * the shared values too (without per-language storage): publishing it writes them.
-       */
-      pendingSharedEdits?: readonly string[];
-    }
-  >;
+  languages: ReadonlyMap<string, PartsLanguageState>;
   fields: readonly PartsField[];
   /** Every language must hold its own value for each required translated field. */
   requireEveryLanguage: boolean;
@@ -422,19 +450,33 @@ function goingLiveIssues(judged: Judged): Issue[] {
 /**
  * A publish that leaves the shared part as it is, of a language whose pending change also edits
  * shared fields: publishing that change would put its shared edits live, so the caller is told to
- * publish the shared part with it. Nothing of the change is lost.
+ * publish the shared part with it, and that doing so needs someone allowed to publish every language.
+ * Nothing of the change is lost.
  */
 function sharedEditIssues(judged: Judged): Issue[] {
   if (judged.direction !== "publish" || judged.sharedPart) return [];
-  return judged.chosen.flatMap((locale): Issue[] => {
-    const edits = judged.reads.state.languages.get(locale)?.pendingSharedEdits;
+  return sharedEditsPendingIssues(judged.reads.state, judged.chosen);
+}
+
+/**
+ * The refusals of a publish of the `chosen` languages that leaves the shared part as it is, where
+ * a language's pending change also edits shared fields (`pendingSharedEdits`): publishing that
+ * change would put its shared edits live. The one judgement a publish makes before its
+ * transaction and again under the row lock, where a change saved since is what goes live.
+ */
+export function sharedEditsPendingIssues(
+  state: PartsState,
+  chosen: readonly string[]
+): ValidationPublicData["errors"] {
+  return chosen.flatMap((locale): Issue[] => {
+    const edits = state.languages.get(locale)?.pendingSharedEdits;
     if (edits === undefined || edits.length === 0) return [];
     return [
       {
         path: edits.join(", "),
         code: "SHARED_EDITS_PENDING",
         locale,
-        message: `${namedLanguage(locale)}'s pending change also edits ${edits.join(", ")}, which every language shares: publish the shared part with it (\`shared: true\`).`,
+        message: `${namedLanguage(locale)}'s pending change also edits ${edits.join(", ")}, which every language shares: publish the shared part with it (\`shared: true\`). Publishing the shared part needs someone allowed to publish every language.`,
       },
     ];
   });
@@ -683,6 +725,19 @@ export async function publishParts(
   if ("success" in reads) return reads;
   const { state } = reads;
   const { sharedPart, added } = sharedPartOf(request, asked, state);
+  // On a document whose languages share one status, a choice that includes the shared part,
+  // chosen or added by a first publish, moves every language: it is judged and moved as a request
+  // for every language (`locales: "all"`), so every language is asked. A choice of languages
+  // without it stays refused (`untranslatedIssues`), as does one naming a language the site does
+  // not have.
+  if (
+    !everyLanguage &&
+    sharedPart &&
+    state.sharedMovesEveryLanguage &&
+    asked.every(locale => state.configured.includes(locale))
+  ) {
+    return publishParts(id, { ...request, locales: "all" }, engines);
+  }
   const judged: Judged = {
     id,
     direction: request.direction,

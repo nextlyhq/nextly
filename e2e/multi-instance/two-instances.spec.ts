@@ -17,6 +17,11 @@
  * `{ expire: 0 }` the first new answer is one that waited; and a short window
  * no read fell inside leaves a cold read on both.
  *
+ * With Cache Components on, a `"use cache: remote"` read is cached too, with
+ * the fixture's `next.config` naming only `cacheHandlers.default`, as Nextly's
+ * guide does: under `next start` no host supplies a remote cache, and Nextly's
+ * handler serves the remote kind.
+ *
  * @module multi-instance/two-instances
  */
 import { expect, test, type APIRequestContext } from "@playwright/test";
@@ -29,6 +34,7 @@ import {
   servedWithin,
   useLeg,
 } from "./checks";
+import { REMOTE_FILL_KIND } from "./fixture/lib/remote-fill";
 import {
   SWR_ALONE_READS,
   SWR_FILL_MS,
@@ -37,6 +43,9 @@ import {
   SWR_RENDER_KIND,
 } from "./fixture/lib/swr-names";
 import { WRITE_SECRET, type Instance, type Leg } from "./instances";
+
+/** The route answering the token of the fixture's `"use cache: remote"` read. */
+const REMOTE_READ_ROUTE = "/api/remote-read";
 
 /**
  * How soon the other instance must serve a write. The handlers ask the
@@ -368,6 +377,28 @@ for (const leg of LEGS) {
         expect(answer.ms, `instance ${instance.name}`).toBeGreaterThanOrEqual(
           SWR_FILL_MS
         );
+      }
+    });
+
+    test('a "use cache: remote" read is served from the cache on its second call, with only cacheHandlers.default set', async ({
+      request,
+    }) => {
+      test.skip(
+        !leg.cacheComponents,
+        'no "use cache: remote" with Cache Components off'
+      );
+      const { a, b } = running();
+      for (const instance of [a, b]) {
+        const fillsBefore = loggedKind(instance, REMOTE_FILL_KIND);
+        const first = await noteOn(request, instance, REMOTE_READ_ROUTE);
+        const second = await noteOn(request, instance, REMOTE_READ_ROUTE);
+        // Each fill makes a new token and logs a line: a second call served
+        // from the cache gives the first token back and runs no fill.
+        expect(second, `instance ${instance.name}`).toBe(first);
+        expect(
+          loggedKind(instance, REMOTE_FILL_KIND) - fillsBefore,
+          `fills on instance ${instance.name}`
+        ).toBe(1);
       }
     });
 

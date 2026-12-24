@@ -107,6 +107,14 @@ uses. Each instance keeps its cached entries in its own memory, and every
 instance shares when each tag last expired through one table in that database.
 No Redis or other cache service is involved.
 
+The same handler serves `"use cache: remote"` reads when nothing else is set
+to. On a plain `next start`, Next.js would serve them through a handler of its
+own, which keeps nothing with `cacheMaxMemorySize: 0`, so every such read would
+render afresh. Nextly's handler keeps them as it keeps `"use cache"` reads, in
+each instance's memory, with expiries shared through the database. A handler the
+app names in `cacheHandlers.remote`, or one the host supplies (Vercel supplies
+its own remote cache), stays in place.
+
 `create-nextly-app` installs them in every app it creates, and adds them when it
 joins an existing app. It leaves the handler settings out, and prints the lines
 to put in place, where the config already has a cache handler of its own, sets a

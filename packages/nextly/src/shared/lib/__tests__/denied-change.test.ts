@@ -3013,3 +3013,299 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     ).toContain("guarded");
   });
 });
+
+describe("resolvePromotedDocument, a field's one instance replaced by another", () => {
+  // The save removes the live instance, in every language, and creates the new one: the judge
+  // asks each of its own rules (the create rule of the new instance, the update rule of the live
+  // one), and never compares one instance's value with the other's at the same path.
+  const LIVE_ID = "first";
+  /** The field group's rules on `lead`, as the save tells them: a new instance's create rule, the live one's update rule. */
+  const rulesOf =
+    (deny: { create?: string[]; update?: string[] }) =>
+    (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined && lead !== null) {
+        const denied = lead.id === LIVE_ID ? deny.update : deny.create;
+        for (const key of denied ?? []) delete lead[key];
+      }
+      return Promise.resolve();
+    };
+  const live = {
+    lead: { id: LIVE_ID, _componentType: "gem", words: "first", note: "live" },
+  };
+  const several = severalAt([undefined, "lead"]);
+  const pathsOf = (error: unknown) =>
+    (
+      error as { publicData?: { errors?: { path: string }[] } }
+    ).publicData?.errors?.map(issue => issue.path);
+
+  it("lets a new instance replace the live one where the create rule denies a value it leaves empty, and writes it without the live one's", async () => {
+    const replacement = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: null },
+    };
+    const written = await resolve({
+      before: replacement,
+      live,
+      pending: replacement,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: several,
+    });
+    // The live instance's value goes with it. The new instance is written as the save creates
+    // it, without the value its create rule denies: never with the live instance's in its place.
+    expect(written).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new" },
+    });
+  });
+
+  it("refuses a new instance carrying a value its create rule denies", async () => {
+    const replacement = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: "x" },
+    };
+    const refused = await resolve({
+      before: replacement,
+      live,
+      pending: replacement,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: several,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+
+  it("refuses a replacement that removes a value the live instance's update rule keeps, though the new one holds the same", async () => {
+    // The live instance and its value go: removing a value the update rule keeps is refused, as
+    // the save keeps such an instance, whatever the new instance holds at the same path.
+    for (const note of [null, "live"]) {
+      const replacement = {
+        lead: { id: "second", _componentType: "gem", words: "new", note },
+      };
+      const refused = await resolve({
+        before: replacement,
+        live,
+        pending: replacement,
+        callerSupplied: replacement,
+        applyRules: rulesOf({ update: ["note"] }),
+        definitions: several,
+      }).catch((error: unknown) => error);
+      expect(pathsOf(refused), String(note)).toEqual(["lead.note"]);
+    }
+  });
+
+  it("judges an edit of the live instance by path: a kept value left as it is changes nothing, and one changed is refused", async () => {
+    const edit = {
+      lead: {
+        id: LIVE_ID,
+        _componentType: "gem",
+        words: "edited",
+        note: "live",
+      },
+    };
+    await expect(
+      resolve({
+        before: edit,
+        live,
+        pending: edit,
+        applyRules: rulesOf({ update: ["note"] }),
+        definitions: several,
+      })
+    ).resolves.toEqual(edit);
+    const changed = { lead: { ...edit.lead, note: "other" } };
+    const refused = await resolve({
+      before: changed,
+      live,
+      pending: changed,
+      applyRules: rulesOf({ update: ["note"] }),
+      definitions: several,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+
+  it("judges a field of one field group by path, whatever id its instance comes with", async () => {
+    // Such a field's one instance is updated in place under any id, so it is no replacement.
+    const one: ShapeDefinitions = {
+      oneOfSeveral: () => false,
+      holdsGroups: (owner, path) =>
+        owner === undefined && path.join(".") === "lead",
+    };
+    const sent = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: null },
+    };
+    const refused = await resolve({
+      before: sent,
+      live,
+      pending: sent,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: one,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+});
+
+describe("keepDeniedAtStored, a field's one instance replaced by another", () => {
+  // The rules deny `seal` on a new instance (one live does not hold), as a create rule does.
+  const denySealOnNew = (document: Record<string, unknown>): Promise<void> => {
+    const lead = document.lead as Record<string, unknown> | undefined;
+    if (lead !== undefined && lead.id !== "first") delete lead.seal;
+    return Promise.resolve();
+  };
+  const stored = {
+    lead: { id: "first", _componentType: "gem", words: "old", seal: "s" },
+  };
+  const update = {
+    lead: { id: "second", _componentType: "gem", words: "new", seal: "x" },
+  };
+  const several = severalAt([undefined, "lead"]);
+
+  it("keeps the new instance as the field-group save writes it: a denied value left out, none of the stored one's", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update,
+      stored,
+      applyRules: denySealOnNew,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new" },
+    });
+  });
+
+  it("pairs it with the stored one by path where it is not asked to", async () => {
+    // A judgement of a write that keeps a denied value at the row's, as an inline container's is.
+    const { kept } = await keepDeniedAtStored({
+      update,
+      stored,
+      applyRules: denySealOnNew,
+    });
+    expect(kept).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new", seal: "s" },
+    });
+  });
+
+  it("keeps an edit of the stored instance paired with it, a denied value kept at the row's", async () => {
+    const denySeal = (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined) delete lead.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: { lead: { ...update.lead, id: "first" } },
+      stored,
+      applyRules: denySeal,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "first", _componentType: "gem", words: "new", seal: "s" },
+    });
+  });
+});
+
+describe("keepDeniedAtStored, the live instance held back in place of another held one", () => {
+  it("keeps the live instance at live's values, though the held change it is laid over holds another", async () => {
+    // A held change put another kind in the field's place; this save holds the live instance back,
+    // by its id, with a value its writer may not change: kept at live's, as a save of it keeps it.
+    const denyGuard = (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined) delete lead.guard;
+      return Promise.resolve();
+    };
+    const live = {
+      lead: { id: "first", _componentType: "gem", words: "old", guard: "v" },
+    };
+    const held = {
+      lead: { id: "other", _componentType: "stone", words: "t" },
+    };
+    const several = severalAt([undefined, "lead"]);
+    const { kept } = await keepDeniedAtStored({
+      update: {
+        lead: { id: "first", _componentType: "gem", words: "back", guard: "w" },
+      },
+      stored: held,
+      live,
+      applyRules: denyGuard,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "first", _componentType: "gem", words: "back", guard: "v" },
+    });
+  });
+});
+
+describe("keepDeniedAtStored, inside the live instance held back in place of another held one", () => {
+  // `lead` offers several field groups on the document, and so does `inner` on a `gem`.
+  const nested: ShapeDefinitions = {
+    oneOfSeveral: (owner, path) =>
+      (owner === undefined && path.join(".") === "lead") ||
+      (owner === "gem" && path.join(".") === "inner"),
+    holdsGroups: (owner, path) =>
+      (owner === undefined && path.join(".") === "lead") ||
+      (owner === "gem" && path.join(".") === "inner"),
+  };
+  const innerOf = (document: Record<string, unknown>) => {
+    const lead = document.lead as Record<string, unknown> | undefined;
+    const inner = lead?.inner;
+    return (Array.isArray(inner) ? inner[0] : inner) as
+      | Record<string, unknown>
+      | undefined;
+  };
+  // Live reads the inner instance in a list of one; the held change holds another kind in `lead`.
+  const live = {
+    lead: {
+      id: "first",
+      _componentType: "gem",
+      words: "old",
+      inner: [{ id: "m0", _componentType: "chip", seal: "s0" }],
+    },
+  };
+  const held = { lead: { id: "other", _componentType: "stone", words: "t" } };
+
+  it("keeps a value inside it its writer may not change at live's, the inner instance sent by itself", async () => {
+    const denySeal = (document: Record<string, unknown>): Promise<void> => {
+      const inner = innerOf(document);
+      if (inner !== undefined) delete inner.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: {
+        lead: {
+          id: "first",
+          _componentType: "gem",
+          words: "back",
+          inner: { id: "m0", _componentType: "chip", seal: "x" },
+        },
+      },
+      stored: held,
+      live,
+      applyRules: denySeal,
+      replacedAsNew: nested,
+    });
+    expect(innerOf(kept)).toEqual({
+      id: "m0",
+      _componentType: "chip",
+      seal: "s0",
+    });
+  });
+
+  it("keeps a new instance inside it as new: nothing of live's inner instance kept in it", async () => {
+    // A value the rules deny on a new inner instance (one live does not hold), as a create rule.
+    const denySealOnNew = (
+      document: Record<string, unknown>
+    ): Promise<void> => {
+      const inner = innerOf(document);
+      if (inner !== undefined && inner.id !== "m0") delete inner.seal;
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: {
+        lead: {
+          id: "first",
+          _componentType: "gem",
+          words: "back",
+          inner: { id: "m1", _componentType: "chip", seal: "x" },
+        },
+      },
+      stored: held,
+      live,
+      applyRules: denySealOnNew,
+      replacedAsNew: nested,
+    });
+    expect(innerOf(kept)).toEqual({ id: "m1", _componentType: "chip" });
+  });
+});

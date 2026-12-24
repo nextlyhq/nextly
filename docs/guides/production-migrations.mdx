@@ -206,6 +206,13 @@ field removed and another added. `nextly migrate:create` asks about each such pa
 the migration keeps the data under the new name; answer no and the old field's data is not carried
 over.
 
+Every field removed from a table is offered with every field added to it. Once you accept a pair,
+neither of its fields is asked about again, since a field is renamed once. Where a field has more
+than one candidate (you removed or added more than one field on the table), which one it became
+cannot be told from the names, so the suggested answer is no: Enter leaves it a removed field,
+which the data-loss consent then asks about, rather than guessing a rename that would put its
+values under another field's name.
+
 - A field stored in a column (text, number, a relationship, a repeater...) is renamed with
   `RENAME COLUMN`.
 - A field group, including a repeatable one and a list of several groups, has no column: its
@@ -236,12 +243,15 @@ WHERE "_parent_field" = 'legacySeo'
 ```
 
 With no terminal (CI, `--non-interactive`), every rename is declined unless you pass
-`--accept-renames`, which accepts them all. A declined field-group rename deletes nothing, so no
-consent is asked for it, but its rows stay under the old name, where nothing reads them, and the
-new field starts empty; `migrate:create` warns when it declines one. Check the pairs first with
-`nextly migrate:create --dry-run` at a terminal. If one field group could be renamed to more than
-one new field and `--accept-renames` accepts them all, `migrate:create` refuses and writes
-nothing: answer each pair at a terminal, or rename one field group per migration.
+`--accept-renames`, which accepts every pair where it is the only one for both of its fields. A
+declined field-group rename deletes nothing, so no consent is asked for it, but its rows stay under
+the old name, where nothing reads them, and the new field starts empty; `migrate:create` warns when
+it declines one. Check the pairs first with `nextly migrate:create --dry-run` at a terminal. If a
+field, a field group or a translated field could be renamed to more than one other, because the
+change removes or adds more than one on the same table, `--accept-renames` refuses and writes
+nothing (`FIELD_RENAME_AMBIGUOUS`, or `FIELD_GROUP_RENAME_AMBIGUOUS` for field groups): answer each
+pair at a terminal, or rename one field per migration. The run's summary counts the renames the
+migration applies.
 
 ### Moving a field into or out of a group
 
@@ -1760,7 +1770,9 @@ ones, so the schema can be checked before anything is run again.
 
 Once the database has its [registry record](#the-first-nextly-migrate-on-this-release), every
 point a rollback can leave it at must have something recording the registry there: that point's
-own snapshot, or the registry baseline at the point the record was taken at.
+own snapshot, or the registry baseline at the point the record was taken at. Where the file at that
+point has no snapshot, as a translations table's file or one written by hand has none, the newest
+snapshot before it is what records the registry there.
 
 A rollback that brings the database back to the record's point, where the record keeps a
 baseline, undoes what the rolled-back migrations did to the registry and the permissions, and
