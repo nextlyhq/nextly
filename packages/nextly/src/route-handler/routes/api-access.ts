@@ -4,6 +4,8 @@
 
 import type { OperationType, ServiceType } from "@nextly/services/dispatcher";
 
+import { matchRoute } from "../../api/rest-operations/match";
+
 import type { ParsedRoute } from "./parsed-route";
 
 export function parseApiKeyRoutes(
@@ -207,24 +209,6 @@ const CLI_SIGN_IN_ROUTES: RouteTable = [
   },
 ];
 
-/** The `:name` parts of `path` read from `params`, or null when it does not match. */
-function matchRoutePath(
-  path: readonly string[],
-  params: readonly string[]
-): Record<string, string> | null {
-  if (path.length !== params.length) return null;
-  const named: Record<string, string> = {};
-  for (const [index, part] of path.entries()) {
-    const value = params[index];
-    if (part.startsWith(":") && value !== "") {
-      named[part.slice(1)] = value;
-    } else if (part !== value) {
-      return null;
-    }
-  }
-  return named;
-}
-
 /**
  * The route of `table` that `params` and `httpMethod` name, as `service`'s,
  * or null: only a path of exactly a row's length matches, so a longer path
@@ -237,20 +221,17 @@ export function parseRouteTable(
   httpMethod: string,
   routeParams: Record<string, string>
 ): ParsedRoute | null {
-  for (const route of table) {
-    if (route.verb !== httpMethod) continue;
-    const named = matchRoutePath(route.path, params);
-    if (named === null) continue;
-    // The path's own parts win over a query parameter of the same name.
-    Object.assign(routeParams, named);
-    return {
-      service,
-      operation: route.operation,
-      method: route.method,
-      routeParams,
-    };
-  }
-  return null;
+  // The one matcher every declared route table uses: exact length, the most specific route.
+  const matched = matchRoute(table, params, httpMethod);
+  if (matched === null) return null;
+  // The path's own parts win over a query parameter of the same name.
+  Object.assign(routeParams, matched.named);
+  return {
+    service,
+    operation: matched.route.operation,
+    method: matched.route.method,
+    routeParams,
+  };
 }
 
 export function parseCliSignInRoutes(
