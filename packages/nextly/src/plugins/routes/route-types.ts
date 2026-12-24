@@ -428,4 +428,25 @@ export interface PluginRoute {
    * over an endpoint core has stopped shipping without the URL changing.
    */
   mount?: PluginRouteMount;
+  /**
+   * @experimental What the route takes and answers, for the REST API's OpenAPI document. Every
+   * route is listed there, with its method, path, mount and auth as declared; this adds what
+   * only the plugin knows. It changes nothing about how the route is matched, authorized or
+   * answered. Boot refuses one that is not a plain object of these keys, naming the route.
+   */
+  describe?: PluginRouteDescription;
+}
+
+/**
+ * @experimental What a plugin route takes and answers, for the REST API's OpenAPI document.
+ * Schemas are JSON Schema objects (OpenAPI 3.1 holds JSON Schema 2020-12), so a plugin needs no
+ * schema library of the host's to describe one.
+ */
+export interface PluginRouteDescription {
+  /** One line saying what the route does. */
+  summary?: string;
+  /** The request body, as a JSON Schema object. */
+  body?: Readonly<Record<string, unknown>>;
+  /** The successful answer's body, as a JSON Schema object. */
+  response?: Readonly<Record<string, unknown>>;
 }

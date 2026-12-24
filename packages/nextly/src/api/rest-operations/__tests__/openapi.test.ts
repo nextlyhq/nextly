@@ -373,7 +373,8 @@ describe("the REST operations' OpenAPI document", () => {
   it("asks a handler-judged route for no credential, and says how its write is held to this site", () => {
     const refresh = documented("POST", ["auth", "refresh"]);
     expect(refresh?.security).toEqual([{}]);
-    expect(refresh?.["x-nextly-checked-by-handler"]).toBe(true);
+    // Listed, as every route whose handler judges the caller is, as checked when called.
+    expect(refresh?.["x-nextly-permission"]).toBe("checked when called");
     expect(refresh?.["x-nextly-csrf"]).toBe("origin");
     const signIn = documented("POST", ["auth", "login"]);
     expect(signIn?.["x-nextly-csrf"]).toBe("token");

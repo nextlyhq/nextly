@@ -18,8 +18,9 @@ export type RestVerb = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
  * The response envelope an operation answers with (`api/response-shapes.ts`): a list page
  * (`{ items, meta }`), a document as it is, a mutation (`{ message, item }`), an action
  * (`{ message, ... }`), an object of named data, a count (`{ total }`), a bulk result
- * (`{ message, items, errors }`), a file's bytes (or a redirect to where they are), or nothing
- * (a `HEAD`).
+ * (`{ message, items, errors }`), a file's bytes (or a redirect to where they are), nothing
+ * (a `HEAD`), or an answer of the route's own the operations do not describe (a plugin route's,
+ * described where its plugin says what it answers).
  */
 export type RestEnvelope =
   | "list"
@@ -30,7 +31,8 @@ export type RestEnvelope =
   | "count"
   | "bulk"
   | "bytes"
-  | "empty";
+  | "empty"
+  | "unspecified";
 
 /**
  * Who may call an operation, as the access step judges it:
@@ -43,8 +45,13 @@ export type RestEnvelope =
  *   admit as well, `visitor` says a caller with no credential is judged by the Public role, and
  *   `person` says the caller must be a signed-in person holding it, never an API key;
  * - `checked-when-called`: the operation's own handler judges the caller (a sign-in's
- *   credentials, a one-time token, a session cookie); `csrf` says how a write is held to this
- *   site, by the CSRF token the handler checks or by its origin alone, checked before it runs.
+ *   credentials, a one-time token, a session cookie, or a plugin route's own permission decided
+ *   at request time); `signedIn` says the router admits only a signed-in person or an API key to
+ *   it first, and `csrf` says how a write is held to this site, by the CSRF token the handler
+ *   checks or by its origin alone, checked before it runs;
+ * - `principal`: a plugin's own kind of signed-in person (`<plugin>:<name>`), recognised by that
+ *   plugin, never a staff session or an API key; `required` false admits a request with no such
+ *   person too.
  */
 export type RestAuth =
   | { readonly kind: "public" }
@@ -61,7 +68,13 @@ export type RestAuth =
     }
   | {
       readonly kind: "checked-when-called";
+      readonly signedIn?: true;
       readonly csrf?: "token" | "origin";
+    }
+  | {
+      readonly kind: "principal";
+      readonly principal: string;
+      readonly required: boolean;
     };
 
 /**
@@ -110,6 +123,18 @@ export interface DeclaredOperation {
   readonly trailing?: true;
   /** The mounts that serve it, where it is not the admin's API alone. */
   readonly mounts?: readonly RestMount[];
+  /**
+   * The request body as a JSON Schema object, where it is declared as one rather than as a zod
+   * schema: a plugin route's, as its plugin describes it.
+   */
+  readonly bodySchema?: Readonly<Record<string, unknown>>;
+  /** The successful answer's body as a JSON Schema object, where one is declared. */
+  readonly answerSchema?: Readonly<Record<string, unknown>>;
+  /** The plugin that contributes the route, and where it mounts it. */
+  readonly plugin?: {
+    readonly name: string;
+    readonly mount: "plugin" | "root";
+  };
 }
 
 /**

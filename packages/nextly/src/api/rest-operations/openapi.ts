@@ -44,8 +44,8 @@ const DEFAULT_SERVER_URL = "/admin/api";
 /** The public API's mount, which serves visitors' reads (media) and the health check. */
 const PUBLIC_SERVER_URL = "/api";
 
-/** The envelopes answered as JSON: every one but a file's bytes and an empty answer. */
-type JsonEnvelope = Exclude<RestEnvelope, "bytes" | "empty">;
+/** The envelopes answered as JSON: every one but a file's bytes, an empty answer, and a route's own. */
+type JsonEnvelope = Exclude<RestEnvelope, "bytes" | "empty" | "unspecified">;
 
 /** A reference to a component schema. */
 function ref(name: string): { $ref: string } {
@@ -158,10 +158,61 @@ function securityOf(auth: RestAuth): {
     case "permission":
       return permissionSecurityOf(auth);
     case "checked-when-called":
-      // The handler judges the caller (a sign-in's credentials, a one-time token, a session
-      // cookie): the router asks for no credential of its own.
-      return { security: [{}] };
+      return checkedWhenCalledSecurityOf(auth);
+    case "principal":
+      return {
+        security: [
+          { [principalSchemeName(auth.principal)]: [] },
+          ...(auth.required ? [] : [{}]),
+        ],
+      };
   }
+}
+
+/**
+ * A route whose handler judges the caller: the router asks for no credential of its own, or for
+ * a session or an API key where it admits only a signed-in caller first; listed, as every such
+ * route is, as checked when called.
+ */
+function checkedWhenCalledSecurityOf(
+  auth: Extract<RestAuth, { kind: "checked-when-called" }>
+): { security: Record<string, string[]>[]; permission: string } {
+  return {
+    security: auth.signedIn === true ? [{ session: [] }, { apiKey: [] }] : [{}],
+    permission: CHECKED_WHEN_CALLED,
+  };
+}
+
+/** How the document names a permission decided at request time, which it cannot list ahead. */
+const CHECKED_WHEN_CALLED = "checked when called";
+
+/**
+ * The security scheme a plugin's kind of person is named by. A kind is `<plugin>:<name>`, and a
+ * scheme's name may hold no colon, so each becomes a dot.
+ */
+function principalSchemeName(kind: string): string {
+  return `principal.${kind.replaceAll(":", ".")}`;
+}
+
+/** The security schemes of the plugins' kinds of person the operations ask for, by name. */
+function principalSchemesOf(
+  operations: readonly DeclaredOperation[]
+): Record<string, Record<string, unknown>> {
+  const kinds = new Set(
+    operations.flatMap(operation =>
+      operation.auth.kind === "principal" ? [operation.auth.principal] : []
+    )
+  );
+  return Object.fromEntries(
+    [...kinds].sort().map(kind => [
+      principalSchemeName(kind),
+      {
+        type: "http",
+        scheme: "bearer",
+        description: `A person the plugin recognises as ${kind}: by its own session, or a Bearer token.`,
+      },
+    ])
+  );
 }
 
 /**
@@ -245,6 +296,9 @@ function successResponsesOf(
   if (operation.envelope === "empty") {
     return { "2XX": { description: "The request was carried out." } };
   }
+  if (operation.envelope === "unspecified") {
+    return { "2XX": unspecifiedAnswerOf(operation.answerSchema) };
+  }
   if (operation.envelope === "bytes") {
     return {
       "2XX": {
@@ -276,6 +330,49 @@ function successResponsesOf(
   };
 }
 
+/** A route's own answer: described by its schema where one is declared, else only named. */
+function unspecifiedAnswerOf(
+  schema: Readonly<Record<string, unknown>> | undefined
+): Record<string, unknown> {
+  return {
+    description: "The route's answer.",
+    ...(schema === undefined
+      ? {}
+      : { content: { "application/json": { schema } } }),
+  };
+}
+
+/**
+ * The request body of an operation: its zod schema, required unless it accepts no body at all
+ * (as a version body does: no body is the same as an empty one), or a JSON Schema object a plugin
+ * declared for its route, which says nothing of whether the body may be left out.
+ */
+function requestBodyOf(
+  operation: DeclaredOperation
+): Record<string, unknown> | undefined {
+  if (operation.body !== undefined) {
+    return {
+      required: !operation.body.safeParse(undefined).success,
+      content: { "application/json": { schema: jsonSchemaOf(operation.body) } },
+    };
+  }
+  if (operation.bodySchema !== undefined) {
+    return {
+      content: { "application/json": { schema: operation.bodySchema } },
+    };
+  }
+  return undefined;
+}
+
+/** What a plugin's route adds: its plugin as its tag, and the mount it is served on. */
+function pluginPartsOf(operation: DeclaredOperation): Record<string, unknown> {
+  if (operation.plugin === undefined) return {};
+  return {
+    tags: [operation.plugin.name],
+    "x-nextly-mount": operation.plugin.mount,
+  };
+}
+
 /** The servers of an operation served on other mounts than the admin's API alone, or none. */
 function serversOf(
   mounts: readonly RestMount[] | undefined,
@@ -296,22 +393,12 @@ function operationObject(
 ): Record<string, unknown> {
   const { security, permission } = securityOf(operation.auth);
   const parameters = parametersOf(operation);
+  const requestBody = requestBodyOf(operation);
   return {
     operationId: operation.id,
     summary: operation.summary,
     ...(parameters.length === 0 ? {} : { parameters }),
-    ...(operation.body === undefined
-      ? {}
-      : {
-          requestBody: {
-            // Required unless the body's schema accepts none at all, as a version body's
-            // does: no body is the same as an empty one there.
-            required: !operation.body.safeParse(undefined).success,
-            content: {
-              "application/json": { schema: jsonSchemaOf(operation.body) },
-            },
-          },
-        }),
+    ...(requestBody === undefined ? {} : { requestBody }),
     responses: {
       ...successResponsesOf(operation),
       "4XX": { $ref: "#/components/responses/Refused" },
@@ -320,14 +407,11 @@ function operationObject(
     ...serversOf(operation.mounts, gatedUrl),
     security,
     ...(permission === undefined ? {} : { "x-nextly-permission": permission }),
-    ...(operation.auth.kind === "checked-when-called"
-      ? {
-          "x-nextly-checked-by-handler": true,
-          ...(operation.auth.csrf === undefined
-            ? {}
-            : { "x-nextly-csrf": operation.auth.csrf }),
-        }
+    ...(operation.auth.kind === "checked-when-called" &&
+    operation.auth.csrf !== undefined
+      ? { "x-nextly-csrf": operation.auth.csrf }
       : {}),
+    ...pluginPartsOf(operation),
     "x-nextly-stability": operation.stability,
   };
 }
@@ -381,7 +465,10 @@ export function buildOpenApiDocument(
           content: errorContent,
         },
       },
-      securitySchemes: SECURITY_SCHEMES,
+      securitySchemes: {
+        ...SECURITY_SCHEMES,
+        ...principalSchemesOf(operations),
+      },
     },
   };
 }

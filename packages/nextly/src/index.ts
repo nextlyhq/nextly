@@ -728,6 +728,7 @@ export {
   type PluginRouteCanOptions,
   type PluginRouteIdentity,
   type PluginRouteContext,
+  type PluginRouteDescription,
   type PluginRouteHandler,
   type PluginRouteMount,
   type PluginRouteRateLimit,

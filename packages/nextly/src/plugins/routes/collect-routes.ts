@@ -1,3 +1,5 @@
+import { coreOperationShadowedBy } from "../../api/rest-operations/plugin-operations";
+import { getNextlyLogger } from "../../observability/logger";
 import type { PluginDefinition } from "../plugin-context";
 import { collectPrincipalKinds } from "../principals/registry";
 
@@ -45,6 +47,30 @@ interface ClaimedPattern {
   segments: string[];
   literals: number;
   owner: string;
+}
+
+/** The root routes already warned of in this process, so each is said once. */
+const warnedShadowed = new Set<string>();
+
+/**
+ * Warns, once a route, of a root route at exactly a core operation's method and path: core
+ * answers there first, so the route is never reached, and the REST API's document leaves it out.
+ * A warning, not a refusal: a plugin may declare it ahead of a core route it means to replace.
+ */
+function warnIfCoreAnswersFirst(
+  pluginName: string,
+  method: PluginRoute["method"],
+  fullPath: string,
+  mount: PluginRouteMount
+): void {
+  const core = coreOperationShadowedBy({ method, fullPath, mount });
+  const key = `${pluginName} ${method} ${fullPath}`;
+  if (core === undefined || warnedShadowed.has(key)) return;
+  warnedShadowed.add(key);
+  getNextlyLogger().warn({
+    kind: "plugin-route-shadowed-by-core",
+    message: `Plugin "${pluginName}" declares a root route ${method} ${fullPath}, which core answers first (${core.id}), so it is never reached.`,
+  });
 }
 
 /**
@@ -163,6 +189,7 @@ export function collectPluginRoutes(
       // registry will file it under.
       const mount = route.mount ?? "plugin";
       const fullPath = pluginRouteFullPath(plugin.name, route.path, mount);
+      warnIfCoreAnswersFirst(plugin.name, route.method, fullPath, mount);
       const segments = splitPath(fullPath);
       const claim: ClaimedPattern = {
         method: route.method,
