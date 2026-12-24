@@ -22,6 +22,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, text } from "../../config";
 import { NextlyError } from "../../errors/nextly-error";
+import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { bumpEpoch, refreshEpoch } from "../../services/lib/rbac-epoch";
 import { mayWriteEntry } from "../entry-write-access";
 import { definePlugin, type PluginContext } from "../plugin-context";
 import {
@@ -161,6 +163,46 @@ describe.each(getConfiguredTestDialects())(
       expect((seen as { title?: unknown }).title).toBe("after");
     }, 60_000);
 
+    it("answers a stale save as stale on a pool of one connection", async () => {
+      const { t, ctx } = await boot(dialect);
+      const id = await entryOf(t, NOTES, { title: "before" });
+
+      // The note read, saved over, then saved again at the version first
+      // read: refused as stale, the refusal built inside the transaction.
+      const answered = await within(
+        ctx.db.transaction(async () => {
+          const read = (await ctx.services.collections.findEntryById(
+            NOTES,
+            id,
+            { as: "system" }
+          )) as Record<string, unknown>;
+          await ctx.services.collections.updateEntry(
+            NOTES,
+            id,
+            { title: "first", _overwrite: true },
+            { as: "system" }
+          );
+          return ctx.services.collections
+            .updateEntry(
+              NOTES,
+              id,
+              {
+                title: "second",
+                [DOCUMENT_VERSION_KEY]: read[DOCUMENT_VERSION_KEY],
+              },
+              { as: "system" }
+            )
+            .then(
+              () => "saved",
+              (error: unknown) => (NextlyError.is(error) ? error.code : error)
+            );
+        }),
+        20_000
+      );
+
+      expect(answered).toBe("STALE_VERSION");
+    }, 60_000);
+
     it("completes the write check a plugin asks on a pool of one connection", async () => {
       const { t, ctx } = await boot(dialect);
       const id = await entryOf(t, NOTES, { title: "before" });
@@ -177,6 +219,18 @@ describe.each(getConfiguredTestDialects())(
       );
 
       expect(may).toBe(true);
+    }, 60_000);
+
+    it("records a permission change's epoch bump on a pool of one connection", async () => {
+      const { ctx } = await boot(dialect);
+
+      // The bump written on the transaction, its re-read left for the commit.
+      await within(
+        ctx.db.transaction(() => bumpEpoch()),
+        20_000
+      );
+
+      expect(await within(refreshEpoch(), 20_000)).toEqual(expect.any(String));
     }, 60_000);
 
     it("completes a save held as a published entry's draft on a pool of one connection", async () => {
