@@ -502,21 +502,40 @@ describe.each(getConfiguredTestDialects())(
 
         // A row sent unchanged without its id is the stored one at its place, so
         // the text it has in the other language stays with it.
-        it.runIf(!passwords).each([
-          { who: "may change all", user: OWNER },
-          { who: "may not change all", user: HELPER },
-        ])(
-          "keep every language's text where rows come back without ids, by one who $who",
-          async ({ user }) => {
+        it.runIf(!passwords)(
+          "keep every language's text where rows come back without ids, by one who may change all",
+          async () => {
             const before = await asWritten();
-            const { item } = await ask(user, "GET", "en");
-            const answer = await ask(user, "PATCH", "en", {
+            const { item } = await ask(OWNER, "GET", "en");
+            const answer = await ask(OWNER, "PATCH", "en", {
               ...(withoutRowIds(sent(item)) as Doc),
-              title: `without ids, by ${user}`,
+              title: `without ids, by ${OWNER}`,
               ...published,
             });
             expect(answer.status, answer.text).toBe(200);
-            expect(await storedTitle("en")).toBe(`without ids, by ${user}`);
+            expect(await storedTitle("en")).toBe(`without ids, by ${OWNER}`);
+            expect(await stored()).toEqual(before);
+          },
+          WRITES_ANEW
+        );
+
+        // Rows pair by id alone: a writer who may not change all sends rows without ids, each a
+        // new row, beside the stored rows the field rules keep from them. The list would double,
+        // so the save is refused and asks for the rows' ids, and nothing of it is stored.
+        it.runIf(!passwords)(
+          "refuses rows sent back without ids beside rows its writer may not remove, asking for their ids",
+          async () => {
+            const before = await asWritten();
+            const title = await storedTitle("en");
+            const { item } = await ask(HELPER, "GET", "en");
+            const answer = await ask(HELPER, "PATCH", "en", {
+              ...(withoutRowIds(sent(item)) as Doc),
+              title: `without ids, by ${HELPER}`,
+              ...published,
+            });
+            expect(answer.status, answer.text).toBe(400);
+            expect(answer.text).toContain("ROW_ID_REQUIRED");
+            expect(await storedTitle("en")).toBe(title);
             expect(await stored()).toEqual(before);
           },
           WRITES_ANEW

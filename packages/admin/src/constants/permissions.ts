@@ -60,6 +60,9 @@ export const SYSTEM_RESOURCES_IN_DISPLAY_ORDER = [
   // Placed after webhooks so the tail of the list stays the machinery an
   // operator manages rather than the content an editor does.
   "background-jobs",
+  // Who receives the site's failures (a failed job, scheduled work or email
+  // that stopped): beside the job queue whose failures they mostly are.
+  "system-alerts",
 ] as const;
 
 /**

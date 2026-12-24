@@ -1,3 +1,4 @@
+import type { AccountStatus } from "../flows/account-status";
 import type { InvitationData } from "../flows/invitations";
 import type { SignedInAccount } from "../flows/sessions";
 import type { CookieKind, CookieWrite } from "../http/cookies";
@@ -263,6 +264,21 @@ export interface AccountsServer {
    *   `data.reason` `"already-active"`
    */
   reactivateAccount(input: ForAccount): Promise<AccountOutcome>;
+  /**
+   * For the site's own code: where the account stands, as a union on
+   * `status`: `active` (with whether its address is verified),
+   * `deactivated` (with when), or `deleted`, which is also the answer for an
+   * id that never named an account, since deleting one keeps nothing of it.
+   * Reads only, and records nothing.
+   *
+   * Core's lookup by id (`principals.byId`) still answers `null` for a
+   * deactivated account and a deleted one alike, because its answer acts as
+   * the person; this is where a site tells the two apart, so it clears what
+   * it holds for an account only once it is deleted.
+   *
+   * @experimental
+   */
+  accountStatus(input: ForAccount): Promise<AccountStatus>;
 
   /**
    * The visitor a request carries: its network key and the plugin's

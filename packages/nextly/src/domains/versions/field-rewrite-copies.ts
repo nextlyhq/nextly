@@ -15,8 +15,8 @@
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
-import type { RequestActor } from "../../auth/request-actor";
 import { withRuleLanguage } from "../../auth/access/rule-language";
+import type { RequestActor } from "../../auth/request-actor";
 import { isFieldGroupField } from "../../collections/fields/guards";
 import { NextlyError } from "../../errors";
 import {
@@ -311,6 +311,8 @@ export async function refuseRewriteKeptByFieldRules(args: {
     ...args.rules,
     data: probe,
     stored: unchanged,
+    // A field rewrite copies what the system holds, never refused for rows without ids.
+    idlessCopies: "keep",
   });
   if (Object.hasOwn(probe, field) && sameSharedValue(probe[field], written)) {
     return;
@@ -483,7 +485,9 @@ export async function saveRewrittenDraft(
     shaped,
     { [field]: slot.snapshot[field] },
     draft.fields,
-    draft.reach
+    draft.reach,
+    // A field rewrite writes what the system holds: never refused for a row id.
+    { malformedIds: "keep" }
   );
   const patched = { ...slot.snapshot, [field]: shaped[field] };
   let snapshot = patched;

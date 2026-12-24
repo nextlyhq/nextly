@@ -103,7 +103,7 @@ describe("class-only rich text HTML", () => {
     ],
     [
       "video",
-      '<div class="nextly-rich-text-video"><iframe class="nextly-rich-text-video-frame" src="https://www.youtube-nocookie.com/embed/abc123" frameborder="0" allowfullscreen loading="lazy"></iframe></div>',
+      '<div class="nextly-rich-text-video"><iframe class="nextly-rich-text-video-frame" src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" frameborder="0" allowfullscreen loading="lazy"></iframe></div>',
     ],
     [
       "button",
