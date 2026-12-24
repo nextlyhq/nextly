@@ -21,6 +21,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { settleTransitions } from "./support/axe-scan.mjs";
+import { findSettingField } from "./support/inspector-top";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -143,10 +144,8 @@ test.describe("the standard Style groups", () => {
     );
     await expect(border.locator('[data-property="outline"]')).toHaveCount(0);
 
-    // Found by "Find a setting" and added from there.
-    await page
-      .getByRole("searchbox", { name: "Find a setting" })
-      .fill("radius");
+    // Found by "Find a setting", opened from its ⌕, and added from there.
+    await (await findSettingField(page)).fill("radius");
     const add = stylePanel(page).getByRole("button", {
       name: /^Add border-radius/,
     });
