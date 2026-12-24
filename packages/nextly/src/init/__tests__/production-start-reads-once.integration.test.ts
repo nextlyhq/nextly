@@ -242,6 +242,10 @@ describe.each(getConfiguredTestDialects())(
         locale: "es",
       });
       await t.nextly.create({ collection: KEPT, data: { title: "About" } });
+      // The Single's document made, as a site's first read of it makes it, so
+      // the reads measured below only read: a first read creates the document
+      // on a write transaction, a write once per database, not a registry read.
+      await t.nextly.findSingle({ slug: "prso_banner", overrideAccess: true });
       await setup.executeQuery(
         holdAside
           ? `ALTER TABLE ${quoted(companionOf(MISSING))} RENAME TO ${quoted(HELD)}`
