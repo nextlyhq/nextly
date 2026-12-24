@@ -19,6 +19,7 @@ import {
   CONFIG_TOOLING_DEV_DEPENDENCIES,
   FORM_BUILDER_PACKAGES,
   hostingDependencies,
+  NATIVE_BUILD_DEPENDENCIES,
   projectUsesFormBuilder,
 } from "../utils/template";
 
@@ -241,13 +242,20 @@ export async function installFromWorkspaceRoot(
 ): Promise<string[]> {
   // At the root explicitly: the install below runs there, and only its
   // settings decide which builds it allows.
+  // The scaffold's whole set, as its own workspace file would have listed
+  // them: its template brings `unrs-resolver` with its ESLint setup too, and
+  // pnpm 11 refuses an install while one is unapproved.
   const notes = await approveNativeBuilds(
     root,
     pm,
-    pm === "pnpm" ? await readPnpmVersion(root) : undefined
+    pm === "pnpm" ? await readPnpmVersion(root) : undefined,
+    NATIVE_BUILD_DEPENDENCIES
   );
+  // Recursive for pnpm, so a root whose `recursiveInstall` is off still
+  // installs the member it just took in; npm and Bun install every member.
+  const rootInstall = pm === "pnpm" ? ["install", "--recursive"] : ["install"];
   try {
-    await execa(pm, ["install"], { cwd: root });
+    await execa(pm, rootInstall, { cwd: root });
     // A yalc source's package.json leaves Nextly's packages out, as a fresh
     // scaffold's does: they are added from the local store in the project,
     // then the root installs again to resolve what they bring.
@@ -255,7 +263,7 @@ export async function installFromWorkspaceRoot(
       for (const pkg of freshYalcPackages(projectType)) {
         await execa("yalc", ["add", pkg], { cwd: appDir });
       }
-      await execa(pm, ["install"], { cwd: root });
+      await execa(pm, rootInstall, { cwd: root });
     }
   } catch (error) {
     // The approvals were written before the install, so a failed one says
