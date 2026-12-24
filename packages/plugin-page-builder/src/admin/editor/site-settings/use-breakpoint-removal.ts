@@ -38,6 +38,10 @@ import {
   readBreakpointRemoval,
   readRemovals,
 } from "../../breakpoint-removal-client";
+import {
+  savedWith,
+  type BreakpointsSaveAnswer,
+} from "../../site-breakpoints-write";
 
 import {
   droppedIds,
@@ -53,6 +57,8 @@ export type RemovalStep =
   | {
       readonly kind: "checking";
       readonly next: BreakpointSet;
+      /** The set the author began from, which the rows are listed from. */
+      readonly from: BreakpointSet;
       readonly labels: readonly string[];
       /**
        * Whether the save it found nothing stored for is out: then it can no
@@ -63,6 +69,8 @@ export type RemovalStep =
   | {
       readonly kind: "confirm";
       readonly next: BreakpointSet;
+      /** The set the author began from, which the save goes with. */
+      readonly from: BreakpointSet;
       readonly dryRun: SiteBreakpointsDryRun;
       /** Whether the confirmed save is out. */
       readonly sending: boolean;
@@ -111,10 +119,11 @@ export type RemovalStep =
 
 /** What the steps are handed. */
 export interface BreakpointRemovalOptions {
-  /** The site's breakpoints as the tab shows them. */
-  readonly current: BreakpointSet;
   /** An ordinary save of the set, for one that removes nothing. */
-  readonly save: (next: BreakpointSet) => Promise<string | null | undefined>;
+  readonly save: (
+    next: BreakpointSet,
+    from: BreakpointSet
+  ) => Promise<BreakpointsSaveAnswer>;
   /** The removals the tab's read reports, or `undefined` where it reports none. */
   readonly removals: readonly SiteBreakpointRemovalStatus[] | undefined;
   /** The removal the tab's read offers to undo, as it reports it. */
@@ -123,6 +132,8 @@ export interface BreakpointRemovalOptions {
   readonly reread: () => void;
   /** Read the site's style again, so the canvas draws the stored set. */
   readonly refreshStyle: () => void;
+  /** The sizes the site has with none stored, where the tab's read says. */
+  readonly codeSizes: BreakpointSet | undefined;
 }
 
 /** How long to wait between calls carrying a removal on. */
@@ -260,7 +271,10 @@ export interface BreakpointRemoval {
   /** Where the removal is, the open run the tab's read reports included. */
   readonly step: RemovalStep;
   /** The editor's save: through the steps when the set drops breakpoints. */
-  readonly save: (next: BreakpointSet) => Promise<string | null | undefined>;
+  readonly save: (
+    next: BreakpointSet,
+    from: BreakpointSet
+  ) => Promise<BreakpointsSaveAnswer>;
   /** Back to the draft, from checking or confirm. */
   readonly back: () => void;
   /** Remove, from confirm. */
@@ -353,22 +367,20 @@ function useFollowRemoval(
 }
 
 export function useBreakpointRemoval({
-  current,
   save,
   removals,
   undoable,
   reread,
   refreshStyle,
+  codeSizes,
 }: BreakpointRemovalOptions): BreakpointRemoval {
   const [own, setOwn] = useState<RemovalStep>({ kind: "idle" });
   const [generation, setGeneration] = useState(0);
   // Each step begun, numbered: an answer for an earlier one changes nothing.
   const turn = useRef(0);
   // The editor's save, answered when the step ends.
-  const answer = useRef<((value: string | null | undefined) => void) | null>(
-    null
-  );
-  const answerEditor = (value: string | null | undefined): void => {
+  const answer = useRef<((value: BreakpointsSaveAnswer) => void) | null>(null);
+  const answerEditor = (value: BreakpointsSaveAnswer): void => {
     const pending = answer.current;
     answer.current = null;
     pending?.(value);
@@ -471,14 +483,15 @@ export function useBreakpointRemoval({
   const send = (
     asked: number,
     next: BreakpointSet,
+    from: BreakpointSet,
     dryRun: SiteBreakpointsDryRun
   ): void => {
-    confirmBreakpointRemoval(next, dryRun.version).then(
+    confirmBreakpointRemoval(next, from, dryRun.version).then(
       saved => {
         refreshStyle();
         reread();
-        // Stored: the editor closes on the set it saved.
-        answerEditor(undefined);
+        // Stored: the editor closes on the set the site holds now.
+        answerEditor(savedWith(saved.breakpoints, codeSizes));
         if (turn.current === asked) afterSave(asked, saved, dryRun);
       },
       (error: unknown) => {
@@ -492,12 +505,13 @@ export function useBreakpointRemoval({
   const answered = (
     asked: number,
     next: BreakpointSet,
+    from: BreakpointSet,
     dryRun: SiteBreakpointsDryRun
   ): void => {
     const then = afterDryRun(dryRun);
     if (then === "save") {
       setOwn({ kind: "idle" });
-      save(next).then(answerEditor, (error: unknown) =>
+      save(next, from).then(answerEditor, (error: unknown) =>
         answerEditor(reasonOf(error))
       );
     } else if (then === "remove") {
@@ -505,34 +519,35 @@ export function useBreakpointRemoval({
       setOwn(current =>
         current.kind === "checking" ? { ...current, sending: true } : current
       );
-      send(asked, next, dryRun);
+      send(asked, next, from, dryRun);
     } else {
-      setOwn({ kind: "confirm", next, dryRun, sending: false });
+      setOwn({ kind: "confirm", next, from, dryRun, sending: false });
     }
   };
 
   const saveThrough = (
-    next: BreakpointSet
-  ): Promise<string | null | undefined> => {
-    const dropped = droppedIds(current, next);
-    if (dropped.length === 0) return save(next);
+    next: BreakpointSet,
+    from: BreakpointSet
+  ): Promise<BreakpointsSaveAnswer> => {
+    // What the author took out of the set they began from: one someone else
+    // added since is not theirs to drop, and the save keeps it.
+    const dropped = droppedIds(from, next);
+    if (dropped.length === 0) return save(next, from);
     const named = new Map(
-      [...current.viewport, ...current.container].map(def => [
-        def.id,
-        def.label,
-      ])
+      [...from.viewport, ...from.container].map(def => [def.id, def.label])
     );
     const asked = ++turn.current;
     setOwn({
       kind: "checking",
       next,
+      from,
       labels: dropped.map(id => named.get(id) ?? id),
     });
     return new Promise(resolve => {
       answer.current = resolve;
-      askBreakpointRemoval(next).then(
+      askBreakpointRemoval(next, from).then(
         dryRun => {
-          if (turn.current === asked) answered(asked, next, dryRun);
+          if (turn.current === asked) answered(asked, next, from, dryRun);
         },
         (error: unknown) => {
           if (turn.current !== asked) return;
@@ -554,7 +569,7 @@ export function useBreakpointRemoval({
     remove: () => {
       if (own.kind !== "confirm" || own.sending) return;
       setOwn({ ...own, sending: true });
-      send(turn.current, own.next, own.dryRun);
+      send(turn.current, own.next, own.from, own.dryRun);
     },
     cancelRefused: () => {
       if (own.kind !== "refused") return;

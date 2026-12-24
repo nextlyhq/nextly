@@ -159,7 +159,7 @@ describe.each(getConfiguredTestDialects())(
     /** The breakpoints route, through the real dispatcher, as the Site tab calls it. */
     async function ask(
       cookie: string,
-      body: unknown
+      body: Record<string, unknown>
     ): Promise<{ status: number; body: Record<string, unknown> }> {
       const path = [
         "plugins",
@@ -176,7 +176,11 @@ describe.each(getConfiguredTestDialects())(
             origin: ORIGIN,
             "content-type": "application/json",
           },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            // The list it was made from: the one `boot` stores.
+            base: { viewport: [TABLET, MOBILE], container: [] },
+            ...body,
+          }),
         }),
         { params: Promise.resolve({ params: path }) }
       );

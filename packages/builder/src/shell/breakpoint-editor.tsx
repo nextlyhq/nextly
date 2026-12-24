@@ -101,8 +101,15 @@ export interface BreakpointEditorProps {
    * Resolving with `null` means nothing was saved and there is nothing to
    * say: the author went back from a step the host showed before saving (a
    * confirmation, say), so the draft stays open as it was, with no refusal.
+   *
+   * `from` is the set the draft began as, when editing started: what the
+   * author changed is the difference between the two, whatever has been saved
+   * elsewhere since.
    */
-  onSave: (next: BreakpointSet) => void | Promise<string | null | undefined>;
+  onSave: (
+    next: BreakpointSet,
+    from: BreakpointSet
+  ) => void | Promise<string | null | undefined>;
   /**
    * Why the set cannot be saved right now, when the host learns one while the
    * editor is open (a removal started elsewhere, say): Save is disabled and
@@ -271,6 +278,8 @@ export function BreakpointEditor({
       container: toDraft("container", value.container),
     })
   );
+  // The set this draft began as, kept with it however `value` changes after.
+  const [from] = React.useState(value);
   // Scoped to this instance, so nothing about a key depends on how many times
   // the module has been rendered.
   const addedRows = React.useRef(0);
@@ -395,7 +404,7 @@ export function BreakpointEditor({
   const save = (): void => {
     if (issues.length > 0 || saving || blocked !== undefined) return;
     setRefusal(undefined);
-    const outcome = onSave(toSet(kept));
+    const outcome = onSave(toSet(kept), from);
     /*
      * A THENABLE, not an `instanceof Promise`.
      *

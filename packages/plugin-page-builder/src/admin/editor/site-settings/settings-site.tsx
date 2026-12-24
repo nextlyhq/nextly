@@ -62,6 +62,7 @@ import {
 import { createPortal } from "react-dom";
 
 import type { SiteSettingsRead } from "../../../library-contract";
+import { siteBreakpoints } from "../../../site-style";
 import type { SiteFontsTab as SiteFontsTabPart } from "../../fonts/fonts-tab";
 import { lazyPart } from "../../lazy-part";
 import { GeneralTab } from "../../settings/general-tab";
@@ -74,6 +75,7 @@ import {
   settingsIntro,
   type SettingsTab,
 } from "../../settings/settings-words";
+import type { BreakpointsSaveAnswer } from "../../site-breakpoints-write";
 
 import { RemovalStatusRow, RemovalStepPanel } from "./breakpoint-removal-step";
 import { undoableHint } from "./breakpoint-undo-flow";
@@ -514,10 +516,10 @@ export function SiteSettingsTabs({
     // Not while the read is refreshing: a cached set opened as a draft and
     // saved later would overwrite a newer one.
     status: site.fetching ? "loading" : "ready",
-    onSave: async next => {
-      const answer = await breakpoints.onSave(next);
+    onSave: async (next, from) => {
+      const answer = await breakpoints.onSave(next, from);
       site.refetch();
-      return typeof answer === "string" ? answer : undefined;
+      return answer ?? undefined;
     },
     refresh: breakpoints.refresh,
   };
@@ -624,16 +626,22 @@ function ScreenSizesTab({
   onClose: () => void;
 }): JSX.Element {
   const { refresh, ...manager } = breakpoints;
+  // Where the sizes come from when the site's code sets them: each size
+  // changed here is tagged, and a set the code locks is not edited here.
+  const fromCode = read.breakpointsFromCode;
   const removal = useBreakpointRemoval({
-    current: manager.value,
-    save: async next => {
-      const answer = await manager.onSave(next);
-      return typeof answer === "string" ? answer : undefined;
+    save: async (next, from) => {
+      const answer = await manager.onSave(next, from);
+      return answer ?? undefined;
     },
     removals: read.removals,
     undoable: read.undoable,
     reread,
     refreshStyle: refresh,
+    codeSizes:
+      fromCode === undefined
+        ? undefined
+        : siteBreakpoints({ breakpoints: fromCode.code }),
   });
   const undo = useBreakpointUndo({
     undoable: read.undoable,
@@ -654,9 +662,6 @@ function ScreenSizesTab({
   useEffect(() => {
     onSavingBreakpoints(saving);
   }, [saving, onSavingBreakpoints]);
-  // Where the sizes come from when the site's code sets them: each size
-  // changed here is tagged, and a set the code locks is not edited here.
-  const fromCode = read.breakpointsFromCode;
   const changedTags = changedHereTags(manager.value, fromCode);
   const locked = fromCode?.locked === true;
   // Reloaded, the editor starts again from the stored set, with no draft.
@@ -680,7 +685,6 @@ function ScreenSizesTab({
         <BreakpointSteps
           removal={steps}
           undo={undo}
-          current={manager.value}
           onClose={onClose}
           onEditBreakpoints={() => setEditRequest(value => value + 1)}
         />
@@ -712,7 +716,9 @@ function ScreenSizesTab({
             // lost a size the code has says it here.
             showTag={changedTags.size === 0}
             disabled={saving || manager.status !== "ready"}
-            save={removal.save}
+            // Put back from the list on screen, so a size someone else added
+            // since, which it doesn't show, is kept.
+            save={next => removal.save(next, manager.value)}
           />
         </div>
       </section>
@@ -737,7 +743,7 @@ function ScreenSizesFromCode({
   fromCode: SiteSettingsRead["breakpointsFromCode"];
   showTag: boolean;
   disabled: boolean;
-  save: (next: BreakpointSet) => Promise<string | null | undefined>;
+  save: (next: BreakpointSet) => Promise<BreakpointsSaveAnswer>;
 }): JSX.Element | null {
   const [refused, setRefused] = useState<string | null>(null);
   const code = fromCode?.code;
@@ -861,13 +867,11 @@ function undoes(step: UndoStep, runId: string): boolean {
 function BreakpointSteps({
   removal,
   undo,
-  current,
   onClose,
   onEditBreakpoints,
 }: {
   removal: BreakpointRemoval;
   undo: BreakpointUndo;
-  current: BreakpointSet;
   onClose: () => void;
   onEditBreakpoints: () => void;
 }): JSX.Element {
@@ -875,7 +879,6 @@ function BreakpointSteps({
     return (
       <RemovalStepPanel
         removal={removal}
-        current={current}
         baseLabel={BASE_DEVICE_LABEL}
         onClose={onClose}
       />

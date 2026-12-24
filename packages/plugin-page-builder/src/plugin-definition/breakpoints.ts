@@ -176,6 +176,7 @@ export function installBreakpointRemoval(
     defaults: configStyle,
     definedBreakpoints,
     breakpointsNow: async () => siteBreakpoints(await siteStyleNow()) ?? null,
+    logError: (message, meta) => ctx.logger.error(message, meta),
   };
   state.removalLogger = ctx.logger;
   // A write holding a removed breakpoint's values, committed after the

@@ -277,8 +277,13 @@ export function fragmentCapture(
       });
       remembered.delete(key);
       const result = await inner(write);
-      // Not made: the row records a strip that did not happen.
-      if (result.kind !== "written") await store.discard(id);
+      // Not made: the row records a strip that did not happen. One that may
+      // have been made, its answer lost, keeps its row: it can be all that is
+      // left of what the page held, and a row too many puts back only what
+      // the page holds nothing for (`restoreDocument`).
+      if (result.kind !== "written" && result.mayHaveLanded !== true) {
+        await store.discard(id);
+      }
       return result;
     },
   };

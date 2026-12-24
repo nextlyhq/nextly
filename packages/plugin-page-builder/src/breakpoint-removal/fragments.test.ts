@@ -20,6 +20,7 @@ import {
 import { storedHash } from "../host-rewrite/stored-hash";
 
 import { fragmentCapture, type FragmentRow } from "./fragments";
+import { heldToItsPage } from "./one-page";
 import { stripBreakpointsStep, type Removal } from "./strip";
 
 const removingMobile: Removal = {
@@ -66,6 +67,8 @@ function walkOne(options: {
   keep: (row: FragmentRow) => Promise<void>;
   /** Before each write lands; answering `changed` refuses it as a race. */
   beforeWrite?: (attempt: number) => WriteResult | undefined;
+  /** After each write lands; throwing loses its answer. */
+  afterWrite?: (attempt: number) => void;
 }) {
   let stored: unknown = page("#1155cc");
   const log: string[] = [];
@@ -101,6 +104,7 @@ function walkOne(options: {
     }
     log.push("write");
     stored = write.value;
+    options.afterWrite?.(attempt);
     return { kind: "written" };
   };
   const deps: RewriteDeps = {
@@ -147,7 +151,12 @@ function walkOne(options: {
       draft: null,
       liveState: "published",
     }),
-    write: capture.writer(write),
+    // Held to its page as the removal's walk holds it, the capture within.
+    write: heldToItsPage(write, {
+      dialect: "postgresql",
+      log: () => {},
+      within: capture.writer,
+    }),
   };
   return {
     walk: () =>
@@ -256,6 +265,60 @@ describe("keeping what a removal takes out", () => {
     expect(site.log).toEqual(["keep", "discard"]);
     // No row to put their colour back from.
     expect(site.alive()).toEqual([]);
+  });
+
+  /** A page's save answered by a connection the database closed. */
+  const connectionLost = () =>
+    Object.assign(new Error("the driver's words"), { code: "57P01" });
+  const blue = {
+    nodes: { t1: { styles: { base: { mobile: { color: "#1155cc" } } } } },
+  };
+  const holdsMobile = (value: unknown) =>
+    JSON.stringify(value).includes('"mobile"');
+
+  it("keeps the row of a strip that landed though its answer was lost", async () => {
+    const site = walkOne({
+      keep: async () => {},
+      afterWrite: attempt => {
+        if (attempt === 1) throw connectionLost();
+      },
+    });
+    await site.walk();
+    expect(holdsMobile(site.stored())).toBe(false);
+    expect(site.alive().map(row => row.fragment)).toEqual([blue]);
+  });
+
+  it("keeps it too where someone saved the page before the save was made again", async () => {
+    let site: ReturnType<typeof walkOne> | undefined;
+    site = walkOne({
+      keep: async () => {},
+      afterWrite: attempt => {
+        if (attempt !== 1) return;
+        const now = site?.stored() as ReturnType<typeof page>;
+        site?.setStored({ ...now, formatVersion: now.formatVersion, note: 1 });
+        throw connectionLost();
+      },
+    });
+    await site.walk();
+    expect(holdsMobile(site.stored())).toBe(false);
+    expect(site.alive().map(row => row.fragment)).toEqual([blue]);
+  });
+
+  it("keeps it where the save made again is refused, whatever refuses it", async () => {
+    for (const refused of [
+      { kind: "forbidden" },
+      { kind: "refused", detail: "Not this page." },
+    ] as const) {
+      const site = walkOne({
+        keep: async () => {},
+        beforeWrite: attempt => (attempt === 2 ? refused : undefined),
+        afterWrite: attempt => {
+          if (attempt === 1) throw connectionLost();
+        },
+      });
+      await site.walk();
+      expect(site.alive().map(row => row.fragment)).toEqual([blue]);
+    }
   });
 
   it("refuses a write it has kept nothing for", async () => {

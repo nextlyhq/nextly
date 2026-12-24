@@ -971,15 +971,23 @@ describe("what the breakpoint manager is told", () => {
     openEditor();
 
     const onSave = seen.breakpoints?.onSave as (
-      next: unknown
+      next: unknown,
+      from: unknown
     ) => Promise<string | undefined>;
+    const from = {
+      viewport: [{ id: "tablet", label: "Tablet", maxWidth: 991 }],
+      container: [],
+    };
 
     routeWrites.length = 0;
     await expect(
-      onSave({
-        viewport: [{ id: "mobile", label: "Mobile", maxWidth: 575 }],
-        container: [],
-      })
+      onSave(
+        {
+          viewport: [{ id: "mobile", label: "Mobile", maxWidth: 575 }],
+          container: [],
+        },
+        from
+      )
     ).resolves.toBeUndefined();
     // Through Settings' route, the one write the site style lets change them.
     expect(routeWrites).toEqual([
@@ -991,6 +999,8 @@ describe("what the breakpoint manager is told", () => {
             viewport: [{ id: "mobile", label: "Mobile", maxWidth: 575 }],
             container: [],
           },
+          // The list it was made from, so nobody else's change is undone.
+          base: from,
         },
         // Sent to outlive the page, as every site style write is.
         keepalive: true,

@@ -8,7 +8,15 @@
 import type { BreakpointSet } from "@nextlyhq/blocks-engine";
 import { useCallback } from "react";
 
-import { emptiedSetRefusal, type SiteStyleData } from "../../../site-style";
+import {
+  emptiedSetRefusal,
+  siteBreakpoints,
+  type SiteStyleData,
+} from "../../../site-style";
+import {
+  savedWith,
+  type BreakpointsSaveAnswer,
+} from "../../site-breakpoints-write";
 import { useSaveSiteStyle } from "../../site-style-client";
 
 /**
@@ -22,18 +30,35 @@ import { useSaveSiteStyle } from "../../site-style-client";
  * Section-scoped, so this sends the breakpoints and nothing else — the other
  * three fields of the record are owned by other studios and are not read here in
  * order to write this one.
+ *
+ * `from` is the set the author began from, which goes with the save: the site
+ * then changes only what they changed, and refuses a change to a size someone
+ * else changed meanwhile.
  */
 export function useBreakpointWriter(
   configSiteStyle: SiteStyleData | undefined
-): (next: BreakpointSet) => Promise<string | undefined> {
+): (
+  next: BreakpointSet,
+  from: BreakpointSet
+) => Promise<BreakpointsSaveAnswer> {
   const { save: saveSiteStyle } = useSaveSiteStyle();
 
   return useCallback(
-    async (next: BreakpointSet): Promise<string | undefined> => {
+    async (
+      next: BreakpointSet,
+      from: BreakpointSet
+    ): Promise<BreakpointsSaveAnswer> => {
       const refused = emptiedSetRefusal(next, configSiteStyle);
       if (refused !== undefined) return refused;
-      const result = await saveSiteStyle("breakpoints", next);
-      if (result.saved) return undefined;
+      const result = await saveSiteStyle("breakpoints", next, { base: from });
+      // The list as stored, with what someone else added since: what Settings
+      // shows until its own read brings it.
+      if (result.saved) {
+        return savedWith(
+          result.stored as BreakpointSet | null | undefined,
+          siteBreakpoints(configSiteStyle)
+        );
+      }
       const reasons = Object.values(result.issues);
       // `issues` can be empty on a refusal the transport could not describe.
       // Answering `undefined` there would report a save that did not happen,

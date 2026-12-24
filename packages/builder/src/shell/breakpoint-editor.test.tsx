@@ -44,6 +44,32 @@ function open(value: BreakpointSet, onSave = vi.fn(), onOpenChange = vi.fn()) {
   return onSave;
 }
 
+/** The set a draft was made from goes with it, whatever has been read since. */
+describe("the set a draft began as", () => {
+  it("goes with the save, however the site's own set changes meanwhile", () => {
+    const onSave = vi.fn();
+    const editor = (value: BreakpointSet) => (
+      <BreakpointEditor value={value} onSave={onSave} onClose={() => {}} />
+    );
+    const { rerender } = render(editor(stored()));
+    fireEvent.change(screen.getByDisplayValue("991"), {
+      target: { value: "768" },
+    });
+    // Someone else's size arrives with a later read of the site.
+    const later = stored();
+    later.viewport.push({ id: "wide", label: "Wide", maxWidth: 1600 });
+    rerender(editor(later));
+    fireEvent.click(saveButton());
+
+    const [next, from] = onSave.mock.calls[0] as BreakpointSet[];
+    expect(from).toEqual(stored());
+    // The draft holds no sign of it, so nothing says the author removed it.
+    expect(next?.viewport.map(def => def.id)).toEqual(
+      stored().viewport.map(def => def.id)
+    );
+  });
+});
+
 // Rendered trees are torn down between tests; without this the next render
 // finds two of every field and the queries below fail on ambiguity rather than
 // on the property under test.
@@ -636,7 +662,7 @@ describe("container widths", () => {
     expect(screen.getByRole("status").textContent).toBe("");
     expect(saveButton().disabled).toBe(false);
     fireEvent.click(saveButton());
-    expect(onSave).toHaveBeenCalledWith(stored());
+    expect(onSave).toHaveBeenCalledWith(stored(), stored());
   });
 
   it("puts a problem on the row it is about, past a row nothing was typed into", () => {

@@ -32,6 +32,18 @@ import { BreakpointEditor } from "./breakpoint-editor";
 import { deviceName, deviceOptions, tierIcon } from "./breakpoint-switcher";
 
 /**
+ * A save that went through, with the set the site holds now: the author's
+ * changes over what it held by then, so another person's size may be in it.
+ * @experimental
+ */
+interface SavedBreakpointSet {
+  readonly stored: BreakpointSet;
+}
+
+/** What a save answers: nothing or the stored set, or why it was refused. */
+type SaveAnswer = string | null | undefined | SavedBreakpointSet;
+
+/**
  * Props for BreakpointManager.
  * @experimental
  */
@@ -40,9 +52,15 @@ export interface BreakpointManagerProps {
   value: BreakpointSet;
   /**
    * Persist the edited set. See {@link BreakpointEditorProps.onSave} — a promise
-   * is awaited and a resolved string is shown as a refusal.
+   * is awaited and a resolved string is shown as a refusal, and `from` is the
+   * set the author began editing. A host whose save keeps what someone else
+   * changed answers the set it stored ({@link SavedBreakpointSet}); one that
+   * answers nothing is taken to have stored `next`.
    */
-  onSave: (next: BreakpointSet) => void | Promise<string | null | undefined>;
+  onSave: (
+    next: BreakpointSet,
+    from: BreakpointSet
+  ) => void | Promise<SaveAnswer>;
   /**
    * What the SAVED set's read has actually done — not merely whether it is done.
    *
@@ -183,10 +201,13 @@ function useHeldWrite(value: BreakpointSet): {
    * immediately reopens would be seeded from the old set, and saving that draft
    * would overwrite the write that had just succeeded.
    *
-   * Released by ANY change to `value`, not by `value` matching what was
-   * written. Waiting for a match cannot end if the server stored something
-   * different from what was sent — the surface would then show the submitted
-   * set forever and never the truth. Recording the value that was current at
+   * The set the host says it STORED, not the one sent: a save keeps what
+   * someone else changed meanwhile, and may leave the stored set exactly as
+   * the read already had it. Held as sent, that set would be shown for good:
+   * no later read matches it, and none differs from the one at the save.
+   *
+   * Released by ANY change to `value` as well, not only by `value` matching
+   * what was written: a host may not say what it stored. Recording the value that was current at
    * the save and yielding the moment it changes bounds this to exactly the
    * window it exists for.
    */
@@ -262,20 +283,18 @@ export function BreakpointManager({
   const authored = authoredBreakpoints(held.shown);
 
   const persist = async (
-    next: BreakpointSet
+    next: BreakpointSet,
+    from: BreakpointSet
   ): Promise<string | null | undefined> => {
     // Narrowed rather than passed through: `onSave` may return nothing at all,
     // and `void` is not `undefined` to the checker even though it is at runtime.
-    const answered = await onSave(next);
-    const outcome =
-      typeof answered === "string" || answered === null ? answered : undefined;
+    const answered = await onSave(next, from);
+    if (typeof answered === "string" || answered === null) return answered;
     // Held only on success. A refused write changed nothing, so there is no
     // newer set for the read to catch up to.
-    if (outcome === undefined) {
-      held.hold(next);
-      setSaved(true);
-    }
-    return outcome;
+    held.hold(typeof answered === "object" ? answered.stored : next);
+    setSaved(true);
+    return undefined;
   };
 
   const shown = held.shown;

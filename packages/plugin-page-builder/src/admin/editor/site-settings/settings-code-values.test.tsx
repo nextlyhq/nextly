@@ -144,8 +144,8 @@ describe("a screen size changed here over the code's", () => {
     await userEvent.click(
       screen.getByRole("button", { name: "Use the code value" })
     );
-    // The code's own set, saved as an edit is.
-    expect(onSave).toHaveBeenCalledWith(CODE_SET);
+    // The code's own set, saved as an edit is, from the sizes on screen.
+    expect(onSave).toHaveBeenCalledWith(CODE_SET, CHANGED_SET);
   });
 
   it("says why when going back to the code's sizes is refused", async () => {

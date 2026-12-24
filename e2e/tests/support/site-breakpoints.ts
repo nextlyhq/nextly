@@ -7,8 +7,8 @@
  */
 import { expect, type APIRequestContext } from "@playwright/test";
 
-const ROUTE =
-  "/admin/api/plugins/@nextlyhq/plugin-page-builder/site/breakpoints";
+const PLUGIN = "/admin/api/plugins/@nextlyhq/plugin-page-builder";
+const ROUTE = `${PLUGIN}/site/breakpoints`;
 
 /** A breakpoint set as the route takes it, or `null` to clear the stored one. */
 export type SiteBreakpoints = {
@@ -16,7 +16,11 @@ export type SiteBreakpoints = {
   container: { id: string; label: string; maxWidth?: number }[];
 } | null;
 
-/** Store the set, signed in as the request's session, and fail loudly if refused. */
+/**
+ * Store the set, signed in as the request's session, and fail loudly if
+ * refused. A list is sent with the one in force, which it was made from, as
+ * Settings sends it: without that, the site refuses to take out a size.
+ */
 export async function storeSiteBreakpoints(
   request: APIRequestContext,
   breakpoints: SiteBreakpoints
@@ -26,8 +30,16 @@ export async function storeSiteBreakpoints(
   // A plugin route checks a cookie-authenticated write's origin, which a
   // browser sends and an API request does not: named here as the site's own.
   const origin = new URL(csrf.url()).origin;
+  let base: unknown;
+  if (breakpoints !== null) {
+    const settings = await request.get(`${PLUGIN}/site/settings`);
+    expect(settings.ok(), "reading the site's screen sizes").toBe(true);
+    ({ breakpoints: base } = (await settings.json()) as {
+      breakpoints: unknown;
+    });
+  }
   const stored = await request.post(ROUTE, {
-    data: { breakpoints },
+    data: { breakpoints, ...(base == null ? {} : { base }) },
     headers: { "x-csrf-token": token, origin },
   });
   expect(
