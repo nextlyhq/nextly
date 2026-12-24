@@ -102,6 +102,10 @@ const conditionForms = new Set();
 const conditionKept = new WeakMap();
 // The rules each form shows and hides by, in one sheet the document adopts.
 const conditionRules = new Map();
+// The names of the fields each form hides now, whose answers its sends
+// leave out; and whether the script is reading a form's answers itself.
+const conditionHiddenNames = new Map();
+let conditionReading = false;
 let conditionSheet;
 // A page that can't adopt the script's own style sheet can't hide a field,
 // so judges none: every field shows and asks for nothing, as with no script.
@@ -270,6 +274,7 @@ function judgeConditionsOnce(form) {
   if (!form.isConnected) {
     conditionForms.delete(form);
     conditionRules.delete(form);
+    conditionHiddenNames.delete(form);
     return false;
   }
   const fields = [...form.querySelectorAll("[data-forms-condition]")].map(conditionField).filter(Boolean);
@@ -279,7 +284,13 @@ function judgeConditionsOnce(form) {
   // part's \`prefill\`): a send fills them as it goes, so its answers are the
   // page's as it is now.
   for (const input of form.querySelectorAll("input[data-forms-prefill]")) prefill(input);
-  const posted = new FormData(form);
+  conditionReading = true;
+  let posted;
+  try {
+    posted = new FormData(form);
+  } finally {
+    conditionReading = false;
+  }
   const answers = {};
   const types = Object.assign({}, ...judged.map(field => field.types));
   for (const [name, type] of Object.entries(types)) {
@@ -316,6 +327,7 @@ function judgeConditionsOnce(form) {
     );
   }
   conditionRules.set(form, rules);
+  conditionHiddenNames.set(form, new Set(judged.filter(field => hidden.has(field.name)).map(field => field.name)));
   conditionStyle();
   return restored;
 }
@@ -332,6 +344,18 @@ function readyConditions() {
     if (conditional.some(each => each.dataset.formsAnswerTypes === undefined)) continue;
     conditionForms.add(form);
     const judge = () => judgeConditions(form);
+    // A hidden field's answer is left out of every send made from the
+    // form's answers (a plain post, or a page's own read of them), its
+    // files and an "Other" box's words too: the visitor can't take back
+    // what they can't see. Nothing on the page is cleared, so it is sent
+    // again once the field shows.
+    form.addEventListener("formdata", event => {
+      if (conditionReading) return;
+      for (const name of conditionHiddenNames.get(form) || []) {
+        event.formData.delete(name);
+        event.formData.delete(name + ":other");
+      }
+    });
     form.addEventListener("input", judge);
     form.addEventListener("change", judge);
     // A reset puts the answers back after its event: judged once it has.

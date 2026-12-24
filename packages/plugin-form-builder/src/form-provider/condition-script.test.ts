@@ -335,16 +335,42 @@ function choose(control: HTMLSelectElement, value: string) {
   control.dispatchEvent(new (windowOf().Event)("change", { bubbles: true }));
 }
 
+/**
+ * A form's answers as a browser reads them for a send: it fires `formdata`
+ * with them, letting the page's scripts change what is sent. jsdom reads
+ * them without the event, so it is fired here as a browser fires it.
+ */
+function formDataOf(form: HTMLFormElement): FormData {
+  const win = windowOf();
+  const data = new win.FormData(form);
+  const event = new win.Event("formdata");
+  Object.defineProperty(event, "formData", { value: data });
+  form.dispatchEvent(event);
+  return data;
+}
+
 /** The page's answers as a plain post sends them. */
 function postOf(form: HTMLFormElement) {
   const answers = new Map<string, string[]>();
-  for (const [name, value] of new (windowOf().FormData)(form)) {
+  for (const [name, value] of formDataOf(form)) {
     if (typeof value !== "string") continue;
     answers.set(name, [...(answers.get(name) ?? []), value]);
   }
   return {
     answers,
     request: new Request("https://site.example/forms/send", { method: "POST" }),
+  };
+}
+
+/** What the page's post hands the server to keep. */
+async function serverData(
+  row: ReturnType<typeof formOf>,
+  form: HTMLFormElement
+): Promise<{ data: Record<string, unknown> }> {
+  submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+  await providerOf(row).accept("f1", postOf(form));
+  return {
+    data: submitForm.mock.calls.at(-1)?.[0].data as Record<string, unknown>,
   };
 }
 
@@ -1146,6 +1172,60 @@ describe("a condition reading a hidden field filled from the page", () => {
     expect(hidden()).toBe(false);
     expect(form.checkValidity()).toBe(false);
     expect((await serverJudges(row, form)).hidden).toEqual(new Set());
+  });
+});
+
+describe("a hidden field's answer", () => {
+  it("is left out of the send, a consent and an upload too, and sent again once it shows", async () => {
+    const row = formOf([
+      {
+        type: "radio",
+        name: "method",
+        label: "How you get it",
+        defaultValue: "pickup",
+        options: [
+          { value: "pickup", label: "Pick up" },
+          { value: "delivery", label: "Delivery" },
+        ],
+      },
+      {
+        type: "text",
+        name: "street",
+        label: "Street",
+        conditionalLogic: forDelivery,
+      },
+      {
+        type: "consent",
+        name: "door",
+        label: "Leave it at the door",
+        agreementText: "Leave it at the door.",
+        conditionalLogic: forDelivery,
+      },
+      {
+        type: "file",
+        name: "plan",
+        label: "Floor plan",
+        conditionalLogic: forDelivery,
+      },
+    ]);
+    const on = await page(row);
+    on.choice("method", "delivery").click();
+    type(on.control("street"), "1 Long Road");
+    on.control("door").click();
+    pickFile(on.control("plan"), "plan.pdf");
+    uploads[0]?.done("file-1");
+    await settled();
+    const sent = () => [...postOf(on.form).answers.keys()].sort();
+    // Must-be-found: shown, every answer is sent.
+    expect(sent()).toEqual(["door", "method", "plan", "street"]);
+    on.choice("method", "pickup").click();
+    // Hidden, the visitor can't take them back, so none is sent, or kept.
+    expect(sent()).toEqual(["method"]);
+    const { data } = await serverData(row, on.form);
+    expect(Object.keys(data).sort()).toEqual(["method"]);
+    // Nothing on the page was cleared: shown again, they are sent again.
+    on.choice("method", "delivery").click();
+    expect(sent()).toEqual(["door", "method", "plan", "street"]);
   });
 });
 
