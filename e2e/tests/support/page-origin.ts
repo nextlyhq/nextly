@@ -12,7 +12,9 @@
  *
  * Applied by `./visible`, the base of both suites' `test`, to every request
  * client a spec can reach: a context's (`page.request`), the `request`
- * fixture, and each one `request.newContext` makes.
+ * fixture, and each one `request.newContext` makes. The run's global setup,
+ * a process that loads no fixture, applies it to its own `request`
+ * (`../../global-setup`).
  *
  * @module tests/support/page-origin
  */
