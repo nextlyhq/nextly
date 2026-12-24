@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-seo",
-  "version": "0.0.2-alpha.106.1",
+  "version": "0.0.2-alpha.107",
   "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
   "license": "MIT",
   "type": "module",
@@ -31,7 +31,7 @@
   ],
   "nextly": {
     "format": 1,
-    "core": ">=0.0.2-alpha.106.1",
+    "core": ">=0.0.2-alpha.107",
     "databases": [
       "postgresql",
       "mysql",
@@ -43,7 +43,7 @@
     },
     "plugins": {
       "worksWith": {
-        "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.106.1"
+        "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.107"
       }
     },
     "provides": [
@@ -176,11 +176,11 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@nextlyhq/admin": "0.0.2-alpha.106.1",
+    "@nextlyhq/admin": "0.0.2-alpha.107",
     "@nextlyhq/ui": "workspace:^",
     "lucide-react": ">=0.400.0",
     "next": "^16.5.1",
-    "nextly": "0.0.2-alpha.106.1",
+    "nextly": "0.0.2-alpha.107",
     "react": "^19.3.0",
     "react-hook-form": "^7.66.0",
     "sharp": "^0.35.6"
