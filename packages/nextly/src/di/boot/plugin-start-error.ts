@@ -16,7 +16,7 @@
 import { NextlyError } from "../../errors/nextly-error";
 
 /** The part of a plugin's start that failed, as its message names it. */
-export type PluginStartStage = "initialization" | "setup transformer";
+type PluginStartStage = "initialization" | "setup transformer";
 
 /** The `logContext.reason` each stage's failure is logged under. */
 const REASON: Record<PluginStartStage, string> = {
