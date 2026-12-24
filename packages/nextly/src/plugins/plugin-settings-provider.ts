@@ -147,9 +147,6 @@ function settingsService(
       dialect === "sqlite" ? sqliteTransaction(adapter) : undefined
     ),
     secrets: () => pluginSettingsSecrets(env),
-    // The handle the seal at start and the plugin's own service are both
-    // built from, so they share one followed read of the rows.
-    ...(typeof db === "object" && db !== null ? { followKey: db } : {}),
   });
 }
 

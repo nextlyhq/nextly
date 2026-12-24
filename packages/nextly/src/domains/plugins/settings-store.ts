@@ -14,6 +14,7 @@ import { and, eq } from "drizzle-orm";
 import { pluginSettingsTables } from "../../schemas/plugin-settings";
 import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
 
+import { followedSettingsStore } from "./followed-settings-store";
 import type { PluginSettingRow, PluginSettingsStore } from "./settings-service";
 
 /** The statements this store issues, against a handle or inside a transaction. */
@@ -168,7 +169,10 @@ export function createPluginSettingsStore(
     }
   }
 
-  return {
+  // Read through `followedSettingsStore`, so a production process reads a
+  // plugin's rows at most once an interval, and again at once after a write,
+  // keyed by this handle, which every store of the one database shares.
+  const store: PluginSettingsStore = {
     async read(owner) {
       return rowsFor(database, owner);
     },
@@ -252,6 +256,10 @@ export function createPluginSettingsStore(
       return database.transaction(run);
     },
   };
+  return followedSettingsStore(
+    store,
+    typeof db === "object" && db !== null ? db : store
+  );
 }
 
 /** Remove every setting a plugin stored. Used when it is uninstalled without keeping data. */
