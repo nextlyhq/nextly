@@ -11,7 +11,10 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import type { VerifiedCliCredential } from "../../auth/cli-credentials/service";
+import {
+  verifiedOf,
+  type VerifiedCliCredential,
+} from "../../auth/cli-credentials/service";
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { getService } from "../../di";
 import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
@@ -92,15 +95,9 @@ async function credentialOf(
       logContext: { reason: "approval-caller-gone", id: request.id },
     });
   }
-  return {
-    credentialId: row.id,
-    purpose: row.purpose,
-    userId: row.userId,
-    familyId: row.familyId,
-    parentId: row.parentId,
-    agentName: row.agentName,
-    machine: row.machine,
-  };
+  // The same mapping the door uses, so a held request's caller carries every
+  // field a verified credential has.
+  return verifiedOf(row);
 }
 
 /**
@@ -155,6 +152,8 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
         caller: actor.caller,
         site: actor.site,
         activity: actor.activity,
+        // The person's keys, made under this request's approval, for an item that hands one over.
+        ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
         // Only the plans this request's approval covers go ahead past the page.
         approval: approvedRunApprovals(
           actor.credential,

@@ -117,15 +117,34 @@ describe("the visual check, run against a stubbed server", () => {
       )
     ).toBe(false);
     expect(pngHeight(path.join(out, "admin-390-light.png"))).toBe(844);
+    // The server it started is stopped once the captures are taken.
+    expect(calls.stopped).toBe(1);
+    expect(calls.released).toBeUndefined();
   });
 
   it("stops the server it started, or with --keep leaves it running and says how to stop it", async () => {
-    expect(await run("/admin")).toBe(0);
+    // A run that ends before the browser opens, so the case takes no capture
+    // time: whatever ends a run, the server it started is stopped or kept on
+    // the way out. A clean run's stop is checked by the capture case above.
+    const refusing = {
+      ...deps(),
+      signIn: async () => {
+        throw new Error("sign-in refused");
+      },
+    };
+    const runRefused = (...argv) =>
+      visualCheck([...argv, "--out", out], refusing);
+
+    await expect(runRefused("/admin")).rejects.toThrow("sign-in refused");
+    expect(calls.started).toBe(1);
     expect(calls.stopped).toBe(1);
     expect(calls.released).toBeUndefined();
 
     calls.stopped = undefined;
-    expect(await run("/admin", "--keep")).toBe(0);
+    await expect(runRefused("/admin", "--keep")).rejects.toThrow(
+      "sign-in refused"
+    );
+    expect(calls.started).toBe(2);
     expect(calls.stopped).toBeUndefined();
     expect(calls.released).toBe(1);
     expect(lines.join("\n")).toMatch(/--reuse/);

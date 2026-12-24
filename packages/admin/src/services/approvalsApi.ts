@@ -40,6 +40,12 @@ export interface ApprovalOperation {
     unit: ApprovalUnit;
     detail?: string;
   } | null;
+  /**
+   * Present where the operation's run hands a secret over (a new API key),
+   * which the decision answers once: so the page can say a lost hand-over's
+   * key may have been made. Never the secret itself.
+   */
+  handsOver?: true;
 }
 
 /** How one operation's run ended, once the request ran. */
@@ -111,6 +117,24 @@ export interface ApprovalNotYoursView {
 /** A request read for the page. */
 export type ApprovalRead = ApprovalPageView | ApprovalNotYoursView;
 
+/**
+ * A secret an approved run handed over to the person deciding: a new API
+ * key, answered once in the decision and never again, so the page keeps it
+ * in its own state only.
+ */
+export interface ApprovalHandOver {
+  key: string;
+}
+
+/**
+ * A decision's answer: the request as it then stands, and, for a request
+ * whose run made a key, the key, as POST /api-keys answers a new key inside
+ * its item.
+ */
+export type ApprovalDecided = ApprovalPageView & {
+  handOver?: ApprovalHandOver;
+};
+
 /** The request `id`, as the signed-in person may read it. */
 export function readApproval(id: string): Promise<ApprovalRead> {
   return fetcher<ApprovalRead>(
@@ -122,13 +146,15 @@ export function readApproval(id: string): Promise<ApprovalRead> {
 
 /**
  * Approve or refuse the request `id`: the request as it then stands, ran or
- * failed for a short plan, still running for a long one.
+ * failed for a short plan, still running for a long one, with the key its
+ * run handed over where it made one. Never cached: the fetcher keeps no
+ * answer, and the caller holds the key in its own state.
  */
 export async function decideApproval(
   id: string,
   approve: boolean
-): Promise<ApprovalPageView> {
-  const answer = await fetcher<ActionResponse<{ item: ApprovalPageView }>>(
+): Promise<ApprovalDecided> {
+  const answer = await fetcher<ActionResponse<{ item: ApprovalDecided }>>(
     `/approvals/${encodeURIComponent(id)}/decision`,
     { method: "POST", body: JSON.stringify({ approve }) },
     true

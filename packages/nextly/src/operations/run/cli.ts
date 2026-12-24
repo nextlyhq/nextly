@@ -44,7 +44,11 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { detectIsCi } from "@nextlyhq/telemetry/ci";
 import type { Command } from "commander";
 
-import { followsHeldRun, heldLines } from "../../cli/approval-wait";
+import {
+  followsHeldRun,
+  heldLines,
+  operationItemText,
+} from "../../cli/approval-wait";
 import { followHeldRun } from "../../cli/approval-wait/follow-on-site";
 import { withoutControls, type SiteFetch } from "../../cli/commands/login-site";
 import { withBootedPlugins } from "../../cli/commands/plugin-hook-boot";
@@ -486,7 +490,7 @@ async function commandOutcome(
   // Project work reaches no site data, so it takes none of what reaching it needs: no database
   // setting, no configuration, no connection, no gate, no boot.
   if (operation.permission.kind === "project") {
-    return projectOutcome(list, operation, command, keepPlan, globals.cwd);
+    return projectOutcome(list, operation, command, keepPlan, globals);
   }
   // A saved site is reached through its door alone: no database setting is read for it.
   const target = runTargetOf(command);
@@ -711,7 +715,8 @@ async function inProject<T>(
  * elsewhere, or none at all, never refuses it; no configuration is loaded, so it runs outside any
  * project; and no gate is met, since the gate asks who acts on the site's data. It asks as no one:
  * the run path holds a project operation to the person's own machine and gives it no handle to
- * the site. It runs in the folder `--cwd` names (`inProject`). Never throws: anything thrown is a
+ * the site. It runs in the folder `--cwd` names (`inProject`), and is handed the configuration
+ * file `--config` names, where one is named. Never throws: anything thrown is a
  * run that could not run (exit 1).
  */
 async function projectOutcome(
@@ -719,13 +724,13 @@ async function projectOutcome(
   operation: OperationDefinition,
   command: Command,
   keepPlan: (plan: ShownPlan) => void,
-  cwd: string | undefined
+  globals: Pick<GlobalOptions, "cwd" | "config">
 ): Promise<RunOutcome<unknown>> {
   const target = documentTargetOf("local", undefined);
   try {
     const input = commandInput(command);
     const operations = await list();
-    const outcome = await inProject(cwd, () =>
+    const outcome = await inProject(globals.cwd, () =>
       operations.run(
         {
           operation: operation.id,
@@ -733,6 +738,10 @@ async function projectOutcome(
           door: "local",
           caller: { kind: "none" },
           dryRun: command.opts<{ dryRun?: boolean }>().dryRun === true,
+          // `--config`, read against the folder `--cwd` names, as every command reads it.
+          ...(globals.config === undefined
+            ? {}
+            : { configPath: globals.config }),
         },
         { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
       )
@@ -776,6 +785,7 @@ async function followsHere(
  */
 async function heldEnding(
   command: Command,
+  operation: Pick<OperationDefinition, "id" | "output" | "text">,
   site: ReachedSite,
   answer: SiteRunAnswer,
   deps: SiteDoorDeps
@@ -808,6 +818,9 @@ async function heldEnding(
       write: line => {
         process.stderr.write(`${withoutControls(line)}\n`);
       },
+      // The request holds the one run this command asked for, so its result reads in this
+      // operation's own words, as a run that went ahead here does.
+      itemText: operationItemText(operation),
     }
   );
   return {
@@ -960,7 +973,7 @@ async function savedSiteOutcome(
       deps.fetch
     );
     if (answer.plan !== undefined) keepPlan(answer.plan);
-    const ending = await heldEnding(command, site, answer, deps);
+    const ending = await heldEnding(command, operation, site, answer, deps);
     return {
       exitCode: ending.exitCode,
       result: answer.status === "done" ? (answer.result ?? null) : null,

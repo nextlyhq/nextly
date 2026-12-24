@@ -37,6 +37,7 @@ import {
   CHANGE_SETTINGS,
   READ_SETTINGS,
 } from "../lib/permissions/system-policy";
+import { USER_FIELDS_ROUTE_REQUIREMENT } from "../lib/permissions/user-fields-route";
 import type { PageProps } from "../lib/routing";
 import type { RouteSection } from "../types/route-section";
 
@@ -184,6 +185,9 @@ const LanguagesPage = lazyRoute(
 const EnvironmentsPage = lazyRoute(
   () => import("./dashboard/settings/environments/index")
 );
+const PluginEmailsPage = lazyRoute(
+  () => import("./dashboard/settings/plugin-emails/index")
+);
 const SingleAPIPlaygroundPage = lazyRoute(
   () => import("./dashboard/singles/[slug]/api")
 );
@@ -252,6 +256,12 @@ interface RouteConfigBase {
    * Routes without this are accessible to all authenticated users.
    */
   requiredPermission?: string | string[];
+  /**
+   * The route opens for the site's owners (super admins) alone, whatever
+   * grants anyone else holds: for a page whose server routes refuse every
+   * other caller. The Settings panel offers it with the `superAdmin` gate.
+   */
+  superAdminOnly?: true;
   /**
    * Route belongs to the schema builder, so it is only reachable where the
    * server says the builder is on (never in production; elsewhere unless
@@ -976,6 +986,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     requiredPermission: READ_SETTINGS,
     section: overridableBy("settings"),
   },
+  // The emails plugins may send the owners: owners alone choose, as the
+  // server's routes behind the page admit owners alone.
+  [ROUTES.SETTINGS_PLUGIN_EMAILS]: {
+    component: PluginEmailsPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_PLUGIN_EMAILS),
+    type: "private",
+    superAdminOnly: true,
+    section: overridableBy("settings"),
+  },
   // Read by whoever may read settings, as the languages route is; changing
   // them is decided on the page.
   [ROUTES.SETTINGS_LANGUAGES]: {
@@ -1070,8 +1089,9 @@ export const routeConfig: Record<string, RouteConfig> = {
     component: UserFieldsPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
-    requiresBuilder: true,
-    requiredPermission: READ_SETTINGS,
+    // Declared once, beside the permissions, so the rail's check reads it
+    // without this table (`userFieldsOpenTo`).
+    ...USER_FIELDS_ROUTE_REQUIREMENT,
     section: builderSection("settings"),
   },
   // The pages a field was once created and edited on, and where the user

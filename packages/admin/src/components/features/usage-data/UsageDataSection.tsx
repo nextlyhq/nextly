@@ -15,10 +15,13 @@
  * @experimental
  */
 
-import { FieldShell, Skeleton, Switch } from "@nextlyhq/ui";
+import { FieldShell, Switch } from "@nextlyhq/ui";
 import { useId, type JSX } from "react";
 
-import { SettingsSection } from "@admin/components/features/settings";
+import {
+  SettingsSection,
+  SwitchFieldPending,
+} from "@admin/components/features/settings";
 import { Lock } from "@admin/components/icons";
 import { toast } from "@admin/components/ui";
 import {
@@ -112,20 +115,13 @@ export function UsageDataSection(): JSX.Element {
                 whyId={whyId}
                 onChange={change}
               />
-            ) : isError ? (
-              <p
-                id={id}
-                className="text-[12.5px] leading-[18px] text-muted-foreground"
-              >
-                Usage data could not be read. Reload the page to try again.
-              </p>
             ) : (
-              // Carries the label's id while the switch is on its way, and says
-              // it is loading to a screen reader, which skips the skeleton.
-              <div id={id} aria-busy="true">
-                <span className="sr-only">Loading usage data…</span>
-                <Skeleton className="h-6 w-40" />
-              </div>
+              <SwitchFieldPending
+                id={id}
+                isError={isError}
+                unreadable="Usage data could not be read. Reload the page to try again."
+                loading="Loading usage data…"
+              />
             )
           }
         </FieldShell>

@@ -294,6 +294,9 @@ function ownershipOf(owns: unknown): PluginOwnership {
   return {
     collections: textsOf(given.collections),
     permissions: textsOf(given.permissions),
+    // The capabilities it provides, which open a core noun kept for a
+    // capability's provider (`plugin-claims.ts`).
+    provides: textsOf(given.provides),
   };
 }
 

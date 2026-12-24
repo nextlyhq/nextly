@@ -61,6 +61,7 @@ import {
   switchedOffExtensions,
   withheldFieldsOf,
 } from "../../plugins/extension-switch";
+import { offerSettingsPages } from "../../plugins/settings-pages-offer";
 import type { GeneralSettingsService } from "../../services/general-settings/general-settings-service";
 import { uploadLimitFor } from "../../services/upload-validation/upload-limit";
 import { isBuilderEnabled } from "../../shared/builder-access";
@@ -255,6 +256,8 @@ async function buildAdminMeta(
   // Each plugin's entry-list filters as THIS reader may use them: on each
   // collection, only the options the list read would let them filter by.
   for (const meta of plugins) {
+    // The pages a plugin hosts in Settings, only those this reader may open.
+    offerSettingsPages(meta, offerTo.holds);
     if (meta.listFilters === undefined) continue;
     const offered = await listFiltersForReader(meta.listFilters, offerTo);
     if (offered.length > 0) meta.listFilters = offered;

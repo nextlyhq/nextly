@@ -699,6 +699,72 @@ exports[`each code, as a command ends with it > AI_RUN_HAS_NO_READER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-run-has-no-reader  (AI_RUN_HAS_NO_READER)"
 `;
 
+exports[`each code, as a command ends with it > AI_SETUP_ANSWER_NEEDED 1`] = `
+"✗ \`nextly ai setup\` needs to know which AI provider to use, and there is no terminal to ask at, so nothing was changed.
+  Why:  With no terminal, with --non-interactive, or under a coding agent, the command asks nothing and needs a flag for each answer.
+  Next: Give --provider <openai|anthropic|google|mistral|gateway>, then run it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-answer-needed  (AI_SETUP_ANSWER_NEEDED)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_ENV_FILE_UNSAFE 1`] = `
+"✗ \`nextly ai setup\` won't write a key into .env: git doesn't ignore it. Nothing was written.
+  Why:  A key in a file git keeps is a key in the repository's history, pushed wherever it goes; a link out of the project writes somewhere the project doesn't own.
+  Next: Add .env to .gitignore (or create .env.local, which Next.js reads first and which is ignored by default), or set the key in your shell's environment, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-file-unsafe  (AI_SETUP_ENV_FILE_UNSAFE)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_ENV_VALUE_DIFFERS 1`] = `
+"✗ OPENAI_API_KEY already holds a different value in .env.local, and \`nextly ai setup\` never overwrites one. Nothing was written.
+  Why:  The line may be a key in use, or one kept on purpose; replacing it could break whatever reads it.
+  Next: Edit OPENAI_API_KEY in .env.local yourself, or remove the line and run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-value-differs  (AI_SETUP_ENV_VALUE_DIFFERS)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_FLAG_INVALID 1`] = `
+"✗ \`nextly ai setup\` can't read the --budget it was given, so nothing was changed.
+  Why:  --budget takes a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost.
+  Next: Give --budget as it takes, or leave it out to be asked, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-flag-invalid  (AI_SETUP_FLAG_INVALID)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_KEY_AS_ARGUMENT 1`] = `
+"✗ \`nextly ai setup\` takes no key on the command line (--key), so nothing was changed.
+  Why:  A command line's words are kept in the shell's history and shown in the process list, where anyone on the machine can read them.
+  Next: Set the provider's key variable (such as OPENAI_API_KEY) in the environment, pipe the key in with --key-stdin, or leave both out and type it at the hidden prompt. If the key reached your shell history, replace it with the provider.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-as-argument  (AI_SETUP_KEY_AS_ARGUMENT)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_KEY_SHAPE 1`] = `
+"✗ The key given for OPENAI_API_KEY has characters an environment file can't hold safely, or a length no key has, so nothing was written.
+  Why:  A key is written as one line, \`NAME=value\`, which Next.js reads with variable expansion: a space, a quote, a \`#\`, a \`$\` or a line break would change what is read. Every provider's keys are letters, digits and \`._~+/=:-\`.
+  Next: Copy the key again from the provider's dashboard, with nothing before or after it, and run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-shape  (AI_SETUP_KEY_SHAPE)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_PROVIDER_NEEDS_CONFIG 1`] = `
+"✗ azure needs its address or account in the config, which setup doesn't write. Nothing more was changed.
+  Why:  A provider, and the address it is reached at, are named in the site's config: setup fills in keys, role models and a budget, never the config's providers.
+  Next: Add this to nextly.config.ts, then run \`nextly ai setup\` again:
+        import { ai } from "@nextlyhq/plugin-ai";
+        // in defineConfig({ plugins: [...] }):
+        ai({ providers: [{ kind: "azure", resourceName: "<your-resource>" }] }),
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-provider-needs-config  (AI_SETUP_PROVIDER_NEEDS_CONFIG)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_SITE_HAS_NO_AI 1`] = `
+"✗ staging.example.com offers no AI settings to \`nextly ai setup\`: it has no AI package, or one older than its settings' operations. Nothing was changed.
+  Why:  On a live site, AI's settings are changed through its command door, which offers only the operations its own packages bring.
+  Next: Adding an AI plugin is done in code: run \`nextly ai setup\` on your machine, deploy, and set the provider's key in your host's environment settings. Then run this again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-site-has-no-ai  (AI_SETUP_SITE_HAS_NO_AI)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_TURNED_OFF 1`] = `
+"✗ AI is turned off for this site, so \`nextly ai setup\` changed nothing.
+  Why:  AI is turned off by \`NEXTLY_AI=off\` in the environment or \`ai: "off"\` in the Nextly config, which wins over everything setup could change.
+  Next: Remove \`NEXTLY_AI=off\` or \`ai: "off"\` to turn AI on, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-turned-off  (AI_SETUP_TURNED_OFF)"
+`;
+
 exports[`each code, as a command ends with it > AI_STRUCTURED_OUTPUT_UNSUPPORTED 1`] = `
 "✗ The model "llama3.2" didn't answer in the shape asked. The "fast" role needs structured output: choose a model that supports it.
   Why:  The fast and writer roles' tasks answer in a fixed shape, and the key test asked the model for a tiny one. The model answered with something else, or the provider refused to ask for a shape, so a task on the role would fail the same way.
@@ -1337,6 +1403,13 @@ exports[`each code, as a command ends with it > I18N_RESTORE_KIND_INVALID 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/i18n-restore-kind-invalid  (I18N_RESTORE_KIND_INVALID)"
 `;
 
+exports[`each code, as a command ends with it > IN_TRASH_WITH_OTHERS 1`] = `
+"✗ An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.
+  Why:  Writing it back would take its record out of the trash, and with it the copies the trash keeps of the entries deleted with it, without emptying their collections being judged. Nothing of the entry was written.
+  Next: Restore it from the trash with \`nextly trash restore <id>\`, which brings back the entries deleted with it too, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/in-trash-with-others  (IN_TRASH_WITH_OTHERS)"
+`;
+
 exports[`each code, as a command ends with it > INIT_ANSWERS_REQUIRED 1`] = `
 "✗ Nextly was not initialized, and nothing was written.
   Why:  \`nextly init\` asks where collections go and whether to add an example, and no terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set).
@@ -1412,6 +1485,41 @@ exports[`each code, as a command ends with it > LOCK_HELD_BY_THIS_PROCESS 1`] = 
   Why:  A write made inside its transaction, on another connection to the same SQLite database, waited for the write lock that transaction holds. The transaction lets the lock go only once that write is done, so no wait could free it: it was not tried again, and the transaction was rolled back.
   Next: Make that write through the transaction's own handle, or after it commits. A second connection to the same SQLite file in one process, such as a second adapter or an instance booted beside a command run in-process, is what makes this happen.
   Docs: https://nextlyhq.com/docs/cli/errors/lock-held-by-this-process  (LOCK_HELD_BY_THIS_PROCESS)"
+`;
+
+exports[`each code, as a command ends with it > MCP_AI_TURNED_OFF 1`] = `
+"✗ AI is turned off by \`NEXTLY_AI=off\`, so no MCP server was started.
+  Why:  AI turned off holds every way an agent reaches the site, the local MCP server included, and nothing a command does lifts it.
+  Next: Remove \`NEXTLY_AI=off\` to turn AI on, then start \`nextly mcp\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-ai-turned-off  (MCP_AI_TURNED_OFF)"
+`;
+
+exports[`each code, as a command ends with it > MCP_INSTALL_FAILED 1`] = `
+"✗ \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` ended with exit code 1, so @nextlyhq/plugin-mcp was not installed and no MCP server was started.
+  Why:  The package manager's own output, above, says why it failed.
+  Next: Fix what the package manager reported and run \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` yourself, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-install-failed  (MCP_INSTALL_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > MCP_LIVE_DATABASE 1`] = `
+"✗ \`nextly mcp\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine, so no MCP server was started. Nothing was read.
+  Why:  On this machine the server acts as the project's local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, with an agent pass.
+  Next: Point DATABASE_URL at a database on this machine, or reach the live site through its command door: save it with \`nextly sites add <name> <url>\`, sign in with \`nextly login <name>\`, then start \`nextly mcp --site <name>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-live-database  (MCP_LIVE_DATABASE)"
+`;
+
+exports[`each code, as a command ends with it > MCP_PACKAGE_MISSING 1`] = `
+"✗ @nextlyhq/plugin-mcp is not installed in this project, so no MCP server was started.
+  Why:  \`nextly mcp\` serves its tools from @nextlyhq/plugin-mcp's \`./stdio\` export, installed in the project. Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so \`nextly mcp\` loads only the package at exactly core's version, from the project, and never fetches one.
+  Next: Install it with \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\`, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-package-missing  (MCP_PACKAGE_MISSING)"
+`;
+
+exports[`each code, as a command ends with it > MCP_PACKAGE_VERSION 1`] = `
+"✗ @nextlyhq/plugin-mcp 0.0.2-alpha.94 is installed in this project, which is not the version of \`nextly\` it runs with, so no MCP server was started.
+  Why:  Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so \`nextly mcp\` loads only the package at exactly core's version, from the project, and never fetches one.
+  Next: Install the matching version with \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\`, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-package-version  (MCP_PACKAGE_VERSION)"
 `;
 
 exports[`each code, as a command ends with it > MEDIA_APPLY_OUTSIDE_PROJECT 1`] = `
@@ -1882,6 +1990,13 @@ exports[`each code, as a command ends with it > OPERATION_OUTSIDE_PROJECT 1`] = 
   Why:  The run's database settings were read from the folder it was run in, so with --cwd naming another project it would read that project's configuration and work on this folder's database.
   Next: Run \`nextly media orphans\` from /srv/projects/shop, without --cwd.
   Docs: https://nextlyhq.com/docs/cli/errors/operation-outside-project  (OPERATION_OUTSIDE_PROJECT)"
+`;
+
+exports[`each code, as a command ends with it > OPERATION_PAGE_ONLY 1`] = `
+"✗ \`nextly api-keys request\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.
+  Why:  Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.
+  Next: Run it through the site's command door with \`--site <name>\`, so it is held for the approval page, then approve it there.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-page-only  (OPERATION_PAGE_ONLY)"
 `;
 
 exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
@@ -2373,7 +2488,7 @@ exports[`each code, as a command ends with it > PLUGIN_OPTION_INVALID 1`] = `
 exports[`each code, as a command ends with it > PLUGIN_OPTION_MISSING 1`] = `
 "✗ "@acme/seo" needs siteUrl to be installed.
   Why:  siteUrl: The site's production address. The configuration was not changed.
-  Next: Run the command again with --option siteUrl=<value>, or in a terminal to be asked.
+  Next: Run \`nextly plugins add @acme/seo --option siteUrl=<value>\`, which writes \`seoPlugin({ siteUrl: "<value>" })\` into nextly.config.ts, or run it in a terminal to be asked. The plugin's README says what each option takes.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-option-missing  (PLUGIN_OPTION_MISSING)"
 `;
 

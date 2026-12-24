@@ -116,6 +116,8 @@ function ownershipOf(plugin: PluginDefinition): PluginOwnership {
   const entities = pluginEntities(plugin);
   return {
     collections: [...collections, ...singles],
+    // What it provides opens a core noun a capability keeps for its provider.
+    provides: [...(plugin.provides ?? [])],
     permissions: [
       ...declaredPermissions(plugin),
       ...entities.collections.flatMap(entity =>

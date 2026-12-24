@@ -313,7 +313,12 @@ describe("core/menu's links where an author is looking", () => {
     const summaries = [
       ...window.document.body.querySelectorAll("[data-nx-menu-fold] summary"),
     ].map(summary => summary.innerHTML);
-    expect(summaries).toEqual(["More in Services", "More"]);
+    // A link top's fold names it for a screen reader only; a label-only
+    // top's shows its words.
+    expect(summaries).toEqual([
+      '<span data-nx-visually-hidden="">More in Services</span>',
+      "More",
+    ]);
   });
 
   it("starts closed on the published page: nothing open, nothing to open it", async () => {

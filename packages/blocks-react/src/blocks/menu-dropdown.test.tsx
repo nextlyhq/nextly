@@ -264,6 +264,11 @@ describe("core/menu's dropdowns on the published page", () => {
     expect(css).toContain("@position-try --nx-menu-in-window{");
     expect(css).toMatch(/position-try-fallbacks:[^;}]*--nx-menu-in-window/);
     expect(css).toContain("prefers-reduced-motion:reduce");
+    // Words read but not shown (a link top's fold's name), hidden by the
+    // standard visually hidden rule.
+    expect(css).toMatch(
+      /\[data-nx-visually-hidden\]\{position:absolute;width:1px;height:1px;[^}]*clip-path:inset\(50%\)/
+    );
   });
 
   it("marks a label-only top's toggle and fold while one of its sub-links is the page, and a link top's link alone", async () => {

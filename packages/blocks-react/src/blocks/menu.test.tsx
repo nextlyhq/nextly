@@ -448,7 +448,7 @@ describe("core/menu's name for screen readers", () => {
               prepared: null,
             },
           ],
-          page: { ...shared(ctx), document: page },
+          content: { page: { ...shared(ctx), document: page } },
           shared: shared(ctx),
           siteStyles: undefined,
           definitions: new Map(),

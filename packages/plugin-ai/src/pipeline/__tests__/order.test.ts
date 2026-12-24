@@ -1,6 +1,7 @@
 /**
  * A run takes its steps in one order: permissions and budgets before anything
- * is read or sent, the cache before the request is built, the call, the
+ * is read or sent, the content and then the site's instructions for it, the
+ * cache before the request is built, the call, the
  * check of the answer by core's own check, the cache's keep, the result, and
  * the record last.
  * Every step is a stub here that notes its name, so the order is what the
@@ -93,15 +94,15 @@ function recording(overrides: Partial<PipelineSteps> = {}): {
 }
 
 describe("the order a run takes its steps in", () => {
-  it("checks, gathers, looks in the cache, builds, calls, checks the answer with core, keeps it, hands the result and records, in that order", async () => {
+  it("checks, gathers the content and then its instructions, looks in the cache, builds, calls, checks the answer with core, keeps it, hands the result and records, in that order", async () => {
     const { steps, taken, records } = recording();
     const outcome = await runPipeline(RUN, steps, noTracer);
 
     expect(taken).toEqual([
       "permissions",
       "budget",
-      "instructions",
       "data",
+      "instructions",
       "cacheLook",
       "request",
       "spend",
@@ -135,8 +136,8 @@ describe("the order a run takes its steps in", () => {
     expect(taken).toEqual([
       "permissions",
       "budget",
-      "instructions",
       "data",
+      "instructions",
       "cacheLook",
       "check",
       "result",
@@ -182,8 +183,8 @@ describe("the order a run takes its steps in", () => {
     expect(taken).toEqual([
       "permissions",
       "budget",
-      "instructions",
       "data",
+      "instructions",
       "cacheLook",
       "request",
       "spend",
@@ -191,6 +192,61 @@ describe("the order a run takes its steps in", () => {
     ]);
     expect(records).toMatchObject([
       { result: "refused", code: "AI_BUDGET_USED_UP" },
+    ]);
+  });
+
+  it("hands the instructions step the content the data step gathered, and builds the request from both", async () => {
+    const data = {
+      content: { input: { image: "harbor.jpg" } },
+      leftOut: ["entry.internalNotes"],
+    };
+    const handed: unknown[] = [];
+    const built: unknown[] = [];
+    const { steps, taken } = recording({
+      data: () => Promise.resolve(data),
+      instructions: (_run, gathered) => {
+        handed.push(gathered);
+        return Promise.resolve(["Brand voice:\nWarm."]);
+      },
+      request: (_run, prepared) => {
+        built.push(prepared);
+        return { instructions: "i", data: "d" };
+      },
+    });
+    await runPipeline(RUN, steps, noTracer);
+
+    // The very object the data step answered, not a second read of it.
+    expect(handed).toHaveLength(1);
+    expect(handed[0]).toBe(data);
+    expect(built).toEqual([
+      { siteInstructions: ["Brand voice:\nWarm."], data },
+    ]);
+    // Both are gathered before the cache is asked or the model called.
+    expect(taken.indexOf("instructions")).toBeLessThan(
+      taken.indexOf("cacheLook")
+    );
+    expect(taken.indexOf("instructions")).toBeLessThan(taken.indexOf("call"));
+  });
+
+  it("refused by the instructions step, sends nothing and records the run as failed", async () => {
+    const refusal = new NextlyError({
+      code: "SERVICE_UNAVAILABLE",
+      publicMessage: "unreadable",
+    });
+    const { steps, taken, records } = recording({
+      instructions: () => Promise.reject(refusal),
+    });
+    await expect(runPipeline(RUN, steps, noTracer)).rejects.toBe(refusal);
+
+    expect(taken).toEqual([
+      "permissions",
+      "budget",
+      "data",
+      "instructions",
+      "usage",
+    ]);
+    expect(records).toMatchObject([
+      { result: "failed", code: "SERVICE_UNAVAILABLE" },
     ]);
   });
 

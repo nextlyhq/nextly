@@ -6,7 +6,7 @@
  * beside the colour.
  *
  * Its own module, fetched by `HeldBanner` only once the server says the site
- * is held: the shell every page shares keeps the question (`useHeldSite`)
+ * is held: the shell every page shares keeps the question (`useHeldRoute`)
  * and not the answer's words, which most sites never need.
  *
  * @module components/features/environments/HeldBannerView

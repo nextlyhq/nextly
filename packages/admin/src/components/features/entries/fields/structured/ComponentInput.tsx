@@ -44,6 +44,7 @@ import {
 } from "react-hook-form";
 
 import { Plus, Puzzle, ChevronDown } from "@admin/components/icons";
+import { freshId } from "@admin/lib/fresh-id";
 import { cn } from "@admin/lib/utils";
 
 import { FieldRenderer } from "../FieldRenderer";
@@ -327,8 +328,13 @@ function SingleComponentCard({
   const [isOpen, setIsOpen] = useState(true);
   return (
     <div
+      /* Names the card a structured field draws, for whatever needs to find it. */
+      data-field-card=""
       className={cn(
-        "border border-border dark:border-border shadow-none rounded-md overflow-hidden",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`
+        // keeps the formatting context `overflow-hidden` gave, so margins and floats sit as before.
+        "border border-border dark:border-border shadow-none rounded-md overflow-clip flow-root",
         field.admin?.className
       )}
     >
@@ -757,9 +763,14 @@ function RepeatableComponent<TFieldValues extends FieldValues = FieldValues>({
         isMultiMode && componentType ? { componentType } : undefined
       );
 
-      append(
-        defaultValues as TFieldValues[FieldArrayPath<TFieldValues>][number]
-      );
+      // A new instance carries an id of its own from the start, as a new repeater row does: the
+      // server pairs a list's rows by id alone, so an instance added without one beside rows that
+      // were all removed would read as a resend whose ids were stripped. A UUID, since the server
+      // keeps a new instance's id only where it is one.
+      append({
+        id: freshId(),
+        ...defaultValues,
+      } as TFieldValues[FieldArrayPath<TFieldValues>][number]);
     },
     [append, isMultiMode, singleComponentFields, componentSchemas]
   );

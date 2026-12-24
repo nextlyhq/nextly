@@ -37,6 +37,13 @@ export interface VisitorWords {
   readonly closed: string;
   /** When a send could not be taken for any other reason. */
   readonly error: string;
+  /**
+   * Beside a form whose spam check couldn't finish (its script blocked or
+   * failed, the check erred, or no answer came), so nothing was sent.
+   */
+  readonly botCheckFailed: string;
+  /** The button beside that message, which runs the check again. */
+  readonly botCheckRetry: string;
   /** Beside a refused field that has no reason of its own to give. */
   readonly refused: string;
   /** An "Other" choice's words, where the author wrote none. */
@@ -108,6 +115,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     invalid: "Some answers weren't accepted. Please check them and send again.",
     closed: "This form isn't taking answers right now.",
     error: "Something went wrong. Please try again.",
+    botCheckFailed:
+      "The spam check couldn't finish, so nothing was sent. Try again.",
+    botCheckRetry: "Try again",
     refused: "Please check this answer.",
     other: "Other",
     otherPlaceholder: "Please say",
@@ -132,6 +142,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Algunas respuestas no se han aceptado. Revísalas y vuelve a enviarlas.",
     closed: "Este formulario no acepta respuestas en este momento.",
     error: "Algo ha fallado. Vuelve a intentarlo.",
+    botCheckFailed:
+      "La comprobación antispam no ha podido terminar, así que no se ha enviado nada. Vuelve a intentarlo.",
+    botCheckRetry: "Reintentar",
     refused: "Revisa esta respuesta.",
     other: "Otro",
     otherPlaceholder: "Especifica",
@@ -156,6 +169,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Certaines réponses n'ont pas été acceptées. Veuillez les vérifier et renvoyer le formulaire.",
     closed: "Ce formulaire n'accepte pas de réponses pour le moment.",
     error: "Une erreur s'est produite. Veuillez réessayer.",
+    botCheckFailed:
+      "La vérification anti-spam n'a pas pu aboutir, rien n'a donc été envoyé. Veuillez réessayer.",
+    botCheckRetry: "Réessayer",
     refused: "Veuillez vérifier cette réponse.",
     other: "Autre",
     otherPlaceholder: "Veuillez préciser",
@@ -180,6 +196,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Einige Antworten wurden nicht angenommen. Prüfe sie und sende das Formular erneut.",
     closed: "Dieses Formular nimmt derzeit keine Antworten an.",
     error: "Etwas ist schiefgelaufen. Versuche es noch einmal.",
+    botCheckFailed:
+      "Die Spam-Prüfung konnte nicht abgeschlossen werden, daher wurde nichts gesendet. Versuche es noch einmal.",
+    botCheckRetry: "Erneut versuchen",
     refused: "Prüfe diese Antwort.",
     other: "Andere",
     otherPlaceholder: "Bitte angeben",
@@ -204,6 +223,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Algumas respostas não foram aceitas. Verifique-as e envie novamente.",
     closed: "Este formulário não está aceitando respostas no momento.",
     error: "Algo deu errado. Tente novamente.",
+    botCheckFailed:
+      "A verificação antispam não pôde ser concluída, por isso nada foi enviado. Tente novamente.",
+    botCheckRetry: "Tentar novamente",
     refused: "Verifique esta resposta.",
     other: "Outro",
     otherPlaceholder: "Especifique",
@@ -228,6 +250,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Alcune risposte non sono state accettate. Controllale e invia di nuovo.",
     closed: "Questo modulo non accetta risposte al momento.",
     error: "Si è verificato un errore. Riprova.",
+    botCheckFailed:
+      "Il controllo antispam non è stato completato, quindi non è stato inviato nulla. Riprova.",
+    botCheckRetry: "Riprova",
     refused: "Controlla questa risposta.",
     other: "Altro",
     otherPlaceholder: "Specifica",
@@ -252,6 +277,9 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
       "Sommige antwoorden zijn niet geaccepteerd. Controleer ze en verstuur het opnieuw.",
     closed: "Dit formulier neemt op dit moment geen antwoorden aan.",
     error: "Er is iets misgegaan. Probeer het opnieuw.",
+    botCheckFailed:
+      "De spamcontrole kon niet worden voltooid, dus er is niets verzonden. Probeer het opnieuw.",
+    botCheckRetry: "Opnieuw proberen",
     refused: "Controleer dit antwoord.",
     other: "Anders",
     otherPlaceholder: "Vul in",

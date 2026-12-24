@@ -22,7 +22,11 @@ import type {
   ApprovalItem,
   ApprovalRequestRow,
 } from "../../../domains/agent-access/approvals/types";
-import { writeOperation } from "../../../operations/__tests__/fixtures";
+import { JOBS_OPERATIONS } from "../../../operations/core/jobs";
+import {
+  readOperation,
+  writeOperation,
+} from "../../../operations/__tests__/fixtures";
 import { assembleOperationList } from "../../../operations/list";
 import { createApprovalPageHandlers } from "../page-routes";
 
@@ -93,6 +97,53 @@ function row(
   };
 }
 
+/** An agent's key request, needing `create-api-keys`. */
+const keyRequest = writeOperation({
+  id: "keys.ask",
+  command: ["keys", "ask"],
+  level: "critical",
+  doors: ["site"],
+  permission: { kind: "permission", name: "create-api-keys" },
+  pageOnly: true,
+  handsOver: true,
+});
+
+/** Schema upkeep, which no site door runs. */
+const upkeep = writeOperation({
+  id: "migrate",
+  command: ["migrate"],
+  doors: ["local", "deploy"],
+  permission: {
+    kind: "maintenance",
+    reason: "Brings the schema up to the code.",
+  },
+});
+
+/** Project work, which no site door runs. */
+const projectWork = writeOperation({
+  id: "types.generate",
+  command: ["types", "generate"],
+  level: "draft",
+  doors: ["local"],
+  dryRun: false,
+  permission: { kind: "project", reason: "Writes the generated types file." },
+});
+
+/** A plugin's read of its own data, on the site's door. */
+const ownData = readOperation({
+  id: "seo.report",
+  command: ["seo", "report"],
+  doors: ["site"],
+  source: { kind: "plugin", name: "@nextlyhq/plugin-seo" },
+  permission: {
+    kind: "own-data",
+    reason: "Reads only the SEO plugin's own scores.",
+  },
+});
+
+/** Core's operations of the kinds the approver tests below hold a request to. */
+const KIND_OPERATIONS = [keyRequest, upkeep, projectWork];
+
 /** A store no test reaches: every read and write is answered by a spy. */
 function unreachable(): Promise<never> {
   return Promise.reject(new Error("the store is not reached in these tests"));
@@ -133,7 +184,17 @@ function handlers(
   const run: ApprovedRunDeps = {
     requests,
     credentials: { find: unreachable, standingOf: unreachable },
-    operations: () => assembleOperationList({ core: [star] }),
+    operations: () =>
+      assembleOperationList({
+        core: [star, ...KIND_OPERATIONS, ...JOBS_OPERATIONS],
+        plugins: [
+          {
+            name: "@nextlyhq/plugin-seo",
+            operations: [ownData],
+            owns: { collections: [], permissions: [] },
+          },
+        ],
+      }),
     callerFor: unreachable,
     now: () => NOW,
   };
@@ -294,5 +355,114 @@ describe("an approval the page can't take now", () => {
     });
     expect(decided).not.toHaveBeenCalled();
     expect((await decide(page, false)).status).toBe(200);
+  });
+});
+
+/**
+ * The approver holds what the run will do, for every permission kind, whatever identity the run
+ * itself acts as. What separates a correct check from a plausible broken one: one asked only of
+ * the `permission` kind lets an approver approve a background run they may not follow, or work
+ * no site door runs, and a check made after the decision would have decided it. Each refusal is
+ * a 403 carrying `approvalBlocked: "permission"`, with nothing decided; an approval that passes
+ * reaches the decision, which here answers 409 (decided already) so nothing runs either.
+ */
+describe("an approval of a run that asks more than the approver holds", () => {
+  /** Ada's waiting request holding one item of `operation`, decided already if it gets that far. */
+  function holding(operation: string) {
+    const held = row("waiting", {
+      items: [{ ...item, operation, command: operation.split(".") }],
+    });
+    vi.spyOn(requests, "peek").mockResolvedValue(held);
+    return vi.spyOn(requests, "decide").mockResolvedValue({
+      decided: false,
+      request: row("refused", { decidedBy: "ada", decidedAt: NOW }),
+    });
+  }
+
+  it.each([
+    ["a key request, without the permission to make keys", keyRequest.id, []],
+    [
+      "a background run's steering, without the permission to follow every run",
+      "jobs.cancel",
+      ["update-posts"],
+    ],
+    [
+      "schema upkeep, which no site door runs, whatever is held",
+      upkeep.id,
+      ["create-api-keys", "manage-background-jobs"],
+    ],
+    [
+      "project work, which no site door runs, whatever is held",
+      projectWork.id,
+      ["create-api-keys", "manage-background-jobs"],
+    ],
+  ] satisfies [string, string, string[]][])(
+    "is refused for %s, before anything is decided",
+    async (_case, operation, held) => {
+      const decided = holding(operation);
+
+      const refused = await decide(handlers({ held }), true);
+
+      expect(refused.status).toBe(403);
+      expect(refused.body.error).toMatchObject({
+        data: { approvalBlocked: "permission" },
+      });
+      expect(decided).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    [
+      "a key request, with the permission to make keys",
+      keyRequest.id,
+      ["create-api-keys"],
+    ],
+    [
+      "a background run's steering, with the permission to follow every run",
+      "jobs.cancel",
+      ["manage-background-jobs"],
+    ],
+    [
+      "a plugin's read of its own data, by the person it acts for",
+      ownData.id,
+      [],
+    ],
+  ] satisfies [string, string, string[]][])(
+    "reaches the decision for %s (control)",
+    async (_case, operation, held) => {
+      const decided = holding(operation);
+
+      const answer = await decide(handlers({ held }), true);
+
+      expect(answer.status).toBe(409);
+      expect(decided).toHaveBeenCalledTimes(1);
+    }
+  );
+});
+
+/**
+ * Approving a request its caller withdrew: the decision's compare-and-set finds it withdrawn, so
+ * the route answers 409 naming its state, and nothing is claimed or run.
+ */
+describe("an approval of a withdrawn request", () => {
+  it("answers 409, naming that it was withdrawn, and runs nothing", async () => {
+    const withdrawn = row("withdrawn");
+    vi.spyOn(requests, "peek").mockResolvedValue(row("waiting"));
+    const decided = vi
+      .spyOn(requests, "decide")
+      .mockResolvedValue({ decided: false, request: withdrawn });
+    const claim = vi.spyOn(requests, "claim").mockResolvedValue(false);
+    const get = vi.spyOn(requests, "get").mockResolvedValue(withdrawn);
+
+    const answer = await decide(handlers(), true);
+
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toMatchObject({
+      code: "CONFLICT",
+      message: "This approval request is withdrawn, so it can't be approved.",
+    });
+    expect(decided).toHaveBeenCalledTimes(1);
+    expect(claim).not.toHaveBeenCalled();
+    expect(get).not.toHaveBeenCalled();
   });
 });

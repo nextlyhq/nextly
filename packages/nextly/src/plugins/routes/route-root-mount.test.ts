@@ -166,6 +166,29 @@ describe("where a plugin route answers", () => {
     expect(reg.match("GET", "/items/42", "root")?.pluginName).toBe("@acme/two");
   });
 
+  it("registers a root route under /_site/, which withNextly forwards to the handler", () => {
+    // Nothing in core answers `/_site/` first, so a route there is reached:
+    // registered, not refused, and matched in the root pass.
+    const routes = collectPluginRoutes([
+      {
+        name: "@acme/site-files",
+        contributes: {
+          routes: [route({ mount: "root", path: "/_site/:file" })],
+        },
+      },
+    ] as never);
+    expect(routes).toHaveLength(1);
+    const reg = new PluginRouteRegistry();
+    reg.register(
+      "@acme/site-files",
+      route({ mount: "root", path: "/_site/:file" }),
+      ctx
+    );
+    expect(reg.match("GET", "/_site/fonts.abc123.css", "root")?.params).toEqual(
+      { file: "fonts.abc123.css" }
+    );
+  });
+
   it("refuses a root route the request pipeline never reaches", () => {
     // `/auth` is handed to the auth router, which answers its own 404 rather
     // than falling through, and `/plugins` belongs to the namespaced pass. A

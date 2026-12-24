@@ -198,6 +198,9 @@ export const ROUTES = {
   // Activity log: every row of the activity and security records the reader
   // may see, newest first, with its filters kept in the address.
   SETTINGS_ACTIVITY_LOG: "/admin/settings/activity-log",
+  // Plugin emails: the emails plugins may send the site's owners, each
+  // turned off or on by an owner. Owners only.
+  SETTINGS_PLUGIN_EMAILS: "/admin/settings/plugin-emails",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

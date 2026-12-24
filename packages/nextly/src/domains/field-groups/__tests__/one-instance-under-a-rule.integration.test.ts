@@ -21,6 +21,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   number,
   text,
 } from "../../../config";
@@ -38,6 +39,28 @@ import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const VERSIONS = "nextly_versions";
 const PEOPLE = ["refused", "allowed"] as const;
+/**
+ * How a language's held text of a one-instance field group is stored: by field name at the
+ * instance's top level, as the release before the instance-id keys stored it, or keyed by the id
+ * of the instance it was written for (`heldOverlayOf`), as this one does.
+ */
+const HELD_SHAPES = ["by field name", "by instance id"] as const;
+type HeldShape = (typeof HELD_SHAPES)[number];
+/** A held text keyed by its instance's id: one key, an id, over a record of the texts. */
+const keyedByInstance = (value: unknown): [string, Doc] | undefined => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const entries = Object.entries(value as Doc);
+  if (entries.length !== 1) return undefined;
+  const [[key, texts]] = entries;
+  return /^[0-9a-f-]{36}$/i.test(key) &&
+    texts !== null &&
+    typeof texts === "object" &&
+    !Array.isArray(texts)
+    ? [key, texts as Doc]
+    : undefined;
+};
 type Person = (typeof PEOPLE)[number];
 const published = { status: "published" };
 
@@ -73,7 +96,7 @@ describeEachDialect("one instance under an update rule", dialect => {
         text({ name: "title" }),
         fieldGroup({
           name: "lead",
-          components: ["quote", "note"],
+          components: ["quote", "note", "card"],
           ...(rule === "the whole field" ? { access } : {}),
         }),
       ],
@@ -93,6 +116,43 @@ describeEachDialect("one instance under an update rule", dialect => {
           ],
         }),
         defineFieldGroup({ slug: "note", fields: [text({ name: "words" })] }),
+        // Its own defaults, which a new instance takes.
+        defineFieldGroup({
+          slug: "card",
+          fields: [
+            text({ name: "words" }),
+            text({ name: "kind", required: true, defaultValue: "plain" }),
+            text({ name: "tone", defaultValue: "calm" }),
+            // A field group held inline, in a group of the card's.
+            group({
+              name: "extras",
+              fields: [fieldGroup({ name: "badge", component: "badge" })],
+            }),
+            // A field group placed directly in the card: stored in a table of its own, under it.
+            fieldGroup({ name: "seal", component: "badge" }),
+          ],
+        }),
+        // Its label is set by whoever may create one: the refused person may change it, not set it.
+        defineFieldGroup({
+          slug: "badge",
+          fields: [
+            text({
+              name: "label",
+              access: {
+                create: ({ user }: { user?: { id?: string } | null }) =>
+                  user?.id !== "refused",
+              },
+            }),
+            // Set once by whoever creates it, then kept from the refused person.
+            text({
+              name: "sealed",
+              access: {
+                update: ({ user }: { user?: { id?: string } | null }) =>
+                  user?.id !== "refused",
+              },
+            }),
+          ],
+        }),
       ],
       collections: [defineCollection({ slug: "pages", ...options })],
       singles: [defineSingle({ slug: "home", ...options })],
@@ -178,9 +238,15 @@ describeEachDialect("one instance under an update rule", dialect => {
       );
     /**
      * The waiting change as an earlier release stored it for a person a rule refused: without the
-     * values of `names`, in whichever part holds them. Answers how many there were to leave out.
+     * values of `names`, in whichever part holds them, and a language's held text in `shape`: by
+     * field name at the instance's top level, as the release before instance-id keys wrote it, or
+     * keyed by its instance's id, as this release writes it. Answers how many there were to leave
+     * out.
      */
-    const leaveOut = async (names: readonly string[]) => {
+    const leaveOut = async (
+      names: readonly string[],
+      shape: HeldShape = "by instance id"
+    ) => {
       const held = (
         await t!.adapter.select<{
           id: string;
@@ -192,16 +258,18 @@ describeEachDialect("one instance under an update rule", dialect => {
       for (const { id, snapshot } of held) {
         const { lead, ...others } = parsed(snapshot);
         if (lead === undefined) continue;
+        // A language's held text is keyed by its instance's id; the shared part's values are not.
+        const keyed = keyedByInstance(lead);
+        const values = keyed ? keyed[1] : (one(lead) ?? {});
         const rest = Object.fromEntries(
-          Object.entries(one(lead) ?? {}).filter(
-            ([name]) => !names.includes(name)
-          )
+          Object.entries(values).filter(([name]) => !names.includes(name))
         );
-        dropped +=
-          Object.keys(one(lead) ?? {}).length - Object.keys(rest).length;
+        dropped += Object.keys(values).length - Object.keys(rest).length;
+        const written =
+          keyed && shape === "by instance id" ? { [keyed[0]]: rest } : rest;
         await t!.adapter.update(
           VERSIONS,
-          { snapshot: { ...others, lead: rest } },
+          { snapshot: { ...others, lead: written } },
           { and: [{ column: "id", op: "=", value: id }] }
         );
       }
@@ -263,6 +331,203 @@ describeEachDialect("one instance under an update rule", dialect => {
           expect(await shown("de")).toEqual(live("de"));
         }
       );
+
+      // Removing an instance removes it in every language: one a change holds without its id is
+      // still the live instance, whose guarded value in another language a removal would take.
+      it.each([
+        ["clearing the field", null],
+        ["putting another kind there", { _componentType: "note", words: "n" }],
+      ])(
+        "keeps the instance in every language where the refused person removes it by %s after a save that left the id out",
+        async (_how, removal) => {
+          const { by, at, path, ok, save, publish, shown, live } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en", "de"]
+          );
+          // A guarded value held in German alone: the shared number and the English text emptied.
+          await ok(save("allowed", { shut: null, pin: null }, published));
+          const { lead } = await ok(
+            by.refused.send("GET", at(path, "en", "&draft=1"))
+          );
+          const { id: _stored, shut: _shut, pin: _pin, ...held } = one(lead)!;
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: { ...held, words: "new" },
+              _overwrite: true,
+            })
+          );
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: removal,
+              _overwrite: true,
+            })
+          );
+          await ok(publish("allowed"));
+          expect(await shown("de")).toEqual(live("de", { pin: null }));
+          expect((await shown()).shut).toBeNull();
+        }
+      );
+
+      // A new instance put in place of the stored one is judged by its update rules, and what it
+      // holds inline is new with it: judged by its create rules, as the save that writes it judges.
+      it("judges what a replacement holds inline as created, in a held change", async () => {
+        const { by, at, path, ok, save, publish } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        await ok(save("allowed", { shut: null, pin: null }, published));
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: {
+              id: randomUUID(),
+              _componentType: "card",
+              words: "switched",
+              // Given, as a held save checks a new instance's required fields as sent.
+              kind: "plain",
+              extras: { badge: { label: "Fake" } },
+            },
+            _overwrite: true,
+          })
+        );
+        await ok(publish("allowed"));
+        const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+        const extras = one(lead)?.extras as
+          | { badge?: { label?: unknown } }
+          | undefined;
+        expect(one(lead)?._componentType).toBe("card");
+        // The replacement itself landed, with its own values.
+        expect(one(lead)?.words).toBe("switched");
+        expect(typeof extras).toBe("object");
+        expect(extras?.badge?.label ?? null).toBeNull();
+      });
+
+      // What a replacement holds inline is judged as created with it and, as the stored instance's
+      // values are, by its update rules: a value set once and then kept from the refused person is
+      // not set by replacing an instance where it is empty.
+      it.each([false, true])(
+        "keeps an inline value its update rule refuses out of a replacement, drafts: %s",
+        async drafts => {
+          const { by, at, path, ok, publish } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en"],
+            drafts
+          );
+          // A card is live, its inline badge's sealed value empty.
+          await ok(
+            by.allowed.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "first card",
+                kind: "plain",
+                extras: { badge: {} },
+              },
+              ...(drafts ? published : {}),
+              _overwrite: true,
+            })
+          );
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "switched",
+                kind: "plain",
+                extras: { badge: { sealed: "Fake" } },
+              },
+              _overwrite: true,
+            })
+          );
+          if (drafts) await ok(publish("allowed"));
+          const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+          const extras = one(lead)?.extras as
+            | { badge?: { sealed?: unknown } }
+            | undefined;
+          // A card stands there, and its sealed value is still empty.
+          expect(one(lead)?._componentType).toBe("card");
+          expect(typeof extras).toBe("object");
+          expect(extras?.badge?.sealed ?? null).toBeNull();
+        }
+      );
+
+      // A field group stored in a table of its own under a replacement is a new row with it, and is
+      // judged by its update rules too, as what the replacement holds inline is.
+      it.each([false, true])(
+        "keeps a nested field group's value its update rule refuses out of a replacement, drafts: %s",
+        async drafts => {
+          const { by, at, path, ok, publish } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en"],
+            drafts
+          );
+          // A card is live, with no nested badge: nothing of it is kept from the refused person, so
+          // replacing it removes nothing they may not change.
+          await ok(
+            by.allowed.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "first card",
+                kind: "plain",
+              },
+              ...(drafts ? published : {}),
+              _overwrite: true,
+            })
+          );
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: {
+                id: randomUUID(),
+                _componentType: "card",
+                words: "switched",
+                kind: "plain",
+                seal: { sealed: "Fake" },
+              },
+              _overwrite: true,
+            })
+          );
+          if (drafts) await ok(publish("allowed"));
+          const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+          // The replacement landed, and its nested badge's sealed value is still empty.
+          expect(one(lead)).toMatchObject({
+            _componentType: "card",
+            words: "switched",
+          });
+          expect(one(one(lead)?.seal)?.sealed ?? null).toBeNull();
+        }
+      );
+
+      // Put in place of the stored instance, a new instance of another kind is still a new row:
+      // it takes its kind's defaults, whoever saves it.
+      it("fills the defaults of another kind put in place of the instance", async () => {
+        const { by, at, path, ok } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage,
+          ["en"],
+          false
+        );
+        await ok(
+          by.allowed.send("PATCH", at(path, "en"), {
+            lead: { _componentType: "card", words: "switched" },
+            _overwrite: true,
+          })
+        );
+        const { lead } = await ok(by.allowed.send("GET", at(path, "en")));
+        expect(one(lead)).toMatchObject({
+          _componentType: "card",
+          words: "switched",
+          kind: "plain",
+          tone: "calm",
+        });
+      });
 
       // No change waits here: the save itself goes live, and leaves out what isn't theirs to change.
       it.each([
@@ -328,6 +593,195 @@ describeEachDialect("one instance under an update rule", dialect => {
         }
       );
 
+      // A save that sends the instance without its id leaves a change that holds it so: the next
+      // save of it, without its id too, is still of the stored instance, judged by its update
+      // rules against the live rows, as its publish is.
+      it("keeps a guarded value the refused person sends after a save that left the id out", async () => {
+        const { by, at, path, ok, publish, shown, live } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        const { lead } = await ok(
+          by.refused.send("GET", at(path, "en", "&draft=1"))
+        );
+        const { id: _stored, shut: _shut, pin: _pin, ...held } = one(lead)!;
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: { ...held, words: "new" },
+            _overwrite: true,
+          })
+        );
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: { _componentType: "quote", words: "new", shut: "Fake" },
+            _overwrite: true,
+          })
+        );
+        const after = live("en", { words: "new" });
+        expect(await shown("en", true)).toEqual(after);
+
+        await ok(publish("allowed"));
+        expect(await shown()).toEqual(after);
+      });
+
+      // A field holding one instance replaces it in place, whatever id or kind it is sent as: the
+      // instance put there is the field's one, judged by its update rules as the stored one is.
+      it.each(
+        [
+          ["with an id of its own", ["quote"]],
+          ["by another kind, then its own again", ["note", "quote"]],
+        ].flatMap(([how, kinds]) =>
+          [false, true].map(drafts => ({
+            how,
+            kinds: kinds as string[],
+            drafts,
+          }))
+        )
+      )(
+        "keeps a guarded value empty where the refused person replaces the instance $how, drafts: $drafts",
+        async ({ kinds, drafts }) => {
+          const { by, at, path, ok, save, publish, shown, live } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage,
+            ["en"],
+            drafts
+          );
+          const emptied = { shut: null, pin: null };
+          await ok(save("allowed", emptied, drafts ? published : {}));
+          for (const each of kinds) {
+            await ok(
+              by.refused.send("PATCH", at(path, "en"), {
+                lead: {
+                  id: randomUUID(),
+                  _componentType: each,
+                  words: "new",
+                  ...(each === "quote" ? { shut: "Fake" } : {}),
+                },
+                _overwrite: true,
+              })
+            );
+          }
+          // Held, the change is put live by somebody who may set the value.
+          if (drafts) await ok(publish("allowed"));
+          expect(await shown()).toEqual(
+            live("en", { words: "new", ...emptied })
+          );
+        }
+      );
+
+      // A removal its guarded value refuses keeps the instance as the held change holds it: what
+      // the change already edited in the instance stays, and only the guarded value is the live one.
+      it("keeps the held change's edits where its removal is refused", async () => {
+        const { by, at, path, ok, save, shown, live } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        await ok(save("refused", { words: "edited" }));
+        expect(await shown("en", true)).toEqual(
+          live("en", { words: "edited" })
+        );
+        await ok(
+          by.refused.send("PATCH", at(path, "en"), {
+            lead: null,
+            _overwrite: true,
+          })
+        );
+        expect(await shown("en", true)).toEqual(
+          live("en", { words: "edited" })
+        );
+      });
+
+      // The held change's edits stay through what follows: the guarded value sent back changed, and
+      // a publish, by somebody allowed or by the refused person themselves.
+      it.each(["allowed", "refused"] as const)(
+        "keeps the held change's edits through a publish by the %s person",
+        async publisher => {
+          const { by, at, path, ok, save, publish, shown, live } = await boot(
+            kind,
+            "a field inside",
+            perLanguageStorage
+          );
+          await ok(save("refused", { words: "edited" }));
+          await ok(
+            by.refused.send("PATCH", at(path, "en"), {
+              lead: null,
+              _overwrite: true,
+            })
+          );
+          // Sent back, changed where its rule refuses: still the held value.
+          await ok(save("refused", { shut: "Fake" }));
+          expect(await shown("en", true)).toEqual(
+            live("en", { words: "edited" })
+          );
+          await ok(publish(publisher));
+          expect(await shown()).toEqual(live("en", { words: "edited" }));
+        }
+      );
+
+      // A field group stored in its own table inside the instance is kept the same way: cleared, its
+      // guarded value keeps it, as the held change holds it.
+      it("keeps the held change's edits to a nested field group whose removal is refused", async () => {
+        const { by, at, path, ok } = await boot(
+          kind,
+          "a field inside",
+          perLanguageStorage
+        );
+        const readSeal = async (waiting: boolean) => {
+          const { lead } = await ok(
+            by.allowed.send("GET", at(path, "en", waiting ? "&draft=1" : ""))
+          );
+          const { label, sealed } = (one(one(lead)?.seal) ?? {}) as Doc;
+          return { label: label ?? null, sealed: sealed ?? null };
+        };
+        const card = async (person: "allowed" | "refused", seal: unknown) => {
+          const { lead } = await ok(
+            by[person].send("GET", at(path, "en", "&draft=1"))
+          );
+          const { id } = one(lead) ?? {};
+          return ok(
+            by[person].send("PATCH", at(path, "en"), {
+              lead: {
+                id,
+                _componentType: "card",
+                words: "a card",
+                kind: "plain",
+                seal,
+              },
+              ...(person === "allowed" ? published : {}),
+              _overwrite: true,
+            })
+          );
+        };
+        // A card whose nested badge holds a sealed value, live.
+        await ok(
+          by.allowed.send("PATCH", at(path, "en"), {
+            lead: {
+              id: randomUUID(),
+              _componentType: "card",
+              words: "a card",
+              kind: "plain",
+              seal: { label: "first", sealed: "kept" },
+            },
+            ...published,
+            _overwrite: true,
+          })
+        );
+        const { lead } = await ok(
+          by.refused.send("GET", at(path, "en", "&draft=1"))
+        );
+        const seal = one(one(lead)?.seal) as Doc;
+        // The refused person edits the badge in a held change, then clears it.
+        await card("refused", { ...seal, label: "edited" });
+        await card("refused", null);
+        expect(await readSeal(true)).toEqual({
+          label: "edited",
+          sealed: "kept",
+        });
+      });
+
       it("stays empty where somebody who may change it emptied it", async () => {
         const { ok, save, publish, shown, live } = await boot(
           kind,
@@ -349,9 +803,11 @@ describeEachDialect("one instance under an update rule", dialect => {
   describe.each(["entry", "Single"])(
     "in a change of a %s an earlier release held",
     kind => {
-      it.each(PEOPLE)(
-        "is shown and goes live as it is live, published by the %s person from the form",
-        async person => {
+      it.each(
+        HELD_SHAPES.flatMap(shape => PEOPLE.map(person => ({ shape, person })))
+      )(
+        "is shown and goes live as it is live, published by the $person person from the form (held text $shape)",
+        async ({ shape, person }) => {
           const { ok, save, shown, live, leaveOut } = await boot(
             kind,
             "a field inside",
@@ -362,7 +818,7 @@ describeEachDialect("one instance under an update rule", dialect => {
           await ok(save("allowed", { pin: 7 }));
           await ok(save("refused", { words: "new" }));
           // What makes this the earlier release's change: both values were there to leave out.
-          expect(await leaveOut(["shut", "pin"])).toBe(2);
+          expect(await leaveOut(["shut", "pin"], shape)).toBe(2);
 
           expect(await shown("en", true)).toEqual(live("en", { words: "new" }));
           expect(await shown("de", true)).toEqual(live("de"));
