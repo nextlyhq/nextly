@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The admin's collections list stops a selection at 500, the most collections one delete takes, and says so: the bar reads "500 collections selected, the most you can delete at a time", and a click that would add more warns "You can delete up to 500 collections at a time". The list used to allow 1,000, and the server refused such a delete whole. The number is `COLLECTION_DELETE_LIMIT`, exported from `nextly/config`, which the delete endpoint and the list both read.
+The admin's collections list stops a selection at 500, the most collections one delete takes, and says so: the bar reads "500 selected, the most you can delete at a time", and a click that would add more warns "You can delete up to 500 collections at a time". The list used to allow 1,000, and the server refused such a delete whole. The number is `COLLECTION_DELETE_LIMIT`, exported from `nextly/config`, which the delete endpoint and the list both read.
