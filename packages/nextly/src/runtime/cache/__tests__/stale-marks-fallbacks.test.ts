@@ -211,6 +211,45 @@ describe("a refused stale record", () => {
     expect(logged("cache-tag-stale-mark-expired-at-once")).toHaveLength(1);
   });
 
+  it("never lengthens a window a newer mark from another instance set", async () => {
+    const marks = memoryStaleMarks();
+    marks.record.mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    // This instance's "max" is refused.
+    await useCacheHandler.updateTags(["posts"], MAX);
+    vi.advanceTimersByTime(500);
+    // Another instance marks the tag with a ten-second window after it.
+    marks.markElsewhere("posts", 10_000);
+    const newer = marks.rows.get("posts");
+    // The refused "max" is retried after that newer mark.
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(marks.record.mock.calls.length).toBe(2);
+    expect(marks.rows.get("posts")?.staleExpiresAt).toBe(newer?.staleExpiresAt);
+  });
+
+  it("retries two refused marks of a tag with the later one's window, as marks join", async () => {
+    const marks = memoryStaleMarks();
+    marks.record
+      .mockRejectedValueOnce(new Error("deadlock detected"))
+      .mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["posts"], { expire: 600 });
+    vi.advanceTimersByTime(100);
+    const laterAt = Date.now();
+    await useCacheHandler.updateTags(["posts"], { expire: 3600 });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    // The later mark set the end, as it would have had both been recorded.
+    expect(marks.rows.get("posts")?.staleExpiresAt).toBe(laterAt + 3_600_000);
+  });
+
   it("is expired at once instead once it has been refused for longer than the retries' bound", async () => {
     const ledger = memoryLedger();
     const marks = memoryStaleMarks();

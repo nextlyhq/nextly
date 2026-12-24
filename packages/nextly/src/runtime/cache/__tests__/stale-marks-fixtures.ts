@@ -60,20 +60,27 @@ export function memoryLedger(skewMs = 0) {
 export function memoryStaleMarks(skewMs = 0, lagMs = 0) {
   const rows = new Map<string, StaleMark>();
   const now = () => Date.now() + skewMs;
-  const record = vi.fn(async (tags: readonly string[], windowMs: number) => {
-    const at = now();
-    for (const tag of tags) {
-      rows.set(
-        tag,
-        mergeStaleMark(
-          rows.get(tag),
-          at,
-          Math.min(windowMs, STALE_WINDOW_CAP_MS)
-        )
-      );
+  const record = vi.fn(
+    async (
+      tags: readonly string[],
+      windowMs: number,
+      options?: { retried?: boolean }
+    ) => {
+      const at = now();
+      for (const tag of tags) {
+        rows.set(
+          tag,
+          mergeStaleMark(
+            rows.get(tag),
+            at,
+            Math.min(windowMs, STALE_WINDOW_CAP_MS),
+            options
+          )
+        );
+      }
+      return true;
     }
-    return true;
-  });
+  );
   const marksOf = vi.fn(
     async (
       tags: readonly string[]

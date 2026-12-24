@@ -1156,8 +1156,9 @@ async function recordStale(
   if (view.ledger === undefined || marks === undefined) return "no-store";
   let failure: unknown;
   try {
+    // A retry is recorded as one: it never lengthens a newer mark's window.
     const answer = await withinLedgerBound(view, "record", () =>
-      marks.record(tags, windowMs)
+      marks.record(tags, windowMs, { retried: again })
     );
     if (answer === true) return "recorded";
     if (answer === false) return "no-table";

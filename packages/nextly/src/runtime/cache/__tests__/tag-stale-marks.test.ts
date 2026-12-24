@@ -51,6 +51,19 @@ describe("a new stale mark joining a tag's row", () => {
     expect(mergeStaleMark(mark(100, 1000), 200, 100)).toEqual(mark(200, 300));
   });
 
+  it("never lengthens an open window by a retried mark, but shortens it or starts afresh once it has ended", () => {
+    const retried = { retried: true };
+    expect(mergeStaleMark(mark(100, 1000), 200, 5000, retried)).toEqual(
+      mark(200, 1000)
+    );
+    expect(mergeStaleMark(mark(100, 1000), 200, 100, retried)).toEqual(
+      mark(200, 300)
+    );
+    expect(mergeStaleMark(mark(100, 200), 300, 50, retried)).toEqual(
+      mark(300, 350, 100)
+    );
+  });
+
   it("never moves the stale point back, nor the end, for a mark stamped by a clock that stepped back", () => {
     expect(mergeStaleMark(mark(500, 1000), 400, 100)).toEqual(mark(500, 1000));
     expect(mergeStaleMark(mark(500, 1000), 400, 5000)).toEqual(mark(500, 1000));
@@ -105,26 +118,34 @@ describe("the MySQL upsert of a stale mark", () => {
   // the MySQL integration test holds what the database makes of it.
   beforeAll(() => loadDialectTables("mysql"));
 
-  it("sets gone_before, then stale_expires_at, then stale_at", async () => {
-    const statements: string[] = [];
-    const db = drizzle(async (query: string) => {
-      statements.push(query);
-      // The clock read: the database's time, and how many rows exist.
-      return { rows: query.startsWith("select") ? [[1_000, 1]] : [] };
-    });
-    const marks = createTagStaleMarks({
-      getCapabilities: () => ({ dialect: "mysql" }),
-      getDrizzle: <T>() => db as T,
-      tableExists: async () => true,
-    });
+  it.each([
+    ["a mark", false],
+    ["a retried mark", true],
+  ])(
+    "sets gone_before, then stale_expires_at, then stale_at, for %s",
+    async (_name, retried) => {
+      const statements: string[] = [];
+      const db = drizzle(async (query: string) => {
+        statements.push(query);
+        // The clock read: the database's time, and how many rows exist.
+        return { rows: query.startsWith("select") ? [[1_000, 1]] : [] };
+      });
+      const marks = createTagStaleMarks({
+        getCapabilities: () => ({ dialect: "mysql" }),
+        getDrizzle: <T>() => db as T,
+        tableExists: async () => true,
+      });
 
-    await expect(marks.record(["posts"], 60_000)).resolves.toBe(true);
+      await expect(marks.record(["posts"], 60_000, { retried })).resolves.toBe(
+        true
+      );
 
-    const upsert = statements.find(query => query.startsWith("insert")) ?? "";
-    const set = upsert.slice(upsert.indexOf("on duplicate key update"));
-    const at = (column: string) => set.indexOf(`\`${column}\` =`);
-    expect(at("gone_before")).toBeGreaterThan(-1);
-    expect(at("gone_before")).toBeLessThan(at("stale_expires_at"));
-    expect(at("stale_expires_at")).toBeLessThan(at("stale_at"));
-  });
+      const upsert = statements.find(query => query.startsWith("insert")) ?? "";
+      const set = upsert.slice(upsert.indexOf("on duplicate key update"));
+      const at = (column: string) => set.indexOf(`\`${column}\` =`);
+      expect(at("gone_before")).toBeGreaterThan(-1);
+      expect(at("gone_before")).toBeLessThan(at("stale_expires_at"));
+      expect(at("stale_expires_at")).toBeLessThan(at("stale_at"));
+    }
+  );
 });

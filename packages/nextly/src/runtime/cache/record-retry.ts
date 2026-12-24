@@ -32,7 +32,11 @@ import {
   recordStaleMarksAgain,
   refusalLanded,
 } from "./tag-expiry-view";
-import { staleWindowMs } from "./tag-stale-marks";
+import {
+  mergeStaleMark,
+  staleWindowMs,
+  type StaleMark,
+} from "./tag-stale-marks";
 
 /** The first wait before a retry, doubled after each failure. */
 export const FIRST_RETRY_DELAY_MS = 1_000;
@@ -53,12 +57,13 @@ export const READ_RETRY_WAIT_MS = 1_000;
 export const STALE_MARK_RETRY_MS = 60_000;
 
 /**
- * A refused stale mark kept for a retry: when its window ends and when it was
- * first refused, both on this process's clock. The end, not the window's
- * length, so a retry records only what is left of it.
+ * A refused stale mark kept for a retry: the mark as made, on this process's
+ * clock, joined to any refused before it as marks join (`mergeStaleMark`),
+ * and when it was first refused. The mark keeps its window's end, so a retry
+ * records only what is left of it.
  */
 interface HeldStaleMark {
-  until: number;
+  mark: StaleMark;
   since: number;
 }
 
@@ -126,8 +131,8 @@ export function holdFailedRecord(tags: string[]): void {
 /**
  * Keeps `tags`, whose stale mark the stale marks refused, and starts retrying
  * them as a mark whose window, as `expireSeconds` asks for it, began at
- * `markedAt`. A tag already kept keeps its first refusal and the earlier
- * window's end, as two marks join while the first window is open.
+ * `markedAt`. A tag already kept keeps its first refusal, and the two marks
+ * join by the one rule marks join by: the later one sets the window's end.
  */
 export function holdFailedStaleMark(
   tags: readonly string[],
@@ -137,13 +142,13 @@ export function holdFailedStaleMark(
   const retry = state();
   retry.staleMarks ??= new Map();
   const now = Date.now();
-  const until = markedAt + staleWindowMs(expireSeconds);
+  const windowMs = staleWindowMs(expireSeconds);
   for (const tag of tags) {
     const held = retry.staleMarks.get(tag);
     // A new object every time: a retry tells by identity whether the mark it
     // recorded is still the one kept, or a newer refusal has replaced it.
     retry.staleMarks.set(tag, {
-      until: Math.min(held?.until ?? Infinity, until),
+      mark: mergeStaleMark(held?.mark, markedAt, windowMs),
       since: held?.since ?? now,
     });
   }
@@ -234,8 +239,10 @@ function forgetRecorded(
 /**
  * The kept stale marks still to retry, by when each one's window ends, and
  * those to expire at once: refused for longer than
- * {@link STALE_MARK_RETRY_MS}, or whose window has already ended, which as a
- * mark would make the entries it covers gone anyway.
+ * {@link STALE_MARK_RETRY_MS}; whose window has already ended, which as a
+ * mark would make the entries it covers gone anyway; or holding an earlier
+ * refused window that ended before the later mark, whose gone entries a
+ * retried window cannot carry.
  */
 function sortHeldStaleMarks(
   held: ReadonlyMap<string, HeldStaleMark>,
@@ -243,14 +250,19 @@ function sortHeldStaleMarks(
 ): { byWindowEnd: Map<number, string[]>; expireAtOnce: string[] } {
   const byWindowEnd = new Map<number, string[]>();
   const expireAtOnce: string[] = [];
-  for (const [tag, mark] of held) {
-    if (now - mark.since >= STALE_MARK_RETRY_MS || mark.until <= now) {
+  for (const [tag, { mark, since }] of held) {
+    const until = mark.staleExpiresAt;
+    if (
+      now - since >= STALE_MARK_RETRY_MS ||
+      until <= now ||
+      mark.goneBefore > 0
+    ) {
       expireAtOnce.push(tag);
       continue;
     }
-    const tags = byWindowEnd.get(mark.until) ?? [];
+    const tags = byWindowEnd.get(until) ?? [];
     tags.push(tag);
-    byWindowEnd.set(mark.until, tags);
+    byWindowEnd.set(until, tags);
   }
   return { byWindowEnd, expireAtOnce };
 }

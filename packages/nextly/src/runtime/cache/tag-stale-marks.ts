@@ -99,26 +99,36 @@ export function staleWindowMs(expireSeconds: number): number {
  * as it is. A window that had ended before the mark keeps its entries gone
  * for good, which `goneBefore` holds, and the new window starts afresh.
  *
+ * A `retried` mark is one refused earlier and recorded only now, so it is
+ * not the latest mark whatever its time: it keeps or shortens an open
+ * window's end, never lengthens one a newer mark set, and starts its own only
+ * once that window has ended.
+ *
  * The upsert in {@link createTagStaleMarks} applies this same rule in SQL; a
  * process applies it here to its own marks.
  */
 export function mergeStaleMark(
   existing: StaleMark | undefined,
   at: number,
-  windowMs: number
+  windowMs: number,
+  options?: { retried?: boolean }
 ): StaleMark {
   const staleExpiresAt = at + windowMs;
   if (existing === undefined) {
     return { staleAt: at, staleExpiresAt, goneBefore: 0 };
   }
+  const ended = existing.staleExpiresAt <= at;
+  const latest =
+    at >= existing.staleAt ? staleExpiresAt : existing.staleExpiresAt;
   return {
     staleAt: Math.max(existing.staleAt, at),
     staleExpiresAt:
-      at >= existing.staleAt ? staleExpiresAt : existing.staleExpiresAt,
-    goneBefore:
-      existing.staleExpiresAt <= at
-        ? Math.max(existing.goneBefore, existing.staleAt)
-        : existing.goneBefore,
+      options?.retried === true && !ended
+        ? Math.min(existing.staleExpiresAt, staleExpiresAt)
+        : latest,
+    goneBefore: ended
+      ? Math.max(existing.goneBefore, existing.staleAt)
+      : existing.goneBefore,
   };
 }
 
@@ -174,11 +184,16 @@ export interface TagStaleMarks {
   /**
    * Mark `tags` stale now, on the database's clock, with a window of
    * `windowMs` (capped at {@link STALE_WINDOW_CAP_MS}), joined to each tag's
-   * mark by {@link mergeStaleMark}. Resolves `true` once written, or `false`,
-   * writing nothing, while the table does not exist. Throws when the database
-   * refuses the write, so the caller can keep the tags and retry.
+   * mark by {@link mergeStaleMark}, as a `retried` mark when it is a retry of
+   * a refused one. Resolves `true` once written, or `false`, writing nothing,
+   * while the table does not exist. Throws when the database refuses the
+   * write, so the caller can keep the tags and retry.
    */
-  record(tags: readonly string[], windowMs: number): Promise<boolean>;
+  record(
+    tags: readonly string[],
+    windowMs: number,
+    options?: { retried?: boolean }
+  ): Promise<boolean>;
   /** Each of `tags`'s mark, read by key, or `undefined` while there is no table. */
   marksOf(tags: readonly string[]): Promise<TagStaleMarkLookup | undefined>;
   /**
@@ -239,7 +254,7 @@ export function createTagStaleMarks(
   );
 
   return {
-    async record(tags, windowMs) {
+    async record(tags, windowMs, options) {
       const unique = [...new Set(tags)];
       if (unique.length === 0) return true;
       if (!(await present())) return false;
@@ -284,30 +299,40 @@ export function createTagStaleMarks(
       // in the table's column order, not this object's, so that order is the
       // MySQL table's (`schemas/cache-tag-stale-marks/mysql.ts` declares the
       // columns so).
+      // A retried mark keeps or shortens an open window's end, and starts
+      // its own once it has ended; any other sets it when it comes at or
+      // after the row's stale point (`mergeStaleMark`).
+      const retried = options?.retried === true;
       if (dialect === "mysql") {
         const ended = sql`${table.staleExpiresAt} <= values(${table.staleAt})`;
         const later = sql`values(${table.staleAt}) >= ${table.staleAt}`;
         await insert.onDuplicateKeyUpdate({
           set: {
             goneBefore: sql`if(${ended}, greatest(${table.goneBefore}, ${table.staleAt}), ${table.goneBefore})`,
-            staleExpiresAt: sql`if(${later}, values(${table.staleExpiresAt}), ${table.staleExpiresAt})`,
+            staleExpiresAt: retried
+              ? sql`if(${ended}, values(${table.staleExpiresAt}), least(${table.staleExpiresAt}, values(${table.staleExpiresAt})))`
+              : sql`if(${later}, values(${table.staleExpiresAt}), ${table.staleExpiresAt})`,
             staleAt: sql`greatest(${table.staleAt}, values(${table.staleAt}))`,
           },
         });
       } else {
         // Every assignment reads the row as it was, on both. SQLite spells
-        // the two-argument greatest `max`.
+        // the two-argument greatest and least `max` and `min`.
         const greatest = (a: SQL | SQLWrapper, b: SQL | SQLWrapper): SQL =>
           dialect === "sqlite"
             ? sql`max(${a}, ${b})`
             : sql`greatest(${a}, ${b})`;
+        const least = (a: SQL | SQLWrapper, b: SQL | SQLWrapper): SQL =>
+          dialect === "sqlite" ? sql`min(${a}, ${b})` : sql`least(${a}, ${b})`;
         const ended = sql`${table.staleExpiresAt} <= excluded.stale_at`;
         const later = sql`excluded.stale_at >= ${table.staleAt}`;
         await insert.onConflictDoUpdate({
           target: table.id,
           set: {
             goneBefore: sql`case when ${ended} then ${greatest(table.goneBefore, table.staleAt)} else ${table.goneBefore} end`,
-            staleExpiresAt: sql`case when ${later} then excluded.stale_expires_at else ${table.staleExpiresAt} end`,
+            staleExpiresAt: retried
+              ? sql`case when ${ended} then excluded.stale_expires_at else ${least(table.staleExpiresAt, sql`excluded.stale_expires_at`)} end`
+              : sql`case when ${later} then excluded.stale_expires_at else ${table.staleExpiresAt} end`,
             staleAt: greatest(table.staleAt, sql`excluded.stale_at`),
           },
         });

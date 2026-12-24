@@ -104,7 +104,10 @@ describe.each(Object.entries(HANDLERS))(
         await handler.expire(["posts"], durations);
 
         expect(await handler.read("k")).toBe("stale");
-        expect(marks.record).toHaveBeenCalledWith(["posts"], windowMs);
+        // A first mark, not a retry: it sets the window's end.
+        expect(marks.record).toHaveBeenCalledWith(["posts"], windowMs, {
+          retried: false,
+        });
         expect(ledger.record).not.toHaveBeenCalled();
       }
     );

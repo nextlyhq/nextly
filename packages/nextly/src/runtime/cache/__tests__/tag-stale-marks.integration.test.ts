@@ -98,6 +98,26 @@ describeEachDialect("the cache tag stale marks", dialect => {
     expect(second?.staleExpiresAt).toBe((second?.staleAt ?? 0) + 60_000);
   });
 
+  it("never lengthens an open window by a retried mark, and lets one start its own once the window has ended", async () => {
+    await marks.record(["posts"], 1_000);
+    const newer = await markOf("posts");
+    await pause(20);
+    await marks.record(["posts"], 60_000, { retried: true });
+    const kept = await markOf("posts");
+
+    expect(kept?.staleAt).toBeGreaterThan(newer?.staleAt ?? Infinity);
+    expect(kept?.staleExpiresAt).toBe(newer?.staleExpiresAt);
+    expect(kept).toEqual(
+      mergeStaleMark(newer, kept?.staleAt ?? 0, 60_000, { retried: true })
+    );
+
+    await pause(1_100);
+    await marks.record(["posts"], 60_000, { retried: true });
+    const own = await markOf("posts");
+    expect(own?.staleExpiresAt).toBe((own?.staleAt ?? 0) + 60_000);
+    expect(own?.goneBefore).toBe(kept?.staleAt);
+  });
+
   it("shortens an open window to a later mark's shorter one", async () => {
     await marks.record(["posts"], 60_000);
     const first = await markOf("posts");
