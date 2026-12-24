@@ -61,6 +61,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "positional"
   | "plan"
   | "text"
+  | "switchedOff"
   | "secretInputs"
 >();
 

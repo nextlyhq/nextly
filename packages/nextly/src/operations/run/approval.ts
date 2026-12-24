@@ -55,6 +55,14 @@ export interface ApprovalQuestion {
   readonly door: Door;
   /** Who asked: a person, the deployment, or no one. */
   readonly caller: "person" | "deployment" | "none";
+  /**
+   * Whether the run is a clean-up (its access is `cleanup`): a retention pass that may run
+   * wherever its database settings reach, guarded by its own dry run and data-loss consent rather
+   * than by the database's production stamp. Left out, it is not one.
+   *
+   * @experimental
+   */
+  readonly cleanup?: boolean;
   /** This run's level: the declared one, raised by its input and target. */
   readonly level: RiskLevel;
   readonly effects: OperationEffects;
@@ -183,9 +191,10 @@ function answerFor(
 ): ApprovalAnswer {
   if (question.door === "local") {
     // The command line reaches this door only for a database on this
-    // machine: it refuses one elsewhere before anything is read
-    // (`operations/run/cli`), so the target is the person's own machine. The
-    // AI access setting doesn't reach the command line there.
+    // machine, or for a clean-up wherever its settings reach: it refuses any
+    // other run on a database elsewhere before anything is read
+    // (`operations/run/cli`). The AI access setting doesn't reach the
+    // command line there.
     return approvalAnswerOf(
       decide({
         operation: {
@@ -203,6 +212,7 @@ function answerFor(
         // data however it is reached; the address is never trusted for it.
         databaseStamp: database.stamp,
         productionDatabase: database.productionDatabase,
+        cleanup: question.cleanup === true,
       }),
       {
         command: question.operation.command,

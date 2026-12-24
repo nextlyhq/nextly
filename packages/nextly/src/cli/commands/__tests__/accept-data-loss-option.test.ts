@@ -2,10 +2,10 @@
  * Every command that can delete data takes the one consent: the
  * `--accept-data-loss` option, given alone or with targets, and the
  * `NEXTLY_ACCEPT_DATA_LOSS` variable. `prune`, `migrate:fresh`,
- * `webhooks:prune`, `permissions:cleanup` and `i18n:restore --purge` are
- * exercised further in their own files; this one holds each command to the
- * option, and checks how `plugins uninstall`, `db:sync` and `migrate:down`
- * read it.
+ * `permissions:cleanup` and `i18n:restore --purge` are exercised further in
+ * their own files, and `webhooks prune`, built from the operation list, in
+ * its operation's; this one holds each command to the option, and checks how
+ * `plugins uninstall`, `db:sync` and `migrate:down` read it.
  */
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,6 @@ import { registerMigrateFreshCommand } from "../migrate-fresh.command";
 import { createPermissionsCleanupCommand } from "../permissions-cleanup.command";
 import { registerPluginsCommand } from "../plugins.command";
 import { registerPruneCommand } from "../prune.command";
-import { registerWebhooksPruneCommand } from "../webhooks-prune.command";
 
 const uninstall = vi.hoisted(() => vi.fn(async () => {}));
 const install = vi.hoisted(() => vi.fn(async () => {}));
@@ -61,7 +60,6 @@ function program(): Command {
   registerMigrateFreshCommand(root);
   registerPruneCommand(root);
   registerPluginsCommand(root);
-  registerWebhooksPruneCommand(root);
   registerI18nRestoreCommand(root);
   root.addCommand(createPermissionsCleanupCommand());
   return root;
@@ -99,7 +97,6 @@ describe("--accept-data-loss on every command that deletes data", () => {
     [["prune"]],
     [["plugins", "install"]],
     [["plugins", "uninstall"]],
-    [["webhooks:prune"]],
     [["permissions:cleanup"]],
     [["i18n:restore"]],
   ])("%j takes it, alone or with targets", path => {

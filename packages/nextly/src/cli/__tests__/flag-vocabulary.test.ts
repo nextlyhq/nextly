@@ -194,6 +194,7 @@ const WRITES = [
   "users create",
   "users create-admin",
   "users:create-admin",
+  "webhooks prune",
   "webhooks:prune",
   "workflow:move-stranded",
 ];
@@ -245,6 +246,7 @@ const READS = [
   "trash",
   "trash list",
   "users",
+  "webhooks",
   "whoami",
   "workflow:stranded",
 ];

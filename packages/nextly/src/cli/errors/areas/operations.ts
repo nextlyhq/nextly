@@ -345,8 +345,10 @@ export function apiKeysNeedSignIn(command: readonly string[]): CliError {
 
 /** What each kind an operation may only be in Nextly's fixed set for declares, as a refusal says it. */
 const UNTRUSTED_KIND_WORDS: Readonly<
-  Record<"background-run" | "own-approval-requests", string>
+  Record<"background-run" | "own-approval-requests" | "cleanup", string>
 > = {
+  cleanup:
+    "is a clean-up that may run as no one on a database elsewhere (cleanup), and only Nextly's own clean-ups may",
   "background-run":
     "is judged on the background run it reads or steers (background-run), and only Nextly's own jobs operations may",
   "own-approval-requests":
@@ -360,11 +362,18 @@ const UNTRUSTED_KIND_WORDS: Readonly<
  */
 export function operationNotTrusted(
   command: readonly string[],
-  kind: "maintenance" | "project" | "background-run" | "own-approval-requests"
+  kind:
+    | "maintenance"
+    | "project"
+    | "background-run"
+    | "own-approval-requests"
+    | "cleanup"
 ): CliError {
   return new CliError("OPERATION_NOT_TRUSTED", {
     what:
-      kind === "background-run" || kind === "own-approval-requests"
+      kind === "background-run" ||
+      kind === "own-approval-requests" ||
+      kind === "cleanup"
         ? `\`${commandLine(command)}\` declares that it ${UNTRUSTED_KIND_WORDS[kind]}. Nothing was read or changed.`
         : `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
     why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",

@@ -124,6 +124,29 @@ function cutoffFor(now: Date, maxAgeMs: number | false): Date | null {
 }
 
 /**
+ * The instants a pass at `now` removes rows older than, per kind of row it
+ * removes: terminal deliveries, and events of each retention class. Null where
+ * that kind is kept forever. What a pass's record names, beside its counts.
+ */
+export interface PruneCutoffs {
+  deliveries: Date | null;
+  webhookEvents: Date | null;
+  auditEvents: Date | null;
+}
+
+/** The cut-offs of a pass at `now` under `policy` (`PruneCutoffs`). */
+export function pruneCutoffs(
+  now: Date,
+  policy: ResolvedWebhookRetentionConfig
+): PruneCutoffs {
+  return {
+    deliveries: cutoffFor(now, policy.deliveriesMaxAgeMs),
+    webhookEvents: cutoffFor(now, windowForClass(policy, "webhook")),
+    auditEvents: cutoffFor(now, windowForClass(policy, "audit")),
+  };
+}
+
+/**
  * Whether any endpoint could ever receive an event.
  *
  * With no enabled endpoint there is nothing to fan out to, so `fanned_out_at`

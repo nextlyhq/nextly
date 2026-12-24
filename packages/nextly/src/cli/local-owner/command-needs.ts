@@ -3,7 +3,7 @@
  * them, so the gate can refuse a person who may not before the command reads or writes anything.
  *
  * A system permission is the grant the admin's own route asks for the same work, taken from the
- * one policy both read (`SYSTEM_WRITE_POLICY`, `WEBHOOK_DRAIN_GRANT`), so the two never disagree;
+ * one policy both read (`SYSTEM_WRITE_POLICY`), so the two never disagree;
  * a collection's or a Single's is asked through the access gate, its code-defined rule included
  * (`permitted.ts`). The two workflow
  * commands are judged per collection and Single by the commands themselves, since what they may
@@ -21,7 +21,6 @@
  */
 import {
   SYSTEM_WRITE_POLICY,
-  WEBHOOK_DRAIN_GRANT,
   type SystemPermission,
 } from "../../domains/auth/system-write-policy";
 import type { AccessOperation } from "../../services/access/types";
@@ -124,8 +123,6 @@ export const COMMAND_NEEDS: Readonly<
   "trash empty": () => [],
   "trash list": () => [],
   "trash restore": () => [],
-  // The retention pass the admin's drain route runs, held to that route's grant.
-  "webhooks:prune": () => [system(WEBHOOK_DRAIN_GRANT)],
   // Judged per collection and Single by the commands themselves.
   "workflow:move-stranded": () => [],
   "workflow:stranded": () => [],

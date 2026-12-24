@@ -26,6 +26,7 @@ import { defineCollection, text } from "../../config";
 import { createAdapter } from "../../database/factory";
 import { ensureI18nArchive } from "../../domains/i18n/migration/ensure-archive";
 import { companionHasColumn } from "../../domains/i18n/runtime/companion-io";
+import { ACCEPT_DATA_LOSS_ENV } from "../../domains/schema/migrate/data-loss-consent";
 import { buildEnvelope } from "../../domains/webhooks/envelope";
 import { recordEvent } from "../../domains/webhooks/record-event";
 import { defineWorkflow } from "../../domains/workflows/define-workflow";
@@ -185,6 +186,7 @@ let t: TestNextly | undefined;
 let home = "";
 let previousUrl: string | undefined;
 let previousDialect: string | undefined;
+let previousConsent: string | undefined;
 
 beforeEach(() => {
   terminal.present = false;
@@ -193,6 +195,11 @@ beforeEach(() => {
   record.folder = join(home, "settings", "local-owners");
   previousUrl = process.env.DATABASE_URL;
   previousDialect = process.env.DB_DIALECT;
+  // `db:sync --accept-data-loss` hands its consent on as NEXTLY_ACCEPT_DATA_LOSS for the rest of
+  // the process, which in a shell ends with the command. Each test here is a run of its own, so
+  // neither a consent an earlier test gave nor one set where the tests were started covers it.
+  previousConsent = process.env[ACCEPT_DATA_LOSS_ENV];
+  delete process.env[ACCEPT_DATA_LOSS_ENV];
 });
 
 afterEach(async () => {
@@ -203,6 +210,8 @@ afterEach(async () => {
   else process.env.DATABASE_URL = previousUrl;
   if (previousDialect === undefined) delete process.env.DB_DIALECT;
   else process.env.DB_DIALECT = previousDialect;
+  if (previousConsent === undefined) delete process.env[ACCEPT_DATA_LOSS_ENV];
+  else process.env[ACCEPT_DATA_LOSS_ENV] = previousConsent;
   _resetEnvCache();
   rmSync(home, { recursive: true, force: true });
 });
@@ -260,14 +269,18 @@ async function nextly(args: string[]): Promise<{ code: number; out: string }> {
   vi.spyOn(console, "log").mockImplementation(keep);
   vi.spyOn(console, "error").mockImplementation(keep);
   vi.spyOn(console, "warn").mockImplementation(keep);
-  vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
-    keep(chunk);
-    return true;
-  });
-  vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
-    keep(chunk);
-    return true;
-  });
+  // Each write calls back as the stream would: a command built from the operation list ends once
+  // what it wrote to standard output has been handed on, which it learns from that callback.
+  const written =
+    () =>
+    (chunk: unknown, ...rest: unknown[]): boolean => {
+      keep(chunk);
+      const done = rest.find(each => typeof each === "function");
+      if (typeof done === "function") (done as () => void)();
+      return true;
+    };
+  vi.spyOn(process.stdout, "write").mockImplementation(written());
+  vi.spyOn(process.stderr, "write").mockImplementation(written());
   // The first exit ends a real process, whatever a command's own catch would do with the throw
   // that stands in for it here.
   const exits: (number | undefined)[] = [];
@@ -391,10 +404,8 @@ describe.each(getConfiguredTestDialects())(
       expect(await db.select().from(nextlyI18nArchive)).toHaveLength(1);
     });
 
-    it("webhooks:prune --accept-data-loss is refused for an editor who may update webhooks, deleting nothing", async () => {
-      loaded.config = defineConfig({ collections: [] });
-      const n = await boot(dialect, { collections: [] });
-      await people(n, [["update", "webhooks"]]);
+    /** A database with an enabled endpoint and one event fanned out long ago, which a pass removes. */
+    async function agedEvent(n: TestNextly): Promise<() => Promise<number>> {
       await n.adapter.insert("nextly_webhooks", {
         id: "wh-retention",
         name: "endpoint",
@@ -404,7 +415,6 @@ describe.each(getConfiguredTestDialects())(
         secret_hash: [],
         secret_prefix: "whsec_r",
       });
-      // An event fanned out long ago, which a pass removes.
       const id = randomUUID();
       const envelope = buildEnvelope({
         id,
@@ -420,15 +430,48 @@ describe.each(getConfiguredTestDialects())(
         { created_at: longAgo, fanned_out_at: longAgo },
         { and: [{ column: "id", op: "=", value: id }] }
       );
-      const events = async () =>
-        (await n.adapter.select("nextly_events", {})).length;
+      return async () => (await n.adapter.select("nextly_events", {})).length;
+    }
+
+    it("webhooks prune --accept-data-loss is refused for an editor who may update webhooks, deleting nothing", async () => {
+      loaded.config = defineConfig({ collections: [] });
+      const n = await boot(dialect, { collections: [] });
+      await people(n, [["update", "webhooks"]]);
+      const events = await agedEvent(n);
       expect(await events()).toBe(1);
 
-      const refused = await nextly(["webhooks:prune", "--accept-data-loss"]);
+      const refused = await nextly(["webhooks", "prune", "--accept-data-loss"]);
 
       expect(refused.code, refused.out).toBe(2);
       expect(refused.out).toContain("LOCAL_OWNER_NOT_SUPER_ADMIN");
       expect(await events()).toBe(1);
+    });
+
+    it("webhooks prune holds the person to the grant the admin's drain asks, update-webhooks, deleting nothing without it", async () => {
+      loaded.config = defineConfig({ collections: [] });
+      const n = await boot(dialect, { collections: [] });
+      // May delete webhooks, which is not the drain's grant.
+      await people(n, [["delete", "webhooks"]]);
+      const events = await agedEvent(n);
+
+      const refused = await nextly(["webhooks", "prune"]);
+
+      expect(refused.code, refused.out).toBe(2);
+      expect(refused.out).toContain("it needs `update-webhooks`");
+      expect(await events()).toBe(1);
+    });
+
+    it("webhooks prune runs for an editor who may update webhooks, deleting under this release's grace with no one to ask (control)", async () => {
+      loaded.config = defineConfig({ collections: [] });
+      const n = await boot(dialect, { collections: [] });
+      await people(n, [["update", "webhooks"]]);
+      const events = await agedEvent(n);
+
+      const ran = await nextly(["webhooks", "prune"]);
+
+      expect(ran.code, ran.out).toBe(0);
+      expect(ran.out).toContain("Removed 1 webhook event(s)");
+      expect(await events()).toBe(0);
     });
 
     it("db:sync --accept-data-loss drops the column for a super-admin", async () => {

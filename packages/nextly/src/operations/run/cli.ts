@@ -90,6 +90,7 @@ import {
 import { reportCliError } from "../../cli/errors/report";
 import {
   isGateRefusal,
+  runConsentRefusal,
   runGateAnswer,
   throwGateRefusals,
 } from "../../cli/local-owner/setup-only";
@@ -128,6 +129,7 @@ import { exitRun } from "../../cli/usage-data/exit";
 import { createCliAdapter, openDryRunAdapter } from "../../cli/utils/adapter";
 import { databaseEnvOrThrow } from "../../cli/utils/command-prerequisites";
 import { loadConfig } from "../../cli/utils/config-loader";
+import { installRegistryResolver } from "../../cli/utils/registry-resolver";
 import { container } from "../../di/container";
 import { getService } from "../../di/service-access";
 import { mayRefuseOnThisMachine } from "../../domains/agent-access/policy/policy";
@@ -160,7 +162,11 @@ import {
 } from "./approval";
 import { localCaller } from "./local-door";
 import { LOCAL_SITE } from "./local-site";
-import { RUN_EXIT_CODES, type OperationRunOutcome } from "./request";
+import {
+  RUN_EXIT_CODES,
+  type OperationRunOutcome,
+  type RunCaller,
+} from "./request";
 
 /** What a built command's run is handed: the operation, and the command Commander parsed. */
 type CommandRunner = (
@@ -199,6 +205,12 @@ function doorOf(
   operation: OperationDefinition
 ): { door: Door } | { outcome: RunOutcome<unknown> } {
   const doors = cliDoorsOf(operation);
+  // A clean-up runs wherever its database settings reach, a live database included, in a deploy
+  // pipeline or not, through this machine's door, which takes its own consent: never refused
+  // here for where the database is.
+  if (operation.permission.kind === "cleanup") {
+    return cleanupDoorOf(operation, doors);
+  }
   const database = runDatabaseTarget();
   if (
     database !== undefined &&
@@ -240,6 +252,24 @@ function doorOf(
     };
   }
   return { door: "local" };
+}
+
+/**
+ * A clean-up's door, wherever its database is: this machine's, or the refusal of a clean-up that
+ * does not run there.
+ */
+function cleanupDoorOf(
+  operation: OperationDefinition,
+  doors: readonly Door[]
+): { door: Door } | { outcome: RunOutcome<unknown> } {
+  if (doors.includes("local")) return { door: "local" };
+  return {
+    outcome: endedEarly(
+      "local",
+      RUN_EXIT_CODES.refused,
+      operationDoorRefused(operation.command, "local", doors)
+    ),
+  };
 }
 
 /**
@@ -503,6 +533,10 @@ async function commandOutcome(
       keepPlan
     );
   }
+  // A clean-up takes its own short path: its database opened and handed over, nothing booted.
+  if (operation.permission.kind === "cleanup") {
+    return cleanupOutcome(list, operation, command, keepPlan, globals);
+  }
   const outside = outsideProject(operation, globals.cwd);
   if (outside !== undefined) return outside;
   const found = doorOf(operation);
@@ -664,6 +698,146 @@ async function siteOutcome(
     // back, and the run's saved step is where a runner, or `nextly jobs resume`, takes it up.
     if (!detached) await closed;
   }
+}
+
+/**
+ * Runs the clean-up `operation` for the parsed `command`: a retention pass, which runs wherever
+ * its database settings reach (`doorOf`). Its input, then the project's configuration, loaded as
+ * every command loads it (a project with none runs on the defaults); a clean-up the configuration
+ * switches off answers from it there, naming and opening no database. Otherwise the database is
+ * opened as a run of its kind opens it, where the command line's gate settles the person on a
+ * database on this machine (held to the permission the clean-up names) and holds no one to one
+ * elsewhere, where the clean-up runs as no one. The run path then runs it with that database and
+ * configuration handed over: the site is never started, so nothing syncs a schema or runs a
+ * plugin's start on a live database. A consent the gate refused this person ends the run as the
+ * gate's refusals do, with 2. Never throws: anything thrown is a run that could not run (exit 1).
+ */
+async function cleanupOutcome(
+  list: () => Promise<OperationList>,
+  operation: OperationDefinition,
+  command: Command,
+  keepPlan: (plan: ShownPlan) => void,
+  globals: GlobalOptions
+): Promise<RunOutcome<unknown>> {
+  const outside = outsideProject(operation, globals.cwd);
+  if (outside !== undefined) return outside;
+  const found = doorOf(operation);
+  if ("outcome" in found) return found.outcome;
+  const { door } = found;
+  try {
+    // Read before anything else is: input that can't be taken ends the run here.
+    const input = commandInput(command);
+    const operations = await list();
+    const loaded = await loadConfig({
+      configPath: globals.config,
+      cwd: globals.cwd,
+    });
+    const off = operation.switchedOff?.(loaded.config);
+    if (off !== undefined) {
+      return {
+        exitCode: RUN_EXIT_CODES.done,
+        result: off,
+        errors: [],
+        target: documentTargetOf(door, undefined),
+      };
+    }
+    const database = databaseEnvOrThrow();
+    // The gate's refusal comes back here, to be written in the run's own outcome.
+    throwGateRefusals();
+    const dryRun = command.opts<{ dryRun?: boolean }>().dryRun === true;
+    // A dry run opens the database read-only; the gate settles who the run acts as here.
+    const adapter = await openFor(database, dryRun);
+    try {
+      return await cleanupRun(
+        { operations, operation, input, door, dryRun, globals, keepPlan },
+        adapter,
+        loaded.config
+      );
+    } finally {
+      await adapter.disconnect().catch(() => {});
+    }
+  } catch (error) {
+    return {
+      // The gate refuses until something named is fixed: exit 2, as it ends any other run.
+      exitCode: isGateRefusal(error)
+        ? RUN_EXIT_CODES.refused
+        : RUN_EXIT_CODES.failed,
+      result: null,
+      errors: [error],
+      target: runTarget(door),
+    };
+  }
+}
+
+/** What a clean-up's run is, once its database is open. */
+interface CleanupRun {
+  readonly operations: OperationList;
+  readonly operation: OperationDefinition;
+  readonly input: unknown;
+  readonly door: Door;
+  readonly dryRun: boolean;
+  readonly globals: GlobalOptions;
+  readonly keepPlan: (plan: ShownPlan) => void;
+}
+
+/**
+ * The clean-up `run` on `adapter`, through the run path, as the person the gate settled, or as no
+ * one where the gate holds no one to the database (one not on this machine).
+ */
+async function cleanupRun(
+  run: CleanupRun,
+  adapter: DrizzleAdapter,
+  config: Awaited<ReturnType<typeof loadConfig>>["config"]
+): Promise<RunOutcome<unknown>> {
+  const { operations, operation, door } = run;
+  // The system tables a clean-up works on are static: their registration alone names them.
+  installRegistryResolver(adapter);
+  const here = await readThisDatabaseEnvironment(
+    adapter,
+    createContext(run.globals).logger
+  );
+  const line = databaseEnvironmentLine(here, runLineInColor());
+  if (line !== undefined) announceStart(line);
+  const gate = runGateAnswer();
+  const caller: RunCaller =
+    gate.kind === "not-held"
+      ? { kind: "none" }
+      : localCaller(adapter, gate, config);
+  const actor: DocumentActor = {
+    person: gate.kind === "person" ? gate.person.name : null,
+  };
+  const outcome = await operations.run(
+    {
+      operation: operation.id,
+      input: run.input,
+      door,
+      caller,
+      dryRun: run.dryRun,
+    },
+    {
+      // The stamp is read from the database itself; a clean-up asks it no leave.
+      approval: localAndDeployApprovals({
+        stamp: here.stampUnreadable ? "unreadable" : here.environment,
+        productionDatabase: false,
+      }),
+      // A clean-up writes no run row here: it records its own system run.
+      activity: SITE_ACTIVITY_LOG,
+      cleanup: { database: adapter, config },
+    }
+  );
+  // A consent the gate refused this person, wherever the clean-up met it: the gate's refusal, 2.
+  const consentRefused = runConsentRefusal();
+  if (consentRefused !== undefined) {
+    return {
+      exitCode: RUN_EXIT_CODES.refused,
+      result: null,
+      errors: [consentRefused],
+      target: runTarget(door),
+      actor,
+    };
+  }
+  if (outcome.plan !== undefined) run.keepPlan(outcome.plan);
+  return renderedOutcome({ outcome }, runTarget(door), actor, operation, here);
 }
 
 /**

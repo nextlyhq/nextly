@@ -230,7 +230,25 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // One webhook retention pass: removes queue rows past their retention windows for good, and a
+  // second pass removes nothing more. Proposed at change rather than critical: what it removes is
+  // queue housekeeping no one reads as content, behind its own dry run and data-loss consent.
+  "webhooks.prune": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, destroys: true },
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
 };
+
+/**
+ * The clean-ups, stated a second time and independently of the list's own set
+ * (`CLEANUP_OPERATIONS`): retention passes that may run wherever the database
+ * settings reach, as no one on a database elsewhere.
+ */
+export const CLEANUP_ROWS: readonly string[] = ["webhooks.prune"];
 
 /**
  * The operations that may run in a deploy pipeline, stated a second time and

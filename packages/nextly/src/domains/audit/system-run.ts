@@ -105,6 +105,9 @@ const SYSTEM_RUN_KINDS = [
   "scheduled-run",
   // The trash's daily clean-up, one row per batch it removed.
   "trash-purge",
+  // One webhook retention pass run from the command line (`nextly webhooks prune`), one row per
+  // pass: the rows it removed, counted per table.
+  "webhook-prune",
 ] as const;
 
 /** One kind of run. */

@@ -43,6 +43,7 @@ export type FlaggedOperation = Pick<
       | "level"
       | "raise"
       | "effects"
+      | "permission"
       | "secretInputs"
     >
   >;

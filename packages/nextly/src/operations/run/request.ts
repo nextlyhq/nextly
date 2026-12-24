@@ -12,6 +12,7 @@ import type {
   Door,
   OperationAccess,
   OperationApiKeysContext,
+  OperationCleanupContext,
   OperationHandOver,
   OperationPlan,
   OperationSite,
@@ -125,6 +126,15 @@ export interface OperationRunDependencies {
    */
   readonly approvals?: OperationApprovalsDependency;
   /**
+   * The database a door opened for a clean-up, with the configuration it
+   * loaded: what an operation whose access is `cleanup` is handed, in place
+   * of the site. Left out by every door that opens none for one, where such
+   * an operation can't run.
+   *
+   * @experimental
+   */
+  readonly cleanup?: OperationCleanupContext;
+  /**
    * The API keys of the person the door's caller acts for, held to them by
    * the door: what an operation that hands a secret over is handed. Left out
    * by a door that makes no keys.
@@ -158,7 +168,7 @@ export interface OperationApprovalsDependency {
  */
 export interface SiteHandles {
   forAccess(
-    access: Exclude<OperationAccess, { kind: "project" }>
+    access: Exclude<OperationAccess, { kind: "project" | "cleanup" }>
   ): OperationSite;
 }
 

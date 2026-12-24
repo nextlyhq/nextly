@@ -356,7 +356,7 @@ function applyFoldedToBase(
     webhookAuditEnabled: transformed.webhookAuditEnabled,
     // Likewise carry a plugin's resolved retention policy: a plugin that tunes
     // or disables `webhooks.retention` in setup() must not be reverted to the
-    // base value (which `webhooks:prune` and the runtime would otherwise use).
+    // base value (which `webhooks prune` and the runtime would otherwise use).
     webhookRetention: transformed.webhookRetention,
     // And the email block, which is the one this list was missing. A plugin
     // that sets `email.retention: false` in setup() had that decision reverted

@@ -175,8 +175,8 @@ async function decisionOf(request: Request): Promise<boolean> {
  *   the page can't tell which run the item reads or steers;
  * - `own-data` and `own-approval-requests`: to be the person the run acts
  *   for, and no more;
- * - `project` and `maintenance`: never, since no site door runs them and the
- *   page can't show what they would do.
+ * - `project`, `maintenance` and `cleanup`: never, since no site door runs
+ *   them and the page can't show what they would do.
  *
  * Exhaustive, so a kind added later must say what its approver holds.
  */
@@ -196,6 +196,7 @@ function approverNeedOf(permission: OperationPermission): ApproverNeed {
       return { kind: "the-person" };
     case "project":
     case "maintenance":
+    case "cleanup":
       return { kind: "never" };
   }
 }

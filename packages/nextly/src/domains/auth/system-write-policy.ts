@@ -150,7 +150,7 @@ export function webhookGrant(action: "create" | "read" | "update" | "delete"): {
 
 /**
  * What runs the webhook drain, whose retention pass prunes aged events and ended deliveries: the
- * drain route's grant, and `nextly webhooks:prune`'s, which runs that pass alone.
+ * drain route's grant, and the permission `nextly webhooks prune` names, which runs that pass alone.
  */
 export const WEBHOOK_DRAIN_GRANT = webhookGrant("update");
 

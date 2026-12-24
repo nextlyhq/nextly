@@ -60,6 +60,7 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["users:create-admin", "--email", "a@example.com", "--name", "Ada"],
   ["users", "create", "--role", "admin", "--email", "a@example.com"],
   ["users", "create-admin", "--email", "a@example.com"],
+  ["webhooks", "prune"],
   ["webhooks:prune"],
   ["setup-token"],
   ["setup", "token"],

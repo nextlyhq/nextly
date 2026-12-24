@@ -2,10 +2,8 @@
  * A command that may finish without a database starts with a line of its
  * own, and names its database only when it reaches one.
  *
- * `setup-token --generate` touches nothing, and `webhooks:prune` with
- * retention switched off ends before connecting. A prune that will delete
- * still names its database before it asks to. Each runs here through the
- * real program and its real action, in a folder whose `.env` names a SQLite
+ * `setup-token --generate` touches nothing. It runs here through the real
+ * program and its real action, in a folder whose `.env` names a SQLite
  * database, and what it wrote is read back. The project's config is handed
  * over resolved as the loader resolves it (`sanitizeConfig`), since the test
  * runner cannot load a `nextly.config.ts` the way the CLI does.
@@ -14,9 +12,7 @@
  * - a run that reaches no database printing the database line (`● local · …`) all the same (the
  *   line the program prints first for a command declared to use one);
  * - a start line missing, or another line first;
- * - the database line lost from a run that does reach its database,
- *   which the dry runs here are the control for;
- * - consent to delete asked before the run says which database it deletes from.
+ * - the database line lost from a run that does reach its database.
  *
  * That the start line comes before the command's code loads is held for every
  * command by `first-line-before-loading.test.ts`.
@@ -52,20 +48,6 @@ vi.mock("../utils/config-loader", async importOriginal => {
     }),
   };
 });
-
-/** What standard error held when a run asked for consent to delete, and the run's stderr so far. */
-const consent = vi.hoisted(() => ({
-  stderr: "",
-  asked: undefined as string | undefined,
-}));
-vi.mock("../utils/data-loss-consent", async importOriginal => ({
-  ...(await importOriginal<typeof import("../utils/data-loss-consent")>()),
-  // The question is where the run stops: nothing is deleted, nothing connected.
-  judgeDataLossWithGrace: async () => {
-    consent.asked = consent.stderr;
-    throw new Error("exit at the consent");
-  },
-}));
 
 /** The variables the environment step may set, put back after the file. */
 const KEPT = [
@@ -137,11 +119,8 @@ async function run(args: readonly string[]): Promise<Run> {
   });
   let stderr = "";
   let stdout = "";
-  consent.stderr = "";
-  consent.asked = undefined;
   vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
     stderr += String(chunk);
-    consent.stderr = stderr;
     return true;
   });
   vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
@@ -201,44 +180,6 @@ describe("a command that may finish without a database starts with its own line"
     const { lines, said } = await run(["setup-token", "--dry-run"]);
 
     expect(lines[0], said).toBe("Setting up the setup token...");
-    expect(
-      lines.filter(line => DATABASE_LINE.test(line)),
-      said
-    ).toHaveLength(1);
-  });
-
-  it("webhooks:prune with retention switched off names no database", async () => {
-    useConfig({ webhooks: { retention: false } });
-    const { lines, said, says } = await run(["webhooks:prune"]);
-
-    expect(lines[0], said).toBe("Pruning webhook deliveries...");
-    // The run reached its answer, so the missing line is one it never printed.
-    expect(says("Webhook retention is disabled"), said).toBe(true);
-    expect(
-      lines.filter(line => line.startsWith("Database:")),
-      said
-    ).toEqual([]);
-  });
-
-  it("webhooks:prune names its database before it asks to delete from it", async () => {
-    useConfig({});
-    const { lines, said } = await run(["webhooks:prune"]);
-
-    expect(lines[0], said).toBe("Pruning webhook deliveries...");
-    expect(consent.asked, `${said}\n(consent never asked)`).toBeDefined();
-    expect(
-      (consent.asked ?? "")
-        .split("\n")
-        .filter(line => DATABASE_LINE.test(line)),
-      said
-    ).toHaveLength(1);
-  });
-
-  it("webhooks:prune --dry-run names its database once it reaches it", async () => {
-    useConfig({});
-    const { lines, said } = await run(["webhooks:prune", "--dry-run"]);
-
-    expect(lines[0], said).toBe("Pruning webhook deliveries...");
     expect(
       lines.filter(line => DATABASE_LINE.test(line)),
       said

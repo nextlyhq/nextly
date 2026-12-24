@@ -22,7 +22,9 @@
  *    stamped `production`, or whose stamp couldn't be read, a `critical`
  *    run or one that removes data for good is refused unless this one run
  *    was given leave (`productionDatabase`, the command line's
- *    `--production-database`). A database with no stamp runs as before.
+ *    `--production-database`). A database with no stamp runs as before. A
+ *    clean-up (a retention pass, `cleanup`) asks no such leave: it takes its
+ *    own data-loss consent, wherever its settings reach.
  * 4. With AI access Off, or held at Off by the AI lock, the site's command
  *    door and the AI apps' door are shut to every caller, ordinary API keys
  *    and command-line sign-ins included.
@@ -195,6 +197,16 @@ export interface PolicyInput {
    * setting can give it for every run.
    */
   readonly productionDatabase?: boolean;
+  /**
+   * Whether the run is a clean-up (its access is `cleanup`): a retention
+   * pass removing records past their use, which may run wherever its
+   * database settings reach, guarded by its own dry run and data-loss
+   * consent. The database's production stamp asks no leave of it. Left out,
+   * it is not one.
+   *
+   * @experimental
+   */
+  readonly cleanup?: boolean;
 }
 
 /**
@@ -330,6 +342,8 @@ interface Settled {
   /** The database's own stamp, null for none, or `unreadable`. */
   readonly databaseStamp: PolicyDatabaseStamp;
   readonly productionDatabase: boolean;
+  /** Whether the run is a clean-up, which the production stamp asks no leave of. */
+  readonly cleanup: boolean;
 }
 
 /** One rule: its answer for the question, or null to leave it to the next. */
@@ -382,6 +396,7 @@ function settle(input: PolicyInput): Settled | null {
     locked: input.locked,
     databaseStamp: stampOf(input.databaseStamp),
     productionDatabase: input.productionDatabase === true,
+    cleanup: input.cleanup === true,
   };
 }
 
@@ -448,8 +463,11 @@ export function mayRefuseForProductionStamp(operation: {
   readonly level?: RiskLevel;
   readonly raise?: readonly Pick<OperationRaise<unknown>, "level">[];
   readonly effects?: Pick<OperationEffects, "destroys">;
+  readonly permission?: { readonly kind: string };
 }): boolean {
   if (operation.doors?.includes("local") !== true) return false;
+  // A clean-up's runs are never refused for the stamp (`productionStamp`).
+  if (operation.permission?.kind === "cleanup") return false;
   return (
     operation.level === "critical" ||
     (operation.raise ?? []).some(rule => rule.level === "critical") ||
@@ -507,7 +525,11 @@ function productionStamp({
   level,
   plan,
   operation,
+  cleanup,
 }: Settled): PolicyAnswer | null {
+  // A clean-up removes only records past their use, wherever its settings reach, and takes its own
+  // data-loss consent: the stamp asks no leave of it.
+  if (cleanup) return null;
   if (!stampAsksLeave(databaseStamp, productionDatabase)) return null;
   const unread = databaseStamp === "unreadable";
   if (level !== "critical" && !removesForGood(plan, operation.effects)) {

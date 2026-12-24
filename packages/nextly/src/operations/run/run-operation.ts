@@ -54,6 +54,7 @@ import type {
   OperationAccess,
   OperationApiKeysContext,
   OperationApprovalsContext,
+  OperationCleanupContext,
   OperationContext,
   OperationDefinition,
   OperationHandOver,
@@ -252,6 +253,10 @@ function contextFor(
         : { configPath: request.configPath }),
     };
   }
+  // A clean-up is handed the database its door opened, and nothing else of the site.
+  if (access.kind === "cleanup") {
+    return cleanupContextOf(op, request, access, handed, dependencies);
+  }
   if (dependencies.site === undefined) {
     return { door: request.door, access, site: null, ...handed };
   }
@@ -265,6 +270,91 @@ function contextFor(
   } catch (error) {
     return { outcome: ended("failed", { error }) };
   }
+}
+
+/**
+ * What a clean-up is given: the database and configuration its door opened for it, never the
+ * site. A door that opened none can't run one: a failure of the door, never a refusal of the person.
+ */
+function cleanupContextOf(
+  op: RunnableOperation,
+  request: OperationRunRequest,
+  access: Extract<OperationAccess, { kind: "cleanup" }>,
+  handed: Partial<Pick<OperationContext, "runs" | "approvals" | "apiKeys">>,
+  dependencies: OperationRunDependencies
+): OperationContext | { outcome: OperationRunOutcome } {
+  if (dependencies.cleanup === undefined) {
+    return {
+      outcome: ended("failed", {
+        error: NextlyError.internal({
+          logContext: {
+            reason: "cleanup-door-opened-no-database",
+            operation: op.id,
+            door: request.door,
+          },
+        }),
+      }),
+    };
+  }
+  return {
+    door: request.door,
+    access,
+    site: null,
+    ...handed,
+    cleanup: dependencies.cleanup,
+  };
+}
+
+/**
+ * The database methods a plan may call: reads, and what says which database it is. Every other
+ * method, and every other property (the raw connection among them, which could write), is
+ * refused while planning.
+ */
+const PLAN_DATABASE_READS: ReadonlySet<PropertyKey> = new Set([
+  "select",
+  "selectOne",
+  "count",
+  "getCapabilities",
+  "dialect",
+]);
+
+/** Each clean-up context's read-only view for a plan, kept beside it. */
+const PLAN_CLEANUP = new WeakMap<
+  OperationCleanupContext,
+  OperationCleanupContext
+>();
+
+/**
+ * `context` with its clean-up's database, where it has one, held to reads: a plan never writes,
+ * so a write it asks for is refused (`refusedInPlan`), and so is any property that could reach
+ * the connection past this view.
+ */
+function readOnlyCleanupForPlan<C extends OperationContext>(context: C): C {
+  const { cleanup } = context;
+  if (cleanup === undefined) return context;
+  let view = PLAN_CLEANUP.get(cleanup);
+  if (view === undefined) {
+    const { database } = cleanup;
+    const reads = new Proxy(database, {
+      get(target, property) {
+        // Not a thenable: awaiting the view gives the view itself.
+        if (property === "then") return undefined;
+        if (!PLAN_DATABASE_READS.has(property)) {
+          return refusedInPlan("plan-wrote-to-the-database");
+        }
+        const value: unknown = Reflect.get(target, property, target);
+        return typeof value === "function"
+          ? (value as (...args: unknown[]) => unknown).bind(target)
+          : value;
+      },
+      set() {
+        return false;
+      },
+    });
+    view = Object.freeze({ ...cleanup, database: reads });
+    PLAN_CLEANUP.set(cleanup, view);
+  }
+  return { ...context, cleanup: view };
 }
 
 /**
@@ -377,7 +467,8 @@ function inPhase<C extends OperationContext>(
 ): Phase<C> {
   // A plan reads only: the runs and approval requests it is given can be read, never steered or
   // withdrawn.
-  const context = phase === "plan" ? readOnlyForPlan(given) : given;
+  const context =
+    phase === "plan" ? readOnlyCleanupForPlan(readOnlyForPlan(given)) : given;
   if (context.site === null || context.access.kind === "project") {
     return { context, close: NOTHING_HELD };
   }
@@ -564,6 +655,8 @@ function approvalQuestion(
     },
     door: request.door,
     caller: askerOf(request.caller),
+    // Only a clean-up's access is `cleanup` (`access.ts`): read from the kind it declares.
+    cleanup: op.permission.kind === "cleanup",
     level: plan?.level ?? op.level,
     effects: op.effects,
     triggers: plan?.triggers ?? [],
@@ -1010,6 +1103,7 @@ function personIdOf(access: OperationAccess): string | null {
   if (access.kind === "maintenance" && typeof access.by === "object") {
     return access.by?.id ?? null;
   }
+  if (access.kind === "cleanup") return access.by?.id ?? null;
   return null;
 }
 
@@ -1152,6 +1246,7 @@ function activityOutcomeOf(
  *   was made;
  * - project work, which reaches no site data, so the site's record is not
  *   where it is kept;
+ * - a clean-up, which records its own system run;
  * - a run no person asked for: a row names who acted, and only a person's
  *   run has someone to name. The work a deployment or no one runs is
  *   maintenance, which records its own system run.
@@ -1171,6 +1266,9 @@ function rowOf(
   if (request.dryRun === true) return undefined;
   if (request.caller.kind !== "person") return undefined;
   if (op.permission.kind === "project") return undefined;
+  // A clean-up records its own system run, naming its person where it had one, so it is one row
+  // whether a person or no one ran it.
+  if (op.permission.kind === "cleanup") return undefined;
   const { latest } = made;
   const level = (made.ran ?? latest)?.level ?? op.level;
   if (level === "read" && !recordsReads) return undefined;

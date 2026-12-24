@@ -23,6 +23,7 @@ import type {
   ApprovalRequestRow,
 } from "../../../domains/agent-access/approvals/types";
 import { JOBS_OPERATIONS } from "../../../operations/core/jobs";
+import { WEBHOOKS_OPERATIONS } from "../../../operations/core/webhooks";
 import {
   readOperation,
   writeOperation,
@@ -186,7 +187,12 @@ function handlers(
     credentials: { find: unreachable, standingOf: unreachable },
     operations: () =>
       assembleOperationList({
-        core: [star, ...KIND_OPERATIONS, ...JOBS_OPERATIONS],
+        core: [
+          star,
+          ...KIND_OPERATIONS,
+          ...JOBS_OPERATIONS,
+          ...WEBHOOKS_OPERATIONS,
+        ],
         plugins: [
           {
             name: "@nextlyhq/plugin-seo",
@@ -395,6 +401,11 @@ describe("an approval of a run that asks more than the approver holds", () => {
       "project work, which no site door runs, whatever is held",
       projectWork.id,
       ["create-api-keys", "manage-background-jobs"],
+    ],
+    [
+      "a clean-up, which no site door runs, though its own permission is held",
+      "webhooks.prune",
+      ["update-webhooks"],
     ],
   ] satisfies [string, string, string[]][])(
     "is refused for %s, before anything is decided",
