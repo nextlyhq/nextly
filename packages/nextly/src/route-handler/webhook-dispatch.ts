@@ -26,6 +26,8 @@ import {
   drainWebhooks,
 } from "../api/webhooks";
 
+import { operationNotDispatched } from "./request/refusals";
+
 /** A webhook operation's handler, given the ids the route parsed. */
 type WebhookRouteHandler = (
   req: Request,
@@ -74,10 +76,7 @@ export async function handleWebhookRequest(
     ? WEBHOOK_HANDLERS[method]
     : undefined;
   if (handler === undefined) {
-    return new Response(
-      JSON.stringify({ error: "Unknown webhook operation" }),
-      { status: 400, headers: { "Content-Type": "application/json" } }
-    );
+    return operationNotDispatched(req, "webhooks", method);
   }
   return handler(
     req,

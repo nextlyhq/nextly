@@ -90,6 +90,8 @@ import { postWidgetQuery } from "../../api/widget-query";
 import { genericPublicMessage } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
 
+import { operationNotDispatched } from "./refusals";
+
 // ============================================================================
 // API Key Direct Dispatch
 // ============================================================================
@@ -122,10 +124,7 @@ export async function handleApiKeyRequest(
     case "revokeApiKey":
       return revokeApiKey(req, id);
     default:
-      return new Response(
-        JSON.stringify({ error: "Unknown API key operation" }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
+      return operationNotDispatched(req, "apiKeys", method);
   }
 }
 
@@ -179,10 +178,8 @@ export async function handleGeneralSettingsRequest(
       return updateGeneralSettings(req);
     }
     default:
-      return new Response(JSON.stringify({ error: "Method not allowed" }), {
-        status: 405,
-        headers: { "Content-Type": "application/json" },
-      });
+      // The verbs this route serves, named as HTTP requires a 405 to.
+      return methodNotAllowed(req, ["GET", "PATCH"]);
   }
 }
 
@@ -340,10 +337,7 @@ export async function handleDashboardRequest(
     case "putDashboardSetup":
       return putDashboardSetup(req);
     default:
-      return new Response(
-        JSON.stringify({ error: "Unknown dashboard operation" }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
+      return operationNotDispatched(req, "dashboard", method);
   }
 }
 
@@ -459,10 +453,7 @@ export async function handleTranslationsRequest(
     case "getTranslationQueue":
       return getTranslationQueue(req);
     default:
-      return new Response(
-        JSON.stringify({ error: "Unknown translations operation" }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
+      return operationNotDispatched(req, "translations", method);
   }
 }
 
@@ -485,9 +476,6 @@ export async function handleSchemaRequest(
     case "getSchemaJournal":
       return getSchemaJournal(req);
     default:
-      return new Response(
-        JSON.stringify({ error: "Unknown schema operation" }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
+      return operationNotDispatched(req, "schema", method);
   }
 }
