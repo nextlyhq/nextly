@@ -12,6 +12,10 @@
  * Inside a gate (`aheadOfGrantsChange`) the job is queued before the write,
  * due only after a margin, and the expiry after the write takes that row; one
  * no longer waiting when the expiry fails is replaced by a fresh one.
+ *
+ * Inside a transaction the job is written on that transaction instead, due
+ * at once, and the expiry and the job's withdrawal wait for the commit, and
+ * are dropped with a rollback.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,9 +37,11 @@ vi.mock("../../observability/logger", () => ({
   getNextlyLogger: () => ({ error: logged, info: informed }),
 }));
 
-const { aheadOfGrantsChange, expireContentAfterGrantsChange } = await import(
-  "../flush-content-change"
-);
+const {
+  aheadOfGrantsChange,
+  expireContentAfterGrantsChange,
+  withGrantsExpiryRequired,
+} = await import("../flush-content-change");
 
 const SCOPES = { collections: [{ slug: "posts" }], singles: [] };
 
@@ -352,5 +358,124 @@ describe("the content expiry after a change to grants", () => {
     await vi.advanceTimersByTimeAsync(120_000);
     expect(content).toHaveBeenCalledTimes(2);
     expect(nextFlush).not.toHaveBeenCalled();
+  });
+});
+
+/** A row the job's insert wrote on the transaction. */
+interface InsertedRow {
+  table: string;
+  row: Record<string, unknown>;
+}
+
+/**
+ * Registers an adapter whose flow is inside a transaction, as a caller's
+ * (a plugin's `ctx.db.transaction`) is: a `transaction()` call joins it and
+ * writes through it, and an `afterCommit` effect is held until `commit`, and
+ * dropped by `rollBack`. `refuse` makes the transaction's insert fail.
+ */
+function insideTransaction(refuse?: Error): {
+  inserted: InsertedRow[];
+  commit: () => Promise<void>;
+  rollBack: () => void;
+} {
+  const inserted: InsertedRow[] = [];
+  let held: Array<() => unknown> = [];
+  let open = true;
+  const tx = {
+    insert: async (table: string, row: Record<string, unknown>) => {
+      if (refuse) throw refuse;
+      inserted.push({ table, row });
+    },
+  };
+  container.register("adapter", () => ({
+    inTransaction: () => open,
+    transaction: <T>(work: (handle: typeof tx) => Promise<T>) => work(tx),
+    afterCommit: async (effect: () => unknown) => {
+      if (open) held.push(effect);
+      else await effect();
+    },
+  }));
+  return {
+    inserted,
+    async commit() {
+      open = false;
+      const effects = held;
+      held = [];
+      for (const effect of effects) await effect();
+    },
+    rollBack() {
+      open = false;
+      held = [];
+    },
+  };
+}
+
+describe("the content expiry after a change to grants made inside a transaction", () => {
+  it("writes the job on the transaction, due at once, and expires only once it commits", async () => {
+    content.mockResolvedValue(SCOPES);
+    const transaction = insideTransaction();
+
+    await aheadOfGrantsChange(() => expireContentAfterGrantsChange());
+
+    // On the transaction, not on a connection of its own, and not chained.
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(transaction.inserted).toEqual([
+      {
+        table: "nextly_jobs",
+        row: expect.objectContaining({
+          slug: JOB_SLUG,
+          input: null,
+          run_at: null,
+          dedupe_key: null,
+        }),
+      },
+    ]);
+    // Nothing runs before the commit: a read made meanwhile would cache what
+    // the old grants allowed.
+    expect(content).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+    expect(withdrawUnclaimed).not.toHaveBeenCalled();
+
+    await transaction.commit();
+    expect(flush).toHaveBeenCalledWith([{ tags: ["nextly:posts"] }]);
+    expect(withdrawUnclaimed.mock.calls).toEqual([
+      [transaction.inserted[0]?.row.id],
+    ]);
+    expect(withdrawUnclaimedByDedupeKeys).not.toHaveBeenCalled();
+  });
+
+  it("expires nothing and withdraws nothing when the transaction rolls back", async () => {
+    content.mockResolvedValue(SCOPES);
+    const transaction = insideTransaction();
+
+    await aheadOfGrantsChange(() => expireContentAfterGrantsChange());
+    transaction.rollBack();
+
+    expect(content).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+    expect(withdrawUnclaimed).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("refuses the write when the job cannot be written on the transaction", async () => {
+    insideTransaction(new Error("jobs table locked"));
+    const write = vi.fn(async () => undefined);
+
+    await expect(aheadOfGrantsChange(write)).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+    expect(write).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("expires inside the transaction where the transaction records the expiry itself", async () => {
+    content.mockResolvedValue(SCOPES);
+    insideTransaction();
+
+    // A first `nextly migrate` run's one commit: the expiry must land in the
+    // transaction, or fail it, so it is not held for the commit.
+    await withGrantsExpiryRequired(() => expireContentAfterGrantsChange());
+
+    expect(flush).toHaveBeenCalledWith([{ tags: ["nextly:posts"] }]);
   });
 });

@@ -15,6 +15,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 
+// A type only: the adapter a grants change may be inside a transaction of, asked through the
+// container at the call, so this module still loads no adapter code with it.
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
 import { NextlyError } from "../errors/nextly-error";
 import {
   buildCollectionRevalidationIntent,
@@ -187,6 +191,9 @@ interface GrantsExpiryRetry {
  * queued ahead does not end when it runs: until the expiry after the write confirms it, each run
  * queues the next link of its chain, its delay doubling from this margin, so a row still waits
  * whenever the write commits.
+ *
+ * A row written on the transaction the change is inside (`recordOnTransaction`) commits with the
+ * change, so no jobs run can take it before then, and it needs neither the margin nor a chain.
  */
 export const WRITE_AHEAD_MARGIN_MS = 5 * 60 * 1000;
 
@@ -247,6 +254,11 @@ function writeAheadScope(): AsyncLocalStorage<GrantsWriteAhead> {
  * lands. Called by the gates every grants writer goes through (`writingPermissions`,
  * `inPermissionSweep`, `changingRoleGrants`); a gate inside another joins it.
  *
+ * Where the row is written is decided in one place, `recordExpiryAhead`: on the transaction the
+ * change is inside, when it is inside one (a plugin's `ctx.db.transaction`, another service's),
+ * so it commits or rolls back with the change; otherwise ahead of the write, on its own
+ * connection.
+ *
  * With `queue: false` (a sweep) nothing is queued until a write inside asks, so a sweep that
  * writes nothing queues nothing. A row no expiry took when the outermost gate returns is
  * withdrawn: the gate announced no change, so nothing changed. One whose write threw is left: the
@@ -259,11 +271,11 @@ export async function aheadOfGrantsChange<T>(
 ): Promise<T> {
   const enclosing = writeAheadScope().getStore();
   if (enclosing !== undefined) {
-    if (options.queue !== false) await queueAhead(enclosing);
+    if (options.queue !== false) await recordExpiryAhead(enclosing);
     return write();
   }
   const ahead: GrantsWriteAhead = {};
-  if (options.queue !== false) await queueAhead(ahead);
+  if (options.queue !== false) await recordExpiryAhead(ahead);
   let threw = false;
   try {
     return await writeAheadScope().run(ahead, write);
@@ -281,8 +293,45 @@ export async function aheadOfGrantsChange<T>(
   }
 }
 
-/** Queues the row ahead of a write, unless one not yet taken is queued already. */
-async function queueAhead(ahead: GrantsWriteAhead): Promise<void> {
+/**
+ * What a grants change asks of the adapter it may be inside a transaction of: whether a
+ * transaction call made now would join one, the call itself, and an effect held until the
+ * outermost commit.
+ */
+type GrantsChangeTransaction = Pick<
+  DrizzleAdapter,
+  "inTransaction" | "transaction" | "afterCommit"
+>;
+
+/**
+ * The adapter whose transaction a grants change made now would be part of, or `undefined` when
+ * it would commit on its own: outside every transaction, and where no adapter is registered (a
+ * CLI path with no services). The transaction is a caller's (a plugin's `ctx.db.transaction`,
+ * another service's) or a writer's own still open; either way the change is not durable until
+ * its outermost commit, and the caller can still roll it back.
+ *
+ * The one place a grants change asks this, for both of its halves: where the job that owes its
+ * expiry is written (`recordExpiryAhead`), and when the expiry runs
+ * (`expireContentAfterGrantsChange`). Asked of the registered adapter, the one the writers' own
+ * transactions open on, so the answer is the one their writes get.
+ */
+async function grantsChangeTransaction(): Promise<
+  GrantsChangeTransaction | undefined
+> {
+  const { container } = await import("../di/container");
+  if (!container.has("adapter")) return undefined;
+  const adapter = container.get<GrantsChangeTransaction>("adapter");
+  return adapter.inTransaction() ? adapter : undefined;
+}
+
+/**
+ * Records the job that owes a grants change's content expiry, before the change is written,
+ * unless one not yet taken is recorded already. The one helper that decides where: on the
+ * transaction the change is inside (`recordOnTransaction`), or, outside every transaction, ahead
+ * of the write on its own connection, due only past the margin and chained until confirmed.
+ * Every grants writer reaches it through `aheadOfGrantsChange`, and nothing else records the row.
+ */
+async function recordExpiryAhead(ahead: GrantsWriteAhead): Promise<void> {
   ahead.row ??= (async () => {
     const { languageChangeContentCache } = await import(
       "../di/registrations/language-change-content-cache"
@@ -293,31 +342,82 @@ async function queueAhead(ahead: GrantsWriteAhead): Promise<void> {
     // Where there is no jobs queue at all (a CLI path, no registered services) nothing durable
     // can be queued, and the write goes ahead with the expiry owed by this process alone.
     if (!container.has("jobsRepository")) return undefined;
+    const enclosing = await grantsChangeTransaction();
+    if (enclosing !== undefined) {
+      return refusedUnlessRecorded(() => recordOnTransaction(enclosing));
+    }
     const chain = randomUUID();
     ahead.chain = chain;
-    try {
-      return await enqueueGrantsExpiry(
+    return refusedUnlessRecorded(() =>
+      enqueueGrantsExpiry(
         container.get<JobsRepository>("jobsRepository"),
         new Date(Date.now() + WRITE_AHEAD_MARGIN_MS),
         {
           input: { ahead: { chain, link: 0, startedAt: Date.now() } },
           dedupeKey: writeAheadKey(chain, 0),
         }
-      );
-    } catch (error) {
-      // Where the queue exists but refused the row, the write is refused too: made now, it would
-      // commit with nothing durable owing its expiry, which is what queueing ahead prevents.
-      throw NextlyError.serviceUnavailable({
-        publicMessage:
-          "The change was not made, because the cache refresh it needs could not " +
-          "be recorded. Try again.",
-        logMessage:
-          "A grants write was refused: the content expiry it owes could not be queued ahead of it",
-        cause: error instanceof Error ? error : undefined,
-      });
-    }
+      )
+    );
   })();
   await ahead.row;
+}
+
+/**
+ * `record`'s job id, or the grants write refused: where the queue exists but refused the row, the
+ * write is refused too, before it runs, since made now it would commit with nothing durable owing
+ * its expiry, which is what recording it first prevents.
+ */
+async function refusedUnlessRecorded(
+  record: () => Promise<string>
+): Promise<string> {
+  try {
+    return await record();
+  } catch (error) {
+    throw NextlyError.serviceUnavailable({
+      publicMessage:
+        "The change was not made, because the cache refresh it needs could not " +
+        "be recorded. Try again.",
+      logMessage:
+        "A grants write was refused: the content expiry it owes could not be queued ahead of it",
+      cause: error instanceof Error ? error : undefined,
+    });
+  }
+}
+
+/**
+ * Writes the job that owes a grants change's content expiry on the transaction the change is
+ * inside: a `transaction()` call made from inside one joins it rather than opening another, so
+ * the row commits or rolls back with the change, and takes no second connection, which on a
+ * pool of one connection the caller's transaction already holds.
+ *
+ * Due at once, with no write-ahead chain and no dedupe key (`enqueueInTransaction` takes none).
+ * No jobs run can see the row before the commit, which is all the margin and the chain guard
+ * against on a row written ahead on its own connection; after a commit whose process stops
+ * before the expiry, the next jobs run performs it. The expiry after the commit withdraws it,
+ * and a jobs run that takes it first performs one expiry more, which only refreshes the pages
+ * again.
+ *
+ * Where the insert fails, the grants write is refused before it runs on every dialect
+ * (`refusedUnlessRecorded`), so the change never commits without it. What becomes of the
+ * caller's transaction is its dialect's join: PostgreSQL and SQLite join with a savepoint, so
+ * only that part goes back and the caller may go on; MySQL joins flat, with nothing to undo the
+ * part alone, so the failure dooms the caller's whole transaction.
+ */
+async function recordOnTransaction(
+  enclosing: GrantsChangeTransaction
+): Promise<string> {
+  // Loaded here, as the container is: the CLI paths that load this module never reach the jobs.
+  const { enqueueInTransaction } = await import("./jobs/jobs-repository");
+  const { id } = await enclosing.transaction(tx =>
+    enqueueInTransaction(tx, {
+      slug: GRANTS_CONTENT_EXPIRY_JOB,
+      input: null,
+      runAt: null,
+      runAsUserId: null,
+      now: new Date(),
+    })
+  );
+  return id;
 }
 
 /** The row queued ahead of the write this flow is in, taken so no later expiry reuses it. */
@@ -371,6 +471,16 @@ function grantsExpiryRetry(): GrantsExpiryRetry {
  * longer waiting when the expiry fails (a jobs run took it, or it was withdrawn) is replaced by a
  * fresh one, so a pending row always holds what is still owed. Inside
  * `withGrantsExpiryRequired` a failure is thrown instead.
+ *
+ * Inside a transaction (`grantsChangeTransaction`: a caller's, or the writer's own still open)
+ * the change is not durable yet, and the caller can still roll it back. An expiry run now would
+ * let a read made before the commit cache what the old grants allowed, with nothing left owed to
+ * expire it, so the expiry, and the withdrawal of its job, wait for the outermost commit
+ * (`afterCommit`), and are dropped with a rollback, which takes a job written on that
+ * transaction with it. Every caller (the permission caches' retirement, `invalidatePermissionCache`
+ * naming a role, and the gated writers that expire directly) comes through here, so this is the
+ * one place that holds it. Not inside `withGrantsExpiryRequired`, whose transaction records the
+ * expiry itself and must fail with it.
  */
 export async function expireContentAfterGrantsChange(): Promise<void> {
   // Loaded here rather than at the top, for the reason `flushContentChange` gives: the permission
@@ -378,7 +488,34 @@ export async function expireContentAfterGrantsChange(): Promise<void> {
   const { languageChangeContentCache } = await import(
     "../di/registrations/language-change-content-cache"
   );
-  const { wroteAhead, chains } = await resolveWriteAhead();
+  // Taken now, in the change's own flow, so a later write in the same gate records a row of its
+  // own and the gate's end does not withdraw this one.
+  const owed = await resolveWriteAhead();
+  const enclosing =
+    grantsExpiryRequiredScope().getStore() === true
+      ? undefined
+      : await grantsChangeTransaction();
+  if (enclosing !== undefined) {
+    const { afterCommit } = await import(
+      "../shared/lib/run-adapter-transaction"
+    );
+    await afterCommit(enclosing, () =>
+      expireOwed(languageChangeContentCache, owed)
+    );
+    return;
+  }
+  await expireOwed(languageChangeContentCache, owed);
+}
+
+/**
+ * The expiry `expireContentAfterGrantsChange` owes, once the change has committed: `wroteAhead`
+ * is the row recorded before the change (taken from its gate), and `chains` the write-ahead chain
+ * it began, if it began one.
+ */
+async function expireOwed(
+  languageChangeContentCache: () => LanguageChangeContentCache,
+  { wroteAhead, chains }: { wroteAhead: string | undefined; chains: string[] }
+): Promise<void> {
   // A process that caches nothing has nothing to expire, here or later, as before.
   if (!languageChangeContentCache().revalidator()) {
     if (wroteAhead !== undefined) {
