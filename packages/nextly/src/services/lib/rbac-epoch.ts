@@ -263,7 +263,7 @@ function inTransaction(): boolean {
  * (`readsRoutedOn`, as a plugin's `ctx.db.transaction` routes them).
  */
 function readsRouted(): boolean {
-  return readsRoutedOn(adapter());
+  return readsRoutedOn(adapter);
 }
 
 function executor(): EpochExecutor {

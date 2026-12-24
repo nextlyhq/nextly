@@ -43,8 +43,8 @@ import { getAuthLogger } from "../../lib/logger";
 import { coalesce } from "../../shared/lib/coalesce";
 import {
   adapterForReads,
-  inReadScope,
   readExecutorOfView,
+  readsRoutedOn,
 } from "../../shared/lib/read-transaction-scope";
 import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 import { consoleLogger } from "../../shared/types";
@@ -119,25 +119,12 @@ function rbacQuery(executor?: unknown): RbacQueryExecutor {
  * pool and its caches answer as before.
  */
 function executorInScope(executor?: unknown): unknown {
-  if (executor !== undefined || !inReadScope()) return executor;
+  if (executor !== undefined || !readsRoutedOn(getAdapter)) return executor;
   return readExecutorOfView(adapterForReads(getAdapter()));
 }
 
 function getAdapter(): DrizzleAdapter {
   return container.get<DrizzleAdapter>("adapter");
-}
-
-/**
- * Whether the calling flow is inside a transaction on the adapter. An adapter
- * that can't say (a stand-in with only the query surface) is taken as not.
- */
-function transactionOpenOnAdapter(): boolean {
-  const adapter = getAdapter() as Partial<
-    Pick<DrizzleAdapter, "transactionOpenInFlow">
-  >;
-  return typeof adapter.transactionOpenInFlow === "function"
-    ? adapter.transactionOpenInFlow()
-    : false;
 }
 
 export type PermissionCheck = { action: string; resource: string };
@@ -1429,12 +1416,13 @@ async function aheadOfGrantsChange<T>(
  * version write that fails is owed rather than lost; see `bumpEpoch`.
  */
 async function publishRetirement(): Promise<void> {
-  // Inside a transaction the calling flow holds, made once it commits, and
-  // not at all if it rolls back: the retired answers are emptied and the
-  // epoch published on the pool, never inside a caller's transaction, whose
-  // connection a pool of one would wait for and whose rollback would leave
-  // them done for a change that never happened.
-  if (transactionOpenOnAdapter()) {
+  // Inside a transaction the calling flow holds and reads on (`readsRoutedOn`,
+  // a plugin's `ctx.db.transaction`), made once it commits, and not at all if
+  // it rolls back: the retired answers are emptied and the epoch published on
+  // the pool, never inside that transaction, whose connection a pool of one
+  // would wait for and whose rollback would leave them done for a change that
+  // never happened.
+  if (readsRoutedOn(getAdapter)) {
     void afterCommit(getAdapter(), () => publishRetirement());
     return;
   }

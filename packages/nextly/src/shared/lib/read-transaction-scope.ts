@@ -140,7 +140,7 @@ export async function runReadsAndWritesInTransaction<T>(
  * ({@link runReadsInTransaction}), asked before any adapter is looked up, so
  * code outside one pays a store lookup and nothing else.
  */
-export function inReadScope(): boolean {
+function inReadScope(): boolean {
   return readTransaction.getStore()?.live === true;
 }
 
@@ -150,14 +150,19 @@ export function inReadScope(): boolean {
  * routes them). A cache shared by the process must neither serve nor keep
  * such a read: it sees what that transaction sees, its own uncommitted writes
  * or, on MySQL, its snapshot, and an answer served from the cache is not what
- * the transaction would read. The adapter is asked only inside a live scope;
- * one that cannot say (a stand-in with only the query surface) holds none.
+ * the transaction would read. `adapter` may be a lookup of it, made only
+ * inside a live scope, so code outside one looks no adapter up; one that
+ * cannot say (a stand-in with only the query surface), or none, holds none.
  */
-export function readsRoutedOn(adapter: object): boolean {
+export function readsRoutedOn(
+  adapter: object | (() => object | undefined)
+): boolean {
   if (!inReadScope()) return false;
-  const open = (adapter as { transactionOpenInFlow?: unknown })
+  const held = typeof adapter === "function" ? adapter() : adapter;
+  if (held === undefined) return false;
+  const open = (held as { transactionOpenInFlow?: unknown })
     .transactionOpenInFlow;
-  return typeof open === "function" && open.call(adapter) === true;
+  return typeof open === "function" && open.call(held) === true;
 }
 
 /** What the scope asks of an adapter. */
