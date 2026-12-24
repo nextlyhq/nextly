@@ -28,6 +28,7 @@ import {
   SYSTEM_WRITE_POLICY,
 } from "../domains/auth/system-write-policy";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { EmailProviderService } from "../services/email/email-provider-service";
 
 import { readJsonBody } from "./read-json-body";
@@ -99,7 +100,7 @@ export const GET = withErrorHandler(
  * Response: `{ "data": EmailProvider }`; updated provider with masked
  * configuration.
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     // The permission check already RESOLVES the caller; this handler discarded
     // it. These standalone handlers are a published surface an app may mount
@@ -141,6 +142,9 @@ export const PATCH = withErrorHandler(
   }
 );
 
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);
+
 /**
  * DELETE handler for removing an email provider.
  *
@@ -156,7 +160,7 @@ export const PATCH = withErrorHandler(
  *
  * Response: `{ "data": { "success": true } }`
  */
-export const DELETE = withErrorHandler(
+const handleDelete = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     // The permission check already RESOLVES the caller; this handler discarded
     // it. These standalone handlers are a published surface an app may mount
@@ -178,3 +182,6 @@ export const DELETE = withErrorHandler(
     return respondAction("Email provider deleted.", { providerId: id });
   }
 );
+
+/** `handleDelete`, asked the session-write checks first (`claimedWrite`). */
+export const DELETE = claimedWrite(handleDelete);

@@ -303,7 +303,10 @@ async function rest(
   const credentials: Record<string, string> =
     "key" in caller
       ? { authorization: `Bearer ${caller.key}` }
-      : { cookie: await sessionCookie(caller.session) };
+      : {
+          cookie: await sessionCookie(caller.session),
+          origin: "http://localhost",
+        };
   const req = new Request(`http://localhost/api/${path.join("/")}`, {
     method,
     headers: {
@@ -579,7 +582,10 @@ describe.each(getConfiguredTestDialects())(
       const removed = await handlers.DELETE(
         new Request(`http://localhost/api/${path.join("/")}`, {
           method: "DELETE",
-          headers: { cookie: await sessionCookie(install.first) },
+          headers: {
+            cookie: await sessionCookie(install.first),
+            origin: "http://localhost",
+          },
         }),
         { params: Promise.resolve({ params: path }) }
       );
