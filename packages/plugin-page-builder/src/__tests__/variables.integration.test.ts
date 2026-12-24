@@ -40,7 +40,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
-import type { StoredDocuments } from "../shared-style-rescan";
+import {
+  REMOVAL_COUNT_MS,
+  USES_NOT_CHECKED_MESSAGE,
+  type StoredDocuments,
+} from "../shared-style-rescan";
 import type { SharedStyleUsageSource } from "../shared-styles-routes";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
@@ -783,6 +787,59 @@ describe.each(getConfiguredTestDialects())(
         });
         expect(removed.status).toBe(200);
       });
+
+      it(
+        "refuses a removal whose check of the stored pages stalls past the removal's time box, removing nothing",
+        async () => {
+          const { t, tick } = await boot([landing]);
+          await t.nextly.create({
+            collection: LANDING,
+            data: { title: "About", hero: { body: pageUsing() } },
+            overrideAccess: true,
+          } as never);
+          await tick();
+          const designer = await holding(t, ...DESIGN, `read-${LANDING}`);
+
+          // The walk's read of that collection's rows never answers: a read
+          // stalled on the database. Every other read answers as before.
+          const direct = await getCachedNextly();
+          const find = direct.find.bind(direct);
+          const stalled = vi
+            .spyOn(direct, "find")
+            .mockImplementation(async args =>
+              (args as { collection?: string }).collection === LANDING
+                ? new Promise<never>(() => undefined)
+                : find(args as never)
+            );
+          try {
+            const started = Date.now();
+            const refused = await call("POST", route("remove"), designer, {
+              ids: ["t-spare"],
+            });
+            expect(refused.status).toBe(409);
+            expect(JSON.stringify(refused.body)).toContain(
+              USES_NOT_CHECKED_MESSAGE
+            );
+            expect(JSON.stringify(refused.body)).not.toContain("IN_USE");
+            // Answered at the box, not held by the read.
+            expect(Date.now() - started).toBeLessThan(REMOVAL_COUNT_MS + 3_000);
+          } finally {
+            stalled.mockRestore();
+          }
+          expect(await storedIds(t)).toEqual([
+            "t-accent",
+            "t-styled",
+            "t-spare",
+          ]);
+
+          // CONTROL: with the read answering, the same removal goes through.
+          const removed = await call("POST", route("remove"), designer, {
+            ids: ["t-spare"],
+          });
+          expect(removed.status).toBe(200);
+        },
+        REMOVAL_COUNT_MS + 60_000
+      );
     });
 
     it("refuses removing a variable in use on every path, and removes it once nothing uses it", async () => {
