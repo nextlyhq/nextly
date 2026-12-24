@@ -1877,15 +1877,14 @@ async function holdsProtectedValueHere(
   slug: string,
   params: ProtectedInstanceParams
 ): Promise<boolean> {
-  // Only what it holds, at every depth, an instance it holds included: an empty field has no
-  // value to change. A copy all the way down, since the rules below remove from its containers,
-  // and the row itself may be kept and written back.
-  const held = detachData(withoutEmpty(row) as Record<string, unknown>);
   const inner = params.fieldGroupFields.get(slug);
   if (fieldGroupJudgesAnUnreadPassword(slug, params.fieldGroupFields)) {
     return true;
   }
-  const probe = detachData(held);
+  // The rules judge the instance whole, as it is stored, so a rule reading an empty sibling reads
+  // it as it is. A copy all the way down, since the rules remove from its containers, and the row
+  // itself may be kept and written back.
+  const probe = detachData(row);
   const { access } = params;
   await applyFieldWriteAccess({
     kind: "fieldGroup",
@@ -1909,7 +1908,11 @@ async function holdsProtectedValueHere(
       inlineOnly: false,
     });
   }
-  return JSON.stringify(probe) !== JSON.stringify(held);
+  // Compared on what it holds, at every depth, an instance it holds included: an empty field has
+  // no value a removal could change.
+  return (
+    JSON.stringify(withoutEmpty(probe)) !== JSON.stringify(withoutEmpty(row))
+  );
 }
 
 /**
