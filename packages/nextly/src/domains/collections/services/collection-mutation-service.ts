@@ -297,7 +297,6 @@ import {
   applyInlineFieldGroupWriteAccess,
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
-  keepDeniedInCleanedPart,
   mayHideInside,
   reachesFieldGroup,
   unreadBy,
@@ -342,7 +341,6 @@ import {
   stampBehindOf,
 } from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
-import { forgetRecoveryPointIn } from "../../i18n/forget-recovery-point";
 import {
   languagesChangedConflict,
   languagesGoingLiveFrom,
@@ -377,7 +375,6 @@ import {
 import {
   clearsContainer,
   copySourceRevisions,
-  discardDraftProvenance,
   forgetDocumentProvenance,
   forgetRemovedRowsProvenance,
   ownRevisionOf,
@@ -567,10 +564,6 @@ import {
 } from "../../versions/publish-all-plan";
 import { hasLifecycle } from "../../versions/recorded-status";
 import {
-  clearLeftOverText,
-  removePendingChangeJudged,
-} from "../../versions/remove-pending-change";
-import {
   buildRestorePayload,
   type ComponentSchemas,
   type RestoreSchemaContext,
@@ -588,10 +581,7 @@ import {
   recordSharedBase,
   releaseSharedBase,
   snapshotRecord,
-  takenLiveValues,
   type TakenLiveValues,
-  takeLiveSharedValuesInto,
-  wholeWritableFields,
 } from "../../versions/shared-publish-base";
 import {
   assertVersionNamesEvery,
@@ -656,10 +646,7 @@ import {
   withdrawApprovalsOnSave,
 } from "../../workflows/approval-follows-content";
 import { workflowAttachedTo } from "../../workflows/registry";
-import {
-  closeReviewOnDiscard,
-  removeDeletedDocumentReviewStates,
-} from "../../workflows/review-state-cleanup";
+import { removeDeletedDocumentReviewStates } from "../../workflows/review-state-cleanup";
 import {
   localizedFilterContext,
   type FilterConditionSources,
@@ -771,7 +758,6 @@ import type {
   MemberDeleteCaller,
   EntryValidationArgs,
   StructureSelect,
-  PendingChangeJudging,
   FieldRewriteCall,
   CompanionReadDb,
   EntryUpdateJudgement,
@@ -855,6 +841,11 @@ import {
 import { savesHoldEntriesHere, WriteTries } from "./write-tries";
 import { rewriteField } from "./collection-mutation/rewrite-field";
 import type { CollectionWriteContext } from "./collection-mutation/write-context";
+import {
+  discardWorkingDraft,
+  takeLiveSharedValues,
+  workingDraftPromotionRefused,
+} from "./collection-mutation/working-draft-actions";
 
 export {
   GoingLiveRelationsBatch,
@@ -1005,6 +996,7 @@ export class CollectionMutationService extends BaseService {
       fieldGroupDataService: this.fieldGroupDataService,
       fileManager: this.fileManager,
       forListeners: this.forListeners.bind(this),
+      goingLiveReadsOf: this.goingLiveReadsOf.bind(this),
       inWriteTries: this.inWriteTries.bind(this),
       liveSharedDocument: this.liveSharedDocument.bind(this),
       get localization() {
@@ -1012,23 +1004,38 @@ export class CollectionMutationService extends BaseService {
       },
       localizedRequiredContext: this.localizedRequiredContext.bind(this),
       passwordReach: this.passwordReach.bind(this),
+      promotionAccessIssues: this.promotionAccessIssues.bind(this),
+      promotionRulesCanAsk: this.promotionRulesCanAsk.bind(this),
+      provenanceRecorded: this.provenanceRecorded.bind(this),
       readCollectionWriteMeta: this.readCollectionWriteMeta.bind(this),
       readCompanionLocalizedValues:
         this.readCompanionLocalizedValues.bind(this),
       recheckReleasesHolding: this.recheckReleasesHolding.bind(this),
       recordEntryMediaUsage: this.recordEntryMediaUsage.bind(this),
       recordHistoryEvent: this.recordHistoryEvent.bind(this),
+      recordOverwriteIfAsked: this.recordOverwriteIfAsked.bind(this),
+      recordSaveHistory: this.recordSaveHistory.bind(this),
       redactSnapshotRow: this.redactSnapshotRow.bind(this),
+      refusalAfterRollback: this.refusalAfterRollback.bind(this),
       refusalMovedOutOfWriteFilters:
         this.refusalMovedOutOfWriteFilters.bind(this),
       refusalOfStoredUpdate: this.refusalOfStoredUpdate.bind(this),
       refusalOfWriteInTransaction: this.refusalOfWriteInTransaction.bind(this),
+      releaseCollection: this.releaseCollection.bind(this),
+      releaseWriteContext: this.releaseWriteContext.bind(this),
       resolvedGrants: this.resolvedGrants.bind(this),
       shapeWriteParts: this.shapeWriteParts.bind(this),
+      sourcePruning: this.sourcePruning.bind(this),
       splitLocalizedWriteData: this.splitLocalizedWriteData.bind(this),
       staleVersionAnswer: this.staleVersionAnswer.bind(this),
+      storedDocumentsOf: this.storedDocumentsOf.bind(this),
+      storedEntry: this.storedEntry.bind(this),
+      storedStructuresOf: this.storedStructuresOf.bind(this),
+      suggestionsKept: this.suggestionsKept.bind(this),
       translatedFieldsOf: this.translatedFieldsOf.bind(this),
+      translationTableOnTx: this.translationTableOnTx.bind(this),
       versionCapture: this.versionCapture,
+      versionCheckOf: this.versionCheckOf.bind(this),
       warmLocalizedReadiness: this.warmLocalizedReadiness.bind(this),
       webhookFieldTree: this.webhookFieldTree.bind(this),
       writeRowAndTranslation: this.writeRowAndTranslation.bind(this),
@@ -4868,77 +4875,7 @@ export class CollectionMutationService extends BaseService {
     user: UserContext;
     authenticatedScope?: AuthenticatedScope;
   }): Promise<boolean> {
-    // Judged in the status write's language, whatever the read that asks it
-    // involves: a field rule told every language could refuse a promotion
-    // the write allows, or allow one it refuses.
-    return withRuleLanguage(
-      writeLanguagesFor(this.localization, params.locale),
-      () => this.judgeWorkingDraftPromotion(params)
-    );
-  }
-
-  /** {@link workingDraftPromotionRefused}, in the language it is asked in. */
-  private async judgeWorkingDraftPromotion(
-    params: Parameters<
-      CollectionMutationService["workingDraftPromotionRefused"]
-    >[0]
-  ): Promise<boolean> {
-    // No rule a promotion asks could refuse it.
-    if (!this.promotionRulesCanAsk(params.collectionName)) return false;
-    const collection = await this.releaseCollection(params.collectionName);
-    if (collection === null) return true;
-    const base = await this.releaseWriteContext(
-      collection,
-      params.collectionName,
-      "published"
-    );
-    if (base.promoteRestoreCtx === null) return true;
-    // The status write of the language read, not the release's write of every
-    // language: its draft, and the stored values it is compared with.
-    const localizedUpdate = await this.splitLocalizedWriteData(
-      params.collectionName,
-      base.finalData,
-      params.locale,
-      false
-    );
-    const shared: ReleaseWriteContext = {
-      ...base,
-      locale: params.locale,
-      draftLocaleKey: params.draftLocale,
-      localizedUpdate,
-    };
-    const row = await this.storedEntry(params.collectionName, params.entryId);
-    if (row === undefined) return true;
-    const entryId = String(row.id);
-    const live = (
-      await this.storedDocumentsOf({
-        collectionName: params.collectionName,
-        rows: new Map([[entryId, row]]),
-        tableName: collectionTableName(collection, params.collectionName),
-        fields: shared.fields,
-        manyToManyFields: shared.manyToManyFields,
-        locale: localizedUpdate?.writeLocale,
-        reads: await this.goingLiveReadsOf(
-          params.collectionName,
-          new Map([[entryId, row]])
-        ),
-      })
-    ).get(entryId);
-    if (live === undefined) return true;
-    const refused = await this.promotionAccessIssues(shared, {
-      collectionName: params.collectionName,
-      entryId,
-      snapshot: params.snapshot,
-      restoreCtx: base.promoteRestoreCtx,
-      live,
-      user: params.user,
-      authenticatedScope: params.authenticatedScope,
-      grants: await resolvedCallerGrants(
-        params.user,
-        params.authenticatedScope
-      ),
-    });
-    return refused.length > 0;
+    return workingDraftPromotionRefused(this.writeContext(), params);
   }
 
   /** The violations of the document a promoted working draft would write. */
@@ -5915,290 +5852,7 @@ export class CollectionMutationService extends BaseService {
      */
     onVersion?: (version: string | undefined) => void;
   }): Promise<number> {
-    // Refused first when the collection is removed from code, before any hook
-    // or read of the entry, so a refused write changes nothing.
-    await refuseWriteIfRemovedFromCode("collection", params.collectionName);
-    const collection = await this.collectionService.getCollection(
-      params.collectionName
-    );
-    const tableName = collectionTableName(collection, params.collectionName);
-    const judging = await this.pendingChangeJudging(params, collection);
-    // Resolved before the transaction: they take a pooled connection.
-    const authenticatedScope =
-      params.authenticatedScope ?? params.updateUnderLock?.authenticatedScope;
-    const grants = await this.resolvedGrants(params.user, authenticatedScope);
-    // Set by a refusal inside the transaction, answered once it rolls back.
-    const staleWrite: StaleWriteHolder = {};
-    // The drafts it removed, counted by the delete made under the lock.
-    return this.entryTransaction(
-      params.collectionName,
-      async tx => {
-        // Serialize with concurrent draft-save upserts, which lock this same parent
-        // row before writing the sidecar.
-        await tx.lockRow(tableName, params.entryId);
-        if (params.updateUnderLock) {
-          // Route authorization already ran, so only the coarse re-check is
-          // skipped; the document's own rules and their filter are asked here.
-          const denied = await this.refusalOfWriteInTransaction(
-            tx,
-            {
-              collectionName: params.collectionName,
-              operation: "update",
-              entryId: params.entryId,
-              user: params.user,
-              overrideAccess: false,
-              routeAuthorized: true,
-              authenticatedScope: params.updateUnderLock.authenticatedScope,
-              executor: tx.getDrizzle(),
-            },
-            [],
-            params.locale ?? undefined
-          );
-          if (denied) throw errorFromServiceEnvelope(denied);
-        }
-        // The shared part's draft is kept apart only where each part has its own; elsewhere there
-        // is no such draft to discard, and the request is refused rather than read as another.
-        if (
-          params.shared === true &&
-          !(
-            draftsKeptByPart() &&
-            (collection as { localized?: boolean }).localized === true
-          )
-        ) {
-          throw NextlyError.validation({
-            errors: [
-              {
-                path: "part",
-                code: "NO_SHARED_DRAFT",
-                message:
-                  "This entry keeps no draft of its shared part on its own: discard a language's pending change instead.",
-              },
-            ],
-          });
-        }
-        const draftLocale =
-          params.shared === true
-            ? SHARED_DRAFT_SLOT
-            : workingDraftLocale({
-                documentLocalized:
-                  (collection as { localized?: boolean }).localized === true,
-                requestLocale: params.locale ?? null,
-                defaultLocale: this.localization?.defaultLocale ?? null,
-              });
-        const discardedRef = {
-          scopeKind: "collection" as const,
-          scopeSlug: params.collectionName,
-          entryId: params.entryId,
-        };
-        // An entry that is not translated has one pending change, kept by
-        // part: its shared draft goes with its language's.
-        const withShared =
-          params.shared !== true &&
-          draftsKeptByPart() &&
-          (collection as { localized?: boolean }).localized !== true;
-        const { removed, judged: before } = await removePendingChangeJudged(
-          tx,
-          { ref: discardedRef, locale: draftLocale, withShared },
-          judging.check,
-          () => this.refuseIfPendingChangeMoved(tx, judging, staleWrite),
-          { main: undefined, language: undefined }
-        );
-        await clearLeftOverText(tx, discardedRef, {
-          keys: () =>
-            partKeysOf(collectionFields(collection), {
-              executor: tx.getDrizzle(),
-            }),
-          keepDenied: async (cleaned, values, names) => {
-            const fields = collectionFields(
-              collection
-            ) as unknown as FieldConfig[];
-            const trusted = params.overrideAccess && !params.routeAuthorized;
-            await keepDeniedInCleanedPart({
-              cleaned,
-              stored: values,
-              names,
-              fields,
-              fieldGroupFields: this.fieldGroupDataService
-                ? await resolveComponentFieldMap(fields, slug =>
-                    this.fieldGroupDataService!.getComponentFields(
-                      slug,
-                      tx.getDrizzle()
-                    )
-                  )
-                : new Map<string, FieldConfig[]>(),
-              access: {
-                ...this.fieldGroupAccess({
-                  user: params.user,
-                  authenticatedScope,
-                  overrideAccess: trusted,
-                }),
-                grants,
-              },
-              ownRules: document =>
-                applyFieldWriteAccess({
-                  kind: "collection",
-                  slug: params.collectionName,
-                  data: document,
-                  operation: "update",
-                  user: params.user,
-                  authenticatedScope,
-                  overrideAccess: trusted,
-                  id: params.entryId,
-                  grants,
-                }),
-            });
-          },
-        });
-        // The author's unsaved work recorded in the discarded language goes
-        // with it, so the editor no longer offers to restore what they threw
-        // away. Their work recorded in another language stays.
-        // Only where a pending change was removed: a discard that found none
-        // threw nothing away, and the point is then the only copy of the work.
-        // Nor for the shared part's draft: it is kept under no language, which is also how the
-        // default language's work is recorded, and discarding it throws no language's work away.
-        if (removed > 0 && params.shared !== true) {
-          await forgetRecoveryPointIn(tx, {
-            ref: discardedRef,
-            author: params.user?.id,
-            slot: draftLocale,
-            documentLocalized:
-              (collection as { localized?: boolean }).localized === true,
-            defaultLocale: this.localization?.defaultLocale ?? null,
-          });
-        }
-        // In the document's history only when there was a draft to discard.
-        if (removed > 0) {
-          // A reader of the pending change now sees the live entry, so the
-          // version they hold no longer describes what they would read.
-          await bumpDocumentRevision(
-            tx,
-            tableName,
-            { id: params.entryId },
-            actorForWrite(params.actor, params.user)
-          );
-          // Discarded over a change since the read, by choice: recorded.
-          await this.recordOverwriteIfAsked(
-            tx,
-            judging.check,
-            {
-              collection: params.collectionName,
-              id: params.entryId,
-              actor: params.actor,
-              user: params.user,
-            },
-            { ...before, locale: judging.locale }
-          );
-          if (params.onVersion) {
-            params.onVersion(
-              await documentVersionOn(tx, {
-                dialect: this.dialect,
-                table: tableName,
-                id: params.entryId,
-                languagesTable: await this.translationTableOnTx(
-                  tx,
-                  collection,
-                  tableName
-                ),
-                localization: this.localization,
-                locale: params.locale ?? undefined,
-              })
-            );
-          }
-          await this.recordHistoryEvent(
-            tx,
-            params.collectionName,
-            params.entryId,
-            {
-              kind: "draftDiscarded",
-              actor: actorForWrite(params.actor, params.user),
-              personName: params.user?.name ?? null,
-              // The history names the part thrown away: a language's pending
-              // change by its language, the shared part's by `shared`.
-              ...(params.shared === true
-                ? { parts: { shared: true } }
-                : draftLocale
-                  ? {
-                      parts: {
-                        locales: [draftLocale],
-                        ...(withShared ? { shared: true } : {}),
-                      },
-                    }
-                  : {}),
-            }
-          );
-          // What the draft said about where its values came from goes with
-          // it; the live values keep their own record.
-          if (draftLocale !== null && (await this.provenanceRecorded(tx))) {
-            await discardDraftProvenance(
-              tx,
-              { ...discardedRef, locale: draftLocale },
-              await this.sourcePruning(tx)
-            );
-          }
-          // A row only the discarded draft held keeps no suggestion now that
-          // no draft holds it: the save that made the draft protected the row
-          // from its prune, so the live structures are judged again here, on
-          // the same lock, with the draft gone.
-          if (draftLocale !== null && (await this.suggestionsKept(tx))) {
-            const companion = await this.fileManager.loadCompanionSchema(
-              params.collectionName,
-              tx.getDrizzle()
-            );
-            const structures = companion
-              ? await this.storedStructuresOf(
-                  tx,
-                  params.collectionName,
-                  params.entryId,
-                  companion
-                )
-              : undefined;
-            if (structures) {
-              await forgetRemovedRowsSuggestions(
-                tx,
-                discardedRef,
-                Object.entries(structures).map(([field, structure]) => ({
-                  field,
-                  structure,
-                })),
-                () =>
-                  new VersionsRepository(tx).findAllWorkingDrafts(discardedRef)
-              );
-            }
-          }
-          // The discarded part has nothing unpublished left to review: its
-          // review closes with the draft, in this transaction.
-          await closeReviewOnDiscard(
-            tx,
-            { adapter: this.adapter },
-            {
-              document: discardedRef,
-              part: draftLocale,
-              actor: actorForWrite(params.actor, params.user),
-              personName: params.user?.name ?? null,
-            }
-          );
-        }
-        return removed;
-        // Compared, under the hold, with the registry row this discard loaded.
-      },
-      undefined,
-      loadedRegistryRowOf(collection)
-    ).catch(async (error: unknown) => {
-      // Out of date: answered after the rollback, from the entry as it is now.
-      const refused = await this.refusalAfterRollback(
-        { params, check: judging.check, holder: staleWrite },
-        undefined
-      );
-      if (refused) throw errorFromServiceEnvelope(refused);
-      // A discard the database is not migrated for answers as such. Its
-      // transaction rolls back whole, so a failure never follows a kept write.
-      throw await asNotMigrated(
-        error,
-        // No caller trust to judge: a discard takes no `overrideAccess`, so it
-        // is told the collection alone.
-        collectionRowNotMigrated(params.collectionName, collection)
-      );
-    });
+    return discardWorkingDraft(this.writeContext(), params);
   }
 
   /**
@@ -6218,286 +5872,7 @@ export class CollectionMutationService extends BaseService {
   async takeLiveSharedValues(
     params: Parameters<CollectionMutationService["takeLiveOnce"]>[0]
   ): Promise<CollectionServiceResult<TakenLiveValues>> {
-    return this.inWriteTries(tries => this.takeLiveOnce(params, tries));
-  }
-
-  /** {@link takeLiveSharedValues}, one try of it. */
-  private async takeLiveOnce(
-    params: {
-      collectionName: string;
-      entryId: string;
-      /** Which language's pending change; the default when none is named. */
-      locale?: string | null;
-      /** Who took them, for the change's history. */
-      actor?: RequestActor;
-      user?: UserContext;
-      overrideAccess?: boolean;
-      routeAuthorized?: boolean;
-      authenticatedScope?: AuthenticatedScope;
-      /**
-       * The version the pending change was read at (`_rev`) and the overwrite
-       * choice (`_overwrite`): taking the live values saves the change, so it is
-       * judged as a save of it is.
-       */
-      version?: Readonly<Record<string, unknown>>;
-    },
-    tries: WriteTries
-  ): Promise<CollectionServiceResult<TakenLiveValues>> {
-    // Refused first when the collection is removed from code, before any hook
-    // or read of the entry, so a refused write changes nothing.
-    await refuseWriteIfRemovedFromCode("collection", params.collectionName);
-    // Set by a refusal inside the transaction, answered once it rolls back.
-    const staleWrite: StaleWriteHolder = {};
-    let judging: PendingChangeJudging | undefined;
-    try {
-      // An update of this entry: a rule that answers a filter allows it only
-      // where the filter matches the entry as it is stored, in the language
-      // whose pending change it writes.
-      const accessDenied = await this.refusalOfStoredUpdate<TakenLiveValues>(
-        {
-          collectionName: params.collectionName,
-          operation: "update",
-          entryId: params.entryId,
-          user: params.overrideAccess ? undefined : params.user,
-          overrideAccess: params.overrideAccess,
-          routeAuthorized: params.routeAuthorized,
-          authenticatedScope: params.authenticatedScope,
-        },
-        params.locale ?? undefined
-      );
-      if (accessDenied) return accessDenied;
-      const collection = await this.collectionService.getCollection(
-        params.collectionName
-      );
-      // Without languages every field is the document's own: nothing comes
-      // from another language to take, and a take would only overwrite the
-      // editor's pending edits.
-      if ((collection as { localized?: boolean }).localized !== true) {
-        throw NextlyError.conflict({
-          reason: "state",
-          message:
-            "This collection has no languages, so there are no shared values from another language to take.",
-          logContext: {
-            reason: "take-live-unlocalized",
-            collection: params.collectionName,
-          },
-        });
-      }
-      // Resolved before the transaction: they take a pooled connection.
-      const grants = await this.resolvedGrants(
-        params.user,
-        params.authenticatedScope
-      );
-      judging = await this.pendingChangeJudging(params, collection);
-      const judged = judging;
-      // Compared, under the hold, with the registry row this take loaded.
-      const took = await this.entryTransaction(
-        params.collectionName,
-        tx =>
-          this.takeLiveInTx(tx, collection, params, grants, {
-            judging: judged,
-            holder: staleWrite,
-          }),
-        undefined,
-        loadedRegistryRowOf(collection, undefined, {
-          tries,
-        })
-      );
-      if (!took) {
-        throw NextlyError.notFound({
-          message: "This language has no pending change.",
-          logContext: {
-            reason: "take-live-no-pending-change",
-            collection: params.collectionName,
-            entryId: params.entryId,
-          },
-        });
-      }
-      const reader = {
-        kind: "collection" as const,
-        slug: params.collectionName,
-        user: params.user,
-        overrideAccess: params.overrideAccess && !params.routeAuthorized,
-        authenticatedScope: params.authenticatedScope,
-        grants,
-      };
-      return {
-        success: true,
-        statusCode: 200,
-        message: "The pending change now holds the live shared values.",
-        data: await takenLiveValues(reader, took),
-      };
-    } catch (error: unknown) {
-      // Out of date: answered after the rollback, from the entry as it is now.
-      const refused = await this.refusalAfterRollback(
-        {
-          params,
-          check: judging?.check ?? { kind: "unjudged" },
-          holder: staleWrite,
-        },
-        undefined
-      );
-      if (refused) return refused as CollectionServiceResult<TakenLiveValues>;
-      return errorToServiceResult(
-        // A write the database is not migrated for answers as such.
-        await asNotMigrated(
-          error,
-          collectionNotMigrated(this.collectionService, params.collectionName, {
-            trusted: fieldTrustOf(params),
-          })
-        ),
-        { defaultMessage: "Failed to take the live values" },
-        this.dialect
-      );
-    }
-  }
-
-  /**
-   * The body of {@link takeLiveSharedValues}, in its transaction: null when
-   * the language has no pending change.
-   */
-  private async takeLiveInTx(
-    tx: TransactionContext,
-    collection: Awaited<ReturnType<DynamicCollectionService["getCollection"]>>,
-    params: Parameters<CollectionMutationService["takeLiveSharedValues"]>[0],
-    grants: () => Promise<CallerGrants>,
-    version: { judging: PendingChangeJudging; holder: StaleWriteHolder }
-  ): Promise<{
-    taken: string[];
-    remaining: string[];
-    live: Record<string, unknown>;
-    byHand: ReadonlySet<string>;
-  } | null> {
-    const fields = collectionFields(collection);
-    const tableName = collectionTableName(collection, params.collectionName);
-    const schema = await this.fileManager.loadDynamicSchema(
-      params.collectionName
-    );
-    const ref = {
-      scopeKind: "collection" as const,
-      scopeSlug: params.collectionName,
-      entryId: params.entryId,
-    };
-    const draftLocale = workingDraftLocale({
-      documentLocalized:
-        (collection as { localized?: boolean }).localized === true,
-      requestLocale: params.locale ?? null,
-      defaultLocale: this.localization?.defaultLocale ?? null,
-    });
-    // The lock every save and publish of this document takes, so the live
-    // values read here are the ones the next publish compares with.
-    await tx.lockRow(tableName, params.entryId);
-    // The update asked again on the locked row, so a change since it was
-    // judged above cannot move the entry out of a filter and still have its
-    // pending change written.
-    const deniedUnderLock = await this.refusalOfWriteInTransaction(
-      tx,
-      {
-        collectionName: params.collectionName,
-        operation: "update",
-        entryId: params.entryId,
-        user: params.overrideAccess ? undefined : params.user,
-        overrideAccess: params.overrideAccess,
-        routeAuthorized: params.routeAuthorized,
-        authenticatedScope: params.authenticatedScope,
-        executor: tx.getDrizzle(),
-      },
-      [],
-      params.locale ?? undefined
-    );
-    if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
-    const pending = await new VersionsRepository(tx).findWorkingDraft(
-      ref,
-      draftLocale
-    );
-    const [row] = await tx
-      .getDrizzle<typeof this.db>()
-      .select()
-      .from(schema)
-      .where(eq(schema.id, params.entryId))
-      .limit(1);
-    if (!pending || !row) return null;
-    // Judged under the lock, once there is a pending change to rewrite and
-    // before it is written: with none, the answer is the one it always was.
-    const before = await this.refuseIfPendingChangeMoved(
-      tx,
-      version.judging,
-      version.holder
-    );
-    const { live, shared, views, byHand } = await this.liveSharedDocument(tx, {
-      collectionName: params.collectionName,
-      entryId: params.entryId,
-      tableName,
-      fields,
-      main: this.deserializeJsonFieldsForSnapshot(
-        convertTimestampsToCamelCase({ ...(row as Record<string, unknown>) }),
-        fields
-      ),
-      locale: draftLocale,
-    });
-    const took = await takeLiveSharedValuesInto(tx, this.versionCapture, {
-      ref,
-      locale: draftLocale,
-      shared,
-      live,
-      views,
-      pending: snapshotRecord(pending.snapshot),
-      createdBy: params.user?.id ?? null,
-      maxPerDoc: (collection as { versions?: ResolvedVersionsConfig | null })
-        .versions?.maxPerDoc,
-      // Only what this caller may write, whole: a field rule that refuses
-      // them a value, at any depth, refuses them taking its live one too.
-      // Nor a translated component's shared sub-fields, which are left to the
-      // editor to copy by hand.
-      mayTake: (stale, change) =>
-        wholeWritableFields(
-          stale.filter(name => !byHand.has(name)),
-          live,
-          change,
-          data =>
-            applyFieldWriteAccess({
-              kind: "collection",
-              slug: params.collectionName,
-              data,
-              operation: "update",
-              user: params.user,
-              authenticatedScope: params.authenticatedScope,
-              overrideAccess: params.overrideAccess,
-              id: String((row as { id: unknown }).id),
-              grants,
-            })
-        ),
-    });
-    // A save of the pending change, in its history like any other.
-    // What a reader of the pending change sees moved, so its version moves.
-    if (took.taken.length > 0) {
-      await bumpDocumentRevision(
-        tx,
-        tableName,
-        { id: params.entryId },
-        actorForWrite(params.actor, params.user)
-      );
-      // Saved over a change since the read, by choice: recorded with it.
-      await this.recordOverwriteIfAsked(
-        tx,
-        version.judging.check,
-        {
-          collection: params.collectionName,
-          id: params.entryId,
-          actor: params.actor,
-          user: params.user,
-        },
-        { ...before, locale: version.judging.locale }
-      );
-    }
-    await this.recordSaveHistory(tx, params.collectionName, params.entryId, {
-      actor: actorForWrite(params.actor, params.user),
-      personName: params.user?.name ?? null,
-      locale: draftLocale,
-      toState: "draft",
-      versionNo: took.versionNo,
-    });
-    return { taken: took.taken, remaining: took.remaining, live, byHand };
+    return takeLiveSharedValues(this.writeContext(), params);
   }
 
   /**
@@ -16669,83 +16044,6 @@ export class CollectionMutationService extends BaseService {
     }
     assertVersionNamesEvery(given, locales);
     return locales;
-  }
-
-  /**
-   * How a rewrite of one language's pending change is judged (taking the live
-   * values into it, or discarding it): from the version its request carries,
-   * on the entry's own row and the pending change's language. Decided before
-   * the transaction, so a version that names another language is refused as
-   * the validation error it is before anything is read under the lock.
-   *
-   * @throws The validation error of a version that is not one, or that
-   *   names no version of the pending change's language.
-   */
-  private async pendingChangeJudging(
-    params: {
-      collectionName: string;
-      entryId: string;
-      locale?: string | null;
-      version?: Readonly<Record<string, unknown>>;
-    },
-    collection: Awaited<ReturnType<DynamicCollectionService["getCollection"]>>
-  ): Promise<PendingChangeJudging> {
-    const check = this.versionCheckOf(params, { ...params.version });
-    if ("success" in check) throw errorFromServiceEnvelope(check);
-    const companion = await this.fileManager.loadCompanionSchema(
-      params.collectionName
-    );
-    const languagesTable = translationTableOf(
-      companion,
-      !!companion &&
-        (await isCompanionReady(this.adapter, companion.companionTableName))
-    );
-    const draftLocale = workingDraftLocale({
-      documentLocalized:
-        (collection as { localized?: boolean }).localized === true,
-      requestLocale: params.locale ?? null,
-      defaultLocale: this.localization?.defaultLocale ?? null,
-    });
-    return {
-      check,
-      table: collectionTableName(collection, params.collectionName),
-      id: params.entryId,
-      languagesTable,
-      locale: judgedLanguage(
-        givenOf(check),
-        languagesTable === null ? undefined : (draftLocale ?? undefined)
-      ),
-    };
-  }
-
-  /**
-   * Judge a rewrite of a pending change under the entry's lock, before it
-   * writes: the entry's own row, which every save of the change moves, and
-   * the change's language, read as the save of it would be. Throws when out
-   * of date, rolling the rewrite back; returns the rows as they stood, for an
-   * overwrite's record of whom it replaced.
-   */
-  private async refuseIfPendingChangeMoved(
-    tx: TransactionContext,
-    judging: PendingChangeJudging,
-    holder: StaleWriteHolder
-  ): Promise<{
-    main: DocumentRevisionState | undefined;
-    language: PartState | undefined;
-  }> {
-    const locales = judging.locale === undefined ? undefined : [judging.locale];
-    const main = await refuseIfMainMoved(
-      tx,
-      this.dialect,
-      judging.check,
-      {
-        table: judging.table,
-        id: judging.id,
-        languages: languagesJudged(judging.languagesTable, locales),
-      },
-      holder
-    );
-    return { main, language: judgedLanguageStates(main, locales)?.[0] };
   }
 
   /**
