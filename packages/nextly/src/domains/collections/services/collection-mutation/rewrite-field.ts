@@ -5,9 +5,10 @@
  *
  * @module domains/collections/services/collection-mutation/rewrite-field
  */
-import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { eq } from "drizzle-orm";
+
+import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 
 import {
   withRuleLanguage,
@@ -98,11 +99,11 @@ import {
   translatedInPlace,
   withdrawApprovalsOnRewrite,
 } from "../../../workflows/approval-follows-content";
-import type { CollectionMutationService } from "../collection-mutation-service";
 import type { CollectionServiceResult } from "../collection-types";
 import { loadedRegistryRowOf } from "../entry-write-hold";
 import { refuseLiveRewrite } from "../save-door-gate";
 import type { WriteTries } from "../write-tries";
+
 import { emitCollectionEvent } from "./events";
 import { promoteRestoreContext } from "./restored-rows";
 import { errorToServiceResult } from "./results";

@@ -556,7 +556,7 @@ import {
   recentItemsPresent,
   sweepDeletedDocument,
 } from "../../versions/entity-teardown";
-import { type FieldRewriteResult } from "../../versions/field-rewrite";
+import type { FieldRewriteResult } from "../../versions/field-rewrite";
 import { sharedRewriteJudgedIn } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { sharedConflictAnswered } from "../../versions/left-over-refusal";
@@ -766,6 +766,7 @@ import {
   asMissingItem,
   missingEntryMessage,
 } from "./collection-mutation/results";
+import { rewriteField } from "./collection-mutation/rewrite-field";
 import type {
   StoredRelations,
   StoredRelationsLoad,
@@ -796,6 +797,7 @@ import {
   untouchedIn,
   keysSaveSets,
 } from "./collection-mutation/working-drafts";
+import type { CollectionWriteContext } from "./collection-mutation/write-context";
 import type {
   FilteredTransactionWrite,
   FilteredWriteCheck,
@@ -898,8 +900,6 @@ import {
   type ReadReach,
 } from "./write-filter-match";
 import { savesHoldEntriesHere, WriteTries } from "./write-tries";
-import { rewriteField } from "./collection-mutation/rewrite-field";
-import type { CollectionWriteContext } from "./collection-mutation/write-context";
 
 export {
   GoingLiveRelationsBatch,
