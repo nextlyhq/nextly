@@ -347,13 +347,15 @@ describe.each(
         });
 
         // A document keeping one status is published or taken down whole: a request naming
-        // languages alone is refused before any rule is asked, whoever makes it.
-        it(`[${reach}] a publish naming French alone is refused, the document keeping one status`, async () => {
-          const doc = await documentOf(kind, shape, "draft");
-          const answer = await route(doc, EVERYWHERE, "publish", ["fr"]);
+        // languages alone, without the shared part, is refused before any rule is asked, whoever
+        // makes it. An unpublish, since a first publish of a language adds the shared part, which
+        // then publishes every language.
+        it(`[${reach}] an unpublish naming French alone is refused, the document keeping one status`, async () => {
+          const doc = await documentOf(kind, shape, "published");
+          const answer = await route(doc, EVERYWHERE, "unpublish", ["fr"]);
           expect(answer.status).toBe(400);
           expect(answer.codes).toContain("NOT_TRANSLATED");
-          expect(await liveInEnglish(doc)).toBe(false);
+          expect(await liveInEnglish(doc)).toBe(true);
         });
 
         it(`[${reach}] a rule reading the languages a write involves still may not take English down by a French save`, async () => {

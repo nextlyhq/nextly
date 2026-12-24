@@ -15,6 +15,11 @@
  * asked, and an editor allowed everywhere always; both hold every publish permission, so only the
  * field rule can refuse. Each case reads what an English, a French and a German reader see
  * afterwards.
+ *
+ * Marked translated, a choice that includes the shared part publishes every language, as the
+ * editor's "Choose what to publish" sends it (the language on screen, with the shared part); a
+ * choice of languages alone is refused, since no language goes live by itself. Not marked
+ * translated, the document has no languages to choose, so any language chosen is refused.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -72,15 +77,19 @@ const SHAPES = ["translated", "not translated"] as const;
 type Shape = (typeof SHAPES)[number];
 const HOLDERS = ["an entry", "a Single"] as const;
 type Holder = (typeof HOLDERS)[number];
-/** French chosen with the shared part, or every language. */
-const DOORS = ["French with the shared part", "every language"] as const;
+/** French chosen with the shared part, French alone, or every language. */
+const DOORS = [
+  "French with the shared part",
+  "French alone",
+  "every language",
+] as const;
 type Door = (typeof DOORS)[number];
 
 const collectionOf = (shape: Shape) =>
   shape === "translated" ? "pc_pages_t" : "pc_pages_p";
 /** One Single per shape, caller and door: a Single is one document. */
 const singleOf = (shape: Shape, caller: string, door: Door) =>
-  `pc_home_${shape === "translated" ? "t" : "p"}_${caller === EVERYWHERE ? "e" : "f"}_${door === "every language" ? "a" : "c"}`;
+  `pc_home_${shape === "translated" ? "t" : "p"}_${caller === EVERYWHERE ? "e" : "f"}_${door === "every language" ? "a" : door === "French alone" ? "l" : "c"}`;
 const shapeOf = (shape: Shape) => ({
   ...(shape === "translated" ? { localized: true } : {}),
   status: true,
@@ -185,9 +194,10 @@ describe.each(getConfiguredTestDialects())(
     const priceIn = async (path: string, locale: string) =>
       (await (await documentRequests(t, EVERYWHERE)).read(path, locale)).price;
 
-    // A held price change, published with the shared part. With one status for every language, a
-    // document has no languages to publish one at a time: French chosen alone is refused whoever
-    // asks, and a publish of every language asks every language's rule, German's included.
+    // A held price change, published. With one status for every language, the shared part moves
+    // every language: French chosen with it is a publish of every language, which asks every
+    // language's rule, German's included, as a publish of every language does. French chosen
+    // without it, or any language of a document not marked translated, is refused whoever asks.
     it.each(
       HOLDERS.flatMap(what =>
         SHAPES.flatMap(shape =>
@@ -203,9 +213,10 @@ describe.each(getConfiguredTestDialects())(
         const editor = await documentRequests(t, caller);
         const held = await editor.save(path, "fr", { price: 5 });
         expect(held.status, JSON.stringify(held.json)).toBeLessThan(300);
+        // As the editor's dialog sends its choice: the languages and whether the shared part.
         const answer = await editor.publish(path, {
           locales: door === "every language" ? "all" : ["fr"],
-          shared: true,
+          shared: door !== "French alone",
         });
         const named = (
           (
@@ -214,8 +225,11 @@ describe.each(getConfiguredTestDialects())(
               | undefined
           )?.data?.errors ?? []
         ).map(issue => `${issue.path} ${issue.code}`);
-        if (door === "French with the shared part") {
-          // Its languages are published together, never one at a time, whoever asks.
+        if (
+          door === "French alone" ||
+          (door === "French with the shared part" && shape === "not translated")
+        ) {
+          // No language goes live by itself, whoever asks.
           expect(answer.status, JSON.stringify(answer.json)).toBe(400);
           expect(JSON.stringify(answer.json)).toContain(
             "publish the entry whole"

@@ -135,6 +135,12 @@ export interface PartsState {
   configured: readonly string[];
   /** Whether the collection is translated: one that is not has no languages of its own. */
   translated: boolean;
+  /**
+   * Whether the document is marked translated but keeps one status for every language
+   * (`keepsOneStatusForEveryLanguageIn`): its shared part going live, or coming down, moves every
+   * language with it.
+   */
+  sharedMovesEveryLanguage: boolean;
   defaultLocale: string;
   /** Whether the shared part is live: the entry's own publishing state. */
   sharedLive: boolean;
@@ -719,6 +725,19 @@ export async function publishParts(
   if ("success" in reads) return reads;
   const { state } = reads;
   const { sharedPart, added } = sharedPartOf(request, asked, state);
+  // On a document whose languages share one status, a choice that includes the shared part,
+  // chosen or added by a first publish, moves every language: it is judged and moved as a request
+  // for every language (`locales: "all"`), so every language is asked. A choice of languages
+  // without it stays refused (`untranslatedIssues`), as does one naming a language the site does
+  // not have.
+  if (
+    !everyLanguage &&
+    sharedPart &&
+    state.sharedMovesEveryLanguage &&
+    asked.every(locale => state.configured.includes(locale))
+  ) {
+    return publishParts(id, { ...request, locales: "all" }, engines);
+  }
   const judged: Judged = {
     id,
     direction: request.direction,

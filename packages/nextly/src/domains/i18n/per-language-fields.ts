@@ -258,3 +258,26 @@ export function keepsStatusPerLanguageIn(
     buildsTranslationsTable(entity)
   );
 }
+
+/**
+ * Whether a collection or Single is marked translated, with Draft/Published, yet keeps one status
+ * for every language (`keepsStatusPerLanguageIn` false): its languages go live, and come down,
+ * together, with its shared part.
+ */
+export function keepsOneStatusForEveryLanguageIn(
+  entity:
+    | {
+        localized?: unknown;
+        status?: unknown;
+        fields?: readonly unknown[] | null;
+      }
+    | null
+    | undefined
+): boolean {
+  return (
+    entity !== null &&
+    entity !== undefined &&
+    publishesPerLanguage(entity) &&
+    !keepsStatusPerLanguageIn(entity)
+  );
+}
