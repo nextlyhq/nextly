@@ -13,11 +13,14 @@
  * - **The general settings service missing** when the sidebar groups are
  *   saved: a dependency the start did not register, 503
  *   `SERVICE_UNAVAILABLE`.
+ * - **The sidebar groups' save failing** for a reason of the database's: a
+ *   server fault, 500 `INTERNAL_ERROR`, whose body never carries what the
+ *   driver said; and a body that is not JSON, 400 `INVALID_INPUT`.
  *
  * Called directly, since that is the only way such a name or such a start
  * reaches them.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // The settings-change gate, standing for a caller allowed through it: the
 // answer under test comes after it.
@@ -25,6 +28,7 @@ vi.mock("../../../auth/list-read-gates", () => ({
   requireListRead: vi.fn(async () => ({ userId: "u-1", permissions: [] })),
 }));
 
+import { container } from "../../../di/container";
 import { handleWebhookRequest } from "../../webhook-dispatch";
 import { handleAdminMetaSidebarGroups } from "../admin-meta";
 import {
@@ -39,7 +43,7 @@ const UNKNOWN = "noSuchOperation";
 /** The answer read as the one envelope, its status and code. */
 async function envelopeOf(
   response: Response
-): Promise<{ status: number; code: unknown }> {
+): Promise<{ status: number; code: unknown; message?: unknown }> {
   expect(response.headers.get("content-type")).toMatch(
     /^application\/problem\+json/
   );
@@ -51,7 +55,11 @@ async function envelopeOf(
   const header = response.headers.get("x-request-id");
   expect(header).toBeTruthy();
   expect(body.error?.requestId).toBe(header);
-  return { status: response.status, code: body.error?.code };
+  return {
+    status: response.status,
+    code: body.error?.code,
+    message: body.error?.message,
+  };
 }
 
 const request = (path: string, method = "GET") =>
@@ -77,7 +85,7 @@ describe("a method name no directly served handler knows", () => {
       () => handleWebhookRequest(request("webhooks/x"), UNKNOWN, undefined),
     ],
   ])("is a server fault in the envelope (%s)", async (_name, answer) => {
-    expect(await envelopeOf(await answer())).toEqual({
+    expect(await envelopeOf(await answer())).toMatchObject({
       status: 500,
       code: "INTERNAL_ERROR",
     });
@@ -93,9 +101,42 @@ describe("the sidebar groups saved with no general settings service registered",
         headers: { "content-type": "application/json" },
       })
     );
-    expect(await envelopeOf(answer)).toEqual({
+    expect(await envelopeOf(answer)).toMatchObject({
       status: 503,
       code: "SERVICE_UNAVAILABLE",
+    });
+  });
+});
+
+describe("the sidebar groups' save", () => {
+  afterEach(() => {
+    container.clear();
+  });
+
+  const save = (body: string) =>
+    handleAdminMetaSidebarGroups(
+      new Request("http://localhost/api/admin-meta/sidebar-groups", {
+        method: "PATCH",
+        body,
+        headers: { "content-type": "application/json" },
+      })
+    );
+
+  it("answers a failure of the database's as a server fault, without what the driver said", async () => {
+    container.registerSingleton("generalSettingsService", () => ({
+      updateCustomSidebarGroups: async () => {
+        throw new Error('relation "site_settings" does not exist');
+      },
+    }));
+    const answer = await envelopeOf(await save(JSON.stringify({ groups: [] })));
+    expect(answer).toMatchObject({ status: 500, code: "INTERNAL_ERROR" });
+    expect(String(answer.message)).not.toMatch(/site_settings|relation/);
+  });
+
+  it("refuses a body that is not JSON as invalid input", async () => {
+    expect(await envelopeOf(await save("{not json"))).toMatchObject({
+      status: 400,
+      code: "INVALID_INPUT",
     });
   });
 });
