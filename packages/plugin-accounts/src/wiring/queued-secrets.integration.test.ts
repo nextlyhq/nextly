@@ -158,10 +158,13 @@ describe.each(getConfiguredTestDialects())(
       });
 
       // Every attempt fails, each with an error that echoes the email, until
-      // the runner gives up on the job.
+      // the runner gives up on the job. Each pass runs once the longest retry
+      // wait has passed: core waits at most 30 s, then 60 s, 2 min and 4 min
+      // (a 30-second base, doubling), so the passes run at 0, 30, 90, 210 and
+      // 450 seconds, and each finds the job due.
       watch.answers = Array.from({ length: 10 }, () => "throws" as const);
       for (let pass = 0; pass < 5; pass += 1)
-        await runJobs(nextly, pass * 30_000);
+        await runJobs(nextly, 30_000 * (2 ** pass - 1));
       expect(watch.sends).toHaveLength(5);
       const token = tokenInBody(watch.sends[0]?.html ?? "");
       expect(watch.sends.map(send => tokenInBody(send.html))).toEqual(
