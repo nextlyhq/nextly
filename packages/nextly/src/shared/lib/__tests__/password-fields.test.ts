@@ -270,6 +270,31 @@ describe("carryStoredPasswords", () => {
     });
   });
 
+  it("refuses a swap sent without ids when only one row holds a password, never pairing by value", () => {
+    const LINES = [
+      {
+        name: "lines",
+        type: "repeater",
+        fields: [
+          { name: "label", type: "text" },
+          { name: "pw", type: "password" },
+        ],
+      },
+    ];
+    const stored = {
+      lines: [
+        { id: "a", label: "a", pw: HASH_A },
+        { id: "b", label: "b" },
+      ],
+    };
+    const data: Record<string, unknown> = {
+      lines: [{ label: "b" }, { label: "a" }],
+    };
+    expect(() =>
+      carryStoredPasswords(data, stored, LINES, NO_FIELD_GROUPS)
+    ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+  });
+
   describe("repeater rows, now stored with ids", () => {
     const LINES = [
       {

@@ -55,10 +55,39 @@ const run = promisify(execFile);
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLAYGROUND = join(HERE, "../..");
+
+/**
+ * The file a package names as its `bin`, found by resolving the package as an
+ * import does and walking up to its manifest. A literal path into
+ * `node_modules` (its `.bin` shims, say) assumes one install layout: there is
+ * no `.bin` under Yarn PnP, and hoisting moves the package. The file is run by
+ * this Node, as the shim pnpm writes into `.bin` runs it.
+ */
+function binOf(name: string): string {
+  let dir = dirname(fileURLToPath(import.meta.resolve(name)));
+  for (;;) {
+    const manifest = join(dir, "package.json");
+    if (existsSync(manifest)) {
+      const found = JSON.parse(readFileSync(manifest, "utf8")) as {
+        name?: string;
+        bin?: string | Record<string, string>;
+      };
+      const entry =
+        typeof found.bin === "string" ? found.bin : found.bin?.[name];
+      if (found.name === name && entry !== undefined) return join(dir, entry);
+    }
+    const parent = dirname(dir);
+    if (parent === dir) {
+      throw new Error(`no package manifest named ${name} above its entry`);
+    }
+    dir = parent;
+  }
+}
+
 /** The playground's own `nextly`, as a project's `pnpm exec nextly` runs it. */
-const NEXTLY = join(PLAYGROUND, "node_modules/.bin/nextly");
+const NEXTLY = binOf("nextly");
 /** The repository's TypeScript runner, which the start script needs. */
-const TSX = join(PLAYGROUND, "../../node_modules/.bin/tsx");
+const TSX = binOf("tsx");
 
 type Dialect = "sqlite" | "postgresql" | "mysql";
 
@@ -106,7 +135,7 @@ describe.each(dialects())(
 
     /** The project's own `nextly`, in its directory. */
     const nextly = (...args: string[]) =>
-      run(NEXTLY, args, {
+      run(process.execPath, [NEXTLY, ...args], {
         cwd: project,
         env: environment,
         maxBuffer: 64 * 1024 * 1024,
@@ -121,7 +150,7 @@ describe.each(dialects())(
     async function start(env: Partial<NodeJS.ProcessEnv> = {}): Promise<Start> {
       const out = join(project, `start-${String(Date.now())}.json`);
       let crashed = "";
-      await run(TSX, [join(HERE, "start-once.ts"), out], {
+      await run(process.execPath, [TSX, join(HERE, "start-once.ts"), out], {
         cwd: project,
         env: { ...environment, ...env },
         maxBuffer: 64 * 1024 * 1024,

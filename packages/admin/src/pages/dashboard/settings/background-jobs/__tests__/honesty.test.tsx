@@ -15,6 +15,7 @@ import type { JobListItem } from "@admin/types/jobs";
 
 import BackgroundJobsPage, {
   BackgroundJobsContent,
+  jobsFilterFromUrl,
   jobsQueryFor,
 } from "../index";
 
@@ -50,6 +51,7 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     sweep: false,
     cancelRequestedAt: null,
     personActions: [],
+    stuckSince: null,
     createdAt: "2026-09-02T11:00:00.000Z",
     updatedAt: "2026-09-02T11:30:00.000Z",
     ...overrides,
@@ -210,6 +212,19 @@ describe("what the background jobs screen admits to", () => {
       limit: 50,
       states: ["failed"],
     });
+  });
+
+  it("asks the server for Stuck jobs by their mark, not for every pending job", () => {
+    // Stuck is stored `pending`, as waiting and retrying are: asked by state
+    // alone, a busy queue's waiting jobs would crowd the stuck one out of
+    // the window and the filter would show nothing.
+    expect(jobsQueryFor(50, "stuck", "releases:drain")).toEqual({
+      limit: 50,
+      states: ["pending"],
+      stuck: "only",
+      slug: "releases:drain",
+    });
+    expect(jobsFilterFromUrl({ status: "stuck" })).toEqual({ status: "stuck" });
   });
 
   it("asks for a status's WHOLE stored set, not the one that shares its name", () => {

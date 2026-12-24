@@ -14,6 +14,8 @@
  * notice shown while scheduled work is late or not running: a whole pass, as
  * a scheduler runs it. What Retry and Cancel may do is the server's rule; the
  * screen offers them where that rule would and says what each refusal means.
+ * Below the list, the people who receive system alerts also find the site's
+ * "Email system alerts" switch (`SystemAlertEmailsSection`).
  *
  * Two honesty rules shape the layout. Failures are stated ABOVE the table,
  * because an operator opening this page is nearly always answering "did the
@@ -32,6 +34,7 @@ import {
   JobsTable,
 } from "@admin/components/features/background-jobs";
 import { ScheduledWorkNotice } from "@admin/components/features/background-jobs/ScheduledWorkNotice";
+import { SystemAlertEmailsSection } from "@admin/components/features/background-jobs/SystemAlertEmailsSection";
 import { SettingsLayout } from "@admin/components/features/settings/SettingsLayout";
 import { PageContainer } from "@admin/components/layout/page-container";
 import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
@@ -46,7 +49,7 @@ import { getSearchParam, type SearchParams } from "@admin/lib/search-params";
 import {
   DEFAULT_JOB_RETENTION_DAYS,
   JOB_DISPLAY_STATUSES,
-  storedStatesFor,
+  storedNarrowingFor,
   type JobDisplayStatus,
   type JobWindowSize,
   type ListJobsParams,
@@ -87,7 +90,9 @@ export function jobsQueryFor(
   // window a busier kind filled would hide this kind's rows.
   const kind = kindScope(slug);
   if (status === undefined) return { limit: windowSize, ...kind };
-  return { limit: windowSize, states: storedStatesFor(status), ...kind };
+  // The stored states, and for Stuck its mark as well: Stuck is stored
+  // `pending`, and a window of every pending job would crowd it out.
+  return { limit: windowSize, ...storedNarrowingFor(status), ...kind };
 }
 
 /**
@@ -304,6 +309,10 @@ export const BackgroundJobsContent: React.FC = () => {
         shown={visible.length}
         hasMore={data?.meta.hasNext === true}
       />
+
+      {/* Whether the failures above are also emailed: for the people they
+          reach, who alone may change it. */}
+      <SystemAlertEmailsSection />
     </div>
   );
 };

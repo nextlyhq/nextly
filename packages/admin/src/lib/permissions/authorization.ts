@@ -14,9 +14,10 @@
 import type { NavigationItem } from "../../constants/navigation";
 import { SYSTEM_RESOURCE_SET } from "../../constants/permissions";
 import { ROUTES } from "../../constants/routes";
-import { routeConfig } from "../../pages/registry";
 import type { AdminCapabilities } from "../../types/permissions";
 import { isMultilingual, type LocalizationConfig } from "../localization";
+
+import { USER_FIELDS_ROUTE_REQUIREMENT } from "./user-fields-route";
 
 /**
  * Minimal collection shape for authorization filtering.
@@ -299,12 +300,12 @@ export function userFieldsOpenTo(
   hasPermission: (permission: string) => boolean,
   showBuilder: boolean
 ): boolean {
-  const userFieldsRoute = routeConfig[ROUTES.USERS_FIELDS];
-  const grants = userFieldsRoute?.requiredPermission ?? [];
+  // The route's own requirement, read from the declaration the route table
+  // spreads, not from the table: this check runs in the rail, on every screen.
+  const route = USER_FIELDS_ROUTE_REQUIREMENT;
   return (
-    userFieldsRoute !== undefined &&
-    (userFieldsRoute.requiresBuilder !== true || showBuilder) &&
-    (Array.isArray(grants) ? grants : [grants]).every(hasPermission) &&
+    (!route.requiresBuilder || showBuilder) &&
+    hasPermission(route.requiredPermission) &&
     hasPermission(USER_FIELDS_ALSO_REQUIRE)
   );
 }

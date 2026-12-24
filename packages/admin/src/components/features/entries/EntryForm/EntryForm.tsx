@@ -499,6 +499,7 @@ export function EntryForm({
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom,
+    isOwnWrite,
     adoptRecoveredVersion,
     holdForVersionChange,
     releaseVersionHold,
@@ -876,6 +877,9 @@ export function EntryForm({
     // when someone else changes the entry. Only where the editor can load the
     // latest copy: one that cannot would say it shows what it does not.
     version: latest ? versionStartedFrom : undefined,
+    // The author's own save, which a beat can name before the save answers, is
+    // never told as someone else's change.
+    ownWrite: isOwnWrite,
   });
   // Drawn whole: the outline stays until the claim says who holds the entry
   // and the parts' started reads are in, briefly at most, so a colleague's
