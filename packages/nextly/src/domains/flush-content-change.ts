@@ -294,26 +294,27 @@ export async function aheadOfGrantsChange<T>(
 }
 
 /**
- * What a grants change asks of the adapter it may be inside a transaction of: whether a
- * transaction call made now would join one, the call itself, and an effect held until the
- * outermost commit.
+ * What a grants change asks of the adapter it may be inside a transaction of: whether one this
+ * flow is inside is still open, whether a transaction call made now would join it, the call
+ * itself, and an effect held until the outermost commit.
  */
 type GrantsChangeTransaction = Pick<
   DrizzleAdapter,
-  "inTransaction" | "transaction" | "afterCommit"
+  "transactionOpenInFlow" | "inTransaction" | "transaction" | "afterCommit"
 >;
 
 /**
- * The adapter whose transaction a grants change made now would be part of, or `undefined` when
- * it would commit on its own: outside every transaction, and where no adapter is registered (a
- * CLI path with no services). The transaction is a caller's (a plugin's `ctx.db.transaction`,
- * another service's) or a writer's own still open; either way the change is not durable until
- * its outermost commit, and the caller can still roll it back.
+ * The adapter whose open transaction a grants change made now is inside, or `undefined` when it
+ * is inside none: outside every transaction, and where no adapter is registered (a CLI path with
+ * no services). The transaction is a caller's (a plugin's `ctx.db.transaction`, another
+ * service's) or a writer's own still open; either way the change is not durable until that
+ * transaction's outermost commit, and the caller can still roll it back.
  *
- * The one place a grants change asks this, for both of its halves: where the job that owes its
- * expiry is written (`recordExpiryAhead`), and when the expiry runs
- * (`expireContentAfterGrantsChange`). Asked of the registered adapter, the one the writers' own
- * transactions open on, so the answer is the one their writes get.
+ * The one place a grants change asks this, and the question is durability
+ * (`transactionOpenInFlow`): whether the change has committed yet. Both of its halves follow the
+ * answer, where the job that owes its expiry is written (`recordExpiryAhead`) and when the
+ * expiry runs (`expireContentAfterGrantsChange`). Asked of the registered adapter, the one the
+ * writers' own transactions open on, so the answer is the one their writes get.
  */
 async function grantsChangeTransaction(): Promise<
   GrantsChangeTransaction | undefined
@@ -321,14 +322,14 @@ async function grantsChangeTransaction(): Promise<
   const { container } = await import("../di/container");
   if (!container.has("adapter")) return undefined;
   const adapter = container.get<GrantsChangeTransaction>("adapter");
-  return adapter.inTransaction() ? adapter : undefined;
+  return adapter.transactionOpenInFlow() ? adapter : undefined;
 }
 
 /**
  * Records the job that owes a grants change's content expiry, before the change is written,
  * unless one not yet taken is recorded already. The one helper that decides where: on the
- * transaction the change is inside (`recordOnTransaction`), or, outside every transaction, ahead
- * of the write on its own connection, due only past the margin and chained until confirmed.
+ * transaction the change is inside (`recordOnTransaction`), or otherwise ahead of the write on
+ * its own connection, due only past the margin and chained until confirmed.
  * Every grants writer reaches it through `aheadOfGrantsChange`, and nothing else records the row.
  */
 async function recordExpiryAhead(ahead: GrantsWriteAhead): Promise<void> {
@@ -343,7 +344,12 @@ async function recordExpiryAhead(ahead: GrantsWriteAhead): Promise<void> {
     // can be queued, and the write goes ahead with the expiry owed by this process alone.
     if (!container.has("jobsRepository")) return undefined;
     const enclosing = await grantsChangeTransaction();
-    if (enclosing !== undefined) {
+    // On the open transaction, where a call made now joins it, as every transaction this
+    // repository's adapters open lets it. One that only tracks its transactions, and lets no call
+    // join them, would take the row on a transaction of its own that commits at once, before the
+    // change; there the row is written ahead instead, as outside a transaction, whose margin and
+    // chain keep a jobs run from performing it before the change commits.
+    if (enclosing?.inTransaction() === true) {
       return refusedUnlessRecorded(() => recordOnTransaction(enclosing));
     }
     const chain = randomUUID();

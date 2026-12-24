@@ -372,8 +372,12 @@ interface InsertedRow {
  * (a plugin's `ctx.db.transaction`) is: a `transaction()` call joins it and
  * writes through it, and an `afterCommit` effect is held until `commit`, and
  * dropped by `rollBack`. `refuse` makes the transaction's insert fail.
+ * `joinable: false` is a transaction the adapter tracks but lets no call
+ * join, as one only tracked through `runInFlowTransaction` is.
  */
-function insideTransaction(refuse?: Error): {
+function insideTransaction(
+  options: { refuse?: Error; joinable?: boolean } = {}
+): {
   inserted: InsertedRow[];
   commit: () => Promise<void>;
   rollBack: () => void;
@@ -383,12 +387,13 @@ function insideTransaction(refuse?: Error): {
   let open = true;
   const tx = {
     insert: async (table: string, row: Record<string, unknown>) => {
-      if (refuse) throw refuse;
+      if (options.refuse) throw options.refuse;
       inserted.push({ table, row });
     },
   };
   container.register("adapter", () => ({
-    inTransaction: () => open,
+    transactionOpenInFlow: () => open,
+    inTransaction: () => open && options.joinable !== false,
     transaction: <T>(work: (handle: typeof tx) => Promise<T>) => work(tx),
     afterCommit: async (effect: () => unknown) => {
       if (open) held.push(effect);
@@ -458,7 +463,7 @@ describe("the content expiry after a change to grants made inside a transaction"
   });
 
   it("refuses the write when the job cannot be written on the transaction", async () => {
-    insideTransaction(new Error("jobs table locked"));
+    insideTransaction({ refuse: new Error("jobs table locked") });
     const write = vi.fn(async () => undefined);
 
     await expect(aheadOfGrantsChange(write)).rejects.toMatchObject({
@@ -466,6 +471,30 @@ describe("the content expiry after a change to grants made inside a transaction"
     });
     expect(write).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
+  });
+
+  it("writes the job ahead, chained, where the open transaction lets no call join it, and still expires only once it commits", async () => {
+    content.mockResolvedValue(SCOPES);
+    const transaction = insideTransaction({ joinable: false });
+
+    await aheadOfGrantsChange(() => expireContentAfterGrantsChange());
+
+    // A call made now would commit on a transaction of its own, before the
+    // change, so the row goes ahead on its own connection, past the margin.
+    expect(transaction.inserted).toEqual([]);
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: { ahead: expect.objectContaining({ link: 0 }) },
+        dedupeKey: expect.stringMatching(/:ahead:.+:0$/),
+      })
+    );
+    // The change is still not durable: nothing runs before the commit.
+    expect(content).not.toHaveBeenCalled();
+    expect(flush).not.toHaveBeenCalled();
+
+    await transaction.commit();
+    expect(flush).toHaveBeenCalledWith([{ tags: ["nextly:posts"] }]);
+    expect(withdrawUnclaimed.mock.calls).toEqual([["job-1"]]);
   });
 
   it("expires inside the transaction where the transaction records the expiry itself", async () => {

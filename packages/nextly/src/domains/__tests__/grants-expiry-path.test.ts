@@ -206,9 +206,14 @@ describe("every grants writer reaches the one helper that decides where its expi
       `${FLUSH}:aheadOfGrantsChange`,
       `${FLUSH}:aheadOfGrantsChange`,
     ]);
-    // Asked in one place, for both halves of the change.
-    expect(callsIn(FLUSH, "inTransaction")).toEqual([
+    // Whether the change is durable yet, asked in one place for both halves
+    // of the change; whether a call would join the open transaction, asked
+    // only where the job is written on it.
+    expect(callsIn(FLUSH, "transactionOpenInFlow")).toEqual([
       `${FLUSH}:grantsChangeTransaction`,
+    ]);
+    expect(callsIn(FLUSH, "inTransaction")).toEqual([
+      `${FLUSH}:recordExpiryAhead`,
     ]);
     expect(callsOf("grantsChangeTransaction")).toEqual([
       `${FLUSH}:expireContentAfterGrantsChange`,
