@@ -395,11 +395,12 @@ describe.each<SupportedDialect>(["sqlite", "postgresql", "mysql"])(
       unique,
     });
 
-    it("trusts the file the generator writes with its drop of an index its history does not record", async () => {
-      const first = await written(1, true);
-      for (const unique of [false, true]) {
+    it.each([false, true])(
+      "trusts the file the generator writes with its drop of an index its history does not record, unique: %s",
+      async unique => {
+        const first = await written(1, true);
         const index = going("idx_gt_code", unique);
-        const second = await written(2 + Number(unique), false, [index]);
+        const second = await written(2, false, [index]);
         const fileHistory: FileHistory = {
           generated: isGeneratedText(
             second.content,
@@ -417,7 +418,7 @@ describe.each<SupportedDialect>(["sqlite", "postgresql", "mysql"])(
             history: fileHistory,
           })
         ).toEqual([]);
-        // Not where SQLite would read it from: the trust is the generator's text, unedited.
+        // The same statements in a file edited since: the trust is the generator's text, unedited.
         const edited = `${second.content}-- reviewed\n`;
         expect(
           unhandledGoingIndexes({
@@ -431,7 +432,7 @@ describe.each<SupportedDialect>(["sqlite", "postgresql", "mysql"])(
           }).length
         ).toBe(dialect === "sqlite" ? 1 : 0);
       }
-    });
+    );
 
     it("trusts the file the generator writes after a history that records the index", async () => {
       // The history records a unique index on `code`, under the name Nextly gave it.
