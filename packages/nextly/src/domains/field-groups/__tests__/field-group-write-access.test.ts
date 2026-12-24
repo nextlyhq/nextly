@@ -22,6 +22,7 @@ import {
 } from "../../../shared/lib/field-level-registry";
 import {
   applyFieldGroupWriteAccessToDocument,
+  keptPairs,
   openStoredDocumentBuilder,
 } from "../field-group-write-access";
 import type { FieldGroupFieldsBySlug } from "../field-group-instances";
@@ -237,5 +238,34 @@ describe("the opener a save judges its rules through", () => {
     expect(Object.getPrototypeOf(card)).toBe(Object.prototype);
     expect(Object.keys(card)).toContain("__proto__");
     expect(card.note).toBe("n");
+  });
+});
+
+describe("the stored instance each sent instance updates in place", () => {
+  const list = { holdsOne: false, zone: false, slugOf: () => "card" };
+
+  it("pairs a list's instances by id and occurrence: a repeat past the stored ones pairs with none", () => {
+    // A copy sent under a stored instance's id is a new instance: paired with nothing, it takes
+    // nothing of the stored one, a value its writer may not change least of all.
+    const stored = { id: "a", words: "one", secret: "S" };
+    const first = { id: "a", words: "one" };
+    const copy = { id: "a", words: "copy" };
+    expect(keptPairs([first, copy], [stored], list)).toEqual([[first, stored]]);
+    // Two stored under one id pair in turn, and the third sent pairs with none.
+    const again = { id: "a", words: "two", secret: "T" };
+    expect(
+      keptPairs([first, copy, { id: "a" }], [stored, again], list)
+    ).toEqual([
+      [first, stored],
+      [copy, again],
+    ]);
+  });
+
+  it("pairs a field's one instance with the stored one whatever id it is sent with", () => {
+    const stored = { id: "a", secret: "S" };
+    const sent = { words: "no id" };
+    expect(keptPairs(sent, [stored], { ...list, holdsOne: true })).toEqual([
+      [sent, stored],
+    ]);
   });
 });

@@ -25,6 +25,7 @@ import { errorFromServiceEnvelope } from "../../errors/from-service-envelope";
 import { originalErrorOf } from "../../errors/original-error";
 import { rethrowIfRuleCouldNotRun } from "../../errors/rule-could-not-run";
 import type { VersionScopeKind } from "../../schemas/versions/types";
+import { decimalTextAsNumbersIn } from "../../shared/lib/decimal-text";
 import {
   applyFieldReadAccess,
   applyFieldWriteAccess,
@@ -590,7 +591,7 @@ export async function restoreVersion(
   const localeUnknown = restoreLocaleIsUnknown(perLocaleContent, storedLocale);
   const declared = new Set(fields.map(f => f.name));
 
-  const { payload, droppedFields } = buildRestorePayload(
+  const { payload: built, droppedFields } = buildRestorePayload(
     version.snapshot,
     fields,
     {
@@ -605,6 +606,10 @@ export async function restoreVersion(
       localeUnknown,
     }
   );
+  // A version an entry's create captured holds its decimal columns as the database handed the
+  // inserted row back: as text on PostgreSQL and MySQL ("5.000"). Restored as the number it names,
+  // where that is exact, as any save of it is judged and held.
+  const payload = decimalTextAsNumbersIn(built, fields);
 
   // Field-level READ rules decide what of the snapshot this caller was ever
   // allowed to see. A field hidden from them must not be written back from a

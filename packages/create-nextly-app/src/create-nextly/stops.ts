@@ -6,7 +6,7 @@
 
 import { installErrorCode } from "@nextlyhq/telemetry";
 
-import { redactConnection, scrubbed } from "../lib/connection-string";
+import { scrubbed } from "../lib/connection-string";
 import { ui as p } from "../output/ui";
 import type { PackageManager } from "../types";
 import { stopInstall } from "../usage-data/exit";
@@ -23,12 +23,7 @@ export function stopAtConfig(
   databaseUrl: string | undefined,
   commandArguments: readonly string[]
 ): Promise<never> {
-  p.cancel(
-    scrubbed(
-      redactConnection((error as Error).message, databaseUrl),
-      commandArguments
-    )
-  );
+  p.cancel(scrubbed((error as Error).message, commandArguments, databaseUrl));
   return stopInstall(1, {
     step: "create_files",
     error_code: installErrorCode(error, "config"),

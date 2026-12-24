@@ -203,6 +203,17 @@ function documentPath(scope: VersionScope): string {
  */
 export type VersionComparisonPart = "shared";
 
+/**
+ * A discard's query: the language whose pending change it is, and the version
+ * the editor's copy started from, which a DELETE cannot carry in a body.
+ */
+function discardQuery(locale?: string | null, version?: string): string {
+  const search = new URLSearchParams();
+  if (locale) search.set("locale", locale);
+  if (version) search.set(DOCUMENT_VERSION_KEY, version);
+  return search.toString();
+}
+
 function basePath(scope: VersionScope): string {
   return `${documentPath(scope)}/versions`;
 }
@@ -288,6 +299,25 @@ export interface TakenLiveValues {
 export interface TakeLiveSharedValuesResponse {
   message: string;
   item: TakenLiveValues;
+}
+
+/**
+ * Why a shared field's change stays after a discard of the shared changes: the
+ * caller may not change that field, or the field keeps its structure across
+ * languages and its text per language, so it is put back by hand.
+ */
+export type KeptSharedChangeReason = "may-not-write" | "copy-by-hand";
+
+/**
+ * What discarding one language's shared changes did: the shared fields put
+ * back to their live values, and those whose change stays, each with why,
+ * named where the caller may read the field and counted otherwise.
+ */
+export interface DiscardedSharedChanges {
+  discarded: string[];
+  hiddenDiscarded?: number;
+  kept: { field: string; reason: KeptSharedChangeReason }[];
+  hiddenKept?: number;
 }
 
 export const versionApi = {
@@ -405,10 +435,7 @@ export const versionApi = {
      */
     version?: string
   ): Promise<DiscardWorkingDraftResponse> => {
-    const search = new URLSearchParams();
-    if (locale) search.set("locale", locale);
-    if (version) search.set(DOCUMENT_VERSION_KEY, version);
-    const query = search.toString();
+    const query = discardQuery(locale, version);
 
     return protectedApi.delete<DiscardWorkingDraftResponse>(
       `${basePath(scope)}/working-draft${query ? `?${query}` : ""}`
@@ -437,6 +464,31 @@ export const versionApi = {
     return protectedApi.post<TakeLiveSharedValuesResponse>(
       `${basePath(scope)}/working-draft/take-live${query ? `?${query}` : ""}`,
       version ? { [DOCUMENT_VERSION_KEY]: version } : {}
+    );
+  },
+
+  /**
+   * Discard the shared changes waiting in one language's pending change, so
+   * the language can be published on its own: the shared fields the caller
+   * may change go back to their live values, and the rest of the change is
+   * kept. A DELETE carries no body, so the version the editor's copy started
+   * from rides in the query, as for a discard of the whole draft. The answer
+   * lists what was put back and what stays; it carries no document, so the
+   * editor reads it again.
+   */
+  discardSharedChanges: (
+    scope: VersionScope,
+    locale?: string | null,
+    /** The version the editor's copy started from; refused when it moved. */
+    version?: string
+  ): Promise<{ message: string; item: DiscardedSharedChanges }> => {
+    const query = discardQuery(locale, version);
+
+    return protectedApi.delete<{
+      message: string;
+      item: DiscardedSharedChanges;
+    }>(
+      `${basePath(scope)}/working-draft/shared-changes${query ? `?${query}` : ""}`
     );
   },
 

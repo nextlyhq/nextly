@@ -46,6 +46,7 @@ import type {
 import { NextlyError } from "../errors";
 
 import { runBoundedDiagnostic } from "./bounded-diagnostic";
+import type { DeclaredSingle } from "./underscored-single-columns";
 
 interface AdapterLike {
   dialect: "postgresql" | "mysql" | "sqlite";
@@ -114,6 +115,15 @@ export interface EnsureFirstRunSetupArgs {
    * migration history's (`new-database-naming`). Absent, the current names.
    */
   newSiteFieldGroupNaming?: "legacy" | "current";
+  /**
+   * The Singles the configuration declares, the app's and its plugins', passed
+   * rather than read: this module takes no configuration. The start's bounded
+   * check compares their tables for a column an earlier release named with a
+   * leading underscore (`underscored-single-columns`).
+   *
+   * Optional: a caller with no configuration in hand compares no Single.
+   */
+  declaredSingles?: readonly DeclaredSingle[] | undefined;
 }
 
 export type EnsureFirstRunSetupResult =
@@ -600,20 +610,56 @@ async function warnOfRetiredAccessRules(
 }
 
 /**
+ * Warns when a declared Single's table holds a column an earlier release named
+ * with a leading underscore, which every read of the Single misses. Reads the
+ * columns of only the tables it compares, in one read, and nothing when no
+ * declared Single has a column to compare. Reporting only, in every
+ * environment: nothing here renames a column.
+ */
+async function warnOfUnderscoredSingleColumns(
+  adapter: AdapterLike,
+  logger: LoggerLike,
+  singles: readonly DeclaredSingle[]
+): Promise<void> {
+  if (singles.length === 0) return;
+  const [
+    { findUnderscoredSingleColumns, formatUnderscoredSingleColumnsWarning },
+    { liveColumnNames },
+  ] = await Promise.all([
+    import("./underscored-single-columns"),
+    import("../domains/schema/pipeline/diff/introspect-live"),
+  ]);
+  const found = await findUnderscoredSingleColumns(
+    singles,
+    adapter.dialect,
+    tables => liveColumnNames(adapter.getDrizzle(), adapter.dialect, tables)
+  );
+  if (found.length > 0) {
+    logger.warn(formatUnderscoredSingleColumnsWarning(found));
+  }
+}
+
+/**
  * The check itself; bounded by its caller.
  *
  * A production start compares nothing of the core schema with the database:
  * `nextly migrate` brings the core tables up to date and names what it finds.
  * It reads only the two registry tables, for the rules left in their retired
  * `access_rules` column, which nothing else names and which look enforced
- * while they are not, and the translations tables of translated entities, for
+ * while they are not; the declared Singles' tables, for a column an earlier
+ * release named with a leading underscore, which no read of the Single finds;
+ * and the translations tables of translated entities, for
  * a date column an earlier release made with a time zone, which reads shifted
  * on a server not in UTC until `nextly i18n:convert-zoned-dates` converts it. Every other report
  * here is a development start's.
+ *
+ * `declaredSingles` defaults to none, so a caller passing only the adapter and
+ * the logger (`warnIfCoreSchemaIsBehind`'s default) compares no Single.
  */
 async function runCoreSchemaChecks(
   adapter: AdapterLike,
-  logger: LoggerLike
+  logger: LoggerLike,
+  declaredSingles: readonly DeclaredSingle[] = []
 ): Promise<void> {
   if (process.env.NODE_ENV !== "development") {
     const [{ introspectLiveColumns }, { RETIRED_ACCESS_RULES_TABLES }] =
@@ -629,6 +675,9 @@ async function runCoreSchemaChecks(
         ...RETIRED_ACCESS_RULES_TABLES,
       ])
     );
+    // Single columns an earlier release named with a leading underscore: named, never renamed,
+    // since a production start changes no column.
+    await warnOfUnderscoredSingleColumns(adapter, logger, declaredSingles);
     // Translated date columns an earlier release made with a time zone: named, never converted,
     // since a production start changes no column's type; `nextly i18n:convert-zoned-dates` converts
     // them.
@@ -692,6 +741,10 @@ async function runCoreSchemaChecks(
   // The mirror case, read off the SAME snapshot: the two registry tables are
   // core tables, so their columns are already in hand.
   await warnOfRetiredAccessRules(adapter, logger, live);
+
+  // The Singles' tables are not core tables, so their columns are read on their own; the
+  // development push would offer the rename, but only as an unexplained rename question.
+  await warnOfUnderscoredSingleColumns(adapter, logger, declaredSingles);
 
   // Asked of the database directly rather than read off the snapshot above:
   // these tables are no longer core, so `getCoreTableNames` does not name them
@@ -773,8 +826,15 @@ export async function ensureFirstRunSetup(
     // The same pass also reports the mirror case — something the database
     // still has that the running code no longer reads. Rules left in the
     // retired `access_rules` column look exactly as they did while they were
-    // enforced, so this is the only place they are named.
-    await warnIfCoreSchemaIsBehind(adapter, logger);
+    // enforced, so this is the only place they are named. The declared Singles
+    // ride along, for the columns an earlier release named with a leading
+    // underscore, which the same bounded pass compares.
+    await warnIfCoreSchemaIsBehind(
+      adapter,
+      logger,
+      DRIFT_CHECK_TIMEOUT_MS,
+      (a, l) => runCoreSchemaChecks(a, l, args.declaredSingles ?? [])
+    );
     return { ranSetup: false, reason: "already_initialized" };
   }
 

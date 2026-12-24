@@ -82,9 +82,13 @@ function changesAskedOf(
  */
 export const STATUS_LINE_ATTRIBUTE = "data-document-status-line";
 
-/** A note under the title: a framed line of small text. */
-const NOTE =
+/**
+ * A note under the title: a framed line of small text. Exported so every note
+ * the status line holds, such as the shared-changes note, wears one frame.
+ */
+export const STATUS_LINE_NOTE =
   "rounded-md border border-border bg-muted px-3 py-2 text-xs text-foreground";
+const NOTE = STATUS_LINE_NOTE;
 
 export function ReviewStatusLine({
   status,

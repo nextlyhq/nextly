@@ -15,6 +15,8 @@ import {
   int,
   mysqlTable,
   text,
+  uniqueIndex,
+  varbinary,
   varchar,
 } from "drizzle-orm/mysql-core";
 
@@ -44,10 +46,24 @@ export const nextlyCliCredentialsMysql = mysqlTable(
     endsAt: bigint("ends_at", { mode: "number" }).notNull(),
     revokedAt: bigint("revoked_at", { mode: "number" }),
     revokedReason: varchar("revoked_reason", { length: 32 }),
+    // The connection id and the audience are compared exactly, letter case
+    // included, as PostgreSQL and SQLite compare them: MySQL's usual
+    // collations fold case (and trailing spaces), so on a `varchar` two ids
+    // differing only in case would collide in the unique index, and a plugin
+    // whose door differed only in case would match another's passes. Bytes
+    // compare as bytes, as `schedule_key` relies on.
+    connectionId: varbinary("connection_id", { length: 64 }),
+    allowedByRoles: text("allowed_by_roles"),
+    audience: varbinary("audience", { length: 512 }),
+    clientId: varchar("client_id", { length: 512 }),
+    redirectUri: text("redirect_uri"),
+    codeChallenge: varchar("code_challenge", { length: 64 }),
+    scope: varchar("scope", { length: 1024 }),
   },
   t => [
     index("ncc_user_id_idx").on(t.userId),
     index("ncc_family_id_idx").on(t.familyId),
     index("ncc_ends_at_idx").on(t.endsAt),
+    uniqueIndex("ncc_connection_id_unique").on(t.connectionId),
   ]
 );

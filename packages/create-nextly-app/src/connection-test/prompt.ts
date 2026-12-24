@@ -7,7 +7,7 @@
  */
 import * as p from "@clack/prompts";
 
-import { redactConnection } from "../lib/connection-string";
+import { scrubbed } from "../lib/connection-string";
 
 import { createDatabase } from "./create-database";
 import { printable } from "./target";
@@ -89,7 +89,7 @@ async function act(
   if (choice === "back") return { end: { outcome: "back" } };
   if (choice === "create") {
     const problem = await createDatabase(dialect, url, connect);
-    if (problem) io.failed(redactConnection(problem, url));
+    if (problem) io.failed(scrubbed(problem, [], url));
     return { url };
   }
   if (choice === "change") {
@@ -118,17 +118,20 @@ export async function connectInteractively(
     // Every line about the string is masked, should a part of it read as
     // the host or the database name.
     if (result.ok) {
-      io.connected(redactConnection(connectedLine(result), current));
-      if (result.variantWarning) io.warn(result.variantWarning);
+      io.connected(scrubbed(connectedLine(result), [], current));
+      // The server's own words: through the same masking as every line here.
+      if (result.variantWarning) {
+        io.warn(scrubbed(result.variantWarning, [], current));
+      }
       return { outcome: "connected", url: current, result };
     }
-    io.failed(redactConnection(result.message, current));
+    io.failed(scrubbed(result.message, [], current));
     const step = await act(
       await io.choose(
         "What now?",
         choicesAfter(result).map(choice => ({
           ...choice,
-          label: redactConnection(choice.label, current),
+          label: scrubbed(choice.label, [], current),
         }))
       ),
       dialect,

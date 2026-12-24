@@ -202,6 +202,12 @@ export function createMockComponentDataService(): MockRecord {
     // The webhook field tree expands component references to find nested
     // secrets; null = no nested component schema for this slug in the mock.
     getComponentFields: vi.fn().mockResolvedValue(null),
+    // Every save asks whether the Single keeps any content per language, which
+    // a field group storing its values per language makes it do
+    // (`keepsContentPerLanguage`): each field group read from the schemas the
+    // save resolved, and otherwise through its definition. null = no
+    // definition registered for this slug in the mock, so none does.
+    getComponentDefinition: vi.fn().mockResolvedValue(null),
   };
 }
 

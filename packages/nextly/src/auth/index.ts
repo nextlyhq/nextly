@@ -22,6 +22,9 @@ export {
 } from "./jwt/claims";
 
 export { getSession, type GetSessionResult } from "./session/get-session";
+// Where a write made with the session comes from, for a project's own route
+// that reads the session: the check Nextly's REST API asks of every write.
+export { checkSessionWriteOrigin } from "./csrf/cross-site-session-write";
 export type { SessionUser, RefreshTokenRecord } from "./session/session-types";
 export { generateRefreshToken, hashRefreshToken } from "./session/refresh";
 

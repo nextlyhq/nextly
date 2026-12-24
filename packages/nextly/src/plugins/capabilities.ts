@@ -70,7 +70,12 @@ const MANIFEST_SHAPE = z.object({
         .optional(),
       db: z.strictObject({ rawSql: z.boolean().optional() }).optional(),
       secrets: z.array(z.string().min(1)).optional(),
-      auth: z.strictObject({ login: z.boolean().optional() }).optional(),
+      auth: z
+        .strictObject({
+          login: z.boolean().optional(),
+          aiAppPasses: z.boolean().optional(),
+        })
+        .optional(),
     })
     .optional(),
   provides: z.array(z.string().min(1)).optional(),

@@ -27,6 +27,7 @@ const superuser: SettingsNavAccess = {
   hasPermission: () => true,
   canAccessApiKeys: true,
   canAccessWebhooks: true,
+  isSuperAdmin: true,
 };
 
 /** Sees nothing. */
@@ -34,6 +35,7 @@ const nobody: SettingsNavAccess = {
   hasPermission: () => false,
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 };
 
 /** Sees exactly one permission, and no capability. */
@@ -41,6 +43,7 @@ const only = (permission: string): SettingsNavAccess => ({
   hasPermission: p => p === permission,
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 });
 
 /** Sees exactly these permissions, and no capability. */
@@ -48,6 +51,7 @@ const holding = (...permissions: string[]): SettingsNavAccess => ({
   hasPermission: p => permissions.includes(p),
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 });
 
 const allItems = SETTINGS_NAV.flatMap(g => g.items);
@@ -80,6 +84,7 @@ describe("settings nav table", () => {
         [
           "General",
           "Email",
+          "Plugin emails",
           "Environments",
           "Workflows",
           "Languages",
@@ -226,6 +231,7 @@ describe("visibility", () => {
       hasPermission: () => false,
       canAccessApiKeys: true,
       canAccessWebhooks: false,
+      isSuperAdmin: false,
     };
 
     const visible = visibleSettingsNav(apiOnly).flatMap(g =>
@@ -246,6 +252,26 @@ describe("visibility", () => {
         `${item.id} shown to a reader who may see nothing`
       ).toBe(false);
     }
+  });
+
+  it("offers Plugin emails after Email to the site's owners alone, whatever another reader holds", () => {
+    const ids = (access: SettingsNavAccess) =>
+      visibleSettingsNav(access).flatMap(group => group.items.map(i => i.id));
+    // An owner: right after Email.
+    const owner = ids(superuser);
+    expect(owner.indexOf("plugin-emails")).toBe(owner.indexOf("email") + 1);
+    // An editor, and an admin who holds every grant but is not an owner.
+    const editor = holding("read-settings", "read-email-templates");
+    const everyGrantNotOwner: SettingsNavAccess = {
+      ...superuser,
+      isSuperAdmin: false,
+    };
+    expect(ids(editor)).not.toContain("plugin-emails");
+    expect(ids(everyGrantNotOwner)).not.toContain("plugin-emails");
+    // The control: that admin still sees everything else.
+    expect(ids(everyGrantNotOwner)).toEqual(
+      owner.filter(id => id !== "plugin-emails")
+    );
   });
 
   it("leaves the source table untouched when filtering", () => {

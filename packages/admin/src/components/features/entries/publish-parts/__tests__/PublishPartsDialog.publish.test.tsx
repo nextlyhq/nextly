@@ -22,6 +22,7 @@ import type {
   PublishPartsResult,
 } from "@admin/services/publishParts";
 
+import { SAVE_FIRST } from "../../shared-changes/shared-changes-copy";
 import { PublishPartsDialog } from "../PublishPartsDialog";
 
 import { pressConfirm } from "./press-confirm";
@@ -87,14 +88,14 @@ function serve(
   );
 }
 
-function refusal(path: string, code: string, message: string) {
+function refusal(path: string, code: string, message: string, locale?: string) {
   return parseApiError(
     {
       error: {
         code: "VALIDATION_ERROR",
         message: "Validation failed.",
         requestId: "r1",
-        data: { errors: [{ path, code, message }] },
+        data: { errors: [{ path, code, message, locale }] },
       },
     },
     400
@@ -297,6 +298,148 @@ describe("the parts listed", () => {
     await waitFor(() =>
       expect(moves()).toEqual([{ locales: ["en"], shared: true }])
     );
+  });
+
+  it("offers to discard the language's shared changes when it is refused over them, closing first", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal(
+        "tagline",
+        "SHARED_EDITS_PENDING",
+        "English (en)'s pending change also edits tagline.",
+        "en"
+      )
+    );
+    const onOpenChange = vi.fn();
+    const onDiscardSharedChanges = vi.fn();
+    open({
+      onOpenChange,
+      onDiscardSharedChanges,
+      sharedDiscardOffer: { offered: true },
+    });
+    await screen.findByRole("alert");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard shared changes" })
+    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onDiscardSharedChanges).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the discard only for the language on screen: Spanish refused with English on screen offers none, and English's discard is never asked", async () => {
+    const onDiscardSharedChanges = vi.fn();
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "es")
+    );
+    const spanish = open({
+      onDiscardSharedChanges,
+      sharedDiscardOffer: { offered: true },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Shared changes from Spanish are waiting to be published"
+    );
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+    expect(onDiscardSharedChanges).not.toHaveBeenCalled();
+    spanish.unmount();
+
+    // The same dialog, refused over English, the language on screen: offered.
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
+    );
+    open({ onDiscardSharedChanges, sharedDiscardOffer: { offered: true } });
+    await screen.findByRole("alert");
+    expect(
+      screen.getByRole("button", { name: "Discard shared changes" })
+    ).toBeInTheDocument();
+  });
+
+  it("offers no discard where the page gives no way to make one", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
+    );
+    open({ sharedDiscardOffer: { offered: true } });
+    await screen.findByRole("alert");
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+  });
+
+  it("offers no discard where the editor offers none, as for an author who may not save", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
+    );
+    open({ onDiscardSharedChanges: vi.fn() });
+    await screen.findByRole("alert");
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+    expect(screen.queryByText(SAVE_FIRST)).toBeNull();
+  });
+
+  it("says why the discard waits while unsaved edits hold it, offering no button", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
+    );
+    const onDiscardSharedChanges = vi.fn();
+    open({
+      onDiscardSharedChanges,
+      sharedDiscardOffer: { offered: false, reason: SAVE_FIRST },
+    });
+    await screen.findByRole("alert");
+    expect(screen.getByText(SAVE_FIRST)).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+  });
+
+  it("says a refusal over shared changes in the admin's words, naming the language and the fields by label, never the server's sentence", async () => {
+    // As the server sends it: one issue per language, its fields by name in
+    // the path, and a sentence written for the API.
+    api.publishParts.mockRejectedValue(
+      parseApiError(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Validation failed.",
+            requestId: "r1",
+            data: {
+              errors: [
+                {
+                  path: "tagline, heroImage",
+                  code: "SHARED_EDITS_PENDING",
+                  locale: "en",
+                  message:
+                    "English (en)'s pending change also edits tagline, heroImage, which every language shares: publish the shared part with it (`shared: true`).",
+                },
+              ],
+            },
+          },
+        },
+        400
+      )
+    );
+    const fieldLabelOf = (name: string) =>
+      ({ tagline: "Tagline", heroImage: "Hero image" })[name] ?? name;
+    open({ fieldLabelOf });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Shared changes from English are waiting to be published: Tagline and Hero image. Publish English with Shared fields, or discard the shared changes."
+    );
+    expect(alert).not.toHaveTextContent("shared: true");
+    expect(alert).not.toHaveTextContent("tagline,");
+  });
+
+  it("names no field in that refusal where the page gives no labels", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+    );
+    open();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Shared changes are waiting to be published. Publish with Shared fields, or discard the shared changes."
+    );
+    expect(alert).not.toHaveTextContent("tagline");
   });
 
   it("marks the language on screen, and no other part", async () => {

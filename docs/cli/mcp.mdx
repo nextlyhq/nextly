@@ -1,0 +1,78 @@
+---
+title: nextly mcp
+description: The local MCP server a coding tool starts in your project, serving Nextly's agent tools over standard input and output as the project's local owner, or through a saved site's command door with an agent pass.
+---
+
+<Callout type="warn">
+  Experimental. The command, its checks, the tools it serves and its messages
+  may change in a later release.
+</Callout>
+
+A coding tool starts `nextly mcp` in your project and talks to it over standard input and output, the [Model Context Protocol](https://modelcontextprotocol.io)'s stdio transport. Core's command is only a loader: the server itself is the `./stdio` export of [`@nextlyhq/plugin-mcp`](/docs/plugins/mcp), installed in the project. The plugin doesn't need to be added to `nextly.config.ts` for this; only the package is installed.
+
+## Set it up
+
+Install the package at exactly the version of `nextly` in the project, as a development dependency:
+
+```bash
+npm install -D --save-exact @nextlyhq/plugin-mcp@<the version of nextly>
+```
+
+Then add the command to your coding tool's MCP settings, run from the project's folder. For a tool that reads a project's `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "nextly": { "command": "npx", "args": ["nextly", "mcp"] }
+  }
+}
+```
+
+To see what it serves without a coding tool, start it under the MCP Inspector from the project's folder: `npx @modelcontextprotocol/inspector npx nextly mcp`.
+
+## What it checks first
+
+Before it serves anything, the command checks, in this order:
+
+1. **AI turned off.** `NEXTLY_AI=off` in the environment, or `ai: "off"` in the Nextly config, refuses the start with [`MCP_AI_TURNED_OFF`](/docs/cli/errors/mcp-ai-turned-off), naming the setting, before the package is loaded or the database opened. The package's own server refuses under the same setting.
+2. **The package.** Missing, it stops with [`MCP_PACKAGE_MISSING`](/docs/cli/errors/mcp-package-missing); at another version than `nextly`, with [`MCP_PACKAGE_VERSION`](/docs/cli/errors/mcp-package-version). Both name the install of the matching version with the project's package manager (`pnpm add -D --save-exact`, `npm install -D --save-exact`, `yarn add -D --exact` or `bun add -D --exact`), and load nothing.
+3. **Where the database is.** A `DATABASE_URL` that names a database not on this machine refuses the start with [`MCP_LIVE_DATABASE`](/docs/cli/errors/mcp-live-database), before the database is opened. A live site is reached with `--site` instead, below.
+
+Each refusal is one line on standard error, starting `✗ nextly mcp ·` and ending with its code, and nothing on standard output. A refusal over AI or the database ends with exit code 2; a missing or mismatched package with exit code 1.
+
+Run by a person in a terminal without the package (or with another version), the command asks first whether to install the matching version. Answered yes, it runs exactly that install, the same way `nextly add` installs a package, then stops and says to restart your coding tool; if the install fails, it stops with [`MCP_INSTALL_FAILED`](/docs/cli/errors/mcp-install-failed). Answered no, or started by a coding tool with nobody to ask, it installs nothing. It never fetches or runs a version it did not pin.
+
+## On this machine
+
+Against a database on this machine, the server acts as the project's local owner: the person [`nextly whoami`](/docs/cli/whoami) names for this project folder and database. Every call goes through the same run path as the command line's own commands:
+
+- it is held to that person's permissions, so a call the person may not make is refused, naming the permission;
+- it follows the command line's approval rules on this machine, so a write runs without asking; only on a database stamped as production does a critical run, or one that removes data for good, need a person's leave, which the server can't give, so it is refused;
+- each run that changes something is recorded in the Activity log as an agent's action for the person, on their own machine: the agent's name, as the coding tool names itself when it connects, and the connection's session. That name is the coding tool's own label, not a verified identity: it tells sessions apart and decides nothing.
+
+The person is checked again on every call: once they are deactivated or deleted, every call from then on is refused with [`LOCAL_OWNER_GONE`](/docs/cli/errors/local-owner-gone) until you choose an active person and restart the coding tool.
+
+The server keeps one connection to the database open while the coding tool is connected, and closes it when the tool closes its end. The site starts on it as the database stores it: starting the server never syncs your configuration into the database or runs migrations, so a coding tool started from another worktree of the project doesn't push that worktree's configuration into a database the worktrees share. `nextly migrate` and `next dev` still do that.
+
+### Before the first administrator
+
+Until the database has an administrator, the server acts as no one and serves only `get_initial_context`, the tool that says where things stand. It tells the coding tool, and says on standard error, how to create the first administrator: on the admin's setup page, `/admin/setup`, while `next dev` runs, or with [`nextly users create --role admin`](/docs/cli/users-create). Restart the coding tool once there is one.
+
+## On a saved site
+
+`nextly mcp --site <name>`, or with `NEXTLY_SITE` set, serves the tools through that [saved site](/docs/cli/sites)'s command door instead, and nothing of this machine's database is read. It needs this command line signed in to the site ([`nextly login`](/docs/cli/login)), and every call carries an agent pass under that sign-in, never your own sign-in, even when you start the command yourself. The site's live rules answer each call: the person's permissions, the site's AI access level, its limits, and its approval page. A run held for the approval page is answered with the page's address for the person to open.
+
+While the site's AI access is Off, the command says so, naming the site, starts no server and exits with code 2.
+
+## The tools
+
+The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated list that are marked for agents and run on its door, built by the same adapter as the AI-app door's, so a tool both doors serve is described the same way on each. On this machine it also serves the writes the local rules allow and the AI-app door holds back for the approval page.
+
+In this release the curated list names no operation of core's yet, so the server starts, speaks the protocol and lists no tools; tools arrive in later releases, each named in the release notes. Two limits hold as they arrive:
+
+- only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools;
+- an operation marked for agents that the curated list does not name is passed over, never served.
+
+## Standard output
+
+Standard output carries protocol messages and nothing else. The command's own lines, the line naming the database, and anything else the run would print there, a plugin's log line included, go to standard error, which a coding tool shows as the server's log.

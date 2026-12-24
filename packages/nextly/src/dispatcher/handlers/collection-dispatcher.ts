@@ -211,6 +211,7 @@ import {
   respondTranslationUnits,
 } from "./translation-units-handlers";
 import {
+  discardSharedChangesForDocument,
   discardWorkingDraftForDocument,
   takeLiveSharedValuesForDocument,
   getVersionDiffForDocument,
@@ -681,6 +682,22 @@ export const COLLECTION_VERSION_METHODS: Record<
         version: versionInputOfQuery(p),
       });
       return respondMutation("Working draft discarded.", item);
+    },
+  },
+  discardSharedChanges: {
+    execute: async (_svc, p) => {
+      const item = await discardSharedChangesForDocument({
+        scopeKind: "collection",
+        slug: String(p.collectionName ?? ""),
+        entryId: String(p.entryId ?? ""),
+        user: requireAuthenticatedUser(),
+        // `?locale=` names the language whose pending work it is. An empty value is the same as
+        // none: the default language.
+        locale: typeof p.locale === "string" && p.locale ? p.locale : null,
+        // The version the pending work was read at, from the query: a DELETE carries no body.
+        version: versionInputOfQuery(p),
+      });
+      return respondMutation("Shared changes discarded.", item);
     },
   },
   takeLiveSharedValues: {

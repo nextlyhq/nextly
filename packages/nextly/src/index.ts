@@ -799,6 +799,18 @@ export {
   type AdminPlaces,
   type CoreAdminPlaceId,
 } from "./plugins";
+// `ctx.auth.aiAppPasses`, the passes AI apps hold, for a plugin that opens a
+// door for them, and what its calls answer. @experimental with that door.
+export type {
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  CheckedAiAppPass,
+} from "./auth/cli-credentials/ai-app-passes";
+export type {
+  AiAppConsent,
+  AiAppPassTokens,
+} from "./auth/cli-credentials/service";
 // The AI settings summary's schema, the one shape core reads a provider's
 // summary with and the AI plugin's settings operation publishes as its
 // output. @experimental while the AI contract settles.
@@ -1208,6 +1220,14 @@ export type { PluginDeleteCheck } from "./plugins/entry-delete-access";
 // The same question for a write: the update gate, the publish gate where it
 // puts the document live, and each named field's update rule.
 export { mayWriteEntry } from "./plugins/entry-write-access";
+// The person a plugin's notice kind reads as, asked about by id: core's own
+// notices' reader, so a plugin's notice and core's are read as one person.
+// Here for `@nextlyhq/plugin-sdk` to publish.
+export { noticeReaderFor } from "./plugins/notice-reader";
+// A plugin's notice kind kept addressed to its audience's collection through
+// `.rename()`, the served slug read by core's own lookup. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export { withRenamedNoticeKind } from "./plugins/renamed-notice-kind";
 export type { PluginWriteCheck } from "./plugins/entry-write-access";
 
 // Auth extensibility (D71/D57) — pluggable strategies + auth-flow hooks +

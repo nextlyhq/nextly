@@ -35,6 +35,7 @@ const only = (permission: string): SettingsNavAccess => ({
   hasPermission: value => value === permission,
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 });
 
 describe("the Background Jobs settings entry", () => {

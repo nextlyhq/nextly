@@ -1,0 +1,24 @@
+---
+title: IN_TRASH_WITH_OTHERS
+description: "An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written."
+---
+
+## Cause
+
+An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.
+
+A write that brings an entry back by its id, exactly as it was, takes the entry's own record out of the trash, so the entry is not live and listed in the trash at once. Its history goes on from its deletion, as a restore from the trash records it. That is refused for an entry whose deletion took other entries with it, through a Schema Builder relation set to delete them with it: the trash keeps those entries in the same record, and taking the record out would drop their kept copies without anyone being judged for emptying their collections. Nothing of the entry is written, and the message names no other collection.
+
+## Fix
+
+- Restore the entry from the trash with `nextly trash restore <id>`. That brings back the entries deleted with it too, as drafts where they had been published. Then run the write again if its values should replace what the trash kept.
+- Or, where the trash's copies are not wanted, remove them for good with `nextly trash empty --collection <slug>` and run the command again. That empties every deleted entry of the collection, so run it with `--dry-run` first to see what it takes; the person running it must be allowed to empty every collection the deletion took entries from.
+
+## Example
+
+```text
+✗ An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.
+  Why:  Writing it back would take its record out of the trash, and with it the copies the trash keeps of the entries deleted with it, without emptying their collections being judged. Nothing of the entry was written.
+  Next: Restore it from the trash with `nextly trash restore <id>`, which brings back the entries deleted with it too, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/in-trash-with-others  (IN_TRASH_WITH_OTHERS)
+```

@@ -1,14 +1,27 @@
 /**
  * Whether content reaches a localized field group, at any depth, and how often
- * each group's definition is read to answer it.
+ * each group's definition is read to answer it; and whether a collection or
+ * Single keeps any of its content per language, in both storage layouts.
  */
 import { describe, expect, it } from "vitest";
 
 import {
+  keepsContentPerLanguage,
+  keepsContentPerLanguageIn,
+  keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
   reachesLocalizedFieldGroupIn,
   type FieldGroupDefinition,
 } from "./per-language-fields";
+import {
+  _resetPerLanguageStorage,
+  publishesPerLanguage,
+  setPerLanguageStorage,
+} from "./per-language-storage";
+import {
+  localizedFieldRefs,
+  type CompanionFieldLike,
+} from "./runtime/companion-schema-build";
 
 const group = (component: string) => ({
   type: "component",
@@ -75,4 +88,180 @@ describe("reachesLocalizedFieldGroup", () => {
     expect(reaches).toBe(true);
     expect(reads).toEqual(["plain", "outer", "inner"]);
   });
+});
+
+describe("keepsContentPerLanguageIn", () => {
+  const price = { type: "number", name: "price" };
+  /** A group with no name, which only lays out what it holds. */
+  const laidOut = (...fields: { type: string; name?: string }[]) => ({
+    type: "group",
+    fields,
+  });
+  const layouts = [
+    ["as declared", () => setPerLanguageStorage(false)],
+    ["per-language storage", () => _resetPerLanguageStorage()],
+  ] as const;
+
+  it.each(layouts)(
+    "keeps a translated document's content per language (%s)",
+    (_, use) => {
+      use();
+      expect(
+        keepsContentPerLanguageIn({ localized: true, fields: [price] }, known)
+      ).toBe(true);
+    }
+  );
+
+  it.each(layouts)(
+    "keeps content per language where a localized field group is reached, at the top or in a group with no name (%s)",
+    (_, use) => {
+      use();
+      for (const fields of [
+        [price, group("inner")],
+        [price, laidOut(group("inner"))],
+        [price, group("outer")],
+      ]) {
+        expect(keepsContentPerLanguageIn({ fields }, known)).toBe(true);
+      }
+    }
+  );
+
+  it.each(layouts)(
+    "keeps nothing per language where every value is shared (%s)",
+    (_, use) => {
+      use();
+      expect(keepsContentPerLanguageIn({ fields: [price] }, known)).toBe(false);
+    }
+  );
+
+  it("as declared, a field group that is not localized keeps nothing per language", () => {
+    setPerLanguageStorage(false);
+    expect(
+      keepsContentPerLanguageIn({ fields: [price, group("plain")] }, known)
+    ).toBe(false);
+    expect(
+      keepsContentPerLanguageIn(
+        { fields: [price, laidOut({ type: "text", name: "note" })] },
+        known
+      )
+    ).toBe(false);
+  });
+
+  it("under per-language storage, any field group or translatable value counts, in a group with no name too", () => {
+    _resetPerLanguageStorage();
+    for (const fields of [
+      [price, group("plain")],
+      [price, laidOut(group("plain"))],
+      [price, laidOut({ type: "text", name: "note" })],
+    ]) {
+      expect(keepsContentPerLanguageIn({ fields }, known)).toBe(true);
+    }
+  });
+
+  it("names a field group not read yet", () => {
+    setPerLanguageStorage(false);
+    expect(
+      keepsContentPerLanguageIn(
+        { fields: [price, group("outer")] },
+        () => undefined
+      )
+    ).toEqual({ unread: "outer" });
+  });
+
+  it("reads each field group it reaches once", async () => {
+    setPerLanguageStorage(false);
+    const reads: string[] = [];
+    const keeps = await keepsContentPerLanguage(
+      { fields: [price, group("plain"), group("outer")] },
+      slug => {
+        reads.push(slug);
+        return Promise.resolve(known(slug));
+      }
+    );
+    expect(keeps).toBe(true);
+    expect(reads).toEqual(["plain", "outer", "inner"]);
+  });
+});
+
+describe("keepsStatusPerLanguageIn", () => {
+  const headline = { type: "text", name: "headline", localized: true };
+  const price = { type: "number", name: "price" };
+  /** A group with no name, which only lays out what it holds, as the Schema Builder saves it. */
+  const laidOut = (...fields: { type: string; name?: string }[]) => ({
+    type: "group",
+    fields,
+  });
+  const shapes: { name: string; fields: { type: string; name?: string }[] }[] =
+    [
+      { name: "a translatable field at the top", fields: [price, headline] },
+      {
+        name: "every translatable field in a group with no name",
+        fields: [price, laidOut(headline)],
+      },
+      {
+        name: "a localized field group in a group with no name",
+        fields: [price, laidOut(group("inner"))],
+      },
+      {
+        name: "a localized field group at the top",
+        fields: [price, group("inner")],
+      },
+    ];
+  const layouts = [
+    ["kept-whole only", () => setPerLanguageStorage(false)],
+    ["production-reachable", () => _resetPerLanguageStorage()],
+  ] as const;
+
+  // The status of each language lives in the translations table the runtime builds: from the
+  // fields at the top of the definition (`localizedFieldRefs`). The decision about who may move a
+  // language's own status reads the same.
+  it.each(
+    layouts.flatMap(([reach, use]) =>
+      shapes.map(shape => ({ reach, use, shape }))
+    )
+  )(
+    "[$reach] agrees with the translations table the runtime builds: $shape.name",
+    ({ use, shape }) => {
+      use();
+      const entity = { localized: true, status: true, fields: shape.fields };
+      const runtimeBuildsOne =
+        publishesPerLanguage(entity) &&
+        localizedFieldRefs(shape.fields as CompanionFieldLike[]).length > 0;
+      expect(keepsStatusPerLanguageIn(entity)).toBe(runtimeBuildsOne);
+    }
+  );
+
+  it.each(layouts)(
+    "[%s] a translatable field laid out in a group with no name keeps no status of its own in a language",
+    (_, use) => {
+      use();
+      expect(
+        keepsStatusPerLanguageIn({
+          localized: true,
+          status: true,
+          fields: [price, laidOut(headline)],
+        })
+      ).toBe(false);
+      expect(
+        keepsStatusPerLanguageIn({
+          localized: true,
+          status: true,
+          fields: [price, headline],
+        })
+      ).toBe(true);
+    }
+  );
+
+  it.each(layouts)(
+    "[%s] a localized field group in a group with no name still keeps content per language",
+    (_, use) => {
+      use();
+      expect(
+        keepsContentPerLanguageIn(
+          { fields: [price, laidOut(group("inner"))] },
+          known
+        )
+      ).toBe(true);
+    }
+  );
 });

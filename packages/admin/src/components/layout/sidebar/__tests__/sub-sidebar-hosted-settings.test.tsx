@@ -88,8 +88,14 @@ function renderPanel(options: {
           href !== undefined && activeHref?.startsWith(href) === true
         }
         hasPermission={hasPermission}
-        canAccessApiKeys
-        canAccessWebhooks
+        // Both capabilities, as before the panel took one access answer; not
+        // an owner, so the owners-only destination is not in its list.
+        navAccess={{
+          hasPermission,
+          canAccessApiKeys: true,
+          canAccessWebhooks: true,
+          isSuperAdmin: false,
+        }}
         pluginCollectionsForSection={[]}
         showBuilder
       />

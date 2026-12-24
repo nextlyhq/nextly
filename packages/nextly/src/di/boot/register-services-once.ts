@@ -27,6 +27,7 @@ import { pluginSettingsSecrets } from "../../domains/plugins/settings-service";
 import { startAddressPhase } from "../../domains/public-addresses/address-phase";
 import type { ConsentRefusal } from "../../domains/schema/ownership/schema-version-check";
 import { followRegisteredWorkflows } from "../../domains/workflows/follow-registered";
+import { workflowFollowHeldBack } from "../../domains/workflows/registry";
 import { recheckReleasesInWorkflowScopes } from "../../domains/workflows/release-recheck-signal";
 import {
   getHookRegistry,
@@ -34,6 +35,7 @@ import {
 } from "../../hooks/hook-registry";
 import { bootApplyEnabled, readStartFingerprints } from "../../init/boot-apply";
 import { languageRegistryFor } from "../../init/code-rule-context";
+import { recordNewDatabaseAtStart } from "../../init/new-database-at-start";
 import { startCompanionReadinessWarmUp } from "../../init/warm-companion-readiness";
 import { env } from "../../lib/env";
 import type { RateLimitStore } from "../../middleware/rate-limit";
@@ -107,6 +109,7 @@ import {
   createSchemaRegistry,
   initializeSchemaRegistry,
   installConfigFieldFunctions,
+  databaseEmptyAtStart,
   newSiteNamingAtStart,
   prepareBootSchema,
   refuseDatabaseNotSetUp,
@@ -288,12 +291,23 @@ export async function registerServicesOnce(
   publishLedgerIfAt("before the schema reads", ledgerAt, adapter);
   await refuseUnmigratedDatabaseInBuildPhase(adapter);
 
+  // Whether the database holds no Nextly table, asked once, before anything reads or writes it,
+  // and only of a start that may set a database up: every check below that means nothing on a
+  // database this start sets up is handed this answer rather than finding out by failing
+  // (`init/new-database-at-start`). Undefined where the probe could not be made.
+  const emptyAtStart = structure.mayDefine
+    ? await databaseEmptyAtStart(adapter)
+    : false;
   // The names an empty database starts its field groups on, one value for the compile below and
   // the setup: its history's (`new-database-naming`). Asked here, where a history whose names
   // cannot be told refuses the start before anything is set up, and only of a start that may set
   // a database up.
   const newSiteFieldGroupNaming = structure.mayDefine
-    ? await newSiteNamingAtStart(adapter, resolvedBasePath, transformedConfig)
+    ? await newSiteNamingAtStart(
+        emptyAtStart,
+        resolvedBasePath,
+        transformedConfig
+      )
     : undefined;
   const bootSchema = await prepareBootSchema(
     adapter,
@@ -356,6 +370,14 @@ export async function registerServicesOnce(
   // A run that failed before it set the database up leaves it as it was.
   await refuseDatabaseNotSetUp(adapter, structure, "after migrations at start");
 
+  // A database this start sets up itself: one that held no table when it began, and that no
+  // migrations at start set up instead (a run that did leaves a migration history, which the
+  // checks below then read as on any database). Recorded for the development start's schema
+  // apply, which runs after this returns and forgets it, so only for a start: a command's
+  // registration runs no such apply, and would leave the record behind it.
+  const newDatabase = emptyAtStart === true && !migratedAtBoot;
+  recordNewDatabaseAtStart(adapter, newDatabase && options.start === true);
+
   // A production start reads the catalog and the Schema Builder registries
   // once, together, and every step below that asks is answered from that
   // reading (`di/start-reads`): its waits on the database stay few and do not
@@ -368,7 +390,11 @@ export async function registerServicesOnce(
   const { versionBeforeLoading, definitionsLoaded } = await import(
     "../../route-handler/schema-version"
   );
-  const definitionsVersion = await versionBeforeLoading(adapter);
+  // On a new database there is no version to read: its table is created by this start's setup,
+  // below, so the read is not made, rather than made and reported as a failure.
+  const definitionsVersion = await versionBeforeLoading(adapter, {
+    newDatabase,
+  });
   if (structure.productionStart) beginStartReads(adapter);
 
   // Empty the `globalThis`-pinned widget registries before anything registers
@@ -673,7 +699,7 @@ export async function registerServicesOnce(
         // earlier definition are withdrawn (`followRegisteredWorkflows`). Not where a Builder
         // registry could not be read: the entities it holds are unknown, and following would remove
         // their review state as though their workflows had been taken away.
-        if ((judgement.builderRowsUnread ?? []).length > 0) {
+        if (workflowFollowHeldBack(judgement)) {
           resolvedLogger.warn?.(
             `Review state was not brought into line with the workflows at this start: ${(judgement.builderRowsUnread ?? []).join(", ")} could not be read. The next start, or \`nextly migrate\`, does it.`
           );
@@ -696,7 +722,8 @@ export async function registerServicesOnce(
             adapter,
             adapterDrizzleDb,
             resolvedLogger,
-            consentRefusal
+            consentRefusal,
+            newDatabase
           );
         },
       ]);

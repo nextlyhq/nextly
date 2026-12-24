@@ -56,9 +56,8 @@ import {
 import { hasCollectionsSection as hasCollectionsSectionHelper } from "./lib/has-collections-section";
 import { hasPluginsSection } from "./lib/has-plugins-section";
 import {
-  canAccessApiKeys,
-  canAccessWebhooks,
   hasSettingsSection as hasSettingsSectionHelper,
+  settingsNavAccess,
 } from "./lib/has-settings-section";
 import { isPanelReleased, isSubSidebarCategory } from "./lib/has-sub-sidebar";
 import {
@@ -241,6 +240,7 @@ export function DualSidebar({
     capabilities,
     permissions,
     hasPermission,
+    isSuperAdmin,
     isLoading: isPermissionsLoading,
     error: permissionsError,
     content,
@@ -366,8 +366,9 @@ export function DualSidebar({
   const hasMediaSection = hasPermissionDataPending
     ? true
     : capabilities.canViewMedia;
-  const apiKeysReachable = canAccessApiKeys(hasPermission);
-  const webhooksReachable = canAccessWebhooks(hasPermission);
+  // The answers every Settings gate is asked, built once for the rail's
+  // entry and the panel alike.
+  const navAccess = settingsNavAccess(hasPermission, isSuperAdmin);
   // The plugin menu items placed inside Settings or Users that this reader
   // may open, which the Settings panel alone lists: without the entry, an
   // item a plugin placed there for them would have no way to it.
@@ -382,11 +383,7 @@ export function DualSidebar({
   // Where the Settings entry leads, and whether a plugin's item or a page a
   // plugin hosts in Settings is a way in through it for this reader.
   const settingsEntry = resolveSettingsEntry({
-    access: {
-      hasPermission,
-      canAccessApiKeys: apiKeysReachable,
-      canAccessWebhooks: webhooksReachable,
-    },
+    access: navAccess,
     nav: settingsNav,
     hosted: hostedSettings,
     coreReachable: coreSettingsReachable,
@@ -704,8 +701,7 @@ export function DualSidebar({
             onPluginSearchChange: setPluginSearch,
             isActive,
             hasPermission,
-            canAccessApiKeys: apiKeysReachable,
-            canAccessWebhooks: webhooksReachable,
+            navAccess,
             pluginCollectionsForSection,
             showBuilder,
           }}

@@ -477,6 +477,13 @@ export {
   entryTitleField,
   readableTitleText,
 } from "./domains/collections/entry-title";
+// The value a copy is given where its source's would collide ("X (Copy)",
+// "X (Copy 2)", ...): the one spelling a duplicate and a plugin naming a copy
+// share, so a second copy never collides with the first.
+export {
+  copyValue,
+  firstFreeCopyValue,
+} from "./domains/collections/copy-value";
 // Which of a Single's `title` and `slug` are its author's own fields rather
 // than the ones Nextly keeps beside every Single, read from its definition as
 // the admin's editor and the save path read it, so a plugin naming a Single's

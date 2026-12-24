@@ -36,6 +36,7 @@
     "instructions:sync": "node scripts/agent-instructions.mjs sync",
     "skills:sync": "node scripts/agent-skills.mjs sync",
     "check:comments": "node scripts/check-comment-convention.mjs",
+    "check:format": "node scripts/check-format.mjs",
     "check:docs-claims": "node scripts/check-docs-claims.mjs",
     "check:docs-compile": "node scripts/check-docs-compile.mjs",
     "check:doc-samples": "node scripts/check-doc-samples.mjs",

@@ -89,11 +89,14 @@ describe("the shapes of a document's top-level component fields", () => {
     ]);
 
     // The outer component keeps no text of its own per language, yet the one it places is a row
-    // of its own table that does: its text is the field's to translate.
+    // of its own table that does: its text is the field's to translate. A repeatable component
+    // field holds instances, each with the id the system gives it (`fieldGroup`); the one placed
+    // directly in each is a row written in place, so it does not.
     expect(shapes.get("cards")).toEqual({
       kind: "repeater",
       texts: [],
       inner: { seo: { kind: "group", texts: ["metaTitle"], inner: {} } },
+      fieldGroup: true,
     });
   });
 

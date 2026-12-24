@@ -57,7 +57,7 @@ export const Homepage = defineSingle({
 ## Before you use it
 
 - **Your site needs one route file to show the pages.** A plugin cannot add routes to a Next.js app. Add one catch-all route that calls `createPublicBlocksPage` from `@nextlyhq/blocks-react/next`; the docs give the whole file: [Render the pages](https://nextlyhq.com/docs/page-builder#render-the-pages).
-- **A configured plugin must be installed.** Without `nextly plugins install`, development only warns, and a production boot refuses to start. After upgrading, run `npx nextly migrate` before the new version starts.
+- **A configured plugin must be installed.** Without `nextly plugins install`, a production boot refuses to start. Development starts without it, creating the plugin's tables itself, and warns only where its schema apply is turned off (`NEXTLY_DISABLE_BOOT_APPLY=1`). After upgrading, run `npx nextly migrate` before the new version starts.
 - **Design and custom CSS reach published pages only when the route passes them** (`siteStyles`, `customCss`). Custom CSS and site code are checked on the server. The site's CSS and site code need the site settings permission and a signed-in person; an API key never saves them.
 - **The editor needs a window at least 1280px wide.** Below that it shows the canvas and says where to edit instead.
 

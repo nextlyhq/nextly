@@ -6,6 +6,7 @@
  * @module index
  */
 export { accountsError, type AccountsErrorCode } from "./errors";
+export type { AccountStatus } from "./flows/account-status";
 export type { InvitationData } from "./flows/invitations";
 export type { SignedInAccount } from "./flows/sessions";
 export type { CookieWrite } from "./http/cookies";

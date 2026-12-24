@@ -95,8 +95,24 @@ const INSIDE: Place = {
   leadIn: doc => one(one(doc.panel)?.lead),
   sends: (doc, value) => ({ panel: { ...one(doc.panel), lead: value } }),
   without: ({ panel, ...others }) => {
-    const { lead: _lead, ...rest } = one(panel) ?? {};
-    return panel === undefined ? others : { ...others, panel: rest };
+    if (panel === undefined) return others;
+    const drop = ({ lead: _lead, ...rest }: Doc): Doc => rest;
+    const share = one(panel) ?? {};
+    // A language's share of a group holding one instance is kept by the instance's id: the
+    // instance is taken out of each one it holds.
+    const byInstance =
+      !Object.hasOwn(share, "lead") &&
+      Object.values(share).every(
+        entry => typeof entry === "object" && entry !== null
+      );
+    return {
+      ...others,
+      panel: byInstance
+        ? Object.fromEntries(
+            Object.entries(share).map(([id, entry]) => [id, drop(entry as Doc)])
+          )
+        : drop(share),
+    };
   },
 };
 

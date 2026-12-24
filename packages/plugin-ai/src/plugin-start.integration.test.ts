@@ -29,6 +29,7 @@ import { ai, type AIOptions } from "./index";
 import { aiPlugin } from "./plugin";
 import { directRunner } from "./provider";
 import { settings } from "./schema/tables";
+import { generationKey } from "./settings/provider-changes";
 import {
   installNetworkGuard,
   startStubModelServer,
@@ -456,10 +457,25 @@ describe.each(getConfiguredTestDialects())(
           });
           try {
             if (ctx === undefined) throw new Error("the package never started");
-            await ctx.db.insert(settings, {
+            const started = ctx;
+            await started.db.insert(settings, {
               key: "kept",
               value: { kept: true },
             });
+            // The start keeps a row of its own: the providers it saw, as the
+            // first generation, which the next start compares the config's
+            // providers with (`settings/provider-changes.ts`). Written after
+            // the start, never holding it up, so waited for before the site
+            // goes, or the removal would race it.
+            await vi.waitFor(
+              async () => {
+                const keys = (await started.db.select(settings).all()).map(
+                  row => row.key
+                );
+                expect(keys).toContain(generationKey(1));
+              },
+              { timeout: 10_000 }
+            );
           } finally {
             await withAI.destroy();
           }
@@ -479,10 +495,21 @@ describe.each(getConfiguredTestDialects())(
             expect(await removed.adapter.tableExists("ai__settings")).toBe(
               true
             );
-            const rows = await removed.adapter.executeQuery<{ kept: unknown }>(
-              "SELECT COUNT(*) AS kept FROM ai__settings"
-            );
-            expect(Number(rows[0]?.kept)).toBe(1);
+            // Both rows kept, the package's own and the start's, and nothing
+            // added by the start without it.
+            const rows = await removed.adapter.executeQuery<{
+              key: string;
+              value: unknown;
+            }>('SELECT "key", "value" FROM ai__settings ORDER BY "key"');
+            expect(rows.map(row => row.key)).toEqual([
+              "kept",
+              generationKey(1),
+            ]);
+            // SQLite keeps a JSON value as its text.
+            const kept = rows[0]?.value;
+            expect(typeof kept === "string" ? JSON.parse(kept) : kept).toEqual({
+              kept: true,
+            });
           } finally {
             await removed.destroy();
           }

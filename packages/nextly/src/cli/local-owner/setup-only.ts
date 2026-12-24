@@ -84,6 +84,10 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   // keychain and read no database here.
   login: "setup",
   logout: "setup",
+  // The local MCP server: before any administrator exists it serves only the setup tool, as no
+  // one; once one does, every call acts as the person and is held to their permissions by the run
+  // path.
+  mcp: "setup",
   media: "setup",
   // Moves files in the project folder and reads no database.
   "media move-uploads": "setup",
@@ -119,7 +123,6 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "trash empty": "person",
   "trash list": "person",
   "trash restore": "person",
-  upgrade: "setup",
   // Makes the first administrator, so it runs before one exists; a group that only leads to it is
   // setup too.
   users: "setup",

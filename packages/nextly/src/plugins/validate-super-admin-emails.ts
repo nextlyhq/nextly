@@ -181,8 +181,30 @@ export function collectSuperAdminEmails(
   return collected;
 }
 
-/** What the last start published. */
-let published: SuperAdminEmailDeclarations = new Map();
+/**
+ * What the last start published, and the declarations a running dev reload
+ * has read, held until it commits.
+ */
+interface SuperAdminEmailsStore {
+  published: SuperAdminEmailDeclarations;
+  stage: { next?: SuperAdminEmailDeclarations } | null;
+}
+
+// On `globalThis`, like the other boot-time registries: Next.js can evaluate
+// this module in more than one server module graph, and the start that
+// publishes may run in a different one from the request that reads, which
+// would otherwise find no declarations at all.
+const globalForSuperAdminEmails = globalThis as unknown as {
+  __nextly_superAdminEmails?: SuperAdminEmailsStore;
+};
+
+function store(): SuperAdminEmailsStore {
+  globalForSuperAdminEmails.__nextly_superAdminEmails ??= {
+    published: new Map(),
+    stage: null,
+  };
+  return globalForSuperAdminEmails.__nextly_superAdminEmails;
+}
 
 /**
  * Keep the declarations a start checked: the only ones a plugin's
@@ -192,17 +214,15 @@ let published: SuperAdminEmailDeclarations = new Map();
 export function publishSuperAdminEmails(
   declarations: SuperAdminEmailDeclarations
 ): void {
+  const held = store();
   // Held while a dev reload runs (`stageSuperAdminEmails`): installed only
   // when it commits, so a reload that is refused leaves them as they were.
-  if (stage !== null) {
-    stage.next = declarations;
+  if (held.stage !== null) {
+    held.stage.next = declarations;
     return;
   }
-  published = declarations;
+  held.published = declarations;
 }
-
-/** The declarations a running dev reload has read, held until it commits. */
-let stage: { next?: SuperAdminEmailDeclarations } | null = null;
 
 /**
  * Hold publication for the length of a dev reload, as the plugins' Inbox
@@ -215,18 +235,18 @@ export function stageSuperAdminEmails(): {
   abandon: () => void;
 } {
   const held: { next?: SuperAdminEmailDeclarations } = {};
-  stage = held;
+  store().stage = held;
   let open = true;
   // Ends the hold; says whether this call was the one that ended it.
   const close = (): boolean => {
     const first = open;
     open = false;
-    if (stage === held) stage = null;
+    if (store().stage === held) store().stage = null;
     return first;
   };
   return {
     commit: () => {
-      if (close() && held.next !== undefined) published = held.next;
+      if (close() && held.next !== undefined) store().published = held.next;
     },
     abandon: () => {
       close();
@@ -236,5 +256,5 @@ export function stageSuperAdminEmails(): {
 
 /** The checked declarations of every enabled plugin, by boot name. */
 export function publishedSuperAdminEmails(): SuperAdminEmailDeclarations {
-  return published;
+  return store().published;
 }

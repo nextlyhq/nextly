@@ -29,7 +29,10 @@ import { getNextlyLogger } from "../observability/logger";
 import { getPublicOrigin } from "../shared/lib/get-base-url";
 
 import { pluginTransactionInFlow } from "./database/plugin-transaction-in-flow";
-import { isVerifiedNextlyPackage, pluginDisplayLabel } from "./plugin-label";
+import {
+  isVerifiedBootedNextlyPlugin,
+  pluginDisplayLabel,
+} from "./plugin-label";
 import { publishedSuperAdminEmails } from "./validate-super-admin-emails";
 
 /**
@@ -210,8 +213,9 @@ function siteSuperAdminEmailDeps(
       };
     },
     displayLabel: pluginDisplayLabel,
-    // Checked against the package installed under the name, once per name.
-    nextlyPackageVerified: name => isVerifiedNextlyPackage(name),
+    // Checked against the package installed under the name, and the code that
+    // defined the plugin booted under it.
+    nextlyPackageVerified: name => isVerifiedBootedNextlyPlugin(name),
     log: getNextlyLogger(),
   };
 }

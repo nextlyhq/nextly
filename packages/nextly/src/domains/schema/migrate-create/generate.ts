@@ -235,6 +235,7 @@ import {
   type PluginOwnersInput,
 } from "./plugin-owners";
 import type { RenameDecision } from "./prompt-renames";
+import { refuseColumnRenamedTwice } from "./rename-pairing";
 import {
   scopedOwners,
   scopedSettingsChanges,
@@ -627,7 +628,7 @@ export interface GenerateResult {
   companionFiles: CompanionFileOf[];
   /** Operation count AFTER rename collapsing. */
   operationCount: number;
-  /** Number of rename candidates the operator confirmed. */
+  /** How many renames the file applies, main-table, translations-table and field-group alike. */
   renamesAccepted: number;
   /**
    * Each entity whose settings changed since the previous snapshot, whether or
@@ -1369,6 +1370,7 @@ export async function planRun(requested: GenerateArgs) {
     entities,
     written,
     companionPlans,
+    companionRenames,
     codeMoves,
     operations,
     fieldLeavesPlans,
@@ -1413,6 +1415,7 @@ export async function generateMigration(
     entities,
     written,
     companionPlans,
+    companionRenames,
     codeMoves,
     fieldLeavesPlans,
     fieldJoinsPlans,
@@ -2074,8 +2077,11 @@ export async function generateMigration(
     sqlContent,
     companionFiles: writtenCompanions,
     operationCount: operations.length,
-    renamesAccepted:
-      decisions.filter(d => d.accepted).length + groupRenames.accepted,
+    renamesAccepted: renamesApplied(
+      decisions,
+      companionRenames,
+      groupRenames.accepted
+    ),
     settingsChanges: changedSettings,
     permissionChanges: changedPermissions,
     deletions: judged.all,
@@ -3589,7 +3595,7 @@ function containerColumnsDeclared(
  * of a column it recorded that the entity no longer translates and one it
  * translates now that was not recorded is a candidate, decided as main-table
  * renames are (`renameDecisions`). Each column takes part in one rename at
- * most, the first accepted.
+ * most: answers giving one two names are refused (`refuseColumnRenamedTwice`).
  *
  * A rename keeps the column's type, so an accepted rename whose field's
  * storage changes too (its kind, length or precision, against the column as
@@ -3681,23 +3687,16 @@ async function companionRenameDecisions(
         defaultSuggestion: "rename",
       })
     );
-    const used = new Set<string>();
-    const accepted: CompanionRename[] = [];
-    for (const { candidate, accepted: yes } of await renameDecisions(
-      candidates,
-      args
-    )) {
-      if (!yes) continue;
-      if (used.has(`from:${candidate.fromColumn}`)) continue;
-      if (used.has(`to:${candidate.toColumn}`)) continue;
-      used.add(`from:${candidate.fromColumn}`);
-      used.add(`to:${candidate.toColumn}`);
-      accepted.push({
-        from: candidate.fromColumn,
-        to: candidate.toColumn,
-        ...(overlayTargets.has(candidate.toColumn) ? { overlay: true } : {}),
-      });
-    }
+    // The rule a main-table column follows: answers giving a column two names are refused.
+    const yes = (await renameDecisions(candidates, args))
+      .filter(decision => decision.accepted)
+      .map(decision => decision.candidate);
+    refuseColumnRenamedTwice(yes);
+    const accepted: CompanionRename[] = yes.map(candidate => ({
+      from: candidate.fromColumn,
+      to: candidate.toColumn,
+      ...(overlayTargets.has(candidate.toColumn) ? { overlay: true } : {}),
+    }));
     const recordedColumns = history.columns.get(
       companionHistoryKey(kind, entity.slug, entity.tableName)
     );
@@ -4966,24 +4965,32 @@ export function buildDesiredSnapshotFromConfig(
 }
 
 /**
+ * The renames a file applies: a main-table column's, a translations-table column's and a
+ * field-group field's. Answers giving a field two names are refused before the file is planned
+ * (`refuseColumnRenamedTwice`), so every accepted one is applied.
+ */
+function renamesApplied(
+  decisions: readonly RenameDecision[],
+  companionRenames: ReadonlyMap<string, readonly CompanionRename[]>,
+  fieldGroupRenames: number
+): number {
+  let applied = fieldGroupRenames;
+  for (const d of decisions) if (d.accepted) applied += 1;
+  for (const renames of companionRenames.values()) applied += renames.length;
+  return applied;
+}
+
+/**
  * Replace accepted (drop_column, add_column) pairs with a rename_column
  * op. Declined decisions and unmatched ops pass through unchanged.
  *
- * F11 PR 3 review fix #2: dedupe accepted decisions so each drop column
- * and each add column appears in at most one rename. Without this, the
- * rename detector's Cartesian product (N drops × N adds per table) plus
- * the per-candidate prompt loop could produce overlapping accepts —
- * e.g. accepting both (title→name) and (title→label) would emit two
- * RENAME COLUMN ops on the same source column, the second of which
- * fails at apply because `title` no longer exists.
- *
- * Strategy: first-acceptance-wins. Iterate accepted decisions in
- * detector-emit order; skip any whose drop column or add column has
- * already been claimed by a prior accept. The skipped decision's
- * drop+add ops stay in the operation list (treated as a normal drop+add)
- * — that's the safest fallback because the operator can re-run
- * migrate:create after editing the file if they wanted a different
- * pairing.
+ * Accepted decisions that give one column two names, or two columns one
+ * name, are refused before anything is written (`refuseColumnRenamedTwice`).
+ * The rename detector offers every drop with every add of a table, so
+ * accepting every pair (`--accept-renames`) of a table that removes or adds
+ * more than one field gives such answers. Keeping the first accepted of
+ * them, as this once did, applied the alphabetical pairing and put each
+ * field's values under another's name without a word.
  */
 function applyRenameDecisions(
   ops: Operation[],
@@ -4993,24 +5000,14 @@ function applyRenameDecisions(
 ): Operation[] {
   const accepted = decisions.filter(d => d.accepted);
   if (accepted.length === 0) return ops;
+  refuseColumnRenamedTwice(accepted.map(d => d.candidate));
 
-  // Index accepted candidates with first-acceptance-wins dedup.
-  const acceptedDrops = new Set<string>();
-  const acceptedAdds = new Set<string>();
-  const effectiveAccepts: RenameDecision[] = [];
-  for (const d of accepted) {
-    const c = d.candidate;
-    const dropKey = `${c.tableName}::${c.fromColumn}`;
-    const addKey = `${c.tableName}::${c.toColumn}`;
-    if (acceptedDrops.has(dropKey) || acceptedAdds.has(addKey)) {
-      // Overlapping accept — skip. The drop+add ops stay in the
-      // operation list and become a normal DROP+ADD pair.
-      continue;
-    }
-    acceptedDrops.add(dropKey);
-    acceptedAdds.add(addKey);
-    effectiveAccepts.push(d);
-  }
+  const acceptedDrops = new Set(
+    accepted.map(d => `${d.candidate.tableName}::${d.candidate.fromColumn}`)
+  );
+  const acceptedAdds = new Set(
+    accepted.map(d => `${d.candidate.tableName}::${d.candidate.toColumn}`)
+  );
 
   // Filter out the matching drop_column / add_column pairs. TS narrows
   // `op` from the discriminated union via `op.type === "drop_column"`,
@@ -5049,7 +5046,7 @@ function applyRenameDecisions(
   // `conversionForRename` is the same function the apply pipeline asks, so a repair written to a
   // file and one applied against a live database cannot disagree about what the column becomes.
   const renames: Operation[] = [];
-  for (const d of effectiveAccepts) {
+  for (const d of accepted) {
     const c = d.candidate;
     const renameOp: RenameColumnOp = {
       type: "rename_column",
@@ -5093,7 +5090,7 @@ function applyRenameDecisions(
   // leave the table with no index at all once the create is gone. When the new index is exactly the
   // previous one with the column renamed, both are dropped from the plan and the rename keeps it.
   const carried = indexesCarriedByRenames(
-    effectiveAccepts.map(d => d.candidate),
+    accepted.map(d => d.candidate),
     previousSnapshot
   );
   const keptByRename = new Set(

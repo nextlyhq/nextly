@@ -16,7 +16,9 @@
  *     walked for ids too;
  *     any other JSON value is read for the addresses it holds under `src` or
  *     `url`, as a Page Builder font face holds its file;
- *   - a group, a repeater or a field group holds any of these inside it.
+ *   - a group, a repeater or a field group holds any of these inside it. A
+ *     group with no name holds nothing itself: its fields are stored where it
+ *     sits, and are read there (`fieldsStoredOnRow`).
  *
  * What is found here is a candidate: an id or an address. Which candidates
  * are media items is asked of the media table in one query when the record
@@ -30,12 +32,11 @@
 
 import type { FieldConfig } from "../../../collections/fields/types";
 import type { JsonFieldMediaReferences } from "../../../collections/fields/types/json";
-import {
-  extractFieldGroupReferences,
-  isFieldGroupFieldType,
-} from "../../field-groups/storage/field-group-field-type";
+import { componentInstances } from "../../field-groups/field-group-instances";
+import { isFieldGroupFieldType } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { isFieldLocalized } from "../../i18n/classify-fields";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import type { ComponentSchemaInfo } from "../../versions/restore-snapshot";
 import { mediaIdOfRouteAddress } from "../media-route-address";
 
@@ -270,17 +271,19 @@ function childFields(field: FieldConfig): FieldConfig[] {
 }
 
 /**
- * The fields of one field-group instance: the schema its stored type names,
- * else the one the field names for every instance.
+ * The schema one field-group instance is read by, chosen as a live read
+ * chooses it (`componentInstances`). An instance of a type its field no longer
+ * offers is still read by that type where its schema is known, so what it
+ * holds stays recorded as long as it is stored.
  */
-function instanceFields(
+function instanceSchema(
   field: FieldConfig,
-  instance: unknown,
+  instance: Record<string, unknown>,
   schemas: FieldGroupSchemas
-): FieldConfig[] | undefined {
-  const type = readFieldGroupType(instance);
-  const slug = type ?? extractFieldGroupReferences(field).single;
-  return slug === undefined ? undefined : schemas.get(slug)?.fields;
+): ReturnType<FieldGroupSchemas["get"]> {
+  const [judged] = componentInstances(field, instance, true);
+  const slug = judged?.slug ?? readFieldGroupType(instance);
+  return slug === undefined ? undefined : schemas.get(slug);
 }
 
 function joinPath(prefix: string, name: string): string {
@@ -336,8 +339,8 @@ const collectFieldGroup: FieldCollector = (field, raw, path, schemas, into) => {
   const value = parsed(raw);
   const instances = Array.isArray(value) ? value : [value];
   for (const instance of instances.filter(isRecord)) {
-    const fields = instanceFields(field, instance, schemas);
-    if (fields) collectFields(fields, instance, path, schemas, into);
+    const schema = instanceSchema(field, instance, schemas);
+    if (schema) collectFields(schema.fields, instance, path, schemas, into);
   }
 };
 
@@ -400,7 +403,7 @@ function collectFields(
   schemas: FieldGroupSchemas,
   into: MediaReference[]
 ): void {
-  for (const field of fields) {
+  for (const field of fieldsStoredOnRow(fields)) {
     const name = (field as { name?: unknown }).name;
     if (typeof name !== "string" || name === "") continue;
     collectField(field, holder[name], joinPath(prefix, name), schemas, into);
@@ -419,7 +422,7 @@ export function collectMediaReferences(
   declared?: DeclaredJsonReferences
 ): MediaReference[] {
   const into: MediaReference[] = [];
-  for (const field of fields) {
+  for (const field of fieldsStoredOnRow(fields)) {
     const name = (field as { name?: unknown }).name;
     if (typeof name !== "string" || name === "") continue;
     const raw = values[name];
@@ -511,20 +514,6 @@ export function collectFieldGroupReferences(
   return into;
 }
 
-/**
- * The schema one field-group instance is read by: the one its stored type
- * names, else the one the field names for every instance.
- */
-function instanceSchema(
-  field: FieldConfig,
-  instance: Record<string, unknown>,
-  schemas: FieldGroupSchemas
-): ReturnType<FieldGroupSchemas["get"]> {
-  const slug =
-    readFieldGroupType(instance) ?? extractFieldGroupReferences(field).single;
-  return slug === undefined ? undefined : schemas.get(slug);
-}
-
 /** Whether a field of a field group holds one value per language. */
 function translatedChild(
   child: FieldConfig,
@@ -550,7 +539,7 @@ function fieldGroupReferencesAt(
   for (const instance of instances.filter(isRecord)) {
     const schema = instanceSchema(field, instance, schemas);
     if (!schema) continue;
-    for (const child of schema.fields) {
+    for (const child of fieldsStoredOnRow(schema.fields)) {
       const childName = (child as { name?: unknown }).name;
       if (typeof childName !== "string" || childName === "") continue;
       childReferences(

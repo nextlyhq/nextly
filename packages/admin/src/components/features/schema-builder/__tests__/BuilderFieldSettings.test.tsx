@@ -236,6 +236,38 @@ describe("BuilderFieldSettings", () => {
     ).toBeDisabled();
   });
 
+  // A built-in field, opened from its chip, is shown read-only as built in; a collection's title
+  // keeps its Unique, the one setting of a built-in field a save sends, unless the whole entity is
+  // read-only.
+  it("shows a collection's built-in title read-only but for its Unique", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn();
+    render(
+      <Builder
+        initial={[systemTitle]}
+        fieldId="system_title"
+        onUpdate={onUpdate}
+      />
+    );
+    expect(screen.getByText("Built in.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Label$/)).toBeDisabled();
+    await user.click(screen.getByRole("tab", { name: "Advanced" }));
+    expect(screen.getByRole("switch", { name: "Translatable" })).toBeDisabled();
+    await user.click(screen.getByRole("switch", { name: "Unique" }));
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect((onUpdate.mock.lastCall?.[0] as BuilderField).advanced?.unique).toBe(
+      true
+    );
+  });
+
+  it("holds a code-first collection's built-in title Unique with the rest", async () => {
+    const user = userEvent.setup();
+    render(<Builder initial={[systemTitle]} fieldId="system_title" readOnly />);
+    expect(screen.getByText("Defined in code.")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Advanced" }));
+    expect(screen.getByRole("switch", { name: "Unique" })).toBeDisabled();
+  });
+
   it("shows a code-first entity's field read-only, with no delete", () => {
     render(<Builder initial={[excerpt]} fieldId="f-1" readOnly />);
     expect(screen.getByLabelText(/^Label$/)).toBeDisabled();

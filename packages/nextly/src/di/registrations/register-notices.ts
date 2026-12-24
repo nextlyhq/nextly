@@ -10,6 +10,7 @@
 import { audienceHolders } from "../../domains/notices/notice-audience";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { NoticesService } from "../../domains/notices/notices-service";
+import { SYSTEM_ALERTS_MOVED_NOTICE } from "../../domains/notices/system-alerts-moved-notice";
 import { SCHEMA_CHANGED_NOTICE } from "../../domains/schema/journal/schema-change-notice";
 import { container } from "../container";
 
@@ -32,4 +33,7 @@ export function registerNoticeServices({
   // The schema area's one kind: its writers (the journal, `nextly migrate`)
   // have no registration of their own, so it is registered with the service.
   registerNoticeKind(SCHEMA_CHANGED_NOTICE);
+  // The one-time notice that system alerts moved: written by a start's
+  // background work, which has no registration of its own.
+  registerNoticeKind(SYSTEM_ALERTS_MOVED_NOTICE);
 }

@@ -74,6 +74,11 @@ export interface PluginInfo {
     rawSql: boolean;
     /** Whether it may finish logins, signing in an account it names. */
     completesLogins: boolean;
+    /**
+     * Whether it may ask core for AI-app passes, which act for the people who
+     * consent to them (`capabilities.auth.aiAppPasses`).
+     */
+    issuesAiAppPasses: boolean;
     secrets: string[];
     provides: string[];
     /** Capability → the version range its provider must satisfy. */
@@ -103,6 +108,7 @@ export function manifestSummary(
     // the plugin a login finisher too, and `nextly plugins info` must show
     // the operator what the boot actually grants.
     completesLogins: isLoginCapable(plugin),
+    issuesAiAppPasses: capabilities.auth?.aiAppPasses === true,
     secrets: capabilities.secrets ?? [],
     provides: plugin.provides ?? [],
     requires: plugin.requires ?? {},

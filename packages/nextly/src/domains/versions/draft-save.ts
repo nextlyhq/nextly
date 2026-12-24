@@ -20,14 +20,12 @@
 import type { FieldConfig } from "../../collections/fields/types";
 import { getService } from "../../di";
 import type { SystemColumnEntity } from "../../lib/system-columns";
-import { sameDecimal } from "../../shared/lib/decimal-text";
+import { isDecimalField, sameDecimal } from "../../shared/lib/decimal-text";
 import type { ShapeDefinitions } from "../../shared/lib/denied-change";
-import { fieldsOfRow, isDecimalOfRow } from "../field-groups/decimals-by-value";
+import { fieldsOfRow } from "../field-groups/decimals-by-value";
+import { holdsOneOfSeveral } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
-import {
-  extractFieldGroupReferences,
-  isFieldGroupFieldType,
-} from "../field-groups/storage/field-group-field-type";
+import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 
 import { NO_PART, type ChangedParts } from "./changed-parts";
@@ -268,7 +266,7 @@ export async function holdsSameContent(
     const alike =
       spelling.kind === "decimal"
         ? // A text that happens to be digits has changed with any character of it.
-          isDecimalOfRow(field)
+          isDecimalField(field)
         : holdsOneOfSeveral(field);
     if (!alike) return false;
   }
@@ -402,15 +400,6 @@ export function shapeDefinitionsIn(
       return field !== undefined && isFieldGroupFieldType(field.type);
     },
   };
-}
-
-/** Whether `field` offers several field groups and holds one of them. */
-function holdsOneOfSeveral(field: FieldConfig | undefined): boolean {
-  if (field === undefined || !isFieldGroupFieldType(field.type)) return false;
-  return (
-    extractFieldGroupReferences(field).many !== undefined &&
-    (field as { repeatable?: unknown }).repeatable !== true
-  );
 }
 
 /** The fields of the document `ref` names, read on the save's connection. */

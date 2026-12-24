@@ -74,6 +74,11 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
       ],
     ])
   ),
+  // `runMcp`'s refusals before anything is served; a missing package, or one at another version,
+  // ends with 1, the server ending as the coding tool closes its end with 0.
+  mcp: [
+    "2 refused before serving: AI turned off, a database not on this machine, or a saved site that can't be reached as an agent (AI access Off, or not signed in)",
+  ],
   // `runWhoami`'s refusals.
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",

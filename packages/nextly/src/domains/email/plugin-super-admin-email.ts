@@ -37,6 +37,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { asciiSkeleton } from "../../shared/lib/confusable-skeleton";
 import type {
   AdmittedReservation,
   LimitReservation,
@@ -370,8 +371,10 @@ function dedupeKeyProblem(key: unknown): boolean {
 
 /**
  * Look-alikes of Latin letters, from the Cyrillic and Greek alphabets and a
- * few symbols, folded to the letter they pass for, so a word spelled with
- * them reads as the word.
+ * few symbols, folded to the letter they pass for before the skeleton is
+ * read. Kept beside Unicode's data because UTS #39 gives some of them a
+ * prototype that is not an ASCII letter (Greek epsilon's is Latin open e),
+ * or none, so the skeleton alone would leave them out of the word.
  */
 const CONFUSABLES: ReadonlyMap<string, string> = new Map(
   Object.entries({
@@ -443,17 +446,19 @@ const CONFUSABLES: ReadonlyMap<string, string> = new Map(
 );
 
 /**
- * `text` as the "Nextly" check reads it: NFKC-normalised (full-width letters
- * become plain ones), invisible characters dropped, look-alikes folded,
- * lower case, and everything but letters and digits removed, so spaced or
- * dotted letters join up.
+ * `text` as the "Nextly" check reads it: full-width letters made plain and
+ * the look-alikes above folded, then its UTS #39 skeleton toward ASCII
+ * (`asciiSkeleton`: every look-alike
+ * Unicode's confusables data names, and the Latin small capitals, read as
+ * the letters they pass for), lower case, and everything but letters and
+ * digits removed, so spaced or dotted letters join up and invisible
+ * (default-ignorable) characters fall out with the rest.
  */
 function wordsOf(text: string): string {
-  // Invisible (default-ignorable) characters fall out with everything else
-  // that is not a letter or digit, at the end.
-  return Array.from(text.normalize("NFKC"))
+  const folded = Array.from(text.normalize("NFKC"))
     .map(character => CONFUSABLES.get(character) ?? character)
-    .join("")
+    .join("");
+  return asciiSkeleton(folded)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 }

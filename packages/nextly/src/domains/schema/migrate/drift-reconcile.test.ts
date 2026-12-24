@@ -783,6 +783,77 @@ describe("reconcileFile (Phase 2 three-state)", () => {
     ).rejects.toMatchObject({ code: "NEXTLY_MIGRATION_DRIFT" });
   });
 
+  describe("DRIFT names a Single's column an earlier release named with a leading underscore", () => {
+    const table = (
+      name: string,
+      columns: string[]
+    ): NextlySchemaSnapshot["tables"][number] => ({
+      name,
+      columns: columns.map(column => ({
+        name: column,
+        type: "text",
+        nullable: column !== "id",
+      })),
+    });
+    const refusal = async (
+      before: NextlySchemaSnapshot,
+      live: NextlySchemaSnapshot
+    ): Promise<string> => {
+      const error = await reconcileFile({
+        file,
+        before,
+        target: { tables: [...before.tables, tbl("b")] },
+        live,
+        repo: fakeRepo(),
+        executeSql: executor(),
+      }).catch((caught: unknown) => caught);
+      expect(error).toMatchObject({ code: "NEXTLY_MIGRATION_DRIFT" });
+      return (error as NextlyError).publicMessage;
+    };
+
+    it("adds one line naming the pair beside the two differences", async () => {
+      const message = await refusal(
+        { tables: [table("single_site_settings", ["id", "site_title"])] },
+        { tables: [table("single_site_settings", ["id", "_site_title"])] }
+      );
+
+      expect(message).toContain(
+        "single_site_settings.site_title absent from DB"
+      );
+      expect(message).toContain(
+        "single_site_settings._site_title present in DB"
+      );
+      const hints = message
+        .split("\n")
+        .filter(line => line.includes("leading underscore"));
+      expect(hints).toHaveLength(1);
+      expect(hints[0]).toContain("single_site_settings._site_title");
+      expect(hints[0]).toContain("site_title");
+    });
+
+    it("adds nothing for other differences", async () => {
+      // The same shape of pair on a collection's table, and an absent column with no stand-in.
+      const message = await refusal(
+        {
+          tables: [
+            table("dc_posts", ["id", "body"]),
+            table("single_home", ["id", "headline"]),
+          ],
+        },
+        {
+          tables: [
+            table("dc_posts", ["id", "_body"]),
+            table("single_home", ["id"]),
+          ],
+        }
+      );
+
+      expect(message).toContain("dc_posts._body present in DB");
+      expect(message).toContain("single_home.headline absent from DB");
+      expect(message).not.toContain("leading underscore");
+    });
+  });
+
   describe("DRIFT names every element it finds different", () => {
     // `before` holds one table with a text `id`; each case changes one
     // element of it in the live database, so the database matches neither

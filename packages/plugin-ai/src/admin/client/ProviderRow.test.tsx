@@ -188,6 +188,39 @@ describe("a provider's warnings and roles", () => {
     expect(screen.getByText("Used by Fast, Vision")).toBeTruthy();
   });
 
+  it("words Mistral's training warning from Mistral's own terms, by its kind whatever its id", () => {
+    draw(provider({ source: "environment" }, "eu-models", "mistral"), {
+      view: {
+        id: "eu-models",
+        address: null,
+        warnings: ["free-tier-may-train"],
+        candidates: {},
+      },
+    });
+    expect(
+      screen.getByText(
+        "On Mistral’s free plan, Mistral may use what you send to train its models, and it doesn’t say whether paid plans differ. To opt out, turn off “Anonymous improvement data” under Privacy in Mistral’s Admin panel. (Mistral’s terms, read 23 December 2026.)"
+      )
+    ).toBeTruthy();
+    expect(screen.queryByText(/free-tier/)).toBeNull();
+  });
+
+  it("names the Gateway's fallback setting as Vercel names it, to be turned on", () => {
+    draw(provider({ source: "environment" }, "gateway", "gateway"), {
+      view: {
+        id: "gateway",
+        address: null,
+        warnings: ["gateway-falls-back-to-vercel-keys"],
+        candidates: {},
+      },
+    });
+    expect(
+      screen.getByText(
+        "With your own key, the Gateway falls back to Vercel’s keys when yours fails, unless “No Fallback to Vercel Keys” is turned on in Vercel."
+      )
+    ).toBeTruthy();
+  });
+
   it("draws an OpenAI-compatible service's address and its unencrypted warning", () => {
     draw(provider({ variable: null }, "remote", "openai-compatible"), {
       view: {

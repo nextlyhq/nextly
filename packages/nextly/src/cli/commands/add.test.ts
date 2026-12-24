@@ -1027,11 +1027,13 @@ export default defineConfig({ plugins });
 
     it("with --cwd given as a relative path, puts package.json and the lockfile back", async () => {
       // A project a short relative path names, below the folder the run
-      // starts in, as `--cwd app` names one.
+      // starts in, as `--cwd app` names one. Its parent is made first: a
+      // fresh install has no `node_modules/.cache`, and mkdtemp makes only
+      // the last part of the path.
       const { relative: relativeTo } = await import("node:path");
-      const below = await mkdtemp(
-        join(process.cwd(), "node_modules", ".cache", "nextly-add-relative-")
-      );
+      const cache = join(process.cwd(), "node_modules", ".cache");
+      await mkdir(cache, { recursive: true });
+      const below = await mkdtemp(join(cache, "nextly-add-relative-"));
       try {
         await writeFile(join(below, "pnpm-lock.yaml"), "");
         await writeFile(join(below, "package.json"), MANIFEST);

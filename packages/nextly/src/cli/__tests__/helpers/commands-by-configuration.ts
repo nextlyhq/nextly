@@ -72,6 +72,8 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["plugins", "info", "@acme/seo"],
   ["plugins", "search"],
   ["whoami"],
+  // On this machine it serves the site's tools from the app's entities, so it reads them first.
+  ["mcp"],
 ];
 
 /** The commands the check is not asked of, each with why. */

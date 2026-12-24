@@ -10,8 +10,10 @@
  *
  * The operation list derives each operation's name; the table here is the
  * reviewed record of which names a door may serve and which operation each
- * one runs. A served tool without a row refuses start-up, naming the tool, so
- * a new tool always arrives with a row a reviewer sees.
+ * one runs. A door serves only the operations a row names: every other
+ * operation marked for agents is passed over, so a new tool always arrives
+ * with a row a reviewer sees, and an operation core adds for its command line
+ * never stops a door from starting.
  *
  * @module names
  * @experimental

@@ -179,7 +179,11 @@ describe.each(getConfiguredTestDialects())(
       return handlers[method]!(
         new Request(url, {
           method,
-          headers: { cookie: cookies[who], "content-type": "application/json" },
+          headers: {
+            cookie: cookies[who],
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           ...(options.body === undefined
             ? {}
             : { body: JSON.stringify(options.body) }),
