@@ -161,8 +161,11 @@ function isPluginList(node: Node, file: string): node is ObjectProperty {
   return named;
 }
 
-/** Calls `visit` on `root` and every syntax node below it, parents first. */
-function walkNodes(root: unknown, visit: (node: Node) => void): void {
+/**
+ * Calls `visit` on `root` and every syntax node below it, parents first. The
+ * types step reads a config's `typescript.outputFile` with it too.
+ */
+export function walkNodes(root: unknown, visit: (node: Node) => void): void {
   if (Array.isArray(root)) {
     for (const child of root) walkNodes(child, visit);
     return;

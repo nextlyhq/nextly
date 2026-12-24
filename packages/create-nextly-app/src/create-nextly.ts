@@ -25,13 +25,13 @@ import {
 } from "./generators/agent-skills";
 import { generateEnv } from "./generators/env";
 import { generateIntoExistingApp } from "./generators/existing-app";
-import { configuredTypesFile } from "./generators/types";
 import type { GeneratedFiles } from "./generators/generated-files";
 import {
   type MediaRouteTemplates,
   readMediaRouteTemplates,
 } from "./generators/media-routes";
 import { reportGeneratedFiles } from "./generators/report";
+import { configuredTypesFile } from "./generators/types";
 import {
   installDependencies,
   nextlyPackagesToInstall,
@@ -1226,7 +1226,7 @@ export async function createNextly(
   // otherwise read success and build an app with no types.
   let typesGenerated = writesFirstFiles && installed;
   if (!isFreshProject && projectType !== "plugin" && installed) {
-    const typesFile = await configuredTypesFile(cwd, projectInfo);
+    const typesFile = await configuredTypesFile(cwd);
     const s = p.spinner();
     s.start("Generating the types...");
     activeInstall()?.reach("finish");
@@ -1240,10 +1240,8 @@ export async function createNextly(
         s.stop(`Generated the types in ${outcome.file}`);
         typesGenerated = true;
       } else {
-        s.stop("Kept your types file");
-        p.log.warn(
-          `${outcome.file} is your own file, not Nextly's generated types or its placeholder, so the types were not generated into it. Move it, or set typescript.outputFile in nextly.config.ts to another path, then run ${outcome.command}.`
-        );
+        s.stop("The types were not generated");
+        p.log.warn(outcome.why);
       }
     } catch (error) {
       if (!(error instanceof FirstFilesError)) throw error;
@@ -1373,12 +1371,12 @@ export async function createNextly(
     // Types generated from a schema with nothing in it yet hold only
     // Nextly's own: said here, with how they fill in, so a near-empty file
     // reads as expected rather than as a failed step.
+    const typesFile = typesGenerated
+      ? await configuredTypesFile(cwd)
+      : undefined;
     if (
-      typesGenerated &&
-      (await generatedTypesAreEmpty(
-        cwd,
-        await configuredTypesFile(cwd, projectInfo)
-      ))
+      typesFile !== undefined &&
+      (await generatedTypesAreEmpty(cwd, typesFile))
     ) {
       lines.push(
         "  Your generated types are minimal for now: the schema has no collections or Singles yet."

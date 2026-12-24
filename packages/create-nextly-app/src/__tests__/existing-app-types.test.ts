@@ -7,7 +7,14 @@
  * empty. The package manager is a fake that records each command.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -185,7 +192,102 @@ describe("an existing app's types", () => {
   });
 });
 
+describe("the file an existing app's types go to", () => {
+  const config = (text: string) =>
+    writeFile(path.join(app, "nextly.config.ts"), text);
+  /** A types file of the person's own at `file`, relative to the app or absolute. */
+  const own = async (file: string) => {
+    await mkdir(path.dirname(path.resolve(app, file)), { recursive: true });
+    await writeFile(path.resolve(app, file), "export type Mine = 1;\n");
+  };
+  const kept = (file: string) => readFile(path.resolve(app, file), "utf-8");
+  const warned = () => warn.mock.calls.map(call => String(call[0]));
+
+  it("is the one the config names in place, not one a comment names", async () => {
+    await config(
+      '// typescript: { outputFile: "./old-types.ts" },\nexport default {\n  typescript: { outputFile: "./custom-types.ts" },\n};\n'
+    );
+    await own("custom-types.ts");
+    await createNextly({ cwd: app, defaults: true });
+    expect(generateCalls()).toEqual([]);
+    expect(await kept("custom-types.ts")).toBe("export type Mine = 1;\n");
+    expect(warned().join("\n")).toContain("custom-types.ts is your own file");
+  });
+
+  it("is the absolute path a config names, as the generator resolves it", async () => {
+    const file = path.join(app, "shared", "custom-types.ts");
+    await config(
+      `export default {\n  typescript: { outputFile: ${JSON.stringify(file)} },\n};\n`
+    );
+    await own(file);
+    await createNextly({ cwd: app, defaults: true });
+    expect(generateCalls()).toEqual([]);
+    expect(await kept(file)).toBe("export type Mine = 1;\n");
+    expect(warned().join("\n")).toContain(`${file} is your own file`);
+  });
+
+  // The generator reads the config by running it; this step reads its
+  // syntax, so a path it cannot read there is not guessed at.
+  it.each([
+    [
+      "a variable",
+      'const output = "./custom-types.ts";\nexport default {\n  typescript: { outputFile: output },\n};\n',
+    ],
+    [
+      "a spread",
+      'const types = { outputFile: "./custom-types.ts" };\nexport default {\n  typescript: { ...types },\n};\n',
+    ],
+  ])(
+    "is not guessed where the config names it through %s: nothing is generated, and the person is told",
+    async (_how, text) => {
+      await config(text);
+      await own("custom-types.ts");
+      await createNextly({ cwd: app, defaults: true });
+      expect(generateCalls()).toEqual([]);
+      expect(await kept("custom-types.ts")).toBe("export type Mine = 1;\n");
+      expect(warned().join("\n")).toContain("cannot be told");
+    }
+  );
+
+  it("is the generator's default without src/ in an app whose code is at its root, as the generator fits it", async () => {
+    // A root app/ wins over src/, as Next.js decides it.
+    await mkdir(path.join(app, "app"), { recursive: true });
+    await own("types/generated/nextly-types.ts");
+    await createNextly({ cwd: app, defaults: true });
+    expect(generateCalls()).toEqual([]);
+    expect(warned()).toContainEqual(
+      expect.stringMatching(
+        /^types\/generated\/nextly-types\.ts is your own file/
+      )
+    );
+  });
+
+  // Unreadable by its owner only where the tests run as someone other than
+  // root, whom file modes do not stop.
+  it.skipIf(process.getuid?.() === 0)(
+    "is kept, with nothing generated, where it cannot be read",
+    async () => {
+      await own(TYPES_FILE);
+      await chmod(path.join(app, TYPES_FILE), 0o200);
+      await createNextly({ cwd: app, defaults: true });
+      expect(generateCalls()).toEqual([]);
+      expect(warned().join("\n")).toContain(
+        `${TYPES_FILE} could not be read (EACCES)`
+      );
+    }
+  );
+});
+
 describe("the closing message's word on minimal types", () => {
+  it("says the types are minimal where generation leaves the placeholder, as it does for an empty schema", async () => {
+    // `nextly generate:types` writes nothing for a schema with nothing in
+    // it, and exits 0: the fake here writes nothing either.
+    await createNextly({ cwd: app, defaults: true });
+    expect(generateCalls()).toHaveLength(1);
+    expect(closing()).toContain("Your generated types are minimal for now");
+    expect(closing()).toContain("pnpm exec nextly generate:types");
+  });
+
   it("says the types are minimal when the schema holds no collection or Single, and how they fill in", async () => {
     generation = async cwd => {
       await mkdir(path.join(cwd, "src/types/generated"), { recursive: true });
