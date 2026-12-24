@@ -36,6 +36,11 @@ export interface BulkActionBarProps {
    * the bar's actions, as a declared bulk action's is.
    */
   deleteHold?: string | undefined;
+  /**
+   * Said beside the selected count, as part of it: where a list's selection
+   * has stopped at a limit, why it stops there.
+   */
+  selectionNote?: string | undefined;
   /** Callback for bulk update action (optional) */
   onUpdate?: (data: Record<string, unknown>) => void;
   /**
@@ -113,6 +118,7 @@ export function BulkActionBar({
   collection,
   onDelete,
   deleteHold,
+  selectionNote,
   onPublish,
   onUnpublish,
   isPublishing = false,
@@ -153,6 +159,11 @@ export function BulkActionBar({
       {/* Selection info */}
       <span className="text-sm font-medium text-foreground">
         {selectedCount} {selectedItemLabel} selected
+        {selectionNote !== undefined ? (
+          <span className="font-normal text-muted-foreground">
+            , {selectionNote}
+          </span>
+        ) : null}
       </span>
 
       {/* Actions */}
