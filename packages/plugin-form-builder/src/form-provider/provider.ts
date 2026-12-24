@@ -272,7 +272,9 @@ function uploadAddressOf(
 /**
  * A conditional field's description with the kind of answer it and each
  * field its condition reads give (`answerTypesOf`), for the plugin's script,
- * which reads them from the page as the server reads a post of them.
+ * which reads them from the page as the server reads a post of them, and
+ * the field's name: a control's own can go (a file input posts nothing, and
+ * is named nothing, while the uploads' part lists its files).
  */
 function withAnswerTypes(
   described: FormFieldDescription,
@@ -286,6 +288,7 @@ function withAnswerTypes(
     provider: {
       ...described.provider,
       "forms-answer-types": JSON.stringify(types),
+      "forms-name": field.name,
     },
   };
 }

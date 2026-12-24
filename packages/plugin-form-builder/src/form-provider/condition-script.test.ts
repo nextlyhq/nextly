@@ -567,12 +567,15 @@ const KINDS: [string, object, (on: Page) => void | Promise<void>][] = [
     "file, its upload listed",
     { type: "file" },
     async on => {
-      // As the uploads' part leaves a picked file: listed after the input,
-      // its id posted under the field's name once uploaded.
-      on.control("answer").insertAdjacentHTML(
+      // As the uploads' part leaves a picked file (`sync`): listed after
+      // the input, its id posted under the field's name once uploaded, and
+      // the input itself named nothing while any file is listed.
+      const input = on.control("answer");
+      input.insertAdjacentHTML(
         "afterend",
         '<ul class="nx-forms-files"><li>cv.pdf<input type="hidden" name="answer" value="file-1"></li></ul>'
       );
+      input.removeAttribute("name");
       await settled();
     },
   ],

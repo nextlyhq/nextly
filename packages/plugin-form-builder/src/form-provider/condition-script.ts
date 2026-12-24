@@ -82,10 +82,11 @@ function conditionJson(text, fallback) {
 }
 // One conditional field: the control carrying its data (a group's
 // fieldset), its name and condition, and its error slot, a direct child of
-// the element that holds the whole field.
+// the element that holds the whole field. Its name is the description's,
+// which stays: a file input is named nothing while its files are listed.
 function conditionField(element) {
   const group = element.tagName === "FIELDSET";
-  const name = group ? element.querySelector("input[name]")?.name : element.getAttribute("name");
+  const name = element.dataset.formsName || (group ? element.querySelector("input[name]")?.name : element.getAttribute("name"));
   const logic = conditionJson(element.dataset.formsCondition, undefined);
   const slotId = (element.getAttribute("aria-describedby") || "").split(/\\s+/).find(id => id.endsWith("-error"));
   if (!name || !logic || !slotId) return undefined;
