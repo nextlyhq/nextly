@@ -6,6 +6,12 @@
  * @module api/rest-operations/table-auth
  * @experimental
  */
+import {
+  API_KEY_ACTION_POLICY,
+  API_KEY_RESOURCE,
+  type ApiKeyOperation,
+} from "../../domains/auth/api-key-policy";
+
 import type { RestAuth } from "./operation";
 
 /** Any signed-in person or API key, holding no particular permission. */
@@ -83,10 +89,31 @@ export const UNPUBLISH: RestAuth = {
   anyOf: ["update"],
 };
 
-/** Reading API keys: `read-api-keys`, or `update-api-keys`, which admits every key operation. */
-export const READ_API_KEYS: RestAuth = {
-  kind: "permission",
-  action: "read",
-  target: "api-keys",
-  anyOf: ["update"],
-};
+/**
+ * An API key operation's auth, read from `API_KEY_ACTION_POLICY`, the policy its handlers enforce
+ * (`api/api-keys.ts`), so the document cannot name other permissions than the endpoint asks: the
+ * operation's own action, then the others that admit it (`update-api-keys` admits every one).
+ * `person` for the writes, which a handler refuses to an API key.
+ */
+function apiKeyAuth(operation: ApiKeyOperation, person?: true): RestAuth {
+  const [action, ...anyOf] = API_KEY_ACTION_POLICY[operation];
+  return {
+    kind: "permission",
+    action,
+    target: API_KEY_RESOURCE,
+    ...(anyOf.length === 0 ? {} : { anyOf }),
+    ...(person === undefined ? {} : { person }),
+  };
+}
+
+/** Reading API keys, from a person or a key. */
+export const READ_API_KEYS = apiKeyAuth("read");
+
+/** Creating an API key, and asking what one would be able to do first: a person's alone. */
+export const CREATE_API_KEYS = apiKeyAuth("create", true);
+
+/** Changing an API key: a person's alone. */
+export const UPDATE_API_KEYS = apiKeyAuth("update", true);
+
+/** Revoking an API key: a person's alone. */
+export const DELETE_API_KEYS = apiKeyAuth("delete", true);
