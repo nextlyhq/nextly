@@ -283,10 +283,9 @@ function lookOp(nodeId: string, next: readonly string[]) {
 /**
  * The selected block, the block style it wears and the tiles its type offers,
  * or nothing where no "Applied style" row is drawn: no block, no library yet,
- * or a type without block styles. One reading for the section and for the
- * Style tab, which tells the sections under the bar that one came first.
+ * or a type without block styles. One reading for the row and its cards.
  */
-export function blockStyleTilesOf(
+function blockStyleTilesOf(
   editor: EditorState,
   library: readonly NamedClass[] | undefined
 ):

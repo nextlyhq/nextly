@@ -66,15 +66,6 @@ export function PanelFoldsProvider({
   );
 }
 
-/**
- * Whether a section drawn above this list is the tab's first, as the Style
- * tab's Block style is above the editing bar: the list's own first section
- * then stays closed until the author opens it, so the tab opens on one
- * section.
- */
-export const FirstSectionAbove: React.Context<boolean> =
-  React.createContext(false);
-
 /** One section of a tab, as its folding needs to know it. */
 export interface FoldedSection {
   /** What the accordion knows the section by. */
@@ -96,12 +87,11 @@ export function useTabFolds(
 } {
   const { folds, change } = usePanelFolds();
   const match = useSettingsMatch();
-  const firstAbove = React.useContext(FirstSectionAbove);
   const searchFolds = useSearchFolds();
   if (match.active) return searchedFolds(tab, sections, match, searchFolds);
   const open = sections
     .filter((section, index) =>
-      sectionOpens(folds, tab, section.label, index === 0 && !firstAbove)
+      sectionOpens(folds, tab, section.label, index === 0)
     )
     .map(section => section.key);
   const onOpenChange = (next: string[]) => {
