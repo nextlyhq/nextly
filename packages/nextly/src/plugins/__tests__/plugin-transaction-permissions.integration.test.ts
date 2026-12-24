@@ -23,6 +23,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { storedEpochRevision } from "../../__tests__/fixtures/epoch-row";
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import {
   onceForRequest,
@@ -263,18 +264,30 @@ describe.each(getConfiguredTestDialects())(
     }, 60_000);
 
     it("bumps the epoch once the transaction commits, and not at all if it rolls back", async () => {
-      const { ctx } = await boot(dialect);
+      const { t, ctx } = await boot(dialect);
       const before = await refreshEpoch({ force: true });
+      const storedBefore = await storedEpochRevision(t.adapter, t.adapter);
 
       await ctx.db.transaction(async () => {
         await bumpEpoch();
         // Nothing moved yet, and nothing cached is trusted meanwhile.
         expect(currentEpoch()).toBe(before);
         expect(epochIsTrustworthy()).toBe(false);
+        // Not written on the plugin's transaction either, as the transaction
+        // itself reads the row (a core transaction's bump is; see
+        // `rbac-epoch-in-a-core-transaction.integration.test.ts`).
+        expect(
+          await t.adapter.transaction((tx: { getDrizzle(): unknown }) =>
+            storedEpochRevision(t.adapter, tx)
+          )
+        ).toBe(storedBefore);
       });
       // Moved by the commit itself, not by a refresh asked for later.
       expect(currentEpoch()).not.toBe(before);
       expect(epochIsTrustworthy()).toBe(true);
+      expect(await storedEpochRevision(t.adapter, t.adapter)).toBe(
+        storedBefore + 1
+      );
 
       // A bump in a transaction that rolls back moves nothing.
       const settled = currentEpoch();

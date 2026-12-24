@@ -607,9 +607,12 @@ async function selectSharedRow(): Promise<EpochRow[]> {
  * statement rather than a second one — so seeding an empty store cannot drift
  * from bumping a live one.
  */
-async function raiseSharedRevision(by: number): Promise<void> {
+async function raiseSharedRevision(
+  by: number,
+  on: EpochExecutor = executor()
+): Promise<void> {
   const table = epochTable();
-  const insert = executor().insert(table).values({
+  const insert = on.insert(table).values({
     id: RBAC_EPOCH_ROW_ID,
     revision: by,
     // Only ever written when the row is CREATED; the conflict branch below
@@ -668,15 +671,31 @@ async function persistPendingBumps(): Promise<void> {
  * cache until the shared row accepts it.
  */
 export async function bumpEpoch(): Promise<string> {
-  // Inside a transaction the calling flow holds, the bump is made once it
-  // commits, and not at all if it rolls back: the install-wide row is never
-  // written, nor its lock held, inside a caller's transaction. Until then
-  // this process trusts no cached answer (`epochIsTrustworthy`), as after a
-  // write it hasn't read back.
   if (inTransaction()) {
+    // Until this process reads the row back, it trusts no cached answer
+    // (`epochIsTrustworthy`), as after any write it hasn't read back.
     state.observed = false;
-    void afterCommit(adapter(), () => bumpEpoch());
-    return refreshEpoch();
+    // A plugin's transaction, whose reads run on it (`readsRoutedOn`): the
+    // bump is made once it commits, and not at all if it rolls back. The
+    // install-wide row is not written, nor its lock held, for the length of a
+    // transaction a plugin holds; on a pool of one the write would also need
+    // the connection it holds. So is a store whose row could not be written
+    // (`degraded`), where the write would fail the change it belongs to.
+    if (readsRouted() || state.degraded) {
+      void afterCommit(adapter(), () => bumpEpoch());
+      return refreshEpoch();
+    }
+    // A core transaction: the bump is written on it, with the change it
+    // invalidates for, so both commit or roll back together. Made after the
+    // commit instead, a process stopped between the two would lose it, and
+    // every instance would keep serving answers the change made stale. The
+    // row's lock is held to the end of the core transaction, which is short.
+    // Joined (`transaction` inside one joins it), the statement runs on the
+    // transaction's connection. The read back follows the commit.
+    await adapter().transaction(tx =>
+      raiseSharedRevision(1, tx.getDrizzle() as EpochExecutor)
+    );
+    return refreshEpoch({ force: true });
   }
   state.pendingBumps += 1;
   return refreshEpoch({ force: true });
