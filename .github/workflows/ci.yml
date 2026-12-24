@@ -301,6 +301,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Two commits, so a pull request's merge commit has its base, `HEAD^1`,
+          # for the formatting step below to compare with.
+          fetch-depth: 2
           persist-credentials: false
 
       - name: Setup pnpm
@@ -339,6 +342,32 @@ jobs:
       - name: Comment convention
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm check:comments
+
+      # The files a change adds or edits are formatted as the commit hook
+      # formats them. The hook is the only other place formatting is enforced,
+      # and a commit that skips it (a web edit, a bot, `HUSKY=0`) lands
+      # unformatted until someone else's hook reformats it inside an unrelated
+      # pull request. `scripts/check-format.mjs` reads which files from
+      # `lint-staged.config.mjs` and runs Prettier as the hook does, and it
+      # never judges a file the change does not touch.
+      #
+      # In this job because it runs on every pull request: the build job skips
+      # a change the scope calls inert, and a Markdown-only change is one.
+      # Compared with `HEAD^1`, a pull request's base, and in the merge queue
+      # with the queue's base, for the reason the changeset step in the build
+      # job gives. A push has no change to judge, so it does not run there.
+      - name: Formatting of the files this change adds or edits
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          base="HEAD^1"
+          if [ -n "$QUEUE_BASE" ]; then
+            git fetch --quiet --no-tags --depth=1 origin "$QUEUE_BASE"
+            base="$QUEUE_BASE"
+          fi
+          node scripts/check-format.mjs --base "$base"
 
       - name: Docs and README claims
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
