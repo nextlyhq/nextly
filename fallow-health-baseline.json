@@ -1873,11 +1873,24 @@
         "count": 1
       }
     },
-    "packages/nextly/src/cli/commands/migrate.ts": {
-      "complexity_high": {
+    "packages/nextly/src/cli/commands/migrate/core.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/cli/commands/migrate/file-migrations.ts": {
+      "complexity_critical": {
         "count": 1
       },
-      "complexity_moderate": {
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/cli/commands/migrate/run.ts": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
         "count": 1
       }
     },
@@ -2228,20 +2241,6 @@
       },
       "crap_moderate": {
         "count": 12
-      }
-    },
-    "packages/nextly/src/domains/collections/services/collection-mutation/rewrite-field.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
-        "count": 1
-      },
-      "crap_high": {
-        "count": 1
-      },
-      "crap_moderate": {
-        "count": 1
       }
     },
     "packages/nextly/src/domains/collections/services/collection-query-service.ts": {

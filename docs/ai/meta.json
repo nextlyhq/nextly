@@ -2,8 +2,10 @@
   "title": "AI",
   "pages": [
     "index",
+    "nothing-to-nextly",
     "setup",
     "settings",
+    "providers",
     "test",
     "runs",
     "instructions",

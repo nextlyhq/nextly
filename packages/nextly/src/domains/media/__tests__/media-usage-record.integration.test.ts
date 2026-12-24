@@ -23,6 +23,7 @@ import { inspect } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
   defineCollection,
   defineFieldGroup,
@@ -51,6 +52,9 @@ import {
   MEDIA_USAGE_RECORDED_KEY,
 } from "../usage/media-usage-store";
 import { reindexMediaUsage } from "../usage/reindex-usage";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 

@@ -167,7 +167,12 @@ export class SingleEntryService extends BaseService {
       // The write's own judgement, asked when a read shows a pending change to
       // a caller who may publish and not update. Read when a read asks it,
       // after the mutation service below exists.
-      args => this.mutationService.workingDraftPromotionRefused(args)
+      args => this.mutationService.workingDraftPromotionRefused(args),
+      // The judgement a publish of one language alone is refused by when its
+      // change kept whole edits shared values, asked by the editor read of
+      // that language so both give one answer. Read when a read asks it,
+      // after the publish service below exists.
+      args => this.publishAllService.wholeChangeEditsShared(args)
     );
 
     this.mutationService = new SingleMutationService(
@@ -341,6 +346,24 @@ export class SingleEntryService extends BaseService {
     return withRuleLanguage(
       writeAsNamedLanguagesFor(this.localization, params.locale ?? undefined),
       () => this.mutationService.discardWorkingDraft(params)
+    );
+  }
+
+  /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone. See the mutation service.
+   *
+   * @experimental
+   */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async discardSharedChanges(
+    params: Parameters<SingleMutationService["discardSharedChanges"]>[0]
+  ): ReturnType<SingleMutationService["discardSharedChanges"]> {
+    // A write to one language's pending work: its rules see that language, as a save of it does.
+    return withRuleLanguage(
+      writeLanguagesFor(this.localization, params.locale ?? undefined),
+      () => this.mutationService.discardSharedChanges(params)
     );
   }
 

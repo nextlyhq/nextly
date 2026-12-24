@@ -900,9 +900,11 @@ export const MENU_WORDS = {
   open: "Open",
   noLinks: "No links",
   // The style groups for the link to the page a visitor is on, and for the
-  // link to the part of the site that page is in.
-  currentLink: "Current link",
-  currentPageLink: "Current page link",
+  // link to the part of the site that page is in (a link the page sits
+  // under: /blog while /blog/hello is read). Named for what each marks, so
+  // the two read apart; the stored keys and CSS variables keep their names.
+  currentPage: "Current page",
+  currentSection: "Current section",
 } as const;
 
 /** "5 links", "1 link", "No links": how many links a Menu holds. */

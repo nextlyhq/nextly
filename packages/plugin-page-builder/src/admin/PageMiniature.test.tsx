@@ -580,7 +580,7 @@ describe("PageMiniature's sections", () => {
     expect([band.style.left, band.style.width]).toEqual(["0px", "420px"]);
   });
 
-  it("opens a section within the admin on a plain click, and on Space", () => {
+  it("opens a section within the admin on a plain click, and not on Space, as a link does", () => {
     const onNavigate = vi.fn();
     render(
       <PageMiniature
@@ -594,9 +594,11 @@ describe("PageMiniature's sections", () => {
     const first = screen.getByRole("link", { name: /Section 1/ });
 
     fireEvent.click(first, { button: 0 });
+    // Space scrolls rather than following a link; Enter arrives as the click
+    // above, which the browser makes of it.
     fireEvent.keyDown(first, { key: " " });
 
-    expect(onNavigate.mock.calls).toEqual([["/x?s=a"], ["/x?s=a"]]);
+    expect(onNavigate.mock.calls).toEqual([["/x?s=a"]]);
   });
 
   it("leaves a modified click to the browser, which opens a new tab", () => {

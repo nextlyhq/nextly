@@ -53,6 +53,9 @@ describe("version methods are registered", () => {
     // permitted as a read or as a write.
     expect(Object.keys(COLLECTION_VERSION_METHODS).sort()).toEqual([
       "autosaveEntry",
+      // Puts back the shared values one language's pending change edits,
+      // keeping its own.
+      "discardSharedChanges",
       "discardWorkingDraft",
       "getEntryAutosave",
       "getEntryVersion",
@@ -72,6 +75,7 @@ describe("version methods are registered", () => {
   it("exposes every single version method", () => {
     expect(Object.keys(SINGLE_VERSION_METHODS).sort()).toEqual([
       "autosaveSingle",
+      "discardSingleSharedChanges",
       // The Single equivalent of the entry list's `discardWorkingDraft`.
       "discardSingleWorkingDraft",
       "getSingleAutosave",

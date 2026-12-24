@@ -22,6 +22,10 @@ import {
 
 import { pageBuilderArchive } from "./archive";
 import {
+  bindingsToFixKind,
+  withRenamedBindingsAlert,
+} from "./bindings-report/alert";
+import {
   bindingsToFixAttention,
   bindingsToFixWidget,
 } from "./bindings-report/widget";
@@ -247,7 +251,7 @@ export const pageBuilder = (
     siteStyle: siteStyle.siteStyle,
     pageCollection: pages.pageCollection,
   });
-  const plugin = definePlugin({
+  const declared = definePlugin({
     name: PAGE_BUILDER_PLUGIN_NAME,
     version: PLUGIN_VERSION,
     // The floor states the version carrying the APIs this plugin needs, not the
@@ -477,6 +481,9 @@ export const pageBuilder = (
       // screen, REST route or Direct API call reaches them.
       schema: pageBuilderSchema,
       archive: pageBuilderArchive(def), // Its data in archives (`archive`).
+      // The "Missing fields" alert in each page editor's Inbox, with their
+      // own count, while the report holds broken bindings they may see.
+      notices: [bindingsToFixKind(bindingsVisibleTo)],
       // The audit rows this plugin writes: one per breakpoint removed, with
       // what removing it dropped, and one per removal undone.
       audit: {
@@ -728,6 +735,9 @@ export const pageBuilder = (
       admin: adminContributions(def),
     },
   });
+  // Its `.rename()` also renames the pages collection the alert is addressed
+  // by; wrapped before anything below is keyed by the plugin object.
+  const plugin = withRenamedBindingsAlert(declared, bindingsVisibleTo);
   // The route a site renders its pages with reads this page builder's own
   // queries through `namedQueriesOf`: bound to this definition, never to a
   // registry another site's boot can replace.

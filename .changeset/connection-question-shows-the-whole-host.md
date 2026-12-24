@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Rewriting one field of a collection entry (`rewriteField`) now lives in its own module, `collection-mutation/rewrite-field.ts`, which the collection mutation service calls with a context of what it needs. The code moved unchanged: a rewrite judges, writes and records exactly as before.
+The installer's connection-string question no longer hides letters of the host or the database name that happen to match a one-letter password or query value. It masks a secret only where the secret stands as a whole part of the string, so a submitted `postgresql://user:x@db.example.com/app?password=x` shows its host as `db.example.com`. Every user name, password and secret query value is still masked.
