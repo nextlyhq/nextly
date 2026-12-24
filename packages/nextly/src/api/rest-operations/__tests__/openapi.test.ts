@@ -22,11 +22,13 @@ import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
 
 import { apiKeyPermissionSlugsFor } from "../../../domains/auth/api-key-policy";
+import { NextlyError } from "../../../errors/nextly-error";
 import { buildOpenApiDocument, openApiPath } from "../openapi";
 import { pluginOperationsOf, type DocumentedRoute } from "../plugin-operations";
 import type { RestEnvelope } from "../operation";
 import type { PluginRoute } from "../../../plugins/routes/route-types";
 import { DECLARED_OPERATIONS } from "../declared";
+import { isValueSegment } from "../match";
 import { REST_OPERATIONS } from "../table";
 
 /**
@@ -443,6 +445,7 @@ describe("the plugin routes in the document", () => {
     acme("/plugins/acme/items/:id", {
       method: "PATCH",
       checksAccess: true,
+      csrf: true,
       // A reference to a definition of the schema's own, on a path with a value in it.
       describe: {
         body: {
@@ -469,9 +472,20 @@ describe("the plugin routes in the document", () => {
     }),
     // Declares nothing of what reaching it takes, so every caller is refused it.
     acme("/plugins/acme/hidden", { method: "GET" }),
+    // Refuses a write carrying a cookie: a key is the only way to write.
+    acme("/plugins/acme/imports", {
+      method: "POST",
+      requiredPermission: "create-acme-items",
+      csrf: false,
+    }),
     acme("/feeds/acme", { method: "GET", public: true }, "root"),
-    // The general router's roles branch answers every role's id, with no operation rows of its own.
-    acme("/roles/:roleId", { method: "GET", public: true }, "root"),
+    // The general router's roles branch answers it, with no operation rows of its own.
+    acme("/roles", { method: "GET", public: true }, "root"),
+    // The router's webhooks branch takes every id but its reserved words, which decline a PATCH:
+    // `/webhooks/drain` reaches this route.
+    acme("/webhooks/:id", { method: "PATCH", checksAccess: true }, "root"),
+    // Core's health check holds `GET /health`, on the site's public API alone.
+    acme("/health", { method: "GET", public: true }, "root"),
     // A value where core has a word (`/collections/schema/…`): it takes words core declines.
     acme("/collections/:x/stats", { method: "GET", public: true }, "root"),
     // Core reads every collection name here first, so this is never asked.
@@ -495,8 +509,9 @@ describe("the plugin routes in the document", () => {
   });
 
   it("lists each route with its method, path, plugin and mount as declared, and nothing more", () => {
-    // Three are left out: the route every caller is refused, and the two root routes core answers.
-    expect(operations).toHaveLength(ROUTES.length - 3);
+    // Four are left out: the route every caller is refused, the two root routes core answers, and
+    // the root route at core's health check.
+    expect(operations).toHaveLength(ROUTES.length - 4);
     for (const [verb, path, mount] of [
       ["GET", "/plugins/acme/items", "plugin"],
       ["POST", "/plugins/acme/items", "plugin"],
@@ -507,6 +522,8 @@ describe("the plugin routes in the document", () => {
       ["GET", "/plugins/acme/welcome", "plugin"],
       ["GET", "/feeds/acme", "root"],
       ["GET", "/collections/{x}/stats", "root"],
+      ["PATCH", "/webhooks/{id}", "root"],
+      ["POST", "/plugins/acme/imports", "plugin"],
     ] as const) {
       const entry = at(verb, path);
       expect(entry?.tags, `${verb} ${path}`).toEqual(["acme"]);
@@ -520,8 +537,13 @@ describe("the plugin routes in the document", () => {
     // A root route core answers every request of is not in the document, from an operation row or
     // from a branch of the general router that has none; nor is a route every caller is refused.
     expect(at("GET", "/collections/special/entries")).toBeUndefined();
-    expect(at("GET", "/roles/{roleId}")).toBeUndefined();
+    expect(at("GET", "/roles")).toBeUndefined();
     expect(at("GET", "/plugins/acme/hidden")).toBeUndefined();
+    // Core's health check keeps its place, as it is served.
+    expect(at("GET", "/health")?.tags).toBeUndefined();
+    expect(at("GET", "/health")?.servers).toEqual(
+      documented("GET", ["health"])?.servers
+    );
   });
 
   it("documents each route's auth mode as declared", () => {
@@ -591,6 +613,50 @@ describe("the plugin routes in the document", () => {
     )["2XX"];
     expect(undescribed?.content).toBeUndefined();
     expect(at("GET", "/plugins/acme/items")?.requestBody).toBeUndefined();
+  });
+
+  it("holds a plugin route's writes carrying a cookie to this site as the route says", () => {
+    // A token, an origin, or refused: then a key is the only way to write, and no session is
+    // offered beside it.
+    expect(at("PATCH", "/plugins/acme/items/{id}")?.["x-nextly-csrf"]).toBe(
+      "token"
+    );
+    expect(at("POST", "/plugins/acme/items")?.["x-nextly-csrf"]).toBe("origin");
+    const imports = at("POST", "/plugins/acme/imports");
+    expect(imports?.["x-nextly-csrf"]).toBe("refuse");
+    expect(imports?.security).toEqual([{ apiKey: [] }]);
+    // A read is never checked.
+    expect(at("GET", "/plugins/acme/items")?.["x-nextly-csrf"]).toBeUndefined();
+  });
+
+  it("refuses two operations of one method at one path, whatever their values are named", () => {
+    const entries = DECLARED_OPERATIONS.find(
+      operation =>
+        operation.internal !== true &&
+        operation.verb === "GET" &&
+        operation.path.some(isValueSegment)
+    );
+    if (entries === undefined) throw new Error("no core read with a value");
+    const renamed = {
+      ...entries,
+      id: "renamed",
+      path: entries.path.map(part => (isValueSegment(part) ? ":other" : part)),
+    };
+    // The one operation alone is placed; the second at its address is refused, by name.
+    expect(() =>
+      buildOpenApiDocument([entries], { version: "0.0.0" })
+    ).not.toThrow();
+    let refusal: unknown;
+    try {
+      buildOpenApiDocument([entries, renamed], { version: "0.0.0" });
+    } catch (error) {
+      refusal = error;
+    }
+    expect(refusal).toBeInstanceOf(NextlyError);
+    expect((refusal as NextlyError).logContext).toMatchObject({
+      reason: "openapi-address-held-twice",
+      operations: [entries.id, "renamed"],
+    });
   });
 
   it("keeps a plugin schema's own references naming its own parts, where it sits in the document", () => {

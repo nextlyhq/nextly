@@ -130,10 +130,15 @@ export interface DeclaredOperation {
   readonly bodySchema?: Readonly<Record<string, unknown>>;
   /** The successful answer's body as a JSON Schema object, where one is declared. */
   readonly answerSchema?: Readonly<Record<string, unknown>>;
-  /** The plugin that contributes the route, and where it mounts it. */
+  /**
+   * The plugin that contributes the route, where it mounts it, and how a write carrying a cookie
+   * is held to this site: by a CSRF token, by its origin, or refused, a key being the only way
+   * to write (`routeCsrfModeOf`). Unset where no such check applies.
+   */
   readonly plugin?: {
     readonly name: string;
     readonly mount: "plugin" | "root";
+    readonly csrf?: "token" | "origin" | "refuse";
   };
 }
 

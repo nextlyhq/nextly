@@ -1,4 +1,7 @@
-import { coreAnswersFirst } from "../../api/rest-operations/plugin-operations";
+import {
+  coreAnswersFirst,
+  coreHoldsAddressOf,
+} from "../../api/rest-operations/plugin-operations";
 import { getNextlyLogger } from "../../observability/logger";
 import type { PluginDefinition } from "../plugin-context";
 import { collectPrincipalKinds } from "../principals/registry";
@@ -53,9 +56,11 @@ interface ClaimedPattern {
 const warnedShadowed = new Set<string>();
 
 /**
- * Warns, once a route, of a root route whose every request core answers first
- * (`coreAnswersFirst`): the route is never reached, and the REST API's document leaves it out.
- * A warning, not a refusal: a plugin may declare it ahead of a core route it means to replace.
+ * Warns, once a route, of a root route the REST API's document leaves out though the route is
+ * kept: one whose every request core answers first (`coreAnswersFirst`), which is never reached;
+ * and one at an address a core operation of its method holds on another mount
+ * (`coreHoldsAddressOf`), which is reached but cannot be listed. A warning, not a refusal: a
+ * plugin may declare it ahead of a core route it means to replace.
  */
 function warnIfCoreAnswersFirst(
   pluginName: string,
@@ -63,14 +68,27 @@ function warnIfCoreAnswersFirst(
   fullPath: string,
   mount: PluginRouteMount
 ): void {
-  const core = coreAnswersFirst({ method, fullPath, mount });
   const key = `${pluginName} ${method} ${fullPath}`;
-  if (core === undefined || warnedShadowed.has(key)) return;
+  if (warnedShadowed.has(key)) return;
+  const answered = coreAnswersFirst({ method, fullPath, mount });
+  const held =
+    answered === undefined
+      ? coreHoldsAddressOf({ method, fullPath, mount })
+      : undefined;
+  if (answered === undefined && held === undefined) return;
   warnedShadowed.add(key);
-  getNextlyLogger().warn({
-    kind: "plugin-route-shadowed-by-core",
-    message: `Plugin "${pluginName}" declares a root route ${method} ${fullPath}, which core answers first (${core}), so it is never reached.`,
-  });
+  const declared = `Plugin "${pluginName}" declares a root route ${method} ${fullPath}`;
+  getNextlyLogger().warn(
+    answered === undefined
+      ? {
+          kind: "plugin-route-unlisted",
+          message: `${declared}, which the REST API's document cannot list: core's ${held} holds that method and path, on another mount.`,
+        }
+      : {
+          kind: "plugin-route-shadowed-by-core",
+          message: `${declared}, which core answers first (${answered}), so it is never reached.`,
+        }
+  );
 }
 
 /**

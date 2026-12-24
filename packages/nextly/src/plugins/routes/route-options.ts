@@ -97,7 +97,20 @@ export function routeCsrfMode(
   request: Request,
   credential: CallerCredential
 ): RouteCsrfMode {
-  if (!isUnsafeMethod(request.method)) return "none";
+  return routeCsrfModeOf(route, request.method, credential);
+}
+
+/**
+ * The cross-site rule for a request of `method` carrying `credential`: {@link routeCsrfMode}'s
+ * whole decision, which reads nothing else of the request, so the REST API's document can ask it
+ * of a route ahead of any request.
+ */
+export function routeCsrfModeOf(
+  route: PluginRoute,
+  method: string,
+  credential: CallerCredential
+): RouteCsrfMode {
+  if (!isUnsafeMethod(method)) return "none";
   // A browser never attaches a Bearer token by itself, so a cross-site page
   // cannot make this request on someone else's behalf.
   if (credential === "bearer") return "none";

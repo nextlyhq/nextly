@@ -17,6 +17,7 @@
 import { z, type ZodType } from "zod";
 
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
+import { NextlyError } from "../../errors/nextly-error";
 
 import { embeddedSchema, pointerTo } from "./embedded-schema";
 import { isValueSegment } from "./match";
@@ -245,6 +246,19 @@ export function openApiPath(path: readonly string[]): string {
     .join("/")}`;
 }
 
+/**
+ * Where an operation sits in the document: its method at its path, each value as any value. Two
+ * paths alike but for their values' names are one path to OpenAPI, which holds one operation of
+ * a method at a path.
+ */
+export function documentAddressOf(
+  operation: Pick<DeclaredOperation, "verb" | "path">
+): string {
+  return `${operation.verb} /${operation.path
+    .map(part => (isValueSegment(part) ? "{}" : part))
+    .join("/")}`;
+}
+
 /** The parameters of an operation: its path's values, then its declared query's properties. */
 function parametersOf(operation: DeclaredOperation): Record<string, unknown>[] {
   const pathParameters = operation.path.filter(isValueSegment).map(part => ({
@@ -382,13 +396,32 @@ function requestBodyOf(
   return undefined;
 }
 
-/** What a plugin's route adds: its plugin as its tag, and the mount it is served on. */
+/**
+ * What a plugin's route adds: its plugin as its tag, the mount it is served on, and how a write
+ * carrying a cookie is held to this site, where any check applies.
+ */
 function pluginPartsOf(operation: DeclaredOperation): Record<string, unknown> {
   if (operation.plugin === undefined) return {};
   return {
     tags: [operation.plugin.name],
     "x-nextly-mount": operation.plugin.mount,
+    ...(operation.plugin.csrf === undefined
+      ? {}
+      : { "x-nextly-csrf": operation.plugin.csrf }),
   };
+}
+
+/**
+ * Who may call an operation as it is served: a plugin route refusing a write that carries a
+ * cookie (`csrf: false`) takes no session, so the session is not offered beside a key.
+ */
+function securityAsServed(
+  operation: DeclaredOperation,
+  security: Record<string, string[]>[]
+): Record<string, string[]>[] {
+  return operation.plugin?.csrf === "refuse"
+    ? security.filter(requirement => !("session" in requirement))
+    : security;
 }
 
 /** The servers of an operation served on other mounts than the admin's API alone, or none. */
@@ -424,7 +457,7 @@ function operationObject(
       "5XX": { $ref: "#/components/responses/Failed" },
     },
     ...serversOf(operation.mounts, gatedUrl),
-    security,
+    security: securityAsServed(operation, security),
     ...authExtensionsOf(operation.auth, permission),
     ...pluginPartsOf(operation),
     "x-nextly-stability": operation.stability,
@@ -441,8 +474,22 @@ export function buildOpenApiDocument(
 ): OpenApiDocument {
   const gatedUrl = options.serverUrl ?? DEFAULT_SERVER_URL;
   const paths: Record<string, Record<string, unknown>> = {};
+  const placed = new Map<string, string>();
   for (const operation of operations) {
     if (operation.internal === true) continue;
+    // One operation of a method at a path: a second would replace the first without a word.
+    const address = documentAddressOf(operation);
+    const holder = placed.get(address);
+    if (holder !== undefined) {
+      throw NextlyError.internal({
+        logContext: {
+          reason: "openapi-address-held-twice",
+          address,
+          operations: [holder, operation.id],
+        },
+      });
+    }
+    placed.set(address, operation.id);
     const path = openApiPath(operation.path);
     const verb = operation.verb.toLowerCase();
     paths[path] = {

@@ -7,22 +7,30 @@
  * is that permission, its slug written back exactly; a permission decided at request time, or a
  * route that checks its caller itself, is checked when called, behind a signed-in caller; a route
  * asking only for a signed-in caller is that; and one serving a plugin's own kind of person is
- * that kind's. Two kinds of route are left out, since neither answers any request of its own: one
- * that declares nothing of what reaching it takes, which every caller is refused; and a root route
- * whose every request core answers first, a root route being answered only where core declines
- * the path (`coreAnswersFirst`, which route collection warns of too).
+ * that kind's. A write carrying a cookie is held to this site as the route says: by a CSRF token,
+ * by its origin, or refused, a key being the only way to write (`routeCsrfModeOf`).
+ *
+ * Three kinds of route are left out. One that declares nothing of what reaching it takes, which
+ * every caller is refused; a root route whose every request core answers first, a root route
+ * being answered only where core declines the path (`coreAnswersFirst`); and a root route at an
+ * address a core operation of its method holds on another mount, since the document holds one
+ * operation of a method at a path (`coreHoldsAddressOf`). Route collection warns of the last two.
  *
  * @module api/rest-operations/plugin-operations
  * @experimental
  */
 import { parsePermissionSlug } from "../../plugins/routes/permission-slug";
-import { routeDeclaresAccess } from "../../plugins/routes/route-options";
+import {
+  routeCsrfModeOf,
+  routeDeclaresAccess,
+} from "../../plugins/routes/route-options";
 import type { RegisteredRoute } from "../../plugins/routes/route-registry";
 import type { PluginRoute } from "../../plugins/routes/route-types";
 import { parseRestRoute } from "../../route-handler/route-parser";
 
 import { DECLARED_OPERATIONS } from "./declared";
 import { isValueSegment } from "./match";
+import { documentAddressOf } from "./openapi";
 import type { DeclaredOperation, RestAuth } from "./operation";
 
 /** The part of a registered route this module reads: what it answers, where, and how. */
@@ -76,19 +84,15 @@ function covers(core: DeclaredOperation, path: readonly string[]): boolean {
 }
 
 /**
- * What a capture of a root route's path is asked as: a word no core path can name, since a path's
- * words never hold a brace. Core answers it only where it takes a value, which takes any word.
- */
-const ANY_WORD = "{value}";
-
-/**
  * What in core answers every request a plugin route would, named, or undefined: a root route on
  * the admin's API is asked only where core declines the path. Asked of the entry points' own rows
- * (the auth router's, the media routes' and the health check's, beside the general router's), and
- * of the general router itself, as the request pipeline asks it, with each capture as any word:
- * its older branches (`/roles`, `/users`, ...) have no rows. A word where core takes a value
- * (`/collections/special/entries`) is core's; a value where core has a word
- * (`/collections/:x/stats`) takes words core declines, and is the route's.
+ * (the general router's, the auth router's, the media routes' and the health check's): a word
+ * where core takes a value (`/collections/special/entries`) is core's, and a value where core has
+ * a word (`/collections/:x/stats`) takes words core declines, and is the route's. A path of words
+ * alone is asked of the general router too, as the request pipeline asks it, since its older
+ * branches (`/roles`, `/users`, ...) have no rows. A path with a value in it is not: which words
+ * those branches take is theirs alone to say (`/webhooks/drain` declines a PATCH that
+ * `/webhooks/:id` takes), so no word asked in its place answers for every other.
  */
 export function coreAnswersFirst(
   route: Pick<DocumentedRoute, "method" | "fullPath" | "mount">
@@ -102,14 +106,39 @@ export function coreAnswersFirst(
       covers(operation, path)
   );
   if (declared !== undefined) return declared.id;
+  if (path.some(isValueSegment)) return undefined;
   // The router's own test of whether it serves a request, before the root routes are asked.
-  const parsed = parseRestRoute(
-    path.map(part => (isValueSegment(part) ? ANY_WORD : part)),
-    route.method
-  );
+  const parsed = parseRestRoute(path, route.method);
   return parsed.service && parsed.operation && parsed.method
     ? `${parsed.service} ${parsed.operation}`
     : undefined;
+}
+
+/**
+ * The core operation of a root route's method at its address in the document, on another mount,
+ * named, or undefined: core's `GET /health` is served on the site's public API alone, so a root
+ * `GET /health` answers on the admin's, but the document holds one operation of a method at a
+ * path (`documentAddressOf`), and core's keeps it.
+ */
+export function coreHoldsAddressOf(
+  route: Pick<DocumentedRoute, "method" | "fullPath" | "mount">
+): string | undefined {
+  if (route.mount !== "root") return undefined;
+  const address = documentAddressOf({
+    verb: route.method,
+    path: segmentsOf(route.fullPath),
+  });
+  return DECLARED_OPERATIONS.find(
+    operation => documentAddressOf(operation) === address
+  )?.id;
+}
+
+/** How a write to the route carrying a cookie is held to this site, where any check applies. */
+function pluginRouteCsrf(
+  route: DocumentedRoute
+): { csrf: "token" | "origin" | "refuse" } | Record<string, never> {
+  const mode = routeCsrfModeOf(route.route, route.method, "cookie");
+  return mode === "none" ? {} : { csrf: mode };
 }
 
 /** One plugin route as a declared operation. */
@@ -126,7 +155,11 @@ function operationOf(route: DocumentedRoute): DeclaredOperation {
     envelope: "unspecified",
     // A plugin's route is as settled as its plugin, which the route does not say.
     stability: "experimental",
-    plugin: { name: route.pluginName, mount: route.mount },
+    plugin: {
+      name: route.pluginName,
+      mount: route.mount,
+      ...pluginRouteCsrf(route),
+    },
     ...(describe?.body === undefined ? {} : { bodySchema: describe.body }),
     ...(describe?.response === undefined
       ? {}
@@ -137,7 +170,8 @@ function operationOf(route: DocumentedRoute): DeclaredOperation {
 /**
  * The operations of the routes plugins contribute, each once, in the order given, leaving out a
  * route that declares nothing of what reaching it takes, which is refused to every caller
- * (`routeDeclaresAccess`, the dispatcher's own test), and a root route core always answers first.
+ * (`routeDeclaresAccess`, the dispatcher's own test); a root route core always answers first; and
+ * a root route at an address a core operation of its method holds.
  */
 export function pluginOperationsOf(
   routes: readonly DocumentedRoute[]
@@ -146,7 +180,8 @@ export function pluginOperationsOf(
     .filter(
       route =>
         routeDeclaresAccess(route.route) &&
-        coreAnswersFirst(route) === undefined
+        coreAnswersFirst(route) === undefined &&
+        coreHoldsAddressOf(route) === undefined
     )
     .map(operationOf);
 }
