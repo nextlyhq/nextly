@@ -186,7 +186,8 @@ function planRun(args: readonly string[]): Command {
     ?.commands.find(command => command.name() === "run");
   if (run === undefined) throw new Error("plan run is not declared");
   run.action(() => {});
-  program.parse(["node", "nextly", "plan", "run", ...args]);
+  // The plan file's name: every run below is handed its text by the fake `read`.
+  program.parse(["node", "nextly", "plan", "run", "plan.json", ...args]);
   return run;
 }
 
