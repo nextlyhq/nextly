@@ -16,7 +16,7 @@ import {
 
 import type { ConsentFormField } from "../types";
 import { CONSENT_RULES, consentAnswerOf } from "../utils/consent";
-import { ANSWER_RULES, coercedAnswer } from "../utils/generate-schema";
+import { ANSWER_RULES, coercedAnswer, isBlank } from "../utils/generate-schema";
 
 import { botCheckScriptRoute } from "./bot-check-script";
 import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
@@ -74,9 +74,25 @@ const GROUPS: [string, readonly Rule[], (run: Record<string, Rule>) => void][] =
       },
     ],
     [
-      "an answer coerced by its field's type (utils/generate-schema)",
+      "an answer coerced by its field's type, and a blank one (utils/generate-schema)",
       ANSWER_RULES,
       run => {
+        for (const value of [
+          "",
+          " ",
+          null,
+          undefined,
+          [],
+          [""],
+          0,
+          false,
+          "a",
+        ]) {
+          expect(
+            (run.isBlank as typeof isBlank)(value),
+            JSON.stringify(value)
+          ).toBe(isBlank(value));
+        }
         const values: unknown[] = [
           "12.5",
           "x",

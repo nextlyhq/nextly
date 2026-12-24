@@ -788,6 +788,7 @@ export function coercedAnswer(type: string, value: unknown): unknown {
 /** The functions here the page script carries as written. */
 export const ANSWER_RULES: readonly ((...args: never[]) => unknown)[] = [
   coercedAnswer,
+  isBlank,
 ];
 
 // ============================================================
@@ -838,12 +839,14 @@ export interface ValidationIssue {
 }
 
 /**
- * Whether the visitor supplied nothing at this field.
+ * Whether the visitor supplied nothing at this field. Reads nothing outside
+ * itself: the plugin's page script carries it as written, to ask for a
+ * required field the server would refuse as blank.
  *
  * The same four shapes the endpoint has always counted as blank. A `false`
  * checkbox and a `0` are answers, so neither is absent.
  */
-function isBlank(value: unknown): boolean {
+export function isBlank(value: unknown): boolean {
   return (
     value === undefined ||
     value === null ||

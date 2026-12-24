@@ -43,7 +43,7 @@ import {
   CONDITION_RULES,
   fieldsHiddenByCondition,
 } from "../utils/evaluate-conditions";
-import { ANSWER_RULES, coercedAnswer } from "../utils/generate-schema";
+import { ANSWER_RULES, coercedAnswer, isBlank } from "../utils/generate-schema";
 import { OTHER_CHOICE_RULES, postedPicks } from "../utils/other-choice";
 
 import { POSTED_ANSWER_RULES, postedAnswer } from "./posted-answer";
@@ -66,16 +66,16 @@ return ${fieldsHiddenByCondition.name};
  * A group of the server's own functions from one module, as one expression
  * the module runs: each as it is written, under the name it has here (a
  * bundler may rename them, and their calls to one another follow), in a
- * scope of its own, giving back `given`.
+ * scope of its own, giving back the functions `given`, in turn.
  */
 function carried(
   rules: readonly ((...args: never[]) => unknown)[],
-  given: (...args: never[]) => unknown
+  given: readonly ((...args: never[]) => unknown)[]
 ): string {
   return `(() => {
 const __name = target => target;
 ${rules.map(rule => `const ${rule.name} = ${String(rule)};`).join("\n")}
-return ${given.name};
+return [${given.map(rule => rule.name).join(", ")}];
 })()`;
 }
 
@@ -89,13 +89,14 @@ const conditionsHidden = ${RULES};
 // carried as written.
 const stripHtmlTags = ${String(stripHtmlTags)};
 // A field's posted values as the server reads them: the server's own.
-const conditionPicks = ${carried(OTHER_CHOICE_RULES, postedPicks)};
+const [conditionPicks] = ${carried(OTHER_CHOICE_RULES, [postedPicks])};
 // A field's answer from its posted values: the server's own.
-const conditionPosted = ${carried(POSTED_ANSWER_RULES, postedAnswer)};
-// An answer coerced by its field's type: the server's own.
-const conditionCoerced = ${carried(ANSWER_RULES, coercedAnswer)};
+const [conditionPosted] = ${carried(POSTED_ANSWER_RULES, [postedAnswer])};
+// An answer coerced by its field's type, and whether one is blank: the
+// server's own.
+const [conditionCoerced, conditionBlank] = ${carried(ANSWER_RULES, [coercedAnswer, isBlank])};
 // A consent's answer, with the words agreed to: the server's own.
-const conditionConsent = ${carried(CONSENT_RULES, consentAnswerOf)};
+const [conditionConsent] = ${carried(CONSENT_RULES, [consentAnswerOf])};
 // The forms readied, kept here rather than marked on the page, as the
 // choices' part keeps its own; each is judged again as it is answered.
 const conditionForms = new Set();
@@ -159,9 +160,6 @@ function conditionAnswer(type, values) {
   if (type.type === "consent") return conditionConsent(posted, { agreementText: type.text });
   const value = conditionCoerced(type.type, posted);
   return type.clean && typeof value === "string" ? stripHtmlTags(value) : value;
-}
-function conditionBlank(value) {
-  return value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
 }
 // The control the field's refusal is set on, where the browser says it.
 function conditionCarrier(field) {
