@@ -1134,8 +1134,13 @@ export async function createNextly(
   // plugin gets only the commit. A repository is made only together with its
   // first commit, for a new project outside one, unless --no-git said no.
   const writesFirstFiles = isFreshProject && projectType !== "plugin";
+  // Never inside a workspace: a repository of the project's own would hide the
+  // workspace from every later lookup in it, which stops at a `.git`.
   const makesRepository =
-    isFreshProject && options.git !== false && !insideGitRepository(cwd);
+    isFreshProject &&
+    options.git !== false &&
+    enclosing === undefined &&
+    !insideGitRepository(cwd);
   // Nothing was installed here to run the project's CLI with.
   const installed = !skipInstall && !standsApart;
   /** The commands for the steps after the features, in order. */

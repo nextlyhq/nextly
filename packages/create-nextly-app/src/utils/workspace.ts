@@ -4,6 +4,7 @@ import fs from "fs-extra";
 import picomatch from "picomatch";
 import { parse } from "yaml";
 
+import { PACKAGE_MANAGERS } from "../lib/choices";
 import type { PackageManager } from "../types";
 
 /**
@@ -88,21 +89,88 @@ export async function findWorkspaceRoot(
 async function workspaceListing(
   dir: string
 ): Promise<{ globs: string[]; pnpm: boolean } | undefined> {
-  const pnpmFile = path.join(dir, "pnpm-workspace.yaml");
-  if (await fs.pathExists(pnpmFile)) {
-    const globs = globsIn(
-      await fs.readFile(pnpmFile, "utf-8"),
-      "pnpm-workspace.yaml"
-    );
-    if (globs) return { globs, pnpm: true };
-  }
+  const manifest = await workspaceManifest(dir);
+  return manifest?.globs
+    ? { globs: manifest.globs, pnpm: manifest.file === "pnpm-workspace.yaml" }
+    : undefined;
+}
+
+/**
+ * The workspace file `dir` declares, and the member globs it lists (none
+ * where it lists no list): its `pnpm-workspace.yaml`, or its `package.json`
+ * `workspaces` (an array, or Yarn 1's `{ packages: [...] }`). Where it
+ * declares both, the one its package manager reads, as its lockfile or
+ * `packageManager` field names it: npm, Bun and Yarn read `package.json`, and
+ * pnpm, or a root that names none, `pnpm-workspace.yaml`. The one answer both
+ * lookups below take, so the list edited is the list the install reads.
+ */
+async function workspaceManifest(
+  dir: string
+): Promise<
+  { file: EnclosingWorkspace["file"]; globs: string[] | undefined } | undefined
+> {
+  const yamlFile = path.join(dir, "pnpm-workspace.yaml");
+  const yaml = (await fs.pathExists(yamlFile))
+    ? await fs.readFile(yamlFile, "utf-8")
+    : undefined;
   const pkgFile = path.join(dir, "package.json");
-  if (await fs.pathExists(pkgFile)) {
-    // npm, Bun and Yarn take an array; Yarn 1 also takes `{ packages: [...] }`.
-    const globs = globsIn(await fs.readFile(pkgFile, "utf-8"), "package.json");
-    if (globs) return { globs, pnpm: false };
+  const pkgText = (await fs.pathExists(pkgFile))
+    ? await fs.readFile(pkgFile, "utf-8")
+    : undefined;
+  let pkg: unknown;
+  try {
+    pkg = pkgText === undefined ? undefined : JSON.parse(pkgText);
+  } catch {
+    pkg = undefined;
   }
-  return undefined;
+  // Any `workspaces` value declares one; whether it lists a folder is read below.
+  const declaresWorkspaces = isObject(pkg) && pkg.workspaces !== undefined;
+  const fromPackageJson = () => ({
+    file: "package.json" as const,
+    globs: globsIn(pkgText ?? "", "package.json"),
+  });
+  const fromYaml = () => ({
+    file: "pnpm-workspace.yaml" as const,
+    globs: globsIn(yaml ?? "", "pnpm-workspace.yaml"),
+  });
+  if (yaml !== undefined && declaresWorkspaces) {
+    const manager =
+      (await lockfileManager(dir)) ?? (await declaredAppPackageManager(dir));
+    return manager !== undefined && manager !== "pnpm"
+      ? fromPackageJson()
+      : fromYaml();
+  }
+  if (yaml !== undefined) return fromYaml();
+  return declaresWorkspaces ? fromPackageJson() : undefined;
+}
+
+/**
+ * The manager a folder's `package.json` names in `packageManager` (or in
+ * `devEngines.packageManager`), which Corepack enforces; undefined where it
+ * names none it supports.
+ */
+export async function declaredAppPackageManager(
+  cwd: string
+): Promise<PackageManager | undefined> {
+  let manifest: {
+    packageManager?: unknown;
+    devEngines?: { packageManager?: unknown };
+  };
+  try {
+    manifest = await fs.readJson(path.join(cwd, "package.json"));
+  } catch {
+    return undefined;
+  }
+  const declared = manifest.devEngines?.packageManager;
+  const name =
+    typeof manifest.packageManager === "string"
+      ? manifest.packageManager.split("@")[0]
+      : (
+          (Array.isArray(declared) ? declared[0] : declared) as
+            | { name?: unknown }
+            | undefined
+        )?.name;
+  return PACKAGE_MANAGERS.find(manager => manager === name);
 }
 
 function readYaml(text: string): unknown {
@@ -189,22 +257,14 @@ async function enclosingAt(
   dir: string,
   target: string
 ): Promise<EnclosingWorkspace | undefined> {
+  const manifest = await workspaceManifest(dir);
+  if (manifest === undefined) return undefined;
   const relative = path.relative(dir, target).split(path.sep).join("/");
-  const listed = await workspaceListing(dir);
-  const isMember = Boolean(listed && listsMember(listed.globs, relative));
-  if (await fs.pathExists(path.join(dir, "pnpm-workspace.yaml"))) {
-    return { dir, file: "pnpm-workspace.yaml", listed: isMember };
-  }
-  const pkgFile = path.join(dir, "package.json");
-  if (await fs.pathExists(pkgFile)) {
-    const pkg: unknown = await fs.readJson(pkgFile).catch(() => undefined);
-    // Any `workspaces` value declares one; whether it lists this folder
-    // is what the person decides next.
-    if (isObject(pkg) && pkg.workspaces !== undefined) {
-      return { dir, file: "package.json", listed: isMember };
-    }
-  }
-  return undefined;
+  return {
+    dir,
+    file: manifest.file,
+    listed: Boolean(manifest.globs && listsMember(manifest.globs, relative)),
+  };
 }
 
 /** The folder's path in the workspace's list: relative to its root, with `/`. */
@@ -247,12 +307,16 @@ export async function addToWorkspace(
   if (workspace.listed) return false;
   const file = path.join(workspace.dir, workspace.file);
   const text = await fs.readFile(file, "utf-8");
-  const entry = workspaceEntry(targetDir, workspace);
+  const folder = workspaceEntry(targetDir, workspace);
+  // The folder's path as a pattern that matches it alone: a folder named with
+  // a glob character (`[`, `*`, `{`, a leading `!`) would otherwise be read as
+  // a pattern for other folders, or none.
+  const entry = literalGlob(folder);
   const before = globsIn(text, workspace.file) ?? [];
-  const excluding = excludingGlob([...before, entry], entry);
+  const excluding = excludingGlob([...before, entry], folder);
   if (excluding !== undefined) {
     throw new WorkspaceJoinRefused(
-      `"${entry}" would stay out of the workspace: the pattern "${excluding}" in ${workspace.file} leaves it out, so adding it to the list would not make it a member.`
+      `"${folder}" would stay out of the workspace: the pattern "${excluding}" in ${workspace.file} leaves it out, so adding it to the list would not make it a member.`
     );
   }
   const edited = editedList(text, workspace.file, entry);
@@ -261,10 +325,11 @@ export async function addToWorkspace(
   if (
     edited === undefined ||
     after === undefined ||
-    JSON.stringify(after) !== JSON.stringify([...before, entry])
+    JSON.stringify(after) !== JSON.stringify([...before, entry]) ||
+    !listsMember(after, folder)
   ) {
     throw new WorkspaceJoinRefused(
-      `${workspace.file} could not be edited to add "${entry}" without changing anything else in it, so it was left as it was.`
+      `${workspace.file} could not be edited to add "${folder}" without changing anything else in it, so it was left as it was.`
     );
   }
   await fs.writeFile(file, edited, "utf-8");
@@ -307,6 +372,15 @@ function globsIn(
   return Array.isArray(workspaces)
     ? strings(workspaces)
     : stringsAt(workspaces, "packages");
+}
+
+/**
+ * A path as a glob that matches it alone: each glob character escaped with a
+ * backslash. `@` and `+` are left as they are, since they are special only
+ * before a `(`, which is escaped; a scoped folder (`@acme`) keeps reading as one.
+ */
+function literalGlob(relative: string): string {
+  return relative.replace(/[\\*?[\]{}()!]/g, char => `\\${char}`);
 }
 
 /** The `!` glob that leaves `relative` out of `globs`, if one does. */

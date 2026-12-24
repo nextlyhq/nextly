@@ -2,11 +2,11 @@ import path from "path";
 
 import fs from "fs-extra";
 
-import { PACKAGE_MANAGERS } from "../lib/choices";
 import type { PackageManager, ProjectInfo } from "../types";
 
 import { detectPmFromUserAgent } from "./detect-pm-from-user-agent";
 import {
+  declaredAppPackageManager,
   findEnclosingWorkspace,
   findWorkspaceRoot,
   lockfileManager,
@@ -136,35 +136,6 @@ export async function packageManagerSignals(
   return signals.filter(
     (signal): signal is PackageManagerSignal => signal.manager !== undefined
   );
-}
-
-/**
- * The manager an existing app's package.json declares, by `packageManager`
- * or by `devEngines.packageManager`, which Corepack enforces: installing with
- * another fails part-way. Undefined when it declares none.
- */
-async function declaredAppPackageManager(
-  cwd: string
-): Promise<PackageManager | undefined> {
-  let manifest: {
-    packageManager?: unknown;
-    devEngines?: { packageManager?: unknown };
-  };
-  try {
-    manifest = await fs.readJson(path.join(cwd, "package.json"));
-  } catch {
-    return undefined;
-  }
-  const declared = manifest.devEngines?.packageManager;
-  const name =
-    typeof manifest.packageManager === "string"
-      ? manifest.packageManager.split("@")[0]
-      : (
-          (Array.isArray(declared) ? declared[0] : declared) as
-            | { name?: unknown }
-            | undefined
-        )?.name;
-  return PACKAGE_MANAGERS.find(manager => manager === name);
 }
 
 /**

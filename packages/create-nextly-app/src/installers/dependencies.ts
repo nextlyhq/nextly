@@ -239,8 +239,10 @@ export async function installFromWorkspaceRoot(
   source: NextlySource,
   projectType: ProjectType | undefined
 ): Promise<string[]> {
+  // At the root explicitly: the install below runs there, and only its
+  // settings decide which builds it allows.
   const notes = await approveNativeBuilds(
-    appDir,
+    root,
     pm,
     pm === "pnpm" ? await readPnpmVersion(root) : undefined
   );

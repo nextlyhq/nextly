@@ -10,6 +10,8 @@
  */
 import path from "path";
 
+import fs from "fs-extra";
+
 import { ui as p } from "../output/ui";
 import type { PackageManager } from "../types";
 import { NATIVE_BUILD_DEPENDENCIES } from "../utils/template";
@@ -68,6 +70,15 @@ async function joinOrNot(input: {
 }): Promise<WorkspaceOutcome | "cancelled"> {
   const { targetDir, workspace, manager } = input;
   if (!JOINABLE_MANAGERS.includes(manager)) return { joined: false };
+  // A workspace file of the folder's own makes it a separate pnpm workspace,
+  // whatever the root lists; pnpm would install and run it apart.
+  const own = path.join(targetDir, "pnpm-workspace.yaml");
+  if (manager === "pnpm" && (await fs.pathExists(own))) {
+    p.log.warn(
+      `${own} makes this folder a separate pnpm workspace, so it was not added to the one at ${workspace.dir}. To join, move its settings to ${path.join(workspace.dir, workspace.file)} and remove it.`
+    );
+    return { joined: false };
+  }
   if (workspace.listed) return { joined: true, root: workspace.dir };
   const folder = workspaceEntry(targetDir, workspace);
   if (!input.join) {
