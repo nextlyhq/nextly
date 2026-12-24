@@ -541,8 +541,11 @@ describe("the plugin routes in the document", () => {
       { session: [] },
       { apiKey: [] },
     ]);
-    // The plugin's own kind of person, recognised by its own resolver from whatever of the request
-    // it reads: no security scheme names that, so none is listed and the kind is named beside it.
+  });
+
+  it("names a plugin's kind of person beside no credential, since no security scheme can name it", () => {
+    // Recognised by its plugin's own resolver from whatever of the request it reads: none is
+    // listed, and the kind is named beside it.
     for (const [path, required] of [
       ["/plugins/acme/me", true],
       ["/plugins/acme/welcome", false],
