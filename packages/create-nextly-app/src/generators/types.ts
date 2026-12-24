@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import path from "path";
 
 import type { ProjectInfo } from "../types";
@@ -17,6 +18,26 @@ import { nothingYet, writeNew } from "./write-new";
 export function typesOutputFile(projectInfo: ProjectInfo): string {
   const baseDir = projectInfo.srcDir ? "./src" : ".";
   return `${baseDir}/types/generated/nextly-types.ts`;
+}
+
+/**
+ * Where the project's config tells the generator to write its types: the
+ * `typescript.outputFile` that `nextly.config.ts` names, read from its text,
+ * or {@link typesOutputFile} where it names none or cannot be read (the
+ * generator's own default for the app's layout). A config the person wrote
+ * before adding Nextly may name another place, and that place is the one the
+ * types step reads and generation writes.
+ */
+export async function configuredTypesFile(
+  cwd: string,
+  projectInfo: ProjectInfo
+): Promise<string> {
+  const text = await readFile(
+    path.join(cwd, "nextly.config.ts"),
+    "utf-8"
+  ).catch(() => "");
+  const named = /\boutputFile\s*:\s*(["'`])([^"'`]+)\1/.exec(text)?.[2];
+  return path.posix.normalize(named ?? typesOutputFile(projectInfo));
 }
 
 /**
