@@ -442,6 +442,16 @@ export class FieldGroupRegistryService extends BaseRegistryService<
   }
 
   /**
+   * Every field group, oldest first, from the registry cache outside a
+   * transaction (`getAllRecordsForRead`): for a read that decides no write,
+   * as `getAllCollectionsForRead` is for collections. A write decides from
+   * `getAllComponents`, which reads them as stored.
+   */
+  async getAllComponentsForRead(): Promise<DynamicFieldGroupRecord[]> {
+    return this.lookingUp(undefined, () => this.getAllRecordsForRead());
+  }
+
+  /**
    * Every stored field group with only its slug and fields read, as stored rather than cached:
    * what a save's cycle check judges the saved definition against.
    */

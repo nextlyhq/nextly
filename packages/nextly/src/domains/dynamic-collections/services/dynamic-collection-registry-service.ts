@@ -11,6 +11,7 @@ import { MySqlDialect } from "drizzle-orm/mysql-core";
 
 import { resolveRelations } from "../../../database/resolve-relations";
 import { NextlyError } from "../../../errors";
+import { isProductionStart } from "../../../init/production-start";
 import type {
   RevalidateConfig,
   RevalidationIntent,
@@ -54,6 +55,7 @@ import {
   cachedCollectionRow,
   clearRegistryRowCache,
   forgetRegistryRowsOnTransaction,
+  listedRegistryRow,
   registryReadTransaction,
   registryRowOnTransaction,
 } from "./collection-row-cache";
@@ -663,6 +665,18 @@ export class DynamicCollectionRegistryService extends BaseService {
     }
     if (executor !== undefined || this.adapter.transactionOpenInFlow()) {
       return this.readCollection(slug, executor);
+    }
+    // In production, from the collections' cached listing where one may be
+    // served, which a production start keeps from its own read of the
+    // registry (`listedRegistryRow`): the row as stored, normalized as a read
+    // of it is, a slug the registry lacks answered missing.
+    if (isProductionStart()) {
+      const listed = await listedRegistryRow(
+        this.adapter,
+        "dynamic_collections",
+        slug
+      );
+      if (listed !== undefined) return this.normalizedOrMissing(slug, listed);
     }
     return cachedCollectionRow(this.adapter, slug, () =>
       this.readCollection(slug)

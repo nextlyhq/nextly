@@ -794,6 +794,13 @@ export async function registerServicesOnce(
   // previous registration's names in place for a reload to believe.
   // A lifecycle command's boot initialises only its target: see
   // `pluginsToInitialize`. Every other boot initialises every configured plugin.
+  // What the start read of the registries and the catalogue, kept for the
+  // requests after it, under the count it read before those reads began, so
+  // none of them reads it again (`init/keep-start-reads`).
+  if (structure.productionStart) {
+    const { keepStartReads } = await import("../../init/keep-start-reads");
+    await keepStartReads(adapter, definitionsVersion.seq);
+  }
   // Plugins' own start-up code may change what the start read.
   endStartReads();
   const { pluginsToInitialize } = await import(

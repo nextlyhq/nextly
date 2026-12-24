@@ -21,7 +21,7 @@ import {
 /** One translated collection, whose translation table the warm-up reads. */
 const registries: StoredRegistries = {
   collections: {
-    getAllCollections: async () => [
+    getAllCollectionsForRead: async () => [
       {
         slug: "posts",
         tableName: "dc_posts",
@@ -31,8 +31,8 @@ const registries: StoredRegistries = {
       },
     ],
   },
-  singles: { getAllSingles: async () => [] },
-  fieldGroups: { getAllComponents: async () => [] },
+  singles: { getAllSinglesForRead: async () => [] },
+  fieldGroups: { getAllComponentsForRead: async () => [] },
 };
 
 /**
@@ -163,8 +163,8 @@ describe("the translation tables' readiness warm-up", () => {
     } as unknown as CompanionIntrospectAdapter;
     const withUsage: StoredRegistries = {
       collections: {
-        getAllCollections: async () => [
-          ...(await registries.collections.getAllCollections()),
+        getAllCollectionsForRead: async () => [
+          ...(await registries.collections.getAllCollectionsForRead()),
           {
             slug: "usage",
             tableName: "dc_usage",
@@ -174,7 +174,7 @@ describe("the translation tables' readiness warm-up", () => {
         ],
       },
       singles: {
-        getAllSingles: async () => [
+        getAllSinglesForRead: async () => [
           {
             slug: "settings",
             tableName: "single_settings",
