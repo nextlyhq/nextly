@@ -3013,3 +3013,129 @@ describe("resolvePromotedDocument judges a pending value by the document it prod
     ).toContain("guarded");
   });
 });
+
+describe("resolvePromotedDocument, a field's one instance replaced by another", () => {
+  // The save removes the live instance, in every language, and creates the new one: the judge
+  // asks each of its own rules (the create rule of the new instance, the update rule of the live
+  // one), and never compares one instance's value with the other's at the same path.
+  const LIVE_ID = "first";
+  /** The field group's rules on `lead`, as the save tells them: a new instance's create rule, the live one's update rule. */
+  const rulesOf =
+    (deny: { create?: string[]; update?: string[] }) =>
+    (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined && lead !== null) {
+        const denied = lead.id === LIVE_ID ? deny.update : deny.create;
+        for (const key of denied ?? []) delete lead[key];
+      }
+      return Promise.resolve();
+    };
+  const live = {
+    lead: { id: LIVE_ID, _componentType: "gem", words: "first", note: "live" },
+  };
+  const several = severalAt([undefined, "lead"]);
+  const pathsOf = (error: unknown) =>
+    (
+      error as { publicData?: { errors?: { path: string }[] } }
+    ).publicData?.errors?.map(issue => issue.path);
+
+  it("lets a new instance replace the live one where the create rule denies a value it leaves empty, and writes it without the live one's", async () => {
+    const replacement = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: null },
+    };
+    const written = await resolve({
+      before: replacement,
+      live,
+      pending: replacement,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: several,
+    });
+    // The live instance's value goes with it. The new instance is written as the save creates
+    // it, without the value its create rule denies: never with the live instance's in its place.
+    expect(written).toEqual({
+      lead: { id: "second", _componentType: "gem", words: "new" },
+    });
+  });
+
+  it("refuses a new instance carrying a value its create rule denies", async () => {
+    const replacement = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: "x" },
+    };
+    const refused = await resolve({
+      before: replacement,
+      live,
+      pending: replacement,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: several,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+
+  it("refuses a replacement that removes a value the live instance's update rule keeps, though the new one holds the same", async () => {
+    // The live instance and its value go: removing a value the update rule keeps is refused, as
+    // the save keeps such an instance, whatever the new instance holds at the same path.
+    for (const note of [null, "live"]) {
+      const replacement = {
+        lead: { id: "second", _componentType: "gem", words: "new", note },
+      };
+      const refused = await resolve({
+        before: replacement,
+        live,
+        pending: replacement,
+        callerSupplied: replacement,
+        applyRules: rulesOf({ update: ["note"] }),
+        definitions: several,
+      }).catch((error: unknown) => error);
+      expect(pathsOf(refused), String(note)).toEqual(["lead.note"]);
+    }
+  });
+
+  it("judges an edit of the live instance by path: a kept value left as it is changes nothing, and one changed is refused", async () => {
+    const edit = {
+      lead: {
+        id: LIVE_ID,
+        _componentType: "gem",
+        words: "edited",
+        note: "live",
+      },
+    };
+    await expect(
+      resolve({
+        before: edit,
+        live,
+        pending: edit,
+        applyRules: rulesOf({ update: ["note"] }),
+        definitions: several,
+      })
+    ).resolves.toEqual(edit);
+    const changed = { lead: { ...edit.lead, note: "other" } };
+    const refused = await resolve({
+      before: changed,
+      live,
+      pending: changed,
+      applyRules: rulesOf({ update: ["note"] }),
+      definitions: several,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+
+  it("judges a field of one field group by path, whatever id its instance comes with", async () => {
+    // Such a field's one instance is updated in place under any id, so it is no replacement.
+    const one: ShapeDefinitions = {
+      oneOfSeveral: () => false,
+      holdsGroups: (owner, path) =>
+        owner === undefined && path.join(".") === "lead",
+    };
+    const sent = {
+      lead: { id: "second", _componentType: "gem", words: "new", note: null },
+    };
+    const refused = await resolve({
+      before: sent,
+      live,
+      pending: sent,
+      applyRules: rulesOf({ create: ["note"] }),
+      definitions: one,
+    }).catch((error: unknown) => error);
+    expect(pathsOf(refused)).toEqual(["lead.note"]);
+  });
+});

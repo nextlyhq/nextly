@@ -32,6 +32,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 
+import { isAnother } from "../../domains/field-groups/one-instance";
 import {
   fieldGroupTypeKeys,
   readFieldGroupType,
@@ -248,17 +249,21 @@ export async function resolvePromotedDocument(
   const reordered = new Set<string>();
   listsReordered(input.live, input.before, "", reordered);
   if (input.pending) listsReordered(input.live, input.pending, "", reordered);
-  const denied = collectDenied(judged, [
-    [judged.before, keyed(permittedBefore, input.before)],
-    [judged.live, keyed(permittedLive, input.live)],
-  ]);
+  // What the rules deny, and each field's one instance the promotion replaces with another.
+  const { denied, replaced, fresh } = deniedAndReplaced(input, judged, {
+    before: keyed(permittedBefore, input.before),
+    live: keyed(permittedLive, input.live),
+  });
   // The document this publish writes: what the rules allow of `before`, and every value they deny
-  // back at live.
+  // back at live, but none from an instance `before` replaces.
   const persisted = restoreDenied(
     input.before,
     permittedBefore,
     input.live,
-    permittedLive
+    permittedLive,
+    undefined,
+    undefined,
+    fresh
   ) as Record<string, unknown>;
   // The pending change judged on its own, with one exemption (`allowedAsProduced`): a plain value
   // the document the publish writes allows, though the draft's own siblings denied it.
@@ -283,7 +288,7 @@ export async function resolvePromotedDocument(
     !pathExists(keyedCredited, path);
   const refusals = [...denied]
     .flatMap(path => [
-      ...refusedLeaves(judged, path, keyedCredited),
+      ...refusedLeaves(judged, path, keyedCredited, replaced),
       ...(changedWhole(path) ? [path] : []),
     ])
     .map(path =>
@@ -1102,14 +1107,212 @@ function collectDenied(
 function refusedLeaves(
   input: PromotionAccessInput,
   path: string,
-  credited: Record<string, unknown> | undefined
+  credited: Record<string, unknown> | undefined,
+  replaced: Replacements
 ): string[] {
   const leaves = new Set([
     ...leafPaths(valueAt(input.before, path), path),
     ...leafPaths(valueAt(input.live, path), path),
     ...(input.pending ? leafPaths(valueAt(input.pending, path), path) : []),
   ]);
-  return [...leaves].filter(leaf => isRefusal(input, leaf, credited));
+  return [...leaves].filter(leaf =>
+    inReplaced(leaf, replaced.at)
+      ? replacedRefusal(input, leaf, credited, replaced.deniedBy(path))
+      : isRefusal(input, leaf, credited)
+  );
+}
+
+/**
+ * Every path the rules deny (`collectDenied`), each side's kept apart as well as together, and where
+ * the promotion replaces a field's one instance with another (`eachReplacedInstance`): by keyed
+ * path for the judge, where a path is judged by the side whose rules deny it (`replacedRefusal`),
+ * and by the new instance for the document written, which pairs it with nothing live holds.
+ * `permitted` is what the rules left of `judged.before` and `judged.live`, keyed alike.
+ */
+function deniedAndReplaced(
+  input: PromotionAccessInput,
+  judged: PromotionAccessInput,
+  permitted: { before: Record<string, unknown>; live: Record<string, unknown> }
+): { denied: Set<string>; replaced: Replacements; fresh: WeakSet<object> } {
+  const deniedBefore = collectDenied(judged, [
+    [judged.before, permitted.before],
+  ]);
+  const deniedLive = collectDenied(judged, [[judged.live, permitted.live]]);
+  const at = new Set<string>();
+  const fresh = new WeakSet<object>();
+  const { definitions } = input;
+  if (definitions !== undefined) {
+    eachReplacedInstance(judged.pending ?? judged.before, judged.live, {
+      definitions,
+      visit: path => at.add(path),
+    });
+    eachReplacedInstance(input.before, input.live, {
+      definitions,
+      visit: (_, value) => {
+        if (isRecord(value)) fresh.add(value);
+      },
+    });
+  }
+  return {
+    denied: new Set([...deniedBefore, ...deniedLive]),
+    replaced: {
+      at,
+      // A path the pending change adds (`addPendingDenials`) is the promotion's: it is never one
+      // live's rules deny, since only a path not yet denied is added.
+      deniedBy: path => ({
+        promoted: deniedBefore.has(path) || !deniedLive.has(path),
+        live: deniedLive.has(path),
+      }),
+    },
+    fresh,
+  };
+}
+
+/**
+ * Where a promotion replaces a field's one instance with another, and which side's rules deny a
+ * path: the promotion's (`before`, or the pending change judged on its own), live's, or both.
+ */
+interface Replacements {
+  /** The keyed path of each field holding one of several field groups whose instance is replaced. */
+  readonly at: ReadonlySet<string>;
+  readonly deniedBy: (path: string) => { promoted: boolean; live: boolean };
+}
+
+/** Whether a keyed path lies inside one of the replaced instances `at` names. */
+function inReplaced(leaf: string, at: ReadonlySet<string>): boolean {
+  for (const field of at) {
+    if (
+      leaf === field ||
+      leaf.startsWith(`${field}.`) ||
+      leaf.startsWith(`${field}[`)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether one denied leaf of a replaced instance is a change the promotion may not make.
+ *
+ * Another instance in place of the field's one instance is no edit of the live one: the save
+ * removes the live instance, in every language, and creates the new one. So it is judged as both,
+ * each on its own instance, as the save judges them, and never one instance's value against the
+ * other's at the same path:
+ * - the new instance's creation, by the rules the promotion's document is judged by: a value they
+ *   deny there is refused where it holds one, unless the caller was allowed to send it, whose own
+ *   value is dropped instead;
+ * - the live instance's removal, by the rules live is judged by: a value they deny there is
+ *   refused where it holds one, as the save keeps an instance holding such a value. What the
+ *   caller sent for the new instance credits them nothing here.
+ * An empty value (absent or `null`) is neither created nor removed.
+ */
+function replacedRefusal(
+  input: PromotionAccessInput,
+  leaf: string,
+  credited: Record<string, unknown> | undefined,
+  deniedBy: { promoted: boolean; live: boolean }
+): boolean {
+  if (isStoreBookkeeping(leaf, input.authoredFieldNames)) return false;
+  const created = valueAt(input.pending ?? input.before, leaf) ?? null;
+  const removed = valueAt(input.live, leaf) ?? null;
+  return (
+    (deniedBy.promoted && created !== null && !pathExists(credited, leaf)) ||
+    (deniedBy.live && removed !== null)
+  );
+}
+
+/** What {@link eachReplacedInstance} walks with: the definitions, and what it is told of each field. */
+interface ReplacedWalk {
+  readonly definitions: ShapeDefinitions;
+  readonly visit: (path: string, value: unknown) => void;
+}
+
+/**
+ * Visit each field holding one of several field groups whose instance in `promoted` is another than
+ * `live`'s (`isAnother`), at every depth the definitions name such a field, with its path and its
+ * value in `promoted`; nothing inside a replaced instance is visited. Lists pair their rows as the
+ * judge does: a list keyed by its rows' ids (`keyedByRowId`) by those keys, and any other by
+ * `rowPairing` (by id, or by place in a list without ids). Each place is told as
+ * {@link instancesNamedAsLive} tells it.
+ */
+function eachReplacedInstance(
+  promoted: unknown,
+  live: unknown,
+  walk: ReplacedWalk,
+  where: ShapePlace = { path: [] },
+  prefix = ""
+): void {
+  if (Array.isArray(promoted)) {
+    if (Array.isArray(live))
+      replacedInRows(promoted, live, walk, where, prefix);
+    return;
+  }
+  if (!isRecord(promoted) || !isRecord(live)) return;
+  if (keyedFromList.has(promoted)) {
+    // A list keyed by its rows' ids: each row paired with live's under the same key.
+    for (const key of Object.keys(promoted)) {
+      if (!hasOwn(live, key)) continue;
+      eachReplacedInstance(
+        promoted[key],
+        live[key],
+        walk,
+        where,
+        `${prefix}.${key}`
+      );
+    }
+    return;
+  }
+  replacedInFields(promoted, live, walk, where, prefix);
+}
+
+/** {@link eachReplacedInstance} for a list's rows, each paired with live's (`rowPairing`). */
+function replacedInRows(
+  rows: readonly unknown[],
+  liveRows: readonly unknown[],
+  walk: ReplacedWalk,
+  where: ShapePlace,
+  prefix: string
+): void {
+  const liveAt = rowPairing(rows, liveRows);
+  rows.forEach((row, index) => {
+    const at = liveAt(index);
+    if (at === undefined) return;
+    const path = `${prefix}[${String(index)}]`;
+    eachReplacedInstance(row, liveRows[at], walk, where, path);
+  });
+}
+
+/**
+ * {@link eachReplacedInstance} for a record's fields: inside an instance they are its field group's,
+ * where the definitions say the field holding it holds field groups.
+ */
+function replacedInFields(
+  promoted: Record<string, unknown>,
+  live: Record<string, unknown>,
+  walk: ReplacedWalk,
+  where: ShapePlace,
+  prefix: string
+): void {
+  const kind = readFieldGroupType(promoted) ?? readFieldGroupType(live);
+  const group =
+    kind !== undefined && walk.definitions.holdsGroups(where.owner, where.path)
+      ? kind
+      : undefined;
+  for (const key of Object.keys(promoted)) {
+    if (!hasOwn(live, key)) continue;
+    const name = unescapedKey(key);
+    const at: ShapePlace =
+      group === undefined
+        ? { ...where, path: [...where.path, name] }
+        : { ...where, owner: group, path: [name] };
+    const path = prefix ? `${prefix}.${key}` : key;
+    const replaced =
+      walk.definitions.oneOfSeveral(at.owner, at.path) &&
+      isAnother(promoted[key], live[key]);
+    if (replaced) walk.visit(path, promoted[key]);
+    else eachReplacedInstance(promoted[key], live[key], walk, at, path);
+  }
 }
 
 /**
@@ -1679,7 +1882,13 @@ function restoreDenied(
   permittedLive: unknown,
   settled?: WeakSet<object>,
   /** Where each list this writes records the places of the stored rows it puts back. */
-  putBack?: RowsPutBack
+  putBack?: RowsPutBack,
+  /**
+   * The instances of `before` put in place of a field's live one (`eachReplacedInstance`): each is
+   * new, so it pairs with nothing live holds, and a value the rules deny in it is left out rather
+   * than taken from the instance it replaces.
+   */
+  fresh?: WeakSet<object>
 ): unknown {
   if (Array.isArray(before)) {
     return restoreArray(
@@ -1688,7 +1897,8 @@ function restoreDenied(
       live,
       permittedLive,
       settled,
-      putBack
+      putBack,
+      fresh
     );
   }
   if (!isRecord(before)) return before;
@@ -1700,7 +1910,8 @@ function restoreDenied(
     recordOrUndefined(live),
     recordOrUndefined(permittedLive),
     settled,
-    putBack
+    putBack,
+    fresh
   );
 }
 
@@ -1717,7 +1928,8 @@ function restoreArray(
   live: unknown,
   permittedLive: unknown,
   settled?: WeakSet<object>,
-  putBack?: RowsPutBack
+  putBack?: RowsPutBack,
+  fresh?: WeakSet<object>
 ): unknown {
   // The rules removed the whole list, so the row keeps what it has.
   if (!Array.isArray(permitted)) return asStored(live);
@@ -1738,7 +1950,8 @@ function restoreArray(
       at === undefined ? undefined : rows[at],
       at === undefined ? undefined : itemAt(permittedLive, at),
       settled,
-      putBack
+      putBack,
+      fresh
     );
   });
   keepDeniedLiveOnlyRows(out, rows, paired, permittedLive, putBack);
@@ -1997,21 +2210,26 @@ function restoreRecord(
   live: Record<string, unknown> | undefined,
   permittedLive: Record<string, unknown> | undefined,
   settled?: WeakSet<object>,
-  putBack?: RowsPutBack
+  putBack?: RowsPutBack,
+  fresh?: WeakSet<object>
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(before)) {
     if (hasOwn(permitted, key)) {
+      // A new instance in place of the live one pairs with nothing live holds.
+      const held = before[key];
+      const isNew = isRecord(held) && fresh?.has(held) === true;
       assign(
         out,
         key,
         restoreDenied(
-          before[key],
+          held,
           permitted[key],
-          live?.[key],
-          permittedLive?.[key],
+          isNew ? undefined : live?.[key],
+          isNew ? undefined : permittedLive?.[key],
           settled,
-          putBack
+          putBack,
+          fresh
         )
       );
     } else if (live && hasOwn(live, key)) {
