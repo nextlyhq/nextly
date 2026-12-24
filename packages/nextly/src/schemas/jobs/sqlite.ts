@@ -51,6 +51,11 @@ export function nextlyJobsSqliteColumns() {
     personActions: text("person_actions"),
     // See `./postgres.ts`.
     releasedDedupeKey: text("released_dedupe_key"),
+    // See `./postgres.ts`: a Stuck job's marks.
+    errorFingerprint: text("error_fingerprint"),
+    stuckSince: integer("stuck_since", { mode: "timestamp" }),
+    alertedFingerprint: text("alerted_fingerprint"),
+    alertedAt: integer("alerted_at", { mode: "timestamp" }),
 
     createdAt: integer("created_at", { mode: "timestamp" })
       .$defaultFn(() => new Date())

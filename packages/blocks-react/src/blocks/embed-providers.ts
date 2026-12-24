@@ -18,6 +18,7 @@
  *
  * @module blocks/embed-providers
  */
+import { isVimeoVideoId, isYouTubeVideoId } from "@nextlyhq/blocks-engine";
 
 /** The providers an Embed recognises. */
 export type EmbedProviderId = "youtube" | "vimeo" | "spotify" | "google-maps";
@@ -105,11 +106,11 @@ export const EMBED_PLAYER_ORIGINS: Readonly<
   "google-maps": ["https://www.google.com"],
 };
 
-/** A YouTube video id: eleven characters of its URL-safe alphabet. */
-const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
+// A YouTube or Vimeo video id is the engine's rule (`isYouTubeVideoId`,
+// `isVimeoVideoId`), the one the CMS's rich-text HTML asks too, so an id this
+// table plays is never one the CMS refuses, nor the other way round.
 
-/** A Vimeo video id, and the private hash an unlisted video carries. */
-const VIMEO_ID = /^\d{1,12}$/;
+/** The private hash an unlisted Vimeo video carries. */
 const VIMEO_HASH = /^[0-9a-f]{6,20}$/;
 
 /** A Spotify id: 22 base-62 characters. */
@@ -209,7 +210,7 @@ function youtube(parsed: URL): EmbedMatch | undefined {
     id = second;
     short = true;
   } else if (first === "embed" || first === "live") id = second;
-  if (typeof id !== "string" || !YOUTUBE_ID.test(id)) return undefined;
+  if (!isYouTubeVideoId(id)) return undefined;
   const videoId = id;
   const start = startSeconds(
     parsed.searchParams.get("t") ?? parsed.searchParams.get("start")
@@ -255,7 +256,9 @@ function startSeconds(value: string | null): number | undefined {
   if (match === null || value === "") return undefined;
   const [, hours, minutes, seconds] = match;
   const total =
-    Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+    Number(hours ?? 0) * 3600 +
+    Number(minutes ?? 0) * 60 +
+    Number(seconds ?? 0);
   return total > 0 ? total : undefined;
 }
 
@@ -276,12 +279,12 @@ function vimeo(parsed: URL): EmbedMatch | undefined {
     // The video id is the first all-digit segment: `channels/<name>/<id>`
     // and `groups/<name>/videos/<id>` both end there, and a page with no
     // such segment (a profile, a search) holds no video.
-    const at = segments.findIndex(segment => VIMEO_ID.test(segment));
+    const at = segments.findIndex(segment => isVimeoVideoId(segment));
     if (at === -1) return undefined;
     id = segments[at];
     hash = segments[at + 1] ?? parsed.searchParams.get("h") ?? undefined;
   }
-  if (id === undefined || !VIMEO_ID.test(id)) return undefined;
+  if (!isVimeoVideoId(id)) return undefined;
   const videoId = id;
   const privateHash =
     hash !== undefined && VIMEO_HASH.test(hash) ? hash : undefined;
@@ -332,7 +335,10 @@ function spotify(parsed: URL): EmbedMatch | undefined {
   return {
     provider: "spotify",
     name: "Spotify",
-    kind: type === "episode" || type === "show" ? "Spotify podcast" : "Spotify player",
+    kind:
+      type === "episode" || type === "show"
+        ? "Spotify podcast"
+        : "Spotify player",
     shape: { height },
     privacyMode: false,
     playerAddress: () => `https://open.spotify.com/embed/${type}/${id}`,
@@ -440,7 +446,10 @@ function rawQueryValue(search: string, name: string): string | undefined {
 }
 
 /** An address with these query parameters, encoded. */
-function withQuery(base: string, query: Readonly<Record<string, string>>): string {
+function withQuery(
+  base: string,
+  query: Readonly<Record<string, string>>
+): string {
   const entries = Object.entries(query);
   if (entries.length === 0) return base;
   return `${base}?${new URLSearchParams(entries).toString()}`;

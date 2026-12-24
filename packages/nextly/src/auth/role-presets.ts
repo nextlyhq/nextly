@@ -70,9 +70,12 @@ const ESCALATION_RESOURCES = new Set(["roles", "permissions", "users"]);
  * (`plugins/roles/collect-roles`), so a role reaches one only when an owner
  * gives it in the admin. The AI access setting decides how far AI agents
  * reach into the site, which is an owner's decision rather than an
- * administrator's, a configuration file's or a plugin's.
+ * administrator's, a configuration file's or a plugin's. System alerts (a
+ * failed background job, scheduled work or email that has stopped) are the
+ * site's own failures: the people who run the site receive them, not every
+ * administrator of its content, so an owner chooses who else does.
  */
-const OWNER_ONLY_RESOURCES = new Set(["ai-access"]);
+const OWNER_ONLY_RESOURCES = new Set(["ai-access", "system-alerts"]);
 
 /**
  * Whether the permission `slug` (`manage-ai-access`) is on a resource only

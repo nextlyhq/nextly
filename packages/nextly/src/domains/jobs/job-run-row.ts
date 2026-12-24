@@ -4,7 +4,7 @@
  * A job that is not a sweep is one run (`domains/audit/system-run`): its
  * handler's writes are counted into it rather than recorded a row each, and
  * the job is recorded once, when it ends: done, failed for good or cancelled.
- * An attempt that ends in a retry sets the run aside, keeping what it changed
+ * An attempt that ends in a retry, or leaves the job Stuck, sets the run aside, keeping what it changed
  * for the attempt that ends the job, which folds it in; so the row's counts
  * are the whole job's, over every attempt.
  *
@@ -47,7 +47,7 @@ const RUN_OUTCOME = {
   failed: "failed",
   cancelled: "cancelled",
 } as const satisfies Record<
-  Exclude<FinalizeOutcome, "retry"> | "cancelled",
+  Exclude<FinalizeOutcome, "retry" | "stuck"> | "cancelled",
   SystemRunOutcome
 >;
 
@@ -89,7 +89,9 @@ export async function recordJobRunIn(
   attempts: number = end?.attempts ?? 0
 ): Promise<void> {
   if (end === undefined) return;
-  if (ended === "retry") {
+  // A Stuck job has not ended: it stays queued and is tried again, so its
+  // attempt is set aside as a retry's is.
+  if (ended === "retry" || ended === "stuck") {
     await recordRunEndIn(tx, end.run, "set-aside", db =>
       setAsideSystemRun(end.run, { tx: db })
     );

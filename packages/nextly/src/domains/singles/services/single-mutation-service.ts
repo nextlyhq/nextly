@@ -133,7 +133,11 @@ import {
 } from "../../../shared/lib/password-fields";
 import {
   assignRepeaterRowIds,
+  heldRowIdsOf,
   reachesRepeaterField,
+  restorePolicyOf,
+  settleDeferredRowIds,
+  type DeferredRowId,
 } from "../../../shared/lib/repeater-row-ids";
 import {
   issuesTheReaderMaySee,
@@ -185,6 +189,7 @@ import {
   restoredHistory,
   restoredRevision,
   type RunVersion,
+  documentBeforeRestore,
   setAsideWorkingDrafts,
   storeRestoredHistory,
   storeRestoredWorkingDrafts,
@@ -374,6 +379,7 @@ import {
 } from "../../versions/draft-overlay";
 import {
   BEFORE_RESTORE_LABEL,
+  shapeDefinitionsIn,
   storeDraftSave,
 } from "../../versions/draft-save";
 import { isDraftSplitEligible } from "../../versions/draft-split-eligibility";
@@ -416,6 +422,7 @@ import {
   holdsPendingChange,
   partKeysOf,
   partsWritten,
+  publishedChangeIds,
   SHARED_DRAFT_SLOT,
   sharedFieldsJudged,
   storePartDrafts,
@@ -688,10 +695,10 @@ interface SingleRewriteInTx {
   /** The Single's row, once locked, for an out-of-date refusal's answer. */
   locked: { id?: string };
   /**
-   * For a rewrite of a shared field of a translated Single, how it is judged while a language
-   * other than the default is live: the person's update and publish told every language, asked
-   * before the transaction (null where they allow it, or for the system). Absent for a translated
-   * field, or a Single that keeps no translations.
+   * For a rewrite of a shared field of a translated Single, how it is judged while it is live
+   * (`sharedRewriteJudgedIn` says when): the person's update and publish told every language,
+   * asked before the transaction (null where they allow it, or for the system). Absent for a
+   * translated field, or a Single that keeps no translations.
    */
   sharedRewrite?: { refusal: SingleResult | null };
 }
@@ -934,6 +941,15 @@ export class SingleMutationService extends BaseService {
       liveShared?: () => Promise<
         SharedComparison & { live: Record<string, unknown> }
       >;
+      /**
+       * The field groups the save sends as the field-group save stores them, each child its
+       * writer may not set kept at its value in `stored`, so a value kept is no change; as sent
+       * where absent.
+       */
+      fieldGroupsAsSaved?: (
+        components: Record<string, unknown>,
+        stored: Record<string, unknown>
+      ) => Promise<Record<string, unknown>>;
     }
   ): Promise<string[]> {
     // The payload spells columns and keeps JSON as text: read by field name, decoded.
@@ -993,10 +1009,16 @@ export class SingleMutationService extends BaseService {
           args.locale
         );
     const judged = args.against?.judged ?? touched;
+    const base = args.against?.base ?? live;
+    // The field groups as the field-group save stores them, laid over the document the save is
+    // laid over: a child its writer may not set is kept there, so it is no change.
+    const components = args.fieldGroupsAsSaved
+      ? await args.fieldGroupsAsSaved(args.save.components, base)
+      : args.save.components;
     const intended = mergeComponentPatches(
-      { ...(args.against?.base ?? live), ...values },
+      { ...base, ...values },
       tagComponentTypes(
-        args.save.components,
+        components,
         args.fieldConfigs,
         slug => args.componentSchemas?.get(slug)?.fields
       ),
@@ -3913,6 +3935,8 @@ export class SingleMutationService extends BaseService {
               source: this.fieldGroupDataService,
               access: singleWriteAccess,
               unread,
+              // A version restore writes what the version holds: never refused for rows without ids.
+              idlessCopies: restorePolicyOf(options.sourceVersionNo),
               ownRules: (document, entry) =>
                 applyFieldWriteAccess({
                   kind: "single",
@@ -4425,11 +4449,19 @@ export class SingleMutationService extends BaseService {
       // A first write pairs against the default document built in memory.
       // The field groups placed on the Single were taken off above, and their
       // own write gives their rows ids.
+      // A row id no text keeps the save introduces is judged in the transaction, once the held
+      // change it is kept beside or publishes is known (`settleDeferredRowIds`).
+      const deferredRowIds: DeferredRowId[] = [];
       assignRepeaterRowIds(
         currentData,
         storedContainers,
         fieldConfigs,
-        passwordReach
+        passwordReach,
+        {
+          // A restore writes what a version holds: never refused for a row id it carries.
+          malformedIds: restorePolicyOf(options.sourceVersionNo),
+          deferred: deferredRowIds,
+        }
       );
 
       // 6.6. Coerce date-field strings into `Date` objects so Drizzle can
@@ -4651,6 +4683,9 @@ export class SingleMutationService extends BaseService {
           const attemptComponentFields: Record<string, unknown> = {
             ...componentFieldData,
           };
+          // The row ids a held change this attempt publishes carries, its instances' included,
+          // which their write keeps as the system's own: none where nothing is published.
+          let heldRowIds: (() => ReadonlySet<string>) | undefined;
           // Whether THIS transaction inserted the row, and whether it also
           // seeded the default-locale companion with the localized defaults.
           // Not `autoCreated`: two first writes can race so that this request
@@ -5210,6 +5245,42 @@ export class SingleMutationService extends BaseService {
               companionPhysicallyExists ? companion : null,
               singleLanguageWritten ?? null
             ));
+          // The field groups a save sends as the field-group save stores them: each child its
+          // writer may not set kept at its value in `stored` (`keepContainersAtStored`), every
+          // field group's own rules asked. The one step every check of what this save changes in
+          // the shared part reads, so a value the save keeps is no change, and one it writes is.
+          const fieldGroupsAsSaved = async (
+            components: Record<string, unknown>,
+            stored: Record<string, unknown>
+          ): Promise<Record<string, unknown>> =>
+            Object.keys(components).length === 0
+              ? components
+              : (
+                  await keepDeniedAtStored({
+                    update: components,
+                    stored,
+                    applyRules: data =>
+                      applyInlineFieldGroupWriteAccess({
+                        data,
+                        fields: fieldConfigs,
+                        source: this.fieldGroupDataService,
+                        operation: "update",
+                        access: singleWriteAccess,
+                        executor: tx.getDrizzle(),
+                        stored,
+                        inlineOnly: false,
+                      }),
+                    // A judgement of what the save changes, never a refusal of its own: the save's
+                    // own gate refuses a row sent without its id where it must.
+                    idlessCopies: "keep",
+                    // A field's one instance sent without its id is the stored one, as the save
+                    // pairs it.
+                    definitions: shapeDefinitionsIn(
+                      fieldConfigs,
+                      slug => singleComponentSchemas?.get(slug)?.fields
+                    ),
+                  })
+                ).kept;
           // Judged on the whole document, its field groups and links included, and only where a
           // live language would show the change: the check reads the live document.
           const sharedChangeOfSave = async (): Promise<boolean> =>
@@ -5227,6 +5298,7 @@ export class SingleMutationService extends BaseService {
                   links: manyToManyLinks,
                 },
                 liveShared,
+                fieldGroupsAsSaved,
               })
             ).length > 0;
           // Keyed on whether the Single keeps any content per language, as the rules' language is
@@ -5291,6 +5363,7 @@ export class SingleMutationService extends BaseService {
                 links: {},
               },
               liveShared,
+              fieldGroupsAsSaved,
               values,
               touched,
               against: {
@@ -5348,26 +5421,12 @@ export class SingleMutationService extends BaseService {
             // instance a rule reads.
             const { live } = await liveShared();
             const instances = { ...live, ...document };
-            // The field groups as the save stores them. The save's field gate leaves an instance
-            // kept in its own table to the field-group save, which keeps each child its writer
-            // may not set at its stored value (`keepContainersAtStored`): judged here the same
-            // way, every field group's own rules, so a value that save keeps is no change another
-            // language is asked about, and one it writes is.
-            const { kept: stored } = await keepDeniedAtStored({
-              update: attemptComponentFields,
-              stored: instances,
-              applyRules: data =>
-                applyInlineFieldGroupWriteAccess({
-                  data,
-                  fields: fieldConfigs,
-                  source: this.fieldGroupDataService,
-                  operation: "update",
-                  access: singleWriteAccess,
-                  executor: tx.getDrizzle(),
-                  stored: instances,
-                  inlineOnly: false,
-                }),
-            });
+            // The field groups as the save stores them (`fieldGroupsAsSaved`): a value that save
+            // keeps is no change another language is asked about, and one it writes is.
+            const stored = await fieldGroupsAsSaved(
+              attemptComponentFields,
+              instances
+            );
             // The document the promotion writes: its scalars over the held change's, its field
             // groups merged as the promotion merges them, never a patch laid over one whole.
             const values: Record<string, unknown> = {
@@ -5665,6 +5724,12 @@ export class SingleMutationService extends BaseService {
                   singleDraftLocale
                 );
             if (pendingDraft) {
+              heldRowIds = heldRowIdsOf(
+                snapshotRecord(pendingDraft.snapshot),
+                fieldConfigs,
+                componentSlug =>
+                  singleComponentSchemas?.get(componentSlug)?.fields
+              );
               // The component values this publish writes: the draft's, with
               // the publish's own merged over them sub-field by sub-field,
               // tagged as a draft holds them. Built once, so the gate judges
@@ -5863,6 +5928,9 @@ export class SingleMutationService extends BaseService {
               promotionCarriesContent = callerCarriesContent;
             }
           }
+          // A live write saves onto no held change but the one it publishes, whose ids are the
+          // system's: any other row id no text keeps it introduced is refused, before it writes.
+          if (!holdEdit) settleDeferredRowIds(deferredRowIds, heldRowIds);
           // The payload is final once a pending change it publishes is
           // folded in: the hooks after the write and its events are told what
           // it moves, a field a hook added or the promoted change carries
@@ -6472,6 +6540,10 @@ export class SingleMutationService extends BaseService {
             fields: fieldConfigs,
             data,
             locale: options.locale,
+            // A held change published in one language: a new instance keeps
+            // the id the change gave it where it is free, so a language
+            // published later finds its held text under it.
+            ...publishedChangeIds(promotedDraft),
             // A component instance is validated by its own pass inside the
             // field-group service, so the request has to travel with it for a
             // field rule nested in a field group to see the same `user` a
@@ -6481,6 +6553,10 @@ export class SingleMutationService extends BaseService {
             // the caller and trust the Single's own fields are judged with,
             // a visitor by the same Public role as the Single's gate.
             access: fieldGroupWriteAccessOf(options, this.fieldRuleVisitor),
+            // A version restore writes the row ids the version holds, inside instances as on the
+            // Single's own rows: never refused for one (`restorePolicyOf`).
+            malformedIds: restorePolicyOf(options.sourceVersionNo),
+            heldRowIds,
             // The Single's write, on its transaction, so a field inside an
             // instance that reads the library judges it as the Single's own.
             // Its language and top-level payload go with it, so such a field
@@ -6868,15 +6944,6 @@ export class SingleMutationService extends BaseService {
           let heldDocument: Record<string, unknown> | undefined;
           let priorHeldDocument: Record<string, unknown> | undefined;
           if (holdEdit) {
-            // A held edit leaves the live row's content alone, but it is a
-            // change another editor must not overwrite unseen: the counter
-            // and the changer move, and `updated_at` stays the live one's.
-            await bumpDocumentRevision(
-              tx,
-              singleMeta.tableName,
-              { id: existingDoc.id },
-              savedBy
-            );
             const draftRepo = new VersionsRepository(tx);
             const draftRef = {
               scopeKind: "single" as const,
@@ -6963,6 +7030,29 @@ export class SingleMutationService extends BaseService {
                   })()
                 : undefined
               : await draftRepo.findWorkingDraft(draftRef, singleDraftLocale);
+            // The row ids the change this save is kept beside holds, its instances' included: the
+            // system's, so a row sent back under one is never refused as its writer's, though live
+            // has since dropped it; its component values are judged with them too (`componentWrite`).
+            heldRowIds = existingDraft
+              ? heldRowIdsOf(
+                  snapshotRecord(existingDraft.snapshot),
+                  fieldConfigs,
+                  componentSlug =>
+                    singleComponentSchemas?.get(componentSlug)?.fields
+                )
+              : undefined;
+            settleDeferredRowIds(deferredRowIds, heldRowIds);
+            // A held edit leaves the live row's content alone, but it is a
+            // change another editor must not overwrite unseen: the counter
+            // and the changer move, and `updated_at` stays the live one's.
+            // Moved only once the save's row ids are judged, so a refused save
+            // moves nothing, a caller's transaction that goes on included.
+            await bumpDocumentRevision(
+              tx,
+              singleMeta.tableName,
+              { id: existingDoc.id },
+              savedBy
+            );
             // In read shape whichever it comes from: the save is compared with
             // it, and a JSON-backed field read from the row (or held as text
             // by a draft stored before drafts held the read shape) would
@@ -7111,8 +7201,19 @@ export class SingleMutationService extends BaseService {
             // named by an id as soon as the held document is whole: before its
             // field rules judge it, as an entry's held save judges the document
             // with its ids, and before it is recorded, answered or split, so
-            // its text is kept by that id in every copy.
-            if (singleParts) pending = withRowIds(pending, fieldConfigs);
+            // its text is kept by that id in every copy. One instance of a field group held with no
+            // id takes the id of the one the save replaced, where it is that instance, as below.
+            if (singleParts) {
+              pending = withRowIds(
+                pending,
+                fieldConfigs,
+                undefined,
+                replaces,
+                // Saved again, the held change's instances are also matched to the live ones, as
+                // its publish pairs them.
+                existingDraft ? await liveDocument() : replaces
+              );
+            }
             // Every value the writer may not change inside a container, kept
             // as this draft's predecessor holds it: the pass before this
             // transaction kept it as it is live, which would undo what
@@ -7328,6 +7429,12 @@ export class SingleMutationService extends BaseService {
               ...suppliedFieldNames,
               ...Object.keys(attemptComponentFields),
             ]);
+            // Each field-group list instance the save holds is named by an id
+            // before the save is recorded, answered or split, under either
+            // storage layout (kept by part, it already was, above): a new
+            // instance is held as the new row it is, so its publish pairs it
+            // with no stored row.
+            pending = withRowIds(pending, fieldConfigs, undefined, replaces);
             // The document before and after the save, which a structured
             // field's shares are judged by: one key holds structure and text.
             const heldValues = { before: replaces, after: pending };
@@ -8862,7 +8969,11 @@ export class SingleMutationService extends BaseService {
         tx,
         this.versionCapture,
         { ...ref, entryId: held.id },
-        run.runId
+        run.runId,
+        {
+          fields: singleMeta.fields,
+          live: documentBeforeRestore(held.previous),
+        }
       );
     }
     await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
@@ -9186,6 +9297,8 @@ export class SingleMutationService extends BaseService {
           };
     return stored => async data => {
       await keepDeniedAtStoredOnUpdate({
+        // A restore writes what a version holds, never refused for rows without ids.
+        idlessCopies: "keep",
         data,
         stored,
         ...(storedIn ? { storedIn } : {}),
@@ -9483,7 +9596,10 @@ export class SingleMutationService extends BaseService {
         Array.isArray(value) ? value : value === null ? [] : [value]
       ).map(String);
     }
-    assignRepeaterRowIds(data, undefined, fieldConfigs, reach);
+    // A restore from a backup writes what the backup holds: never refused for a row id it carries.
+    assignRepeaterRowIds(data, undefined, fieldConfigs, reach, {
+      malformedIds: "keep",
+    });
     coerceDateFieldsToDate(data, fieldConfigs);
     const row = restorableRowOf(
       keysToSnakeCase(serializeJsonFields(data, fieldConfigs)) as Record<
@@ -10494,6 +10610,9 @@ export class SingleMutationService extends BaseService {
       )
         ? sharedRewriteJudgedIn({
             showing: await this.languagesShowingLiveSingle(tx, args, entryId),
+            // The language the rewrite's own checks are told: a translated field's own, the
+            // default for a shared one's.
+            rewrittenIn: translatedIn ?? this.localization?.defaultLocale,
             defaultLocale: this.localization?.defaultLocale,
             refusal: args.sharedRewrite.refusal,
           })
@@ -10912,7 +11031,9 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         this.fieldGroupDataService,
         tx.getDrizzle()
-      )
+      ),
+      // A field rewrite writes what the system holds: never refused for a row id.
+      { malformedIds: "keep" }
     );
     coerceDateFieldsToDate(data, fields);
     const columns = stripImmutableSystemFields(

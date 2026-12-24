@@ -14,7 +14,9 @@
  * refusals apart without reading their words. Each says no more than its
  * message does: `run-as-inactive` and `run-as-missing` name nobody.
  *
- * - `sweep`: one of the site's recurring sweeps, which every pass queues again;
+ * - `sweep`: one of the site's recurring sweeps, which every pass queues again
+ *   (a Stuck sweep may still be retried now; it is never cancelled);
+ * - `running`: "Retry now" of a Stuck job a runner is trying at that moment;
  * - `not-failed`: Retry of a job that is not failed;
  * - `run-as-inactive`, `run-as-missing`: Retry of a job whose run-as person is
  *   deactivated, or no longer exists;
@@ -28,6 +30,7 @@
  */
 export type JobActionRefusalReason =
   | "sweep"
+  | "running"
   | "not-failed"
   | "run-as-inactive"
   | "run-as-missing"

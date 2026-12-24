@@ -15,8 +15,9 @@ The pages come from the package's admin entry, `@nextlyhq/plugin-ai/admin`, whic
 
 - **Test my key** runs the checks [Test my key](/docs/ai/test) describes and lists each one: passed, failed or not tested, with the model, how long it took and what it cost, the plain-words reason for a failure, its error code and a link to what to do. A failed check opens the results by itself. The status says AI is working only once a check has passed: with no role given a model, nothing can be tested.
 - **Providers and keys** lists the providers in `nextly.config.ts`. Each row says where the provider's key comes from — "Key on the server: `OPENAI_API_KEY`", or "Saved here ••••3f9a" with who saved it — and never the key itself. It names the roles that use the provider and shows each warning that applies to it:
-  - a free-tier Google or Mistral key lets the provider use what you send to improve its models;
-  - Vercel AI Gateway, with your own key, falls back to Vercel's keys unless that is turned off in Vercel;
+  - a free-tier Google key lets Google use what you send to improve its models;
+  - on Mistral's free plan, Mistral may use what you send to train its models, and you can opt out under Privacy in Mistral's Admin panel ("Anonymous improvement data"); Mistral doesn't say whether paid plans differ;
+  - Vercel AI Gateway, with your own key, falls back to Vercel's keys unless "No Fallback to Vercel Keys" is turned on in Vercel;
   - a model on this machine follows the answer shape AI tasks need on a best-effort basis;
   - an address that isn't HTTPS and isn't on this machine receives content unencrypted.
 

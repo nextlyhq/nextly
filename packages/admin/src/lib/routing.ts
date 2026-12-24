@@ -74,6 +74,8 @@ export interface RouteResult {
   entityAccess?: EntityAccess;
   /** Route is part of the schema builder, which is disabled in production. */
   requiresBuilder?: boolean;
+  /** The route opens for the site's owners (super admins) alone. */
+  superAdminOnly?: boolean;
   /**
    * `solo` for a private screen drawn outside the admin's frame, as the
    * route table declares it (`RouteConfig`); absent for every other.
@@ -107,18 +109,46 @@ export {
   type SearchParams,
 } from "./search-params";
 
+/** What a route's table entry says of it, as a resolved route carries it. */
+type ConfiguredRoute = Pick<
+  RouteResult,
+  | "routeType"
+  | "requiredPermission"
+  | "requiresBuilder"
+  | "superAdminOnly"
+  | "frame"
+  | "section"
+  | "screenName"
+>;
+
+/**
+ * A route's table entry (`routeConfig`), read one way for an exact address
+ * and a dynamic pattern alike, so the two cannot carry different fields: the
+ * owners-only mark among them.
+ */
+function configuredRoute(pattern: string): ConfiguredRoute {
+  const config = routeConfig[pattern];
+  if (config === undefined) return {};
+  const isPrivate = config.type === "private";
+  return {
+    routeType: config.type,
+    requiredPermission: config.requiredPermission,
+    requiresBuilder: config.requiresBuilder,
+    superAdminOnly: config.superAdminOnly,
+    frame: isPrivate ? config.frame : undefined,
+    section: isPrivate ? config.section : undefined,
+    screenName: config.screenName,
+  };
+}
+
 // Match dynamic routes
-function matchDynamicRoute(pathname: string): {
-  component: React.ComponentType<PageProps>;
-  params: Params;
-  routeType?: "public" | "private";
-  requiredPermission?: string | string[];
-  requiresBuilder?: boolean;
-  frame?: "solo";
-  section?: CarriedRouteSection;
-  screenName?: ScreenName;
-  pattern: string;
-} | null {
+function matchDynamicRoute(pathname: string):
+  | (ConfiguredRoute & {
+      component: React.ComponentType<PageProps>;
+      params: Params;
+      pattern: string;
+    })
+  | null {
   for (const [pattern, Component] of Object.entries(registry)) {
     const { regex, keys } = routePatternRegex(pattern);
     const match = pathname.match(regex);
@@ -135,17 +165,10 @@ function matchDynamicRoute(pathname: string): {
         }
       });
 
-      const config = routeConfig[pattern];
-
       return {
+        ...configuredRoute(pattern),
         component: Component,
         params,
-        routeType: config?.type,
-        requiredPermission: config?.requiredPermission,
-        requiresBuilder: config?.requiresBuilder,
-        frame: config?.type === "private" ? config.frame : undefined,
-        section: config?.type === "private" ? config.section : undefined,
-        screenName: config?.screenName,
         pattern,
       };
     }
@@ -370,17 +393,11 @@ function screenForGroup(
 export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
   // Exact match
   if (registry[pathname]) {
-    const config = routeConfig[pathname];
     return {
+      ...configuredRoute(pathname),
       Component: registry[pathname],
       params: {},
       searchParams: parseSearchParams(rawSearch),
-      routeType: config?.type,
-      requiredPermission: config?.requiredPermission,
-      requiresBuilder: config?.requiresBuilder,
-      frame: config?.type === "private" ? config.frame : undefined,
-      section: config?.type === "private" ? config.section : undefined,
-      screenName: config?.screenName,
     };
   }
 
@@ -428,6 +445,7 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
       accessSubject: slugAccess?.accessSubject,
       entityAccess: slugAccess?.entityAccess,
       requiresBuilder: dynamic.requiresBuilder,
+      superAdminOnly: dynamic.superAdminOnly,
       frame: dynamic.frame,
       section: dynamic.section,
       screenName: dynamic.screenName,
