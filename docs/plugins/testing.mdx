@@ -173,7 +173,61 @@ describe.each(getConfiguredTestDialects())(
 
 A collection your plugin contributes belongs to the app: the app's own migrations
 create its table, and these helpers do not write them. Test that path through the
-app's commands.
+app's commands, as the next section shows.
+
+## Run a command and a production start on one database
+
+A deployment runs `nextly migrate` or `nextly plugins install`, then starts the site on
+the database those commands prepared. To test that path, the command and the start must
+reach the same database. `provisionTestDatabase(dialect)` (`@experimental`) makes one
+for the test, apart from any instance's:
+
+- `url` is its address. Give it to a `nextly` command as `DATABASE_URL`, in the
+  command's own environment.
+- `adapter` is a connection to it for the test's own reads and writes.
+- `release()` removes it: it drops it from its server, or deletes its folder on SQLite.
+  Destroy any instance started on it first.
+
+`createTestNextly({ database })` starts an instance on it, as a site starts on its own
+database. Its `destroy()` closes the instance's connection and leaves the database for
+your `release()`. So a test can run a command, start, stop, run another command, and
+start again.
+
+```ts
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  provisionTestDatabase,
+} from "@nextlyhq/plugin-sdk/testing";
+import { describe, expect, it } from "vitest";
+import { myPlugin } from "../src";
+
+const run = promisify(execFile);
+
+describe.each(getConfiguredTestDialects())("an install (%s)", dialect => {
+  it("starts on what `nextly plugins install` made", async () => {
+    const database = await provisionTestDatabase(dialect);
+    try {
+      // In a scratch project whose nextly.config.ts lists the plugin.
+      await run("npx", ["nextly", "plugins", "install", myPlugin.name], {
+        cwd: "./fixtures/site",
+        env: { ...process.env, DATABASE_URL: database.url },
+      });
+      const t = await createTestNextly({ database, plugins: [myPlugin] });
+      expect(await t.adapter.tableExists("my__things")).toBe(true);
+      await t.destroy();
+    } finally {
+      await database.release();
+    }
+  });
+});
+```
+
+A server database needs its server's address in `TEST_POSTGRES_URL` or `TEST_MYSQL_URL`,
+or as `serverUrl`; `getConfiguredTestDialects()` lists only the dialects that have one,
+plus SQLite.
 
 ## Add at least one real-database test
 

@@ -393,6 +393,17 @@ export interface CreateTestNextlyOptions {
   perLanguageStorage?: boolean;
   /** Override the adapter (defaults to a fresh in-memory SQLite adapter). */
   adapter?: TestAdapter;
+  /**
+   * Start on a database the test provisioned (`provisionTestDatabase`), as a
+   * site starts on its own: the instance connects to it with an adapter of its
+   * own, and points the environment at it for its life. `destroy()` closes
+   * that adapter and leaves the database for the test's own `release`, so a
+   * `nextly` command can run against it next, and another instance can start
+   * on it after. Not with `adapter` or `dialect`, which choose a database too.
+   *
+   * @experimental With `provisionTestDatabase`.
+   */
+  database?: TestDatabase;
   /** Override the logger (defaults to a near-silent test logger). */
   logger?: Logger;
   /** The app's `security` block, as `nextly.config.ts` would give it. */
@@ -713,6 +724,103 @@ async function releaseActiveDatabase(): Promise<(() => void) | undefined> {
 }
 
 /**
+ * A database made on a server for one test, with an adapter on it, and the
+ * drop that removes it.
+ */
+interface ServerDatabase {
+  /** The database's address: the server's, with this database's name. */
+  url: string;
+  adapter: TestAdapter;
+  /**
+   * Drop the database through the server connection, then close that
+   * connection. Safe to call twice; a drop that fails can be tried again.
+   */
+  drop(): Promise<void>;
+}
+
+/**
+ * Create a database on `serverUrl` with a name of its own, and connect to it.
+ *
+ * The one way a test database is made on a server: a boot's own database
+ * (`provisionDatabase`) and a test's (`provisionTestDatabase`) both come from
+ * here, and differ only in what they do with the environment. `beforeConnect`
+ * runs once the database exists and before the adapter on it is made, for a
+ * caller that must point the environment at it first. Creating an adapter
+ * reads pool settings through the lazy env proxy, whose validation requires
+ * `DATABASE_URL` even when the URL is passed explicitly, so the caller sets
+ * that and the dialect before calling.
+ */
+async function createServerDatabase(
+  dialect: ProvisionableDialect,
+  serverUrl: string,
+  options: {
+    postgresSchema?: string;
+    beforeConnect?: (url: string) => void;
+  } = {}
+): Promise<ServerDatabase> {
+  // Random, not derived from the process id: containers routinely run node as
+  // PID 1, so two runners sharing one server would pick the same name and
+  // delete each other's database mid-run. Random names are also why nothing
+  // is dropped before creating — there is no stale name to clear, and a
+  // pre-emptive DROP is exactly the statement that would destroy a peer's
+  // database if a name ever did collide.
+  const name = `nextly_t_${randomBytes(12).toString("hex")}`;
+  const databaseUrl = new URL(serverUrl);
+  databaseUrl.pathname = `/${name}`;
+  const url = databaseUrl.toString();
+
+  let server: TestAdapter | undefined;
+  let databaseExists = false;
+  try {
+    server = await createAdapter({ type: dialect, url: serverUrl });
+    const serverAdapter = server;
+    await serverAdapter.executeQuery(createDatabaseStatement(dialect, name));
+    databaseExists = true;
+    options.beforeConnect?.(url);
+    const adapter = await createAdapter({
+      type: dialect,
+      url,
+      ...(options.postgresSchema === undefined
+        ? {}
+        : { schema: options.postgresSchema }),
+    });
+
+    // A handle dropped twice — an explicit cleanup plus an `afterEach` — must
+    // not drop the database a second time through a server adapter the first
+    // call already disconnected.
+    let dropped = false;
+    return {
+      url,
+      adapter,
+      async drop() {
+        if (dropped) return;
+        // Marked dropped only once the drop has actually happened, and the
+        // server connection is left open until then. A drop that fails — a
+        // transient error, or a session the server still counts as attached —
+        // is therefore retryable by a later call, rather than leaking a
+        // randomly named database for the rest of the run.
+        await serverAdapter.executeQuery(dropDatabaseStatement(dialect, name));
+        dropped = true;
+        await serverAdapter.disconnect();
+      },
+    };
+  } catch (error) {
+    // Nothing is returned to drop on this path, so the database and the
+    // connection to the server are cleaned up here. The database is dropped
+    // only when it was actually created: without this a failure to connect to
+    // it — a transient blip, an exhausted connection limit — would abandon it
+    // on the server for good.
+    if (databaseExists && server) {
+      await server
+        .executeQuery(dropDatabaseStatement(dialect, name))
+        .catch(() => {});
+    }
+    await server?.disconnect().catch(() => {});
+    throw error;
+  }
+}
+
+/**
  * Create a dedicated database for this boot and connect to it.
  *
  * The environment is set before the adapters are built and restored by
@@ -727,21 +835,7 @@ async function provisionDatabase(
   serverUrl: string,
   postgresSchema?: string
 ): Promise<ProvisionedDatabase> {
-  // Random, not derived from the process id: containers routinely run node as
-  // PID 1, so two runners sharing one server would pick the same name and
-  // delete each other's database mid-run. Random names are also why nothing
-  // is dropped before creating — there is no stale name to clear, and a
-  // pre-emptive DROP is exactly the statement that would destroy a peer's
-  // database if a name ever did collide.
-  const name = `nextly_t_${randomBytes(12).toString("hex")}`;
-
-  const databaseUrl = new URL(serverUrl);
-  databaseUrl.pathname = `/${name}`;
-
   const restoreEnv = snapshotEnv();
-
-  let server: TestAdapter | undefined;
-  let databaseExists = false;
   try {
     withoutOtherDatabaseUrls();
     process.env.DATABASE_URL = serverUrl;
@@ -752,67 +846,197 @@ async function provisionDatabase(
     // conversion in `toDialectBool`, the schema services' fallback — would
     // otherwise answer for whichever dialect booted first in this process.
     _resetEnvCache();
-    server = await createAdapter({ type: dialect, url: serverUrl });
-    const serverAdapter = server;
-
-    await serverAdapter.executeQuery(createDatabaseStatement(dialect, name));
-    databaseExists = true;
-
-    process.env.DATABASE_URL = databaseUrl.toString();
-    _resetEnvCache();
-    const adapter = await createAdapter({
-      type: dialect,
-      url: databaseUrl.toString(),
-      ...(postgresSchema === undefined ? {} : { schema: postgresSchema }),
+    const database = await createServerDatabase(dialect, serverUrl, {
+      ...(postgresSchema === undefined ? {} : { postgresSchema }),
+      beforeConnect: url => {
+        process.env.DATABASE_URL = url;
+        _resetEnvCache();
+      },
     });
-
-    // A handle destroyed twice — an explicit cleanup plus an `afterEach` — must
-    // not drop the database a second time through a server adapter the first
-    // call already disconnected. The SQLite path has always tolerated a repeat
-    // destroy, so this one does too.
-    let released = false;
-
     return {
-      adapter,
+      adapter: database.adapter,
       async release() {
-        if (released) return;
-        // Marked released only once the drop has actually happened, and the
-        // server connection is left open until then. A drop that fails — a
-        // transient error, or a session the server still counts as attached —
-        // is therefore retryable by a later `destroy()` or by the next boot's
-        // recovery, rather than leaking a randomly named database for the rest
-        // of the run.
+        // The environment is put back whether or not the drop succeeds: it
+        // names a database this instance owns, and the files that follow
+        // share this process. The snapshot restores once, so a retried
+        // release changes nothing a second time.
         try {
-          await serverAdapter.executeQuery(
-            dropDatabaseStatement(dialect, name)
-          );
-        } catch (error) {
-          // Put back either way: it names a database this instance owns, and
-          // the files that follow share this process.
-          restoreEnv();
-          throw error;
-        }
-        released = true;
-        // A failed disconnect must not strand the environment either.
-        try {
-          await serverAdapter.disconnect();
+          await database.drop();
         } finally {
           restoreEnv();
         }
       },
     };
   } catch (error) {
-    // Nothing is returned to release on this path, so the database, the
-    // connection to the server, and the environment are cleaned up here. The
-    // database is dropped only when it was actually created: without this a
-    // failure to connect to it — a transient blip, an exhausted connection
-    // limit — would abandon it on the server for good.
-    if (databaseExists && server) {
-      await server
-        .executeQuery(dropDatabaseStatement(dialect, name))
-        .catch(() => {});
-    }
-    await server?.disconnect().catch(() => {});
+    restoreEnv();
+    throw error;
+  }
+}
+
+/**
+ * A database a test provisioned for itself (`provisionTestDatabase`): its
+ * address, an adapter connected to it, and the release that removes it.
+ *
+ * @experimental With the provisioning that makes it.
+ */
+export interface TestDatabase {
+  readonly dialect: TestDialect;
+  /**
+   * The database's address, as `DATABASE_URL` names it: what a `nextly`
+   * command run against this database is given. On SQLite, a `file:` address
+   * in a temporary folder of its own.
+   */
+  readonly url: string;
+  /** An adapter connected to the database, for the test's own reads and writes. */
+  readonly adapter: TestAdapter;
+  /**
+   * Close the adapter and remove the database: dropped on its server, or its
+   * folder deleted on SQLite. Destroy any instance started on it first. Safe
+   * to call twice.
+   */
+  release(): Promise<void>;
+}
+
+/** Where `provisionTestDatabase` makes a server database. */
+export interface ProvisionTestDatabaseOptions {
+  /** The server to make it on, overriding `TEST_POSTGRES_URL` / `TEST_MYSQL_URL`. */
+  serverUrl?: string;
+}
+
+/**
+ * Make a database for a test on `dialect`, apart from any instance's: a
+ * database of its own on the dialect's server, or a SQLite file in a
+ * temporary folder, so a `nextly` command run in another process reaches the
+ * same database. Each one stays until its own `release`, however many a test
+ * makes, and an instance `createTestNextly` makes alongside keeps its own.
+ *
+ * The environment is pointed at the database only while its adapter is made,
+ * and put back before this returns: a test starts an instance on it with
+ * `createTestNextly({ database })`, which points the environment at it for
+ * that instance's life, and runs a command with `url` in the command's own
+ * environment.
+ *
+ * @experimental Until a second plugin has used it.
+ */
+export async function provisionTestDatabase(
+  dialect: TestDialect,
+  options: ProvisionTestDatabaseOptions = {}
+): Promise<TestDatabase> {
+  const restoreEnv = snapshotEnv();
+  try {
+    withoutOtherDatabaseUrls();
+    if (dialect === "sqlite") return await provisionSqliteFile();
+    const serverUrl = resolveServerUrl(
+      dialect,
+      options.serverUrl,
+      `provisionTestDatabase("${dialect}")`
+    );
+    process.env.DATABASE_URL = serverUrl;
+    process.env.DB_DIALECT = dialect;
+    _resetEnvCache();
+    const database = await createServerDatabase(dialect, serverUrl, {
+      beforeConnect: url => {
+        process.env.DATABASE_URL = url;
+        _resetEnvCache();
+      },
+    });
+    let released = false;
+    return {
+      dialect,
+      url: database.url,
+      adapter: database.adapter,
+      async release() {
+        if (released) return;
+        // The test's own connection first: PostgreSQL refuses to drop a
+        // database a session is still attached to.
+        await database.adapter.disconnect().catch(() => {});
+        await database.drop();
+        released = true;
+      },
+    };
+  } finally {
+    restoreEnv();
+  }
+}
+
+/**
+ * A SQLite database in a file of its own, in a temporary folder its release
+ * deletes. The caller holds the environment snapshot.
+ */
+async function provisionSqliteFile(): Promise<TestDatabase> {
+  const folder = await mkdtemp(join(tmpdir(), "nextly-test-database-"));
+  const url = `file:${join(folder, "test.sqlite")}`;
+  process.env.DATABASE_URL = url;
+  process.env.DB_DIALECT = "sqlite";
+  _resetEnvCache();
+  let adapter: TestAdapter;
+  try {
+    adapter = await createAdapter({ type: "sqlite", url });
+  } catch (error) {
+    await rm(folder, { recursive: true, force: true });
+    throw error;
+  }
+  let released = false;
+  return {
+    dialect: "sqlite",
+    url,
+    adapter,
+    async release() {
+      if (released) return;
+      await adapter.disconnect().catch(() => {});
+      await rm(folder, { recursive: true, force: true });
+      released = true;
+    },
+  };
+}
+
+/**
+ * Refuse options that choose two databases: a provisioned `database` beside
+ * the caller's own `adapter`, or beside a `dialect` the instance would make a
+ * database of its own for. Either would leave one of the two unused, with
+ * nothing to say which.
+ */
+function refuseTwoDatabases(
+  opts: Pick<CreateTestNextlyOptions, "database" | "adapter" | "dialect">
+): void {
+  if (opts.database === undefined) return;
+  const other =
+    opts.adapter !== undefined
+      ? "adapter"
+      : opts.dialect !== undefined
+        ? "dialect"
+        : undefined;
+  if (other === undefined) return;
+  throw NextlyError.invalidInput({
+    message: `createTestNextly takes \`database\` or \`${other}\`, not both: each chooses the database the instance starts on.`,
+  });
+}
+
+/**
+ * An adapter of the instance's own on a database the test provisioned
+ * (`CreateTestNextlyOptions.database`), with the environment pointed at it for
+ * the instance's life, as a boot's own database points it. The instance's
+ * `destroy()` closes this adapter and puts the environment back; the database
+ * itself is left to the test's own `release`.
+ */
+async function adapterOnTestDatabase(
+  database: TestDatabase,
+  inherited: (() => void) | undefined
+): Promise<{ adapter: TestAdapter; restoreEnv: () => void }> {
+  const restoreEnv = inherited ?? snapshotEnv();
+  try {
+    withoutOtherDatabaseUrls();
+    process.env.DATABASE_URL = database.url;
+    process.env.DB_DIALECT = database.dialect;
+    giveTestSecret();
+    giveTestEnvironment();
+    _resetEnvCache();
+    const adapter = await createAdapter({
+      type: database.dialect,
+      url: database.url,
+    });
+    return { adapter, restoreEnv };
+  } catch (error) {
     restoreEnv();
     throw error;
   }
@@ -823,7 +1047,8 @@ async function provisionDatabase(
  */
 function resolveServerUrl(
   dialect: ProvisionableDialect,
-  override: string | undefined
+  override: string | undefined,
+  caller = `createTestNextly({ dialect: "${dialect}" })`
 ): string {
   const envName = DIALECT_SERVER_URL_ENV[dialect];
   const url = override ?? process.env[envName];
@@ -833,7 +1058,7 @@ function resolveServerUrl(
     // and the harness has no logger wired up to surface the context instead.
     throw NextlyError.invalidInput({
       message:
-        `createTestNextly({ dialect: "${dialect}" }) needs a server to ` +
+        `${caller} needs a server to ` +
         `connect to. Set ${envName}, or pass serverUrl. Use ` +
         `getConfiguredTestDialects() to skip when it is not configured.`,
     });
@@ -863,6 +1088,8 @@ const defaultTestLogger: Logger = {
 export async function createTestNextly(
   opts: CreateTestNextlyOptions = {}
 ): Promise<TestNextly> {
+  // Before anything is reset or made: options that name two databases.
+  refuseTwoDatabases(opts);
   // Before the reset below, which discards the promises: `shutdownServices`
   // disconnects the adapter and `resetEventBus` drops pending handlers, so an
   // instance the caller never destroyed would otherwise have its unawaited
@@ -924,7 +1151,12 @@ export async function createTestNextly(
   // this instance owns the pending snapshot there is nothing to put the
   // environment back with.
   let restoreEnv = secretForCallerAdapter(adapter, inheritedRestore);
-  if (!adapter && opts.dialect && opts.dialect !== "sqlite") {
+  if (opts.database !== undefined) {
+    ({ adapter, restoreEnv } = await adapterOnTestDatabase(
+      opts.database,
+      restoreEnv
+    ));
+  } else if (!adapter && opts.dialect && opts.dialect !== "sqlite") {
     try {
       provisioned = await provisionDatabase(
         opts.dialect,

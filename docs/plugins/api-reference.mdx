@@ -405,6 +405,7 @@ createTestNextly(opts: {
   basePath?: string;                            // where generated files go; else a temporary folder
   pluginMigrations?: true | { through?: Record<string, string> }; // @experimental; lay the database down
                                                 // through the plugins' modules, then start as production
+  database?: TestDatabase;                      // @experimental; start on a database provisionTestDatabase made
 }): Promise<{ nextly; getService; hooks; events; adapter; basePath; destroy }>;
 
 getConfiguredTestDialects(): TestDialect[];  // sqlite, plus any whose server URL is set
@@ -416,9 +417,17 @@ applyPluginMigrations(
   plugin: PluginDefinition,
   options?: { through?: string }, // a module's name, as the module declares it
 ): Promise<{ applied: readonly string[] }>; // ledger names, `plugin:<name>/<module>`
+
+// @experimental: a database for a test, apart from any instance's; a `nextly` command reaches it
+// by `url`, and `createTestNextly({ database })` starts on it.
+provisionTestDatabase(
+  dialect: TestDialect,
+  options?: { serverUrl?: string }, // else TEST_POSTGRES_URL / TEST_MYSQL_URL
+): Promise<{ dialect; url: string; adapter; release(): Promise<void> }>;
 ```
 
-See [Testing your plugin](/docs/plugins/testing#test-the-upgrade-your-migration-modules-make).
+See [Testing your plugin](/docs/plugins/testing#test-the-upgrade-your-migration-modules-make)
+and [Run a command and a production start on one database](/docs/plugins/testing#run-a-command-and-a-production-start-on-one-database).
 
 `nextly` is the test's own trusted handle, while the code under test is checked: `getNextly()`, `requireNextly()`, a hook's `req.nextly` and `ctx.services` without `as: "system"`; for the checked view in a test, call `t.nextly` with `overrideAccess: false`, or use `requireNextly()`.
 
