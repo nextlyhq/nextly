@@ -15,7 +15,9 @@ import { readOrGenerateRequestId } from "../../api/request-id";
 // hand-rolled `{ data: <payload> }` envelope.
 import { withSessionCacheHeaders } from "../../api/response-shapes";
 import { crossSiteSessionWrite } from "../../auth/csrf/cross-site-session-write";
+import { NextlyError } from "../../errors/nextly-error";
 import { ruleCouldNotRunIn } from "../../errors/rule-could-not-run";
+import { getNextlyLogger } from "../../observability/logger";
 
 /**
  * A refusal at the route gate, before dispatch. For a method whose answers
@@ -38,6 +40,76 @@ export function gateRuleCouldNotRun(req: Request, error: unknown): Response {
     buildErrorResponse(couldNotRun, {
       requestId: readOrGenerateRequestId(req),
     })
+  );
+}
+
+/**
+ * The answer for a request whose body is not JSON: 400 `INVALID_INPUT` in the
+ * one envelope, saying so, for every route that reads a JSON body itself.
+ */
+export function bodyNotJson(req: Request): Response {
+  return buildErrorResponse(
+    NextlyError.invalidInput({
+      message: "The request body is not valid JSON.",
+      logContext: { reason: "body-not-json" },
+    }),
+    { requestId: readOrGenerateRequestId(req) }
+  );
+}
+
+/**
+ * The answer for a failure a directly served route caught: a `NextlyError`
+ * as itself, anything else as the one envelope's `INTERNAL_ERROR`, logged as
+ * a server fault under `kind` with what went wrong, which the body never
+ * carries. Built and RETURNED as the refusals beside it are, since these
+ * routes run outside the dispatcher's error mapping.
+ */
+export function failureAnswer(
+  req: Request,
+  error: unknown,
+  kind: string
+): Response {
+  const requestId = readOrGenerateRequestId(req);
+  if (NextlyError.is(error) && error.code !== "INTERNAL_ERROR") {
+    return buildErrorResponse(error, { requestId });
+  }
+  const fault = NextlyError.is(error)
+    ? error
+    : NextlyError.internal({
+        ...(error instanceof Error ? { cause: error } : {}),
+      });
+  try {
+    getNextlyLogger().error({
+      kind,
+      ...fault.toLogJSON(requestId),
+      route: new URL(req.url).pathname,
+      method: req.method,
+    });
+  } catch {
+    // A logger that cannot write must not change the answer.
+  }
+  return buildErrorResponse(fault, { requestId });
+}
+
+/**
+ * The answer for an operation name a directly served route's handler does not
+ * know. The route parser hands a handler only the names its tables hold, and
+ * a path naming any other operation is answered not found before it reaches
+ * one, so a name reaching a handler's default is the parser's table and the
+ * handler disagreeing: a server fault, answered and logged as one
+ * ({@link failureAnswer}).
+ */
+export function operationNotDispatched(
+  req: Request,
+  service: string,
+  operation: string
+): Response {
+  return failureAnswer(
+    req,
+    NextlyError.internal({
+      logContext: { reason: "operation-not-dispatched", service, operation },
+    }),
+    "rest-operation-not-dispatched"
   );
 }
 

@@ -13,6 +13,8 @@ import { actorFromAuthContext } from "@nextly/auth/request-actor";
 
 import { ensureServicesInitialized, getHandlerConfig } from "..";
 import { readAccessCaller, readCaller } from "../../api/authenticated-read";
+import { buildErrorResponse } from "../../api/error-response";
+import { readOrGenerateRequestId } from "../../api/request-id";
 // canonical respondX wire shapes (spec §5.1) instead of the
 // hand-rolled `{ data: <payload> }` envelope.
 import {
@@ -45,6 +47,7 @@ import {
   type WidgetAudience,
 } from "../../domains/widgets/visibility";
 import { readableAttachedEntities } from "../../domains/workflows/readable-attached";
+import { NextlyError } from "../../errors/nextly-error";
 import { awaitStartInFlight } from "../../init/start-in-flight";
 import {
   contributionsForReader,
@@ -74,6 +77,7 @@ import {
 } from "../../utils/color-utils";
 
 import { isDevServerRuntime } from "./dev-reads";
+import { bodyNotJson, failureAnswer } from "./refusals";
 
 // ============================================================================
 // Admin Meta Handler
@@ -581,8 +585,13 @@ export async function handleAdminMetaSidebarGroups(
       return createJsonErrorResponse(authResult, req);
     }
 
-    const text = await req.text();
-    const body = text ? JSON.parse(text) : {};
+    let body: { groups?: unknown };
+    try {
+      const text = await req.text();
+      body = text ? (JSON.parse(text) as { groups?: unknown }) : {};
+    } catch {
+      return bodyNotJson(req);
+    }
     const groups: unknown[] = Array.isArray(body.groups) ? body.groups : [];
 
     // Validate each group has slug + name
@@ -599,10 +608,14 @@ export async function handleAdminMetaSidebarGroups(
       }
     }
 
+    // A dependency the start did not register: the one envelope's 503,
+    // never a bare string a client cannot read a code from.
     if (!container.has("generalSettingsService")) {
-      return new Response(
-        JSON.stringify({ error: "Settings service not available" }),
-        { status: 503, headers: { "Content-Type": "application/json" } }
+      return buildErrorResponse(
+        NextlyError.serviceUnavailable({
+          logContext: { service: "generalSettingsService" },
+        }),
+        { requestId: readOrGenerateRequestId(req) }
       );
     }
     const svc = container.get<GeneralSettingsService>("generalSettingsService");
@@ -615,14 +628,9 @@ export async function handleAdminMetaSidebarGroups(
     // mutation `item` and the toast message is server-authored.
     return respondMutation("Sidebar groups updated.", updated);
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Failed to update sidebar groups";
-    return new Response(JSON.stringify({ error: message }), {
-      status: 500,
-      headers: { "Content-Type": "application/json" },
-    });
+    // The one envelope: a refusal as its own code, anything else a server
+    // fault whose detail stays in the log, never a driver's message.
+    return failureAnswer(req, error, "sidebar-groups-save-failed");
   }
 }
 

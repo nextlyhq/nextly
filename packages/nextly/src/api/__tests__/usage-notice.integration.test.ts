@@ -483,17 +483,17 @@ for (const dialect of getConfiguredTestDialects()) {
       }
     });
 
-    it("answers a verb a notice route does not serve as not allowed, and another tail as an unknown route", async () => {
+    it("answers a verb a notice route does not serve as not allowed, and another tail as not found", async () => {
       expect((await rest("PUT", ["notice"], a.headers)).status).toBe(405);
       expect((await rest("GET", ["notice", "dismiss"], a.headers)).status).toBe(
         405
       );
-      // The router's answer for a path it serves nothing at.
+      // The router's answer for a path it serves nothing at: not found.
       const other = await rest("POST", ["notice", "other"], a.headers, {
         version: 1,
       });
-      expect(other.status).toBe(400);
-      expect(other.text).toContain("Invalid REST route format");
+      expect(other.status).toBe(404);
+      expect(other.text).toContain("NOT_FOUND");
       expect(await marks()).toEqual({});
     });
   });

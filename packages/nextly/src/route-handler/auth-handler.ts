@@ -588,12 +588,11 @@ export async function handleAuthRequest(
     return response;
   }
 
-  // No matching auth route found
-  return new Response(
-    JSON.stringify({
-      error: { code: "NOT_FOUND", message: "Auth endpoint not found" },
-    }),
-    { status: 404, headers: { "Content-Type": "application/json" } }
+  // No matching auth route found: the one envelope, with the request's id,
+  // as every other refusal is answered.
+  return buildErrorResponse(
+    NextlyError.notFound({ message: "Auth endpoint not found" }),
+    { requestId: readOrGenerateRequestId(req) }
   );
 }
 

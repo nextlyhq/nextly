@@ -33,6 +33,7 @@ import { handleCliSignInRequest } from "./api/cli-sign-in-wiring";
 import { serveCommandDoor } from "./api/command-door/route";
 import { handleContentEventsRequest } from "./api/content-events";
 import { getContentMenu } from "./api/content-menu";
+import { buildErrorResponse } from "./api/error-response";
 import { handleFileRoute } from "./api/file-routes";
 import { listJobsRoute } from "./api/jobs-list-route";
 import { runJobsRoute } from "./api/jobs-run-route";
@@ -153,6 +154,7 @@ import {
   mayReachPluginRoute,
 } from "./route-handler/request/plugin-routes";
 import {
+  bodyNotJson,
   refuseRequest,
   refuseKeyWithoutIdentityGrant,
   gateRuleCouldNotRun,
@@ -344,20 +346,7 @@ async function serveServiceRequest(
       );
     }
 
-    return withinBuiltInLimit(req, () =>
-      Promise.resolve(
-        new Response(
-          JSON.stringify({
-            error:
-              "Invalid REST route format. Check supported endpoints: /api/users, /api/roles, /api/permissions",
-          }),
-          {
-            status: 400,
-            headers: { "Content-Type": "application/json" },
-          }
-        )
-      )
-    );
+    return withinBuiltInLimit(req, () => Promise.resolve(routeNotFound(req)));
   }
 
   // The built-in router serves this request, so its claim holds before any
@@ -783,13 +772,7 @@ async function serveServiceRequest(
         body = JSON.parse(text);
       }
     } catch {
-      return new Response(
-        JSON.stringify({ error: "Invalid JSON in request body" }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        }
-      );
+      return bodyNotJson(req);
     }
   }
 
@@ -1489,4 +1472,25 @@ export function getCollectionsHandler(): CollectionsHandler | undefined {
   // Services not initialized yet, return undefined
   // The caller should check for this and handle accordingly
   return undefined;
+}
+
+/**
+ * The answer for an address under the API that no route answers: 404 in the
+ * one error envelope, as a REST client expects of an unknown path and as the
+ * sample-content address already answers. Answered as `invalid input` with a
+ * bare-string body before, which named neither a code nor the request's id.
+ *
+ * Never stored: a 404 is cacheable by default, and a kept one would hide a
+ * route a later release adds at this address.
+ */
+function routeNotFound(req: Request): Response {
+  const answer = buildErrorResponse(
+    NextlyError.notFound({
+      message: "No API route answers this address.",
+      logContext: { reason: "no-route", path: new URL(req.url).pathname },
+    }),
+    { requestId: readOrGenerateRequestId(req) }
+  );
+  answer.headers.set("Cache-Control", "no-store");
+  return answer;
 }
