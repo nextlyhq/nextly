@@ -99,13 +99,22 @@ let made: number;
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-/** An instance as stored from what a save sent: its own id kept, a new one given one. */
+/** What the save itself writes in a new instance's empty `more`, as a field's hook can. */
+const FILLED = "filled by the save";
+
+/**
+ * An instance as stored from what a save sent: its own id kept, a new one given one. A new
+ * instance's empty `more` is filled, so what a save answers is told apart from what it was sent.
+ */
 function storedInstance(sent: unknown): Instance {
   const value = (sent ?? {}) as Partial<Instance>;
+  const known = [stored.card, ...stored.cards].some(
+    each => each.id === value.id
+  );
   return {
     id: value.id ?? `new-${++made}`,
     words: value.words ?? "",
-    more: value.more ?? "",
+    more: value.more || (known ? "" : FILLED),
   };
 }
 
@@ -261,7 +270,7 @@ describe.each(["entry", "Single"] as const)(
         "card more",
         "one more",
         "two more",
-        "",
+        FILLED,
       ]);
 
       const second = inputsNamed("words")[2]!;
@@ -270,13 +279,13 @@ describe.each(["entry", "Single"] as const)(
       await save(user);
 
       // The second save sent every instance with its id, the new one's the one it was added with,
-      // so nothing is stored anew.
+      // and the value the save filled in, so nothing is stored anew.
       expect(writes[1]).toMatchObject({
         card: { id: "c1", words: "card words", more: "card more" },
         cards: [
           { id: "i1", words: "one words", more: "one more" },
           { id: "i2", words: "changed", more: "two more" },
-          { id: added, words: "three words", more: "" },
+          { id: added, words: "three words", more: FILLED },
         ],
       });
       expect(stored.card).toEqual({
@@ -287,7 +296,7 @@ describe.each(["entry", "Single"] as const)(
       expect(stored.cards).toEqual([
         { id: "i1", words: "one words", more: "one more" },
         { id: "i2", words: "changed", more: "two more" },
-        { id: added, words: "three words", more: "" },
+        { id: added, words: "three words", more: FILLED },
       ]);
     });
   }
