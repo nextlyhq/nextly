@@ -630,54 +630,39 @@ export interface CollectionHooks {
 }
 
 // ============================================================
-// Custom Endpoints
+// Custom Endpoints (deprecated)
 // ============================================================
 
 /**
- * HTTP method types for custom endpoints.
+ * HTTP methods, as a collection's `endpoints` option once named them.
+ *
+ * @deprecated A collection no longer takes `endpoints`: no route ever served
+ * them, and a configuration that sets them is refused at startup. Add the
+ * route to your app as a Next.js route handler that reads and writes through
+ * the Direct API; see
+ * https://nextlyhq.com/docs/configuration/collections#endpoints. Kept
+ * exported so code that names the type still compiles.
  */
 export type HttpMethod = "get" | "post" | "put" | "patch" | "delete";
 
 /**
- * Custom REST API endpoint configuration.
+ * The shape a collection's `endpoints` option once took.
  *
- * Allows defining additional endpoints on the collection's API namespace.
- * Endpoints are mounted at `/api/[collection-slug]/[path]`.
- *
- * @example
- * ```typescript
- * const publishEndpoint: CustomEndpoint = {
- *   path: '/publish',
- *   method: 'post',
- *   handler: async (req) => {
- *     const { id } = await req.json();
- *     // Publish logic here
- *     return Response.json({ success: true });
- *   },
- * };
- * ```
+ * @deprecated A collection no longer takes `endpoints`: no route ever called
+ * these handlers, and a configuration that sets them is refused at startup.
+ * Add the route to your app as a Next.js route handler that reads and writes
+ * through the Direct API as the signed-in caller; see
+ * https://nextlyhq.com/docs/configuration/collections#endpoints. Kept
+ * exported so code that names the type still compiles.
  */
 export interface CustomEndpoint {
-  /**
-   * URL path for the endpoint (relative to collection namespace).
-   * Must start with '/'.
-   *
-   * @example '/publish', '/export', '/bulk-update'
-   */
+  /** The path the option named. No route was ever mounted at it. */
   path: string;
 
-  /**
-   * HTTP method for the endpoint.
-   */
+  /** The HTTP method the option named. */
   method: HttpMethod;
 
-  /**
-   * Handler function that processes the request.
-   * Receives a standard Web API Request and returns a Response.
-   *
-   * @param req - The incoming HTTP request
-   * @returns A Response object (or Promise thereof)
-   */
+  /** The handler the option named. Nothing ever called it. */
   handler: (req: Request) => Promise<Response> | Response;
 }
 
@@ -1127,12 +1112,6 @@ export interface CollectionConfig {
    * Custom logic that runs during document operations.
    */
   hooks?: CollectionHooks;
-
-  /**
-   * Custom REST API endpoints.
-   * Additional endpoints mounted on the collection's API namespace.
-   */
-  endpoints?: CustomEndpoint[];
 
   /**
    * Cache-revalidation configuration. When a Next cache adapter is registered,

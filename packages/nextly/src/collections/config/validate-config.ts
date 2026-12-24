@@ -188,7 +188,9 @@ export type ValidationErrorCode =
   | "PUBLIC_ADDRESS_INVALID"
   // A `files` option that is malformed, or beside a setting a collection of
   // files cannot have.
-  | "FILES_INVALID";
+  | "FILES_INVALID"
+  // An `endpoints` option, which no route serves.
+  | "ENDPOINTS_NOT_SERVED";
 
 /**
  * A single validation error with path and context.
@@ -943,6 +945,24 @@ function idTypeRefusal(idType: unknown): string {
 // Main Validation Function
 // ============================================================
 
+/** The docs section that shows the supported way to add a collection's own route. */
+export const ENDPOINTS_DOCS =
+  "https://nextlyhq.com/docs/configuration/collections#endpoints";
+
+/**
+ * Why a collection that sets `endpoints` is refused, and what to do instead:
+ * the one message a start and every command give, since both judge the
+ * configuration through {@link validateCollectionConfig}.
+ */
+export function endpointsRefusal(slug: unknown): string {
+  return (
+    `Collection "${String(slug)}" sets \`endpoints\`, which no route serves: Nextly never calls ` +
+    "these handlers, so a request to their path is answered as if they were not there. " +
+    "Remove the option, and add the route to your app as a Next.js route handler that reads " +
+    `and writes the collection through the Direct API as the signed-in caller: ${ENDPOINTS_DOCS}`
+  );
+}
+
 /**
  * Validates a complete collection configuration.
  *
@@ -996,6 +1016,19 @@ export function validateCollectionConfig(
   validateAccess(config.access, errors);
 
   validateGrants((config as { grants?: unknown }).grants, errors);
+
+  // Nothing serves a collection's `endpoints`: no route calls the handlers, so
+  // a collection that set them would start and its handlers, with any checks
+  // they hold, would quietly not exist. Read off the declared value rather
+  // than the type, which no longer offers the key, so a JavaScript config or a
+  // plain object meets the refusal too.
+  if ((config as { endpoints?: unknown }).endpoints !== undefined) {
+    errors.push({
+      path: "endpoints",
+      code: "ENDPOINTS_NOT_SERVED",
+      message: endpointsRefusal(config.slug),
+    });
+  }
 
   // A value other than a boolean would leave the collection open while the
   // config reads as closing it.
