@@ -410,8 +410,16 @@ export function LookTiles({
   // notice's Undo reads the block through them, so it goes with them rather
   // than acting on what they last saw.
   React.useEffect(() => () => endRun(keyRun), []);
-  // Whether "Change" has the cards open.
-  const [open, setOpen] = React.useState(false);
+  // The block "Change" opened the cards for, while they are open. Kept by
+  // the block's id, so the cards close as another block is selected and
+  // never act on it, nor open again by themselves on coming back: a click on
+  // the canvas, in its own frame, is never heard as a press outside them.
+  const [openFor, setOpenFor] = React.useState<string | undefined>(undefined);
+  const selectedId = editor.selectedId ?? undefined;
+  if (openFor !== undefined && openFor !== selectedId) setOpenFor(undefined);
+  const open = openFor !== undefined && openFor === selectedId;
+  const setOpen = (next: boolean): void =>
+    setOpenFor(next ? selectedId : undefined);
   // The cards close when the filter hides their row ("Set here" on and the
   // default style chosen from the keyboard), so they are never left open
   // with their "Change" gone. They are drawn outside the row, so hiding it

@@ -358,6 +358,59 @@ function sectionOpen(tab: HTMLElement, label: string): boolean {
   return section.getAttribute("data-state") === "open";
 }
 
+describe("the cards and the selection", () => {
+  // Two Sections and a Spacer between them, which wears no block style, so
+  // its Style tab draws no row; one selected at a time, as a click on the
+  // canvas selects it, which the cards (outside the canvas's frame) never
+  // hear as a press outside them.
+  const twoSections = (selectedId: string): EditorState => {
+    const of = (id: string, type: string): BlockNode => ({
+      ...nodeOf(type),
+      id,
+    });
+    const editor = editorFor(of("first", "core/section"));
+    const nodes = [
+      of("first", "core/section"),
+      of("between", "core/spacer"),
+      of("second", "core/section"),
+    ];
+    const document = { ...editor.document, nodes } as BlockDocument;
+    return {
+      ...editor,
+      document,
+      selectedId,
+      selection: { ids: [selectedId], primary: selectedId },
+      applyAll: vi.fn(() => document),
+    } as unknown as EditorState;
+  };
+  const panel = (selectedId: string): React.JSX.Element => (
+    <NoticeSinkProvider raise={() => {}}>
+      <InspectorPanel editor={twoSections(selectedId)} classLibrary={LIBRARY} />
+    </NoticeSinkProvider>
+  );
+  const cardsOpen = (): boolean =>
+    screen.queryByRole("dialog", { name: "Applied style" }) !== null;
+
+  it("closes the cards when another block is selected, and keeps them closed on coming back", () => {
+    const { rerender } = render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    blockStyleCards();
+    expect(cardsOpen()).toBe(true);
+    rerender(panel("between"));
+    expect(cardsOpen()).toBe(false);
+    rerender(panel("first"));
+    expect(cardsOpen()).toBe(false);
+  });
+
+  it("closes the cards when another Section is selected, so they never act on it", () => {
+    const { rerender } = render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    blockStyleCards();
+    rerender(panel("second"));
+    expect(cardsOpen()).toBe(false);
+  });
+});
+
 describe("which section opens first", () => {
   // With nothing remembered, the tab's first section opens for being first:
   // the "Applied style" row above it is a row, not a section, so on a
