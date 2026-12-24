@@ -15,6 +15,7 @@ interface SelectCall {
   where?: { and: { column: string; op: string; value?: unknown }[] };
   limit?: number;
   offset?: number;
+  columns?: string[];
 }
 
 /**
@@ -29,6 +30,8 @@ function fakeAdapter(script: {
   youngDeliveryEventIds?: string[];
   /** Whether an enabled endpoint exists; drives the fan-out requirement. */
   hasEndpoint?: boolean;
+  /** The delivery rows each event holds, by event id: those its delete cascades to. */
+  deliveriesOfEvent?: Record<string, string[]>;
 }) {
   const selects: SelectCall[] = [];
   const deletes: { table: string; ids: unknown }[] = [];
@@ -45,6 +48,7 @@ function fakeAdapter(script: {
           where: options?.where,
           limit: options?.limit,
           offset: options?.offset,
+          columns: options?.columns,
         });
         if (table === "nextly_webhooks") {
           return (script.hasEndpoint ? [{ id: "wh1" }] : []) as T[];
@@ -52,6 +56,14 @@ function fakeAdapter(script: {
         const isDeliveryLookup =
           table === "nextly_webhook_deliveries" &&
           options?.where?.and.some(c => c.column === "eventId");
+        if (isDeliveryLookup && options?.columns?.includes("id")) {
+          // The rows an event's delete cascades to, read by their ids.
+          const eventIds = options.where?.and.find(c => c.column === "eventId")
+            ?.value as string[];
+          return eventIds.flatMap(id =>
+            (script.deliveriesOfEvent?.[id] ?? []).map(row => ({ id: row }))
+          ) as T[];
+        }
         if (isDeliveryLookup) {
           // Two lookups now: live deliveries, then deliveries too young to drop.
           const byStatus = options?.where?.and.some(c => c.column === "status");
@@ -308,6 +320,44 @@ describe("pruneWebhookData", () => {
     expect(result.events.webhook).toBe(2);
     expect(f.deletes).toHaveLength(0);
     expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it("counts the delivery rows an event takes with it, and tells its caller of them", async () => {
+    // An aged event whose two aged deliveries the delivery prune left (a held resend window):
+    // the event's delete removes them too, through the delivery's foreign key.
+    const f = fakeAdapter({
+      events: [["e1"]],
+      deliveriesOfEvent: { e1: ["d1", "d2"] },
+    });
+    const told: [string, number][] = [];
+
+    const result = await pruneWebhookData({ adapter: f.adapter }, policy(), {
+      onDeleted: (table, rows) => told.push([table, rows]),
+    });
+
+    expect(result.events.webhook).toBe(1);
+    expect(result.deliveries).toBe(2);
+    expect(told).toEqual([
+      ["nextly_events", 1],
+      ["nextly_webhook_deliveries", 2],
+    ]);
+  });
+
+  it("counts in a dry run each delivery row once, whether its own window or its event removes it", async () => {
+    // d1 is aged on its own window, so the delivery prune counts it; the event's cascade would
+    // remove it and d2, and d2 alone is counted again.
+    const f = fakeAdapter({
+      deliveries: [["d1"]],
+      events: [["e1"]],
+      deliveriesOfEvent: { e1: ["d1", "d2"] },
+    });
+
+    const result = await pruneWebhookData({ adapter: f.adapter }, policy(), {
+      dryRun: true,
+    });
+
+    expect(result.deliveries).toBe(2);
+    expect(f.deletes).toHaveLength(0);
   });
 
   it("tells its caller of each batch it deletes, so a pass that fails part-way keeps the count of the batches before", async () => {

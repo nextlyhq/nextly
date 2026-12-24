@@ -117,7 +117,10 @@ export interface PruneOptions {
 export interface PruneResult {
   /** Events removed, per retention class. */
   events: Record<EventRetentionClass, number>;
-  /** Terminal delivery rows removed ahead of their event. */
+  /**
+   * Terminal delivery rows removed: ahead of their event, on their own window, and with an event
+   * the pass removed, which the delivery's foreign key cascades to.
+   */
   deliveries: number;
   /** Batches issued, across both tables. */
   batches: number;
@@ -239,7 +242,30 @@ async function eventIdsWithRetainedDeliveries(
 }
 
 /**
- * Prune one class of event. Returns the number deleted.
+ * The delivery rows the events `eventIds` hold that this pass has not already counted (`counted`,
+ * the rows a dry run's delivery prune counted and left in place): the rows the database removes
+ * with those events, since the delivery's foreign key cascades. Only aged terminal rows remain on
+ * such an event, a live or young one having held it back, so these are rows retention removes
+ * anyway: those of an endpoint whose resend window is held, and those the delivery prune's budget
+ * did not reach. Counted by their ids, as this module counts the rows a dry run would remove; the
+ * `(event_id)` index serves the read.
+ */
+async function deliveriesGoingWith(
+  adapter: PruneAdapter,
+  eventIds: string[],
+  counted: ReadonlySet<string>
+): Promise<number> {
+  if (eventIds.length === 0) return 0;
+  const rows = await adapter.select<{ id: string }>(DELIVERIES_TABLE, {
+    where: { and: [{ column: "eventId", op: "IN", value: eventIds }] },
+    columns: ["id"],
+  });
+  return rows.filter(row => !counted.has(String(row.id))).length;
+}
+
+/**
+ * Prune one class of event. Returns the number deleted, and the delivery rows that went with
+ * them.
  *
  * Each batch selects candidate ids oldest-first, drops the ones still holding
  * live deliveries, and deletes the remainder by id. A batch that yields fewer
@@ -253,9 +279,12 @@ async function pruneEventClass(
   budget: { batchesLeft: number },
   options: PruneOptions,
   requireFanOut: boolean,
-  deliveryCutoff: Date | null
-): Promise<{ deleted: number; exhausted: boolean }> {
+  deliveryCutoff: Date | null,
+  counted: ReadonlySet<string>
+): Promise<{ deleted: number; cascaded: number; exhausted: boolean }> {
   let deleted = 0;
+  // The delivery rows the deleted events took with them, or would.
+  let cascaded = 0;
   // Rows this pass has looked at and will not delete: those held by a live
   // delivery, and in a dry run every row it merely counted. Deleted rows leave
   // the table, so the skipped ones collect at the front of the next read and
@@ -267,7 +296,7 @@ async function pruneEventClass(
   const clock = deps.now ?? (() => new Date());
   while (budget.batchesLeft > 0) {
     if (deps.deadline && clock() >= deps.deadline) {
-      return { deleted, exhausted: false };
+      return { deleted, cascaded, exhausted: false };
     }
 
     const candidates = await deps.adapter.select<{ id: string }>(EVENTS_TABLE, {
@@ -288,7 +317,7 @@ async function pruneEventClass(
 
     // The steady state is "nothing to prune"; that costs one index probe and
     // takes no write lock.
-    if (candidates.length === 0) return { deleted, exhausted: true };
+    if (candidates.length === 0) return { deleted, cascaded, exhausted: true };
 
     const ids = candidates.map(c => c.id);
     const blocked = await eventIdsWithRetainedDeliveries(
@@ -302,25 +331,36 @@ async function pruneEventClass(
 
     if (options.dryRun) {
       deleted += deletable.length;
+      cascaded += await deliveriesGoingWith(deps.adapter, deletable, counted);
       skipped += candidates.length;
     } else {
       if (deletable.length > 0) {
+        // Read before the delete, which removes them with their events in the one statement.
+        const going = await deliveriesGoingWith(
+          deps.adapter,
+          deletable,
+          counted
+        );
         const rows = await deps.adapter.delete(EVENTS_TABLE, {
           and: [{ column: "id", op: "IN", value: deletable }],
         });
         deleted += rows;
         options.onDeleted?.(EVENTS_TABLE, rows);
+        if (going > 0) {
+          cascaded += going;
+          options.onDeleted?.(DELIVERIES_TABLE, going);
+        }
       }
       skipped += blocked.size;
     }
 
     // A short read means no more rows match; a full one may have more behind it.
     if (candidates.length < policy.batchSize) {
-      return { deleted, exhausted: true };
+      return { deleted, cascaded, exhausted: true };
     }
   }
 
-  return { deleted, exhausted: false };
+  return { deleted, cascaded, exhausted: false };
 }
 
 /**
@@ -353,13 +393,71 @@ async function endpointsHoldingWindows(
   }
 }
 
+/**
+ * One page of the terminal delivery rows aged past `cutoff`, oldest first, past the `skipped` a
+ * dry run has counted and left in place, leaving out the rows of the endpoints in `held`.
+ */
+function agedDeliveries(
+  adapter: PruneAdapter,
+  cutoff: Date,
+  held: string[],
+  page: { limit: number; offset: number }
+): Promise<{ id: string }[]> {
+  return adapter.select<{ id: string }>(DELIVERIES_TABLE, {
+    where: {
+      and: [
+        {
+          column: "status",
+          op: "IN",
+          value: [...TERMINAL_DELIVERY_STATUSES],
+        },
+        // Aged from the terminal transition, which `finalizeDelivery` stamps on `updated_at`,
+        // not from creation. A delivery that retried for days before succeeding would otherwise
+        // be deleted the moment it finished, losing the attempt log exactly when it became worth
+        // reading.
+        { column: "updatedAt", op: "<", value: cutoff },
+        ...(held.length === 0
+          ? []
+          : [{ column: "webhookId", op: "NOT IN" as const, value: held }]),
+      ],
+    },
+    orderBy: [{ column: "updatedAt", direction: "asc" }],
+    limit: page.limit,
+    offset: page.offset,
+    columns: ["id"],
+  });
+}
+
+/**
+ * Deletes, or in a dry run counts, the delivery rows `ids`, answering how many. A dry run adds
+ * them to `counted`, since they stay in place, so an event's cascade later in the pass doesn't
+ * count them twice; a real pass tells its caller of the batch.
+ */
+async function removeDeliveries(
+  adapter: PruneAdapter,
+  ids: string[],
+  options: PruneOptions,
+  counted: Set<string>
+): Promise<number> {
+  if (options.dryRun) {
+    for (const id of ids) counted.add(String(id));
+    return ids.length;
+  }
+  const rows = await adapter.delete(DELIVERIES_TABLE, {
+    and: [{ column: "id", op: "IN", value: ids }],
+  });
+  options.onDeleted?.(DELIVERIES_TABLE, rows);
+  return rows;
+}
+
 /** Prune terminal delivery rows that have aged out ahead of their event. */
 async function pruneDeliveries(
   deps: PruneDeps,
   policy: ResolvedWebhookRetentionConfig,
   cutoff: Date,
   budget: { batchesLeft: number },
-  options: PruneOptions
+  options: PruneOptions,
+  counted: Set<string>
 ): Promise<{ deleted: number; exhausted: boolean }> {
   let deleted = 0;
   // Only meaningful in a dry run, where nothing leaves the table; a real pass
@@ -367,55 +465,23 @@ async function pruneDeliveries(
   let skipped = 0;
   // Left out by the query itself, so they never take up a batch.
   const held = await endpointsHoldingWindows(deps.adapter, policy.batchSize);
+  const clock = deps.now ?? (() => new Date());
 
   while (budget.batchesLeft > 0) {
-    if (deps.deadline && (deps.now ?? (() => new Date()))() >= deps.deadline) {
+    if (deps.deadline && clock() >= deps.deadline) {
       return { deleted, exhausted: false };
     }
 
-    const candidates = await deps.adapter.select<{ id: string }>(
-      DELIVERIES_TABLE,
-      {
-        where: {
-          and: [
-            {
-              column: "status",
-              op: "IN",
-              value: [...TERMINAL_DELIVERY_STATUSES],
-            },
-            // Aged from the terminal transition, which `finalizeDelivery`
-            // stamps on `updated_at`, not from creation. A delivery that
-            // retried for days before succeeding would otherwise be deleted the
-            // moment it finished, losing the attempt log exactly when it became
-            // worth reading.
-            { column: "updatedAt", op: "<", value: cutoff },
-            ...(held.length === 0
-              ? []
-              : [{ column: "webhookId", op: "NOT IN" as const, value: held }]),
-          ],
-        },
-        orderBy: [{ column: "updatedAt", direction: "asc" }],
-        limit: policy.batchSize,
-        offset: skipped,
-        columns: ["id"],
-      }
-    );
-
+    const candidates = await agedDeliveries(deps.adapter, cutoff, held, {
+      limit: policy.batchSize,
+      offset: skipped,
+    });
     if (candidates.length === 0) return { deleted, exhausted: true };
 
     budget.batchesLeft -= 1;
     const ids = candidates.map(c => c.id);
-
-    if (options.dryRun) {
-      deleted += ids.length;
-      skipped += ids.length;
-    } else {
-      const rows = await deps.adapter.delete(DELIVERIES_TABLE, {
-        and: [{ column: "id", op: "IN", value: ids }],
-      });
-      deleted += rows;
-      options.onDeleted?.(DELIVERIES_TABLE, rows);
-    }
+    deleted += await removeDeliveries(deps.adapter, ids, options, counted);
+    if (options.dryRun) skipped += ids.length;
 
     if (candidates.length < policy.batchSize) {
       return { deleted, exhausted: true };
@@ -442,6 +508,8 @@ export async function pruneWebhookData(
   const now = (deps.now ?? (() => new Date()))();
   const result = emptyResult();
   const budget = { batchesLeft: policy.maxBatchesPerRun };
+  // The delivery rows a dry run has counted and left in place; a real pass removes what it counts.
+  const counted = new Set<string>();
 
   const deliveryCutoff = cutoffFor(now, policy.deliveriesMaxAgeMs);
   if (deliveryCutoff) {
@@ -450,7 +518,8 @@ export async function pruneWebhookData(
       policy,
       deliveryCutoff,
       budget,
-      options
+      options,
+      counted
     );
     result.deliveries = outcome.deleted;
     if (!outcome.exhausted) result.truncated = true;
@@ -489,9 +558,11 @@ export async function pruneWebhookData(
       budget,
       options,
       requireFanOut,
-      pinCutoff
+      pinCutoff,
+      counted
     );
     result.events[eventClass] = outcome.deleted;
+    result.deliveries += outcome.cascaded;
     if (!outcome.exhausted) result.truncated = true;
   }
 
