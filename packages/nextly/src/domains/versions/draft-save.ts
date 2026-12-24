@@ -82,6 +82,15 @@ export interface DraftSaveInput {
    * draft row it stores records the part it holds (`draftSlotParts`).
    */
   storeWorkingDraft?: (repo: VersionsRepository) => Promise<void>;
+  /**
+   * The handle the working draft is read and stored through, when it is not `tx`: a view of the
+   * same transaction whose reads answer what is stored now (`lockingReads`), for a save that
+   * accumulated onto the draft as it stands now. The row it rewrites is then read as it stands
+   * too: whether there is one, and the revision the rewrite advances. Read from the transaction's
+   * first snapshot on MySQL, a draft another writer saved since would be rewritten with its
+   * revision unmoved. The version is recorded on `tx` either way. Absent: `tx`.
+   */
+  workingDraftOn?: VersionsDbApi;
 }
 
 /** The version a held save recorded, or null when it changed nothing. */
@@ -115,7 +124,7 @@ export async function storeDraftSave(
   capture: VersionCaptureService,
   input: DraftSaveInput
 ): Promise<DraftSaveResult> {
-  const repo = new VersionsRepository(tx);
+  const repo = new VersionsRepository(input.workingDraftOn ?? tx);
   if (input.storeWorkingDraft) {
     await input.storeWorkingDraft(repo);
   } else {

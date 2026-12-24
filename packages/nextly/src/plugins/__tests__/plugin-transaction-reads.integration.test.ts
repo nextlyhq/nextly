@@ -21,6 +21,8 @@ import { defineCollection, text } from "../../config";
 import { storedEpochRevision } from "../../__tests__/fixtures/epoch-row";
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { documentRequests } from "../../domains/field-groups/__tests__/helpers/document-requests";
+import type { VersionsDbApi } from "../../domains/versions/db-api";
+import { VersionsRepository } from "../../domains/versions/versions-repository";
 import { setWebhookAuditEnabled } from "../../domains/webhooks/recording-activation";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
@@ -98,13 +100,14 @@ async function boot(
         access: { create: () => true, read: () => true, update: () => true },
         fields: [text({ name: "title" })],
       }),
-      // Drafts beside a published copy: a published entry's save is held.
+      // Drafts beside a published copy: a published entry's save is held. Two fields, so a held
+      // save of one leaves the other as the working draft holds it.
       defineCollection({
         slug: HELD,
         status: true,
         versions: { drafts: true },
         access: { create: () => true, read: () => true, update: () => true },
-        fields: [text({ name: "title" })],
+        fields: [text({ name: "title" }), text({ name: "summary" })],
       }),
       // Translated, with no lifecycle: every save is written in place, and its event is told the
       // document it replaced.
@@ -314,7 +317,9 @@ describe.each(getConfiguredTestDialects())(
         );
         const id = String(created.id);
         const path = `collections/${LANGUAGES}/entries/${id}`;
-        await by.ok(by.save(path, "fr", { title: "brouillon", status: "draft" }));
+        await by.ok(
+          by.save(path, "fr", { title: "brouillon", status: "draft" })
+        );
         let opened!: () => void;
         const isOpen = new Promise<void>(resolve => (opened = resolve));
         let release!: () => void;
@@ -532,6 +537,81 @@ describe.each(getConfiguredTestDialects())(
           )
           .map(envelope => envelope.previous?.title);
         expect(replacedBy).toEqual(["B"]);
+      },
+      60_000
+    );
+
+    // A published entry holds working draft A; the plugin reads it, another writer saves draft B
+    // over it, changing the summary, and the plugin then saves the title naming no status. The
+    // draft a held save accumulates onto, and the row it rewrites, are read under the row lock as
+    // committed now; on MySQL, opened REPEATABLE READ by name, a plain read there would answer
+    // from the transaction's first snapshot: the title would be laid over A, writing A's summary
+    // back over B's, and the rewritten row would take the revision B already holds.
+    it.skipIf(dialect === "sqlite")(
+      "accumulates a held save onto the working draft another writer saved after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const made = (await t.nextly.create({
+          collection: HELD,
+          overrideAccess: true,
+          data: { title: "live", summary: "live", status: "published" },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const saveDraft = (data: Record<string, unknown>) =>
+          t.nextly.update({
+            collection: HELD,
+            id,
+            overrideAccess: true,
+            data: { ...data, _overwrite: true },
+          } as never);
+        const ref = {
+          scopeKind: "collection" as const,
+          scopeSlug: HELD,
+          entryId: id,
+        };
+        const revision = async () => {
+          const drafts = await new VersionsRepository(
+            t.adapter as unknown as VersionsDbApi
+          ).findWorkingDraftIdentities(ref);
+          expect(drafts).toHaveLength(1);
+          return Number(drafts[0]?.revision);
+        };
+        await saveDraft({ title: "title A", summary: "summary A" });
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(HELD, id, { as: "system" }),
+          () =>
+            ctx.services.collections.updateEntry(
+              HELD,
+              id,
+              { title: "the plugin's", _overwrite: true },
+              { as: "system" }
+            )
+        );
+        await run.isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await saveDraft({ summary: "summary B" });
+        const revisionOfB = await revision();
+        run.release();
+        await run.done;
+
+        const read = async (draft: boolean) =>
+          (await t.nextly.findByID({
+            collection: HELD,
+            id,
+            overrideAccess: true,
+            ...(draft ? { draft: true } : {}),
+          } as never)) as unknown as Record<string, unknown>;
+        const held = await read(true);
+        // B's summary stands beside the plugin's title.
+        expect(held["summary"]).toBe("summary B");
+        expect(held["title"]).toBe("the plugin's");
+        // The rewrite advanced the revision B left.
+        expect(await revision()).toBe(revisionOfB + 1);
+        const live = await read(false);
+        expect([live["title"], live["summary"]]).toEqual(["live", "live"]);
       },
       60_000
     );

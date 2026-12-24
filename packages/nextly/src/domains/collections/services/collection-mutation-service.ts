@@ -18685,7 +18685,13 @@ export class CollectionMutationService extends BaseService {
     } = ctx;
     let priorWorkingDraftDocument: Record<string, unknown> | undefined;
 
-    const draftRepo = new VersionsRepository(tx);
+    // The working drafts this save accumulates onto and rewrites, read under the update's row lock
+    // as committed now (`current`, `lockingReads`): on MySQL a plain read answers from the
+    // transaction's first snapshot, so the save would be laid over a draft older than one another
+    // writer saved since, writing that draft's other fields back over the newer one's. What is
+    // written through it is written on the transaction itself.
+    const current = lockingReads(tx, this.dialect);
+    const draftRepo = new VersionsRepository(current);
     const draftRef = {
       scopeKind: "collection" as const,
       scopeSlug: params.collectionName,
@@ -18852,6 +18858,8 @@ export class CollectionMutationService extends BaseService {
         : undefined;
     const { versionNo } = await storeDraftSave(tx, this.versionCapture, {
       ref: draftRef,
+      // The draft rows rewritten as they stand now, as the drafts above were read.
+      workingDraftOn: current,
       // The key the read overlay, the promote and the discard look under,
       // from `workingDraftLocale`.
       locale: draftLocale,
@@ -21858,8 +21866,8 @@ export class CollectionMutationService extends BaseService {
           if (sweepAllLocales && this.keepsWorkingDrafts(collection)) {
             const heldBy = this.heldLanguages(
               collection,
+              // As committed now (`current`), for the reason above.
               (
-                // As committed now (`current`), for the reason above.
                 await new VersionsRepository(current).findAllWorkingDrafts({
                   scopeKind: "collection",
                   scopeSlug: params.collectionName,
