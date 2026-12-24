@@ -350,11 +350,14 @@ describe.each(getConfiguredTestDialects())(
       // The missing one's main table read for its columns once, on the first
       // request in Spanish, and not again: whether its values can still live
       // there is remembered once known, where it was read again on every
-      // request. Exactly once, so the count is also the control that this
-      // recorder sees that read at all.
-      expect(
-        calls.filter(call => asksAbout(mainOf(MISSING), call)).length
-      ).toBe(1);
+      // request. One read of a table's shape is a statement for each thing it
+      // reads (its columns, its keys), so no statement of it is sent twice;
+      // and the control, that this recorder sees that read at all.
+      const mainTableReads = calls
+        .filter(call => asksAbout(mainOf(MISSING), call))
+        .map(call => JSON.stringify([call.text, call.values]));
+      expect(mainTableReads).not.toEqual([]);
+      expect(new Set(mainTableReads).size).toBe(mainTableReads.length);
     }, 180_000);
 
     it("reads the registries at the start, and none of them once it has finished, through the work it leaves and ten requests", async () => {
