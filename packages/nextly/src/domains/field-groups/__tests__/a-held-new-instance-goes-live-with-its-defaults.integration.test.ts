@@ -258,8 +258,7 @@ describeEachDialect("a held new instance goes live", dialect => {
       });
     });
 
-    /** A published page of the collection kept in one language, and a change adding an instance. */
-    async function plainPage() {
+    it("goes live on a collection kept in one language, saved published", async () => {
       const created = await by.ok(
         by.send("POST", "collections/plain_pages/entries", {
           title: "one",
@@ -267,21 +266,14 @@ describeEachDialect("a held new instance goes live", dialect => {
           lead: null,
         })
       );
-      return {
-        path: `collections/plain_pages/entries/${String(created.id)}`,
-        change: { lead: { _componentType: "card", words: "new" } },
-      };
-    }
-
-    // Stored as declared, a document of one language with a translated field group keeps no
-    // pending change, so there the change is made in the publish itself.
-    it("goes live on a collection kept in one language, saved published", async () => {
-      const { path, change } = await plainPage();
-      if (perLanguageStorage) {
-        await by.ok(by.send("PATCH", path, { ...change, _overwrite: true }));
-      }
+      const path = `collections/plain_pages/entries/${String(created.id)}`;
+      await by.ok(
+        by.send("PATCH", path, {
+          lead: { _componentType: "card", words: "new" },
+          _overwrite: true,
+        })
+      );
       const answer = await by.send("PATCH", path, {
-        ...(perLanguageStorage ? {} : change),
         status: "published",
         _overwrite: true,
       });
@@ -289,22 +281,6 @@ describeEachDialect("a held new instance goes live", dialect => {
       const live = await by.ok(by.send("GET", path));
       expect(one(live.lead)).toMatchObject({ words: "new", kind: "plain" });
     });
-
-    it.skipIf(perLanguageStorage)(
-      "is refused as a pending change there, which leaves the live page as it was",
-      async () => {
-        const { path, change } = await plainPage();
-        const saved = await by.send("PATCH", path, {
-          ...change,
-          _overwrite: true,
-        });
-        expect(saved.status, JSON.stringify(saved.json)).toBe(409);
-        expect(JSON.stringify(saved.json)).toContain(
-          "can't keep a pending change"
-        );
-        expect(one((await by.ok(by.send("GET", path))).lead)).toBeFalsy();
-      }
-    );
 
     // A release judges each document going live as the publish does, with the batch's reads.
     it("is ready to go live in a release", async () => {
