@@ -38,6 +38,7 @@
  */
 import { stripHtmlTags } from "nextly";
 
+import { CONSENT_RULES, consentAnswerOf } from "../utils/consent";
 import {
   CONDITION_RULES,
   fieldsHiddenByCondition,
@@ -93,6 +94,8 @@ const conditionPicks = ${carried(OTHER_CHOICE_RULES, postedPicks)};
 const conditionPosted = ${carried(POSTED_ANSWER_RULES, postedAnswer)};
 // An answer coerced by its field's type: the server's own.
 const conditionCoerced = ${carried(ANSWER_RULES, coercedAnswer)};
+// A consent's answer, with the words agreed to: the server's own.
+const conditionConsent = ${carried(CONSENT_RULES, consentAnswerOf)};
 // The forms readied, kept here rather than marked on the page, as the
 // choices' part keeps its own; each is judged again as it is answered.
 const conditionForms = new Set();
@@ -153,7 +156,7 @@ function conditionValues(posted, name, type) {
 function conditionAnswer(type, values) {
   if (values.length === 0) return undefined;
   const posted = conditionPosted(type.shape, values);
-  if (type.kind === "consent") return { agreed: true, text: type.text };
+  if (type.type === "consent") return conditionConsent(posted, { agreementText: type.text });
   const value = conditionCoerced(type.type, posted);
   return type.kind === "text" && typeof value === "string" ? stripHtmlTags(value) : value;
 }

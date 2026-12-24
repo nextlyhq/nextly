@@ -14,6 +14,8 @@ import {
   postedPicks,
 } from "../utils/other-choice";
 
+import type { ConsentFormField } from "../types";
+import { CONSENT_RULES, consentAnswerOf } from "../utils/consent";
 import { ANSWER_RULES, coercedAnswer } from "../utils/generate-schema";
 
 import { botCheckScriptRoute } from "./bot-check-script";
@@ -106,6 +108,30 @@ const GROUPS: [string, readonly Rule[], (run: Record<string, Rule>) => void][] =
               `${type} ${JSON.stringify(value)}`
             ).toEqual(coercedAnswer(type, value));
           }
+        }
+      },
+    ],
+    [
+      "a consent's answer (utils/consent)",
+      CONSENT_RULES,
+      run => {
+        const field = { agreementText: "I agree." } as ConsentFormField;
+        const values: unknown[] = [
+          "on",
+          "true",
+          "1",
+          "no",
+          true,
+          false,
+          { agreed: true, text: "Other words" },
+          { agreed: "yes", text: "x" },
+          undefined,
+        ];
+        for (const value of values) {
+          expect(
+            (run.consentAnswerOf as typeof consentAnswerOf)(value, field),
+            JSON.stringify(value)
+          ).toEqual(consentAnswerOf(value, field));
         }
       },
     ],
