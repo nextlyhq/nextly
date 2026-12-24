@@ -149,16 +149,49 @@ describe.each(getConfiguredTestDialects())(
     afterAll(() => t?.destroy());
 
     describe("through the one access decision", () => {
-      it("refuses a visitor the Single's rule turns away", async () => {
-        await expect(singles.get(STAFF)).rejects.toMatchObject({
-          statusCode: 403,
-        });
+      /**
+       * What a read refused by the Singles gate rejects with, as the Direct
+       * API's `findSingle` refuses the same caller: the plugin's read must
+       * meet the one decision, so its refusal is that one, code and status.
+       */
+      async function refusalOf(read: Promise<unknown>) {
+        const error = (await read.then(
+          () => undefined,
+          (refused: unknown) => refused
+        )) as { code?: string; statusCode?: number } | undefined;
+        expect(error, "the read was answered").toBeDefined();
+        return { code: error?.code, statusCode: error?.statusCode };
+      }
+
+      it("refuses a visitor the Single's rule turns away, as the Direct API refuses one", async () => {
+        const direct = await refusalOf(
+          t.nextly.findSingle({ slug: STAFF, overrideAccess: false })
+        );
+
+        const plugin = await refusalOf(singles.get(STAFF));
+
+        expect(plugin).toEqual(direct);
+        // Signed out: asked to sign in, not shown the Single.
+        expect(plugin.statusCode).toBe(401);
       });
 
-      it("refuses a person without the read permission", async () => {
-        await expect(
+      it("refuses a person without the read permission, as the Direct API refuses them", async () => {
+        const direct = await refusalOf(
+          t.nextly.findSingle({
+            slug: STAFF,
+            user: { id: OUTSIDER },
+            overrideAccess: false,
+          })
+        );
+
+        const plugin = await refusalOf(
           singles.get(STAFF, undefined, asPerson(OUTSIDER))
-        ).rejects.toMatchObject({ statusCode: 403 });
+        );
+
+        expect(plugin).toEqual(direct);
+        // The gate answers a Single the caller may not read as not found, so
+        // a refusal does not say the Single exists.
+        expect(plugin.statusCode).toBe(404);
       });
 
       it("answers a person holding the read permission, through the Single's read hook", async () => {
