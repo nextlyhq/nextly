@@ -21,10 +21,11 @@
  *
  * ## Bounded
  *
- * Releases are read soonest first in runs, their members by release, and one
- * walk reads at most {@link SCHEDULED_SCAN} members before it answers: a page
- * then ends where the walk stopped, so the next one continues past what the
- * reader could not see, and the number becomes a floor. A number counts to
+ * Releases are read soonest first in runs, their members a bounded window of
+ * one release at a time, and one walk reads at most {@link SCHEDULED_SCAN}
+ * members of at most {@link MAX_RELEASES_READ} releases before it answers: a
+ * page then ends where the walk stopped, so the next one continues past what
+ * the reader could not see, and the number becomes a floor. A number counts to
  * {@link ATTENTION_COUNT_CAP}, as every number in the panel does.
  *
  * @module domains/content-views/scheduled
@@ -65,8 +66,14 @@ const SCHEDULED_SCAN = 1_000;
 /** Releases read per run. */
 const RELEASES_PER_RUN = 100;
 
-/** The most runs of releases one walk reads. */
+/** The most runs of releases one walk reads, past those before its start. */
 const MAX_RELEASE_RUNS = 50;
+
+/** The most releases one walk reads members of before it answers. */
+const MAX_RELEASES_READ = 200;
+
+/** Members read in one window of a release. */
+const MEMBER_WINDOW = 100;
 
 /** An instant as a position writes it: an ISO string, nothing longer. */
 const positionInstant = z.string().max(40).datetime({ offset: true });
@@ -94,14 +101,14 @@ const memberPosition = z
   .strict();
 
 /**
- * Past the first `skip` members of a release, in the order they were added.
- * Written where a walk stopped at its bound without showing the reader a
- * member in that window: it names nothing of a member the reader may not
- * open, only how many of the release's members were passed, a count the
- * Releases page already shows every reader of releases.
+ * Past the first `skip` members of a release, in the order they were added;
+ * none skipped is the release's start. Written where a walk stopped on a
+ * member the reader may not open, or at a release it read none of: it names
+ * nothing of such a member, only how many of the release's members were
+ * passed, a count the Releases page already shows every reader of releases.
  */
 const skipPosition = z
-  .object({ ...releasePlace, skip: z.number().int().min(1).max(1_000_000) })
+  .object({ ...releasePlace, skip: z.number().int().min(0).max(1_000_000) })
   .strict();
 
 /**
@@ -121,12 +128,14 @@ type ReleasePlace = Pick<MemberPosition, "at" | "made" | "release">;
 
 /**
  * A member and the release it belongs to, in the View's order, with its
- * place among the release's members in the order they were added.
+ * place among the release's members in the order they were added, where the
+ * walk counted to it (from a release's start or a skip); unknown where the
+ * walk began past a member by its values.
  */
 interface Scheduled {
   release: ReleaseRow;
   member: ReleaseMemberRow;
-  ordinal: number;
+  ordinal?: number;
 }
 
 /** What one walk found and how far it read. */
@@ -136,24 +145,23 @@ interface Walk {
   positions: MemberPosition[];
   /** The walk read every scheduled member there is past its start. */
   end: boolean;
-  /** Where a page continues when the walk stopped at its bound. */
+  /** Where a page continues when the walk stopped at a bound. */
   resume?: ScheduledPosition;
+}
+
+/** How far the releases were read: whether a bound stopped them, and the last one. */
+interface Reach {
+  exhausted: boolean;
+  lastRelease?: ReleaseRow;
 }
 
 function releases(): ReleasesRepository {
   return new ReleasesRepository(container.get<DrizzleAdapter>("adapter"));
 }
 
-/** Two ids in the order the database's id tiebreakers give them. */
+/** Two ids in the order the release order's id tiebreaker gives them. */
 function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** A release's members in the order they were added, then by id. */
-function inAddedOrder(a: ReleaseMemberRow, b: ReleaseMemberRow): number {
-  const at = a.createdAt.getTime() - b.createdAt.getTime();
-  if (at !== 0) return at;
-  return compareIds(a.id, b.id);
 }
 
 /** A release's place in the View's order, as a position writes it. */
@@ -185,7 +193,10 @@ function compareInstants(a: string | null, b: string | null): number {
   return Date.parse(a) - Date.parse(b);
 }
 
-/** Two releases' places in order: scheduled instant, creation, then id. */
+/**
+ * Two releases' places in order: scheduled instant, creation, then id, as
+ * `findReleases`' soonest order sorts them.
+ */
 function comparePlaces(a: ReleasePlace, b: ReleasePlace): number {
   return (
     compareInstants(a.at, b.at) ||
@@ -195,73 +206,67 @@ function comparePlaces(a: ReleasePlace, b: ReleasePlace): number {
 }
 
 /**
- * Two member positions in the View's order: their releases' places, then the
- * members' added instants and ids, as {@link inAddedOrder} sorts them.
+ * One release's members in the order they were added, {@link MEMBER_WINDOW}
+ * at a time, from `start` when the walk resumes inside this release: past a
+ * member by its added instant and id, or past the first `skip` members. Each
+ * window is one bounded read, and no window is read once the walk stops.
  */
-function comparePositions(a: MemberPosition, b: MemberPosition): number {
-  return (
-    comparePlaces(a, b) ||
-    compareInstants(a.added, b.added) ||
-    compareIds(a.member, b.member)
-  );
-}
-
-/**
- * A run's members in the View's order: release by release as the run lists
- * them, and each release's members in the order they were added.
- */
-function inRunOrder(
-  batch: ReleaseRow[],
-  members: ReleaseMemberRow[]
-): Scheduled[] {
-  return batch.flatMap(release =>
-    members
-      .filter(member => member.releaseId === release.id)
-      .sort(inAddedOrder)
-      .map((member, ordinal) => ({ release, member, ordinal }))
-  );
-}
-
-/**
- * Whether a member lies past `after` in the View's order; every member does
- * with no `after`. Judged by the order's values, not by meeting `after`'s own
- * member again, which may have left the scheduled set since.
- */
-function pastStart(
-  after: ScheduledPosition | undefined
-): (each: Scheduled) => boolean {
-  return each => {
-    if (after === undefined) return true;
-    if ("member" in after) {
-      return comparePositions(positionOf(each), after) > 0;
+async function* releaseWindows(
+  repository: ReleasesRepository,
+  release: ReleaseRow,
+  start: ScheduledPosition | undefined
+): AsyncGenerator<Scheduled[]> {
+  let after =
+    start !== undefined && "member" in start
+      ? { createdAt: new Date(start.added), id: start.member }
+      : undefined;
+  let ordinal: number | undefined =
+    after !== undefined
+      ? undefined
+      : start !== undefined && "skip" in start
+        ? start.skip
+        : 0;
+  const offset = ordinal ?? 0;
+  for (let first = true; ; first = false) {
+    const window = await repository.listMembersWindow(release.id, {
+      ...(after !== undefined ? { after } : first ? { offset } : {}),
+      limit: MEMBER_WINDOW,
+    });
+    const scheduled: Scheduled[] = [];
+    for (const member of window) {
+      scheduled.push(
+        ordinal === undefined
+          ? { release, member }
+          : { release, member, ordinal: ordinal++ }
+      );
     }
-    // Past the first `skip` members of `after`'s release, and every member
-    // of a release after it.
-    const byRelease = comparePlaces(placeOf(each.release), after);
-    return byRelease > 0 || (byRelease === 0 && each.ordinal >= after.skip);
-  };
+    if (scheduled.length > 0) yield scheduled;
+    const last = window[window.length - 1];
+    if (window.length < MEMBER_WINDOW || last === undefined) return;
+    after = { createdAt: last.createdAt, id: last.id };
+  }
 }
 
 /**
- * The scheduled members after `after`, soonest release first, in runs: each
- * run one read of releases and one of their members.
+ * The scheduled members after `after`, soonest release first, a bounded
+ * window of one release's members at a time.
  *
  * The releases are read from `after`'s scheduled instant on, so a later page
- * starts its bounded reading where the page before stopped rather than at the
- * first release there is; releases sharing that instant are told apart by
- * {@link pastStart}. `reach.exhausted` says the runs ran out before the
- * releases did, so more may lie past what was read.
+ * starts its reading where the page before stopped; releases sharing that
+ * instant and coming before `after` are passed over by their place. At most
+ * {@link MAX_RELEASES_READ} releases are read into, and `reach` says when that
+ * bound, or the runs of releases, stopped the walk before the releases ended.
  */
-async function* scheduledRuns(
+async function* scheduledWindows(
   after: ScheduledPosition | undefined,
-  reach: { exhausted: boolean }
+  reach: Reach
 ): AsyncGenerator<Scheduled[]> {
   const repository = releases();
-  const past = pastStart(after);
   const from =
     after === undefined || after.at === null
       ? {}
       : { scheduledAfter: new Date(after.at) };
+  let visited = 0;
   for (let run = 0; run < MAX_RELEASE_RUNS; run++) {
     const batch = await repository.findReleases({
       state: "scheduled",
@@ -271,9 +276,22 @@ async function* scheduledRuns(
       offset: run * RELEASES_PER_RUN,
     });
     if (batch.length === 0) return;
-    const members = await repository.listMembersOf(batch.map(r => r.id));
-    const scheduled = inRunOrder(batch, members).filter(past);
-    if (scheduled.length > 0) yield scheduled;
+    for (const release of batch) {
+      const order =
+        after === undefined ? 1 : comparePlaces(placeOf(release), after);
+      if (order < 0) continue;
+      if (visited >= MAX_RELEASES_READ) {
+        reach.exhausted = true;
+        return;
+      }
+      visited += 1;
+      reach.lastRelease = release;
+      yield* releaseWindows(
+        repository,
+        release,
+        order === 0 ? after : undefined
+      );
+    }
     if (batch.length < RELEASES_PER_RUN) return;
   }
   reach.exhausted = true;
@@ -314,7 +332,8 @@ function rowOf(
 
 /**
  * Walk the scheduled members after `after` until `want` rows the reader may
- * read are in hand, or {@link SCHEDULED_SCAN} members were read.
+ * read are in hand, or {@link SCHEDULED_SCAN} members, or
+ * {@link MAX_RELEASES_READ} releases, were read.
  */
 async function walkScheduled(
   caller: ReadCaller,
@@ -331,10 +350,10 @@ async function walkScheduled(
   const rows: ContentViewRow[] = [];
   const positions: MemberPosition[] = [];
   let read = 0;
-  let last: Scheduled | undefined;
-  const reach = { exhausted: false };
-  for await (const run of scheduledRuns(after, reach)) {
-    const taken = run.slice(0, SCHEDULED_SCAN - read);
+  let last: { each: Scheduled; shown: boolean } | undefined;
+  const reach: Reach = { exhausted: false };
+  for await (const window of scheduledWindows(after, reach)) {
+    const taken = window.slice(0, SCHEDULED_SCAN - read);
     const shown = taken.filter(each => listed(each.member));
     const headings = await readableHeadings(
       shown.map(each => refOf(each.member)),
@@ -343,10 +362,10 @@ async function walkScheduled(
     );
     for (const each of taken) {
       read += 1;
-      last = each;
       const heading = listed(each.member)
         ? headings.get(headingKey(refOf(each.member)))
         : undefined;
+      last = { each, shown: heading !== undefined };
       if (heading !== undefined) {
         rows.push(rowOf(each, heading));
         positions.push(positionOf(each));
@@ -354,35 +373,43 @@ async function walkScheduled(
       if (rows.length >= want) return { rows, positions, end: false };
     }
     if (read >= SCHEDULED_SCAN && last !== undefined) {
-      return { rows, positions, end: false, resume: resumeAt(positions, last) };
+      return { rows, positions, end: false, resume: await resumeAt(last) };
     }
   }
-  // The runs ran out before the releases did: not the end, and the next page
-  // continues past the last member read, by the same rule as at the bound.
-  if (reach.exhausted) {
-    return {
-      rows,
-      positions,
-      end: false,
-      ...(last === undefined ? {} : { resume: resumeAt(positions, last) }),
-    };
-  }
-  return { rows, positions, end: true };
+  if (!reach.exhausted) return { rows, positions, end: true };
+  // A bound stopped the releases before they ended: not the end. Past the
+  // last member read when it was in the last release read into; otherwise
+  // that release held none, and the next page starts at it.
+  const resume =
+    last !== undefined && last.each.release.id === reach.lastRelease?.id
+      ? await resumeAt(last)
+      : reach.lastRelease === undefined
+        ? undefined
+        : { ...placeOf(reach.lastRelease), skip: 0 };
+  return { rows, positions, end: false, ...(resume ? { resume } : {}) };
 }
 
 /**
- * Where a page continues after a walk stopped at its bound: past the last
- * member the reader was shown in this walk, or, where it showed none, past
- * the members of the last member's release read so far, by their count. Never
- * a member the reader may not open, so the position carries nothing of one.
+ * Where a page continues after a walk stopped at a bound: past the last member
+ * it read. By that member's own values when the reader was shown it;
+ * otherwise by how many of its release's members come up to it, a count the
+ * Releases page shows every reader of releases. So a position never carries
+ * anything of a member the reader may not open.
  */
-function resumeAt(
-  shown: readonly MemberPosition[],
-  last: Scheduled
-): ScheduledPosition {
-  const lastShown = shown[shown.length - 1];
-  if (lastShown !== undefined) return lastShown;
-  return { ...placeOf(last.release), skip: last.ordinal + 1 };
+async function resumeAt(last: {
+  each: Scheduled;
+  shown: boolean;
+}): Promise<ScheduledPosition> {
+  const { release, member, ordinal } = last.each;
+  if (last.shown) return positionOf(last.each);
+  const skip =
+    ordinal !== undefined
+      ? ordinal + 1
+      : await releases().countMembersThrough(release.id, {
+          createdAt: member.createdAt,
+          id: member.id,
+        });
+  return { ...placeOf(release), skip };
 }
 
 /**

@@ -19,6 +19,10 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { ActivityLogEntry } from "../../services/dashboard/activity-log-service";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
 import { readContentMenu } from "../content-menu/content-menu";
+import type {
+  ContentMenuGroup,
+  ContentMenuItem,
+} from "../content-menu/content-menu-arrangement";
 
 /** The source a View's log lines name. */
 export const CONTENT_VIEWS_SOURCE = "content-views";
@@ -126,22 +130,23 @@ function slugOf(row: MenuRow): string | undefined {
   return typeof slug === "string" && slug !== "" ? slug : undefined;
 }
 
-/** Whether a menu row is hidden from the admin's menus. */
-function hiddenFromMenu(row: MenuRow): boolean {
-  const admin = row.admin;
-  return (
-    typeof admin === "object" &&
-    admin !== null &&
-    (admin as { hidden?: unknown }).hidden === true
-  );
-}
-
-/** The slugs of `rows` a View reads, and of those the ones that keep drafts. */
-function typesOf(rows: readonly MenuRow[]): {
+/**
+ * The slugs of `rows` the menu draws (`drawn`), and of those the ones that
+ * keep drafts. What is drawn comes from the arranged menu alone, which leaves
+ * out a hidden type and a plugin's types placed outside Content; the rows only
+ * say which of those keep drafts.
+ */
+function typesOf(
+  rows: readonly MenuRow[],
+  drawn: ReadonlySet<string>
+): {
   all: string[];
   drafts: string[];
 } {
-  const shown = rows.filter(row => !hiddenFromMenu(row));
+  const shown = rows.filter(row => {
+    const slug = slugOf(row);
+    return slug !== undefined && drawn.has(slug);
+  });
   const slugs = (kept: readonly MenuRow[]) =>
     kept
       .map(slugOf)
@@ -153,16 +158,32 @@ function typesOf(rows: readonly MenuRow[]): {
   };
 }
 
+/** The slugs of `kind` the arranged menu draws under any heading. */
+function drawnOf(
+  groups: readonly ContentMenuGroup[],
+  kind: ContentMenuItem["kind"]
+): Set<string> {
+  return new Set(
+    groups.flatMap(group =>
+      group.items.filter(item => item.kind === kind).map(item => item.slug)
+    )
+  );
+}
+
 /**
- * The collections and Singles the reader's Content menu lists, which are the
- * ones every View reads.
+ * The collections and Singles the reader's Content menu draws, which are the
+ * ones every View reads: the menu's own arrangement, so a View never lists a
+ * type the panel leaves out.
  *
  * @experimental
  */
 export async function viewTypes(caller: ReadCaller): Promise<ViewTypes> {
   const menu = await readContentMenu(readAccessCaller(caller));
-  const collections = typesOf(menu.collections);
-  const singles = typesOf(menu.singles);
+  const collections = typesOf(
+    menu.collections,
+    drawnOf(menu.groups, "collection")
+  );
+  const singles = typesOf(menu.singles, drawnOf(menu.groups, "single"));
   return {
     collections: collections.all,
     singles: singles.all,

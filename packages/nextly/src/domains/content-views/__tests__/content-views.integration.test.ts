@@ -744,11 +744,22 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       title: "Crowded",
       kind: "release",
       when: new Date(now + DAY),
-      members: [{ slug: POSTS, entryId: ids.published, action: "unpublish" }],
+      members: [
+        { slug: POSTS, entryId: ids.published, action: "unpublish" },
+        { slug: POSTS, entryId: ids.publicDraft, action: "publish" },
+      ],
     });
+    // The member scheduling the published post, the first the reader sees.
     const [shown] = await t.adapter.select<{ id: string }>(
       RELEASE_MEMBERS_TABLE,
-      { where: { and: [{ column: "releaseId", op: "=", value: crowded }] } }
+      {
+        where: {
+          and: [
+            { column: "releaseId", op: "=", value: crowded },
+            { column: "entryId", op: "=", value: ids.published },
+          ],
+        },
+      }
     );
     const hidden = Array.from({ length: 1_000 }, (_, i) => {
       const ref = {
@@ -785,17 +796,22 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       >;
     const hiddenIds = hidden.map(member => member.id);
 
-    // The walk stops at its bound after the shown member: the next page
-    // continues past it, the last member the reader could open.
-    const first = await onePage("scheduled", admin, 5);
+    // A page of one, filled: it continues past the member it showed, by
+    // that member's own values.
+    const first = await onePage("scheduled", admin, 1);
     expect(first.items.map(row => row.entryId)).toEqual([ids.published]);
     expect(decoded(first.nextBefore!)).toMatchObject({ member: shown!.id });
 
-    // 🔴 A window of members no one may open ends on one of them: the
-    // position names its release and how many of its members were passed,
-    // never a member's id or when one was added.
-    const second = await onePage("scheduled", admin, 5, first.nextBefore);
-    expect(second.items).toEqual([]);
+    // The next page shows the second member, then reads to its bound among
+    // members no one may open, and stops on one of them.
+    let second: { items: ViewRow[]; nextBefore?: string } = { items: [] };
+    const statements = await statementsOf(dialect, async () => {
+      second = await onePage("scheduled", admin, 1, first.nextBefore);
+    });
+    expect(second.items.map(row => row.entryId)).toEqual([ids.publicDraft]);
+    // 🔴 The position names the release and how many of its members come up
+    // to where it stopped, counted, never a member's id or when one was
+    // added.
     const position = decoded(second.nextBefore!);
     expect(position).toMatchObject({ release: crowded, skip: 1_001 });
     expect(position).not.toHaveProperty("member");
@@ -803,9 +819,19 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     expect(JSON.stringify(position)).not.toMatch(
       new RegExp(hiddenIds.join("|"))
     );
+    // 🔴 Every read of the members is a bounded window, never a release's
+    // members whole.
+    const memberReads = statements.filter(
+      statement =>
+        /^\s*select/i.test(statement) &&
+        statement.includes(RELEASE_MEMBERS_TABLE) &&
+        !/count\s*\(/i.test(statement)
+    );
+    expect(memberReads.length).toBeGreaterThan(0);
+    for (const read of memberReads) expect(read).toMatch(/\blimit\b/i);
 
-    // And the walk still reaches the release after it.
-    const third = await onePage("scheduled", admin, 5, second.nextBefore);
+    // The page after reads on from there and reaches the release after it.
+    const third = await onePage("scheduled", admin, 1, second.nextBefore);
     expect(third.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
     expect(third.nextBefore).toBeUndefined();
   }, 120_000);
