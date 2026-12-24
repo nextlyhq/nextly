@@ -156,6 +156,12 @@ export interface CreateNextlyOptions {
   commandArguments?: readonly string[];
   /** `--package-manager`: installs with it and pins its own version. */
   packageManager?: PackageManager;
+  /**
+   * `--join-workspace`: a new project inside a workspace joins its list
+   * without being asked, with or without a terminal. Left out, the person is
+   * asked where someone can be, and the project stands apart where no one can.
+   */
+  joinWorkspace?: boolean;
   /** false for `--no-git`; acted on where the scaffold makes a repository. */
   git?: boolean;
   /**

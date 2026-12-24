@@ -8,6 +8,10 @@ import fs from "fs-extra";
 
 import { connectedLine, testConnection } from "./connection-test";
 import { connectInteractively } from "./connection-test/prompt";
+import {
+  settleWorkspace,
+  workspaceManagerRefusal,
+} from "./create-nextly/join-workspace";
 import { withPlanAnswers, cwdProjectName } from "./create-nextly/run-options";
 import {
   refuseMixedManagers,
@@ -108,10 +112,6 @@ import type {
   StartTemplate,
 } from "./types";
 import { stopInstall } from "./usage-data/exit";
-import {
-  settleWorkspace,
-  workspaceManagerRefusal,
-} from "./create-nextly/join-workspace";
 import { guidedUsage } from "./usage-data/guided";
 import { activeInstall, usageDoneLine } from "./usage-data/run";
 import {

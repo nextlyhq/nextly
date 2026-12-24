@@ -1,0 +1,447 @@
+/**
+ * A new project made inside a workspace: the one rule that finds the
+ * workspace, the manager it is installed with, the edit that adds it to the
+ * workspace's list (one entry, every other byte kept), and the choice to
+ * join, asked where someone can be and never made unasked. Against real
+ * directories, and through whole scaffolds with fake package managers.
+ */
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  settleWorkspace,
+  workspaceManagerRefusal,
+} from "../create-nextly/join-workspace";
+import { workspaceManager } from "../utils/detect";
+import {
+  addToWorkspace,
+  findEnclosingWorkspace,
+  turboNote,
+  withJsonWorkspace,
+  withYamlPackage,
+  workspaceJoinMessage,
+} from "../utils/workspace";
+
+import { ui } from "./clack-recorder";
+import {
+  git,
+  HERMETIC,
+  installFakeManagers,
+  runCli,
+  USER_AGENTS,
+  captureConsole,
+} from "./scaffold-harness";
+
+vi.mock("@clack/prompts", async () =>
+  (await import("./clack-recorder")).clack()
+);
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
+
+let repo: string;
+
+beforeEach(async () => {
+  repo = await mkdtemp(join(tmpdir(), "nextly-join-"));
+  // The repository's root bounds every walk, as in a real checkout.
+  await mkdir(join(repo, ".git"));
+  ui.reset();
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(repo, { recursive: true, force: true });
+});
+
+async function file(relative: string, content: string): Promise<void> {
+  const at = join(repo, relative);
+  await mkdir(join(at, ".."), { recursive: true });
+  await writeFile(at, content);
+}
+
+const read = (relative: string) => readFile(join(repo, relative), "utf-8");
+
+/** `edited` minus the one line holding `entry`: what must equal the file before the edit. */
+const withoutLine = (edited: string, entry: string) =>
+  edited
+    .split("\n")
+    .filter(line => !line.includes(JSON.stringify(entry)))
+    .join("\n");
+
+describe("the workspace a new project sits inside", () => {
+  it("is the nearest one above it inside the repository, listed or not", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const found = await findEnclosingWorkspace(join(repo, "apps/site"));
+    expect(found).toEqual({
+      dir: repo,
+      file: "pnpm-workspace.yaml",
+      listed: false,
+    });
+    const listed = await findEnclosingWorkspace(join(repo, "packages/site"));
+    expect(listed?.listed).toBe(true);
+  });
+
+  it("is never one above the repository that holds it", async () => {
+    const outer = await mkdtemp(join(tmpdir(), "nextly-outer-"));
+    try {
+      await writeFile(
+        join(outer, "pnpm-workspace.yaml"),
+        "packages:\n  - '**'\n"
+      );
+      await mkdir(join(outer, "repo/.git"), { recursive: true });
+      expect(
+        await findEnclosingWorkspace(join(outer, "repo/apps/site"))
+      ).toBeUndefined();
+    } finally {
+      await rm(outer, { recursive: true, force: true });
+    }
+  });
+
+  it("is none where nothing above declares one", async () => {
+    expect(
+      await findEnclosingWorkspace(join(repo, "apps/site"))
+    ).toBeUndefined();
+  });
+
+  it("is a package.json with workspaces, in the array and the object form", async () => {
+    await file(
+      "package.json",
+      '{"private":true,"workspaces":{"packages":["apps/*"]}}'
+    );
+    expect(await findEnclosingWorkspace(join(repo, "apps/site"))).toEqual({
+      dir: repo,
+      file: "package.json",
+      listed: true,
+    });
+  });
+});
+
+describe("the manager a project inside a workspace is installed with", () => {
+  it("is pnpm for a pnpm workspace, whatever started the generator", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+    for (const agent of [USER_AGENTS.npm, USER_AGENTS.pnpm]) {
+      vi.stubEnv("npm_config_user_agent", agent);
+      const workspace = await findEnclosingWorkspace(join(repo, "apps/site"));
+      expect(await workspaceManager(workspace!)).toBe("pnpm");
+    }
+  });
+
+  it("is the root lockfile's, then its packageManager field's", async () => {
+    await file(
+      "package.json",
+      '{"private":true,"packageManager":"bun@1.2.0","workspaces":["apps/*"]}'
+    );
+    const workspace = (await findEnclosingWorkspace(join(repo, "apps/site")))!;
+    expect(await workspaceManager(workspace)).toBe("bun");
+    await file("package-lock.json", "{}");
+    expect(await workspaceManager(workspace)).toBe("npm");
+  });
+
+  it("refuses another one named on the command line, with the command that works", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+    const workspace = await findEnclosingWorkspace(join(repo, "apps/site"));
+    const refusal = workspaceManagerRefusal(workspace, "pnpm", "npm");
+    expect(refusal).toContain("inside a pnpm workspace");
+    expect(refusal).toContain("--package-manager pnpm");
+    expect(workspaceManagerRefusal(workspace, "pnpm", "pnpm")).toBeUndefined();
+    expect(
+      workspaceManagerRefusal(workspace, "pnpm", undefined)
+    ).toBeUndefined();
+  });
+});
+
+describe("adding a project to the workspace's list", () => {
+  it("adds one line to a block list, after its last item, keeping every other byte", () => {
+    const before =
+      "# The workspace\npackages:\n  # apps\n  - 'apps/*' # the sites\n\n  - packages/*\n\nallowBuilds:\n  esbuild: true\n";
+    const after = withYamlPackage(before, "tools/site");
+    expect(after).toContain('  - packages/*\n  - "tools/site"\n');
+    expect(withoutLine(after, "tools/site")).toBe(before);
+  });
+
+  it("adds to a flow list, and makes a list where there is none", () => {
+    expect(withYamlPackage("packages: [apps/*]\nfoo: 1\n", "x/y")).toBe(
+      'packages: [apps/*, "x/y"]\nfoo: 1\n'
+    );
+    expect(withYamlPackage("packages: []\n", "x/y")).toBe(
+      'packages: ["x/y"]\n'
+    );
+    expect(withYamlPackage("allowBuilds:\n  esbuild: true", "x/y")).toBe(
+      'allowBuilds:\n  esbuild: true\npackages:\n  - "x/y"\n'
+    );
+  });
+
+  it("keeps a file's CRLF line ends", () => {
+    expect(withYamlPackage("packages:\r\n  - apps/*\r\n", "x")).toBe(
+      'packages:\r\n  - apps/*\r\n  - "x"\r\n'
+    );
+  });
+
+  it("adds to package.json's workspaces, in its own layout, keeping every other byte", () => {
+    const multi =
+      '{\n  "name": "root",\n  "workspaces": [\n    "apps/*",\n    "packages/*"\n  ],\n  "private": true\n}\n';
+    const added = withJsonWorkspace(multi, "tools/site");
+    expect(added).toContain('    "packages/*",\n    "tools/site"\n  ]');
+    expect(
+      withoutLine(added, "tools/site").replace('"packages/*",', '"packages/*"')
+    ).toBe(multi);
+    expect(withJsonWorkspace('{"workspaces":["apps/*"]}', "x")).toBe(
+      '{"workspaces":["apps/*", "x"]}'
+    );
+    expect(withJsonWorkspace('{"workspaces":[]}', "x")).toBe(
+      '{"workspaces":["x"]}'
+    );
+    expect(
+      withJsonWorkspace(
+        '{"workspaces":{"packages":["a"],"nohoist":["b"]}}',
+        "x"
+      )
+    ).toBe('{"workspaces":{"packages":["a", "x"],"nohoist":["b"]}}');
+  });
+
+  it("reads a key named workspaces inside a string or a nested object as no list", () => {
+    const text =
+      '{"description":"\\"workspaces\\": [nope]","config":{"workspaces":["no"]},"workspaces":["apps/*"]}';
+    expect(withJsonWorkspace(text, "x")).toBe(
+      '{"description":"\\"workspaces\\": [nope]","config":{"workspaces":["no"]},"workspaces":["apps/*", "x"]}'
+    );
+  });
+
+  it("changes nothing for a project the list already names, by a glob or a path", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+    const workspace = (await findEnclosingWorkspace(join(repo, "apps/site")))!;
+    expect(await addToWorkspace(join(repo, "apps/site"), workspace)).toBe(
+      false
+    );
+    expect(await read("pnpm-workspace.yaml")).toBe("packages:\n  - apps/*\n");
+  });
+});
+
+describe("the choice to join", () => {
+  const settle = async (
+    manager: "pnpm" | "npm" | "bun" | "yarn",
+    choice: { join?: boolean; canAsk?: boolean }
+  ) => {
+    const workspace = (await findEnclosingWorkspace(join(repo, "tools/site")))!;
+    return settleWorkspace({
+      targetDir: join(repo, "tools/site"),
+      workspace,
+      manager,
+      join: choice.join ?? false,
+      canAsk: choice.canAsk ?? false,
+    });
+  };
+
+  beforeEach(async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+  });
+
+  it("is asked, yes by default, and on yes adds the exact path", async () => {
+    ui.answers.confirm = true;
+    expect(await settle("pnpm", { canAsk: true })).toEqual({
+      joined: true,
+      root: repo,
+    });
+    expect(ui.asked).toHaveLength(1);
+    expect(await read("pnpm-workspace.yaml")).toBe(
+      'packages:\n  - apps/*\n  - "tools/site"\n'
+    );
+  });
+
+  it("on no, changes nothing and prints how to join", async () => {
+    ui.answers.confirm = false;
+    expect(await settle("pnpm", { canAsk: true })).toEqual({ joined: false });
+    expect(await read("pnpm-workspace.yaml")).toBe("packages:\n  - apps/*\n");
+    expect(ui.out.join("\n")).toContain('add "tools/site" to `packages`');
+  });
+
+  it("with no one to ask, changes nothing and prints how to join", async () => {
+    expect(await settle("pnpm", {})).toEqual({ joined: false });
+    expect(ui.asked).toEqual([]);
+    expect(await read("pnpm-workspace.yaml")).toBe("packages:\n  - apps/*\n");
+    expect(ui.out.join("\n")).toContain("allowBuilds");
+  });
+
+  it("with --join-workspace, joins unasked, with or without someone to ask", async () => {
+    expect(await settle("pnpm", { join: true })).toEqual({
+      joined: true,
+      root: repo,
+    });
+    expect(ui.asked).toEqual([]);
+    expect(await read("pnpm-workspace.yaml")).toContain('  - "tools/site"');
+  });
+
+  it("leaves a Yarn workspace as it is, and says joining one is not done yet", async () => {
+    expect(await settle("yarn", { join: true })).toEqual({ joined: false });
+    expect(await read("pnpm-workspace.yaml")).toBe("packages:\n  - apps/*\n");
+    expect(ui.out.join("\n")).toContain(
+      "Joining a Yarn workspace is not done for you yet"
+    );
+  });
+
+  it("prints what a Turborepo pipeline needs, and leaves turbo.json as it is", async () => {
+    const turbo = '{"tasks":{"build":{"outputs":[".next/**"]}}}';
+    await file("turbo.json", turbo);
+    await settle("pnpm", {});
+    const said = ui.out.join("\n");
+    expect(said).toContain("turbo.json was left as it is");
+    expect(said).toContain('"cache": false');
+    expect(await read("turbo.json")).toBe(turbo);
+  });
+
+  it("says nothing of Turborepo without a turbo.json", async () => {
+    const workspace = (await findEnclosingWorkspace(join(repo, "tools/site")))!;
+    expect(
+      await turboNote(workspace, join(repo, "tools/site"))
+    ).toBeUndefined();
+  });
+});
+
+describe("a scaffold inside a workspace", () => {
+  async function run(
+    args: string[],
+    agent: string
+  ): Promise<{ code: number; installs: { manager: string; cwd: string }[] }> {
+    const work = join(repo, "apps");
+    await mkdir(work, { recursive: true });
+    captureConsole();
+    const fakes = await installFakeManagers(join(repo, ".fakes"));
+    vi.stubEnv("npm_config_user_agent", agent);
+    const code = await runCli(
+      [
+        "site",
+        "--yes",
+        "--start",
+        "blank",
+        "--db",
+        "sqlite",
+        ...HERMETIC,
+        ...args,
+      ],
+      { cwd: work }
+    );
+    const installs = (await fakes.calls()).filter(
+      call => call.args[0] === "install"
+    );
+    return { code, installs };
+  }
+
+  async function committedRepository(): Promise<string> {
+    await rm(join(repo, ".git"), { recursive: true, force: true });
+    git(["init", "-q"], repo);
+    git(
+      [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "start",
+      ],
+      repo
+    );
+    return git(["log", "--format=%H"], repo);
+  }
+
+  it("joins a pnpm workspace with --join-workspace: its exact path listed, approvals in the root, installed from the root, no commit", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const history = await committedRepository();
+    const { code, installs } = await run(["--join-workspace"], USER_AGENTS.npm);
+    expect(code).toBe(0);
+    const yaml = await read("pnpm-workspace.yaml");
+    expect(yaml).toContain('  - "apps/site"');
+    expect(yaml).toContain("better-sqlite3");
+    expect(installs).toEqual([
+      expect.objectContaining({ manager: "pnpm", cwd: repo }),
+    ]);
+    expect(existsSync(join(repo, "apps/site/pnpm-workspace.yaml"))).toBe(false);
+    expect(git(["log", "--format=%H"], repo)).toBe(history);
+  });
+
+  it.each([
+    ["npm", "package-lock.json"],
+    ["bun", "bun.lock"],
+  ] as const)(
+    "joins a %s workspace, installed from its root",
+    async (manager, lockfile) => {
+      await file(
+        "package.json",
+        '{\n  "private": true,\n  "workspaces": ["packages/*"]\n}\n'
+      );
+      await file(lockfile, "");
+      const { code, installs } = await run(
+        ["--join-workspace"],
+        USER_AGENTS.pnpm
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(await read("package.json")).workspaces).toEqual([
+        "packages/*",
+        "apps/site",
+      ]);
+      expect(installs).toEqual([
+        expect.objectContaining({ manager, cwd: repo }),
+      ]);
+    }
+  );
+
+  it("with --yes and no --join-workspace, changes no root file and installs nothing", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const { code, installs } = await run([], USER_AGENTS.pnpm);
+    expect(code).toBe(0);
+    expect(await read("pnpm-workspace.yaml")).toBe(
+      "packages:\n  - packages/*\n"
+    );
+    expect(installs).toEqual([]);
+    expect(ui.out.join("\n")).toContain('add "apps/site" to `packages`');
+  });
+
+  it("installs a project a glob already lists from the root, changing nothing in the list", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
+    const { code, installs } = await run([], USER_AGENTS.pnpm);
+    expect(code).toBe(0);
+    expect(await read("pnpm-workspace.yaml")).not.toContain('"apps/site"');
+    expect(installs).toEqual([
+      expect.objectContaining({ manager: "pnpm", cwd: repo }),
+    ]);
+  });
+
+  it("refuses --package-manager naming another manager than the workspace's, writing nothing", async () => {
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const { code } = await run(
+      ["--package-manager", "npm", "--join-workspace"],
+      USER_AGENTS.npm
+    );
+    expect(code).toBe(2);
+    expect(existsSync(join(repo, "apps/site"))).toBe(false);
+    expect(await read("pnpm-workspace.yaml")).toBe(
+      "packages:\n  - packages/*\n"
+    );
+  });
+});
+
+describe("the steps printed when the project stands apart", () => {
+  it.each(["pnpm", "npm", "bun"] as const)(
+    "name the folder, the list and the root to install from for %s",
+    async manager => {
+      await file("package.json", '{"workspaces":["packages/*"]}');
+      const workspace = (await findEnclosingWorkspace(
+        join(repo, "apps/site")
+      ))!;
+      const steps = workspaceJoinMessage(
+        join(repo, "apps/site"),
+        workspace,
+        manager,
+        ["better-sqlite3"]
+      );
+      expect(steps).toContain('add "apps/site" to `workspaces`');
+      expect(steps).toContain(`run ${manager} install from ${repo}`);
+    }
+  );
+});

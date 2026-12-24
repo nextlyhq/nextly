@@ -258,7 +258,8 @@ export function withYamlPackage(text: string, entry: string): string {
   const flow = /^(packages\s*:\s*\[)(.*)\](.*)$/.exec(lines[keyAt]);
   if (flow) {
     const inside = flow[2].trim();
-    lines[keyAt] = `${flow[1]}${inside === "" ? quoted : `${flow[2].replace(/\s*$/, "")}, ${quoted}`}]${flow[3]}`;
+    lines[keyAt] =
+      `${flow[1]}${inside === "" ? quoted : `${flow[2].replace(/\s*$/, "")}, ${quoted}`}]${flow[3]}`;
     return lines.join(newline);
   }
   // The block list: the lines after the key that are items, or comments or
@@ -288,10 +289,14 @@ export function withYamlPackage(text: string, entry: string): string {
 export function withJsonWorkspace(text: string, entry: string): string {
   const pkg: unknown = JSON.parse(text);
   const workspaces = isObject(pkg) ? pkg.workspaces : undefined;
-  const keys = Array.isArray(workspaces) ? ["workspaces"] : ["workspaces", "packages"];
+  const keys = Array.isArray(workspaces)
+    ? ["workspaces"]
+    : ["workspaces", "packages"];
   const span = arraySpan(text, keys);
   if (!span) {
-    throw new Error("The workspace's package.json has no `workspaces` list to add to.");
+    throw new Error(
+      "The workspace's package.json has no `workspaces` list to add to."
+    );
   }
   const quoted = JSON.stringify(entry);
   const inside = text.slice(span.open + 1, span.close);
@@ -368,7 +373,11 @@ function matchingClose(text: string, open: number): number {
 }
 
 /** The managers whose workspaces a project joins; Yarn's is not verified yet. */
-export const JOINABLE_MANAGERS: readonly PackageManager[] = ["pnpm", "npm", "bun"];
+export const JOINABLE_MANAGERS: readonly PackageManager[] = [
+  "pnpm",
+  "npm",
+  "bun",
+];
 
 /**
  * What to do to make `targetDir` part of `workspace` by hand: add the folder
@@ -384,7 +393,8 @@ export function workspaceJoinMessage(
 ): string {
   const declared = path.join(workspace.dir, workspace.file);
   const folder = workspaceEntry(targetDir, workspace);
-  const list = workspace.file === "pnpm-workspace.yaml" ? "`packages`" : "`workspaces`";
+  const list =
+    workspace.file === "pnpm-workspace.yaml" ? "`packages`" : "`workspaces`";
   const opening =
     `This folder is inside the workspace declared in ${declared}, so no pnpm-workspace.yaml was written for it, ` +
     `and nothing was installed. `;
@@ -416,7 +426,8 @@ export async function turboNote(
   workspace: EnclosingWorkspace,
   targetDir: string
 ): Promise<string | undefined> {
-  if (!(await fs.pathExists(path.join(workspace.dir, "turbo.json")))) return undefined;
+  if (!(await fs.pathExists(path.join(workspace.dir, "turbo.json"))))
+    return undefined;
   const folder = workspaceEntry(targetDir, workspace);
   return (
     `This workspace builds with Turborepo; turbo.json was left as it is. ` +

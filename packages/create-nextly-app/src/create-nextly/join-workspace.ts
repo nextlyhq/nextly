@@ -8,8 +8,9 @@
  * already names has joined. Yarn's workspaces are not joined yet: its
  * install from the root is not verified, so the steps are printed instead.
  */
-import * as p from "@clack/prompts";
+import path from "path";
 
+import { ui as p } from "../output/ui";
 import type { PackageManager } from "../types";
 import { NATIVE_BUILD_DEPENDENCIES } from "../utils/template";
 import {
@@ -45,7 +46,14 @@ export async function settleWorkspace(input: {
   const outcome = await joinOrNot(input);
   if (outcome !== "cancelled" && note) p.log.info(note);
   if (outcome !== "cancelled" && !outcome.joined) {
-    p.log.info(workspaceJoinMessage(targetDir, workspace, manager, NATIVE_BUILD_DEPENDENCIES));
+    p.log.info(
+      workspaceJoinMessage(
+        targetDir,
+        workspace,
+        manager,
+        NATIVE_BUILD_DEPENDENCIES
+      )
+    );
   }
   return outcome;
 }
@@ -73,4 +81,26 @@ async function joinOrNot(input: {
   await addToWorkspace(targetDir, workspace);
   p.log.info(`Added "${folder}" to the workspace's list in ${workspace.file}.`);
   return { joined: true, root: workspace.dir };
+}
+
+/**
+ * Why `--package-manager` can't name `selected` here, or nothing when it can:
+ * a project inside a workspace is installed with the workspace's manager,
+ * whichever command started this one, so another is refused before anything
+ * is written, with the command that works.
+ */
+export function workspaceManagerRefusal(
+  workspace: EnclosingWorkspace | undefined,
+  manager: PackageManager | undefined,
+  selected: PackageManager | undefined
+): string | undefined {
+  if (!workspace || !manager || !selected || selected === manager) {
+    return undefined;
+  }
+  const declared = path.join(workspace.dir, workspace.file);
+  return (
+    `This folder is inside a ${manager} workspace (${declared}), so it is installed with ${manager}, ` +
+    `not ${selected}: a second manager in one workspace installs it apart from the rest. ` +
+    `Run it again with --package-manager ${manager}, or without --package-manager.`
+  );
 }
