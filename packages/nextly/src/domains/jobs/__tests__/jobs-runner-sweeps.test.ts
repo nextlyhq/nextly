@@ -190,3 +190,29 @@ describe("running a sweep now", () => {
     ]);
   });
 });
+
+describe("the site's housekeeping on a pass", () => {
+  it("runs the limit store's sweep when the site said a pass does it", async () => {
+    const sweepLimits = vi.fn(async () => undefined);
+
+    await runJobsPass(adapterSpy() as never, registryWith(noop), {
+      retentionMs: null,
+      sweepLimits,
+    });
+
+    expect(sweepLimits).toHaveBeenCalledTimes(1);
+  });
+
+  it("never fails a pass that ran its jobs, however the sweep fails", async () => {
+    const result = await runJobsPass(
+      adapterSpy() as never,
+      registryWith(noop),
+      {
+        retentionMs: null,
+        sweepLimits: () => Promise.reject(new Error("connection cut")),
+      }
+    );
+
+    expect(result).toMatchObject({ failed: 0 });
+  });
+});

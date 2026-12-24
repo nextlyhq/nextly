@@ -7,7 +7,7 @@ Limits count attempts: sign-ins, password resets, codes sent. The **limit store*
 
 Core's own limits count there too: the sign-in limit, the limits plugin routes ask for, the REST API limit and each API key's limit. See [Core's own limits](#cores-own-limits).
 
-> **Experimental.** The setting's two shipped choices, `"memory"` and `"database"`, and `singleInstance` are stable. The contract for an app's own store, and `maxEntries`, may still change.
+> **Experimental.** The setting's two shipped choices, `"memory"` and `"database"`, and `singleInstance` are stable. The contract for an app's own store, `maxEntries` and `sweep` may still change.
 
 ## Choosing a store
 
@@ -79,11 +79,30 @@ Each limit decides what "unavailable" means for its own request (core's own: [ab
 
 - **Atomic across instances.** Every count runs in a short transaction of its own, with the rows of its keys locked. Concurrent attempts on several instances count as if they ran one at a time, a key's first attempt included. A count never joins a transaction the calling code has open: calling a limit inside your own transaction is refused with an error, so a rollback can never undo a count.
 - **On the database's clock.** Expiry is judged on the database server's clock, so instances whose clocks differ still agree on when a window ends.
-- **Swept.** Each instance removes expired entries when it starts and every 5 minutes after, in the background. An expired entry is gone within 5 minutes, plus the time to work through a backlog.
+- **Swept.** Each instance removes expired entries when it starts and every 5 minutes after, in the background. An expired entry is gone within 5 minutes, plus the time to work through a backlog. On a serverless host, choose who sweeps instead ([below](#who-sweeps)).
 - **Keys are hashed.** Each row is stored under the SHA-256 of its key, never the key itself.
 - **Secret rotation.** Entries record which `NEXTLY_SECRET` they were written under. After a rotation the new instances can't read them, and they never count against the new instances' bound. They are removed once they expire, not sooner: during a rolling deployment, instances still on the earlier secret keep counting with them.
 - **SQLite.** SQLite writes one transaction at a time on the instance, so every count waits for any transaction open on the instance at that moment. A long-running transaction delays sign-in for its whole length.
 - **Cost.** One short transaction per counted request. The table reaches existing databases through `nextly migrate`, like every core table.
+
+### Who sweeps
+
+A host that freezes an instance between requests, such as a serverless function, never fires the 5-minute timer, so expired entries stay until something removes them. `rateLimit.sweep` says who does:
+
+- `"timer"` (the default): each instance's own timer, as above.
+- `"jobs"`: each pass of the [job runner](/docs/jobs), for a site that runs one. The store runs no timer.
+- `"app"`: your app, which calls `nextly.rateLimit.sweep()` from a scheduled task or a request's after-response work. The store runs no timer.
+
+```typescript title="nextly.config.ts"
+export default defineConfig({
+  rateLimit: {
+    store: "database",
+    sweep: "jobs",
+  },
+});
+```
+
+`nextly.rateLimit.sweep()` sweeps whatever the setting says, and answers how many entries it removed. A sweep that fails because the database was away (a connection cut, a busy pool, a call over its time) is logged once, at `info`, until a sweep succeeds again, and the next sweep tries again. Any other failure is logged as a warning.
 
 ## When a store does not answer
 

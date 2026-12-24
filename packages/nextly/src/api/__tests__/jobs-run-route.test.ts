@@ -34,16 +34,31 @@ const runJobsPass = vi.fn(
   async (
     _adapter: unknown,
     _registry: unknown,
-    _options: { batchSize?: number; maxDurationMs?: number }
+    _options: {
+      batchSize?: number;
+      maxDurationMs?: number;
+      sweepLimits?: () => Promise<void>;
+    }
   ): Promise<RunJobsResult> => PASS_SUMMARY
 );
 
 const registry = { get: () => undefined, slugs: () => [] };
 const adapter = { select: async () => [] };
+/** The site's configuration, as far as the route reads it. */
+let config: { rateLimit?: { sweep?: string } } = {};
+/** The site's limit store, counting its sweeps. */
+const limitStore = { sweep: vi.fn(async () => 0) };
 
 vi.mock("../../di", () => ({
   container: {
-    get: (name: string) => (name === "jobRegistry" ? registry : adapter),
+    get: (name: string) =>
+      name === "jobRegistry"
+        ? registry
+        : name === "config"
+          ? config
+          : name === "limitStore"
+            ? limitStore
+            : adapter,
   },
 }));
 
@@ -80,7 +95,12 @@ vi.mock("../../shared/lib/env", () => ({
   env: { NEXTLY_ALLOWED_ORIGINS_PARSED: [] },
 }));
 
-vi.mock("../../auth/csrf/validate", () => ({ validateOrigin: () => true }));
+// Only the origin check is stubbed: the error handler's session-write check
+// also asks this module whether the method is unsafe, and keeps that answer.
+vi.mock("../../auth/csrf/validate", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../auth/csrf/validate")>()),
+  validateOrigin: () => true,
+}));
 
 vi.mock("../../dispatcher/helpers/di", () => ({
   getLoggerFromDI: () => undefined,
@@ -103,6 +123,8 @@ function post(permissions?: string): Request {
 beforeEach(() => {
   runJobsPass.mockClear();
   offerSiteUsage.mockClear();
+  limitStore.sweep.mockClear();
+  config = {};
 });
 
 describe("runJobsRoute", () => {
@@ -169,5 +191,33 @@ describe("runJobsRoute", () => {
     expect(options?.batchSize).toBeGreaterThan(0);
     expect(options?.maxDurationMs).toBeGreaterThan(0);
     expect(options?.maxDurationMs).toBeLessThan(60_000);
+  });
+});
+
+describe("runJobsRoute and the limit store's sweep", () => {
+  it('hands the pass the limit store\'s sweep where the site set rateLimit.sweep to "jobs"', async () => {
+    config = { rateLimit: { sweep: "jobs" } };
+
+    await runJobsRoute(post("manage-background-jobs"));
+
+    const sweepLimits = runJobsPass.mock.calls[0]?.[2].sweepLimits;
+    expect(sweepLimits).toBeTypeOf("function");
+    await sweepLimits?.();
+    expect(limitStore.sweep).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    {},
+    { rateLimit: { sweep: "timer" } },
+    { rateLimit: { sweep: "app" } },
+  ])("hands the pass no sweep otherwise (%j)", async set => {
+    config = set;
+
+    await runJobsRoute(post("manage-background-jobs"));
+
+    // The pass ran, so an absent sweep is the route's answer, not a pass
+    // that never started.
+    expect(runJobsPass).toHaveBeenCalledTimes(1);
+    expect(runJobsPass.mock.calls[0]?.[2].sweepLimits).toBeUndefined();
   });
 });
