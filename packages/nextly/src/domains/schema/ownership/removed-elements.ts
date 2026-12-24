@@ -23,6 +23,12 @@
  * What an owner removes of its own takes its own elements with it: a still-configured plugin that
  * stops declaring a column has what it built on that column removed too.
  *
+ * An index of a plugin no longer in the configuration that stands on one column another owner's
+ * change removes, alone, goes with it (`GoingWithColumn`): an index holds no data of its own, and
+ * its owner is not there to remove it first. The caller names each one where it asks for the
+ * data-loss consent. One that also stands on another column is still refused, and so is a key from
+ * the plugin's own table into a removed column, which is on a table the change does not touch.
+ *
  * An element another owner keeps elsewhere on a table the change keeps does not stop it.
  *
  * @module domains/schema/ownership/removed-elements
@@ -39,6 +45,8 @@ import {
 } from "../extension/active-schema";
 import type { SchemaOwner } from "../extension/types";
 import type { Deletion } from "../migrate/data-loss-consent";
+import { readStatement } from "../migrate/file-deletions/read-statement";
+import { statementTokens } from "../migrate/split-sql";
 import type {
   NextlySchemaSnapshot,
   Operation,
@@ -48,6 +56,7 @@ import {
   readForeignKeyColumns,
   readIndexColumns,
   readIndexNames,
+  readIndexUniqueness,
   readReferencingKeys,
   readReferencingTables,
   type ReferencingKey,
@@ -68,6 +77,7 @@ import {
   type ExtensionSchemaRecord,
   type RecordedElementsAdapter,
 } from "./dependent-elements";
+import { rebuiltTables } from "./drop-guard";
 import type { OwnerRecord } from "./owner-registry";
 import {
   SchemaOwnersRepository,
@@ -90,9 +100,10 @@ export interface RemovedElementsSources {
   /**
    * The plugins the change's configuration lists, every one, whatever it declares
    * (`configuredPluginNames`): a plugin among them removes its own parts with the change; one not
-   * among them is gone from the configuration, and removes nothing.
+   * among them is gone from the configuration, and removes nothing. `undefined` where the caller
+   * does not know the configuration's plugins: none is then read as configured, and none as gone.
    */
-  configuredPlugins(): Promise<ReadonlySet<string>>;
+  configuredPlugins(): Promise<ReadonlySet<string> | undefined>;
   /** The element rows `nextly_schema_owners` keeps for these tables. */
   recordedElements(
     tables: readonly string[]
@@ -101,6 +112,8 @@ export interface RemovedElementsSources {
   indexColumns(table: string): Promise<ReadonlyMap<string, readonly string[]>>;
   /** The names of every index the table has, expression and prefix indexes included. */
   indexNames(table: string): Promise<ReadonlySet<string>>;
+  /** The names of the table's unique indexes. */
+  uniqueIndexNames(table: string): Promise<ReadonlySet<string>>;
   /** The table's foreign keys by the column each is on: their names, none where the database keeps none. */
   foreignKeyColumns(
     table: string
@@ -219,7 +232,7 @@ export function removedElementsSourcesOn(input: {
   dialect: SupportedDialect;
   extensions: ExtensionSchemaRecord | null;
   /** The plugins the configuration lists (`RemovedElementsSources.configuredPlugins`). */
-  configuredPlugins: ReadonlySet<string>;
+  configuredPlugins: ReadonlySet<string> | undefined;
   rows: readonly OwnerRecord[] | undefined;
 }): RemovedElementsSources {
   const { db, dialect, rows } = input;
@@ -238,10 +251,23 @@ export function removedElementsSourcesOn(input: {
     tableOwners: async tables => pluginTableOwners(await ownerRows(tables)),
     indexColumns: table => readIndexColumns(db, dialect, table),
     indexNames: table => readIndexNames(db, dialect, table),
+    uniqueIndexNames: table => uniqueIndexesOf(db, dialect, table),
     foreignKeyColumns: table => readForeignKeyColumns(db, dialect, table),
     keysInto: table => liveKeysInto(db, dialect, table),
     liveNames: table => liveNamesOf(db, dialect, table),
   };
+}
+
+/** The names of `table`'s unique indexes, as the database holds them (`readIndexUniqueness`). */
+async function uniqueIndexesOf(
+  db: unknown,
+  dialect: SupportedDialect,
+  table: string
+): Promise<ReadonlySet<string>> {
+  const indexes = await readIndexUniqueness(db, dialect, table);
+  return new Set(
+    [...indexes].filter(([, index]) => index.unique).map(([name]) => name)
+  );
 }
 
 /** The owner rows `nextly_schema_owners` keeps for `tables`, read through `db`. */
@@ -309,6 +335,8 @@ export function databaseRemovedElementsSources(
     indexColumns: table =>
       readIndexColumns(adapter.getDrizzle(), dialect, table),
     indexNames: table => readIndexNames(adapter.getDrizzle(), dialect, table),
+    uniqueIndexNames: table =>
+      uniqueIndexesOf(adapter.getDrizzle(), dialect, table),
     foreignKeyColumns: table =>
       readForeignKeyColumns(adapter.getDrizzle(), dialect, table),
     keysInto: table => liveKeysInto(adapter.getDrizzle(), dialect, table),
@@ -326,7 +354,14 @@ export function deletionsOfOperations(
     op.type === "drop_table"
       ? [{ kind: "table", table: op.tableName }]
       : op.type === "drop_column"
-        ? [{ kind: "column", table: op.tableName, column: op.columnName }]
+        ? [
+            {
+              kind: "column",
+              table: op.tableName,
+              column: op.columnName,
+              dropped: true,
+            },
+          ]
         : []
   );
 }
@@ -412,13 +447,32 @@ interface Taken {
   column?: string;
   /** Its columns cannot be told, so it is refused rather than guessed about. */
   unknownColumns?: true;
+  /** Its owner is a plugin no longer in the configuration, which cannot remove it first. */
+  ownerGone?: true;
+  /** A key on its plugin's own table, which an app's change does not touch. */
+  onOwnersTable?: true;
 }
 
 /**
- * Refuse the change, before any statement, where its deletions take an element another owner built:
- * each named with its owner, its kind, its table and the field that takes it.
+ * An index of a plugin no longer in the configuration that a change takes with the columns it
+ * removes: the index stands on that column alone, and it is another owner's. Named where the change
+ * asks for the data-loss consent (`withIndexesGoingWith`).
  */
-export async function refuseRemovingOthersElements(args: {
+export interface GoingWithColumn {
+  /** The table the index is on, as the owner record or the compiled schema names it. */
+  table: string;
+  /** The index. */
+  name: string;
+  /** The plugin that added it. */
+  plugin: string;
+  /** The removed column it stands on, alone. */
+  columns: readonly string[];
+  /** Whether it holds its column unique, as the database has it: a way back makes it so again. */
+  unique: boolean;
+}
+
+/** What a check of a change's deletions is asked with (`refuseRemovingOthersElements`). */
+export interface RemovalCheck {
   deletions: readonly Deletion[];
   /**
    * The deletions name tables as the database has them, as a push's do. Left out, they were read
@@ -431,27 +485,43 @@ export async function refuseRemovingOthersElements(args: {
   entity: string;
   /** The field a removed column, or a removed table such as a join table, belongs to. */
   fieldOf?: (table: string, column?: string) => string | undefined;
-}): Promise<void> {
-  const tablesRemoved = new Set<string>();
-  const columnsRemoved = new Map<string, Set<string>>();
-  // Each table by its folded name, as the change wrote it: two of one name where it touches both.
-  const written = new Map<string, Set<string>>();
-  for (const deletion of args.deletions) {
-    if (deletion.core === true) continue;
-    if (deletion.kind !== "table" && deletion.kind !== "column") continue;
-    const table = fold(deletion.table);
-    written.set(table, (written.get(table) ?? new Set()).add(deletion.table));
-    if (deletion.kind === "table") {
-      tablesRemoved.add(table);
-    } else {
-      const columns = columnsRemoved.get(table) ?? new Set<string>();
-      columns.add(fold(deletion.column));
-      columnsRemoved.set(table, columns);
-    }
-  }
-  for (const table of tablesRemoved) columnsRemoved.delete(table);
-  if (written.size === 0) return;
+}
 
+/**
+ * Refuse the change, before any statement, where its deletions take an element another owner built:
+ * each named with its owner, its kind, its table and the field that takes it. Otherwise answers with
+ * the indexes of plugins no longer in the configuration that go with the columns it removes.
+ */
+export async function refuseRemovingOthersElements(
+  args: RemovalCheck
+): Promise<GoingWithColumn[]> {
+  const { going, taken } = await judgeRemoval(args);
+  if (taken.length === 0) return going;
+  throw removalRefusal(args.entity, taken);
+}
+
+/**
+ * The indexes of plugins no longer in the configuration that go with the columns the deletions
+ * remove, whether or not another element of the change is taken: for naming in a consent asked
+ * before a later check decides, as `nextly migrate` asks before its plugin modules run, which may
+ * remove what would be taken. Reading the record fails as `refuseRemovingOthersElements` does.
+ */
+export async function indexesGoingWithRemoval(
+  args: RemovalCheck
+): Promise<GoingWithColumn[]> {
+  return (await judgeRemoval(args)).going;
+}
+
+/** What the deletions take of other owners' elements, and the indexes that go with their columns. */
+async function judgeRemoval(
+  args: RemovalCheck
+): Promise<{ going: GoingWithColumn[]; taken: Taken[] }> {
+  const { tablesRemoved, columnsRemoved, columnsDropped, written } = removalOf(
+    args.deletions
+  );
+  if (written.size === 0) return { going: [], taken: [] };
+
+  const going: GoingWithColumn[] = [];
   const taken = await readingOthersElements(args.entity, async () => {
     const schema = await args.sources.extensionSchema();
     const spellings = await tableSpellings(
@@ -478,26 +548,85 @@ export async function refuseRemovingOthersElements(args: {
     const found: Taken[] = [];
     for (const element of all) {
       if (element.owner.kind === "app") continue;
-      const one = await elementTaken(args, element, schema, removedBy, {
-        tablesRemoved,
-        columnsRemoved,
-        spellings,
-      });
+      const one = await elementTaken(
+        args,
+        element,
+        schema,
+        removedBy,
+        { tablesRemoved, columnsRemoved, columnsDropped, spellings },
+        going
+      );
       if (one !== undefined) found.push(one);
     }
     found.push(
       ...(await keysTaken(args, schema, removedBy, found, {
         tablesRemoved,
         columnsRemoved,
+        columnsDropped,
         spellings,
       }))
     );
     return found;
   });
-  if (taken.length === 0) return;
-  throw NextlyError.conflict({
+  return { going, taken };
+}
+
+/**
+ * The tables and the columns the deletions remove, by folded table name, and each table as the
+ * change wrote it: two of one name where it touches both. A column of a table removed whole is not
+ * counted again; one of Nextly's own tables is not counted at all. Of the columns, those the change
+ * drops outright (`dropped`), apart from those whose values a type change or a key rewrites: only
+ * with a dropped column does a removed plugin's index go (`goesWithRemovedColumns`).
+ */
+function removalOf(deletions: readonly Deletion[]): {
+  tablesRemoved: Set<string>;
+  columnsRemoved: Map<string, Set<string>>;
+  columnsDropped: Map<string, Set<string>>;
+  written: Map<string, Set<string>>;
+} {
+  const tablesRemoved = new Set<string>();
+  const columnsRemoved = new Map<string, Set<string>>();
+  // Of those, the columns the change drops outright, not ones whose values it only rewrites.
+  const columnsDropped = new Map<string, Set<string>>();
+  const written = new Map<string, Set<string>>();
+  for (const deletion of deletions) {
+    if (deletion.core === true) continue;
+    if (deletion.kind !== "table" && deletion.kind !== "column") continue;
+    const table = fold(deletion.table);
+    written.set(table, (written.get(table) ?? new Set()).add(deletion.table));
+    if (deletion.kind === "table") {
+      tablesRemoved.add(table);
+    } else {
+      addColumn(columnsRemoved, table, deletion.column);
+      if (deletion.dropped === true) {
+        addColumn(columnsDropped, table, deletion.column);
+      }
+    }
+  }
+  for (const table of tablesRemoved) {
+    columnsRemoved.delete(table);
+    columnsDropped.delete(table);
+  }
+  return { tablesRemoved, columnsRemoved, columnsDropped, written };
+}
+
+/** `column`, folded, added to `table`'s set in `columns`. */
+function addColumn(
+  columns: Map<string, Set<string>>,
+  table: string,
+  column: string
+): void {
+  columns.set(
+    table,
+    (columns.get(table) ?? new Set<string>()).add(fold(column))
+  );
+}
+
+/** The refusal of a change that takes `taken`, naming each element, its owner and its table. */
+function removalRefusal(entity: string, taken: readonly Taken[]): NextlyError {
+  return NextlyError.conflict({
     message:
-      `${args.entity}: this change would remove what another owner built on its tables, so nothing was changed. ` +
+      `${entity}: this change would remove what another owner built on its tables, so nothing was changed. ` +
       taken.map(describeTaken).join(" ") +
       " Its owner removes it first, or the change keeps what it stands on.",
     logContext: {
@@ -512,6 +641,52 @@ export async function refuseRemovingOthersElements(args: {
       })),
     },
   });
+}
+
+/**
+ * `deletions` with each removed column that takes an index of a plugin no longer in the
+ * configuration saying so (`reason`), so the data-loss consent names the index, its plugin and
+ * that it goes. Each index is named once, at the first deletion of its column.
+ */
+export function withIndexesGoingWith(
+  deletions: readonly Deletion[],
+  going: readonly GoingWithColumn[]
+): Deletion[] {
+  if (going.length === 0) return [...deletions];
+  const named = new Set<GoingWithColumn>();
+  return deletions.map(deletion => {
+    if (deletion.kind !== "column" || deletion.core === true) return deletion;
+    const here = going.filter(
+      index =>
+        !named.has(index) &&
+        fold(index.table) === fold(deletion.table) &&
+        index.columns.some(column => fold(column) === fold(deletion.column))
+    );
+    if (here.length === 0) return deletion;
+    for (const index of here) named.add(index);
+    const said = describeGoingWith(here);
+    return {
+      ...deletion,
+      reason:
+        deletion.reason === undefined ? said : `${deletion.reason}; ${said}`,
+    };
+  });
+}
+
+/**
+ * The indexes of plugins no longer in the configuration that a change takes with the columns it
+ * removes, as one clause: "also removes the index "x" that the plugin "p" added, which is no longer
+ * in the configuration".
+ */
+export function describeGoingWith(going: readonly GoingWithColumn[]): string {
+  return `also removes ${going
+    .map(
+      index =>
+        `the index "${index.name}" that the plugin "${index.plugin}" added to ${index.table}`
+    )
+    .join(
+      ", "
+    )}, ${going.length === 1 ? "whose plugin is" : "whose plugins are"} no longer in the configuration`;
 }
 
 /** How one table the change names is spelled, for the lookups each reads it by. */
@@ -588,8 +763,10 @@ export async function refuseRunRemovingOthersElements(args: {
     args.dialect,
     await readDeletionFacts(args.db, args.dialect, runStatements(lists))
   );
+  // Every statement of the files before the one being judged, in run order.
+  const earlier: string[] = [];
   for (const [at, file] of args.files.entries()) {
-    await refuseRemovingOthersElements({
+    const going = await refuseRemovingOthersElements({
       deletions: perFile[at] ?? [],
       dialect: args.dialect,
       entity: `Migration ${file.name}.sql`,
@@ -597,7 +774,183 @@ export async function refuseRunRemovingOthersElements(args: {
       // A file has the fields' columns, not their definitions: each column names its field.
       fieldOf: (_table, column) => column,
     });
+    refuseGoingIndexesLeftStanding({
+      dialect: args.dialect,
+      entity: `Migration ${file.name}.sql`,
+      earlier,
+      statements: file.statements,
+      going,
+      next: "Write the file again with `nextly migrate:create` where it can read a database that holds the index: it drops the index first.",
+    });
+    earlier.push(...file.statements);
   }
+}
+
+/**
+ * The indexes in `going` that SQLite still holds when their column's drop runs, from the run's earlier
+ * statements (`earlier`) and `statements` up to that drop, read in order (`standsAfter`). SQLite
+ * refuses to drop a column an index stands on. A drop that comes after the column's is too late, and
+ * one followed by a create of the index puts it back. Where `statements` drop the column with no statement of its own
+ * (a rebuild of its table), every one of them counts. Elsewhere none is left: PostgreSQL and MySQL
+ * drop the index with its column.
+ */
+export function indexesLeftStanding(args: {
+  dialect: SupportedDialect;
+  earlier: readonly string[];
+  statements: readonly string[];
+  going: readonly GoingWithColumn[];
+}): GoingWithColumn[] {
+  if (args.dialect !== "sqlite") return [];
+  return args.going.filter(index => {
+    const at = args.statements.findIndex(statement =>
+      dropsColumn(statement, index.table, index.columns[0] ?? "", args.dialect)
+    );
+    const before = [
+      ...args.earlier,
+      ...(at === -1 ? args.statements : args.statements.slice(0, at)),
+    ];
+    return standsAfter(before, index, args.dialect);
+  });
+}
+
+/**
+ * Whether the index still stands once `statements` have run, read in their order: it stands at the
+ * start, a drop of it or a rebuild of its table takes it away, and a create of an index of its name
+ * puts it back. The last of them decides.
+ */
+function standsAfter(
+  statements: readonly string[],
+  index: GoingWithColumn,
+  dialect: SupportedDialect
+): boolean {
+  let stands = true;
+  for (const [at, statement] of statements.entries()) {
+    // A rebuild is a block of statements; one starting here takes the table's indexes with it.
+    const rebuilt = rebuiltTables(statements.slice(at, at + 4), dialect);
+    if (rebuilt.some(table => fold(table) === fold(index.table))) {
+      stands = false;
+    } else {
+      const act = indexStatement(statement, index.name, dialect);
+      if (act === "drop") stands = false;
+      if (act === "create") stands = true;
+    }
+  }
+  return stands;
+}
+
+/**
+ * The forms of statement that drop or create an index by name, each as its leading words, the
+ * longer of two alike first: the index's name follows them.
+ */
+const INDEX_FORMS: readonly {
+  act: "drop" | "create";
+  words: readonly string[];
+}[] = [
+  { act: "drop", words: ["DROP", "INDEX", "IF", "EXISTS"] },
+  { act: "drop", words: ["DROP", "INDEX"] },
+  {
+    act: "create",
+    words: ["CREATE", "UNIQUE", "INDEX", "IF", "NOT", "EXISTS"],
+  },
+  { act: "create", words: ["CREATE", "UNIQUE", "INDEX"] },
+  { act: "create", words: ["CREATE", "INDEX", "IF", "NOT", "EXISTS"] },
+  { act: "create", words: ["CREATE", "INDEX"] },
+];
+
+/**
+ * Whether `statement` drops or creates an index named `name` (`INDEX_FORMS`), read with the one
+ * statement tokenizer (`statementTokens`), which skips comments and reads quoted names as the
+ * server does; undefined for any other statement.
+ */
+function indexStatement(
+  statement: string,
+  name: string,
+  dialect: SupportedDialect
+): "drop" | "create" | undefined {
+  const tokens = statementTokens(statement, dialect).filter(
+    token => token !== ";"
+  );
+  const form = INDEX_FORMS.find(each =>
+    each.words.every((word, at) => wordAt(tokens, at) === word)
+  );
+  if (form === undefined) return undefined;
+  return nameAt(tokens, form.words.length)?.toUpperCase() === name.toUpperCase()
+    ? form.act
+    : undefined;
+}
+
+/** The word at `at`, upper-cased; undefined where the token there is quoted or absent. */
+function wordAt(
+  tokens: ReturnType<typeof statementTokens>,
+  at: number
+): string | undefined {
+  const token = tokens[at];
+  return typeof token === "string" ? token.toUpperCase() : undefined;
+}
+
+/** The name at `at`, the part after the dot of a schema-qualified one; undefined where none is. */
+function nameAt(
+  tokens: ReturnType<typeof statementTokens>,
+  at: number
+): string | undefined {
+  const token = tokens[tokens[at + 1] === "." ? at + 2 : at];
+  if (typeof token === "string") return token;
+  return token?.kind === "name" ? token.name : undefined;
+}
+
+/**
+ * Refuse, before anything runs, a change that removes a column a removed plugin's index goes with
+ * where SQLite would still hold the index when the column's drop runs (`indexesLeftStanding`), and
+ * the change would stop part way. A file `nextly migrate:create` writes where it can read the
+ * database drops the index first (`going-index-drops.ts`); one written where none could be read
+ * cannot know of an index its history does not record, and a per-language table's reconcile drops
+ * only its columns. `next` says what to do instead.
+ */
+function refuseGoingIndexesLeftStanding(args: {
+  dialect: SupportedDialect;
+  /** How the refusal names what it refuses: "Migration x.sql", "Collection 'posts'". */
+  entity: string;
+  earlier: readonly string[];
+  statements: readonly string[];
+  going: readonly GoingWithColumn[];
+  next: string;
+}): void {
+  const standing = indexesLeftStanding(args);
+  if (standing.length === 0) return;
+  throw NextlyError.conflict({
+    message:
+      `${args.entity}: removing its column ${describeGoingWith(standing)}, ` +
+      `but nothing drops the index before the column, which SQLite needs before the column can go, so nothing was changed. ` +
+      args.next,
+    // Named as a refusal over another owner's element (`FOREIGN_ELEMENT_REMOVED`): the change would
+    // take the plugin's index in a way the database cannot.
+    logContext: {
+      reason: "field-change-removes-others-elements",
+      indexes: standing.map(({ table, name, plugin }) => ({
+        table,
+        name,
+        plugin,
+      })),
+    },
+  });
+}
+
+/**
+ * Whether `statement` drops `column` from `table`, as the data-loss consent's reader reads it
+ * (`readStatement`): comments, quoting and a multi-clause `ALTER TABLE` as the server reads them.
+ */
+function dropsColumn(
+  statement: string,
+  table: string,
+  column: string,
+  dialect: SupportedDialect
+): boolean {
+  return readStatement(statement, dialect).some(
+    step =>
+      step.kind === "drop-column" &&
+      fold(step.table) === fold(table) &&
+      fold(step.column) === fold(column)
+  );
 }
 
 /** Who a removed table or column belongs to, as the check compares it with an element's owner. */
@@ -616,6 +969,8 @@ interface RemovedOwners {
    * longer declares it. Another owner's still declared, or a plugin no longer configured, is taken.
    */
   goesWithTable(element: ElementOnTable): boolean;
+  /** Whether `owner` is a plugin the configuration no longer lists. */
+  gone(owner: SchemaOwner | null): boolean;
 }
 
 /**
@@ -629,7 +984,7 @@ function removedOwners(
   recorded: ReadonlyMap<string, SchemaOwner>,
   spellings: ReadonlyMap<string, TableSpellings>,
   declared: readonly ElementOnTable[],
-  configuredPlugins: ReadonlySet<string>
+  configuredPlugins: ReadonlySet<string> | undefined
 ): RemovedOwners {
   const compiled = new Map(
     [...(schema?.owners ?? [])].map(([name, owner]) => [fold(name), owner])
@@ -637,7 +992,7 @@ function removedOwners(
   const tableOwner = (table: string) =>
     compiled.get(fold(table)) ?? recorded.get(fold(table));
   const configured = (owner: SchemaOwner) =>
-    owner.kind === "app" || configuredPlugins.has(owner.id);
+    owner.kind === "app" || configuredPlugins?.has(owner.id) === true;
   const declaredKeys = new Set(declared.map(elementKey));
   return {
     table: tableOwner,
@@ -647,6 +1002,10 @@ function removedOwners(
       tableOwner(element.table) === undefined &&
       configured(element.owner) &&
       !declaredKeys.has(elementKey(element)),
+    gone: owner =>
+      owner?.kind === "plugin" &&
+      configuredPlugins !== undefined &&
+      !configuredPlugins.has(owner.id),
     column: (table, column) =>
       all.find(
         element =>
@@ -683,7 +1042,8 @@ async function elementTaken(
   element: ElementOnTable,
   schema: ExtensionSchemaRecord | null,
   removedBy: RemovedOwners,
-  removal: Removal
+  removal: Removal,
+  going: GoingWithColumn[]
 ): Promise<Taken | undefined> {
   const { columnsRemoved } = removal;
   const at = removedTableOf(removal.spellings, element.table);
@@ -694,7 +1054,11 @@ async function elementTaken(
       element.owner
     ) || removedBy.goesWithTable(element)
       ? undefined
-      : { element, ...fieldOf(args, element.table) };
+      : {
+          element,
+          ...fieldOf(args, element.table),
+          ...goneMark(removedBy, element.owner),
+        };
   }
   const removed = new Set(
     [...(columnsRemoved.get(at) ?? [])].filter(
@@ -706,7 +1070,126 @@ async function elementTaken(
     )
   );
   if (removed.size === 0 || element.kind === "column") return undefined;
-  return standsOnRemoved(args, element, schema, removed);
+  const found = await standsOnRemoved(args, element, schema, removed);
+  if (found === undefined) return undefined;
+  return takenOrGoing(
+    args.sources,
+    element,
+    found,
+    droppedOf(removal, at, removed),
+    removedBy,
+    going
+  );
+}
+
+/**
+ * Of `removed` on table `at`, the columns the change drops outright: only such a column takes a
+ * removed plugin's index with it, and one whose type changes stays, with its index.
+ */
+function droppedOf(
+  removal: Removal,
+  at: string,
+  removed: ReadonlySet<string>
+): Set<string> {
+  return new Set(
+    [...(removal.columnsDropped.get(at) ?? [])].filter(column =>
+      removed.has(column)
+    )
+  );
+}
+
+/**
+ * An element standing on a removed column: added to `going` where it goes with the column
+ * (`goingWithRemoved`), otherwise taken, marked where its plugin is gone.
+ */
+async function takenOrGoing(
+  sources: RemovedElementsSources,
+  element: ElementOnTable,
+  found: { taken: Taken; stands?: readonly string[] },
+  removed: ReadonlySet<string>,
+  removedBy: RemovedOwners,
+  going: GoingWithColumn[]
+): Promise<Taken | undefined> {
+  const goes = await goingWithRemoved(
+    sources,
+    element,
+    found.stands,
+    removed,
+    removedBy
+  );
+  if (goes === undefined) {
+    return { ...found.taken, ...goneMark(removedBy, element.owner) };
+  }
+  going.push(goes);
+  return undefined;
+}
+
+/**
+ * The element as one that goes with the removed column it stands on, or none
+ * (`goesWithRemovedColumns`), with whether the database holds it unique.
+ */
+async function goingWithRemoved(
+  sources: RemovedElementsSources,
+  element: ElementOnTable,
+  stands: readonly string[] | undefined,
+  removed: ReadonlySet<string>,
+  removedBy: RemovedOwners
+): Promise<GoingWithColumn | undefined> {
+  if (element.owner.kind !== "plugin") return undefined;
+  if (!goesWithRemovedColumns(element, stands, removed, removedBy)) {
+    return undefined;
+  }
+  const unique = await sources.uniqueIndexNames(element.table);
+  return {
+    table: element.table,
+    name: element.name,
+    plugin: element.owner.id,
+    columns: stands ?? [],
+    unique: [...unique].some(name => fold(name) === fold(element.name)),
+  };
+}
+
+/**
+ * Whether an index standing on `columns` goes with a change that removes the columns `removed`
+ * says: it stands on one of them alone. An index also on another column, removed or kept, does
+ * not; nor does one whose columns cannot be told. The one rule the push's plan and every road's
+ * check of what a change removes read.
+ */
+export function standsOnRemovedColumnAlone(
+  columns: readonly string[] | undefined,
+  removed: (column: string) => boolean
+): boolean {
+  return columns?.length === 1 && removed(columns[0]);
+}
+
+/** `ownerGone` where the owner is a plugin the configuration no longer lists. */
+function goneMark(
+  removedBy: RemovedOwners,
+  owner: SchemaOwner | null
+): { ownerGone?: true } {
+  return removedBy.gone(owner) ? { ownerGone: true } : {};
+}
+
+/**
+ * Whether an element the change would take goes with the column it removes instead: an index of a
+ * plugin no longer in the configuration, standing on one removed column alone, not the plugin's
+ * own (`standsOnRemovedColumnAlone`). Such an index holds no data of its own, and no owner is there
+ * to remove it first. A key or a check, an index also on another column, or one on the plugin's
+ * own column, is still taken.
+ */
+function goesWithRemovedColumns(
+  element: ElementOnTable,
+  stands: readonly string[] | undefined,
+  removed: ReadonlySet<string>,
+  removedBy: RemovedOwners
+): boolean {
+  if (element.kind !== "index" || !removedBy.gone(element.owner)) return false;
+  return standsOnRemovedColumnAlone(
+    stands,
+    column =>
+      removed.has(fold(column)) &&
+      !sameOwner(removedBy.column(element.table, column), element.owner)
+  );
 }
 
 /**
@@ -722,7 +1205,7 @@ async function standsOnRemoved(
   element: ElementOnTable,
   schema: ExtensionSchemaRecord | null,
   removed: ReadonlySet<string>
-): Promise<Taken | undefined> {
+): Promise<{ taken: Taken; stands?: readonly string[] } | undefined> {
   const stands = await columnsOf(
     element,
     schema,
@@ -737,15 +1220,20 @@ async function standsOnRemoved(
       column => fieldOf(args, element.table, column).field ?? []
     );
     return {
-      element,
-      unknownColumns: true,
-      ...(fields.length > 0 ? { field: fields.join('", "') } : {}),
+      taken: {
+        element,
+        unknownColumns: true,
+        ...(fields.length > 0 ? { field: fields.join('", "') } : {}),
+      },
     };
   }
   const column = stands.find(each => removed.has(fold(each)));
   return column === undefined
     ? undefined
-    : { element, column, ...fieldOf(args, element.table, column) };
+    : {
+        taken: { element, column, ...fieldOf(args, element.table, column) },
+        stands,
+      };
 }
 
 /**
@@ -785,6 +1273,8 @@ async function keysTaken(
 interface Removal {
   tablesRemoved: ReadonlySet<string>;
   columnsRemoved: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Of `columnsRemoved`, those the change drops outright (`removalOf`). */
+  columnsDropped: ReadonlyMap<string, ReadonlySet<string>>;
   spellings: ReadonlyMap<string, TableSpellings>;
 }
 
@@ -824,9 +1314,19 @@ async function keysIntoTaken(
     const owner = ownerOfKey(key, known, schema, tables);
     if (!countsKeyOf(owner, removed)) return [];
     const pointed = pointedAt(key, removed);
-    return ownsWhatItPointsAt(owner, target, pointed, removedBy)
-      ? []
-      : [keyTaken(args, key, owner, spelled[0] ?? target, pointed)];
+    if (ownsWhatItPointsAt(owner, target, pointed, removedBy)) return [];
+    const onTable =
+      schema?.owners.get(key.table) ?? tables.get(fold(key.table));
+    return [
+      {
+        ...keyTaken(args, key, owner, spelled[0] ?? target, pointed),
+        ...goneMark(removedBy, owner),
+        // A key on its owner's own table: the app's change does not reach that table.
+        ...(owner?.kind === "plugin" && sameOwner(onTable, owner)
+          ? { onOwnersTable: true as const }
+          : {}),
+      },
+    ];
   });
 }
 
@@ -986,7 +1486,8 @@ export function fieldOfColumn(
 
 /**
  * Refuse, before any statement of a change, what the reconcile of its per-language table would drop
- * where another owner built on it: a removed field's per-language column, or the table itself. The
+ * where another owner built on it: a removed field's per-language column, or the table itself, and on
+ * SQLite a column a removed plugin's index goes with, which the reconcile drops without the index. The
  * reconcile runs once the entity's own table has changed, so its plan's statements are judged here,
  * read as the data-loss consent reads a file's (`fileDeletions`). One judgement for collections,
  * Singles and field groups, each passing the plan its own reconcile runs.
@@ -1013,14 +1514,15 @@ export async function refuseCompanionPlanTakingOthersElements(args: {
       import("../migrate/file-deletions"),
       import("../value-conversion/type-change/field-type-changes"),
     ]);
-  await refuseRemovingOthersElements({
+  const entity = entityLabel(args.kind, args.slug);
+  const going = await refuseRemovingOthersElements({
     deletions: fileDeletions(
       statements,
       dialect,
       await readDeletionFacts(db, dialect, statements)
     ),
     dialect,
-    entity: entityLabel(args.kind, args.slug),
+    entity,
     sources: databaseRemovedElementsSources(args.adapter, dialect),
     fieldOf: (_table, column) =>
       column === undefined
@@ -1031,6 +1533,17 @@ export async function refuseCompanionPlanTakingOthersElements(args: {
             dialect,
             args.kind === "fieldGroup" ? "fieldGroup" : "collection"
           ),
+  });
+  // A removed plugin's index going with a per-language column: the reconcile drops the column
+  // alone, so on SQLite, which refuses that while the index stands, the change is refused here,
+  // before the entity's own table changes.
+  refuseGoingIndexesLeftStanding({
+    dialect,
+    entity,
+    earlier: [],
+    statements,
+    going,
+    next: "Drop that index by hand first, then make the change again.",
   });
 }
 
@@ -1120,7 +1633,19 @@ async function foreignKeyColumns(
 }
 
 /** One taken element as a person reads it. */
-function describeTaken({
+function describeTaken(taken: Taken): string {
+  const said = describeWhatIsTaken(taken);
+  if (taken.ownerGone !== true || taken.element.owner?.kind !== "plugin") {
+    return said;
+  }
+  const plugin = taken.element.owner.id;
+  return taken.onOwnersTable === true
+    ? `${said} The key is on the plugin "${plugin}"'s own table, which is no longer in the configuration, so it cannot go with the app's change.`
+    : `${said} The plugin "${plugin}" is no longer in the configuration, so it cannot remove it first.`;
+}
+
+/** What `describeTaken` says of the element and what takes it. */
+function describeWhatIsTaken({
   element,
   pointsAt,
   field,

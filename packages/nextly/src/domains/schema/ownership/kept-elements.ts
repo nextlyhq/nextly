@@ -37,6 +37,7 @@ import { resolveIndexName } from "../extension/compile";
 import { enumChecks } from "../extension/enum-check";
 import type { ExtensionColumn, SchemaOwner } from "../extension/types";
 import type {
+  IndexSpec,
   NextlySchemaSnapshot,
   Operation,
   TableSpec,
@@ -48,6 +49,10 @@ import {
   ownerRecordKey,
   type OwnerRecord,
 } from "./owner-registry";
+import {
+  standsOnRemovedColumnAlone,
+  type GoingWithColumn,
+} from "./removed-elements";
 
 /** The kinds of element one owner can add to another's table. */
 export type ElementKind = "column" | "index" | "fk" | "check";
@@ -223,6 +228,14 @@ function byName(snapshot: NextlySchemaSnapshot): Map<string, TableSpec> {
  *
  * A dimension the desired table does not track (`undefined`) plans no drop,
  * so nothing in it needs keeping.
+ *
+ * An index that stands on one column the desired state no longer has, alone,
+ * is not kept: it goes with the column another owner's change removes, which
+ * `removed-elements.ts` allows and names. One that also stands on another
+ * column is kept, and the change that would take its column is refused
+ * (`refuseChangesToKeptElements`). Where the answers to the push's questions
+ * rename that column instead, the index is kept after all
+ * (`keptThroughRenames`).
  */
 export function keptElements(input: {
   rows: readonly OwnerRecord[];
@@ -232,7 +245,7 @@ export function keptElements(input: {
 }): KeptElement[] {
   const live = byName(input.live);
   const desired = byName(input.desired);
-  return removedOwnersElements(input.rows, input.declaring)
+  const kept = removedOwnersElements(input.rows, input.declaring)
     .filter(element => {
       const desiredTable = desired.get(element.table.toLowerCase());
       const wanted = elementsOf(desiredTable, element.kind);
@@ -246,6 +259,47 @@ export function keptElements(input: {
       ...element,
       table: desired.get(element.table.toLowerCase())?.name ?? element.table,
     }));
+  return kept.filter(
+    element =>
+      element.kind !== "index" ||
+      !goesWithItsColumns(
+        live.get(element.table.toLowerCase()),
+        desired.get(element.table.toLowerCase()),
+        kept,
+        element.name
+      )
+  );
+}
+
+/**
+ * Whether a kept index stands on one column the desired table no longer has and the push does not
+ * keep, alone: the database drops it with that column.
+ */
+function goesWithItsColumns(
+  liveTable: TableSpec | undefined,
+  desiredTable: TableSpec | undefined,
+  kept: readonly KeptElement[],
+  index: string
+): boolean {
+  const columns = liveTable?.indexes?.find(
+    each => each.name === index
+  )?.columns;
+  const staying = new Set(
+    [
+      ...(desiredTable?.columns ?? []).map(column => column.name),
+      ...kept
+        .filter(
+          element =>
+            element.kind === "column" &&
+            element.table.toLowerCase() === desiredTable?.name.toLowerCase()
+        )
+        .map(element => element.name),
+    ].map(name => name.toLowerCase())
+  );
+  return standsOnRemovedColumnAlone(
+    columns,
+    column => !staying.has(column.toLowerCase())
+  );
 }
 
 /**
@@ -444,15 +498,21 @@ export function refuseChangesToKeptElements(input: {
 }): void {
   refusePlannedChanges(
     input.operations,
-    removedOwnersElements(input.rows, input.declaring)
+    removedOwnersElements(input.rows, input.declaring),
+    input.live
   );
   refuseKeptOverDroppedColumns(input.operations, input.kept, input.live);
 }
 
-/** Refuse an operation that changes one of `removed`. */
+/**
+ * Refuse an operation that changes one of `removed`. The drop of an index that stands on one column
+ * the same push drops, alone, is not refused: it goes with it (`keptElements`), and the push's check
+ * of what it removes names it (`removed-elements.ts`).
+ */
 function refusePlannedChanges(
   operations: readonly Operation[],
-  removed: readonly KeptElement[]
+  removed: readonly KeptElement[],
+  liveSnapshot: NextlySchemaSnapshot
 ): void {
   if (removed.length === 0) return;
   const key = (table: string, kind: ElementKind, name: string) =>
@@ -460,12 +520,188 @@ function refusePlannedChanges(
   const owners = new Map(
     removed.map(e => [key(e.table, e.kind, e.name), e.ownerId])
   );
+  const live = byName(liveSnapshot);
+  const dropped = droppedColumnsOf(operations);
   for (const op of operations) {
     const change = changeOf(op);
     if (change === undefined) continue;
     const owner = owners.get(key(change.table, change.kind, change.name));
-    if (owner !== undefined) throw keptElementRefusal(change, owner);
+    if (owner === undefined) continue;
+    if (
+      change.kind === "index" &&
+      change.act === "drop" &&
+      goesWithDroppedColumns(
+        live.get(change.table.toLowerCase()),
+        change.name,
+        dropped.get(change.table.toLowerCase())
+      )
+    ) {
+      continue;
+    }
+    throw keptElementRefusal(change, owner);
   }
+}
+
+/**
+ * The indexes of plugins the configuration no longer lists that a push drops with the column each
+ * stands on alone (`goesWithDroppedColumns`): what its data-loss question names beside the column.
+ */
+export function indexesGoingWithDrops(input: {
+  operations: readonly Operation[];
+  rows: readonly OwnerRecord[];
+  declaring: ReadonlySet<string>;
+  live: NextlySchemaSnapshot;
+}): GoingWithColumn[] {
+  const removed = removedOwnersElements(input.rows, input.declaring);
+  const live = byName(input.live);
+  const dropped = droppedColumnsOf(input.operations);
+  return input.operations.flatMap(op => {
+    if (op.type !== "drop_index") return [];
+    const name = op.index.name;
+    const owner = removed.find(
+      element =>
+        element.kind === "index" &&
+        element.name === name &&
+        element.table.toLowerCase() === op.tableName.toLowerCase()
+    );
+    const table = live.get(op.tableName.toLowerCase());
+    if (
+      owner === undefined ||
+      !goesWithDroppedColumns(
+        table,
+        name,
+        dropped.get(op.tableName.toLowerCase())
+      )
+    ) {
+      return [];
+    }
+    const index = table?.indexes?.find(each => each.name === name);
+    return [
+      {
+        table: op.tableName,
+        name,
+        plugin: owner.ownerId,
+        columns: [...(index?.columns ?? [])],
+        unique: index?.unique === true,
+      },
+    ];
+  });
+}
+
+/** The columns `operations` drop, lower-cased, by lower-cased table. */
+function droppedColumnsOf(
+  operations: readonly Operation[]
+): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const op of operations) {
+    if (op.type !== "drop_column") continue;
+    const table = op.tableName.toLowerCase();
+    out.set(
+      table,
+      (out.get(table) ?? new Set()).add(op.columnName.toLowerCase())
+    );
+  }
+  return out;
+}
+
+/** Whether the live index stands on one column in `dropped`, alone (`standsOnRemovedColumnAlone`). */
+function goesWithDroppedColumns(
+  table: TableSpec | undefined,
+  index: string,
+  dropped: ReadonlySet<string> | undefined
+): boolean {
+  return standsOnRemovedColumnAlone(
+    table?.indexes?.find(each => each.name === index)?.columns,
+    column => dropped?.has(column.toLowerCase()) === true
+  );
+}
+
+/**
+ * The answered plan, and the state it leads to, with each index of a plugin no longer in the
+ * configuration kept where the answers renamed its column rather than dropping it.
+ *
+ * The plan before the answers drops such an index with its column (`keptElements`): the desired
+ * state no longer has the column under its old name. An answer that renames the column keeps it
+ * and its values, and the index follows the column through the rename on every dialect, so its drop
+ * is taken out of the plan and the index is kept in the desired state on the column's new name. An
+ * index whose column the answered plan still drops goes with it.
+ */
+export function keptThroughRenames(input: {
+  operations: readonly Operation[];
+  desired: NextlySchemaSnapshot;
+  /** The owner rows and the owners still declaring, or none where the push read no record. */
+  owners: Pick<PushElementOwners, "rows" | "declaring"> | undefined;
+  live: NextlySchemaSnapshot;
+}): { operations: Operation[]; desired: NextlySchemaSnapshot } {
+  const removed =
+    input.owners === undefined
+      ? []
+      : removedOwnersElements(input.owners.rows, input.owners.declaring);
+  const live = byName(input.live);
+  const dropped = droppedColumnsOf(input.operations);
+  const keptIndexes = new Map<string, IndexSpec[]>();
+  const operations = input.operations.filter(op => {
+    if (op.type !== "drop_index") return true;
+    const table = op.tableName.toLowerCase();
+    const departed = removed.some(
+      element =>
+        element.kind === "index" &&
+        element.name === op.index.name &&
+        element.table.toLowerCase() === table
+    );
+    const liveIndex = live
+      .get(table)
+      ?.indexes?.find(each => each.name === op.index.name);
+    if (
+      !departed ||
+      liveIndex === undefined ||
+      goesWithDroppedColumns(live.get(table), op.index.name, dropped.get(table))
+    ) {
+      return true;
+    }
+    const renamed = renamesOn(input.operations, table);
+    keptIndexes.set(table, [
+      ...(keptIndexes.get(table) ?? []),
+      {
+        ...liveIndex,
+        columns: liveIndex.columns.map(
+          column => renamed.get(column.toLowerCase()) ?? column
+        ),
+      },
+    ]);
+    return false;
+  });
+  if (keptIndexes.size === 0) {
+    return { operations: [...input.operations], desired: input.desired };
+  }
+  return {
+    operations,
+    desired: {
+      ...input.desired,
+      tables: input.desired.tables.map(table => {
+        const adding = (keptIndexes.get(table.name.toLowerCase()) ?? []).filter(
+          index => !(table.indexes ?? []).some(each => each.name === index.name)
+        );
+        return adding.length === 0
+          ? table
+          : { ...table, indexes: [...(table.indexes ?? []), ...adding] };
+      }),
+    },
+  };
+}
+
+/** The columns `operations` rename on `table` (lower-cased), from their old name to their new. */
+function renamesOn(
+  operations: readonly Operation[],
+  table: string
+): Map<string, string> {
+  return new Map(
+    operations.flatMap(op =>
+      op.type === "rename_column" && op.tableName.toLowerCase() === table
+        ? [[op.fromColumn.toLowerCase(), op.toColumn] as const]
+        : []
+    )
+  );
 }
 
 /**

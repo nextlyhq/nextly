@@ -115,6 +115,7 @@ import { coveredEntity, type CoveredEntity } from "../migrate/entity-coverage";
 import { mergedBy } from "../migrate/history-line";
 import { compareMigrationBaseNames } from "../migrate/migration-order";
 import { storedNamesDroppedIn } from "../migrate/stored-names";
+import type { GoingWithColumn } from "../ownership/removed-elements";
 import {
   nothingToWrite,
   pendingChangesOf,
@@ -215,6 +216,7 @@ import {
   migrationBaseName,
   slugify,
 } from "./format-file";
+import { goingIndexStatements } from "./going-index-drops";
 import { withIndexesLiftedForTextWidenings } from "./indexed-text-widening";
 import {
   leftoverUniqueStatements,
@@ -600,8 +602,14 @@ export interface GenerateArgs {
    * says; it throws to refuse, and nothing is written. Not called when nothing is deleted. Without
    * it (a Schema Builder save, which confirms its deletions in its own review) the file is written
    * with its destructive mark.
+   *
+   * It answers with the indexes of plugins no longer in the configuration that go with a column the
+   * plan removes (`refuseRemovingOthersElements`): the file drops each the history does not record
+   * before its own statements, and makes it again on the way down (`going-index-drops.ts`).
    */
-  judgeDeletions?: (deletions: readonly Deletion[]) => Promise<void>;
+  judgeDeletions?: (
+    deletions: readonly Deletion[]
+  ) => Promise<readonly GoingWithColumn[] | void>;
 }
 
 /** A translation-table migration file a run writes beside the main one, by what it is for. */
@@ -1695,7 +1703,12 @@ export async function generateMigration(
     args.dialect
   );
   const added = args.appendedStatements;
+  // Where the file's own statements start, once the caller's first statements and the companion
+  // guards below lead it: an index that goes with a column is dropped there, after every check that
+  // can stop the file and before the column's drop.
+  let ownStatementsAt = 0;
   if (added !== undefined) {
+    ownStatementsAt += added.up.first.length;
     sqlStatements.unshift(...added.up.first);
     sqlStatements.push(...added.up.last);
     downSqlStatements.unshift(...added.down.first);
@@ -1724,6 +1737,7 @@ export async function generateMigration(
     previous: previous === null ? null : previous.data.entities,
     dialect: args.dialect,
   });
+  ownStatementsAt += companionSwitches.up.guards.length;
   sqlStatements.unshift(...companionSwitches.up.guards);
   sqlStatements.push(...companionSwitches.up.rest);
   downSqlStatements.unshift(...companionSwitches.down.guards);
@@ -2009,7 +2023,19 @@ export async function generateMigration(
       )
     )
   );
-  if (judged.all.length > 0) await args.judgeDeletions?.(judged.all);
+  if (judged.all.length > 0) {
+    const going = await args.judgeDeletions?.(judged.all);
+    // Each removed plugin's index that goes with a column and that the history does not record is
+    // dropped before the file's own statements, and made again last on the way down.
+    const drops = goingIndexStatements({
+      going: going ?? [],
+      previous: previousSnapshot,
+      dialect: args.dialect,
+      tablesBefore: previousSnapshot.tables,
+    });
+    sqlStatements.splice(ownStatementsAt, 0, ...drops.up);
+    downSqlStatements.push(...drops.down);
+  }
 
   const sqlContent = formatMigrationFile({
     name: args.name,

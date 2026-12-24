@@ -5,7 +5,9 @@
  * statement, so the column, the index and the record of applied files stay as they were. A run of
  * several files is judged before the first of them, so a refused file leaves none applied. Each
  * refusal names the field, the plugin, the index and its table. Where `migrate:create` finds no
- * database to read, it writes the file and says it was not checked there.
+ * database to read, it writes the file and says it was not checked there. The plugin is listed in
+ * the configuration; the index of one no longer listed that stands on the removed field's column
+ * alone goes with it instead, named in the consent (the last cases).
  *
  * So is moving that field into a group, on both storage layouts, and turning translation on where it
  * moves the field's column (the earlier layout: on per-language storage a text field's column is the
@@ -42,6 +44,7 @@ import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { runDbSync } from "../../../../cli/commands/db-sync";
 import { runMigrate } from "../../../../cli/commands/migrate";
 import { runMigrateCreate } from "../../../../cli/commands/migrate-create";
+import { runMigrateDown } from "../../../../cli/commands/migrate-down";
 import type { CommandContext } from "../../../../cli/program";
 import type { mergeSetupResultIntoConfig as MergeSetupResultIntoConfig } from "../../../../cli/utils/config-loader";
 import { createLogger } from "../../../../cli/utils/logger";
@@ -63,7 +66,10 @@ import {
 } from "../../../../plugins/test-nextly";
 import { _resetEnvCache } from "../../../../shared/lib/env";
 import { companionTableOf } from "../../../i18n/migration/derive-companion-spec";
-import { setPerLanguageStorage } from "../../../i18n/per-language-storage";
+import {
+  _resetPerLanguageStorage,
+  setPerLanguageStorage,
+} from "../../../i18n/per-language-storage";
 import { col } from "../../extension/dsl";
 import { fieldGroupTableNameFor } from "../../../field-groups/services/field-group-storage-names";
 import { setNonInteractive } from "../../migrate/can-prompt";
@@ -112,12 +118,24 @@ const INDEX = "mko_code_idx";
 /** The consent to delete what the change deletes, as `--accept-data-loss` alone gives it. */
 const CONSENT = { acceptDataLoss: true };
 
+/**
+ * The plugin whose index the cases build on the app's tables by hand, listed in the configuration:
+ * what it built there is another owner's, which a change of the app's never takes. A plugin no
+ * longer listed is the last cases'.
+ */
+const present = definePlugin({
+  name: PLUGIN,
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+});
+
 const GROUP = "mko_cards";
 const GROUP_TABLE = fieldGroupTableNameFor("current", GROUP);
 
 /** The app's configuration with a field group whose `rank` field is there or not. */
 const groupConfigWith = (withRank: boolean) =>
   defineConfig({
+    plugins: [present],
     fieldGroups: [
       defineFieldGroup({
         slug: GROUP,
@@ -143,6 +161,7 @@ const groupConfigWith = (withRank: boolean) =>
 /** The app's configuration, with `code` or without it, and with an unrelated `extra` or without. */
 const configWith = (withCode: boolean, withExtra = false) =>
   defineConfig({
+    plugins: [present],
     collections: [
       defineCollection({
         slug: SLUG,
@@ -377,12 +396,15 @@ const shaped = (
     required?: readonly string[];
     /** A field of the app's own, named as the plugin's column is. */
     ownMarker?: boolean;
+    /** The plugin taken out of the configuration. */
+    departed?: boolean;
   },
   type: typeof number | typeof text = number
 ) => {
   const all = ["code", "extra"].filter(name => !shape.without?.includes(name));
   const inside = all.filter(name => shape.inGroup?.includes(name));
   return defineConfig({
+    plugins: shape.departed === true ? [] : [present],
     localization: { locales: ["en", "es"], defaultLocale: "en" },
     collections: [
       defineCollection({
@@ -599,6 +621,17 @@ describe.each(getConfiguredTestDialects())(
       return { code, said: said.join("\n") };
     }
 
+    /** `nextly migrate:down` with `config`: its exit code and what it said. */
+    async function migrateDown(config: unknown) {
+      state.config = config;
+      tick();
+      const { context, said } = command();
+      const code = await run(said, () =>
+        runMigrateDown({ cwd: state.dir, ...CONSENT }, context)
+      );
+      return { code, said: said.join("\n") };
+    }
+
     /** A command that went through; one that did not is told with what it said. */
     function wentThrough(ran: { code: number | undefined; said: string }) {
       expect(ran.code, ran.said).toBe(undefined);
@@ -659,7 +692,8 @@ describe.each(getConfiguredTestDialects())(
     async function buildIndex(
       url: string,
       column = "code",
-      main = TABLE
+      main = TABLE,
+      name = INDEX
     ): Promise<string> {
       const snapshot = await snapshotOf(url, [main, companionTableOf(main)]);
       const table = snapshot.tables.find(each =>
@@ -678,7 +712,7 @@ describe.each(getConfiguredTestDialects())(
       const prefix = dialect === "mysql" && isText ? "(64)" : "";
       await on(url, async adapter => {
         await adapter.executeQuery(
-          `CREATE INDEX ${q(INDEX)} ON ${q(table)} (${q(column)}${prefix})`
+          `CREATE INDEX ${q(name)} ON ${q(table)} (${q(column)}${prefix})`
         );
         await new SchemaOwnersRepository(adapter.getDrizzle(), dialect).upsert(
           ownerRowsToRecord(
@@ -686,7 +720,7 @@ describe.each(getConfiguredTestDialects())(
               {
                 table,
                 elementKind: "index",
-                elementName: INDEX,
+                elementName: name,
                 owner: { kind: "plugin", id: PLUGIN },
               },
             ],
@@ -1029,7 +1063,7 @@ describe.each(getConfiguredTestDialects())(
       // and the part is judged as drift; a plugin no longer configured is refused before that.
       const configured = (config: ReturnType<typeof shaped>) =>
         options.pluginConfigured === false
-          ? config
+          ? { ...config, plugins: [] }
           : { ...config, plugins: [stoppedDeclaring] };
       const url = await emptyDatabase();
       use(url);
@@ -1468,36 +1502,49 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
-    it("migrate:create refuses removing a field a removed plugin's index stands on, put there by migrate alone, writing nothing", async () => {
+    /** The consent's listing names the index with the column it goes with, and its plugin. */
+    function expectNamesTheIndexGoing(said: string): void {
+      expect(said).toContain(
+        `also removes the index "${DECLARED_INDEX}" that the plugin "${PLUGIN}" added to ${TABLE}, whose plugin is no longer in the configuration`
+      );
+    }
+
+    it("migrate:create and nextly migrate take a removed plugin's index with the field it alone stands on, put there by migrate alone, naming it in the consent", async () => {
       const url = await emptyDatabase();
       use(url);
-      // The control: the plugin's index is made by the app's migration, which records no row for it.
+      // The control: the plugin's index is made by the app's migration, and recorded as the plugin's.
       wentThrough(await migrateCreate("add_posts", pluggedWith(true, true)));
       wentThrough(await migrate(pluggedWith(true, true)));
       expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
-      const written = files();
 
       const created = await migrateCreate(
         "remove_code",
         pluggedWith(false, false)
       );
+      wentThrough(created);
+      expectNamesTheIndexGoing(created.said);
+      const migrated = await migrate(pluggedWith(false, false));
+      wentThrough(migrated);
+      expectNamesTheIndexGoing(migrated.said);
 
-      expect(created.code, created.said).not.toBe(undefined);
-      for (const part of ["code", PLUGIN, DECLARED_INDEX, TABLE]) {
-        expect(created.said).toContain(part);
-      }
-      expect(files()).toEqual(written);
-      expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
+      const after = await shapeOf(url, TABLE);
+      expect(after.columns).not.toContain("code");
+      expect(after.indexes).not.toContain(DECLARED_INDEX);
+      // Its record goes with it.
+      expect(
+        (await pluginRows(url)).filter(
+          row => row.elementName === DECLARED_INDEX
+        )
+      ).toEqual([]);
     });
 
-    it("nextly migrate refuses a file, written where no database was read, that drops a removed plugin's index with the field it stands on, changing nothing", async () => {
+    it("nextly migrate applies a file, written where no database was read, that drops a removed plugin's index with the field it alone stands on, naming it in the consent", async () => {
       const url = await emptyDatabase();
       use(url);
       wentThrough(await migrateCreate("add_posts", pluggedWith(true, true)));
       wentThrough(await migrate(pluggedWith(true, true)));
-      const before = await shapeOf(url, TABLE);
       // The control: the index is there, made by the app's migration alone.
-      expect(before.indexes).toContain(DECLARED_INDEX);
+      expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
 
       use(absentDatabase());
       wentThrough(
@@ -1506,11 +1553,223 @@ describe.each(getConfiguredTestDialects())(
       use(url);
       const ran = await migrate(pluggedWith(false, false));
 
-      expect(ran.code, ran.said).toBe(1);
-      for (const part of ["code", PLUGIN, DECLARED_INDEX, TABLE]) {
-        expect(ran.said).toContain(part);
+      wentThrough(ran);
+      expectNamesTheIndexGoing(ran.said);
+      const after = await shapeOf(url, TABLE);
+      expect(after.columns).not.toContain("code");
+      expect(after.indexes).not.toContain(DECLARED_INDEX);
+    });
+
+    /** The consent's listing names the index `buildIndex` made, going with the column. */
+    const namesBuiltIndexGoing = (said: string) =>
+      expect(said).toContain(
+        `also removes the index "${INDEX}" that the plugin "${PLUGIN}" added to ${TABLE}, whose plugin is no longer in the configuration`
+      );
+
+    it("migrate:create drops a removed plugin's index its history does not record before the field's column, and the file runs where the index stands and where it does not", async () => {
+      // The layout every installation runs, whatever an earlier case of this file set.
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({})));
+      wentThrough(await migrate(shaped({})));
+      // The control: a development push made the index and recorded it; the history does not hold it.
+      await buildIndex(url);
+      expect((await shapeOf(url, TABLE)).indexes).toContain(INDEX);
+      const removed = shaped({ without: ["code"], departed: true });
+
+      const created = await migrateCreate("remove_code", removed);
+      wentThrough(created);
+      namesBuiltIndexGoing(created.said);
+      const migrated = await migrate(removed);
+      wentThrough(migrated);
+      namesBuiltIndexGoing(migrated.said);
+      const after = await shapeOf(url, TABLE);
+      expect(after.columns).not.toContain("code");
+      expect(after.indexes).not.toContain(INDEX);
+
+      // A second database with the same history never had the index: the file runs there too.
+      const second =
+        dialect === "sqlite"
+          ? `file:${join(state.dir, "second.db")}`
+          : await emptyDatabase();
+      use(second);
+      wentThrough(await migrate(removed));
+      expect((await shapeOf(second, TABLE)).columns).not.toContain("code");
+    });
+
+    it("nextly migrate, on SQLite, refuses before its first file a file written where no database was read that leaves standing the index its history does not record; elsewhere the column takes it", async () => {
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({})));
+      wentThrough(await migrate(shaped({})));
+      await buildIndex(url);
+      // Two pending files written where no database could be read: an earlier one removing
+      // `extra`, then the one removing `code`, which knows nothing of the index.
+      use(absentDatabase());
+      const withoutExtra = shaped({ without: ["extra"], departed: true });
+      const withoutBoth = shaped({
+        without: ["extra", "code"],
+        departed: true,
+      });
+      wentThrough(await migrateCreate("remove_extra", withoutExtra));
+      wentThrough(await migrateCreate("remove_code", withoutBoth));
+      use(url);
+
+      const ran = await migrate(withoutBoth);
+
+      const after = await shapeOf(url, TABLE);
+      if (dialect === "sqlite") {
+        expect(ran.code, ran.said).toBe(1);
+        expect(ran.said).toContain(INDEX);
+        expect(ran.said).toContain("nothing drops the index before the column");
+        // A refusal the CLI names, not an error it did not expect.
+        expect(ran.said).toContain("FOREIGN_ELEMENT_REMOVED");
+        // Nothing ran, the earlier file included.
+        expect(after.columns).toContain("extra");
+        expect(after.columns).toContain("code");
+        expect(after.indexes).toContain(INDEX);
+      } else {
+        wentThrough(ran);
+        expect(after.columns).not.toContain("code");
+        expect(after.indexes).not.toContain(INDEX);
       }
+    });
+
+    it("nextly migrate applies, on every dialect, an earlier pending file dropping the plugin's index and a later one, written where no database was read, removing its column", async () => {
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", pluggedWith(true, true)));
+      wentThrough(await migrate(pluggedWith(true, true)));
+      expect((await shapeOf(url, TABLE)).indexes).toContain(DECLARED_INDEX);
+      // The plugin's next version, still configured, stops declaring its index: its own removal.
+      const stopped = defineConfig({
+        plugins: [stoppedDeclaring],
+        collections: [
+          defineCollection({
+            slug: SLUG,
+            access: { read: () => true },
+            fields: [text({ name: "title" }), number({ name: "code" })],
+          }),
+        ],
+        db: { migrationsDir: "./migrations" },
+      });
+      wentThrough(await migrateCreate("drop_plugin_index", stopped));
+      // Then the plugin is taken out and `code` removed, written where no database could be read.
+      use(absentDatabase());
+      wentThrough(
+        await migrateCreate("remove_code", pluggedWith(false, false))
+      );
+      use(url);
+
+      // The earlier file drops the index before the later one drops its column.
+      const ran = await migrate(pluggedWith(false, false));
+
+      wentThrough(ran);
+      const after = await shapeOf(url, TABLE);
+      expect(after.columns).not.toContain("code");
+      expect(after.indexes).not.toContain(DECLARED_INDEX);
+    });
+
+    it("nextly migrate applies, rolls back and applies again a file dropping a removed plugin's index its history does not record with its field", async () => {
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({})));
+      wentThrough(await migrate(shaped({})));
+      // A development push made the plugin's index on `code`, recorded as the plugin's, under a
+      // name of the form Nextly gives its own indexes, which the drift check compares.
+      const managed = "idx_dc_mko_posts_code";
+      await buildIndex(url, "code", TABLE, managed);
+      const removed = shaped({ without: ["code"], departed: true });
+      wentThrough(await migrateCreate("remove_code", removed));
+      const indexRows = async () =>
+        (await pluginRows(url)).filter(row => row.elementName === managed);
+
+      // UP: the column and the index go, and so does the index's row.
+      wentThrough(await migrate(removed));
+      let shape = await shapeOf(url, TABLE);
+      expect(shape.columns).not.toContain("code");
+      expect(shape.indexes).not.toContain(managed);
+      expect(await indexRows()).toEqual([]);
+
+      // DOWN: the column comes back, and the file makes the index again; no row names it.
+      wentThrough(await migrateDown(removed));
+      shape = await shapeOf(url, TABLE);
+      expect(shape.columns).toContain("code");
+      expect(shape.indexes).toContain(managed);
+      expect(await indexRows()).toEqual([]);
+
+      // UP again: the file drops the index it made again, and the column, as the first time.
+      wentThrough(await migrate(removed));
+      shape = await shapeOf(url, TABLE);
+      expect(shape.columns).not.toContain("code");
+      expect(shape.indexes).not.toContain(managed);
+      expect(await indexRows()).toEqual([]);
+    });
+
+    it("migrate:create refuses changing the type of a field a removed plugin's index stands on, the column staying, writing nothing", async () => {
+      // The earlier layout, where a text field's column is on the collection's own table.
+      setPerLanguageStorage(false);
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({}, text)));
+      await applied(url, true, await migrate(shaped({}, text)));
+      // A development push made the plugin's index on `code`, which the history does not record.
+      const table = await buildIndex(url);
+      expect(table).toBe(TABLE);
+      const before = await shapeOf(url, TABLE);
+      const written = files();
+
+      // `code` becomes a number: its text values may not all convert, and the column stays.
+      const created = await migrateCreate(
+        "retype_code",
+        shaped({ departed: true })
+      );
+
+      expect(created.code, created.said).not.toBe(undefined);
+      expect(created.said).toContain(INDEX);
+      expect(created.said).not.toContain("also removes the index");
+      expect(files()).toEqual(written);
       expect(await shapeOf(url, TABLE)).toEqual(before);
+      _resetPerLanguageStorage();
+    });
+
+    it("migrate:create turns translation on where it moves a field's column a removed plugin's index stands on, dropping the index first", async () => {
+      setPerLanguageStorage(false);
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({}, text)));
+      await applied(url, true, await migrate(shaped({}, text)));
+      const table = await buildIndex(url);
+      expect(table).toBe(TABLE);
+      const translated = shaped({ localized: true, departed: true }, text);
+
+      const written = files();
+      const created = await migrateCreate("translate_posts", translated);
+      wentThrough(created);
+      namesBuiltIndexGoing(created.said);
+
+      // The files this run wrote, in the order they run: the index is dropped before the column
+      // `code` leaves the collection's table, which SQLite refuses while an index stands on it.
+      const up = files()
+        .filter(name => !written.includes(name))
+        .sort()
+        .map(
+          name =>
+            readFileSync(join(state.dir, "migrations", name), "utf-8").split(
+              "-- DOWN"
+            )[0]
+        )
+        .join("\n");
+      const dropsIndex = up.search(new RegExp(`DROP INDEX[^;]*${INDEX}`));
+      const dropsColumn = up.search(/DROP COLUMN [`"]?code[`"]?/);
+      expect(dropsColumn, up).toBeGreaterThanOrEqual(0);
+      expect(dropsIndex, up).toBeGreaterThanOrEqual(0);
+      expect(dropsIndex, up).toBeLessThan(dropsColumn);
+      _resetPerLanguageStorage();
     });
 
     it("nextly migrate records the parts its committed files made when a later file fails, so a push keeps them once the plugin is gone", async () => {

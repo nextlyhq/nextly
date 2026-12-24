@@ -21,11 +21,19 @@
  *   the snapshot does not, and a table the file renames or drops takes its elements with it, where
  *   its rows no longer name them.
  * - No statement of the file names it: a file written by hand that drops or renames it is judged whole.
+ *   One exception: an index on a column the file removes, alone, that the file drops only by the
+ *   statements a generated file drops such an index with, where the history does not record it
+ *   (`going-index-drops.ts`). The index goes with its column, as `nextly migrate`'s check of what a
+ *   file removes allows (`removed-elements.ts`); the file's snapshots describe neither, so the
+ *   database that holds it, and one that does not, both stand where the file's history says.
+ *   Such an index is left out with no owner row too: the file's DOWN makes it again once its column
+ *   is back, without the row the UP retired, and the file applied again drops it as before.
  *
  * @module domains/schema/ownership/recorded-drift
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { guardedIndexDropStatements } from "../migrate-create/leftover-unique-indexes";
 import type { NextlySchemaSnapshot, TableSpec } from "../pipeline/diff/types";
 import { rebuiltTableNames } from "../pipeline/filter-unsafe-statements";
 
@@ -88,6 +96,66 @@ function describes(
   );
 }
 
+/** A statement as a file holds it, for comparing one with another: trimmed, without its `;`. */
+function statementText(statement: string): string {
+  return statement.trim().replace(/;\s*$/, "");
+}
+
+/** The columns of `table` that `snapshot` describes, folded. */
+function columnsIn(snapshot: NextlySchemaSnapshot, table: string): Set<string> {
+  const found = snapshot.tables.find(
+    each => folded(each.name) === folded(table)
+  );
+  return new Set((found?.columns ?? []).map(column => folded(column.name)));
+}
+
+/**
+ * Whether the file drops a plugin's index only as a generated file drops one that goes with the
+ * column it alone stands on (`goingIndexStatements`): the live index stands on one column, which
+ * the file's snapshot before describes and its snapshot after does not, and every statement naming
+ * the index is one of those that drop it, unique or not, with at least one there.
+ */
+function droppedWithItsColumn(args: {
+  table: TableSpec;
+  element: { kind: ElementKind; name: string };
+  before: NextlySchemaSnapshot;
+  target: NextlySchemaSnapshot;
+  statements: readonly string[];
+  dialect: SupportedDialect;
+}): boolean {
+  const { table, element, dialect } = args;
+  if (element.kind !== "index") return false;
+  const index = table.indexes?.find(each => each.name === element.name);
+  const column = index?.columns.length === 1 ? index.columns[0] : undefined;
+  if (index === undefined || column === undefined) return false;
+  if (
+    !columnsIn(args.before, table.name).has(folded(column)) ||
+    columnsIn(args.target, table.name).has(folded(column))
+  ) {
+    return false;
+  }
+  const drops = new Set(
+    [true, false]
+      .flatMap(unique =>
+        guardedIndexDropStatements(dialect, table.name, {
+          ...index,
+          unique,
+        })
+      )
+      .flatMap(statement => statement.split(/;\s+/))
+      .map(statementText)
+  );
+  // At least one statement drops it, and every statement naming it is such a drop: a file that only
+  // drops the column leaves the index standing, so it is compared.
+  const naming = args.statements.filter(statement =>
+    namesIdentifier([statement], element.name)
+  );
+  return (
+    naming.length > 0 &&
+    naming.every(statement => drops.has(statementText(statement)))
+  );
+}
+
 /**
  * `live` without the elements the owner record says a plugin built there and the file leaves alone
  * (see the module).
@@ -120,12 +188,38 @@ export function withoutRecordedPluginElements(args: {
       if (rebuilt.has(folded(table.name)) || !described(table.name)) {
         return table;
       }
-      const recorded = pluginElementsOn(table.name, rows).filter(
-        element =>
-          ![before, target].some(side =>
-            describes(side, table.name, element)
-          ) && !namesIdentifier(statements, element.name)
-      );
+      const undescribed = (element: { kind: ElementKind; name: string }) =>
+        ![before, target].some(side => describes(side, table.name, element));
+      const dropsAsGenerated = (element: { kind: ElementKind; name: string }) =>
+        droppedWithItsColumn({
+          table,
+          element,
+          before,
+          target,
+          statements,
+          dialect,
+        });
+      const owned = pluginElementsOn(table.name, rows);
+      const recorded = [
+        ...owned.filter(
+          element =>
+            undescribed(element) &&
+            (!namesIdentifier(statements, element.name) ||
+              dropsAsGenerated(element))
+        ),
+        // An index the file drops as a generated file drops one going with its column, whose row
+        // is gone: a run of the file's DOWN made it again without the row the UP retired.
+        ...(table.indexes ?? [])
+          .map(index => ({ kind: "index" as const, name: index.name }))
+          .filter(
+            element =>
+              !owned.some(
+                each => each.kind === "index" && each.name === element.name
+              ) &&
+              undescribed(element) &&
+              dropsAsGenerated(element)
+          ),
+      ];
       if (recorded.length === 0) return table;
       return tableWithout(table, (kind, element) =>
         recorded.some(each => each.kind === kind && each.name === element.name)
