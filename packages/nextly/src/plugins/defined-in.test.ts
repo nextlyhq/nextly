@@ -10,10 +10,10 @@
  * process formats as empty), one that throws where traces are off (every
  * `definePlugin` call fails), and one keyed by a property any code can set.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { definePlugin } from "./define-plugin";
-import { callerFileOf, definedIn } from "./defined-in";
+import { callerFileOf, definedIn, withDefinedIn } from "./defined-in";
 
 const originalPrepare = Error.prepareStackTrace;
 const originalLimit = Error.stackTraceLimit;
@@ -75,5 +75,23 @@ describe("the file that defined a plugin", () => {
       [Symbol("nextly.plugin.definedIn")]: "/somewhere/else.js",
     };
     expect(definedIn(forged)).toBeUndefined();
+  });
+
+  it("is read by another copy of this module, as when a bundler loads core in two server module graphs", async () => {
+    // Next.js and Turbopack can evaluate core once per server module graph:
+    // the config's `definePlugin` may mark a definition in one copy while
+    // the email check reads it in another.
+    vi.resetModules();
+    const other = await import("./defined-in");
+    const marked = other.withDefinedIn(
+      { name: "acme-other-copy" },
+      "/app/node_modules/@nextlyhq/plugin-x/dist/index.js"
+    );
+    expect(definedIn(marked)).toBe(
+      "/app/node_modules/@nextlyhq/plugin-x/dist/index.js"
+    );
+    expect(
+      other.definedIn(withDefinedIn({ name: "acme-this-copy" }, undefined))
+    ).toBeNull();
   });
 });

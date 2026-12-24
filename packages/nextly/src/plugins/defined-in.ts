@@ -8,18 +8,26 @@
  * with null where it read none (stack traces off), so a definition built any
  * other way is told apart: it carries no mark at all.
  *
- * Kept under a symbol of this module's own, as an enumerable property, so a
- * spread copy of a definition (a rename, a plugin's own wrapper, core's plain
- * copies) carries it. What it guards against is a claim made by accident or
- * naively: a plugin that names itself after a package it is not, or skips
- * `definePlugin`. It is not proof against code that sets out to forge it:
- * code running in the same process can lift the symbol from any definition
- * and copy a mark from it.
+ * Kept under a symbol from the global registry (`Symbol.for`), as an
+ * enumerable property, so a spread copy of a definition (a rename, a plugin's
+ * own wrapper, core's plain copies) carries it, and every copy of this module
+ * reads the same mark: Next.js and Turbopack can evaluate core once per server
+ * module graph, so the config's `definePlugin` may mark a definition in one
+ * copy while the email check reads it in another. A symbol of one copy's own
+ * would leave a first-party plugin unverified there.
+ *
+ * What it guards against is a claim made by accident or naively: a plugin
+ * that names itself after a package it is not, or skips `definePlugin`. It
+ * is not proof against code that sets out to forge it:
+ * code running in the same process can name the registered symbol, or lift
+ * it from any definition, and set a mark of its own.
  */
 import { fileURLToPath } from "node:url";
 
 /** Where a definition keeps the file that defined it. */
-const DEFINED_IN: unique symbol = Symbol("nextly.plugin.definedIn");
+const DEFINED_IN: unique symbol = Symbol.for(
+  "@nextlyhq/nextly.plugin.definedIn"
+);
 
 /**
  * The file of the code that called `called`, or undefined where it cannot be
