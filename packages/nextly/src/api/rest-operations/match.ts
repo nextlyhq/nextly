@@ -4,11 +4,12 @@
  *
  * A route matches a path of exactly its length, segment by segment: a literal segment must be
  * equal, and a `:name` segment takes any non-empty value into the route params. A route marked
- * `trailing` also matches a longer path, its further segments ignored. Where several routes of
- * the request's method match, the most specific wins: at the first position where one has a
- * literal and the other a value, the literal, and where neither does, the one of exactly the
- * path's length. So `GET /collections/schema/:name` wins over `GET /collections/:name/entries`
- * for `/collections/schema/entries`, whatever order the rows are written in.
+ * `trailing` also matches a longer path, its further segments ignored, but only where no route
+ * of the path's own length matches it. Where several routes of the request's method match, the
+ * most specific wins: one of the path's own length over one matching it through trailing
+ * segments, then, at the first position where one has a literal and the other a value, the
+ * literal. So `GET /collections/schema/:name` wins over `GET /collections/:name/entries` for
+ * `/collections/schema/entries`, whatever order the rows are written in.
  *
  * @module api/rest-operations/match
  * @experimental
@@ -57,18 +58,25 @@ function namedParts(
 }
 
 /**
- * Whether `a` is more specific than `b`, two routes matching one path: at the first position
- * where one has a literal and the other a value, the one with the literal is; where neither
- * does, the one of exactly the path's length is, over one matching it with trailing segments.
+ * Whether `a` is more specific than `b`, two routes matching a path of `length` segments: one of
+ * the path's own length is, over one matching it through trailing segments; between two of the
+ * same kind, at the first position where one has a literal and the other a value, the one with
+ * the literal is; and between two of the same shape, neither.
  */
-function moreSpecific(a: MatchableRoute, b: MatchableRoute): boolean {
+function moreSpecific(
+  a: MatchableRoute,
+  b: MatchableRoute,
+  length: number
+): boolean {
+  const aExact = a.path.length === length;
+  if (aExact !== (b.path.length === length)) return aExact;
   for (const [index, part] of a.path.entries()) {
     const other = b.path[index];
     if (other === undefined) break;
     const aValue = isValueSegment(part);
     if (aValue !== isValueSegment(other)) return !aValue;
   }
-  return b.trailing === true && a.trailing !== true;
+  return a.path.length > b.path.length;
 }
 
 /**
@@ -85,7 +93,7 @@ export function matchRoute<R extends MatchableRoute>(
     if (route.verb !== verb) continue;
     const named = namedParts(route, params);
     if (named === null) continue;
-    if (best === null || moreSpecific(route, best.route)) {
+    if (best === null || moreSpecific(route, best.route, params.length)) {
       best = { route, named };
     }
   }

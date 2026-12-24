@@ -1535,7 +1535,7 @@ export const REST_OPERATIONS: readonly RestOperation[] = [
 ];
 
 // ============================================================================
-// Paths answered with further segments, and the two answers that changed
+// Paths answered with further segments, and the answers that changed
 // ============================================================================
 //
 // The parsers were written as branches, and a number of them answer a path of
@@ -1543,12 +1543,23 @@ export const REST_OPERATIONS: readonly RestOperation[] = [
 // and writes by id, the Single schema read and update, the schema actions and
 // the delete-impact read of both collections and Singles, the collection schema
 // read, the entry count, the two bulk writes and the duplicate. Those rows are
-// marked `trailing`, so the router answers those paths as it always has, and
-// the most-specific rule keeps the order the branches gave: a bulk or schema
-// route still wins over the entry route a longer path would also match.
+// marked `trailing`, so the router answers those paths as it always has. A
+// trailing route answers a longer path only where no route of that path's own
+// length does, which keeps the order the branches gave in every case but the
+// two below.
 //
-// Two answers are not kept:
+// Four answers are not kept, each to a path that names no route of its own:
 //
+// - `GET /collections/schema/entries/:entryId` read the schema of a
+//   collection named `entries`, since the schema branch ignored what followed
+//   the name. It now reads the entry `:entryId` of a collection named
+//   `schema`, as the path says.
+// - `POST /collections/:collectionName/entries/{bulk-delete|bulk-update}/…`
+//   followed by an entry's own action (`duplicate`, `publish`, `unpublish`,
+//   `publish-all`, `unpublish-all`, `keep-current`,
+//   `suggestions/:suggestionId/{accept|dismiss}`) ran the bulk write, since
+//   the bulk branches came first and ignored what followed. It now runs that
+//   action on an entry whose id is the word, which finds none.
 // - `POST /collections/:collectionName/entries/:entryId/<member>`, where
 //   `<member>` is a name every object inherits (`constructor`, `toString`,
 //   `__proto__`, …), answered with that inherited member as its method, since
