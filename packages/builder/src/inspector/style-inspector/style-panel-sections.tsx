@@ -175,7 +175,11 @@ export function StyleSections({
       <HeightChoicesOffered.Provider value={offersHeightChoices(placed)}>
         <NamedWidthPicks surroundings={surroundings}>
           <FocalFrame.Provider value={{ picture, position, fit }}>
-            <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
+            <Accordion
+              type="multiple"
+              value={open}
+              onValueChange={onOpenChange}
+            >
               {placed.map(section => (
                 <StyleSectionItem
                   // Keyed by group alone, so a closed section whose heading reads
