@@ -162,9 +162,9 @@ import {
   SYSTEM_TIMESTAMP_KEYS,
 } from "../../../shared/lib/case-conversion";
 import {
+  comparableDecimalsAt,
+  comparableDecimalsIn,
   decimalTextAsNumbers,
-  decimalTextAsNumbersAt,
-  decimalTextAsNumbersIn,
   holdDecimalTextAsNumbers,
 } from "../../../shared/lib/decimal-text";
 import {
@@ -17587,10 +17587,11 @@ export class CollectionMutationService extends BaseService {
     /** The field groups' schemas the promotion resolved, by slug. */
     componentSchemas: ComponentSchemas | null | undefined;
   }): Promise<Record<string, unknown>> {
-    // Every document judged at its declared decimals as the number each names, where that is exact,
-    // so a decimal held as text on one side and as a number on another is no change.
+    // Every document judged with its declared decimals in the one form a comparison sees for each
+    // number (`comparableDecimalsIn`), so a decimal held as text on one side and as a number, or
+    // spelled otherwise, on another is no change.
     const decimals = (document: Record<string, unknown>) =>
-      decimalTextAsNumbersIn(document, args.fields);
+      comparableDecimalsIn(document, args.fields);
     return resolvePromotedDocument({
       before: decimals(args.before),
       live: decimals(args.live),
@@ -18627,25 +18628,26 @@ export class CollectionMutationService extends BaseService {
     draftDocument: Record<string, unknown>
   ): void {
     if (!existingDraft || !ctx.keptAtStored) return;
-    // Every side at its declared decimals as the number each names, where that is exact: the save's
-    // own already is (`holdDecimalTextAsNumbers`), and a value live or the pending change holds as
-    // text (an earlier release's, an import's) is then the same value, never a change.
+    // Every side with its declared decimals in the one form a comparison sees for each number
+    // (`comparableDecimalsIn`): what the save sent, what live holds and what the pending change
+    // holds. A value one side holds as text (an earlier release's, an import's) or spells otherwise
+    // is then the same value, never a change.
     const fields = ctx.fields as unknown as FieldConfig[];
     const kept = ctx.keptAtStored;
     keepPendingWhereDenied({
       slug: ctx.params.collectionName,
       document: draftDocument,
-      pending: decimalTextAsNumbersIn(
+      pending: comparableDecimalsIn(
         existingDraft.snapshot as Record<string, unknown>,
         fields
       ),
       kept: {
         ...kept,
-        sent: decimalTextAsNumbersIn(kept.sent, fields),
+        sent: comparableDecimalsIn(kept.sent, fields),
         values: new Map(
           [...kept.values].map(([path, value]) => [
             path,
-            decimalTextAsNumbersAt(fields, path, value),
+            comparableDecimalsAt(fields, path, value),
           ])
         ),
       },

@@ -487,11 +487,51 @@ describeEachDialect("a decimal written as its text", dialect => {
     await by.ok(
       save(path, { title: "held once more", exactRate: { big: LONG } })
     );
+    // And spelled otherwise, with a leading zero or a trailing one: still the same value.
+    await by.ok(
+      save(path, { title: "held, led by 0", exactRate: { big: `0${LONG}` } })
+    );
+    await by.ok(
+      save(path, { title: "held, ended by 0", exactRate: { big: `${LONG}0` } })
+    );
     const live = (await t.nextly.findByID({
       collection: LOCKED,
       id,
       overrideAccess: true,
     } as never)) as unknown as Doc;
     expect((live.exactRate as Doc).big).toBe(LONG);
+  });
+
+  it("publishes a waiting change that spells a long protected decimal otherwise, as no change to it", async () => {
+    // Live holds the long decimal; the waiting change holds the same value with a leading zero.
+    const { id, path } = await lockedWithWaitingChange(
+      { exactRate: { big: LONG } },
+      { exactRate: { big: `0${LONG}` } }
+    );
+    await by.ok(
+      by.send("POST", `${path}/publish`, {
+        locales: "all",
+        shared: true,
+        _overwrite: true,
+      })
+    );
+    const live = (await t.nextly.findByID({
+      collection: LOCKED,
+      id,
+      overrideAccess: true,
+    } as never)) as unknown as Doc;
+    expect((live.exactRate as Doc).big).toBe(LONG);
+    // The control: a waiting change to its last digit is refused at the publish.
+    const other = await lockedWithWaitingChange(
+      { exactRate: { big: LONG } },
+      { exactRate: { big: LONG_NEXT } }
+    );
+    const refused = await by.send("POST", `${other.path}/publish`, {
+      locales: "all",
+      shared: true,
+      _overwrite: true,
+    });
+    expect(refused.status, JSON.stringify(refused.json)).toBe(400);
+    expect(JSON.stringify(refused.json)).toContain("exactRate");
   });
 });

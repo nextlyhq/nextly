@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { isDecimalText, sameDecimal } from "./decimal-text";
+import {
+  comparableDecimalsIn,
+  isDecimalText,
+  sameDecimal,
+} from "./decimal-text";
 
 describe("a decimal as text", () => {
   it("is digits with at most one point, as a database writes it", () => {
@@ -71,5 +75,45 @@ describe("a decimal as text", () => {
     for (const value of ["", "heavy", null, undefined, NaN]) {
       expect(sameDecimal(value, value)).toBe(false);
     }
+  });
+
+  it("is compared in one form for its number, however it is spelled, at a decimal field only", () => {
+    const fields = [
+      { name: "big", type: "number", dbType: "decimal" },
+      {
+        name: "rate",
+        type: "group",
+        fields: [{ name: "value", type: "number", dbType: "decimal" }],
+      },
+      { name: "data", type: "json" },
+    ];
+    const one = (big: unknown) => comparableDecimalsIn({ big }, fields).big;
+    // No JavaScript number holds it, so its text, in one spelling.
+    const long = "1234567890123456.1234";
+    for (const spelled of [long, `0${long}`, `${long}0`, `00${long}000`]) {
+      expect(one(spelled), spelled).toBe(long);
+    }
+    expect(one("-01234567890123456.12340")).toBe(`-${long}`);
+    expect(one("1234567890123456.1235")).not.toBe(long);
+    // A number holds it: that number, from text or a number alike.
+    for (const [spelled, number] of [
+      ["5.000", 5],
+      [5, 5],
+      ["0.000012", 0.000012],
+      ["1.2e-05", 0.000012],
+      ["1234567890123456.0000", 1234567890123456],
+    ] as const) {
+      expect(one(spelled), String(spelled)).toBe(number);
+    }
+    // Zero has no sign.
+    expect(Object.is(one("-0"), 0)).toBe(true);
+    expect(Object.is(one(-0), 0)).toBe(true);
+    // In a group too; and a JSON field's values keep their types.
+    expect(
+      comparableDecimalsIn(
+        { rate: { value: `0${long}` }, data: { v: "1" } },
+        fields
+      )
+    ).toEqual({ rate: { value: long }, data: { v: "1" } });
   });
 });

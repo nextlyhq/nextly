@@ -38,7 +38,7 @@ import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { NextlyError } from "../../../errors";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
-import { decimalTextAsNumbersIn } from "../../../shared/lib/decimal-text";
+import { comparableDecimalsIn } from "../../../shared/lib/decimal-text";
 import {
   declaredFieldNames,
   keepDeniedAtStored,
@@ -566,11 +566,12 @@ async function resolveForLocale(
   locale: string | null,
   ctx: PromoteGateContext
 ): Promise<Record<string, unknown>> {
-  // Both at their declared decimals as the number each names, where that is exact, so a decimal
-  // held as text on one side and as a number on the other is no change.
-  const liveDecimals = decimalTextAsNumbersIn(live, ctx.fields);
+  // Both with their declared decimals in the one form a comparison sees for each number
+  // (`comparableDecimalsIn`), so a decimal held as text on one side and as a number, or spelled
+  // otherwise, on the other is no change.
+  const liveDecimals = comparableDecimalsIn(live, ctx.fields);
   return resolvePromotedDocument({
-    before: decimalTextAsNumbersIn(promoted, ctx.fields),
+    before: comparableDecimalsIn(promoted, ctx.fields),
     live: liveDecimals,
     // No caller-provenance exemption here, deliberately, and it is the one
     // input this path withholds.

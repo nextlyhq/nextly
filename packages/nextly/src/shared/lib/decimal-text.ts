@@ -144,37 +144,59 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+/** What one decimal becomes: as it is stored (`storedDecimal`), or as it is compared (`comparedDecimal`). */
+type DecimalForm = (value: unknown) => unknown;
+
+/**
+ * A decimal as it is stored: its strict text turned into the number it names, only where that
+ * number is exactly the text (`keptByDouble`). A longer decimal stays text, as the check takes it,
+ * rather than lose a digit.
+ */
+function storedDecimal(value: unknown): unknown {
+  return isWellFormedDecimal(value) && keptByDouble(value)
+    ? Number(value)
+    : value;
+}
+
+/**
+ * A decimal in the one form a comparison sees for its number, however it is written: the number
+ * where a JavaScript number holds it exactly, and otherwise its text in one spelling (no leading
+ * zero, no trailing zero in the fraction, no sign on zero). Which of the two is decided by the
+ * value, never by its spelling, so `"01234567890123456.1234"` and `"1234567890123456.1234"` are one
+ * text, and `"5.000"` and `5` one number. Anything that is no decimal stays as it is.
+ */
+function comparedDecimal(value: unknown): unknown {
+  const exact = exactValueOf(value);
+  if (exact === null) return value;
+  const plain = plainSpelling(exact);
+  return keptByDouble(plain) ? Number(plain) : plain;
+}
+
+/** An exact spelling (`exactNumber`: `-125e-2`) written out as a plain decimal (`-1.25`). */
+function plainSpelling(exact: string): string {
+  const { sign, digits, lead } = spelledParts(exact);
+  if (sign === 0) return "0";
+  const body =
+    lead <= 0
+      ? `0.${"0".repeat(-lead)}${digits}`
+      : lead >= digits.length
+        ? `${digits}${"0".repeat(lead - digits.length)}`
+        : `${digits.slice(0, lead)}.${digits.slice(lead)}`;
+  return sign < 0 ? `-${body}` : body;
+}
+
 /**
  * `value`, a field's value about to be stored as JSON, with each decimal in it written as its
- * strict text turned into the number it names: the field's own, and those in a group's or a
- * repeater's rows, at any depth. JSON holds a decimal as a number, so a text an earlier release or
- * an import left there, or a read gave a client back, is stored as the number it is on the next save
- * that writes it. Only where that number is exactly the text (`keptByDouble`): a longer decimal stays
- * text, as the check takes it, rather than lose a digit. Gives `value` back where nothing changes.
+ * strict text turned into the number it names (`storedDecimal`): the field's own, and those in a
+ * group's or a repeater's rows, at any depth. JSON holds a decimal as a number, so a text an earlier
+ * release or an import left there, or a read gave a client back, is stored as the number it is on
+ * the next save that writes it. Gives `value` back where nothing changes.
  */
 export function decimalTextAsNumbers(
   value: unknown,
   field: FieldShape
 ): unknown {
-  if (isDecimalField(field)) {
-    return isWellFormedDecimal(value) && keptByDouble(value)
-      ? Number(value)
-      : value;
-  }
-  if (field.type === "group" && isPlainRecord(value)) {
-    return rowDecimalsAsNumbers(value, field.fields);
-  }
-  if (field.type === "repeater" && Array.isArray(value)) {
-    let changed = false;
-    const rows = value.map(row => {
-      if (!isPlainRecord(row)) return row;
-      const next = rowDecimalsAsNumbers(row, field.fields);
-      changed ||= next !== row;
-      return next;
-    });
-    return changed ? rows : value;
-  }
-  return value;
+  return decimalsOf(value, field, storedDecimal);
 }
 
 /**
@@ -187,7 +209,7 @@ export function decimalTextAsNumbersIn(
   document: Record<string, unknown>,
   fields: unknown
 ): Record<string, unknown> {
-  return rowDecimalsAsNumbers(document, fields);
+  return rowDecimals(document, fields, storedDecimal);
 }
 
 /**
@@ -200,16 +222,31 @@ export function holdDecimalTextAsNumbers(
   document: Record<string, unknown>,
   fields: unknown
 ): void {
-  const held = rowDecimalsAsNumbers(document, fields);
+  const held = rowDecimals(document, fields, storedDecimal);
   if (held !== document) Object.assign(document, held);
 }
 
 /**
+ * `document`, one side of a comparison of documents (what live holds, what a pending change
+ * holds, what a writer sent), with each of its fields' decimals in the one form a comparison sees
+ * for its number (`comparedDecimal`): the document's own and those in its groups and repeaters.
+ * Every side a comparison reads goes through this, so the same number is the same value on each,
+ * however each spells it, while a field's other values, a JSON field's among them, keep their types.
+ * A field group's instances are compared by `withDecimalsByValue`.
+ */
+export function comparableDecimalsIn(
+  document: Record<string, unknown>,
+  fields: unknown
+): Record<string, unknown> {
+  return rowDecimals(document, fields, comparedDecimal);
+}
+
+/**
  * `value`, held at `path` (field names through groups: `rate.value`), with its decimals as
- * `decimalTextAsNumbers` stores them, by the field the path names in `fields`; as it is where the
+ * `comparableDecimalsIn` gives them, by the field the path names in `fields`; as it is where the
  * path names none.
  */
-export function decimalTextAsNumbersAt(
+export function comparableDecimalsAt(
   fields: unknown,
   path: string,
   value: unknown
@@ -226,21 +263,48 @@ export function decimalTextAsNumbersAt(
     );
     if (field === undefined) return value;
   }
-  return field === undefined ? value : decimalTextAsNumbers(value, field);
+  return field === undefined
+    ? value
+    : decimalsOf(value, field, comparedDecimal);
 }
 
-/** One group's or row's values with their decimals as numbers (`decimalTextAsNumbers`). */
-function rowDecimalsAsNumbers(
+/** `value` of `field`, with each decimal in it in `form`: the field's own, and its groups' and repeaters' rows'. */
+function decimalsOf(
+  value: unknown,
+  field: FieldShape,
+  form: DecimalForm
+): unknown {
+  if (isDecimalField(field)) return form(value);
+  if (field.type === "group" && isPlainRecord(value)) {
+    return rowDecimals(value, field.fields, form);
+  }
+  if (field.type === "repeater" && Array.isArray(value)) {
+    let changed = false;
+    const rows = value.map(row => {
+      if (!isPlainRecord(row)) return row;
+      const next = rowDecimals(row, field.fields, form);
+      changed ||= next !== row;
+      return next;
+    });
+    return changed ? rows : value;
+  }
+  return value;
+}
+
+/** One group's or row's values with their decimals in `form` (`decimalsOf`). */
+function rowDecimals(
   row: Record<string, unknown>,
-  fields: unknown
+  fields: unknown,
+  form: DecimalForm
 ): Record<string, unknown> {
   let out: Record<string, unknown> | undefined;
   for (const field of addressableFields(fields) as FieldShape[]) {
     if (typeof field.name !== "string" || !Object.hasOwn(row, field.name)) {
       continue;
     }
-    const next = decimalTextAsNumbers(row[field.name], field);
-    if (next === row[field.name]) continue;
+    const next = decimalsOf(row[field.name], field, form);
+    // `Object.is`, so a `-0` a request sent is replaced by the `0` it is compared as.
+    if (Object.is(next, row[field.name])) continue;
     out ??= { ...row };
     out[field.name] = next;
   }
