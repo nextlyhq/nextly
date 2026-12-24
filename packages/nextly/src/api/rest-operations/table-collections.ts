@@ -492,6 +492,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     summary: "Read the caller's own recovery point for an entry.",
     auth: READ,
     envelope: "document",
+    orNull: true,
     stability: "stable",
   },
   {

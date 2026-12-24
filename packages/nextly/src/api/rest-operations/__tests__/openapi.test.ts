@@ -9,7 +9,9 @@
  * What separates a correct document from a plausible broken one: a document the validator would
  * accept whatever it held (the broken copy below must be refused), an internal operation listed,
  * a declared operation left out, a path parameter or a declared body missing, an operation
- * answered with an envelope other than its own.
+ * answered with an envelope other than its own, a permission other than the one the endpoint
+ * enforces, a person-only write offered to an API key, and a read that answers `null` described
+ * as answering only an object.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +19,7 @@ import { join } from "node:path";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
 
+import { apiKeyPermissionSlugsFor } from "../../../domains/auth/api-key-policy";
 import { buildOpenApiDocument, openApiPath } from "../openapi";
 import type { RestEnvelope } from "../operation";
 import { REST_OPERATIONS } from "../table";
@@ -142,6 +145,68 @@ describe("the REST operations' OpenAPI document", () => {
       ].sort()
     );
     expect(envelopesSeen.size).toBeGreaterThanOrEqual(5);
+  });
+
+  it("names the permissions the API key endpoints enforce, and keeps the key writes to a session", () => {
+    const cases = [
+      ["GET", ["api-keys"], "read", false],
+      ["GET", ["api-keys", ":apiKeyId"], "read", false],
+      ["POST", ["api-keys"], "create", true],
+      ["PATCH", ["api-keys", ":apiKeyId"], "update", true],
+      ["DELETE", ["api-keys", ":apiKeyId"], "delete", true],
+    ] as const;
+    for (const [verb, path, operation, sessionOnly] of cases) {
+      const entry = documented(verb, path);
+      const where = `${verb} ${openApiPath(path)}`;
+      // The policy the handlers in `api/api-keys.ts` enforce, read from where they read it.
+      expect(entry?.["x-nextly-permission"], where).toBe(
+        apiKeyPermissionSlugsFor(operation).join(" or ")
+      );
+      expect(entry?.security, where).toEqual(
+        sessionOnly ? [{ session: [] }] : [{ session: [] }, { apiKey: [] }]
+      );
+    }
+  });
+
+  it("lets the recovery-point reads answer null, and no other document read", () => {
+    // The component schemas under `$defs`, so a document schema's references resolve on its own.
+    const defs = (document.components as { schemas: Record<string, unknown> })
+      .schemas;
+    const ajv = new Ajv2020({ strict: false });
+    const accepts = (
+      operation: (typeof REST_OPERATIONS)[number],
+      value: unknown
+    ) => {
+      const entry = documented(operation.verb, operation.path);
+      const success = (
+        entry?.responses as Record<
+          string,
+          { content: Record<string, { schema: unknown }> }
+        >
+      )["2XX"];
+      const schema = JSON.parse(
+        JSON.stringify(success?.content["application/json"]?.schema).replaceAll(
+          "#/components/schemas/",
+          "#/$defs/"
+        )
+      ) as Record<string, unknown>;
+      return ajv.validate({ ...schema, $defs: defs }, value);
+    };
+    const documents = REST_OPERATIONS.filter(
+      operation =>
+        operation.internal !== true && operation.envelope === "document"
+    );
+    expect(
+      documents
+        .filter(operation => operation.orNull === true)
+        .map(operation => operation.method)
+    ).toEqual(["getEntryAutosave", "getSingleAutosave"]);
+    for (const operation of documents) {
+      expect(accepts(operation, {}), operation.id).toBe(true);
+      expect(accepts(operation, null), operation.id).toBe(
+        operation.orNull === true
+      );
+    }
   });
 
   it("answers every refusal with the one error envelope", () => {

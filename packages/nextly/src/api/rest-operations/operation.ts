@@ -37,7 +37,8 @@ export type RestEnvelope =
  * - `person`: a signed-in person only, never an API key;
  * - `permission`: a caller holding `<action>-<target>`, where the target is the collection or
  *   Single the path names (`entity`) or a fixed resource; `anyOf` lists other permissions that
- *   admit as well, and `visitor` says a caller with no credential is judged by the Public role.
+ *   admit as well, `visitor` says a caller with no credential is judged by the Public role, and
+ *   `person` says the caller must be a signed-in person holding it, never an API key.
  */
 export type RestAuth =
   | { readonly kind: "public" }
@@ -50,6 +51,7 @@ export type RestAuth =
       readonly target: string;
       readonly anyOf?: readonly string[];
       readonly visitor?: true;
+      readonly person?: true;
     };
 
 /** How settled an operation's shape is, for the people who build on it. */
@@ -77,6 +79,11 @@ export interface RestOperation {
   /** The query parameters, where they are declared. */
   readonly query?: ZodType;
   readonly envelope: RestEnvelope;
+  /**
+   * Also answers a JSON `null`, with success, where there is nothing to give: the caller's
+   * recovery point, when they have none, is not a missing resource.
+   */
+  readonly orNull?: true;
   readonly stability: RestStability;
   /**
    * The admin interface's own operation: the router answers it, and the document leaves it

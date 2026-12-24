@@ -122,7 +122,7 @@ const SECURITY_SCHEMES = {
 /**
  * Who may call an operation, as OpenAPI's `security` and the permission it asks for: an empty
  * requirement where a caller with no credential is admitted, the session alone for a person-only
- * operation, the session or a key otherwise.
+ * operation, with or without a permission, the session or a key otherwise.
  */
 function securityOf(auth: RestAuth): {
   security: Record<string, string[]>[];
@@ -145,7 +145,7 @@ function securityOf(auth: RestAuth): {
         security: [
           ...(auth.visitor === true ? [{}] : []),
           { session: [] },
-          { apiKey: [] },
+          ...(auth.person === true ? [] : [{ apiKey: [] }]),
         ],
         permission,
       };
@@ -193,6 +193,14 @@ function parametersOf(operation: RestOperation): Record<string, unknown>[] {
   ];
 }
 
+/** What a successful answer holds: the operation's envelope, or `null` where it may answer none. */
+function successSchemaOf(operation: RestOperation): Record<string, unknown> {
+  const envelope = ref(envelopeSchemaName(operation.envelope));
+  return operation.orNull === true
+    ? { anyOf: [envelope, { type: "null" }] }
+    : envelope;
+}
+
 /** One operation as an OpenAPI operation object. */
 function operationObject(operation: RestOperation): Record<string, unknown> {
   const { security, permission } = securityOf(operation.auth);
@@ -215,9 +223,7 @@ function operationObject(operation: RestOperation): Record<string, unknown> {
       "2XX": {
         description: "The request was carried out.",
         content: {
-          "application/json": {
-            schema: ref(envelopeSchemaName(operation.envelope)),
-          },
+          "application/json": { schema: successSchemaOf(operation) },
         },
       },
       "4XX": { $ref: "#/components/responses/Refused" },
