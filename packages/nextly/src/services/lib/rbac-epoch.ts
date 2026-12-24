@@ -45,7 +45,7 @@ import { container } from "../../di/container";
 import { getAuthLogger } from "../../lib/logger";
 import { RBAC_EPOCH_ROW_ID, rbacEpochTables } from "../../schemas/rbac-epoch";
 import { coalesce } from "../../shared/lib/coalesce";
-import { inReadScope } from "../../shared/lib/read-transaction-scope";
+import { readsRoutedOn } from "../../shared/lib/read-transaction-scope";
 import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 
 /**
@@ -260,10 +260,10 @@ function inTransaction(): boolean {
 
 /**
  * Whether the calling flow's reads are routed to a transaction it holds
- * (`runReadsInTransaction`, as a plugin's `ctx.db.transaction` routes them).
+ * (`readsRoutedOn`, as a plugin's `ctx.db.transaction` routes them).
  */
 function readsRouted(): boolean {
-  return inReadScope() && inTransaction();
+  return readsRoutedOn(adapter());
 }
 
 function executor(): EpochExecutor {

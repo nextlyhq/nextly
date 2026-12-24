@@ -144,6 +144,22 @@ export function inReadScope(): boolean {
   return readTransaction.getStore()?.live === true;
 }
 
+/**
+ * Whether the calling flow's reads through `adapter` run on a transaction it
+ * holds ({@link runReadsInTransaction}, as a plugin's `ctx.db.transaction`
+ * routes them). A cache shared by the process must neither serve nor keep
+ * such a read: it sees what that transaction sees, its own uncommitted writes
+ * or, on MySQL, its snapshot, and an answer served from the cache is not what
+ * the transaction would read. The adapter is asked only inside a live scope;
+ * one that cannot say (a stand-in with only the query surface) holds none.
+ */
+export function readsRoutedOn(adapter: object): boolean {
+  if (!inReadScope()) return false;
+  const open = (adapter as { transactionOpenInFlow?: unknown })
+    .transactionOpenInFlow;
+  return typeof open === "function" && open.call(adapter) === true;
+}
+
 /** What the scope asks of an adapter. */
 export type ReadingAdapter = Pick<
   DrizzleAdapter,
