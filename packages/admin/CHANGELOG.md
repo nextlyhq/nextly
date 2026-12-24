@@ -1,5 +1,16 @@
 # @nextlyhq/admin
 
+## 0.0.2-alpha.106
+
+### Patch Changes
+
+- [#6500](https://github.com/nextlyhq/nextly/pull/6500) [`e896c54`](https://github.com/nextlyhq/nextly/commit/e896c5492e1e73db761375656b83340e39675684) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Fixes a security issue in how Nextly handles translated content. Upgrade every site that has more than one language.
+
+- Updated dependencies [[`e896c54`](https://github.com/nextlyhq/nextly/commit/e896c5492e1e73db761375656b83340e39675684)]:
+  - nextly@0.0.2-alpha.106
+  - @nextlyhq/blocks-react@0.0.2-alpha.106
+  - @nextlyhq/ui@0.0.2-alpha.106
+
 ## 0.0.2-alpha.105
 
 ### Patch Changes
