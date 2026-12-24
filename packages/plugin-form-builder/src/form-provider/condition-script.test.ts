@@ -1064,6 +1064,19 @@ describe("a text set aside while its field was hidden", () => {
     expect(on.hidden()).toEqual((await serverJudges(row, on.form)).hidden);
     expect(on.hidden()).toEqual(new Set());
   });
+
+  it("is let go when the form is reset", async () => {
+    const on = await page(row);
+    on.choice("method", "delivery").click();
+    type(on.control("email"), "nope");
+    on.choice("method", "pickup").click();
+    on.form.reset();
+    await settled();
+    on.choice("method", "delivery").click();
+    // The reset's empty answer, not the one it cleared.
+    expect(on.control("email").value).toBe("");
+    expect(on.hidden()).toEqual(new Set(["confirm"]));
+  });
 });
 
 describe("a page that can't adopt the script's styles", () => {

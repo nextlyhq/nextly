@@ -325,7 +325,16 @@ function readyConditions() {
     form.addEventListener("input", judge);
     form.addEventListener("change", judge);
     // A reset puts the answers back after its event: judged once it has.
-    form.addEventListener("reset", () => setTimeout(judge, 0));
+    // A text set aside for a hidden field goes with the answers a reset
+    // clears, unless something stopped the reset.
+    form.addEventListener("reset", event => {
+      setTimeout(() => {
+        if (!event.defaultPrevented) {
+          for (const control of form.querySelectorAll("input, textarea")) conditionKept.delete(control);
+        }
+        judge();
+      }, 0);
+    });
   }
   // Judged again as the page changes: a framework drawing a form again, or
   // a file's upload ending, changes its answers without an input event.
