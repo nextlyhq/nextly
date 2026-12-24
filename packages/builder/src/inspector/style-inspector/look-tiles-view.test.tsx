@@ -449,10 +449,19 @@ describe("the cards and the selection", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
     blockStyleCards();
     act(() => canvas.focus());
+    // Focus is on the canvas: its frame in the panel's document, and the
+    // canvas's own element in the frame's.
+    const onCanvas = (): void => {
+      expect(document.activeElement).toBe(frame);
+      expect(frame.contentDocument?.activeElement).toBe(canvas);
+    };
+    onCanvas();
+    expect(cardsOpen()).toBe(true);
     rerender(panel("second"));
     await settled();
     expect(cardsOpen()).toBe(false);
-    expect(document.activeElement).not.toBe(changeAppliedStyle());
+    // Still there: not on Change, another control of the panel, or the page.
+    onCanvas();
     frame.remove();
   });
 
