@@ -1,9 +1,9 @@
 /**
  * A version's field groups are read by the group their field declares.
  *
- * A field that declares one field group holds instances of that group, and a version records them
- * under it, at every depth: inside a group with no name too, whose containers are columns of the
- * row. Reading a version applies that group's field rules, as reading the document does, for a
+ * A field that declares one field group holds instances of that group, at every depth: inside a
+ * group with no name too, whose containers are columns of the row. Reading a version applies that
+ * group's field rules, whatever group an instance in it names, as reading the document does, for a
  * person and for a read-only key, and a field the group shows stays shown.
  */
 // Set before the harness boots: signing API keys reads it once.
@@ -39,10 +39,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { ServiceContainer } from "../../../services/index";
-import {
-  fieldGroupTypeKeys,
-  readFieldGroupType,
-} from "../storage/field-group-type-key";
+import { fieldGroupTypeKeys } from "../storage/field-group-type-key";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
@@ -90,8 +87,8 @@ const placed = (kind: Kind, pricing: Doc): Doc =>
     ? { details: { pricing } }
     : { outer: { details: { pricing } } };
 const pricingOf = (kind: Kind, doc: Doc): Doc | undefined => {
-  const holder = kind === "entry" ? doc : (doc.outer as Doc | undefined);
-  return one((holder?.details as Doc | undefined)?.pricing);
+  const holder = kind === "entry" ? doc : (opened(doc.outer) as Doc | null);
+  return one((opened(holder?.details) as Doc | null)?.pricing);
 };
 
 type Kind = "entry" | "single";
@@ -393,20 +390,6 @@ describeEachDialect("a version's field groups", dialect => {
     }
 
     it.each(["entry", "single"] as const)(
-      "records each instance under the group its field declares: %s",
-      async kind => {
-        const path = await made(kind);
-        await savedClaimingHero(kind, path);
-        const versions = await storedVersions(path);
-        const latest = versions[versions.length - 1];
-        expect(
-          readFieldGroupType(pricingOf(kind, latest.snapshot as Doc))
-        ).toBe("price");
-      },
-      120_000
-    );
-
-    it.each(["entry", "single"] as const)(
       "reads a version by the group its field declares: %s",
       async kind => {
         const path = await made(kind);
@@ -522,6 +505,38 @@ describeEachDialect("a version's field groups", dialect => {
       const held = await maker.ok(maker.send("GET", `${path}?draft=true`));
       expect(pricingOf("entry", held)?.note).toBe("changed-since");
       expect(held.title).toBe("one");
+    }, 120_000);
+
+    it("compares two versions by the group their field declares", async () => {
+      const path = await made("entry", "priced_drafts");
+      const maker = await documentRequests(t, MAKER);
+      await maker.ok(
+        maker.send("PATCH", path, {
+          title: "two",
+          ...placed("entry", { label: "b", note: "changed-since" }),
+          status: "published",
+          _overwrite: true,
+        })
+      );
+      const versions = await storedVersions(path);
+      const [first, last] = [versions[0], versions[versions.length - 1]];
+      for (const { n } of [first, last]) {
+        await recordedUnder(path, Number(n), "hero");
+      }
+      const compared = `${path}/versions/diff?from=${String(first.n)}&to=${String(last.n)}`;
+      const whole = JSON.stringify(await maker.ok(maker.send("GET", compared)));
+      expect(whole).toContain(NOTE);
+      expect(whole).toContain("changed-since");
+      for (const writer of await writerReads()) {
+        const told = JSON.stringify(
+          await writer.ok(writer.send("GET", compared))
+        );
+        expect(told).not.toContain(NOTE);
+        expect(told).not.toContain("changed-since");
+        // The label's change is still told, and the note named as held back.
+        expect(told).toContain('"label"');
+        expect(told).toContain('"kind":"hidden"');
+      }
     }, 120_000);
 
     it("reads a version after its field declares a different group", async () => {
@@ -679,6 +694,24 @@ describeEachDialect("a version's field groups", dialect => {
             "layout.choice.unheard",
           ])
         );
+      }
+    }, 120_000);
+
+    it("judges an instance that names no type by the one group its field declares", async () => {
+      const path = await editedFirstVersion(
+        { banner: { ...claiming("hero"), label: "x" } },
+        snapshot => {
+          // Text recorded without the group it is of, `secret` being another group's field.
+          snapshot.banner = { label: "untyped", secret: "S" };
+        }
+      );
+      for (const reader of await writerReads()) {
+        const version = await reader.ok(reader.send("GET", path));
+        // A name the declared group does not hold is withheld: its rules can't speak for it.
+        expect(one((version.snapshot as Doc).banner)).toEqual({
+          label: "untyped",
+        });
+        expect(version.withheld).toContain("banner.secret");
       }
     }, 120_000);
 

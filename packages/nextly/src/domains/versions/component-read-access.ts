@@ -223,15 +223,15 @@ function rowFields(
 }
 
 /**
- * The keys an instance that names no type lost to a redaction, one that no type its field offers
- * declares among them: that one has no field to be named by. None for any other row.
+ * The keys a field-group instance lost to a redaction, one that no known field declares among
+ * them. None for any other row, whose fields name what it lost.
  */
 function keysLost(
   field: FieldConfig,
   before: Record<string, unknown>,
   after: Record<string, unknown>
 ): string[] {
-  if (!isFieldGroupField(field) || !namesNoType(before)) return [];
+  if (!isFieldGroupField(field)) return [];
   return Object.keys(before).filter(key => !(key in after));
 }
 

@@ -379,6 +379,24 @@ describe("applyComponentReadAccess", () => {
     ]);
   });
 
+  it("withholds what the one group a field declares does not declare, where an instance names no type", async () => {
+    const { groups } = zone();
+    const schema = fields(
+      { name: "card", type: "component", component: "card" },
+      { name: "cards", type: "component", component: "card", repeatable: true }
+    );
+    const row = "1f0c2b5e-0000-4000-8000-0000000000aa";
+    const entry = {
+      card: { id: "row-1", title: "a", unheard: "U-1" },
+      // Text by row id, one of them no UUID: read as one instance, no key of it a field's name.
+      cards: { [row]: { title: "b" }, mine: { title: "c", secret: "S-1" } },
+    };
+
+    await applyComponentReadAccess(entry, schema, groups, caller);
+
+    expect(entry).toEqual({ card: { id: "row-1", title: "a" }, cards: {} });
+  });
+
   it("withholds a block that names no type where a type its zone offers is not known", async () => {
     const { schema, groups } = zone();
     groups.delete("quote");
@@ -408,17 +426,16 @@ describe("applyComponentReadAccess", () => {
       ],
     };
 
-    await applyComponentReadAccess(
-      entry,
-      fields({
-        name: "blocks",
-        type: "component",
-        components: ["hero"],
-        repeatable: true,
-      }),
-      new Map([["hero", fields({ name: "title", type: "text" })]]),
-      caller
-    );
+    const schema = fields({
+      name: "blocks",
+      type: "component",
+      components: ["hero"],
+      repeatable: true,
+    });
+    const groups = new Map([["hero", fields({ name: "title", type: "text" })]]);
+    const before = structuredClone(entry);
+
+    await applyComponentReadAccess(entry, schema, groups, caller);
 
     expect(entry.blocks).toEqual([
       {
@@ -428,6 +445,9 @@ describe("applyComponentReadAccess", () => {
         text: JSON.stringify({ size: 2 }),
         list: [{}, { size: 3 }],
       },
+    ]);
+    expect([...nestedWithheldPaths(before, entry, schema, groups)]).toEqual([
+      "blocks.0.inner",
     ]);
   });
 

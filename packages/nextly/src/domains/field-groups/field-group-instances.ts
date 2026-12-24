@@ -72,9 +72,8 @@ export function nameOf(field: FieldConfig): string | undefined {
  * zone is judged by its own type only when the zone allows that type; one with
  * no type, or one the zone does not allow, has no rules that can judge it, so
  * its `slug` is `null` and it is withheld whole. A version keeps the type it
- * was captured under, so there the type decides; a block of a version's dynamic
- * zone with no type has none to be judged by alone, and is given none here
- * (`judgeByEveryOffered` judges it).
+ * was captured under, so there the type decides; an instance a version holds
+ * with no type is judged by every type its field offers (`judgeByEveryOffered`).
  */
 export function componentInstances(
   field: FieldConfig,
@@ -119,10 +118,10 @@ function judgingSlugs(
   return slug ? [slug] : [];
 }
 
-/** The types a dynamic zone offers; undefined for a field declared with one field group. */
-function typesOffered(field: FieldConfig): readonly string[] | undefined {
+/** The types a field's instances may be of: the one it declares, or each its zone offers. */
+function typesOffered(field: FieldConfig): readonly string[] {
   const { single, many } = extractFieldGroupReferences(field);
-  return single === undefined ? many : undefined;
+  return single === undefined ? (many ?? []) : [single];
 }
 
 /** Whether an instance names no field group of its own. */
@@ -189,8 +188,8 @@ export async function forEachFieldGroupInstance(
     liveZones?: boolean;
     /**
      * Set for a read of a version, and for nothing else: it withholds values, so a walk over what
-     * a save writes never sets it. A dynamic zone's block that names no type is judged by every
-     * type the zone offers (`judgeByEveryOffered`); without it, such a block is not visited. A
+     * a save writes never sets it. An instance that names no type is judged by every type its
+     * field offers (`judgeByEveryOffered`); without it, a dynamic zone's is not visited. A
      * list's text a language kept by row id is judged row by row. The field-group instances held
      * inside an instance whose own fields `componentFields` does not hold are withheld (see
      * {@link withholdHeldInstances}); its other values are judged by its own rules alone.
@@ -276,9 +275,6 @@ export async function forEachFieldGroupInstance(
   ): Promise<void> {
     // A field that isn't repeatable holds one instance, whichever field groups it offers.
     const alone = (field as { repeatable?: unknown }).repeatable !== true;
-    // Set for a version's zone: a block in it may name no type.
-    const offered =
-      options.versionRead === true ? typesOffered(field) : undefined;
     // A language's held draft keeps such a field's text by the id of the instance it was written
     // for (`heldOverlayOf`), and a list's by its row's: each entry is an instance's text, judged
     // as that instance.
@@ -312,8 +308,8 @@ export async function forEachFieldGroupInstance(
       }
     };
     for (const row of instances) {
-      if (offered && namesNoType(row)) {
-        await judgeByEveryOffered(row, offered, judgeAs);
+      if (options.versionRead === true && namesNoType(row)) {
+        await judgeByEveryOffered(row, typesOffered(field), judgeAs);
         continue;
       }
       for (const { slug, instance } of componentInstances(
@@ -329,14 +325,14 @@ export async function forEachFieldGroupInstance(
   }
 
   /**
-   * Judge a version's block that names no type by every type its zone offers, in place: each
-   * judges a copy of its own of the block as the version holds it, and what any of them withholds
-   * is withheld. So is a value under a name none of them declares, which no rule could speak for;
-   * the keys every instance is stored with stay. With an offered type whose fields are not known,
-   * the block is withheld whole.
+   * Judge a version's instance that names no type by every type its field offers, in place: each
+   * judges a copy of its own of the instance as the version holds it, and what any of them
+   * withholds is withheld. So is a value under a name none of them declares, which no rule could
+   * speak for; the keys every instance is stored with stay. With an offered type whose fields are
+   * not known, the instance is withheld whole.
    */
   async function judgeByEveryOffered(
-    block: Record<string, unknown>,
+    instance: Record<string, unknown>,
     offered: readonly string[],
     judgeAs: (slug: string, instance: Record<string, unknown>) => Promise<void>
   ): Promise<void> {
@@ -345,20 +341,20 @@ export async function forEachFieldGroupInstance(
     for (const slug of offered) {
       const own = componentFields.get(slug);
       if (own === undefined) {
-        withholdWhole(block);
+        withholdWhole(instance);
         return;
       }
-      // Those a group with no name lays out are stored on the block too.
+      // Those a group with no name lays out are stored on the instance too.
       for (const { name } of addressableFields(own)) {
         if (typeof name === "string") declared.add(name);
       }
-      const copy = structuredClone(block);
+      const copy = structuredClone(instance);
       await judgeAs(slug, copy);
       copies.push(copy);
     }
-    keepWhatAllKept(block, copies);
-    for (const key of Object.keys(block)) {
-      if (!declared.has(key)) delete block[key];
+    keepWhatAllKept(instance, copies);
+    for (const key of Object.keys(instance)) {
+      if (!declared.has(key)) delete instance[key];
     }
   }
 
