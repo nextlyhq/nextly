@@ -7,8 +7,9 @@
  * case names one) as fallen back from `copyedit`, a workflow the configuration in force does not
  * define, beside a second collection the judgement records nothing for; and, where the case asks
  * for them, a Builder collection and a Single on the built-in Review whose rows keep no history,
- * recorded as fallen back from Review by the `drafts` rule. The first row then names Review, and
- * the others come to keep drafts:
+ * recorded as fallen back from Review by the `drafts` rule, and a collection and a Single on
+ * Review whose password field the `fields` rule refuses. The first row then names Review, the
+ * next come to keep drafts, and the last come to store no password field, or to be localized:
  * - through the registry upsert `nextly migrate` applies from the Schema Builder's definition file
  *   (`buildCollectionMetadataUpsert`), with no judgement made in this process: the publish gate
  *   holds a never-approved draft back with `NOT_APPROVED` on the early ask, under the lock and
@@ -24,8 +25,10 @@
  * Review attached, is held alike; a write that sends the workflow, or the drafts settings, the row
  * holds judges nothing again, and a Schema Builder save of the drafts settings is judged once; a
  * row naming the workflow the fallback names, or one this process does not offer, has no workflow,
- * so its drafts publish; and so does a row that keeps drafts where the fallback recorded for it is
- * the `attachment` or `fields` rule's, which read more than the row.
+ * so its drafts publish; so does a row that keeps drafts where the fallback recorded for it is
+ * the `attachment` or `fields` rule's with no row recorded; and so does a row that is the one
+ * its fallback recorded, under the `drafts`, `fields` and `attachment` rules, the last whatever
+ * row it recorded.
  *
  * @module domains/workflows/__tests__/builder-workflow-follows-its-row.integration.test
  */
@@ -55,8 +58,10 @@ import type {
   PublishGateQuestion,
 } from "../../collections/services/publish-gate";
 import { refreshAfterBuilderSave } from "../../dynamic-collections/services/builder-workflow-refresh";
+import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import { DynamicCollectionService } from "../../dynamic-collections/services/dynamic-collection-service";
 import { loadUiSchema } from "../../schema/ui-schema/loader";
+import { calculateSchemaHash } from "../../schema/services/schema-hash";
 import { buildCollectionMetadataUpsert } from "../../schema/ui-schema/metadata-sql";
 import type { SingleRegistryService } from "../../singles/services/single-registry-service";
 import { resolveBuilderVersions } from "../../versions/builder-versions";
@@ -125,10 +130,17 @@ const DESK = "bwr_desk";
 /** A Single naming Review with no history kept, recorded alike, where a case asks for it. */
 const BANNER = "bwr_banner";
 
+/** Names Review and keeps drafts, with a password field: recorded as fallen back by `fields`. */
+const VAULT = "bwr_vault";
+/** A Single alike, where a case asks for it. */
+const LOCKER = "bwr_locker";
+
 /** The history setting the Schema Builder stores for an entity on a workflow: drafts kept. */
 const WITH_DRAFTS = resolveBuilderVersions(true, undefined, "review");
 
 const FIELDS = [{ name: "title", type: "text" }];
+/** The fields with a password field, which cannot keep a draft beside the live version. */
+const WITH_SECRET = [...FIELDS, { name: "secret", type: "password" }];
 
 const SILENT = {
   debug: () => {},
@@ -157,14 +169,17 @@ const app = (): TestNextly => {
  * judgement records notes (and the Single) as fallen back from it. Where `draftsOff` asks, a
  * collection (desk) and a Single (banner) on Review too, whose rows then keep no history, as a
  * definition replayed by `nextly migrate` with history off leaves them, so the same judgement
- * records them as fallen back from Review by the `drafts` rule.
+ * records them as fallen back from Review by the `drafts` rule. Where `fieldsRefused` asks, a
+ * collection (vault) and a Single (locker) on Review with drafts kept and a password field, which
+ * the same judgement records as fallen back from Review by the `fields` rule.
  */
 async function boot(
   dialect: TestDialect,
   {
     single = false,
     draftsOff = false,
-  }: { single?: boolean; draftsOff?: boolean } = {}
+    fieldsRefused = false,
+  }: { single?: boolean; draftsOff?: boolean; fieldsRefused?: boolean } = {}
 ): Promise<void> {
   current = await createTestNextly({ dialect, workflows: [copyedit] });
   expect(current.adapter.dialect).toBe(dialect);
@@ -188,55 +203,121 @@ async function boot(
       }
     );
   }
-  if (single) {
-    await dispatchSingles(
-      "createSingle",
-      {},
-      {
-        slug: HOME,
-        label: HOME,
-        status: true,
-        versions: true,
-        workflow: "copyedit",
-        fields: FIELDS,
-      }
-    );
-    expect(workflowAttachedTo("single", HOME)?.workflow.slug).toBe("copyedit");
-  }
+  if (single) await homeOnCopyedit();
   expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
     "copyedit"
   );
   if (draftsOff) await reviewEntitiesWithoutHistory();
+  if (fieldsRefused) await reviewEntitiesWithPasswordFields();
 
   loaded.config = defineConfig({ workflows: [] });
   await reloadNextlyConfig();
-  expect(workflowAttachedTo("collection", NOTES)).toBeUndefined();
-  expect(workflowFallbackOf("collection", NOTES)).toMatchObject({
-    workflow: "copyedit",
-    reason: "missing",
-  });
   expect(workflowFallbackOf("collection", OPEN)).toBeNull();
-  if (single) {
-    expect(workflowFallbackOf("single", HOME)).toMatchObject({
-      workflow: "copyedit",
-      reason: "missing",
-    });
-  }
-  if (draftsOff) {
-    for (const [kind, slug] of [
-      ["collection", DESK],
-      ["single", BANNER],
-    ] as const) {
-      expect(workflowAttachedTo(kind, slug)).toBeUndefined();
-      // Recorded for not keeping drafts, in the words the `drafts` rule says it with.
-      expect(workflowFallbackOf(kind, slug)).toMatchObject({
-        workflow: "review",
-        reason: "cannot-attach",
-        why: expect.stringContaining("it does not keep drafts"),
-      });
-    }
+  expectRecordedFallbacks([
+    [true, "collection", NOTES, COPYEDIT_MISSING],
+    [single, "single", HOME, COPYEDIT_MISSING],
+    [draftsOff, "collection", DESK, KEEPS_NO_DRAFTS],
+    [draftsOff, "single", BANNER, KEEPS_NO_DRAFTS],
+    [fieldsRefused, "collection", VAULT, HOLDS_A_PASSWORD],
+    [fieldsRefused, "single", LOCKER, HOLDS_A_PASSWORD],
+  ]);
+}
+
+/** The fallback the reload records for an entity on `copyedit`, which it does not define. */
+const COPYEDIT_MISSING = { workflow: "copyedit", reason: "missing" };
+/** The fallback recorded for not keeping drafts, in the words the `drafts` rule says it with. */
+const KEEPS_NO_DRAFTS = {
+  workflow: "review",
+  reason: "cannot-attach",
+  why: expect.stringContaining("it does not keep drafts"),
+};
+/** The fallback recorded for a password field, in the words the draft split says it with. */
+const HOLDS_A_PASSWORD = {
+  workflow: "review",
+  reason: "cannot-attach",
+  why: expect.stringContaining("password field"),
+};
+
+/** For each entity `boot` made (`made`), no workflow attached and `fallback` recorded. */
+function expectRecordedFallbacks(
+  entities: ReadonlyArray<
+    readonly [
+      made: boolean,
+      kind: "collection" | "single",
+      slug: string,
+      fallback: Record<string, unknown>,
+    ]
+  >
+): void {
+  for (const [made, kind, slug, fallback] of entities) {
+    if (!made) continue;
+    expect(workflowAttachedTo(kind, slug)).toBeUndefined();
+    expect(workflowFallbackOf(kind, slug)).toMatchObject(fallback);
   }
 }
+
+/** The home Single on `copyedit`, made through the Builder's own route. */
+async function homeOnCopyedit(): Promise<void> {
+  await dispatchSingles(
+    "createSingle",
+    {},
+    {
+      slug: HOME,
+      label: HOME,
+      status: true,
+      versions: true,
+      workflow: "copyedit",
+      fields: FIELDS,
+    }
+  );
+  expect(workflowAttachedTo("single", HOME)?.workflow.slug).toBe("copyedit");
+}
+
+/**
+ * The vault collection and the locker Single, made through the Builder's own routes with a
+ * password field and no workflow, then named Review with drafts kept through the exported
+ * collections service and the Single registry, which store the row without judging the save.
+ */
+async function reviewEntitiesWithPasswordFields(): Promise<void> {
+  await dispatchCollections(
+    {} as ServiceContainer,
+    "createCollection",
+    {},
+    {
+      name: VAULT,
+      label: VAULT,
+      status: true,
+      versions: true,
+      fields: WITH_SECRET,
+    }
+  );
+  await dispatchSingles(
+    "createSingle",
+    {},
+    {
+      slug: LOCKER,
+      label: LOCKER,
+      status: true,
+      versions: true,
+      fields: WITH_SECRET,
+    }
+  );
+  await new DynamicCollectionService(
+    app().adapter,
+    SILENT
+  ).updateCollectionMetadata(VAULT, {
+    workflow: "review",
+    versions: WITH_DRAFTS,
+  });
+  await singles().updateSingle(LOCKER, {
+    workflow: "review",
+    versions: WITH_DRAFTS,
+  });
+}
+
+/** The Single registry, as `getService` hands it to an application. */
+const singles = (): SingleRegistryService =>
+  app().getService("singleRegistryService") as SingleRegistryService;
 
 /**
  * The desk collection and the banner Single, made on Review through the Builder's own routes, then
@@ -282,10 +363,14 @@ async function reviewEntitiesWithoutHistory(): Promise<void> {
 
 /**
  * Applies to the database the registry row `nextly migrate` writes for `slug` from the Schema
- * Builder's definition file, with `workflow` named in it: the upsert `migrate:create` puts in a
- * migration file.
+ * Builder's definition file, with `workflow` named in it and, where given, `fields` in place of
+ * the definition's: the upsert `migrate:create` puts in a migration file.
  */
-async function deployNames(slug: string, workflow: string): Promise<void> {
+async function deployNames(
+  slug: string,
+  workflow: string,
+  fields?: Record<string, unknown>[]
+): Promise<void> {
   const manifest = await loadUiSchema({
     projectRoot: app().basePath,
     uiSchemaFile: "./ui-schema.json",
@@ -296,7 +381,13 @@ async function deployNames(slug: string, workflow: string): Promise<void> {
   }
   await app().adapter.executeQuery(
     buildCollectionMetadataUpsert(
-      { ...entity, workflow },
+      {
+        ...entity,
+        workflow,
+        ...(fields === undefined
+          ? {}
+          : { fields: fields as unknown as typeof entity.fields }),
+      },
       app().adapter.dialect as Parameters<
         typeof buildCollectionMetadataUpsert
       >[1]
@@ -313,6 +404,17 @@ async function storedWorkflowOf(
     `SELECT workflow FROM ${table} WHERE slug = '${slug}'`
   );
   return row?.workflow;
+}
+
+/** The hash of the fields `slug`'s registry row in `table` stores. */
+async function storedHashOf(
+  table: "dynamic_collections" | "dynamic_singles",
+  slug: string
+): Promise<unknown> {
+  const [row] = await app().adapter.executeQuery<{ schema_hash: unknown }>(
+    `SELECT schema_hash FROM ${table} WHERE slug = '${slug}'`
+  );
+  return row?.schema_hash;
 }
 
 /** Whether `slug`'s registry row in `table` stores a history setting at all. */
@@ -798,6 +900,243 @@ describe.each(getConfiguredTestDialects())(
       expect(
         warned.filter(message => message.includes(`\`${NOTES}\``))
       ).toHaveLength(1);
+    });
+
+    it("holds a draft of a collection whose row stores no password field after the judgement recorded a fallback for it by the fields rule, the row written by the migration a deploy applies", async () => {
+      await boot(dialect, { fieldsRefused: true });
+      const fallbacks = currentWorkflowJudgement().fallbacks;
+      const judgedHash = await storedHashOf("dynamic_collections", VAULT);
+
+      await deployNames(VAULT, "review", FIELDS);
+      // The row stores other fields, and the judgement in force is the one that recorded the
+      // fallback.
+      expect(await storedHashOf("dynamic_collections", VAULT)).not.toBe(
+        judgedHash
+      );
+      expect(currentWorkflowJudgement().fallbacks).toBe(fallbacks);
+
+      const id = await draftOf(VAULT);
+      expect(await answersFor(VAULT, id)).toEqual({
+        early: [HELD],
+        locked: [HELD],
+        publish: expect.objectContaining(NOT_APPROVED),
+        status: "draft",
+      });
+    });
+
+    it("holds a draft under every question asked where the judgement records a fallback by the fields rule and the row stores no password field, this process judging nothing again", async () => {
+      await boot(dialect, { fieldsRefused: true });
+      // The judgement the process holds from its start on: nothing below judges again.
+      const judged = currentWorkflowJudgement();
+
+      await deployNames(VAULT, "review", FIELDS);
+      const id = await draftOf(VAULT);
+      const open = await draftOf(OPEN);
+      const asked = question({ kind: "collection", slug: VAULT }, id);
+      const answers = {
+        early: await gate().refusals(asked),
+        locked: (await verdictOn(asked)).refusals,
+        release: await releaseApprovalSource(
+          container.get<DrizzleAdapter>("adapter")
+        ).check(
+          [
+            {
+              id: "held",
+              scopeKind: "collection",
+              scopeSlug: VAULT,
+              entryId: id,
+              action: "publish",
+            },
+            {
+              id: "open",
+              scopeKind: "collection",
+              scopeSlug: OPEN,
+              entryId: open,
+              action: "publish",
+            },
+          ] as never,
+          {} as never
+        ),
+        publish: await publishing(VAULT, id),
+        status: await statusOf(VAULT, id),
+      };
+
+      expect(answers).toEqual({
+        early: [HELD],
+        locked: [HELD],
+        release: [
+          {
+            memberId: "held",
+            code: "NOT_APPROVED",
+            detail: { workflow: "review" },
+          },
+        ],
+        publish: expect.objectContaining(NOT_APPROVED),
+        status: "draft",
+      });
+      expect(currentWorkflowJudgement().registered).toBe(judged.registered);
+      expect(currentWorkflowJudgement().fallbacks).toBe(judged.fallbacks);
+    });
+
+    it("holds a draft of a collection the exported collections service writes without its password field after the judgement recorded a fallback for it by the fields rule, Review attached once the write returns", async () => {
+      await boot(dialect, { fieldsRefused: true });
+
+      await new DynamicCollectionService(
+        app().adapter,
+        SILENT
+      ).updateCollectionMetadata(VAULT, { fields: FIELDS as never });
+      const id = await draftOf(VAULT);
+
+      expect({
+        attached: workflowAttachedTo("collection", VAULT)?.workflow.slug,
+        fallback: workflowFallbackOf("collection", VAULT),
+        ...(await answersFor(VAULT, id)),
+      }).toEqual({
+        attached: "review",
+        fallback: null,
+        early: [HELD],
+        locked: [HELD],
+        publish: expect.objectContaining(NOT_APPROVED),
+        status: "draft",
+      });
+    });
+
+    it("holds a draft of a Single the Single registry writes without its password field after the judgement recorded a fallback for it by the fields rule, Review attached once the write returns", async () => {
+      await boot(dialect, { fieldsRefused: true });
+
+      await singles().updateSingle(LOCKER, {
+        fields: FIELDS as never,
+        schemaHash: calculateSchemaHash(FIELDS as never),
+      });
+      await app().nextly.updateSingle({
+        slug: LOCKER as never,
+        data: { title: "Draft", _overwrite: true },
+      } as never);
+      const draft = await singleDoc(LOCKER);
+
+      const asked = question({ kind: "single", slug: LOCKER }, draft.id);
+      expect({
+        attached: workflowAttachedTo("single", LOCKER)?.workflow.slug,
+        fallback: workflowFallbackOf("single", LOCKER),
+        early: await gate().refusals(asked),
+        locked: (await verdictOn(asked)).refusals,
+        publish: await publishingSingle(LOCKER),
+        status: (await singleDoc(LOCKER)).status,
+      }).toEqual({
+        attached: "review",
+        fallback: null,
+        early: [HELD],
+        locked: [HELD],
+        publish: expect.objectContaining(NOT_APPROVED),
+        status: draft.status,
+      });
+      expect(draft.status).not.toBe("published");
+    });
+
+    it("holds a draft of a Single whose row is localized after the judgement recorded a fallback for it by the fields rule while it was not, this process judging nothing again", async () => {
+      await boot(dialect, { fieldsRefused: true });
+      const judged = currentWorkflowJudgement();
+      await app().nextly.updateSingle({
+        slug: LOCKER as never,
+        data: { title: "Draft", _overwrite: true },
+      } as never);
+      const draft = await singleDoc(LOCKER);
+
+      // Localized outside this process, which reads the row again as it reads another instance's
+      // registry change, by the stored count of registry writes.
+      await app().adapter.executeQuery(
+        `UPDATE dynamic_singles SET localized = ${dialect === "postgresql" ? "true" : "1"} WHERE slug = '${LOCKER}'`
+      );
+      clearRegistryRowCache();
+
+      const asked = question({ kind: "single", slug: LOCKER }, draft.id);
+      expect({
+        early: await gate().refusals(asked),
+        locked: (await verdictOn(asked)).refusals,
+      }).toEqual({ early: [HELD], locked: [HELD] });
+      expect(currentWorkflowJudgement().fallbacks).toBe(judged.fallbacks);
+    });
+
+    it("judges again a Single the Single registry localizes after the judgement recorded a fallback for it by the fields rule, recording what it read of the localized row", async () => {
+      await boot(dialect, { fieldsRefused: true });
+
+      await singles().updateSingle(LOCKER, { localized: true });
+      await app().nextly.updateSingle({
+        slug: LOCKER as never,
+        data: { title: "Draft", _overwrite: true },
+      } as never);
+      const draft = await singleDoc(LOCKER);
+
+      // Its password field still refuses Review: judged again, it falls back by the same rule
+      // from the row as it stands, and its drafts publish as an entity with no workflow does.
+      expect({
+        fallback: workflowFallbackOf("single", LOCKER),
+        early: await gate().refusals(
+          question({ kind: "single", slug: LOCKER }, draft.id)
+        ),
+      }).toEqual({
+        fallback: expect.objectContaining({
+          reason: "cannot-attach",
+          rule: "fields",
+          judged: expect.objectContaining({ localized: true }),
+        }),
+        early: [],
+      });
+    });
+
+    it("control: lets a draft through where the row is the one the fallback recorded, under the drafts, fields and attachment rules", async () => {
+      await boot(dialect, { draftsOff: true, fieldsRefused: true });
+      // The drafts rule's, on desk, and the fields rule's, on vault, as the judgement recorded them.
+      for (const slug of [DESK, VAULT]) {
+        const id = await draftOf(slug);
+        expect({ slug, publish: await publishing(slug, id) }).toEqual({
+          slug,
+          publish: "published",
+        });
+      }
+      // The attachment rule's, on open once its row names Review: recorded from the row as it
+      // stands, and from another row, since that rule reads the other entities rather than the row.
+      await deployNames(OPEN, "review");
+      const stored = await storedHashOf("dynamic_collections", OPEN);
+      for (const schemaHash of [String(stored), "another"]) {
+        recordedInstead(OPEN, {
+          kind: "collection",
+          slug: OPEN,
+          workflow: "review",
+          reason: "cannot-attach",
+          rule: "attachment",
+          judged: { schemaHash, localized: false },
+          why: "a permission it seeds would be another entity's.",
+        });
+        const id = await draftOf(OPEN);
+        expect({ schemaHash, publish: await publishing(OPEN, id) }).toEqual({
+          schemaHash,
+          publish: "published",
+        });
+      }
+    });
+
+    it("control: lets a draft through where the row keeps no drafts, whatever workflow the fallback names", async () => {
+      await boot(dialect, { draftsOff: true });
+      // Desk's row names Review, which the process offers, and keeps no drafts. The fallback names
+      // another workflow: one refused by the drafts rule, and one not defined.
+      const other = {
+        kind: "collection",
+        slug: DESK,
+        workflow: "copyedit",
+        why: "it names another workflow.",
+      } as const;
+      for (const fallback of [
+        { ...other, reason: "cannot-attach", rule: "drafts" } as const,
+        { ...other, reason: "missing" } as const,
+      ]) {
+        recordedInstead(DESK, fallback);
+        const id = await draftOf(DESK);
+        expect({
+          reason: fallback.reason,
+          publish: await publishing(DESK, id),
+        }).toEqual({ reason: fallback.reason, publish: "published" });
+      }
     });
 
     it("control: holds the same draft once the workflows are judged again and Review is attached", async () => {

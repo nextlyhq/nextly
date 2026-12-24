@@ -950,6 +950,8 @@ export class SingleRegistryService extends BaseRegistryService<
               workflow: data.workflow,
               status: data.status,
               versions: data.versions,
+              fields: data.fields,
+              localized: data.localized,
             })
           : await this.renameSingleRow(
               { id: existing.id, slug, tableName: existing.tableName },
@@ -1017,10 +1019,11 @@ export class SingleRegistryService extends BaseRegistryService<
   /**
    * Write `updateData` to the row of the Single `stored` describes, under the slug it keeps, with
    * the stored schema version's count (`writeRegistry`), so that a change to the workflow it names,
-   * or to the drafts a Single the judgement records a fallback for keeps, takes effect in this
-   * process, as a rename's does: the workflows are judged again once it commits, only where the
-   * update (`sent`) bears on them (`workflowsFollowRowWrite`). Loaded when an update is made, as a
-   * rename loads the refresh, so this module pulls no workflow machinery into the boot graph.
+   * or to the drafts, fields or localized flag of a Single the judgement records a fallback for,
+   * takes effect in this process, as a rename's does: the workflows are judged again once it
+   * commits, only where the update (`sent`) bears on them (`workflowsFollowRowWrite`). Loaded when
+   * an update is made, as a rename loads the refresh, so this module pulls no workflow machinery
+   * into the boot graph.
    */
   private async writeSingleRow(
     stored: {
@@ -1028,9 +1031,17 @@ export class SingleRegistryService extends BaseRegistryService<
       workflow?: string | null;
       status?: boolean;
       versions?: unknown;
+      localized?: boolean;
+      schemaHash?: string | null;
     },
     updateData: Record<string, unknown>,
-    sent: { workflow?: unknown; status?: unknown; versions?: unknown }
+    sent: {
+      workflow?: unknown;
+      status?: unknown;
+      versions?: unknown;
+      fields?: unknown;
+      localized?: unknown;
+    }
   ): Promise<DynamicSingleRecord[]> {
     const write = () =>
       this.writeRegistry(() =>

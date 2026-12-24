@@ -263,6 +263,7 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "drafts",
+        judged: { schemaHash: null, localized: false },
         why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
       {
@@ -271,6 +272,7 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "drafts",
+        judged: { schemaHash: null, localized: false },
         why: "it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
       },
     ]);
@@ -288,6 +290,8 @@ describe("a Builder entity's workflow, judged by the registry", () => {
               TITLE,
               { name: "secret", type: "password" } as FieldConfig,
             ],
+            schemaHash: "the-stored-fields",
+            localized: true,
           }),
         ],
       }
@@ -300,6 +304,8 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "fields",
+        // What the judgement read of the row it refused: the stored fields' hash, the flag.
+        judged: { schemaHash: "the-stored-fields", localized: true },
         why: "it has a password field, so it cannot keep a draft beside the live version.",
       },
     ]);
@@ -322,6 +328,7 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "attachment",
+        judged: { schemaHash: null, localized: false },
         why: "`publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
       },
     ]);
@@ -575,6 +582,7 @@ describe("the Builder's entities as its definition file records them", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "drafts",
+        judged: { schemaHash: null, localized: false },
         why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
     ]);

@@ -381,12 +381,15 @@ export class DynamicCollectionRegistryService extends BaseService {
         // slug when this update does not set one.
         webhooks: this.dynamicCollections.webhooks,
         // What the workflow's judgement reads of the row: the workflow it
-        // names, its Draft/Published switch and its history setting, which
-        // tell an update that sends them whether it changes them
+        // names, its Draft/Published switch, its history setting, its
+        // localized flag and the hash of its stored fields, which tell an
+        // update that sends them whether it changes them
         // (`workflowsFollowRowWrite`).
         workflow: this.dynamicCollections.workflow,
         status: this.dynamicCollections.status,
         versions: this.dynamicCollections.versions,
+        localized: this.dynamicCollections.localized,
+        schemaHash: this.dynamicCollections.schemaHash,
       })
       .from(this.dynamicCollections)
       .where(eq(this.dynamicCollections.slug, collectionSlug))
@@ -450,10 +453,11 @@ export class DynamicCollectionRegistryService extends BaseService {
       if (targetSlug === existing[0].slug) {
         // With the stored schema version's count (`writeRegistryRows`); a
         // rename moves it in its own transaction (`renameEntity`).
-        // Written so that a change to the workflow it names, or to the drafts
-        // an entity the judgement records a fallback for keeps, takes effect
-        // in this process, as a rename's does: the workflows are judged again
-        // once it commits, only where the update bears on them
+        // Written so that a change to the workflow it names, or to the drafts,
+        // fields or localized flag of an entity the judgement records a
+        // fallback for, takes effect in this process, as a rename's does: the
+        // workflows are judged again once it commits, only where the update
+        // bears on them
         // (`workflowsFollowRowWrite`). Loaded when an update is made, as a
         // rename loads the refresh, so this module pulls no workflow machinery
         // into the boot graph.
@@ -471,6 +475,8 @@ export class DynamicCollectionRegistryService extends BaseService {
               workflow: updates.workflow,
               status: updates.status,
               versions: updates.versions,
+              fields: updates.fields,
+              localized: updates.localized,
             },
           },
           () => writeRegistryRows(this.adapter, () => writeRow(this.db))

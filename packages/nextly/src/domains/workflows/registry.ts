@@ -67,7 +67,16 @@ export interface RegisteredWorkflow {
 export interface BuilderWorkflowTarget
   extends Omit<WorkflowTarget, "workflow"> {
   workflow?: string;
+  /**
+   * The hash of the fields its registry row stores, where the row was read: a fallback refusing
+   * its attachment records it (`WorkflowFallbackBase.judged`).
+   */
+  schemaHash?: string;
 }
+
+/** A Builder target with its workflow resolved among the candidates: what the rules judge. */
+type ResolvedBuilderTarget = WorkflowTarget &
+  Pick<BuilderWorkflowTarget, "schemaHash">;
 
 /**
  * A workflow a Builder collection or Single may name: every workflow the site's code attaches,
@@ -79,26 +88,59 @@ export interface WorkflowCandidate {
 }
 
 /**
- * A Builder collection or Single whose workflow could not be used at this start, so it has
- * none: the workflow is not defined (`missing`), or the attachment is refused by the rules a
- * code attachment is refused by (`cannot-attach`), most often because it does not keep
- * drafts. Its review state is removed as a detachment removes it.
+ * What every workflow fallback records, as an interface a caller's own type can extend: the
+ * entity, the workflow its definition file names, why that workflow could not be used, and, for a
+ * refused attachment, the rule that refuses it. `WorkflowFallback` narrows it by `reason`.
  */
-export type WorkflowFallback = {
+export interface WorkflowFallbackBase {
   kind: "collection" | "single";
   slug: string;
   /** The slug the definition file names. */
   workflow: string;
+  reason: "missing" | "cannot-attach";
+  /** The rule that refuses the attachment (`WorkflowAttachmentRule`), on a `cannot-attach` one. */
+  rule?: WorkflowAttachmentRule;
+  /**
+   * What the judgement read of the entity's registry row, on a `cannot-attach` one judged from
+   * the row (`WorkflowFallbackJudgedRow`).
+   */
+  judged?: WorkflowFallbackJudgedRow;
   /** Why, in words, as a refused code attachment would say it. */
   why: string;
-} & (
-  | { reason: "missing" }
-  | {
+}
+
+/**
+ * What a judgement read of a Builder entity's registry row when it refused the entity's
+ * attachment: the hash of its stored fields (null where the row stores none) and whether it is
+ * localized, the two the `fields` rule's refusal reads of the row itself.
+ */
+export interface WorkflowFallbackJudgedRow {
+  schemaHash: string | null;
+  localized: boolean;
+}
+
+/** What a fallback refusing `target`'s attachment records of its row (`judged`). */
+function judgedRowOf(
+  target: Pick<ResolvedBuilderTarget, "schemaHash" | "localized">
+): WorkflowFallbackJudgedRow {
+  return {
+    schemaHash: target.schemaHash ?? null,
+    localized: target.localized === true,
+  };
+}
+
+/**
+ * A Builder collection or Single whose workflow could not be used at this start, so it has
+ * none: the workflow is not defined (`missing`), or the attachment is refused by the rules a
+ * code attachment is refused by (`cannot-attach`, which names the `rule`), most often because it
+ * does not keep drafts. Its review state is removed as a detachment removes it.
+ */
+export type WorkflowFallback =
+  | (WorkflowFallbackBase & { reason: "missing" })
+  | (WorkflowFallbackBase & {
       reason: "cannot-attach";
-      /** The rule that refuses the attachment (`WorkflowAttachmentRule`). */
       rule: WorkflowAttachmentRule;
-    }
-);
+    });
 
 /**
  * The rule a Builder attachment is refused by: `drafts`, the entity does not keep drafts (its
@@ -351,7 +393,7 @@ async function resolveBuilderTarget(
   kind: "collection" | "single",
   candidates: ReadonlyMap<string, WorkflowCandidate>,
   source: WorkflowComponentSource
-): Promise<{ target: WorkflowTarget; fallback?: WorkflowFallback }> {
+): Promise<{ target: ResolvedBuilderTarget; fallback?: WorkflowFallback }> {
   if (named === undefined) return { target: entity };
   const candidate = candidates.get(named);
   if (candidate === undefined) {
@@ -383,6 +425,7 @@ async function resolveBuilderTarget(
           workflow: named,
           reason: "cannot-attach",
           rule: problem.rule,
+          judged: judgedRowOf(entity),
           why: problem.why,
         },
       };
@@ -417,7 +460,7 @@ function builderAttachmentProblems(
  * refuse is added to `fallbacks`.
  */
 function acceptedOf(
-  targets: readonly WorkflowTarget[],
+  targets: readonly ResolvedBuilderTarget[],
   kind: "collection" | "single",
   problems: ReadonlyMap<string, string>,
   fallbacks: WorkflowFallback[]
@@ -433,6 +476,7 @@ function acceptedOf(
       workflow: target.workflow.slug,
       reason: "cannot-attach",
       rule: "attachment",
+      judged: judgedRowOf(target),
       why,
     });
     return false;
@@ -465,8 +509,8 @@ async function judgeBuilderTargets(
   // Every Builder entity, each with its workflow where it names a usable one: an entity without
   // one still owns its built-in permissions.
   const resolved = {
-    collections: [] as WorkflowTarget[],
-    singles: [] as WorkflowTarget[],
+    collections: [] as ResolvedBuilderTarget[],
+    singles: [] as ResolvedBuilderTarget[],
   };
   for (const [list, kind] of BUILDER_LISTS) {
     for (const each of builder[list] ?? []) {
@@ -860,6 +904,7 @@ export function builderWorkflowTarget(entity: {
   localized?: boolean;
   fields: readonly FieldConfig[];
   workflow?: string | null;
+  schemaHash?: string;
 }): BuilderWorkflowTarget {
   const versions =
     entity.versions === null || entity.versions === undefined
@@ -873,6 +918,10 @@ export function builderWorkflowTarget(entity: {
     fields: entity.fields,
     ...(typeof entity.workflow === "string" && entity.workflow !== ""
       ? { workflow: entity.workflow }
+      : {}),
+    // Where the row was read, the hash of its stored fields, which a fallback records.
+    ...(typeof entity.schemaHash === "string"
+      ? { schemaHash: entity.schemaHash }
       : {}),
   };
 }

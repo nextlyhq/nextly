@@ -195,13 +195,17 @@ export async function refreshAfterBuilderSave(
 
 /**
  * What a registry row write of a collection or Single holds that its workflow's judgement reads:
- * the workflow it names, its Draft/Published switch and its history setting. As stored before the
- * write, or as the write sends them, a key left `undefined` where it sends none.
+ * the workflow it names, its Draft/Published switch, its history setting, its fields and whether
+ * it is localized; and, as stored, the hash of its stored fields. As stored before the write, or
+ * as the write sends them, a key left `undefined` where it sends none.
  */
 export interface WorkflowRowSettings {
   workflow?: unknown;
   status?: unknown;
   versions?: unknown;
+  fields?: unknown;
+  localized?: unknown;
+  schemaHash?: unknown;
 }
 
 /**
@@ -215,10 +219,10 @@ export interface WorkflowRowSettings {
  * (`updateCollectionMetadata`) and the Single registry (`updateSingle`) are written so.
  *
  * A write that does not bear on the workflow, one that sends none of these settings included, runs
- * as it is and leaves the judgement in force as it stands. So does one made inside a Schema Builder change (`inSchemaBuilderChange`): every Builder
- * save and schema route writes its row inside one and judges the workflows again once its whole
- * save is made (`workflowsFollowSave`), so it is judged once. A rename is followed by
- * `renameEntity` itself.
+ * as it is and leaves the judgement in force as it stands. So does one made inside a Schema
+ * Builder change (`inSchemaBuilderChange`): every Builder save and schema route writes its row
+ * inside one and judges the workflows again once its whole save is made (`workflowsFollowSave`),
+ * so it is judged once. A rename is followed by `renameEntity` itself.
  */
 export async function workflowsFollowRowWrite<T>(
   adapter: DrizzleAdapter,
@@ -250,7 +254,7 @@ export async function workflowsFollowRowWrite<T>(
       const written = await write();
       // Judged from the committed rows: run now where the write's transaction was its own, held
       // until the enclosing one commits where it was nested. The workflow sent is the save's body,
-      // so the refresh runs for a removal as for a workflow named, and for a write of the drafts
+      // so the refresh runs for a removal as for a workflow named, and for a write of the other
       // settings alone, of an entity the judgement records a fallback for, as for any save of it.
       await adapter.afterCommit(() =>
         refreshAfterBuilderSave({ workflow: row.sent.workflow }, entity)
@@ -261,10 +265,11 @@ export async function workflowsFollowRowWrite<T>(
 }
 
 /**
- * Whether a row write bears on the entity's workflow: it changes the workflow the row names, or it
- * changes whether the entity keeps drafts (`keepsDrafts`, read as a judgement reads the row) while
- * the judgement in force records a fallback for it, whose `drafts` rule the change may answer. A
- * write that sends neither, or sends what the row holds, does not.
+ * Whether a row write bears on the entity's workflow: it changes the workflow the row names; or,
+ * while the judgement in force records a fallback for the entity, it changes what that fallback's
+ * rule read of the row: whether the entity keeps drafts (`keepsDrafts`, read as a judgement reads
+ * the row), its fields (by the hash of what it stores) or its localized flag. A write that sends
+ * none of them, or sends what the row holds, does not.
  */
 async function rowWriteBearsOnWorkflow(row: {
   kind: "collection" | "single";
@@ -281,16 +286,36 @@ async function rowWriteBearsOnWorkflow(row: {
   ) {
     return true;
   }
+  const sendsJudgedSettings = [
+    sent.status,
+    sent.versions,
+    sent.fields,
+    sent.localized,
+  ].some(value => value !== undefined);
+  if (!sendsJudgedSettings) return false;
+  const registry = await import("../../workflows/registry");
+  if (registry.workflowFallbackOf(row.kind, row.slug) === null) return false;
+  return (
+    (await changesDraftsKept(row.slug, stored, sent)) ||
+    (await changesFieldsOrLocalized(stored, sent))
+  );
+}
+
+/** Whether the write changes whether the entity keeps drafts, as a judgement reads the row. */
+async function changesDraftsKept(
+  slug: string,
+  stored: WorkflowRowSettings,
+  sent: WorkflowRowSettings
+): Promise<boolean> {
   if (sent.status === undefined && sent.versions === undefined) return false;
   const [registry, { storedVersions }] = await Promise.all([
     import("../../workflows/registry"),
     import("../../../di/load-dynamic-tables"),
   ]);
-  if (registry.workflowFallbackOf(row.kind, row.slug) === null) return false;
   const keeps = (settings: WorkflowRowSettings) =>
     registry.keepsDrafts(
       registry.builderWorkflowTarget({
-        slug: row.slug,
+        slug,
         status: settings.status === true,
         versions: storedVersions(settings.versions),
         fields: [],
@@ -302,6 +327,31 @@ async function rowWriteBearsOnWorkflow(row: {
       status: sent.status === undefined ? stored.status : sent.status,
       versions: sent.versions === undefined ? stored.versions : sent.versions,
     })
+  );
+}
+
+/**
+ * Whether the write changes the entity's localized flag, or its fields: compared by the hash a
+ * save stores of them (`calculateSchemaHash`) with the one the row stores.
+ */
+async function changesFieldsOrLocalized(
+  stored: WorkflowRowSettings,
+  sent: WorkflowRowSettings
+): Promise<boolean> {
+  if (
+    sent.localized !== undefined &&
+    (sent.localized === true) !== (stored.localized === true)
+  ) {
+    return true;
+  }
+  if (!Array.isArray(sent.fields)) return false;
+  const { calculateSchemaHash } = await import(
+    "../../schema/services/schema-hash"
+  );
+  return (
+    calculateSchemaHash(
+      sent.fields as Parameters<typeof calculateSchemaHash>[0]
+    ) !== stored.schemaHash
   );
 }
 

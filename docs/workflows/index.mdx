@@ -230,6 +230,11 @@ definition file and the workflow, in the start-up log, in `nextly build`, in `ne
 migrate:check` (as a warning: the check still passes) and in the admin: on the collection's
 settings in the Schema Builder, and in Settings › Workflows.
 
+Once you choose another workflow for the collection, turn on the drafts its workflow needs, or
+change the fields that keep it from drafts, the workflow takes effect at the next start or Schema
+Builder save. A running instance that has not judged the collection's registry row since then
+holds its publishes: they wait for review until the workflow takes effect there.
+
 <Callout type="warn">
   After you delete or rename a workflow in code, run `nextly migrate:check`
   locally, before you deploy. It warns of every Schema Builder collection and
