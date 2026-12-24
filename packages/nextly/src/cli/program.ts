@@ -53,6 +53,7 @@ import { registerMigrateResolveCommand } from "./commands/migrate-resolve.comman
 import { registerMigrateStatusCommand } from "./commands/migrate-status.command";
 import { registerMigrateCommand } from "./commands/migrate.command";
 import { createPermissionsCleanupCommand } from "./commands/permissions-cleanup.command";
+import { registerPlanCommands } from "./commands/plan.command";
 import { registerPluginsCommand } from "./commands/plugins.command";
 import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
@@ -341,6 +342,9 @@ function registerCommands(program: Command): void {
 
   // Signing this command line in to a live site, and out (experimental).
   registerLoginCommands(program);
+
+  // Several commands sent to a live site as one plan, approved once (experimental).
+  registerPlanCommands(program);
 
   // The local MCP server a coding tool starts: loads `@nextlyhq/plugin-mcp`'s `./stdio` export
   // from the project (experimental).

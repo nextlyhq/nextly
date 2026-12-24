@@ -15,6 +15,10 @@
  * - The body is parsed at the boundary; an operation without the `site` door
  *   gets the very answer an unknown ID gets; one with it runs through the
  *   run path and is answered with its outcome.
+ * - A plan's body is the second form: 2 to 20 operations, the cap answered
+ *   before any is looked up; one without the `site` door makes the whole plan
+ *   an unknown ID's not-found, and a read is refused with its place in the
+ *   error's data alone.
  * - The limits: per address before authentication, the failed-authentication
  *   wait, per credential and per person, each 429 with `Retry-After`, and
  *   503 whenever the limit store cannot answer.
@@ -818,6 +822,119 @@ describe("the command door's runs", () => {
   });
 });
 
+/** A change the site door offers, with a plan, answering the id it was given. */
+const SITE_PUBLISH = writeOperation({
+  id: "fixture.publish",
+  command: ["fixture", "publish"],
+  input: z.object({ id: z.string() }),
+  output: z.object({ id: z.string() }),
+  examples: [{ summary: "Publish one", input: { id: "1" } }],
+  plan: () => Promise.resolve({ steps: ["Publish"], triggers: [], target: {} }),
+  run: (_context, input) =>
+    Promise.resolve({ id: (input as { id: string }).id }),
+});
+
+/** A plan's body of `count` publishes. */
+const publishes = (count: number) => ({
+  plan: Array.from({ length: count }, (_, index) => ({
+    operation: SITE_PUBLISH.id,
+    input: { id: String(index) },
+  })),
+});
+
+describe("the command door's plans", () => {
+  it("takes a plan's body beside the single form, and refuses a body mixing the two or an item of another shape, 400", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const ran = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      publishes(2)
+    );
+    expect(ran.status).toBe(200);
+    expect(await ran.json()).toMatchObject({
+      status: "done",
+      exitCode: 0,
+      results: [
+        { operation: SITE_PUBLISH.id, status: "done", result: { id: "0" } },
+        { operation: SITE_PUBLISH.id, status: "done", result: { id: "1" } },
+      ],
+    });
+    expect(door.rows.map(row => row.outcome)).toEqual(["done", "done"]);
+
+    for (const body of [
+      { ...publishes(2), operation: SITE_PUBLISH.id },
+      { plan: [{ operation: SITE_PUBLISH.id, input: {}, dryRun: true }] },
+    ]) {
+      const response = await door.call(
+        "POST",
+        bearer(door.signIn),
+        undefined,
+        body
+      );
+      expect(response.status, JSON.stringify(body)).toBe(400);
+      expect((await errorOf(response)).code).toBe("INVALID_INPUT");
+    }
+  });
+
+  it("refuses a plan of one or of twenty-one operations naming the cap, before any operation is looked up", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    for (const count of [1, 21]) {
+      const body = publishes(count);
+      // An unknown ID among them: the cap answers first, never its not-found.
+      body.plan[0] = { operation: "fixture.nothing", input: { id: "0" } };
+      const response = await door.call(
+        "POST",
+        bearer(door.signIn),
+        undefined,
+        body
+      );
+      expect(response.status, String(count)).toBe(400);
+      const error = await errorOf(response);
+      expect(error.code).toBe("INVALID_INPUT");
+      expect(error.message).toMatch(/20 operations/);
+    }
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers a plan holding an operation without the site door exactly as an unknown ID, naming no place in the plan", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const plan = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: LOCAL_ONLY, input: {} },
+      ],
+    });
+    const unknown = await door.call("POST", bearer(door.signIn));
+    expect(plan.status).toBe(404);
+    const strip = (error: Record<string, unknown>) => ({
+      ...error,
+      requestId: undefined,
+    });
+    expect(strip(await errorOf(plan))).toEqual(strip(await errorOf(unknown)));
+    expect(door.rows).toEqual([]);
+  });
+
+  it("refuses a read in a plan as invalid input, its place only in the error's data", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: SITE_READ, input: {} },
+      ],
+    });
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as {
+      error: { code: string; message: string; data?: unknown };
+    };
+    expect(body.error.code).toBe("INVALID_INPUT");
+    expect(body.error.data).toEqual({ planItems: [1] });
+    expect(body.error.message).toContain("`nextly fixture read`");
+    expect(body.error.message).not.toMatch(/\d/);
+    expect(door.rows).toEqual([]);
+  });
+});
+
 /** An obviously fake key: never a real provider's. */
 const FAKE_KEY = "FAKE-door-key-0000000000000000";
 
@@ -906,6 +1023,7 @@ describe("the command door's discovery document", () => {
       {
         "limits": {
           "files": "none",
+          "planOperations": 20,
           "requestBytes": 1048576,
         },
         "nextly": {

@@ -95,6 +95,12 @@ import {
 export type RunnableOperation = ListedOperation &
   Pick<OperationDefinition, "plan" | "run">;
 
+/** What of an operation its run's Activity log row is made from. */
+type RecordedOperation = Pick<
+  ListedOperation,
+  "id" | "command" | "level" | "permission"
+>;
+
 /**
  * The outcome `status` ends with, its exit code read from the one table. A
  * refusal never carries a plan, whatever it was handed: what the plan read is
@@ -1162,7 +1168,7 @@ function activityOutcomeOf(
  * what the plan read goes into the row.
  */
 function rowOf(
-  op: RunnableOperation,
+  op: RecordedOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
   made: PlansMade,
@@ -1185,6 +1191,10 @@ function rowOf(
     level,
     reason:
       ended === "done" || ended === "held" ? null : failureCode(outcome.error),
+    // A held run's row leads to the request it waits in.
+    ...(ended === "held" && outcome.approval !== undefined
+      ? { request: outcome.approval.id }
+      : {}),
   };
 }
 
@@ -1195,11 +1205,11 @@ function rowOf(
  * what it did, and is reported in the log instead.
  */
 async function recordRun(
-  op: RunnableOperation,
+  op: RecordedOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
   made: PlansMade,
-  dependencies: OperationRunDependencies
+  dependencies: Pick<OperationRunDependencies, "activity">
 ): Promise<void> {
   const row = rowOf(
     op,
@@ -1219,4 +1229,55 @@ async function recordRun(
       code: failureCode(error),
     });
   }
+}
+
+/**
+ * How a door settled one operation of a plan from its dry run, outside this
+ * path: held for approval with the plan's other operations, in the request
+ * `held` names, on the plan the dry run made; or `stopped`, the dry run's own
+ * refusal or failure, which ends the whole plan before anything changes.
+ *
+ * @experimental
+ */
+export type SettledPlanItem =
+  | { readonly held: ApprovalRequestRef; readonly plan: OperationPlan }
+  | { readonly stopped: OperationRunOutcome };
+
+/**
+ * Writes the Activity log row of one operation of a plan sent to a door as one
+ * call (`api/command-door/plan`), which the door settled from its dry run as
+ * `settled` says, as a run of `op` as `request` asks. The row is the one this
+ * path writes for a run that ends so (`rowOf`): held, naming the request and the
+ * plan; or refused or failed, naming the error's code. Never throws: a row that
+ * can't be written is reported in the log, as for every run.
+ *
+ * @experimental
+ */
+export async function recordPlanItem(
+  op: RecordedOperation,
+  request: OperationRunRequest,
+  settled: SettledPlanItem,
+  dependencies: Pick<OperationRunDependencies, "activity">
+): Promise<void> {
+  // The run the row describes is the real one, not the dry run that planned it.
+  const asked: OperationRunRequest = { ...request, dryRun: false };
+  if ("held" in settled) {
+    const { held, plan } = settled;
+    await recordRun(
+      op,
+      asked,
+      ended("held", { approval: held, plan }),
+      { latest: plan, ran: null },
+      dependencies
+    );
+    return;
+  }
+  // A refusal carries no plan, so the row names none and takes the declared level.
+  await recordRun(
+    op,
+    asked,
+    settled.stopped,
+    { latest: null, ran: null },
+    dependencies
+  );
 }
