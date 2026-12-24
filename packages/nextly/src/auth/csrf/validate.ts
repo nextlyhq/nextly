@@ -45,6 +45,11 @@ export function carriesBearerToken(request: Request): boolean {
 /**
  * Validate the Origin or Referer header against allowed origins.
  * Returns true if the request origin is allowed.
+ *
+ * Where a request names neither, `Sec-Fetch-Site: same-origin` is accepted:
+ * a browser sets that header itself and no page can, so it says the request
+ * came from a page of this origin. Any other value of it, or none, is refused
+ * as a missing origin always was.
  */
 export function validateOrigin(
   request: Request,
@@ -55,8 +60,10 @@ export function validateOrigin(
   const requestOrigin = origin || (referer ? refererOrigin(referer) : null);
 
   if (!requestOrigin) {
-    // No origin header -- reject to be safe
-    return false;
+    // No origin named: only the browser's own word for a same-origin request.
+    return (
+      request.headers.get("sec-fetch-site")?.toLowerCase() === "same-origin"
+    );
   }
 
   // Always allow the request's own host

@@ -4,22 +4,24 @@
  * Entries are kept in this instance's memory, their value streams read once in
  * `set` and replayed as a new stream on every hit. Expiry is the tag expiry
  * ledger's, shared with the incremental handler, so a write made on another
- * instance, or outside any request, reaches `use cache` entries here too.
+ * instance, or outside any request, reaches `use cache` entries here too. A
+ * tag a revalidate profile marked stale, on any instance, makes its entries
+ * stale rather than gone: served with `revalidate: -1`, which Next.js answers
+ * by refreshing them in the background.
  *
  * @module runtime/cache/use-cache-handler
  */
 
 import { sharedEntries } from "./bounded-entries";
-import { holdFailedRecord, retryFailedRecordsAtRead } from "./record-retry";
+import { retryFailedRecordsAtRead } from "./record-retry";
 import {
-  noteProfileExpiredAtOnce,
+  expireOrMarkStale,
   type TagExpiryDurations,
 } from "./revalidate-profile";
 import { USE_CACHE_HANDLER_BRAND } from "./shared-handlers";
 import {
+  entryState,
   expireAgainAfterStaleFill,
-  expireTags,
-  isEntryExpired,
   latestExpiry,
   refreshTagExpiries,
 } from "./tag-expiry-view";
@@ -73,9 +75,17 @@ const useCacheHandler = {
     if (stored === undefined) return undefined;
     const tags = [...stored.entry.tags, ...softTags];
     await refreshTagExpiries(tags);
-    if (isEntryExpired(tags, stored.entry.timestamp)) {
+    const state = entryState(tags, stored.entry.timestamp);
+    if (state === "gone") {
       entries().deleteIf(cacheKey, stored);
       return undefined;
+    }
+    // A stale entry is served as Next.js's own handler serves one: with
+    // `revalidate: -1`, so it is past its revalidate time whatever that was,
+    // and Next.js refreshes it in the background (or, inside a render that
+    // will itself be stored, renders it afresh there).
+    if (state === "stale") {
+      return { ...stored.entry, revalidate: -1, value: replay(stored.chunks) };
     }
     return { ...stored.entry, value: replay(stored.chunks) };
   },
@@ -95,7 +105,9 @@ const useCacheHandler = {
       }
       // A fill that began before one of its tags expired holds the old value.
       // It is not stored, and its tags are expired again as it finishes, so a
-      // page that joined it while rendering is refused rather than kept.
+      // page that joined it while rendering is refused rather than kept. One
+      // that began before a stale mark alone is stored, and read as stale;
+      // its tags are marked stale again, so such a page is refreshed too.
       await refreshTagExpiries(entry.tags);
       if (expireAgainAfterStaleFill(entry.tags, entry.timestamp)) {
         await value.cancel();
@@ -133,22 +145,22 @@ const useCacheHandler = {
     if (retrying !== undefined) await retrying;
   },
 
+  // Next.js discards an entry begun at or before this, whatever `get` said,
+  // so it answers only expiries that have made entries gone: a stale mark
+  // whose window is still open would discard what should be served stale.
   async getExpiration(tags: string[]): Promise<number> {
     await refreshTagExpiries(tags);
     return latestExpiry(tags);
   },
 
-  // Every expiry is immediate here, `max` profiles included: a write recorded
-  // for another instance cannot carry a stale-while-revalidate window there.
-  // A profile asking for one is said once per process, and changes nothing.
+  // A profile with a positive `expire` (`"max"`) marks the tags stale on
+  // every instance; no profile, `{ expire: 0 }` and `updateTag` expire them
+  // at once, as every write Nextly makes does (see revalidate-profile).
   async updateTags(
     tags: string[],
     durations?: TagExpiryDurations
   ): Promise<void> {
-    noteProfileExpiredAtOnce(tags, durations);
-    // A refused record is retried by the next flush; no table is not, as in
-    // the incremental handler.
-    if ((await expireTags(tags)) === "failed") holdFailedRecord(tags);
+    await expireOrMarkStale(tags, durations);
   },
 };
 

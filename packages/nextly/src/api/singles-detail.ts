@@ -34,6 +34,7 @@ import { getCachedNextly } from "../init";
 import { withTimezoneFormatting } from "../lib/date-formatting";
 import { transformRichTextFields } from "../lib/field-transform";
 import type { RichTextOutputFormat } from "../lib/rich-text-html";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import { resolveRoleSlugs } from "../services/lib/permissions";
 import type { SingleEntryService } from "../services/singles/single-entry-service";
 import type { SingleRegistryService } from "../services/singles/single-registry-service";
@@ -232,7 +233,7 @@ export const GET = withErrorHandler(
  * - 200 OK: `{ "message": "...", "item": { ... } }` (updated document).
  * - On error: `application/problem+json` per spec §10.1.
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     const { slug } = await context.params;
     // Capture the authorized identity so the update runs as this user. Route
@@ -310,6 +311,9 @@ export const PATCH = withErrorHandler(
     );
   }
 );
+
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);
 
 /**
  * GET handler for retrieving Single schema/metadata by slug.

@@ -152,6 +152,7 @@ async function patch(
       method: "PATCH",
       headers: {
         cookie: `nextly_session=${token}`,
+        origin: "http://localhost",
         "content-type": "application/json",
       },
       body: JSON.stringify(body),
@@ -159,6 +160,21 @@ async function patch(
     { params: Promise.resolve({ params: path }) }
   );
   return res.status;
+}
+
+/**
+ * What a first publish in French asks: the publish rule in French, at the route and in the
+ * service, which lets it through; and, since a language's first publish takes the shared part
+ * with it, that part's publish rule once more, told every language with none alone, as every
+ * language shows it (docs/localization/index.mdx:368-372).
+ */
+function expectFrenchAndTheSharedPart(): void {
+  const french = heard.filter(ask => ask.locale === "fr");
+  expect(french.length).toBeGreaterThan(0);
+  expect(french).toEqual(french.map(() => ({ locale: "fr", locales: ["fr"] })));
+  expect(heard.filter(ask => ask.locale !== "fr")).toEqual([
+    { locale: undefined, locales: ["en", "fr", "de"] },
+  ]);
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -183,11 +199,7 @@ describe.each(getConfiguredTestDialects())(
           _overwrite: true,
         })
       ).toBe(200);
-      // Every ask, at the route and in the service, heard French alone.
-      expect(heard.length).toBeGreaterThan(0);
-      expect(heard).toEqual(
-        heard.map(() => ({ locale: "fr", locales: ["fr"] }))
-      );
+      expectFrenchAndTheSharedPart();
     });
 
     it("publishes an edit of an entry in French, and refuses it in German", async () => {
@@ -211,11 +223,7 @@ describe.each(getConfiguredTestDialects())(
           _overwrite: true,
         })
       ).toBe(200);
-      // Every ask, at the route and in the service, heard French alone.
-      expect(heard.length).toBeGreaterThan(0);
-      expect(heard).toEqual(
-        heard.map(() => ({ locale: "fr", locales: ["fr"] }))
-      );
+      expectFrenchAndTheSharedPart();
     });
 
     it("publishes a Single in French for a caller who may only publish, and refuses German", async () => {
@@ -237,11 +245,7 @@ describe.each(getConfiguredTestDialects())(
           _overwrite: true,
         })
       ).toBe(200);
-      // Every ask, at the route and in the service, heard French alone.
-      expect(heard.length).toBeGreaterThan(0);
-      expect(heard).toEqual(
-        heard.map(() => ({ locale: "fr", locales: ["fr"] }))
-      );
+      expectFrenchAndTheSharedPart();
     });
 
     it("publishes an edit of a Single in French, and refuses it in German", async () => {
@@ -265,11 +269,7 @@ describe.each(getConfiguredTestDialects())(
           _overwrite: true,
         })
       ).toBe(200);
-      // Every ask, at the route and in the service, heard French alone.
-      expect(heard.length).toBeGreaterThan(0);
-      expect(heard).toEqual(
-        heard.map(() => ({ locale: "fr", locales: ["fr"] }))
-      );
+      expectFrenchAndTheSharedPart();
     });
   }
 );

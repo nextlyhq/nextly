@@ -132,7 +132,7 @@ describe.each(getConfiguredTestDialects())(
         }),
         process.env.NEXTLY_SECRET!
       );
-      return { cookie: `nextly_session=${token}` };
+      return { cookie: `nextly_session=${token}`, origin: "http://localhost" };
     }
 
     function get(path: string[], headers: Record<string, string>, query = "") {
