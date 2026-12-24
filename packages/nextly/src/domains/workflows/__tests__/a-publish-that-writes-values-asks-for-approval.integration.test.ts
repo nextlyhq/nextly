@@ -513,10 +513,15 @@ describe.each(
               _overwrite: true,
             }
           );
-          // An entry's save withdraws an approval its content moved off, which refuses the
-          // publish as stale; a Single's save leaves it, and the publish is judged on what it
-          // writes. Either way nothing unapproved goes live.
-          expect(answer.status).toBeGreaterThanOrEqual(400);
+          // An entry's save withdraws an approval its content moved off; a Single's save leaves
+          // it. Either way the publish is judged on what it writes and refused as not approved,
+          // so nothing unapproved goes live. Asserted as the workflow's own refusal: a failure of
+          // another kind, rolled back, would leave live unchanged too.
+          expect(answer.status, refusalText(answer)).toBe(400);
+          expect(
+            (answer.json.error as { code?: unknown } | undefined)?.code
+          ).toBe("VALIDATION_ERROR");
+          expect(refusalText(answer)).toContain('"code":"NOT_APPROVED"');
           expect(await visitorSees(doc)).toEqual(live0(target));
         });
 
