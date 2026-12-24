@@ -55,6 +55,8 @@ export interface ContentViewRow {
   action?: "publish" | "unpublish";
   /** The release that carries it; null for a document scheduled alone. */
   release?: { id: string; title: string } | null;
+  /** The schedule this row is (Scheduled), told apart from the document's others. */
+  scheduleId?: string;
 }
 
 /** The address of the panel's numbers. */

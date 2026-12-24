@@ -74,6 +74,12 @@ export interface ContentViewRow {
   action?: "publish" | "unpublish";
   /** The release that carries it, named; null for one scheduled alone. */
   release?: { id: string; title: string } | null;
+  /**
+   * The schedule this row is (Scheduled): its release member's id. One
+   * document may be scheduled by more than one release, alone or in one, so
+   * the document alone does not tell two of its rows apart.
+   */
+  scheduleId?: string;
 }
 
 /**

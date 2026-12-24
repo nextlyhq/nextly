@@ -713,9 +713,102 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       { state: "published" },
       { and: [{ column: "id", op: "=", value: sooner }] }
     );
-    const second = await onePage("scheduled", admin, 1, first.nextBefore);
-    expect(second.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
+    let second: { items: ViewRow[] } | undefined;
+    const statements = await statementsOf(dialect, async () => {
+      second = await onePage("scheduled", admin, 1, first.nextBefore);
+    });
+    expect(second?.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
+    // 🔴 The later page reads releases from its cursor's scheduled instant,
+    // not from the first release there is, so its bounded reading advances.
+    const releaseReads = statements.filter(
+      statement =>
+        /^\s*select/i.test(statement) &&
+        new RegExp(RELEASES_TABLE + "\\b").test(statement) &&
+        !statement.includes(RELEASE_MEMBERS_TABLE)
+    );
+    expect(releaseReads.length).toBeGreaterThan(0);
+    for (const read of releaseReads) {
+      expect(read).toMatch(/scheduled_at\W*\s*>=/i);
+    }
   });
+
+  it("resumes a Scheduled walk stopped at its bound without naming a member the reader may not open", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const ids = await seedDrafts(t);
+    const now = Date.now();
+    // A release holding one document the reader may open, then more members
+    // than one walk reads, each naming a document no one may open.
+    const crowded = await release(t, {
+      title: "Crowded",
+      kind: "release",
+      when: new Date(now + DAY),
+      members: [{ slug: POSTS, entryId: ids.published, action: "unpublish" }],
+    });
+    const [shown] = await t.adapter.select<{ id: string }>(
+      RELEASE_MEMBERS_TABLE,
+      { where: { and: [{ column: "releaseId", op: "=", value: crowded }] } }
+    );
+    const hidden = Array.from({ length: 1_000 }, (_, i) => {
+      const ref = {
+        scopeKind: "collection" as const,
+        scopeSlug: POSTS,
+        entryId: `gone-${i}`,
+        locale: null,
+      };
+      return {
+        id: crypto.randomUUID(),
+        releaseId: crowded,
+        ...ref,
+        action: "publish",
+        memberKey: releaseMemberKey(crowded, ref),
+        singleSlot: null,
+        createdBy: ANA.id,
+        // Added after the shown member, a second apart.
+        createdAt: new Date(now + 60_000 + i * 1000),
+      };
+    });
+    for (const member of hidden) {
+      await t.adapter.insert(RELEASE_MEMBERS_TABLE, member);
+    }
+    await release(t, {
+      title: "Later",
+      kind: "release",
+      when: new Date(now + 2 * DAY),
+      members: [{ slug: PAGES, entryId: ids.pageDraft, action: "publish" }],
+    });
+    const decoded = (cursor: string) =>
+      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Record<
+        string,
+        unknown
+      >;
+    const hiddenIds = hidden.map(member => member.id);
+
+    // The walk stops at its bound after the shown member: the next page
+    // continues past it, the last member the reader could open.
+    const first = await onePage("scheduled", admin, 5);
+    expect(first.items.map(row => row.entryId)).toEqual([ids.published]);
+    expect(decoded(first.nextBefore!)).toMatchObject({ member: shown!.id });
+
+    // 🔴 A window of members no one may open ends on one of them: the
+    // position names its release and how many of its members were passed,
+    // never a member's id or when one was added.
+    const second = await onePage("scheduled", admin, 5, first.nextBefore);
+    expect(second.items).toEqual([]);
+    const position = decoded(second.nextBefore!);
+    expect(position).toMatchObject({ release: crowded, skip: 1_001 });
+    expect(position).not.toHaveProperty("member");
+    expect(position).not.toHaveProperty("added");
+    expect(JSON.stringify(position)).not.toMatch(
+      new RegExp(hiddenIds.join("|"))
+    );
+
+    // And the walk still reaches the release after it.
+    const third = await onePage("scheduled", admin, 5, second.nextBefore);
+    expect(third.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
+    expect(third.nextBefore).toBeUndefined();
+  }, 120_000);
 
   it("answers a forged Scheduled position with nothing the reader's own walk does not list, and refuses one of another shape", async () => {
     const t = await boot();
@@ -866,6 +959,109 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     const paged = await walk("recent", admin, 1);
     expect(paged.map(row => row.entryId)).toEqual([newer, older]);
   });
+
+  /** A save in the trail, written as a row: `count` of them, a second apart from `when` on. */
+  async function trailSaves(
+    t: TestNextly,
+    save: {
+      collection: string;
+      entryId: string;
+      locale: string | null;
+      when: Date;
+      count: number;
+    }
+  ): Promise<void> {
+    for (let i = 0; i < save.count; i++) {
+      await t.adapter.insert("activity_log", {
+        id: crypto.randomUUID(),
+        actor_type: "user",
+        user_id: BEN.id,
+        user_name: BEN.name,
+        user_email: BEN.email,
+        action: "update",
+        collection: save.collection,
+        entry_id: save.entryId,
+        entry_title: "Saved",
+        subject_kind: "collection",
+        locale: save.locale,
+        metadata: JSON.stringify({ changedFields: ["title"] }),
+        created_at: new Date(save.when.getTime() + i * 1000),
+      });
+    }
+  }
+
+  it("continues Recently edited past a read that showed the reader nothing, to the older saves they may see", async () => {
+    const t = await boot();
+    await owner(t);
+    await people(t);
+    await userWhoMay(t, THREE, "read", [POSTS, PAGES, NOTES, ABOUT]);
+    const three = await sessionOf(THREE);
+    const open = await create(
+      t,
+      ANA,
+      POSTS,
+      { title: "Open", team: "public" },
+      at(2_000)
+    );
+    const hidden = await create(
+      t,
+      BEN,
+      POSTS,
+      { title: "Team only", team: "editors" },
+      at(1_900)
+    );
+    // More saves the "three" reader may not see than one read looks at,
+    // all newer than the post they may.
+    await trailSaves(t, {
+      collection: POSTS,
+      entryId: hidden,
+      locale: null,
+      when: at(1_800),
+      count: 1_000,
+    });
+
+    // 🔴 The first read shows nothing and stops at its bound; the page still
+    // leads on, and the next one reaches the post.
+    const first = await onePage("recent", three, 5);
+    expect(first.items).toEqual([]);
+    expect(first.nextBefore).toBeDefined();
+    expect((await walk("recent", three, 5)).map(row => row.entryId)).toEqual([
+      open,
+    ]);
+  }, 120_000);
+
+  it("reads the saves above a later page's cursor a bounded number at a time", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const older = await create(t, ANA, PAGES, { title: "Older" }, at(50));
+    const newest = await create(t, BEN, PAGES, { title: "Newest" }, at(10));
+    // Many saves of the older page above the first page's cursor, in a
+    // language the site does not configure: none shown, all read past.
+    await trailSaves(t, {
+      collection: PAGES,
+      entryId: older,
+      locale: "xx",
+      when: at(9),
+      count: 300,
+    });
+
+    const first = await onePage("recent", admin, 1);
+    expect(first.items.map(row => row.entryId)).toEqual([newest]);
+    let second: { items: ViewRow[] } | undefined;
+    const statements = await statementsOf(dialect, async () => {
+      second = await onePage("recent", admin, 1, first.nextBefore);
+    });
+    expect(second?.items.map(row => row.entryId)).toEqual([older]);
+    // 🔴 Every read of the trail for the later page is a bounded one, the
+    // look above its cursor included.
+    const trailReads = statements.filter(
+      statement =>
+        /activity_log/i.test(statement) && /^\s*select/i.test(statement)
+    );
+    expect(trailReads.length).toBeGreaterThan(0);
+    for (const read of trailReads) expect(read).toMatch(/\blimit\b/i);
+  }, 120_000);
 
   it("reads a bounded number of collections for one panel load's numbers, however many the site has", async () => {
     const t = await boot(MANY);

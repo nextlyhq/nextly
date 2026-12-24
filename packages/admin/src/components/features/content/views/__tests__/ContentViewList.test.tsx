@@ -237,6 +237,49 @@ describe("ContentViewList", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
+  it("draws each schedule of a document as its own row, when two releases schedule it", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const scheduled = {
+      kind: "collection" as const,
+      slug: "posts",
+      entryId: "e1",
+      locale: null,
+      title: "Twice",
+      at: "2026-12-20T10:00:00.000Z",
+    };
+    api.get.mockResolvedValue(
+      pageOf([
+        {
+          ...scheduled,
+          action: "publish",
+          release: { id: "r1", title: "Launch" },
+          scheduleId: "m1",
+        },
+        {
+          ...scheduled,
+          action: "unpublish",
+          release: { id: "r2", title: "Wind down" },
+          scheduleId: "m2",
+        },
+      ])
+    );
+    render(<ContentViewList view="scheduled" />);
+
+    const table = await screen.findByRole("table", { name: "Scheduled" });
+    await within(table).findByText("Launch");
+    expect(within(table).getAllByRole("row", { name: /Twice/ })).toHaveLength(
+      2
+    );
+    expect(within(table).getByText("Wind down")).toBeInTheDocument();
+    // 🔴 One key per schedule: React is never handed two rows under one.
+    expect(
+      errors.mock.calls.some(call =>
+        String(call[0]).includes("two children with the same key")
+      )
+    ).toBe(false);
+    errors.mockRestore();
+  });
+
   it("keeps the pager on a page with no row the reader may open, so the pages past it are still reached", async () => {
     api.get.mockImplementation(path =>
       Promise.resolve(

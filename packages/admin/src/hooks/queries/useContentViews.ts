@@ -182,7 +182,9 @@ export function useContentViewPage({
   const rowOf = (row: ContentViewRow): ContentViewListRow => {
     const label = labels.get(contentTypeKey(row.kind, row.slug)) ?? row.slug;
     return {
-      key: `${row.kind}:${row.slug}:${row.entryId}:${row.locale ?? "-"}`,
+      // A scheduled row is one schedule of its document, which another
+      // release may schedule too: its own id tells the two apart.
+      key: `${row.kind}:${row.slug}:${row.entryId}:${row.locale ?? "-"}:${row.scheduleId ?? "-"}`,
       title: row.title,
       // The admin's one rule for a document's address, in the row's own
       // language where it names one.

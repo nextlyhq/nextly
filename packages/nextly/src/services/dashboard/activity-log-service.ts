@@ -613,6 +613,16 @@ export interface RecentEdits {
   next?: ActivityPosition;
 }
 
+/** What one read of recent edits found, and how far it read. */
+interface EditsRead {
+  /** Each document met, at its latest save the reader may see. */
+  saves: Record<string, unknown>[];
+  /** The read reached the table's end. */
+  end: boolean;
+  /** The last row the read looked at, shown or not. */
+  lastRead?: Record<string, unknown>;
+}
+
 /** Options for counting recent activity; see `countRecentActivity`. */
 export interface RecentActivityCountOptions {
   /** Rows after this instant are counted. */
@@ -1549,7 +1559,11 @@ export class ActivityLogService extends BaseService {
       // as the feed's own paging says, rather than a claim that the list
       // ended.
       const hasMore = read.saves.length > limit || !read.end;
-      const next = hasMore && last ? positionOf(last) : undefined;
+      // Past the last document shown; where the read showed none and the
+      // table goes on, past the last row it read, as the feed's own paging
+      // continues, or the next page would read the same rows and stop again.
+      const resumeFrom = last ?? (hasMore ? read.lastRead : undefined);
+      const next = hasMore && resumeFrom ? positionOf(resumeFrom) : undefined;
       return {
         edits: shown.map(row => ({
           ...this.mapRow(row, options.singles?.labels),
@@ -1654,7 +1668,7 @@ export class ActivityLogService extends BaseService {
     where: WhereClause,
     limit: number,
     options: RecentEditsOptions
-  ): Promise<{ saves: Record<string, unknown>[]; end: boolean }> {
+  ): Promise<EditsRead> {
     const visible = await this.visibleActivity(
       where,
       0,
@@ -1664,6 +1678,7 @@ export class ActivityLogService extends BaseService {
     return {
       saves: latestSaves(visible.rows, options.statusChanges),
       end: visible.end,
+      ...(visible.lastRead ? { lastRead: visible.lastRead } : {}),
     };
   }
 
@@ -1683,10 +1698,11 @@ export class ActivityLogService extends BaseService {
     limit: number,
     options: RecentEditsOptions,
     before: ActivityCursor
-  ): Promise<{ saves: Record<string, unknown>[]; end: boolean }> {
+  ): Promise<EditsRead> {
     const seen = new Set<string>();
     const saves: Record<string, unknown>[] = [];
     let start: ActivityCursor = before;
+    let lastRead: Record<string, unknown> | undefined;
     for (let walk = 0; walk < MAX_CURSOR_WALKS; walk++) {
       const unseen = (rows: readonly Record<string, unknown>[]) =>
         latestSaves(rows, options.statusChanges).filter(
@@ -1698,6 +1714,7 @@ export class ActivityLogService extends BaseService {
         options.caller,
         rows => saves.length + unseen(rows).length > limit
       );
+      lastRead = visible.lastRead ?? lastRead;
       const met = unseen(visible.rows);
       const shownAbove = await this.savedAtOrAbove(met, before, where, options);
       for (const row of met) {
@@ -1706,25 +1723,31 @@ export class ActivityLogService extends BaseService {
         if (!shownAbove.has(key)) saves.push(row);
       }
       if (saves.length > limit || visible.end) {
-        return { saves, end: visible.end };
+        return { saves, end: visible.end, ...(lastRead ? { lastRead } : {}) };
       }
       const after = cursorOf(visible.lastRead);
       if (!after) break;
       start = after;
     }
-    return { saves, end: false };
+    return { saves, end: false, ...(lastRead ? { lastRead } : {}) };
   }
 
   /**
    * Of the documents `rows` name, those with a save at or above `before`:
    * shown on an earlier page, whose latest save is not the one met below it.
-   * One read, of those documents' saves alone; none when there are none.
    *
    * A save counts only where the page itself would show it: under the page's
    * own `where`, and admitted for this reader by {@link authorizedRows}, as the
    * walk admits the rows it shows. A newer save the reader may not see, such
    * as one in a language they cannot read, was never shown above, so it
    * cannot hide an older save they can see.
+   *
+   * Bounded as the walk is: the saves above `before` are read newest first,
+   * {@link ACTIVITY_PAGE_SIZE} at a time and at most {@link MAX_REFILL_ROUNDS}
+   * times, each read asking only of the documents not yet settled, and it
+   * stops once every document is. A document still unsettled when the reads
+   * run out, behind that many newer saves the reader may not see, is answered
+   * as not shown: listed again at worst, never lost from the list.
    */
   private async savedAtOrAbove(
     rows: readonly Record<string, unknown>[],
@@ -1732,30 +1755,45 @@ export class ActivityLogService extends BaseService {
     where: WhereClause,
     options: RecentEditsOptions
   ): Promise<Set<string>> {
-    const ids = [...new Set(rows.map(row => String(row.entryId)))];
     const caller = options.caller;
-    if (ids.length === 0 || !caller) return new Set();
-    const named = new Set(rows.map(documentKeyOf));
-    const newer = await this.adapter.select<Record<string, unknown>>(TABLE, {
-      where: {
+    const shown = new Set<string>();
+    if (rows.length === 0 || !caller) return shown;
+    const unsettled = new Map(rows.map(row => [documentKeyOf(row), row]));
+    const scope = await this.readableScope();
+    let after: ActivityCursor | undefined;
+    for (let round = 0; round < MAX_REFILL_ROUNDS; round++) {
+      const ids = [
+        ...new Set([...unsettled.values()].map(row => String(row.entryId))),
+      ];
+      const above: WhereClause = {
         and: [
           where,
           { column: "entryId", op: "IN", value: ids },
           atOrAbove(before),
         ],
-      },
-    });
-    const admitted = await this.authorizedRows(
-      newer.filter(row => named.has(documentKeyOf(row))),
-      await this.readableScope(),
-      caller
-    );
-    const shown = new Set<string>();
-    for (const row of admitted) {
-      if (!options.statusChanges && !isContentSave(row.action, row.metadata)) {
-        continue;
+      };
+      const page = await this.adapter.select<Record<string, unknown>>(TABLE, {
+        where: after ? withCursor(above, after) : above,
+        orderBy: [
+          { column: "createdAt", direction: "desc" },
+          { column: "id", direction: "desc" },
+        ],
+        limit: ACTIVITY_PAGE_SIZE,
+      });
+      const candidates = page.filter(
+        row =>
+          unsettled.has(documentKeyOf(row)) &&
+          (options.statusChanges || isContentSave(row.action, row.metadata))
+      );
+      for (const row of await this.authorizedRows(candidates, scope, caller)) {
+        const key = documentKeyOf(row);
+        shown.add(key);
+        unsettled.delete(key);
       }
-      shown.add(documentKeyOf(row));
+      if (unsettled.size === 0 || page.length < ACTIVITY_PAGE_SIZE) break;
+      const next = cursorOf(page[page.length - 1]);
+      if (!next) break;
+      after = next;
     }
     return shown;
   }
