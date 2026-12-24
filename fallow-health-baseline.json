@@ -3698,24 +3698,36 @@
         "count": 1
       }
     },
-    "packages/nextly/src/shared/lib/field-level-registry.ts": {
+    "packages/nextly/src/shared/lib/field-level-registry/field-hooks.ts": {
       "complexity_critical": {
         "count": 1
       },
+      "crap_critical": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/shared/lib/field-level-registry/read-access.ts": {
       "complexity_high": {
         "count": 1
       },
       "complexity_moderate": {
         "count": 1
       },
-      "crap_critical": {
+      "crap_high": {
         "count": 1
       },
-      "crap_high": {
-        "count": 2
-      },
       "crap_moderate": {
-        "count": 2
+        "count": 1
+      }
+    },
+    "packages/nextly/src/shared/lib/field-level-registry/registry.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/shared/lib/field-level-registry/write-access.ts": {
+      "crap_moderate": {
+        "count": 1
       }
     },
     "packages/nextly/src/shared/lib/field-transform.ts": {
@@ -4420,7 +4432,10 @@
     "packages/nextly/src/shared/lib/logger.ts:dead code",
     "packages/nextly/src/domains/schema/utils/missing-columns.ts:complexity",
     "packages/nextly/src/domains/users/services/user-mutation-service.ts:circular dependency",
-    "packages/nextly/src/shared/lib/field-level-registry.ts:complexity",
+    "packages/nextly/src/shared/lib/field-level-registry/field-hooks.ts:complexity",
+    "packages/nextly/src/shared/lib/field-level-registry/read-access.ts:complexity",
+    "packages/nextly/src/shared/lib/field-level-registry/registry.ts:complexity",
+    "packages/nextly/src/shared/lib/field-level-registry/write-access.ts:complexity",
     "packages/nextly/src/shared/lib/field-transform.ts:dead code",
     "packages/admin/src/components/features/versions/history-address.ts:dead code",
     "packages/admin/src/constants/messages.ts:dead code",

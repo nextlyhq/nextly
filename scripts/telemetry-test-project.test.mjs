@@ -93,6 +93,7 @@ const LAUNCHERS = {
   "scripts/check-scaffold-cli-scripts.mjs": "marks", // `nextly help <command>`
   "scripts/consumer-types.mjs": "marks", // the packed create-nextly-app
   "scripts/installed-cache-components-app.mjs": "marks", // `next start` on an app with a packed nextly
+  "scripts/standalone-first-party-plugin-app.mjs": "marks", // a standalone build's server.js, copied away from the app
   "scripts/check-cli-startup.mjs": "off", // times the built CLI with usage data off
   "scripts/scaffold-first-deploy-check.mjs": "off", // a scaffolded project's own CLI, usage data off
 };
@@ -214,6 +215,13 @@ const RUNS = {
     mkdirSync(path.join(app, ".next"));
     writeFileSync(path.join(app, ".next", "BUILD_ID"), "test");
     return firstChild(["scripts/installed-cache-components-app.mjs", "--verify", app], "installed-app");
+  },
+  "scripts/standalone-first-party-plugin-app.mjs": async () => {
+    // `--verify` serves the app's standalone build once one is there.
+    const app = mkdtempSync(path.join(scratch, "standalone-app-"));
+    mkdirSync(path.join(app, ".next", "standalone"), { recursive: true });
+    writeFileSync(path.join(app, ".next", "standalone", "server.js"), "");
+    return firstChild(["scripts/standalone-first-party-plugin-app.mjs", "--verify", app], "standalone-app");
   },
   "scripts/consumer-types.mjs": async () => {
     const tarballs = mkdtempSync(path.join(scratch, "tarballs-"));

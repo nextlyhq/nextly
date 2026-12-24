@@ -26,9 +26,11 @@
  *   applies by leaving out a field the person may not set: a field it would
  *   leave out answers no. The rules are run over the body the write would
  *   send, as the update runs them over its own: the values `data` gives, the
- *   status the check names, and `null` for a field named only in `fields`.
- *   A rule reading `data` therefore judges what it will judge on the write
- *   when the check gives the write's values.
+ *   status the check names, and `null` for a field named only in `fields`,
+ *   laid over the document as it is stored in the write's language, as the
+ *   update lays its body over it. A rule reading `data` therefore judges what
+ *   it will judge on the write when the check gives the write's values, a
+ *   field the body leaves out read at its stored value.
  *
  * No hook runs, nothing is written, and a document that does not exist
  * answers `false`, as one the person may not write. A `beforeChange` hook
@@ -45,6 +47,10 @@ import {
   withRuleLanguage,
 } from "../auth/access/rule-language";
 import { getService } from "../di";
+import {
+  storedForWriteRules,
+  type TranslatedDocument,
+} from "../domains/i18n/pipeline/document-access";
 import {
   singleDocumentEditable,
   singleDocumentStatusMoveAllowed,
@@ -193,6 +199,17 @@ async function singleGates(
   );
 }
 
+/** The document a write check names: a Single by its slug, or an entry by its collection and id. */
+function checkedDocument(asked: {
+  readonly single?: string;
+  readonly collection?: string;
+  readonly id?: string;
+}): TranslatedDocument {
+  return asked.single !== undefined
+    ? { kind: "single", slug: asked.single }
+    : { kind: "collection", slug: asked.collection ?? "", id: asked.id ?? "" };
+}
+
 /**
  * Whether every field named survives the field update rules an update
  * applies: the same pass the write runs, as the person, over the body the
@@ -205,6 +222,7 @@ async function fieldsKept(
     readonly single?: string;
     readonly collection?: string;
     readonly id?: string;
+    readonly locale?: string;
   },
   write: {
     readonly fields: readonly string[];
@@ -220,9 +238,13 @@ async function fieldsKept(
     ...structuredClone(sent),
     ...(write.status === undefined ? {} : { status: write.status }),
   };
+  const document = checkedDocument(asked);
+  // The document as stored in the write's language, which the update reads
+  // its body over, so the rules here read the same document it will.
+  const entry = await storedForWriteRules(document, asked.locale);
   await applyFieldWriteAccess({
-    kind: asked.single !== undefined ? "single" : "collection",
-    slug: asked.single ?? asked.collection ?? "",
+    kind: document.kind,
+    slug: document.slug,
     data,
     operation: "update",
     user: identity.user,
@@ -230,6 +252,7 @@ async function fieldsKept(
       ? {}
       : { authenticatedScope: identity.authenticatedScope }),
     ...(asked.id === undefined ? {} : { id: asked.id }),
+    ...(entry === null ? {} : { entry }),
   });
   return fields.every(field => Object.hasOwn(data, field));
 }
