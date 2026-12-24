@@ -160,6 +160,7 @@ describe("every value of a Menu's own Style", () => {
         "menuLinkPressedColor",
         "menuCurrentWeight",
         "menuAreaBackground",
+        "menuAreaWeight",
         "menuDropdownShadow",
         "menuButtonPadding",
         "menuPanelColor",

@@ -416,7 +416,7 @@ export const RETIRED_WORDS: readonly RetiredWord[] = [
   },
   {
     id: "area",
-    says: `part, or ${MENU_WORDS.currentPageLink}`,
+    says: `part, or ${MENU_WORDS.currentSection}`,
     where: BUILDER_AND_PLUGIN,
     test: matching(AREA),
   },
