@@ -33,7 +33,7 @@ A JSON array of 2 to 20 commands, each the words you would type after `nextly` a
 `-` reads the plan from standard input. Before anything is sent:
 
 - the plan is read no further than the site's limit for one call (1 MB, standard input included), and refused naming the limit when it is larger. The commands and their data go to the site together, so the whole plan counts;
-- each command must be one the site's command door offers, as its [discovery document](/docs/cli/sites#the-discovery-document) lists them. One it does not run is refused before any call, naming its place in the plan and the nearest command it does run: `Command 2 of the plan, posts publsh, is not one example.com runs. Did you mean posts publish?`;
+- each command must be one the site's command door offers, as its [discovery document](/docs/cli/sites#the-discovery-document) lists them. One it does not run is refused before any call, with exit code 2, naming its place in the plan and the nearest command it does run: `Command 2 of the plan, posts publsh, is not one example.com runs. Did you mean posts publish?`;
 - a site from before plans, whose discovery document states no limit for them, is refused naming the version it needs.
 
 ## What the site does with it
@@ -41,8 +41,10 @@ A JSON array of 2 to 20 commands, each the words you would type after `nextly` a
 The site plans every command as you, and asks its approval rules about each, the AI access level for each command's own level included. The strictest answer decides:
 
 - **any command is refused**: the whole plan is refused, and nothing changes. The error names which command (its place, counting from 1);
-- **else any command needs a person's approval**: the whole plan waits as one approval request, every command in the order you sent it, including those that alone would have run, so it runs as one after one yes. You get one summary, one link and one QR code, as a single held run gives ([when a run waits for approval](/docs/cli/sites#when-a-run-waits-for-approval)), and the command ends with 5, or, in your own terminal, follows the request until it is decided;
-- **else** every command runs now, in order. The plan stops at the first that does not run, keeping what ran before it, and prints how each ended; the command ends with the exit code of the one that stopped it.
+- **else any command needs a person's approval**: the whole plan waits as one approval request, every command in the order you sent it, including those that alone would have run, so it runs as one after one yes. You get one summary, one link and one QR code, as a single held run gives ([when a run waits for approval](/docs/cli/sites#when-a-run-waits-for-approval)), and the command ends with 5, or, in your own terminal, follows the request until it is decided. A plan of more than 5 commands runs in the background once approved;
+- **else** every command runs now, in order, within the one call, so such a plan holds at most 5 commands: a longer one is refused before anything runs (split it). The plan stops at the first that does not run, keeping what ran before it, and prints how each ended, a command that started a background run with its ID and how to follow it. Where it stopped after at least one command ran, the command ends with 1, a failure part-way, with the stopping command's error; where it stopped at its first, with that command's own exit code.
+
+If the site does not answer a plan that runs now, some of its commands may have run, and the command says so: check the site's Activity log for which ran before sending the plan again, since sending it again runs again those that ran.
 
 Sending the same plan again while it waits finds the same request. The order is part of what is approved: the same commands in another order are another plan.
 
@@ -52,15 +54,15 @@ A plan of N commands counts as N calls against your sign-in's limits on the site
 
 Every command is planned against the site as it is before the first one runs, both when the plan runs at once and when it runs after its approval, where the site checks every plan again first. So a command that depends on an earlier one's change, such as publishing entries a delete earlier in the plan removes, finds what it planned on changed and stops the plan there, with the earlier changes kept: the request ends "out of date" part-way. Two commands that each name the entry they write are refused up front when they name the same entry. Send dependent changes as two plans, one after the other.
 
-A command that reads only, that offers no dry run, or that takes or hands over a secret (such as an AI provider's key or a new API key) has no place in a plan: send it on its own.
+A command that reads only, that offers no dry run, or that takes or hands over a secret (such as an AI provider's key or a new API key) has no place in a plan: send it on its own. Nor does `approvals reject`, which takes back one of your own approval requests: a plan held for approval runs without the sign-in it finds your requests through. Send it on its own.
 
 ## `--dry-run`
 
-Prints each command's plan, the combined summary, and what a run would do: run now, wait for one approval, or be refused (naming the command and why). Nothing changes, nothing waits, and nothing is recorded. It exits 2 when the plan would be refused.
+Prints each command's plan, the combined summary, and what a run would do: run now, wait for one approval, or be refused (naming the command and why, two commands naming the same entry and a plan too long to run now included). Nothing changes, nothing waits, and nothing is recorded. It exits 2 when the plan would be refused.
 
 ## When you run it yourself
 
-A plan you run at your own terminal, on your own sign-in, that would run at once is asked about once before it is sent, as a single change is ([when a run asks first](/docs/cli/sites#when-a-run-asks-first)): `Run this on example.com? [y/N]`, or the site's name to type where any of its changes may remove data. `--yes` answers the y/N question, never the typed name. With no terminal to ask, it is refused with `SITE_RUN_CONFIRMATION_REQUIRED`. A plan that waits for approval asks nothing here: the approval page is where it is decided. An agent's plan asks nothing: the site's own rules decide it.
+A plan you run at your own terminal, on your own sign-in, that would run at once is asked about once before it is sent, as a single change is ([when a run asks first](/docs/cli/sites#when-a-run-asks-first)): `Run this on example.com? [y/N]`, or the site's name to type where any of its changes removes content or media. A plan asks the most any of its commands would ask on its own: removing a setting, such as `ai roles clear`, is a y/N, as it is alone. `--yes` answers the y/N question, never the typed name. With no terminal to ask, it is refused with `SITE_RUN_CONFIRMATION_REQUIRED`. A plan that waits for approval asks nothing here: the approval page is where it is decided. An agent's plan asks nothing: the site's own rules decide it.
 
 ## Flags
 
@@ -74,4 +76,4 @@ A plan you run at your own terminal, on your own sign-in, that would run at once
 
 ## The command door's plan body
 
-The command line sends one `POST /admin/api/command` with `{ "plan": [{ "operation": "<id>", "input": { ... } }, ...], "dryRun": false }`, beside the single form `{ "operation": "<id>", "input": { ... } }`. The site answers a held plan `202` with `{ status: "held", exitCode: 5, approval, items }`; a plan that ran `200` with `{ status: "done" | "stopped", exitCode, results }`, each result as an approved request keeps it; and a dry run `200` with `{ status: "planned", wouldBe, summary, items, error? }`. An error about particular commands carries their places, counting from 0, in its `data.planItems`, never in its message. An operation the door does not run makes the whole call the same `404` an unknown operation gets, naming no place.
+The command line sends one `POST /admin/api/command` with `{ "plan": [{ "operation": "<id>", "input": { ... } }, ...], "dryRun": false }`, beside the single form `{ "operation": "<id>", "input": { ... } }`. The site answers a held plan `202` with `{ status: "held", exitCode: 5, approval, items }`; a plan that ran `200` with `{ status: "done" | "stopped", exitCode, results }`, each result as an approved request keeps it (a long operation's with the `job` it started in the background, which the text output names with how to check and cancel it); and a dry run `200` with `{ status: "planned", wouldBe, summary, items, error? }`. Each of `items` is `{ operation, declared, plan }`: `declared` states what the operation declares that decides the question at your terminal, whether it works on content (`content`) and its permission (`{ kind, name? }`). An error about particular commands carries their places, counting from 0, in its `data.planItems`, never in its message. An operation the door does not run makes the whole call the same `404` an unknown operation gets, naming no place.

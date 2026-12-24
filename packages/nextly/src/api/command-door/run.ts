@@ -91,6 +91,7 @@ import type {
 import { respondAccepted, respondAction } from "../response-shapes";
 
 import type { CommandDoorCaller } from "./authenticate";
+import { PLAN_OPERATIONS } from "./discovery/document";
 import type { CommandDoorSiteReads } from "./site-state";
 
 /**
@@ -514,8 +515,9 @@ export async function commandDoorCallOf(
     .safeParse(body);
   if (parsed.success) return parsed.data;
   throw NextlyError.invalidInput({
-    message:
-      'The body must be JSON naming an operation and its input: { "operation": "<id>", "input": { ... }, "dryRun": false }; or a plan of 2 to 20 of them, approved once: { "plan": [{ "operation": "<id>", "input": { ... } }, ...], "dryRun": false }.',
+    // The plan's bounds from the one place that states them, which the
+    // discovery document and the plan's own refusals read too.
+    message: `The body must be JSON naming an operation and its input: { "operation": "<id>", "input": { ... }, "dryRun": false }; or a plan of ${PLAN_OPERATIONS.least} to ${PLAN_OPERATIONS.most} of them, approved once: { "plan": [{ "operation": "<id>", "input": { ... } }, ...], "dryRun": false }.`,
     logContext: {
       reason: "command-door-body",
       issues: parsed.error.issues.map(issue => issue.path.join(".")),

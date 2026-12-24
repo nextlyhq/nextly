@@ -20,7 +20,15 @@
  * - An operation whose target the earlier one changes ends the approved
  *   request out of date part-way, the earlier change kept.
  * - Two operations whose plans write the same entry are refused up front,
- *   naming both places.
+ *   naming both places; a dry run of them answers that it would be refused.
+ * - An operation on the caller's own approval requests is refused in any plan,
+ *   naming its place only in the error's data: an approved plan's run has no
+ *   sign-in to reach them through.
+ * - A plan that runs now binds each operation to the plan it was planned on:
+ *   one whose target an earlier operation changed is refused, not run.
+ * - A plan that would run now is refused past `INLINE_PLAN_ITEMS` operations
+ *   (its dry run says so); a held one of as many runs in the background once
+ *   approved, each operation once.
  * - A plan of N operations counts N calls against the credential's limit.
  *
  * What separates a correct door from a plausible broken one: a request per
@@ -28,8 +36,11 @@
  * would run before the page decides, a combine that lets the plan go on past a
  * refused operation (the draft would be written), a stop that skips the failing
  * operation and runs the next, a dry run that holds or writes, a dedupe that
- * ignores order, and a limit that counts a plan as one call (the seventh call
- * would be admitted).
+ * ignores order, a held plan whose approval fails before its first operation
+ * (the mixed plan would answer 202), a run not bound to its plan (the second
+ * operation would run on the changed entry), a cap on every plan rather than
+ * on one that runs now (the held plan of six would be refused), and a limit
+ * that counts a plan as one call (the seventh call would be admitted).
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -58,7 +69,10 @@ import {
   makeSuperAdmin,
   minute,
 } from "../../cli/__tests__/helpers/local-people";
-import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
+import {
+  ApprovalRequests,
+  INLINE_PLAN_ITEMS,
+} from "../../domains/agent-access/approvals/approval-requests";
 import {
   approvalLongRuns,
   approvalRunKind,
@@ -71,8 +85,15 @@ import type { AIAccessLevel } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
+import {
+  createDataRunJob,
+  DATA_RUN_JOB_SLUG,
+} from "../../domains/data/runs/data-run-job";
 import { DataRuns } from "../../domains/data/runs/data-runs";
 import { RunKindRegistry } from "../../domains/data/runs/run-kinds";
+import { JobRegistry } from "../../domains/jobs/job-registry";
+import { JobsRepository } from "../../domains/jobs/jobs-repository";
+import { runJobsPass } from "../../domains/jobs/jobs-runner";
 import { createCommandDoorLimits } from "../../domains/limits/command-door-limits";
 import { createMemoryLimitStore } from "../../domains/limits/memory-limit-store";
 import { MetaService } from "../../domains/meta/services/meta-service";
@@ -88,6 +109,7 @@ import type {
   OperationRunContext,
   RiskLevel,
 } from "../../operations/definition";
+import { APPROVALS_OPERATIONS } from "../../operations/core/approvals";
 import { assembleOperationList } from "../../operations/list";
 import { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../operations/run/activity";
 import { rateLimitClient } from "../../plugins/routes/route-options";
@@ -257,6 +279,13 @@ const peek: OperationDefinition = writeOperation({
   run: vi.fn(() => Promise.resolve({})),
 });
 
+/** Core's own: takes back one of the caller's approval requests, at the draft level. */
+const withdraw = (() => {
+  const found = APPROVALS_OPERATIONS.find(op => op.id === "approvals.reject");
+  if (found === undefined) throw new Error("approvals.reject is not listed");
+  return found;
+})();
+
 /** One operation of a plan, as the body names it. */
 const item = (op: { id: string }, input?: unknown) => ({
   operation: op.id,
@@ -270,6 +299,8 @@ for (const dialect of getConfiguredTestDialects()) {
     let credentials: CliCredentialService;
     let requests: ApprovalRequests;
     let deps: ApprovedRunDeps;
+    /** The site's jobs, which run a long approved plan's data run. */
+    let jobs: JobRegistry;
     let door: (req: Request, params: readonly string[]) => Promise<Response>;
     const tokens: Record<string, string> = {};
 
@@ -371,7 +402,7 @@ for (const dialect of getConfiguredTestDialects()) {
       await signIn("ada", "limits");
 
       const list = await assembleOperationList({
-        core: [star, pin, note, unstar, jam, peek],
+        core: [star, pin, note, unstar, jam, peek, withdraw],
       });
       const kinds = new RunKindRegistry();
       const dataRuns = new DataRuns({
@@ -399,6 +430,14 @@ for (const dialect of getConfiguredTestDialects()) {
         longRuns: () => approvalLongRuns(() => dataRuns),
       };
       kinds.register(approvalRunKind(() => Promise.resolve(deps)));
+      jobs = new JobRegistry();
+      jobs.register(
+        createDataRunJob({
+          db: () => t.adapter,
+          kinds,
+          heldEffects: heldRunEffects,
+        })
+      );
       // One limit store for the whole file, as a site keeps one: every call
       // below counts against it.
       const limits = createCommandDoorLimits({
@@ -689,6 +728,18 @@ for (const dialect of getConfiguredTestDialects()) {
         code: "INVALID_INPUT",
         data: { planItems: [0, 1] },
       });
+      // Its dry run answers what a run would do: be refused, naming both.
+      const sameDry = await send(
+        { plan: [item(star, { id: a }), item(pin, { id: a })], dryRun: true },
+        tokens["ada-pass"]
+      );
+      expect(sameDry.status).toBe(200);
+      expect(sameDry.body).toMatchObject({
+        status: "planned",
+        wouldBe: "refused",
+        exitCode: 2,
+        error: { code: "INVALID_INPUT", data: { planItems: [0, 1] } },
+      });
 
       const read = await send(
         { plan: [item(pin, { id: a }), item(peek, {})] },
@@ -704,6 +755,147 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(pin.run).not.toHaveBeenCalled();
       expect(await stateOf(a)).toBe("draft");
       expect(await requestCount()).toBe(requestsBefore);
+    });
+
+    it("refuses an operation on the caller's own approval requests in any plan, its place only in the error's data, since an approved plan can't reach them", async () => {
+      const [a, b, c] = await Promise.all(
+        ["Own one", "Own two", "Own three"].map(post)
+      );
+      // A request of the sign-in's own, waiting, to take back.
+      const first = await send(
+        { plan: [item(star, { id: a }), item(star, { id: b })] },
+        tokens["ada-pass"]
+      );
+      expect(first.status).toBe(202);
+      const waiting = (first.body.approval as { id: string }).id;
+      const rowsBefore = await runRows();
+      const requestsBefore = await requestCount();
+
+      // Beside a critical change, which would hold the plan, beside a draft,
+      // which would run it now, and in a dry run: refused before any plan.
+      for (const body of [
+        { plan: [item(withdraw, { id: waiting }), item(star, { id: c })] },
+        { plan: [item(withdraw, { id: waiting }), item(note, { id: c })] },
+        {
+          plan: [item(withdraw, { id: waiting }), item(note, { id: c })],
+          dryRun: true,
+        },
+      ]) {
+        const answer = await send(body, tokens["ada-pass"]);
+        expect(answer.status, JSON.stringify(body)).toBe(400);
+        expect(errorOf(answer)).toMatchObject({
+          code: "INVALID_INPUT",
+          data: { planItems: [0] },
+        });
+        expect(errorOf(answer)?.message).toContain("`nextly approvals reject`");
+        expect(errorOf(answer)?.message).not.toMatch(/\d/);
+      }
+      expect(await requestCount()).toBe(requestsBefore);
+      expect(await rowsSince(rowsBefore)).toEqual([]);
+      expect((await requests.get(waiting))?.state).toBe("waiting");
+      expect(star.run).not.toHaveBeenCalled();
+      expect(note.run).not.toHaveBeenCalled();
+      expect(await stateOf(c)).toBe("draft");
+    });
+
+    it("binds each operation of a plan that runs now to the plan it was planned on: one whose target an earlier one changed is refused, the earlier change kept", async () => {
+      const a = await post("Bound");
+      // Pin names the entry it writes; unstar reads its state but names none,
+      // so the two are not refused up front, and both are planned on a draft.
+      const answer = await send(
+        { plan: [item(pin, { id: a }), item(unstar, { id: a })] },
+        tokens["ada-pass"]
+      );
+
+      expect(answer.status).toBe(200);
+      expect(answer.body).toMatchObject({ status: "stopped" });
+      expect(
+        (
+          answer.body.results as {
+            operation: string;
+            status: string;
+            error?: { code: string };
+          }[]
+        ).map(result => [result.operation, result.status, result.error?.code])
+      ).toEqual([
+        [pin.id, "done", undefined],
+        [unstar.id, "refused", "OPERATION_PLAN_CHANGED"],
+      ]);
+      expect(unstar.run).not.toHaveBeenCalled();
+      expect(await stateOf(a)).toBe("pinned");
+    });
+
+    it("refuses a plan that would run now past the operations one call runs, before any runs, and answers its dry run that it would be refused", async () => {
+      const count = INLINE_PLAN_ITEMS + 1;
+      const posts = await Promise.all(
+        Array.from({ length: count }, (_, n) => post(`Now ${n}`))
+      );
+      const plan = posts.map(id => item(note, { id }));
+      const rowsBefore = await runRows();
+
+      const dry = await send({ plan, dryRun: true }, tokens["ada-pass"]);
+      expect(dry.status).toBe(200);
+      expect(dry.body).toMatchObject({
+        status: "planned",
+        wouldBe: "refused",
+        exitCode: 2,
+        error: { code: "INVALID_INPUT" },
+      });
+
+      const run = await send({ plan }, tokens["ada-pass"]);
+      expect(run.status).toBe(400);
+      expect(errorOf(run)?.code).toBe("INVALID_INPUT");
+      expect(errorOf(run)?.message).toContain(
+        `at most ${INLINE_PLAN_ITEMS} operations`
+      );
+      expect(note.run).not.toHaveBeenCalled();
+      expect(await rowsSince(rowsBefore)).toEqual([]);
+
+      // The control: one fewer runs now, whole.
+      const fewer = await send({ plan: plan.slice(1) }, tokens["ada-pass"]);
+      expect(fewer.body).toMatchObject({ status: "done", exitCode: 0 });
+      expect(note.run).toHaveBeenCalledTimes(count - 1);
+    });
+
+    it("holds a plan past the operations one call runs as one request, and runs each once in the background once approved", async () => {
+      const count = INLINE_PLAN_ITEMS + 1;
+      const posts = await Promise.all(
+        Array.from({ length: count }, (_, n) => post(`Long ${n}`))
+      );
+
+      const answer = await send(
+        { plan: posts.map(id => item(star, { id })) },
+        tokens["ada-pass"]
+      );
+      expect(answer.status).toBe(202);
+      const id = (answer.body.approval as { id: string }).id;
+      const held = await requests.get(id);
+      expect(held?.items).toHaveLength(count);
+      expect(held?.runId).not.toBeNull();
+
+      await approve(id);
+      expect((await runApproved(deps, id))?.state).toBe("running");
+      expect(star.run).not.toHaveBeenCalled();
+
+      // The jobs runner takes the data run's steps, as the site's own does.
+      const queue = new JobsRepository(t.adapter);
+      const later = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+      for (let pass = 0; pass < 20; pass += 1) {
+        const due = await queue.findDue({
+          now: later,
+          limit: 1,
+          slug: DATA_RUN_JOB_SLUG,
+        });
+        if (due.length === 0) break;
+        await runJobsPass(t.adapter, jobs, { retentionMs: null });
+      }
+      const ended = await requests.get(id);
+      expect(ended?.state).toBe("ran");
+      expect(ended?.result?.map(result => result.status)).toEqual(
+        Array.from({ length: count }, () => "done")
+      );
+      expect(star.run).toHaveBeenCalledTimes(count);
+      for (const each of posts) expect(await stateOf(each)).toBe("starred");
     });
 
     it("counts a plan of N operations as N calls against the credential's limit", async () => {

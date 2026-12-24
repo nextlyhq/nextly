@@ -16,9 +16,10 @@
  *    credential is read or any call made for the plan;
  * 4. the target line, as every run on a site prints it;
  * 5. a person's own run of a plan that would run at once, rather than wait for the page, is asked
- *    about once at their terminal, as a single change is: y/N, or the site's name where any of its
- *    changes destroys data; `--yes` answers the y/N alone, and a person nobody can ask here is
- *    refused. An agent's plan is the site's to decide.
+ *    about once at their terminal, the most any of its commands would ask alone (`questionFor`):
+ *    y/N, or the site's name where any of its changes removes content or media; `--yes` answers
+ *    the y/N alone, and a person nobody can ask here is refused. An agent's plan is the site's to
+ *    decide.
  *
  * Then one call sends the plan. Held for approval: exit 5, with the one request's summary, link
  * and QR code, followed in a person's own terminal as a held run is (`cli/approval-wait`). Ran:
@@ -52,6 +53,7 @@ import {
   planBodyBytes,
   plannedRefusalText,
   runPlanOnSite,
+  stoppedPlanError,
   type PlanOperation,
   type SitePlanAnswer,
 } from "../door-client/plan-on-site";
@@ -93,14 +95,17 @@ import { nearestNames } from "../render/nearest-names";
 import { outputModeOf } from "../render/output-mode";
 import { runRendered } from "../render/run-rendered";
 import { agentIn } from "../render/terminal";
+import { startedLines } from "../render/wait";
 import { yesAnswer } from "../render/yes-answers";
 import {
   answeredYes,
   asksAtTerminal,
   INTERRUPTED,
+  questionFor,
   questionText,
   runByAgent,
   type AskFacts,
+  type QuestionedDeclaration,
   type SiteQuestion,
   type TerminalAnswer,
 } from "../site-questions";
@@ -301,7 +306,11 @@ function operationsOf(
 function planCheck(
   commands: readonly PlanFileCommand[],
   source: string,
-  resolved: (operations: PlanOperation[]) => void
+  seen: {
+    readonly resolved: (operations: PlanOperation[]) => void;
+    /** Handed the refusal of a command the site does not run, before it is thrown. */
+    readonly unknown: (refusal: CliError) => void;
+  }
 ): DiscoveryCheck {
   return (discovery, saved) => {
     const most = discovery.limits.planOperations;
@@ -309,29 +318,62 @@ function planCheck(
     if (commands.length > most) {
       throw planSizeRefused(commands.length, PLAN_OPERATIONS.least, most);
     }
-    const operations = operationsOf(commands, discovery, saved.url);
+    let operations: PlanOperation[];
+    try {
+      operations = operationsOf(commands, discovery, saved.url);
+    } catch (refusal) {
+      if (refusal instanceof CliError) seen.unknown(refusal);
+      throw refusal;
+    }
     // The larger of the two bodies sent, the dry run's, is the one measured.
     const bytes = planBodyBytes(operations, true);
     if (bytes > discovery.limits.requestBytes) {
       throw planTooLarge(source, bytes, discovery.limits.requestBytes);
     }
-    resolved(operations);
+    seen.resolved(operations);
   };
 }
 
+/** One operation of a plan, as the site's dry run of it answers. */
+type PlannedOperation = Extract<
+  SitePlanAnswer,
+  { status: "planned" }
+>["items"][number];
+
 /**
- * The question a person's own plan asks before it is sent, from the site's dry run of it: none
- * unless one of its operations is a change (a draft asks nothing, and a critical run waits for the
- * page); the site's name where any change destroys data, or does not say; y/N otherwise.
+ * What an operation of a plan is asked about as, where the site left out what it declares, or the
+ * effects of its plan: one that removes content, so the question that asks most.
  */
-function planQuestion(
-  items: Extract<SitePlanAnswer, { status: "planned" }>["items"]
-): SiteQuestion {
-  const changes = items.filter(item => item.plan.level === "change");
-  if (changes.length === 0) return "none";
-  return changes.some(item => item.plan.effects?.destroys !== false)
-    ? "typed-name"
-    : "yes-or-no";
+const UNDECLARED = {
+  content: "write",
+  permission: { kind: "undeclared" },
+} as const satisfies Omit<QuestionedDeclaration, "effects">;
+
+/** How much each question asks, so a plan asks the most any of its operations asks. */
+const QUESTION_RANK: Readonly<Record<SiteQuestion, number>> = {
+  none: 0,
+  "yes-or-no": 1,
+  "typed-name": 2,
+};
+
+/**
+ * The question a person's own plan asks before it is sent: the most that any of its operations
+ * would ask on its own, each by the one rule a single run is asked by (`questionFor`), at the
+ * level the site's dry run planned it at and from what the site states that operation declares
+ * (the command line holds no declaration of an operation only the site lists).
+ */
+function planQuestion(items: readonly PlannedOperation[]): SiteQuestion {
+  return items
+    .map(item =>
+      questionFor(item.plan.level, {
+        ...(item.declared ?? UNDECLARED),
+        effects: { destroys: item.plan.effects?.destroys ?? true },
+      })
+    )
+    .reduce<SiteQuestion>(
+      (most, each) => (QUESTION_RANK[each] > QUESTION_RANK[most] ? each : most),
+      "none"
+    );
 }
 
 /** Each command of a plan as a person reads it: its place, its words, its level and its steps. */
@@ -430,6 +472,17 @@ function endedEarly(
   return { exitCode, result: null, errors: [error], target };
 }
 
+/**
+ * The exit code a plan the door answered ends with: the door's, but for a plan that stopped after
+ * at least one of its commands ran, which ends with 1, a failure part-way, whatever stopped it, so
+ * a caller never takes changes made for a refusal before anything changed (2).
+ */
+function answeredExitCode(answer: SitePlanAnswer): number {
+  return answer.status === "stopped" && answer.results.length > 1
+    ? RUN_EXIT_CODES.failed
+    : answer.exitCode;
+}
+
 /** The outcome of a plan the door answered, followed here where it was held for a person. */
 async function answeredOutcome(
   site: ReachedSite,
@@ -442,10 +495,12 @@ async function answeredOutcome(
   >
 ): Promise<RunOutcome<PlanRunResult>> {
   if (answer.status !== "held") {
+    // A plan that stopped ends with the stopping command's own error, naming its place.
+    const stopped = stoppedPlanError(site.saved, answer, operations);
     return {
-      exitCode: answer.exitCode,
+      exitCode: answeredExitCode(answer),
       result: answer,
-      errors: [],
+      errors: stopped === undefined ? [] : [stopped],
       ...reached,
     };
   }
@@ -519,12 +574,19 @@ export async function planRunOutcome(
   }
   let actor: DocumentActor = { person: null };
   let state: Pick<RunOutcome<PlanRunResult>, "environment" | "held"> = {};
+  // The refusal of a command the site does not run, which ends the plan as one with no site does.
+  let unknown: CliError | undefined;
   try {
     let operations: PlanOperation[] = [];
     const site = await deps.reach(
       where.name,
-      planCheck(commands, source, resolved => {
-        operations = resolved;
+      planCheck(commands, source, {
+        resolved: seen => {
+          operations = seen;
+        },
+        unknown: refusal => {
+          unknown = refusal;
+        },
       })
     );
     operationsSeen(operations);
@@ -555,7 +617,9 @@ export async function planRunOutcome(
     return await answeredOutcome(site, answer, operations, deps, reached);
   } catch (error) {
     return {
-      exitCode: siteRefusalExitCode(error),
+      // Refused before anything was sent, naming the command to fix: 2, as a plan with no site.
+      exitCode:
+        error === unknown ? RUN_EXIT_CODES.refused : siteRefusalExitCode(error),
       result: null,
       errors: [error],
       target,
@@ -584,15 +648,25 @@ function plannedText(
   ];
 }
 
-/** A plan that ran: each command's result, then how many ran, or where it stopped. */
+/**
+ * A plan that ran: each command's result, then how many ran, or where it stopped. A command that
+ * started a background run is followed by its ID and how to check and cancel it on `site`, as a
+ * single run that started one says it, set in under the command.
+ */
 function ranText(
   answer: Extract<SitePlanAnswer, { status: "done" | "stopped" }>,
-  operations: readonly PlanOperation[]
+  operations: readonly PlanOperation[],
+  site: string | undefined
 ): string[] {
-  const lines = answer.results.map((result, index) => {
+  const lines = answer.results.flatMap((result, index) => {
     const words = (operations[index]?.words ?? [result.operation]).join(" ");
     const why = result.error === undefined ? "" : `: ${result.error.message}`;
-    return `${index + 1}. nextly ${words}: ${result.status}${why}`;
+    return [
+      `${index + 1}. nextly ${words}: ${result.status}${why}`,
+      ...(result.job === undefined
+        ? []
+        : startedLines(result.job, site).map(line => `   ${line}`)),
+    ];
   });
   const ran = answer.results.filter(
     result => result.status === "done" || result.status === "started"
@@ -629,7 +703,7 @@ export function planRunText(
   if (answer === null || answer.status === "held") return [];
   return answer.status === "planned"
     ? plannedText(answer, operations)
-    : ranText(answer, operations);
+    : ranText(answer, operations, outcome.target?.site?.name);
 }
 
 /** The outside world as a real run meets it, for the project in `projectFolder`. */

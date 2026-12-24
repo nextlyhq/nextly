@@ -1,7 +1,7 @@
 /**
  * The errors `nextly plan run` ends with before it sends a plan: where it may run, the plan file
  * itself, its size, and the commands it names. Each says what to fix; nothing is sent to the site
- * after any of them.
+ * after any of them. And one after it was sent: a plan that got no answer may have run in part.
  *
  * @module cli/errors/areas/plans
  * @experimental
@@ -139,6 +139,23 @@ export function plansNotOffered(url: string, version: string): CliError {
     why: "The site's discovery document states no limit for plans, which a site whose command door takes plans states: it runs an earlier Nextly.",
     next: `Upgrade Nextly on ${hostOf(url)}, or run each command on its own with --site.`,
     context: { version },
+  });
+}
+
+/**
+ * A plan sent to the site at `url` to run got no answer: the site may have run some of its
+ * commands, in order, before the call ended, and the command line can't know which. Said in place
+ * of a call that failed partway, so the person checks what ran before sending the plan again.
+ *
+ * @experimental
+ */
+export function planAnswerLost(url: string): CliError {
+  const host = hostOf(url);
+  return new CliError("SITE_CALL_FAILED", {
+    what: `${host} did not answer the plan, so some of its commands may have run, in order, and the rest not.`,
+    why: "A plan that needs no approval runs each of its commands within the one call, and the call ended before the site said how far it got.",
+    next: `Check the Activity log on ${host} for which of the plan's commands ran before sending the plan again: sending it again runs again those that ran.`,
+    context: { status: null },
   });
 }
 

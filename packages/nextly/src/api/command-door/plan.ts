@@ -16,9 +16,11 @@
  *    caller learns nothing of operations it can't run;
  * 4. every operation is a change with a plan (a plan is what a person
  *    approves), none takes or hands over a secret (a request never keeps one
- *    beside other operations), and none that runs only from the approval
- *    page's decision is in a plan long enough to run in the background once
- *    approved: else the call is refused as invalid input;
+ *    beside other operations), none works on the caller's own approval
+ *    requests (an approved request runs without the sign-in it finds them
+ *    through), and none that runs only from the approval page's decision is in
+ *    a plan long enough to run in the background once approved: else the call
+ *    is refused as invalid input;
  * 5. each operation is planned in order as a dry run through the one run path,
  *    as the caller, and the door's own approval rules are asked about it
  *    (`siteApprovals`: an act kept for a person, the AI access level for that
@@ -26,22 +28,29 @@
  *    wins: the first operation that is refused, or fails, ends the plan with
  *    its own error and nothing changes;
  * 6. two operations whose plans write the same entry or Single are refused:
- *    the second would find it changed by the first.
+ *    the second would find it changed by the first;
+ * 7. a plan that needs no approval, and so would run now, is refused when it
+ *    holds more than `INLINE_PLAN_ITEMS` operations: they would all run within
+ *    the one call, longer than a caller waits for its answer.
  *
  * An error about one operation (steps 4 to 6) carries its place in the plan,
  * counting from 0, only in the error's data (`planItems`), never in its
- * message, which stays what that operation alone would answer.
+ * message, which stays what that operation alone would answer. A dry run
+ * answers a refusal at step 5, 6 or 7 as what a run would do (below).
  *
  * Then, where any operation needs the approval page, the whole plan is held as
  * ONE approval request, every operation in the order sent, those that alone
  * would have run included, so it runs as one unit after one yes (202, as a
- * held single run is answered). Otherwise every operation runs now, in order,
+ * held single run is answered); one of more than `INLINE_PLAN_ITEMS` runs in
+ * the background once approved. Otherwise every operation runs now, in order,
  * each bound to the plan step 5 made, and the plan stops at the first that
  * does not go on: the answer holds each operation's result, as an approved
- * request keeps them, and the exit code of the one that stopped it. A dry run
- * answers each operation's plan, the combined summary, and what a run would do
- * (`wouldBe`: run, held or refused, with the refusing operation's error), and
- * changes nothing.
+ * request keeps them, and the exit code of the one that stopped it. Each
+ * operation a held or dry-run answer names carries its plan and what it
+ * declares that decides a person's question at their terminal (`declared`).
+ * A dry run answers each operation's plan, the combined summary, and what a
+ * run would do (`wouldBe`: run, held or refused, with the refusing
+ * operation's error), and changes nothing.
  *
  * Every operation is planned against the site as it stands before the first
  * one runs, whether the plan runs now or once approved (`run-approved` checks
@@ -203,9 +212,12 @@ function itemsOf(call: CommandDoorPlanCall, list: OperationList): PlanItem[] {
  * The refusal of an operation that has no place in a plan of `count` (step 4),
  * or null: one that changes nothing or makes no plan, since a plan is what a
  * person approves; one that takes or hands over a secret, which an approval
- * request never keeps beside other operations; and one that runs only from the
- * approval page's own decision in a plan long enough to run as a background
- * data run once approved, where it never could.
+ * request never keeps beside other operations; one on the caller's own
+ * approval requests, which it reads through the sign-in this call came with,
+ * where an approved request's run, as its caller with no such sign-in, would
+ * be refused before its first operation, after a person said yes; and one that
+ * runs only from the approval page's own decision in a plan long enough to run
+ * as a background data run once approved, where it never could.
  */
 function notPlannable(item: PlanItem, count: number): NextlyError | null {
   const { op } = item;
@@ -224,6 +236,15 @@ function notPlannable(item: PlanItem, count: number): NextlyError | null {
       NextlyError.invalidInput({
         message: `${words} takes or hands over a secret, which an approval request never keeps beside other operations. Send it on its own.`,
         logContext: { reason: "command-door-plan-secret", op: op.id },
+      }),
+      [item.index]
+    );
+  }
+  if (op.permission.kind === "own-approval-requests") {
+    return atItems(
+      NextlyError.invalidInput({
+        message: `${words} works on your own approval requests, which a plan held for approval can't reach once it is approved. Send it on its own.`,
+        logContext: { reason: "command-door-plan-own-requests", op: op.id },
       }),
       [item.index]
     );
@@ -354,6 +375,22 @@ function sameEntryRefusal(planned: readonly PlannedItem[]): NextlyError | null {
 }
 
 /**
+ * The refusal of a plan of `count` operations that would run now, needing no
+ * approval, past `INLINE_PLAN_ITEMS` (step 7), or null. Every operation of a
+ * plan that runs now runs within this one call, so a longer one could outlast
+ * the time a caller waits for its answer and leave it not knowing which ran.
+ * A plan held for approval has no such bound: past the same number, it runs in
+ * the background once approved.
+ */
+function runsNowRefusal(count: number): NextlyError | null {
+  if (count <= INLINE_PLAN_ITEMS) return null;
+  return NextlyError.invalidInput({
+    message: `A plan that needs no approval runs now, within this one call, so it holds at most ${INLINE_PLAN_ITEMS} operations, and this one holds ${count}. Split it into plans of ${INLINE_PLAN_ITEMS} or fewer.`,
+    logContext: { reason: "command-door-plan-runs-now-too-long", count },
+  });
+}
+
+/**
  * `item` as an approval request keeps it, placed on the approval page as the
  * policy places a run of its operation, whether or not it alone needs the page.
  */
@@ -376,9 +413,31 @@ function approvalItemFor(item: PlannedItem): ApprovalItem {
   );
 }
 
-/** Each planned operation as an answer names it: its ID and its plan. */
+/**
+ * What `op` declares that decides the question a person's own run of it asks at their terminal
+ * before it is sent (`questionFor` in `cli/site-questions`), beside its plan's `effects`: whether
+ * it works on content, and its permission's kind, with the stored permission's name for that
+ * kind alone. The command line holds no declaration of an operation only the site lists, such as
+ * a plugin's or a collection's, so the site states it.
+ */
+function declaredOf(op: ListedOperation) {
+  const { permission } = op;
+  return {
+    ...(op.content === undefined ? {} : { content: op.content }),
+    permission:
+      permission.kind === "permission"
+        ? { kind: permission.kind, name: permission.name }
+        : { kind: permission.kind },
+  };
+}
+
+/** Each planned operation as an answer names it: its ID, what it declares, and its plan. */
 function answeredItems(planned: readonly PlannedItem[]) {
-  return planned.map(item => ({ operation: item.op.id, plan: item.plan }));
+  return planned.map(item => ({
+    operation: item.op.id,
+    declared: declaredOf(item.op),
+    plan: item.plan,
+  }));
 }
 
 /** The error an answer carries, in the door's error shape, its data included. */
@@ -573,9 +632,16 @@ export async function runPlanAtCommandDoor(
       actor
     );
   }
-  const overlap = sameEntryRefusal(planning.planned);
-  if (overlap !== null) throw overlap;
   const held = planning.planned.some(item => item.page);
+  // Steps 6 and 7, once every operation is planned: a dry run answers that a
+  // run would be refused, as it answers a refusal at step 5.
+  const refused =
+    sameEntryRefusal(planning.planned) ??
+    (held ? null : runsNowRefusal(planning.planned.length));
+  if (refused !== null) {
+    if (dryRun) return dryRunAnswer(planning.planned, "refused", refused);
+    throw refused;
+  }
   if (dryRun) return dryRunAnswer(planning.planned, held ? "held" : "run");
   return held
     ? heldAnswer(planning.planned, context, actor, environment)

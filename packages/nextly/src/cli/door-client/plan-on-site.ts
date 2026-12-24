@@ -15,6 +15,7 @@
 import { z } from "zod";
 
 import { callSite, terminalText, type SiteFetch } from "../commands/login-site";
+import { planAnswerLost } from "../errors/areas/plans";
 import { siteCallFailed } from "../errors/areas/sites";
 import { CliError } from "../errors/cli-error";
 
@@ -28,12 +29,30 @@ import {
 } from "./site-run";
 
 /**
- * One operation of a plan as a site's answer names it: its ID, and its plan, with whether the
- * operation destroys data (`effects.destroys`), which decides the question a person's own plan
- * asks before it is sent. A site that leaves the effects out is read as one that may destroy.
+ * What an operation of a plan declares, as the site states it, that the question a person's own
+ * plan asks before it is sent reads (`questionFor`), beside its plan's `effects`: whether it works
+ * on content, and its permission. One the command line can't read is left out, and the question
+ * is then decided as for an operation that may remove content.
+ */
+const DeclaredSchema = z
+  .object({
+    content: z.enum(["read", "write"]).optional(),
+    permission: z.object({
+      kind: z.string().max(64),
+      name: z.string().max(200).optional(),
+    }),
+  })
+  .optional()
+  .catch(undefined);
+
+/**
+ * One operation of a plan as a site's answer names it: its ID, what it declares, and its plan,
+ * with whether the operation removes data (`effects.destroys`). A site that leaves the effects
+ * out is read as one whose operation may remove data.
  */
 const PlanItemSchema = z.object({
   operation: z.string().max(200),
+  declared: DeclaredSchema,
   plan: SitePlanSchema.extend({
     effects: z.object({ destroys: z.boolean() }).optional(),
   }),
@@ -170,20 +189,44 @@ function placesText(
 
 /**
  * `refusal` naming the operations of the plan it is about, where the site named them: the same
- * code, cause and next step, its words led by which operations.
+ * code, cause, next step and context, its words led by which operations (`lead`, such as "The
+ * plan was refused at"), and their places added to its context (`planItems`).
  */
 function atPlaces(
   refusal: CliError,
   places: readonly number[],
-  operations: readonly PlanOperation[]
+  operations: readonly PlanOperation[],
+  lead = "The plan was refused at"
 ): CliError {
   if (places.length === 0) return refusal;
   return new CliError(refusal.code, {
-    what: `The plan was refused at ${placesText(places, operations)}: ${refusal.what}`,
+    what: `${lead} ${placesText(places, operations)}: ${refusal.what}`,
     why: refusal.why,
     next: refusal.next,
-    context: { planItems: [...places] },
+    context: { ...refusal.logContext, planItems: [...places] },
   });
+}
+
+/**
+ * The error a plan that ran and stopped part-way ends with, or undefined for one that did not
+ * stop: the stopping operation's own, as the site answered it, read as a refusal of the door is
+ * (`doorRefusal`: a code of the command line's own as that code, any other as the site's), led by
+ * which operation stopped it, with its place in the error's context.
+ *
+ * @experimental
+ */
+export function stoppedPlanError(
+  saved: ReachedSite["saved"],
+  answer: SitePlanAnswer,
+  operations: readonly PlanOperation[]
+): CliError | undefined {
+  if (answer.status !== "stopped") return undefined;
+  const place = answer.results.length - 1;
+  const error = answer.results[place]?.error;
+  if (error === undefined) return undefined;
+  // The plan's answer, 200, is the one that carried the error.
+  const refusal = doorRefusal(saved, { status: 200, body: { error } });
+  return atPlaces(refusal, [place], operations, "The plan stopped at");
 }
 
 /**
@@ -204,7 +247,10 @@ export async function runPlanOnSite(
     body: planBody(plan.operations, plan.dryRun),
   });
   if (answer === null) {
-    throw siteCallFailed(site.saved.url, null, { code: null, message: null });
+    // A dry run changes nothing, so its lost answer is any call's that failed partway.
+    throw plan.dryRun
+      ? siteCallFailed(site.saved.url, null, { code: null, message: null })
+      : planAnswerLost(site.saved.url);
   }
   if (answer.status !== 200 && answer.status !== 202) {
     throw atPlaces(

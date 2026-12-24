@@ -12,13 +12,17 @@
  * - `--dry-run` sends `dryRun`, prints each plan, the combined summary and what a run would do.
  * - `--json` writes one document, the door's answer as its result and the request as `approval`.
  * - A person's own plan that would run at once is asked about once; a no sends nothing, and a
- *   person nobody can ask is refused.
- * - Ran: each command's result, and the exit code of the one that stopped it.
+ *   person nobody can ask is refused. It asks the most any of its changes would ask alone: y/N
+ *   (which `--yes` answers) for changes removing a setting, the site's name typed where any
+ *   removes content or media, or where the site leaves out what an operation declares.
+ * - Ran: each command's result, and the exit code of the one that stopped it; a command that
+ *   started a background run keeps its ID, with how to follow it.
  *
  * What separates a correct command from a plausible broken one: a plan sent to a site that never
  * named one, an unknown command found only by the site (a call would be recorded), a size checked
  * after reading or not at all, a held plan's text that loses the request, a dry run that sends a
- * real run, a person's own plan sent unasked, and a stopped plan that exits 0.
+ * real run, a person's own plan sent unasked, a question asked from whether a change removes data
+ * alone (the typed name for a setting), and a stopped plan that exits 0.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -102,10 +106,25 @@ const TWO = JSON.stringify([
   { command: "nextly posts delete", data: { id: "129" } },
 ]);
 
-/** A plan as the door answers it for an operation, at `level`. */
-function plannedItem(operation: string, level: string, destroys = false) {
+/** What an operation declares, as the door states it beside its plan. */
+interface Declared {
+  content?: "read" | "write";
+  permission: { kind: string; name?: string };
+}
+
+/**
+ * A plan as the door answers it for an operation, at `level`, with what the operation declares
+ * where the door states it.
+ */
+function plannedItem(
+  operation: string,
+  level: string,
+  destroys = false,
+  declared?: Declared
+) {
   return {
     operation,
+    ...(declared === undefined ? {} : { declared }),
     plan: {
       id: `plan-${operation}`,
       fingerprint: "sha256:00",
@@ -246,7 +265,8 @@ describe("nextly plan run, before anything is sent", () => {
     ]);
     const { deps } = depsOf(plan, reachedSite(discoveryOf()), site.fetch);
     const { outcome } = await outcomeOf(["--site", "shop"], deps);
-    expect(outcome.exitCode).toBe(1);
+    // Refused before anything was sent, naming what to fix, as a plan with no site is.
+    expect(outcome.exitCode).toBe(2);
     expect(errorOf(outcome)?.code).toBe("INPUT_REFUSED");
     expect(errorOf(outcome)?.what).toBe(
       "Command 2 of the plan, `posts publsh`, is not one shop.example.com runs. Did you mean `posts publish`? Nothing was sent."
@@ -461,7 +481,7 @@ describe("nextly plan run, sent", () => {
     expect(document.result).not.toHaveProperty("approval");
   });
 
-  it("prints each command's result when the plan ran, and exits with the code of the one that stopped it", async () => {
+  it("prints each command's result when the plan ran, and exits 1 where it stopped after one ran, with the stopping command's error", async () => {
     const site = siteAnswering([
       {
         status: 200,
@@ -483,11 +503,136 @@ describe("nextly plan run, sent", () => {
     ]);
     const { deps } = depsOf(TWO, reachedSite(discoveryOf()), site.fetch);
     const { outcome, operations } = await outcomeOf(["--site", "shop"], deps);
-    expect(outcome.exitCode).toBe(2);
+    // A change was made before the refusal, so it is a failure part-way, never a refusal (2).
+    expect(outcome.exitCode).toBe(1);
+    const error = errorOf(outcome);
+    expect(error?.code).toBe("OPERATION_PLAN_CHANGED");
+    expect(error?.what).toBe(
+      "The plan stopped at operation 2 (`nextly posts delete`): It changed."
+    );
+    expect(error?.logContext).toMatchObject({ planItems: [1] });
     expect(planRunText(outcome, operations, false)).toEqual([
       "1. nextly posts publish: done",
       "2. nextly posts delete: refused: It changed.",
       "Stopped after 1 of 2 commands ran.",
+    ]);
+  });
+
+  it("keeps the stopping command's own exit code where the plan stopped at its first, nothing run", async () => {
+    const site = siteAnswering([
+      {
+        status: 200,
+        body: {
+          message: "Stopped after 0 of 2 operations ran.",
+          status: "stopped",
+          exitCode: 2,
+          results: [
+            {
+              operation: "posts.publish",
+              status: "refused",
+              exitCode: 2,
+              error: { code: "OPERATION_PLAN_CHANGED", message: "It changed." },
+            },
+          ],
+        },
+      },
+    ]);
+    const { deps } = depsOf(TWO, reachedSite(discoveryOf()), site.fetch);
+    const { outcome } = await outcomeOf(["--site", "shop"], deps);
+    expect(outcome.exitCode).toBe(2);
+    expect(errorOf(outcome)?.code).toBe("OPERATION_PLAN_CHANGED");
+    expect(errorOf(outcome)?.logContext).toMatchObject({ planItems: [0] });
+  });
+
+  it("names the refused command's place and keeps the refusal's own context", async () => {
+    const site = siteAnswering([
+      {
+        status: 403,
+        body: {
+          error: {
+            code: "AI_ACCESS_LEVEL_EXCEEDED",
+            message: "Above the AI access level.",
+            data: { planItems: [1] },
+          },
+        },
+      },
+    ]);
+    const { deps } = depsOf(TWO, reachedSite(discoveryOf()), site.fetch);
+    const { outcome } = await outcomeOf(["--site", "shop"], deps);
+    const error = errorOf(outcome);
+    expect(error?.code).toBe("AI_ACCESS_LEVEL_EXCEEDED");
+    expect(error?.what).toBe(
+      "The plan was refused at operation 2 (`nextly posts delete`): Above the AI access level."
+    );
+    // The door's status, which the refusal carries, beside the place it names.
+    expect(error?.logContext).toEqual({ status: 403, planItems: [1] });
+  });
+
+  it("says a plan sent to run that got no answer may have run in part, and where to see what ran", async () => {
+    const silent: SiteFetch = () => Promise.reject(new Error("no answer"));
+    const { deps } = depsOf(TWO, reachedSite(discoveryOf()), silent);
+    const { outcome } = await outcomeOf(["--site", "shop"], deps);
+    const error = errorOf(outcome);
+    expect(error?.code).toBe("SITE_CALL_FAILED");
+    expect(error?.what).toBe(
+      "shop.example.com did not answer the plan, so some of its commands may have run, in order, and the rest not."
+    );
+    expect(error?.next).toContain("Activity log on shop.example.com");
+
+    // A dry run changes nothing: its lost answer is any call's.
+    const dry = await outcomeOf(["--site", "shop", "--dry-run"], deps);
+    expect(errorOf(dry.outcome)?.what).toBe(
+      "shop.example.com could not be reached partway through the run."
+    );
+  });
+
+  it("keeps the background run a command started, in the result and in its text with how to follow it", async () => {
+    // A long operation answers `started` with its run's ID and no result: the ID is all the
+    // caller has to follow or cancel it by.
+    const site = siteAnswering([
+      {
+        status: 200,
+        body: {
+          message: "Ran 2 operations.",
+          status: "done",
+          exitCode: 0,
+          results: [
+            { operation: "posts.publish", status: "done", exitCode: 0 },
+            {
+              operation: "posts.delete",
+              status: "started",
+              exitCode: 0,
+              job: "run-7",
+            },
+          ],
+        },
+      },
+    ]);
+    const { deps } = depsOf(TWO, reachedSite(discoveryOf()), site.fetch);
+    const { outcome, operations } = await outcomeOf(["--site", "shop"], deps);
+
+    expect(outcome.exitCode).toBe(0);
+    // The result `--json` writes whole: the door's answer, as read.
+    expect(outcome.result).toEqual({
+      status: "done",
+      exitCode: 0,
+      results: [
+        { operation: "posts.publish", status: "done", exitCode: 0 },
+        {
+          operation: "posts.delete",
+          status: "started",
+          exitCode: 0,
+          job: "run-7",
+        },
+      ],
+    });
+    expect(planRunText(outcome, operations, false)).toEqual([
+      "1. nextly posts publish: done",
+      "2. nextly posts delete: started",
+      "   Runs in the background as run-7.",
+      "     Check it:  nextly jobs get run-7 --site shop",
+      "     Cancel it: nextly jobs cancel run-7 --site shop",
+      "Ran 2 commands.",
     ]);
   });
 });
@@ -570,5 +715,142 @@ describe("nextly plan run, a person's own plan", () => {
     expect(outcome.exitCode).toBe(2);
     expect(errorOf(outcome)?.code).toBe("SITE_RUN_CONFIRMATION_REQUIRED");
     expect(site.sent).toHaveLength(1);
+  });
+
+  /** The dry run's answer that a plan of `items` would run now. */
+  const wouldRun = (items: readonly ReturnType<typeof plannedItem>[]) => ({
+    status: 200,
+    body: {
+      message: "Planned the plan. It would run now.",
+      status: "planned",
+      exitCode: 0,
+      wouldBe: "run",
+      summary: null,
+      items,
+    },
+  });
+
+  /** The run's answer once a plan of two ran whole. */
+  const RAN_TWO = {
+    status: 200,
+    body: {
+      message: "Ran 2 operations.",
+      status: "done",
+      exitCode: 0,
+      results: [
+        { operation: "one", status: "done", exitCode: 0 },
+        { operation: "two", status: "done", exitCode: 0 },
+      ],
+    },
+  };
+
+  const TYPED_NAME =
+    "This removes content or media on shop.example.com. Type the site's name, shop, to run it:";
+
+  it("asks y/N, never the typed name, for changes that remove a setting rather than content or media, and --yes answers it", async () => {
+    // As `ai roles clear` and `ai keys remove` declare: they remove data, a saved setting, and
+    // work on no content and on no media, so each alone is a y/N.
+    const settings: Declared = {
+      permission: { kind: "permission", name: "manage-ai-settings" },
+    };
+    const discovery = discoveryOf();
+    discovery.operations.push(
+      {
+        id: "ai.roles.clear",
+        version: 1,
+        command: ["ai", "roles", "clear"],
+        level: "change",
+        long: false,
+      },
+      {
+        id: "ai.keys.remove",
+        version: 1,
+        command: ["ai", "keys", "remove"],
+        level: "change",
+        long: false,
+      }
+    );
+    const plan = JSON.stringify([
+      { command: "ai roles clear", data: { role: "vision" } },
+      { command: "ai keys remove", data: { provider: "openai" } },
+    ]);
+    const planned = wouldRun([
+      plannedItem("ai.roles.clear", "change", true, settings),
+      plannedItem("ai.keys.remove", "change", true, settings),
+    ]);
+
+    const asking = siteAnswering([planned, RAN_TWO]);
+    const atTerminal = depsOf(
+      plan,
+      reachedSite(discovery, true),
+      asking.fetch,
+      {
+        canPrompt: true,
+        answers: ["y"],
+      }
+    );
+    const asked = await outcomeOf(["--site", "shop"], atTerminal.deps);
+    expect(atTerminal.asked).toEqual(["Run this on shop.example.com? [y/N]"]);
+    expect(asked.outcome.exitCode).toBe(0);
+    expect(asking.sent).toHaveLength(2);
+    expect(asking.sent[1]).not.toHaveProperty("dryRun");
+
+    // With no terminal to ask at, `--yes` answers the y/N, as for one such change alone.
+    const unasked = siteAnswering([planned, RAN_TWO]);
+    const noTerminal = depsOf(
+      plan,
+      reachedSite(discovery, true),
+      unasked.fetch,
+      {
+        canPrompt: false,
+      }
+    );
+    const answered = await outcomeOf(
+      ["--site", "shop", "--yes"],
+      noTerminal.deps
+    );
+    expect(errorOf(answered.outcome)).toBeUndefined();
+    expect(answered.outcome.exitCode).toBe(0);
+    expect(unasked.sent).toHaveLength(2);
+  });
+
+  it("asks for the site's name typed where any change removes content or media, or where the site leaves out what it declares", async () => {
+    const plans = {
+      "a change removing content": [
+        plannedItem("posts.publish", "change", false, {
+          content: "write",
+          permission: { kind: "permission", name: "publish-posts" },
+        }),
+        plannedItem("posts.delete", "change", true, {
+          content: "write",
+          permission: { kind: "permission", name: "delete-posts" },
+        }),
+      ],
+      "a change removing media": [
+        plannedItem("posts.publish", "change", false, {
+          content: "write",
+          permission: { kind: "permission", name: "publish-posts" },
+        }),
+        plannedItem("media.delete", "change", true, {
+          permission: { kind: "permission", name: "delete-media" },
+        }),
+      ],
+      "a change removing data, its declaration left out": [
+        plannedItem("posts.publish", "change", false),
+        plannedItem("posts.delete", "change", true),
+      ],
+    };
+    for (const [name, items] of Object.entries(plans)) {
+      const site = siteAnswering([wouldRun(items)]);
+      const person = depsOf(TWO, reachedSite(discoveryOf(), true), site.fetch, {
+        canPrompt: true,
+        answers: ["y"],
+      });
+      const { outcome } = await outcomeOf(["--site", "shop"], person.deps);
+      expect(person.asked, name).toEqual([TYPED_NAME]);
+      // "y" is not the site's name: declined, and only the dry run was sent.
+      expect(outcome, name).toMatchObject({ exitCode: 2, declined: true });
+      expect(site.sent, name).toHaveLength(1);
+    }
   });
 });
