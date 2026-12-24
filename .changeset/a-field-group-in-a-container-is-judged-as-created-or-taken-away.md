@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A field-group instance stored inside a group or a repeater row that an update adds, or puts in place of the one stored there, is now judged by its field group's create rules, as an instance in its own table is, and keeps nothing of the instance it replaces. An update that takes such an instance away, clearing it or putting another in its place, keeps it where it holds a value the writer's update rules keep from them.
+Fixes a security issue in how Nextly applies field-group rules to instances held in containers. Upgrade every site that uses field-group rules.
