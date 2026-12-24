@@ -15,6 +15,12 @@
  * code, publish without an approval, with a reason that is recorded. An API key and a visitor are
  * refused it, and so is a request with no reason.
  *
+ * Where the judgement in force attaches no workflow to a Schema Builder collection or Single whose
+ * own registry row names one, and has not judged the entity under the slug it has now
+ * (`unjudgedBuilderWorkflow`), the gate fails closed: every part is held back until the workflow
+ * takes effect, a publish without review included, since there is no workflow in force to record
+ * it against.
+ *
  * `judge` is asked on the move's own transaction, after the entry's row is locked: it reads only
  * on that transaction. Its `settle`, once the parts are written, closes each published part's
  * review cycle (its review state removed, the versions workflows pinned for it released, the
@@ -54,7 +60,11 @@ import {
   type HistoryRead,
 } from "./part-versions";
 import { PUBLISH_WITHOUT_REVIEW } from "./permissions";
-import { workflowAttachedTo, type RegisteredWorkflow } from "./registry";
+import {
+  currentWorkflowJudgement,
+  type RegisteredWorkflow,
+  workflowAttachedTo,
+} from "./registry";
 import {
   ensureReviewStateEventKinds,
   eventParts,
@@ -69,6 +79,7 @@ import {
 } from "./review-state-repository";
 import { recordStageChanged } from "./stage-changed";
 import { allowsPublish, staleRefusal } from "./steps";
+import { unjudgedBuilderWorkflow } from "./unjudged-builder-workflow";
 import { releasePartPins } from "./workflow-pins";
 
 /**
@@ -341,6 +352,44 @@ const documentOf = (question: PublishGateQuestion): ReviewDocument => ({
   entryId: question.entryId,
 });
 
+/**
+ * The workflow attached to the question's collection or Single, or, where the judgement in force
+ * attaches none, the refusals of a publish it has not judged: the one answer the early ask and the
+ * verdict under the lock start from. Every part is held back where the entity's own Builder row
+ * names a workflow the judgement has not judged under the slug it has now
+ * (`unjudgedBuilderWorkflow`): its attaching nothing is no answer, and letting the publish through
+ * would put a draft live that the workflow the entity names never approved. The row is read on
+ * `executor` when given (the move's transaction).
+ */
+async function attachedOrUnjudged(
+  question: PublishGateQuestion,
+  executor?: unknown
+): Promise<
+  | { registered: RegisteredWorkflow }
+  | { registered: null; refusals: PublishGateRefusal[] }
+> {
+  // One judgement for both answers, so a judgement published between them cannot split them.
+  const judgement = currentWorkflowJudgement();
+  const { kind, slug } = question.scope;
+  const registered = workflowAttachedTo(kind, slug, judgement.registered);
+  if (registered !== undefined) return { registered };
+  const workflow = await unjudgedBuilderWorkflow(
+    judgement,
+    { kind, slug },
+    executor
+  );
+  if (workflow === null) return { registered: null, refusals: [] };
+  const message = `Publishing is held back until the review workflow "${workflow}" this ${kind === "collection" ? "collection" : "Single"} names takes effect, at the next start or Schema Builder save.`;
+  return {
+    registered: null,
+    refusals: question.parts.map(part => ({
+      part,
+      code: "NOT_APPROVED" as const,
+      message,
+    })),
+  };
+}
+
 /** One part as `judge` read it: its review state, or none. */
 interface JudgedPart {
   part: string | null;
@@ -364,17 +413,12 @@ async function earlyRefusals(
   adapter: DrizzleAdapter,
   question: PublishGateQuestion
 ): Promise<readonly PublishGateRefusal[]> {
-  const registered = workflowAttachedTo(
-    question.scope.kind,
-    question.scope.slug
-  );
-  if (
-    !registered ||
-    question.direction === "unpublish" ||
-    !governs(question.scope)
-  ) {
+  if (question.direction === "unpublish" || !governs(question.scope)) {
     return [];
   }
+  const attached = await attachedOrUnjudged(question);
+  if (attached.registered === null) return attached.refusals;
+  const { registered } = attached;
   const bypass = await bypassOf(question, async userId =>
     holdsWithoutReview(await actorForUser(userId), question.scope.slug)
   );
@@ -421,18 +465,19 @@ async function judgeOnLock(
   tx: TransactionContext,
   question: PublishGateQuestion
 ): Promise<PublishGateVerdict> {
-  const registered = workflowAttachedTo(
-    question.scope.kind,
-    question.scope.slug
-  );
-  if (
-    !registered ||
-    question.direction === "unpublish" ||
-    !governs(question.scope)
-  ) {
+  if (question.direction === "unpublish" || !governs(question.scope)) {
     return NOTHING_HELD;
   }
   const executor = tx.getDrizzle();
+  // Asked again on the move's transaction: the early answer read the judgement and the row before
+  // the lock, and either may have changed since.
+  const attached = await attachedOrUnjudged(question, executor);
+  if (attached.registered === null) {
+    return attached.refusals.length === 0
+      ? NOTHING_HELD
+      : { refusals: attached.refusals, settle: () => Promise.resolve() };
+  }
+  const { registered } = attached;
   const bypass = await bypassOf(question, async userId =>
     holdsWithoutReview(
       await actorForUser(userId, { executor }),
@@ -539,15 +584,16 @@ async function refuseChangedSinceApproval(
  * Refuses a change written straight to a live copy outside any publish (a field rewrite) under a
  * workflow: no approval covers content changed in place, so only a publish without review, with a
  * reason, lets it, judged as a publish's is (`bypassOf`), and recorded as one. Nothing where no
- * workflow governs the document. Reads only on `tx`, under the change's row lock.
+ * workflow governs the document; refused, as a publish is (`attachedOrUnjudged`), where the
+ * judgement attaches none but the entity's own Builder row names one it has not judged. Reads only
+ * on `tx`, under the change's row lock.
  */
 async function refuseLiveChangeOnLock(
   adapter: DrizzleAdapter,
   tx: TransactionContext,
   change: LiveChange
 ): Promise<void> {
-  const registered = workflowAttachedTo(change.scope.kind, change.scope.slug);
-  if (!registered || !governs(change.scope)) return;
+  if (!governs(change.scope)) return;
   const executor = tx.getDrizzle();
   const question: PublishGateQuestion = {
     scope: change.scope,
@@ -560,14 +606,23 @@ async function refuseLiveChangeOnLock(
       ? {}
       : { withoutReview: change.withoutReview }),
   };
+  const attached = await attachedOrUnjudged(question, executor);
+  if (attached.registered === null && attached.refusals.length === 0) return;
+  const { localized } = await documentTableOn(documentOf(question), executor);
+  const part = partKey(change.part, localized);
+  // A workflow not judged under the entity's slug: held back as a publish is, without review too.
+  if (attached.registered === null) {
+    throw refusalError(
+      attached.refusals.map(({ code, message }) => ({ part, code, message }))
+    );
+  }
+  const { registered } = attached;
   const bypass = await bypassOf(question, async userId =>
     holdsWithoutReview(
       await actorForUser(userId, { executor }),
       change.scope.slug
     )
   );
-  const { localized } = await documentTableOn(documentOf(question), executor);
-  const part = partKey(change.part, localized);
   if (bypass.kind === "allowed") {
     // Gone past review, as a publish without review is: recorded with its reason.
     ensureReviewStateEventKinds();
