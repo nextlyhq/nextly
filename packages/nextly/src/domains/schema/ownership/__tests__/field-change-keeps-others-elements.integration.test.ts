@@ -1092,12 +1092,14 @@ describe.each(getConfiguredTestDialects())(
       expect(saved).toBeUndefined();
       expect(await columnsOf(t, table)).not.toContain("code");
       expect(await indexesOf(t, table)).not.toContain(index);
-      // The save's change file, apart from the file adopting the handed table.
+      // The save's change file, apart from the file adopting the handed table and, on MySQL, the
+      // file of its own that converts the push's `varchar(255)` text fields to `text`.
       const changes = (await filesWritten()).filter(
         ([name]) =>
           name.endsWith(".sql") &&
           name.includes("fco_handed") &&
-          !name.includes("adopt")
+          !name.includes("adopt") &&
+          !name.includes("convert")
       );
       expect(changes.length, "the save wrote its change file").toBe(1);
       const [up, down = ""] = (changes[0]?.[1] ?? "").split("-- DOWN");
