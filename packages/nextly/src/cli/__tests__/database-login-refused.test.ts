@@ -34,10 +34,7 @@ describe("a MySQL login refused over an unencrypted connection", () => {
   it.each([0, 1, 3])(
     "is a refused login naming TLS and allowPublicKeyRetrieval, the driver's error %i deep",
     depth => {
-      const error = connectionFailure(
-        "mysql",
-        wrapped(publicKeyRefusal(), depth)
-      );
+      const error = connectionFailure("mysql", wrapped(publicKeyRefusal(), depth));
       expect(error).toBeInstanceOf(CliError);
       const told = error as CliError;
       expect(told.code).toBe("DATABASE_LOGIN_REFUSED_UNENCRYPTED");
@@ -52,12 +49,9 @@ describe("a MySQL login refused over an unencrypted connection", () => {
   );
 
   it("leaves a connection that never reached the server unreachable", () => {
-    const refused = Object.assign(
-      new Error("connect ECONNREFUSED 127.0.0.1:3306"),
-      {
-        code: "ECONNREFUSED",
-      }
-    );
+    const refused = Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:3306"), {
+      code: "ECONNREFUSED",
+    });
     expect(connectionFailure("mysql", wrapped(refused, 1)).code).toBe(
       "DATABASE_UNREACHABLE"
     );
