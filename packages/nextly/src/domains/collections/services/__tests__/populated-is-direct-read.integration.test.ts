@@ -500,6 +500,8 @@ describe.each(getConfiguredTestDialects())(
         ...callers.visitor,
         depth: 1,
       });
+      // The version first, by its title; then the whole document.
+      expect(withoutLabel(parent.one).title).toBe("Published title");
       expect(withoutLabel(parent.one)).toEqual(direct);
     });
 
@@ -511,18 +513,22 @@ describe.each(getConfiguredTestDialects())(
         ...asked,
         depth: 1,
       });
+      // The version first, by its title; then the whole document.
+      expect(withoutLabel(parent.one).title).toBe("Working draft title");
       expect(withoutLabel(parent.one)).toEqual(direct);
     });
 
     it("gives an editor who does not ask for working drafts the published version", async () => {
       // The mirror of the case above: an editor's read without the ask is
       // answered as a visitor's, so the working draft there comes from the ask.
+      // Its version is told apart by its title, before the whole document.
       const direct = await read(DRAFTED, ids.drafted, callers.editor);
       expect(direct.title).toBe("Published title");
       const parent = await read(DRAFT_PARENTS, ids.draftParent, {
         ...callers.editor,
         depth: 1,
       });
+      expect(withoutLabel(parent.one).title).toBe("Published title");
       expect(withoutLabel(parent.one)).toEqual(direct);
     });
 
