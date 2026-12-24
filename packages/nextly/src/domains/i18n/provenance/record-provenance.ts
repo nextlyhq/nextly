@@ -23,7 +23,7 @@ import type {
   WhereClause,
   WhereCondition,
 } from "@nextlyhq/adapter-drizzle/types";
-import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
+import type { BlockNode } from "@nextlyhq/blocks-engine";
 
 import type { RequestActor } from "../../../auth/request-actor";
 import { getNextlyLogger } from "../../../observability/logger";
@@ -36,6 +36,7 @@ import {
   type ProvenancePartState,
   type ProvenanceScopeKind,
 } from "../../../schemas/translation-provenance";
+import { blocksEngine } from "../../../shared/lib/blocks-engine-on-demand";
 import { parsedValue } from "../../../shared/lib/json-column-value";
 import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
@@ -1203,7 +1204,7 @@ function rowsClaimed(
 /**
  * The rows of a structured value that carry an id, by id: a repeater's items, or a block
  * document's nodes, a container's nested nodes included, read with the one walk every block
- * reader takes (`walkNodes`).
+ * reader takes (`blocksEngine().walkNodes`).
  */
 function rowsOf(value: unknown): Map<string, unknown> {
   const rows = new Map<string, unknown>();
@@ -1223,7 +1224,8 @@ function rowsOf(value: unknown): Map<string, unknown> {
       ? (value as { nodes?: unknown }).nodes
       : undefined;
   // The walk skips an entry that is no node, as every reader of a stored document does.
-  if (Array.isArray(nodes)) walkNodes(nodes as BlockNode[], keep);
+  if (Array.isArray(nodes))
+    blocksEngine().walkNodes(nodes as BlockNode[], keep);
   return rows;
 }
 
