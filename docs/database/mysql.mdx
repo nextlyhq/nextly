@@ -171,12 +171,12 @@ A MySQL 8 user with the default `caching_sha2_password` login, connecting withou
 
 ## MySQL-specific options
 
-| Option               | Type      | Default          | Description                                                                                    |
-| -------------------- | --------- | ---------------- | ---------------------------------------------------------------------------------------------- |
-| `charset`            | `string`  | (driver default) | Connection charset. Set to `utf8mb4` for full Unicode.                                         |
-| `timezone`           | `string`  | `'local'`        | Timezone for date handling, e.g. `'+00:00'`.                                                   |
-| `multipleStatements` | `boolean` | `false`          | Allow multiple statements per query. Off for SQL-injection safety; the adapter forces `false`. |
-| `dateStrings`        | `boolean` | `false`          | Return dates as strings instead of `Date` objects. The adapter forces `false`.                 |
+| Option                 | Type                                    | Default            | Description                                                                                                |
+| ---------------------- | --------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `charset`              | `string`                                | (driver default)   | Connection charset. Set to `utf8mb4` for full Unicode.                                                     |
+| `timezone`             | `string`                                | `'local'`          | Timezone for date handling, e.g. `'+00:00'`.                                                               |
+| `multipleStatements`   | `boolean`                               | `false`            | Allow multiple statements per query. Off for SQL-injection safety; the adapter forces `false`.             |
+| `dateStrings`          | `boolean`                               | `false`            | Return dates as strings instead of `Date` objects. The adapter forces `false`.                             |
 | `transactionIsolation` | `"read committed" \| "repeatable read"` | `"read committed"` | The level each transaction the adapter opens runs at. See [Transaction isolation](#transaction-isolation). |
 
 ```typescript
