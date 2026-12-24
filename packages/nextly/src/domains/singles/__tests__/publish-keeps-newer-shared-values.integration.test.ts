@@ -23,7 +23,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { untilSomeoneWaitsOnALock } from "../../versions/__tests__/helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 import type { SingleEntryService } from "../services/single-entry-service";
 
 let current: TestNextly | undefined;
@@ -607,7 +607,7 @@ describe.each(getConfiguredTestDialects())(
               overrideAccess: true,
               version: { _overwrite: true },
             });
-            await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+            await untilSomeoneWaitsOnALock(current!);
             release();
             await replacing;
 
