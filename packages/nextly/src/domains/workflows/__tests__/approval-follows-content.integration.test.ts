@@ -689,6 +689,8 @@ describe.each(getConfiguredTestDialects())(
           expectedVersion: (read.data as { _rev: string })._rev,
           set: { value: "Rewritten" },
           reason: "Renamed across the site",
+          // A rewrite of the live copy under a workflow names a publish without review.
+          withoutReview: { reason: "Renamed across the site" },
         });
 
         expect(await stateOf(app(), partOf("posts", post, "en"))).toMatchObject(
@@ -716,6 +718,8 @@ describe.each(getConfiguredTestDialects())(
           expectedVersion: (read.data as { _rev: string })._rev,
           set: { value: "renumbered" },
           reason: "Codes renumbered",
+          // A rewrite of the live copy under a workflow names a publish without review.
+          withoutReview: { reason: "Codes renumbered" },
         });
 
         expect(await stateOf(app(), partOf("posts", post, "en"))).toMatchObject(
