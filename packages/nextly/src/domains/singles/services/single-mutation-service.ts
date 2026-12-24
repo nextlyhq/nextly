@@ -378,6 +378,7 @@ import {
 } from "../../versions/draft-overlay";
 import {
   BEFORE_RESTORE_LABEL,
+  shapeDefinitionsIn,
   storeDraftSave,
 } from "../../versions/draft-save";
 import { isDraftSplitEligible } from "../../versions/draft-split-eligibility";
@@ -5247,6 +5248,15 @@ export class SingleMutationService extends BaseService {
                         stored,
                         inlineOnly: false,
                       }),
+                    // A judgement of what the save changes, never a refusal of its own: the save's
+                    // own gate refuses a row sent without its id where it must.
+                    idlessCopies: "keep",
+                    // A field's one instance sent without its id is the stored one, as the save
+                    // pairs it.
+                    definitions: shapeDefinitionsIn(
+                      fieldConfigs,
+                      slug => singleComponentSchemas?.get(slug)?.fields
+                    ),
                   })
                 ).kept;
           // Judged on the whole document, its field groups and links included, and only where a

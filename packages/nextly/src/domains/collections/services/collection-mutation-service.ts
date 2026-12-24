@@ -8312,7 +8312,10 @@ export class CollectionMutationService extends BaseService {
    */
   private async fieldGroupsAsSaved(
     tx: TransactionContext,
-    args: Pick<SharedSaveJudged, "fields" | "save" | "writer">,
+    args: Pick<
+      SharedSaveJudged,
+      "fields" | "save" | "writer" | "componentSchemas"
+    >,
     stored: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
     const writer = args.writer;
@@ -8336,6 +8339,14 @@ export class CollectionMutationService extends BaseService {
           stored,
           inlineOnly: false,
         }),
+      // A judgement of what the save changes, never a refusal of its own: the save's own gate
+      // refuses a row sent without its id where it must.
+      idlessCopies: "keep",
+      // A field's one instance sent without its id is the stored one, as the save pairs it.
+      definitions: shapeDefinitionsIn(
+        args.fields as unknown as FieldConfig[],
+        slug => args.componentSchemas?.get(slug)?.fields
+      ),
     });
     return kept;
   }
