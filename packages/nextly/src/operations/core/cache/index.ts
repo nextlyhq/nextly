@@ -58,7 +58,8 @@ const PATH = z
     message: "A path starts with /, as in /blog/hello.",
   })
   .refine(path => !/[[\]]/.test(path), {
-    message: "Give a page's own path, such as /blog/hello, not a route pattern.",
+    message:
+      "Give a page's own path, such as /blog/hello, not a route pattern.",
   });
 
 /** The most tags or paths one purge names. */
