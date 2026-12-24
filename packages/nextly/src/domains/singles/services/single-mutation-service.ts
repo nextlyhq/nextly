@@ -946,7 +946,8 @@ export class SingleMutationService extends BaseService {
        */
       fieldGroupsAsSaved?: (
         components: Record<string, unknown>,
-        stored: Record<string, unknown>
+        stored: Record<string, unknown>,
+        live?: Record<string, unknown>
       ) => Promise<Record<string, unknown>>;
     }
   ): Promise<string[]> {
@@ -1011,7 +1012,7 @@ export class SingleMutationService extends BaseService {
     // The field groups as the field-group save stores them, laid over the document the save is
     // laid over: a child its writer may not set is kept there, so it is no change.
     const components = args.fieldGroupsAsSaved
-      ? await args.fieldGroupsAsSaved(args.save.components, base)
+      ? await args.fieldGroupsAsSaved(args.save.components, base, live)
       : args.save.components;
     const intended = mergeComponentPatches(
       { ...base, ...values },
@@ -5239,7 +5240,8 @@ export class SingleMutationService extends BaseService {
           );
           const fieldGroupsAsSaved = async (
             components: Record<string, unknown>,
-            stored: Record<string, unknown>
+            stored: Record<string, unknown>,
+            live?: Record<string, unknown>
           ): Promise<Record<string, unknown>> =>
             Object.keys(components).length === 0
               ? components
@@ -5266,6 +5268,7 @@ export class SingleMutationService extends BaseService {
                     // field-group save writes it, with nothing of the stored instance kept in it.
                     definitions: savedShapes,
                     replacedAsNew: savedShapes,
+                    live,
                   })
                 ).kept;
           // Judged on the whole document, its field groups and links included, and only where a
@@ -5412,7 +5415,8 @@ export class SingleMutationService extends BaseService {
             // keeps is no change another language is asked about, and one it writes is.
             const stored = await fieldGroupsAsSaved(
               attemptComponentFields,
-              instances
+              instances,
+              live
             );
             // The document the promotion writes: its scalars over the held change's, its field
             // groups merged as the promotion merges them, never a patch laid over one whole.

@@ -8310,7 +8310,9 @@ export class CollectionMutationService extends BaseService {
       SharedSaveJudged,
       "fields" | "save" | "writer" | "componentSchemas"
     >,
-    stored: Record<string, unknown>
+    stored: Record<string, unknown>,
+    /** The live document, where `stored` is a held change laid over it; absent, `stored` is live. */
+    live?: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
     const writer = args.writer;
     if (
@@ -8345,6 +8347,7 @@ export class CollectionMutationService extends BaseService {
       // with nothing of the stored instance kept in it.
       definitions,
       replacedAsNew: definitions,
+      live,
     });
     return kept;
   }
@@ -8373,7 +8376,12 @@ export class CollectionMutationService extends BaseService {
       await this.snapshotPartsFor(
         {
           parentRow: values,
-          components: await this.fieldGroupsAsSaved(tx, args, against.base),
+          components: await this.fieldGroupsAsSaved(
+            tx,
+            args,
+            against.base,
+            comparison.live
+          ),
           manyToMany: args.save.manyToMany,
         },
         fields,
@@ -14918,7 +14926,8 @@ export class CollectionMutationService extends BaseService {
           grants: args.grants,
         },
       },
-      instances
+      instances,
+      comparison.live
     );
     const names = await this.sharedFieldsChangedFrom(
       tx,

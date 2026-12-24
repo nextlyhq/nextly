@@ -846,6 +846,9 @@ export async function keepDeniedFieldGroupsInDraft(params: {
     replacedAsNew: shapeDefinitionsIn(params.fields, slug =>
       params.fieldGroupFields.get(slug)
     ),
+    // One live holds is the live instance, kept at live's values, whatever the change it replaces
+    // holds there.
+    live,
   });
   for (const [name, value] of Object.entries(kept)) params.draft[name] = value;
 }

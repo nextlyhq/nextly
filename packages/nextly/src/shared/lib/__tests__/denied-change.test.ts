@@ -3196,3 +3196,34 @@ describe("keepDeniedAtStored, a field's one instance replaced by another", () =>
     });
   });
 });
+
+describe("keepDeniedAtStored, the live instance held back in place of another held one", () => {
+  it("keeps the live instance at live's values, though the held change it is laid over holds another", async () => {
+    // A held change put another kind in the field's place; this save holds the live instance back,
+    // by its id, with a value its writer may not change: kept at live's, as a save of it keeps it.
+    const denyGuard = (document: Record<string, unknown>): Promise<void> => {
+      const lead = document.lead as Record<string, unknown> | undefined;
+      if (lead !== undefined) delete lead.guard;
+      return Promise.resolve();
+    };
+    const live = {
+      lead: { id: "first", _componentType: "gem", words: "old", guard: "v" },
+    };
+    const held = {
+      lead: { id: "other", _componentType: "stone", words: "t" },
+    };
+    const several = severalAt([undefined, "lead"]);
+    const { kept } = await keepDeniedAtStored({
+      update: {
+        lead: { id: "first", _componentType: "gem", words: "back", guard: "w" },
+      },
+      stored: held,
+      live,
+      applyRules: denyGuard,
+      replacedAsNew: several,
+    });
+    expect(kept).toEqual({
+      lead: { id: "first", _componentType: "gem", words: "back", guard: "v" },
+    });
+  });
+});

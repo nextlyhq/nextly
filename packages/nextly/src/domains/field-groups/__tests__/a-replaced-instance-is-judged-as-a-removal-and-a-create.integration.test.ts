@@ -21,7 +21,12 @@
  * is stored as the field-group save stores a new instance: without it, and with nothing of the
  * card it replaces. Every language showing it is asked of that card, so none refuses the old
  * card's seal as if the writer created it. Asked on the document's own card and on one held by a
- * row of a list of field groups. Entries and Singles, in both storage layouts.
+ * row of a list of field groups.
+ *
+ * A held change that holds the live card back in its place, by its id, after an earlier held
+ * change put the other kind there, holds the live card: a `guard` its writer may not change stays
+ * at what each language holds live, as a save of the live card keeps it, and its publish changes
+ * nothing there, whoever publishes. Entries and Singles, in both storage layouts.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -75,6 +80,14 @@ const card = defineFieldGroup({
     text({ name: "code", localized: false, access: { update: keptInGerman } }),
     text({ name: "label", localized: false }),
     checkbox({ name: "enabled", localized: false }),
+    // The writer may not change a card's guard; set only on the cards of the swap-back cases.
+    text({
+      name: "guard",
+      access: {
+        update: ({ user }: { user?: { id?: string } | null }) =>
+          user?.id !== WRITER,
+      },
+    }),
     text({
       name: "seal",
       localized: false,
@@ -110,6 +123,11 @@ const CASES = [
   "a held replacement carrying a seal its writer may not set, published",
   "a replacement in a list row carrying a seal its writer may not set",
 ] as const;
+/** Who publishes a held change that holds the live card back in its place. */
+const SWAP_BACKS = [
+  "published by one who may change its guard",
+  "published by its writer, who may not",
+] as const;
 /** The cases whose card holds its flag on: German keeps its note and code. */
 const FLAG_ON: ReadonlySet<string> = new Set([
   "a replacement German refuses",
@@ -143,7 +161,7 @@ describeEachDialectAndStorage(
         localization: { locales: [...LOCALES], defaultLocale: "en" },
         fieldGroups: [card, tile, deck],
         collections: [defineCollection({ slug: "rpl_pages", ...shape })],
-        singles: CASES.map((_, n) =>
+        singles: [...CASES, ...SWAP_BACKS].map((_, n) =>
           defineSingle({ slug: singleOf(n), ...shape })
         ),
       });
@@ -194,7 +212,9 @@ describeEachDialectAndStorage(
     async function made(
       holder: (typeof HOLDERS)[number],
       n: number,
-      enabled: boolean
+      enabled: boolean,
+      /** Whether the card holds a guard, in each language. */
+      guarded = false
     ) {
       const maker = await documentRequests(t, MAKER);
       const first = {
@@ -205,12 +225,16 @@ describeEachDialectAndStorage(
         label: "l",
         enabled: false,
         seal: "s",
+        ...(guarded ? { guard: "v en" } : {}),
       };
       const content = {
         title: "one",
         status: "published",
         lead: [first],
-        decks: [{ words: "r", lead: [{ ...first, words: "row" }] }],
+        // The row's card holds no guard: only the document's own card is held back by its id.
+        decks: [
+          { words: "r", lead: [{ ...first, words: "row", guard: null }] },
+        ],
       };
       let path = `singles/${singleOf(n)}`;
       if (holder === "an entry") {
@@ -238,6 +262,7 @@ describeEachDialectAndStorage(
                 id,
                 words: `first ${locale}`,
                 note: `note ${locale}`,
+                ...(guarded ? { guard: `v ${locale}` } : {}),
               },
             ],
           })
@@ -376,5 +401,55 @@ describeEachDialectAndStorage(
         });
       }
     });
+
+    it.each(
+      HOLDERS.flatMap(holder =>
+        SWAP_BACKS.map((who, k) => ({ holder, who, n: CASES.length + k }))
+      )
+    )(
+      "a held swap back to the live card keeps its guard, $who, on $holder",
+      async ({ holder, who, n }) => {
+        const { path, id } = await made(holder, n, false, true);
+        const maker = await documentRequests(t, MAKER);
+        const writer = await documentRequests(t, WRITER);
+        // One who may change everything holds the other kind in the card's place.
+        await maker.ok(
+          maker.save(path, "en", {
+            lead: { id: randomUUID(), _componentType: "rpl_tile", words: "t" },
+          })
+        );
+        // The writer, who may not change the card's guard, holds the live card back, by its id.
+        await writer.ok(
+          writer.save(path, "en", {
+            lead: { id, _componentType: "rpl_card", words: "back", guard: "w" },
+          })
+        );
+        // The held change holds the live card at its guard in each language, as a save of the live
+        // card keeps it.
+        for (const locale of LOCALES) {
+          const held = one((await maker.read(path, locale, "&draft=1")).lead);
+          expect(held, locale).toMatchObject({
+            id,
+            _componentType: "rpl_card",
+            guard: `v ${locale}`,
+          });
+        }
+        // Its publish changes no guard, by one who may change it or by one who may not.
+        const publisher = who === SWAP_BACKS[0] ? maker : writer;
+        const answer = await publisher.save(path, "en", {
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        for (const locale of LOCALES) {
+          const live = one((await maker.read(path, locale)).lead);
+          expect(live, locale).toMatchObject({
+            id,
+            _componentType: "rpl_card",
+            guard: `v ${locale}`,
+          });
+        }
+        expect(one((await maker.read(path, "en")).lead)?.words).toBe("back");
+      }
+    );
   }
 );

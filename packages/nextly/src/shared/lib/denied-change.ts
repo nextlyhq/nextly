@@ -358,6 +358,12 @@ export async function keepDeniedAtStored(input: {
    * instance is paired by path.
    */
   replacedAsNew?: ShapeDefinitions;
+  /**
+   * The live document, in the update's representation, where `stored` is a held change laid over
+   * it: an instance live holds is never new, and is kept at live's values (`newInstancesIn`).
+   * Absent, `stored` is live.
+   */
+  live?: Record<string, unknown>;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -373,12 +379,7 @@ export async function keepDeniedAtStored(input: {
    */
   restoredRows: ReadonlySet<string>;
 }> {
-  const stored: Record<string, unknown> = {};
-  for (const key of Object.keys(input.update)) {
-    if (hasOwn(input.stored, key)) {
-      stored[key] = inShapeOf(input.stored[key], input.update[key]);
-    }
-  }
+  const stored = linedUp(input.stored, input.update);
   // A field's one instance sent without its id is the stored one: named so before the rules run,
   // so the rules, the restoration and the refusals below all take it for the instance it is.
   const update =
@@ -389,6 +390,18 @@ export async function keepDeniedAtStored(input: {
           stored,
           input.definitions
         ) as Record<string, unknown>);
+  // Where asked, each instance put in place of a field's stored one, and the stored document as
+  // the field-group save pairs the update with it: live's instance where the update holds it.
+  const asWritten =
+    input.replacedAsNew === undefined
+      ? undefined
+      : newInstancesIn(
+          update,
+          stored,
+          input.replacedAsNew,
+          input.live === undefined ? stored : linedUp(input.live, update)
+        );
+  const pairedWith = asWritten?.pairedWith ?? stored;
   const permitted = detachData(update);
   await input.applyRules(permitted);
   // Judged too, so a denied child the update omits is told from an allowed
@@ -399,22 +412,18 @@ export async function keepDeniedAtStored(input: {
   // the same update changes would be judged against that sibling's old value:
   // the stale verdict allows it, the restoration leaves it out, and the
   // whole-column write deletes a value the final document protects.
-  const asLeft = overlay(stored, permitted, update);
-  const permittedStored = detachData(isRecord(asLeft) ? asLeft : stored);
+  const asLeft = overlay(pairedWith, permitted, update);
+  const permittedStored = detachData(isRecord(asLeft) ? asLeft : pairedWith);
   await input.applyRules(permittedStored);
   const putBack: RowsPutBack = new WeakMap();
-  const fresh =
-    input.replacedAsNew === undefined
-      ? undefined
-      : newInstancesIn(update, stored, input.replacedAsNew);
   const out = restoreDenied(
     update,
     permitted,
-    stored,
+    pairedWith,
     permittedStored,
     input.settled,
     putBack,
-    fresh
+    asWritten?.fresh
   ) as Record<string, unknown>;
   for (const key of Object.keys(update)) {
     if (!hasOwn(permitted, key)) delete out[key];
@@ -436,6 +445,21 @@ export async function keepDeniedAtStored(input: {
     permitted,
     restoredRows,
   };
+}
+
+/**
+ * `document` narrowed to the keys of `update`, each value lined up to the shape the update holds
+ * it in (`inShapeOf`): a field's one instance read in a list of one and sent by itself is one value.
+ */
+function linedUp(
+  document: Record<string, unknown>,
+  update: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(update)) {
+    if (hasOwn(document, key)) out[key] = inShapeOf(document[key], update[key]);
+  }
+  return out;
 }
 
 /**
@@ -1156,10 +1180,10 @@ function deniedAndReplaced(
   if (definitions !== undefined) {
     eachReplacedInstance(judged.pending ?? judged.before, judged.live, {
       definitions,
-      visit: path => at.add(path),
+      visit: place => at.add(place.path),
     });
   }
-  const fresh = newInstancesIn(input.before, input.live, definitions);
+  const { fresh } = newInstancesIn(input.before, input.live, definitions);
   return {
     denied: new Set([...deniedBefore, ...deniedLive]),
     replaced: {
@@ -1176,25 +1200,51 @@ function deniedAndReplaced(
 }
 
 /**
- * The instances of `document` put in place of a field's one instance in `live`
- * (`eachReplacedInstance`), each one new: written as the field-group save writes a new instance,
- * it pairs with nothing `live` holds, so no value of the instance it replaces is kept in it. None
- * where no definitions say which fields hold one of several field groups.
+ * The instances of `document` put in place of a field's one instance in `stored`, the document it
+ * is laid over (`eachReplacedInstance`), as the field-group save writes them:
+ * - one `live` holds at that place is the live instance, whatever `stored` holds there (a held
+ *   change can hold another): never new, and paired with live's own, so a value the rules keep is
+ *   kept at what live holds (`pairedWith`, `stored` with live's instance there);
+ * - any other is new (`fresh`): it pairs with nothing stored, so no value of the instance it
+ *   replaces is kept in it.
+ * `live` is `stored` where the document is laid over live itself. Nothing is told where no
+ * definitions say which fields hold one of several field groups.
  */
 function newInstancesIn(
   document: unknown,
-  live: unknown,
-  definitions: ShapeDefinitions | undefined
-): WeakSet<object> {
+  stored: Record<string, unknown>,
+  definitions: ShapeDefinitions | undefined,
+  live: Record<string, unknown> = stored
+): { fresh: WeakSet<object>; pairedWith: Record<string, unknown> } {
   const fresh = new WeakSet<object>();
-  if (definitions === undefined) return fresh;
-  eachReplacedInstance(document, live, {
+  if (definitions === undefined) return { fresh, pairedWith: stored };
+  // Each value `document` holds where live holds the same instance, beside live's.
+  const asLive = new WeakMap<object, unknown>();
+  if (live !== stored) {
+    eachReplacedInstance(document, live, {
+      definitions,
+      visit: () => undefined,
+      same: place => {
+        if (typeof place.value === "object" && place.value !== null) {
+          asLive.set(place.value, place.other);
+        }
+      },
+    });
+  }
+  // Walked against a copy, so live's instance can be put where `stored` holds another.
+  const pairedWith = live === stored ? stored : detachData(stored);
+  eachReplacedInstance(document, pairedWith, {
     definitions,
-    visit: (_, value) => {
-      if (isRecord(value)) fresh.add(value);
+    visit: place => {
+      const value = place.value;
+      if (typeof value === "object" && value !== null && asLive.has(value)) {
+        assign(place.holder, place.key, detachData(asLive.get(value)));
+      } else if (isRecord(value)) {
+        fresh.add(value);
+      }
     },
   });
-  return fresh;
+  return { fresh, pairedWith };
 }
 
 /**
@@ -1251,10 +1301,26 @@ function replacedRefusal(
   );
 }
 
-/** What {@link eachReplacedInstance} walks with: the definitions, and what it is told of each field. */
+/** A field holding one of several field groups, as {@link eachReplacedInstance} meets it. */
+interface ReplacedPlace {
+  readonly path: string;
+  /** Its value in the document walked. */
+  readonly value: unknown;
+  /** Its value in the document walked against, and the record that holds it there. */
+  readonly other: unknown;
+  readonly holder: Record<string, unknown>;
+  readonly key: string;
+}
+
+/**
+ * What {@link eachReplacedInstance} walks with: the definitions, and what it is told of each such
+ * field: one holding another instance than the other document there (`visit`), and one holding
+ * no other, which it then walks into (`same`).
+ */
 interface ReplacedWalk {
   readonly definitions: ShapeDefinitions;
-  readonly visit: (path: string, value: unknown) => void;
+  readonly visit: (place: ReplacedPlace) => void;
+  readonly same?: (place: ReplacedPlace) => void;
 }
 
 /**
@@ -1336,11 +1402,20 @@ function replacedInFields(
         ? { ...where, path: [...where.path, name] }
         : { ...where, owner: group, path: [name] };
     const path = prefix ? `${prefix}.${key}` : key;
-    const replaced =
-      walk.definitions.oneOfSeveral(at.owner, at.path) &&
-      isAnother(promoted[key], live[key]);
-    if (replaced) walk.visit(path, promoted[key]);
-    else eachReplacedInstance(promoted[key], live[key], walk, at, path);
+    const several = walk.definitions.oneOfSeveral(at.owner, at.path);
+    const place = {
+      path,
+      value: promoted[key],
+      other: live[key],
+      holder: live,
+      key,
+    };
+    if (several && isAnother(promoted[key], live[key])) {
+      walk.visit(place);
+      continue;
+    }
+    if (several) walk.same?.(place);
+    eachReplacedInstance(promoted[key], live[key], walk, at, path);
   }
 }
 
