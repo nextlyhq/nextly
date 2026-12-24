@@ -206,7 +206,7 @@ export const extensionFor = sample => {
  * is a second thing that goes stale — which this repository has already been
  * red over once.
  */
-const README_ROOTS = ["packages", "templates"];
+export const README_ROOTS = ["packages", "templates"];
 
 function readmePages() {
   return README_ROOTS.flatMap(base => {
