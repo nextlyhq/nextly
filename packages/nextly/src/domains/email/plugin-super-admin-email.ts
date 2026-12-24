@@ -370,15 +370,95 @@ function dedupeKeyProblem(key: unknown): boolean {
 }
 
 /**
- * `text` as the "Nextly" check reads it: its UTS #39 skeleton toward ASCII
- * (`asciiSkeleton`: full-width letters made plain, then every look-alike
+ * Look-alikes of Latin letters, from the Cyrillic and Greek alphabets and a
+ * few symbols, folded to the letter they pass for before the skeleton is
+ * read. Kept beside Unicode's data because UTS #39 gives some of them a
+ * prototype that is not an ASCII letter (Greek epsilon's is Latin open e),
+ * or none, so the skeleton alone would leave them out of the word.
+ */
+const CONFUSABLES: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    // Cyrillic
+    а: "a",
+    е: "e",
+    ё: "e",
+    о: "o",
+    р: "p",
+    с: "c",
+    у: "y",
+    х: "x",
+    т: "t",
+    к: "k",
+    м: "m",
+    н: "h",
+    в: "b",
+    і: "i",
+    ӏ: "l",
+    ј: "j",
+    ѕ: "s",
+    һ: "h",
+    ү: "y",
+    А: "a",
+    Е: "e",
+    О: "o",
+    Р: "p",
+    С: "c",
+    У: "y",
+    Х: "x",
+    Т: "t",
+    К: "k",
+    М: "m",
+    Н: "h",
+    В: "b",
+    І: "i",
+    Ӏ: "l",
+    Ү: "y",
+    // Greek
+    α: "a",
+    ε: "e",
+    η: "n",
+    ι: "i",
+    κ: "k",
+    ν: "v",
+    ο: "o",
+    ρ: "p",
+    τ: "t",
+    υ: "u",
+    χ: "x",
+    γ: "y",
+    Α: "a",
+    Β: "b",
+    Ε: "e",
+    Η: "h",
+    Ι: "i",
+    Κ: "k",
+    Ν: "n",
+    Ο: "o",
+    Ρ: "p",
+    Τ: "t",
+    Υ: "y",
+    Χ: "x",
+    Ζ: "z",
+    // Symbols that pass for an l
+    "1": "l",
+    "|": "l",
+  })
+);
+
+/**
+ * `text` as the "Nextly" check reads it: full-width letters made plain and
+ * the look-alikes above folded, then its UTS #39 skeleton toward ASCII
+ * (`asciiSkeleton`: every look-alike
  * Unicode's confusables data names, and the Latin small capitals, read as
  * the letters they pass for), lower case, and everything but letters and
  * digits removed, so spaced or dotted letters join up and invisible
  * (default-ignorable) characters fall out with the rest.
  */
 function wordsOf(text: string): string {
-  return asciiSkeleton(text)
+  const folded = Array.from(text.normalize("NFKC"))
+    .map(character => CONFUSABLES.get(character) ?? character)
+    .join("");
+  return asciiSkeleton(folded)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 }
