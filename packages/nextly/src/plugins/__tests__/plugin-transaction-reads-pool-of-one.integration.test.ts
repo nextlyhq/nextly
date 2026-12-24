@@ -400,7 +400,8 @@ describe.each(getConfiguredTestDialects())(
         status: "published",
       });
 
-      // The save answers rather than waits.
+      // The save completes. Any refusal fails the case, a pool that gave up
+      // waiting (SERVICE_UNAVAILABLE) among them.
       const answered = await within(
         ctx.db
           .transaction(() =>
@@ -412,13 +413,22 @@ describe.each(getConfiguredTestDialects())(
             )
           )
           .then(
-            () => "answered",
-            (error: unknown) => (NextlyError.is(error) ? "answered" : error)
+            () => "saved",
+            (error: unknown) => (NextlyError.is(error) ? error.code : error)
           ),
         20_000
       );
 
-      expect(answered).toBe("answered");
+      expect(answered).toBe("saved");
+      // What it stored: the French title, as the entry's French draft.
+      const french = (await t.nextly.findByID({
+        collection: TRANSLATED,
+        id,
+        overrideAccess: true,
+        draft: true,
+        locale: "fr",
+      } as never)) as unknown as Record<string, unknown>;
+      expect(french["title"]).toBe("français");
     }, 60_000);
   }
 );
