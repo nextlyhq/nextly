@@ -1881,10 +1881,21 @@ async function holdsProtectedValueHere(
   if (fieldGroupJudgesAnUnreadPassword(slug, params.fieldGroupFields)) {
     return true;
   }
-  // The rules judge the instance whole, as it is stored, so a rule reading an empty sibling reads
-  // it as it is. A copy all the way down, since the rules remove from its containers, and the row
-  // itself may be kept and written back.
-  const probe = detachData(row);
+  const inline = params.inline === true;
+  // The rules judge the instance as it is stored, so a rule reading an empty sibling reads it as it
+  // is: one held inline whole; one in its own table without its own empty fields, the columns it
+  // does not hold. A copy all the way down, since the rules remove from its containers, and the
+  // row itself may be kept and written back.
+  const held = detachData(
+    inline
+      ? row
+      : Object.fromEntries(
+          Object.entries(row).filter(
+            ([, value]) => value !== null && value !== undefined
+          )
+        )
+  );
+  const probe = detachData(held);
   const { access } = params;
   await applyFieldWriteAccess({
     kind: "fieldGroup",
@@ -1908,11 +1919,11 @@ async function holdsProtectedValueHere(
       inlineOnly: false,
     });
   }
-  // Compared on what it holds, at every depth, an instance it holds included: an empty field has
-  // no value a removal could change.
-  return (
-    JSON.stringify(withoutEmpty(probe)) !== JSON.stringify(withoutEmpty(row))
-  );
+  // One held inline is compared on what it holds, at every depth, an instance it holds included:
+  // an empty field has no value a removal could change.
+  return inline
+    ? JSON.stringify(withoutEmpty(probe)) !== JSON.stringify(withoutEmpty(held))
+    : JSON.stringify(probe) !== JSON.stringify(held);
 }
 
 /**
@@ -1992,6 +2003,10 @@ function standingOf(
     // hold at that place as the same instance (`instancesAgainstStored`) is created by the write,
     // a row or an instance it adds, or one put in place of the stored one.
     const placed = against !== undefined && !against.same.has(instance);
+    // One the stored document was told nothing of (`known`), held in a container given as JSON
+    // text or in a shape the definitions do not place, has no standing to tell: created, and
+    // judged by its update rules as well, so neither rule is skipped. Strict on purpose.
+    const unknown = against !== undefined && !against.known.has(instance);
     return {
       isNew: (outer !== undefined && seen.created.has(outer)) || placed,
       storedId: undefined,
@@ -2000,6 +2015,7 @@ function standingOf(
       // a value set once and then kept from the writer is not set by replacing an instance where
       // it is empty.
       asUpdateToo:
+        unknown ||
         (outer !== undefined && seen.replaced.has(outer)) ||
         against?.replaced.has(instance) === true,
     };

@@ -1574,14 +1574,25 @@ function clearsTheOne(place: ReplacedPlace, several: boolean): boolean {
  *   every instance it holds, which a write creates in place of the stored one;
  * any other is one `stored` holds nothing at the place of (a row or an instance the write adds),
  * which a write creates. `stored` is lined up with `document` first, as a save lines it up.
+ * - `known`: every instance `document` holds where the definitions place a field holding field
+ *   groups (`placedInstances`). An instance a judging walk reaches that is not known (one in a
+ *   container given as JSON text, which that walk opens and this one does not, or in any shape the
+ *   definitions do not place) has no standing told here, and is judged strictly on purpose, by its
+ *   create rules and its update rules both: leave it so, so no rule is skipped.
  */
 export function instancesAgainstStored(
   document: Record<string, unknown>,
   stored: Record<string, unknown>,
   definitions: ShapeDefinitions
-): { same: WeakSet<object>; replaced: WeakSet<object> } {
+): {
+  same: WeakSet<object>;
+  replaced: WeakSet<object>;
+  known: WeakSet<object>;
+} {
   const same = new WeakSet<object>();
   const replaced = new WeakSet<object>();
+  const known = new WeakSet<object>();
+  placedInstances(document, { definitions, path: [] }, known);
   const lined = inShapeOf(stored, document, { definitions, path: [] });
   eachReplacedInstance(document, lined, {
     definitions,
@@ -1593,7 +1604,7 @@ export function instancesAgainstStored(
       }
     },
   });
-  return { same, replaced };
+  return { same, replaced, known };
 }
 
 /**
@@ -1620,6 +1631,35 @@ export function instancesTakenAway(
     cleared: place => taken.push(place),
   });
   return { stored: isRecord(lined) ? lined : stored, taken };
+}
+
+/**
+ * Add to `into` each instance `value` holds at `where`, at any depth, where the definitions place a
+ * field holding field groups (`groupAt`): through named groups, repeaters' rows and instances, as
+ * every walk here goes. A value given as text is not walked into.
+ */
+function placedInstances(
+  value: unknown,
+  where: ShapePlace,
+  into: WeakSet<object>
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) placedInstances(item, where, into);
+    return;
+  }
+  if (!isRecord(value)) return;
+  const group = groupAt(where, value);
+  if (group !== undefined) into.add(value);
+  for (const key of Object.keys(value)) {
+    const name = unescapedKey(key);
+    placedInstances(
+      value[key],
+      group === undefined
+        ? { ...where, path: [...where.path, name] }
+        : { ...where, owner: group, path: [name] },
+      into
+    );
+  }
 }
 
 /** Add `value`, where it is a record, and every record it holds at any depth, to `into`. */
@@ -2328,8 +2368,12 @@ export function rowPairing(
  * another added. Only a value that names its field group is one; every other is left as it is.
  */
 function inShapeOf(value: unknown, like: unknown, where: ShapePlace): unknown {
-  const given = Array.isArray(value) === Array.isArray(like);
-  const shaped = given ? value : inOtherShape(value, like, where);
+  // A container the store keeps as JSON text (SQLite's shape) is read as the value it holds where
+  // the other side holds one, so both are compared as the same container; what goes back is the
+  // text as it is stored (`asStored`).
+  const held = textHolding(value, like);
+  const given = Array.isArray(held) === Array.isArray(like);
+  const shaped = given ? held : inOtherShape(held, like, where);
   const lined =
     Array.isArray(shaped) && Array.isArray(like)
       ? rowsInShapeOf(shaped, like, where)
@@ -2340,6 +2384,22 @@ function inShapeOf(value: unknown, like: unknown, where: ShapePlace): unknown {
     storedAs.set(lined, value);
   }
   return lined;
+}
+
+/**
+ * The value JSON text `value` holds, where it is text holding a record or a list and `like` is one
+ * too; `value` itself otherwise.
+ */
+function textHolding(value: unknown, like: unknown): unknown {
+  if (typeof value !== "string" || typeof like !== "object" || like === null) {
+    return value;
+  }
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return typeof parsed === "object" && parsed !== null ? parsed : value;
+  } catch {
+    return value;
+  }
 }
 
 /**

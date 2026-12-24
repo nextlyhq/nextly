@@ -72,7 +72,7 @@ export function nameOf(field: FieldConfig): string | undefined {
  * its `slug` is `null` and it is withheld whole. A version keeps the type it
  * was captured under, so there the type decides.
  */
-export function componentInstances(
+function componentInstances(
   field: FieldConfig,
   value: unknown,
   declaredComponentDecides: boolean

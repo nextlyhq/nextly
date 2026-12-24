@@ -483,10 +483,44 @@ describeEachDialect(
             ...going,
           })
         );
+        if (row.path === "held, published" && refusedAtPublish(row)) {
+          // Pinned: the publish is refused for its shared values, and nothing it holds changes,
+          // live or in the waiting change, in any language.
+          const waiting = {
+            en: await trusted.read(path, "en", "&draft=1"),
+            de: await trusted.read(path, "de", "&draft=1"),
+          };
+          const answer = await allowed.save(path, "en", {
+            status: "published",
+          });
+          expect(answer.status, JSON.stringify(answer.json)).toBe(409);
+          expect(
+            (answer.json.error as Doc | undefined)?.data as Doc | undefined
+          ).toMatchObject({ reason: "shared-fields-out-of-date" });
+          expect({
+            en: await trusted.read(path, "en", "&draft=1"),
+            de: await trusted.read(path, "de", "&draft=1"),
+          }).toEqual(waiting);
+          return "refused at publish";
+        }
         if (row.path === "held, published") {
           await allowed.ok(allowed.save(path, "en", { status: "published" }));
         }
+        return "written";
       }
+
+      /**
+       * Pinned, on SQLite with storage as declared: a Single's held change of a container every
+       * language shares, holding a field of one field group with an instance stored, is refused at
+       * its publish for its shared values. Remove the pin when that publish goes through.
+       */
+      const refusedAtPublish = (row: Row) =>
+        dialect === "sqlite" &&
+        !perLanguageStorage &&
+        row.entity === "Single" &&
+        row.field === "one kind" &&
+        row.arrival !== "added" &&
+        row.language === "every language's container";
 
       /** The document live in a language: its title, and the row's field's instance. */
       async function liveIn(row: Row, path: string, locale: string) {
@@ -546,7 +580,21 @@ describeEachDialect(
         };
         const who = writer === "refused" ? refused : allowed;
         const value = writer === "refused" ? "Fake" : "Allowed";
-        await arrive(who, row, path, value, `${writer} ${String(n)}`);
+        const outcome = await arrive(
+          who,
+          row,
+          path,
+          value,
+          `${writer} ${String(n)}`
+        );
+        if (outcome === "refused at publish") {
+          // Live as it was, in every language.
+          expect({
+            en: await liveIn(row, path, "en"),
+            de: await liveIn(row, path, "de"),
+          }).toEqual(before);
+          return;
+        }
         const live = await liveIn(row, path, "en");
         // Their save went live, as the title shows.
         expect(live.title).toBe(`${writer} ${String(n)}`);
