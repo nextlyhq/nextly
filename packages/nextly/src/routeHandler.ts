@@ -505,6 +505,16 @@ async function serveServiceRequest(
       const { jobActionRoute } = await import("./api/jobs-action-route");
       return jobActionRoute(method, routeParams?.jobId ?? "")(req);
     }
+    // The "Email system alerts" setting. Imported when asked for, as the
+    // person actions are.
+    if (method === "readAlertEmails" || method === "changeAlertEmails") {
+      const { getSystemAlertEmails, updateSystemAlertEmails } = await import(
+        "./api/system-alert-emails"
+      );
+      return method === "readAlertEmails"
+        ? getSystemAlertEmails(req)
+        : updateSystemAlertEmails(req);
+    }
     throw NextlyError.notFound({
       message: `Unknown jobs operation: ${method}`,
       logContext: { service: "jobs", method },

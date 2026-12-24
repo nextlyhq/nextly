@@ -29,6 +29,7 @@ import { readFile } from "node:fs/promises";
 
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { newDatabaseAtStart } from "../../../init/new-database-at-start";
 import { COMPANION_KEY_COLUMNS } from "../../i18n/companion-columns";
 import { companionHistoryKey } from "../../i18n/migration/companion-history";
 import type { LocalizationMigrationIntent } from "../../i18n/migration/migration-intent";
@@ -59,6 +60,12 @@ export interface CompanionCheck {
   checked: ReadonlySet<string>;
   /** The files that could not be checked, each with why, as a sentence's end. */
   unchecked: ReadonlyMap<string, string>;
+  /**
+   * Whether the run is a development start's, on a database that start found empty and set up
+   * itself (`init/new-database-at-start`): every translations table it meets was made by that
+   * start moments before. Absent where the database was set up before the run.
+   */
+  newDatabase?: boolean;
 }
 
 type Kind = LocalizationMigrationIntent["kind"];
@@ -457,7 +464,14 @@ function entityVerdict(
  * which files were checked and which could not be, with why.
  */
 export async function checkCompanionFiles(
-  args: CompanionCheckArgs
+  args: CompanionCheckArgs & {
+    /**
+     * The run's adapter, where a start may be running it: a development start that found its
+     * database empty and set it up has recorded that on its adapter (`newDatabaseAtStart`), and
+     * the check carries it. `nextly migrate` runs in a process no start recorded anything in.
+     */
+    adapter?: object;
+  }
 ): Promise<CompanionCheck> {
   const { check, refusal } = await judgeCompanionFiles(args);
   if (refusal !== undefined) {
@@ -468,7 +482,9 @@ export async function checkCompanionFiles(
       driftItems: refusal.items,
     });
   }
-  return check;
+  return args.adapter !== undefined && newDatabaseAtStart(args.adapter)
+    ? { ...check, newDatabase: true }
+    : check;
 }
 
 /**
@@ -476,6 +492,12 @@ export async function checkCompanionFiles(
  * is nothing to say: a companion file whose table was checked. One that could not be checked is
  * said so with the reason, and any other file is one written by hand, with nothing to check it
  * against.
+ *
+ * On a database the run's start found empty and set up itself (`CompanionCheck.newDatabase`), a
+ * companion file that could not be checked is not said to be: every translations table there was
+ * made by that start moments before, so none can have drifted, and the reason a check was skipped
+ * (a table already there that no applied file records) is only that the start made it. A file
+ * written by hand is still named, since what it does is the file's, whatever the database.
  */
 function snapshotlessNotice(
   filename: string,
@@ -484,8 +506,11 @@ function snapshotlessNotice(
   const name = filename.replace(/\.sql$/, "");
   if (check.checked.has(name)) return undefined;
   const why = check.unchecked.get(name);
-  return why === undefined
-    ? `No snapshot for ${filename}; applying verbatim without drift checks.`
+  if (why === undefined) {
+    return `No snapshot for ${filename}; applying verbatim without drift checks.`;
+  }
+  return check.newDatabase === true
+    ? undefined
     : `${filename} is applied without a drift check: ${why}.`;
 }
 

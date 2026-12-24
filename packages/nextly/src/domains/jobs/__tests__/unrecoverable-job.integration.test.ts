@@ -98,7 +98,7 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual({ slug: TASK, error: CODE });
     });
 
-    it("leaves a recurring job to be queued again by the next pass", async () => {
+    it("keeps a recurring job as one Stuck row, rather than queueing it again every pass", async () => {
       const app = await boot();
       const registry = new JobRegistry();
       registry.register(
@@ -116,11 +116,17 @@ describe.each(getConfiguredTestDialects())(
           retentionMs: null,
         });
 
-      expect(await pass(0)).toMatchObject({ claimed: 1, failed: 1 });
-      expect(await pass(1)).toMatchObject({ claimed: 1, failed: 1 });
+      // Ended, the next pass would queue a fresh sweep that fails the same
+      // way, and alerts again, every pass. Stuck, it keeps its row and key:
+      // the next pass queues nothing and runs nothing until its slow try.
+      expect(await pass(0)).toMatchObject({
+        claimed: 1,
+        failed: 0,
+        retried: 1,
+      });
+      expect(await pass(1)).toMatchObject({ claimed: 0 });
       expect((await jobsOf(app, SWEEP)).map(row => row.state)).toEqual([
-        "failed",
-        "failed",
+        "pending",
       ]);
     });
 

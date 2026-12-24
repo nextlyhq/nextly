@@ -1,7 +1,9 @@
 /**
- * The alert a background job that failed for good raises: to every super
- * admin and everyone who may manage background jobs, naming the job and its
- * last error, and linked to the jobs screen filtered to that job's kind.
+ * The alert a background job that failed for good raises: a system alert,
+ * to everyone who receives system alerts and may manage background jobs
+ * (`notices/system-alerts`; super admins by default), naming the job and its
+ * last error, and linked to the jobs screen filtered to that job's kind. Its
+ * hourly email follows the site's "Email system alerts" setting.
  *
  * One open item per failed job, grouped by the job's slug, so five failed jobs
  * of one kind read as one row: "5 'email:send' jobs failed".
@@ -58,6 +60,11 @@ import {
   type OperationalNoticeKind,
 } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
+import {
+  JOBS_SCREEN,
+  SYSTEM_ALERTS_AUDIENCE,
+  systemAlertSiteEmail,
+} from "../notices/system-alerts";
 
 /**
  * The reads this alert makes, with the adapter's own select options: a
@@ -86,6 +93,12 @@ const failedJobData = z.object({
   slug: z.string(),
   /** The first line of its last error, with credentials taken out. */
   error: z.string(),
+  /**
+   * Whether the job is Stuck: a recurring job that ran out of attempts and is
+   * tried on a slow schedule, reported once. Absent on an alert of a job
+   * that failed for good, and on every alert recorded before it existed.
+   */
+  stuck: z.boolean().optional(),
 });
 
 export type FailedJobNoticeData = z.infer<typeof failedJobData>;
@@ -100,6 +113,14 @@ export interface FailedJob {
    * already have an alert of its own, found by its id. Absent means no.
    */
   retried?: boolean;
+  /**
+   * Whether this job was reported while it stayed queued (a Stuck job), so
+   * it has an alert of its own, found by its id, that its success fixes.
+   * Absent means no.
+   */
+  reported?: boolean;
+  /** Whether the failure being recorded leaves the job Stuck. Absent means no. */
+  stuck?: boolean;
 }
 
 /**
@@ -108,6 +129,16 @@ export interface FailedJob {
  */
 export function jobFailureOccurrence(jobId: string, failedAt: Date): string {
   return `${jobId}@${failedAt.toISOString()}`;
+}
+
+/**
+ * When an occurrence's failure was written, as the ISO time after its last
+ * `@`, which orders as text; `""` for one written before the time was part
+ * of the name, so it reads as older than any that has one.
+ */
+function occurrenceTime(occurrence: string): string {
+  const at = occurrence.lastIndexOf("@");
+  return at === -1 ? "" : occurrence.slice(at + 1);
 }
 
 /**
@@ -147,12 +178,22 @@ export function failedWorkSubject(
  * taken out as a log line's are, then its first line, at most 200 characters.
  */
 export function failedJobErrorLine(lastError: string): string {
-  const redacted = errorForLog(new Error(lastError));
-  const first = redacted.split(/\r?\n/, 1)[0]?.trim() ?? "";
-  const line = first.length > 0 ? first : "No error was recorded.";
+  const line = redactedErrorLine(lastError);
   return line.length > ERROR_LINE_LIMIT
     ? `${line.slice(0, ERROR_LINE_LIMIT - 1)}…`
     : line;
+}
+
+/**
+ * A job's last error with credentials and URL queries taken out, its first
+ * line whole: what `failedJobErrorLine` shortens for an alert, and what a
+ * failure's fingerprint reads before any shortening, so a cut that drops a
+ * closing quote cannot make one fault read as many.
+ */
+export function redactedErrorLine(lastError: string): string {
+  const redacted = errorForLog(new Error(lastError));
+  const first = redacted.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return first.length > 0 ? first : "No error was recorded.";
 }
 
 /**
@@ -166,12 +207,20 @@ export function failedJobWords(
   if (grouped > 1) {
     return { title: `${grouped} '${data.slug}' jobs failed` };
   }
+  // A Stuck job is still queued and tried again, so it has not "failed":
+  // it keeps failing, and the alert says so.
+  if (data.stuck === true) {
+    return { title: `'${data.slug}' keeps failing: ${data.error}` };
+  }
   return { title: `Job '${data.slug}' failed: ${data.error}` };
 }
 
-/** The jobs screen, filtered to one kind's failed jobs. */
-export function failedJobsPath(slug: string): string {
-  return `/admin/settings/background-jobs?slug=${encodeURIComponent(slug)}&status=failed`;
+/**
+ * The jobs screen, filtered to one kind's failed jobs, or its Stuck ones for
+ * the alert of a Stuck job, which the Failed filter does not show.
+ */
+export function failedJobsPath(slug: string, stuck = false): string {
+  return `/admin/settings/background-jobs?slug=${encodeURIComponent(slug)}&status=${stuck ? "stuck" : "failed"}`;
 }
 
 /** The adapter's reads, when the install has one. */
@@ -228,8 +277,8 @@ async function itemsOf(
   return items;
 }
 
-/** A stored snapshot's slug: JSON text on SQLite, a value elsewhere. */
-function storedSlug(value: unknown): string | null {
+/** A stored snapshot: JSON text on SQLite, a value elsewhere. */
+function storedData(value: unknown): FailedJobNoticeData | null {
   let parsed: unknown = value;
   if (typeof value === "string") {
     try {
@@ -239,7 +288,7 @@ function storedSlug(value: unknown): string | null {
     }
   }
   const data = failedJobData.safeParse(parsed);
-  return data.success ? data.data.slug : null;
+  return data.success ? data.data : null;
 }
 
 /**
@@ -336,11 +385,22 @@ async function failedWorkLinks(
 ): Promise<Map<string, string>> {
   const db = reader();
   if (subjects.length === 0 || db === undefined) return new Map();
-  const links = new Map<string, string>();
+  // The newest item per subject decides, by the failure time its occurrence
+  // names: the read has no order, and an older failure for good read first
+  // would send the link of the work's live Stuck alert to the Failed filter.
+  const newest = new Map<string, { at: string; data: FailedJobNoticeData }>();
   for (const item of await itemsOf(db, subjects, { open: false })) {
-    if (links.has(item.subjectId)) continue;
-    const slug = storedSlug(item.data);
-    if (slug !== null) links.set(item.subjectId, failedJobsPath(slug));
+    const data = storedData(item.data);
+    if (data === null) continue;
+    const at = occurrenceTime(item.occurrence);
+    const seen = newest.get(item.subjectId);
+    if (seen === undefined || at > seen.at) {
+      newest.set(item.subjectId, { at, data });
+    }
+  }
+  const links = new Map<string, string>();
+  for (const [subjectId, { data }] of newest) {
+    links.set(subjectId, failedJobsPath(data.slug, data.stuck === true));
   }
   return links;
 }
@@ -378,9 +438,13 @@ export const JOB_FAILED_NOTICE: OperationalNoticeKind<FailedJobNoticeData> =
     data: failedJobData,
     render: (data, { grouped }) => failedJobWords(data, grouped ?? 1),
     link: failedWorkLinks,
-    // Every super admin, and everyone who may manage background jobs: the
-    // people who can already read a job's error on the jobs screen.
-    audience: { action: "manage", resource: "background-jobs" },
+    // A system alert: the people given "Receive system alerts" (super admins
+    // by default), and of them only those who can open the jobs screen it
+    // links to, where a job's error is already theirs to read.
+    audience: SYSTEM_ALERTS_AUDIENCE,
+    alsoHolding: JOBS_SCREEN,
+    // Its email goes only while the site's "Email system alerts" is on.
+    siteEmail: systemAlertSiteEmail,
     // Five failures of one kind are one row.
     group: data => data.slug,
     // Fixed once none of the work's failed jobs remains. Without a database
@@ -413,8 +477,17 @@ export interface JobFailureAlerts {
    * A job failed for good, its failure written at `failedAt`: a new item, named
    * by the job and that time. A retried job that fails again is recorded under
    * the subject its earlier failure has, and that older item is fixed.
+   *
+   * Resolves `false` when the item could not be recorded (the error is
+   * logged), so a caller holding a record of the report can take it back and
+   * report again later; anything else means it was recorded, or there was
+   * nothing to record. A fake that resolves nothing reads as recorded.
    */
-  failed(job: FailedJob, lastError: string, failedAt: Date): Promise<void>;
+  failed(
+    job: FailedJob,
+    lastError: string,
+    failedAt: Date
+  ): Promise<boolean | void>;
   /**
    * The open failures of this job's work, read before its finish is written:
    * while the job runs it holds the work's key, so no other job of the work
@@ -445,11 +518,14 @@ export function jobFailureAlerts(
 ): JobFailureAlerts {
   return {
     async failed(job, lastError, failedAt) {
+      // Whether the item landed: a failure after it (closing an older item)
+      // still leaves this one recorded.
+      let recorded = false;
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the caller.
         const service = notices();
-        if (service === undefined) return;
+        if (service === undefined) return true;
         const db = reader();
         // A person may cancel the job between the failure's write and this
         // alert. Asked before recording, so a cancelled job raises none; and
@@ -457,7 +533,9 @@ export function jobFailureAlerts(
         // no alert to close) still leaves none open. Asked as the alert's own
         // check asks it: a Retry landing in between is not a recovery, and the
         // alert stays open until the retried job finishes.
-        if (db !== undefined && !(await failureUnfinished(db, job.id))) return;
+        if (db !== undefined && !(await failureUnfinished(db, job.id))) {
+          return true;
+        }
         // This failure, by its job and when it was written: a later failure
         // of the same job is another item, and this one, reported late, can
         // never replace it.
@@ -466,29 +544,37 @@ export function jobFailureAlerts(
           kind: JOB_FAILED_NOTICE,
           subjectId: await failureSubject(job),
           occurrence,
-          data: { slug: job.slug, error: failedJobErrorLine(lastError) },
+          data: {
+            slug: job.slug,
+            error: failedJobErrorLine(lastError),
+            ...(job.stuck === true ? { stuck: true } : {}),
+          },
           // The site's own runner, not anyone's act.
           actor: null,
         });
-        if (db === undefined) return;
+        recorded = true;
+        if (db === undefined) return true;
         await resolveItems(
           service,
           (await failureUnfinished(db, job.id))
             ? await supersededItems(db, job.id, occurrence)
             : await itemsOfJob(db, job.id)
         );
+        return true;
       } catch (error) {
         logger?.warn("A failed job's alert could not be recorded", {
           jobId: job.id,
           slug: job.slug,
           error: errorForLog(error),
         });
+        return recorded;
       }
     },
     async earlierFailures(job) {
-      // Only work with a key has earlier jobs, and only a retried job a
-      // failure of its own; any other job has none, and asks nothing.
-      if (job.dedupeKey === null && job.retried !== true) return [];
+      // Only work with a key has earlier jobs, and only a retried or reported
+      // job a failure of its own; any other job has none, and asks nothing.
+      const ownAlert = job.retried === true || job.reported === true;
+      if (job.dedupeKey === null && !ownAlert) return [];
       try {
         const db = reader();
         if (db === undefined) return [];
@@ -499,7 +585,7 @@ export function jobFailureAlerts(
                 subjectId: item.subjectId,
                 occurrence: item.occurrence,
               }));
-        if (job.retried === true) items.push(...(await itemsOfJob(db, job.id)));
+        if (ownAlert) items.push(...(await itemsOfJob(db, job.id)));
         return items;
       } catch (error) {
         logger?.warn("A job's earlier failure alerts could not be read", {

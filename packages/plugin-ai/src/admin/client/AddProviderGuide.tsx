@@ -382,7 +382,7 @@ export function AddProviderGuide({
           ) : null}
           {warnings.map(warning => (
             <WarningLine key={warning}>
-              {warningWords(warning, KIND_NAMES[kind])}
+              {warningWords(warning, kind, KIND_NAMES[kind])}
             </WarningLine>
           ))}
           <KeyWhere

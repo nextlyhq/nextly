@@ -33,15 +33,21 @@ afterEach(async () => {
   current = undefined;
 });
 
-/** The refusal every case here provokes: a required field left blank. */
-const BLANK = { badge: {} };
+/**
+ * The refusal every case here provokes: a required field left blank in an instance holding a value.
+ * One holding nothing counts as no instance, which asks for nothing.
+ */
+const BLANK = { badge: { note: "n" } };
 
 async function boot(): Promise<TestNextly> {
   return createTestNextly({
     fieldGroups: [
       defineFieldGroup({
         slug: "badged",
-        fields: [text({ name: "badge", required: true })],
+        fields: [
+          text({ name: "badge", required: true }),
+          text({ name: "note" }),
+        ],
       }),
     ],
     collections: [
@@ -95,7 +101,7 @@ describe("a field-group refusal crossing the write's transaction", () => {
       .update({
         collection: "pages",
         id: (created.item as { id: string }).id,
-        data: { badge: { badge: "" }, _overwrite: true },
+        data: { badge: { badge: "", note: "n" }, _overwrite: true },
       })
       .catch((e: unknown) => e);
 

@@ -28,7 +28,10 @@
  * @see nextly/api/media-handlers - Backend API handlers
  */
 
-import { tooLargeText } from "../components/features/media-library/MediaUploadDropzone/upload-limits";
+// From its own module, not `upload-limits.ts`: this API is in every admin
+// page's first load, and the rest of the limits (the accepted types read from
+// the server's formats) belongs to the drop areas that use them.
+import { tooLargeText } from "../components/features/media-library/MediaUploadDropzone/too-large-text";
 import {
   apiErrorMessage,
   isApiError,
