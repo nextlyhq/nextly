@@ -11,6 +11,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { parseSource, walk } from "@nextlyhq/module-specifiers/parse-source";
+import type { Node } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
 const PKG_ROOT = join(__dirname, "..", "..", "..");
@@ -51,6 +53,100 @@ function apiSubpathFiles(): string[] {
     .map(k => `api/${k.slice("./api/".length)}.ts`);
 }
 
+const VERBS = new Set(["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD"]);
+
+/** The calls that verify who is asking: the `route-auth` helpers and the middleware's own. */
+const AUTH_CALL = /^(requireRoute\w*|requireAuthentication)$/;
+
+/** What a module's top level names: each function or initial value, and which are exported. */
+function topLevelOf(
+  text: string,
+  file: string
+): { declared: Map<string, Node>; exported: string[] } {
+  const declared = new Map<string, Node>();
+  const exported: string[] = [];
+  for (const statement of parseSource(text, file).program.body) {
+    const isExport = statement.type === "ExportNamedDeclaration";
+    const named = namesOf(isExport ? statement.declaration : statement);
+    for (const [name, node] of named) {
+      declared.set(name, node);
+      if (isExport) exported.push(name);
+    }
+  }
+  return { declared, exported };
+}
+
+/** The names a declaration gives, each with its function or its initial value. */
+function namesOf(declaration: Node | null): [string, Node][] {
+  if (declaration?.type === "FunctionDeclaration" && declaration.id) {
+    return [[declaration.id.name, declaration]];
+  }
+  if (declaration?.type !== "VariableDeclaration") return [];
+  return declaration.declarations.flatMap(({ id, init }): [string, Node][] =>
+    id.type === "Identifier" && init ? [[id.name, init]] : []
+  );
+}
+
+/** Whether a function's own code awaits an auth call. */
+function awaitsAuth(code: Node): boolean {
+  let found = false;
+  walk(code, node => {
+    found ||=
+      node.type === "AwaitExpression" &&
+      node.argument.type === "CallExpression" &&
+      node.argument.callee.type === "Identifier" &&
+      AUTH_CALL.test(node.argument.callee.name);
+  });
+  return found;
+}
+
+/**
+ * Whether a handler authenticates, followed to the function that answers: through the wrappers
+ * it is passed to (`claimedWrite(handlePost)`, `withErrorHandler(async …)`) and the module's own
+ * `const` or function a name stands for. A name the module does not declare is not trusted.
+ */
+function authenticates(
+  node: Node | undefined,
+  declared: ReadonlyMap<string, Node>,
+  seen: readonly string[] = []
+): boolean {
+  switch (node?.type) {
+    case "Identifier":
+      return (
+        !seen.includes(node.name) &&
+        authenticates(declared.get(node.name), declared, [...seen, node.name])
+      );
+    case "CallExpression":
+      return node.arguments.some(each => authenticates(each, declared, seen));
+    case "ArrowFunctionExpression":
+    case "FunctionExpression":
+    case "FunctionDeclaration":
+      return awaitsAuth(node);
+    default:
+      return false;
+  }
+}
+
+/**
+ * The HTTP handlers a module exports by name (`export const POST = …`, `export function GET`),
+ * and those of them with no awaited auth call in their own code. Only the handler's own function
+ * counts, so a check in a neighbouring handler does not cover it. Read from the syntax tree, so a
+ * mention in a comment or a string is not a call.
+ */
+function handlersOf(
+  text: string,
+  file: string
+): { handlers: string[]; unchecked: string[] } {
+  const { declared, exported } = topLevelOf(text, file);
+  const handlers = exported.filter(name => VERBS.has(name));
+  return {
+    handlers,
+    unchecked: handlers.filter(
+      name => !authenticates(declared.get(name), declared)
+    ),
+  };
+}
+
 describe("api route auth contract", () => {
   it("exposes only files that exist as api subpaths", () => {
     for (const file of apiSubpathFiles()) {
@@ -70,47 +166,54 @@ describe("api route auth contract", () => {
     }
   });
 
-  it("every exported HTTP handler authenticates or is allowlisted public", () => {
-    const verbs = ["GET", "POST", "PATCH", "PUT", "DELETE", "HEAD"] as const;
-    // Match an actual authorization CALL (not the identifier appearing in a
-    // comment or string): a `requireRoute*(` or `requireAuthentication(`
-    // call expression. Comments and string literals are stripped first so a
-    // mention like `// no requireRoute needed` cannot satisfy the contract.
-    const AUTH_CALL = /\b(requireRoute\w*|requireAuthentication)\s*\(/;
-    const offenders: string[] = [];
+  it("follows a wrapped handler to its own code, and reports one with no check", () => {
+    const checked = "await requireRoutePermission(request, slug);";
+    const module = (patch: string): string =>
+      [
+        `const handlePatch = withErrorHandler(async request => { ${patch} });`,
+        "export const PATCH = claimedWrite(handlePatch);",
+        `const handleDelete = withErrorHandler(async request => { ${checked} });`,
+        "export const DELETE = claimedWrite(handleDelete);",
+      ].join("\n");
+    const unchecked = (patch: string): string[] =>
+      handlersOf(module(patch), "fixture.ts").unchecked;
 
+    expect(handlersOf(module(checked), "fixture.ts")).toEqual({
+      handlers: ["PATCH", "DELETE"],
+      unchecked: [],
+    });
+    // No check of its own: the one DELETE makes, just below, does not cover it.
+    expect(unchecked("return save(request);")).toEqual(["PATCH"]);
+    // Named in a comment or a string, or called and not awaited.
+    expect(unchecked(`/* ${checked} */ return save(request);`)).toEqual([
+      "PATCH",
+    ]);
+    expect(unchecked(`log("${checked}"); return save(request);`)).toEqual([
+      "PATCH",
+    ]);
+    expect(
+      unchecked("void requireRoutePermission(request, slug); return save();")
+    ).toEqual(["PATCH"]);
+    // A wrapper of something the module does not declare is not taken on trust.
+    expect(
+      handlersOf("export const POST = claimedWrite(imported);", "fixture.ts")
+        .unchecked
+    ).toEqual(["POST"]);
+  });
+
+  it("every exported HTTP handler authenticates or is allowlisted public", () => {
+    const offenders: string[] = [];
     for (const file of apiSubpathFiles()) {
       if (SELF_AUTHENTICATING.has(file)) continue;
-      const src = stripCommentsAndStrings(
-        readFileSync(join(SRC_DIR, file), "utf8")
+      const { unchecked } = handlersOf(
+        readFileSync(join(SRC_DIR, file), "utf8"),
+        file
       );
-
-      for (const verb of verbs) {
-        // Handler may be `export const GET = withErrorHandler(` or any other
-        // exported form (`export const GET = async`, `export function GET`).
-        const markers = [
-          `export const ${verb} =`,
-          `export async function ${verb}(`,
-          `export function ${verb}(`,
-        ];
-        const start = markers
-          .map(m => src.indexOf(m))
-          .filter(i => i !== -1)
-          .sort((a, b) => a - b)[0];
-        if (start === undefined) continue;
-
-        // The handler body runs until the next exported symbol (or EOF).
-        const nextExport = src.indexOf("\nexport ", start + 1);
-        const body = src.slice(
-          start,
-          nextExport === -1 ? undefined : nextExport
-        );
-
-        const key = `${file}:${verb}`;
-        if (!AUTH_CALL.test(body) && !PUBLIC_ALLOWLIST.has(key)) {
-          offenders.push(key);
-        }
-      }
+      offenders.push(
+        ...unchecked
+          .map(verb => `${file}:${verb}`)
+          .filter(key => !PUBLIC_ALLOWLIST.has(key))
+      );
     }
 
     expect(
@@ -119,18 +222,3 @@ describe("api route auth contract", () => {
     ).toEqual([]);
   });
 });
-
-/**
- * Remove line comments, block comments, and string/template literals so the
- * handler scan can't be fooled by an auth identifier that only appears in
- * prose or a string. Deliberately simple (regex, not a real parser): it is a
- * contract guard, and over-stripping only ever makes the check stricter.
- */
-function stripCommentsAndStrings(src: string): string {
-  return src
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/\/\/[^\n]*/g, " ")
-    .replace(/`(?:\\[\s\S]|[^`\\])*`/g, "``")
-    .replace(/"(?:\\.|[^"\\])*"/g, '""')
-    .replace(/'(?:\\.|[^'\\])*'/g, "''");
-}
