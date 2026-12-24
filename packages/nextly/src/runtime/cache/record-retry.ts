@@ -32,6 +32,7 @@ import {
   recordStaleMarksAgain,
   refusalLanded,
 } from "./tag-expiry-view";
+import { staleWindowMs } from "./tag-stale-marks";
 
 /** The first wait before a retry, doubled after each failure. */
 export const FIRST_RETRY_DELAY_MS = 1_000;
@@ -51,9 +52,13 @@ export const READ_RETRY_WAIT_MS = 1_000;
  */
 export const STALE_MARK_RETRY_MS = 60_000;
 
-/** A refused stale mark kept for a retry: the window it asked for, and its first refusal. */
+/**
+ * A refused stale mark kept for a retry: when its window ends and when it was
+ * first refused, both on this process's clock. The end, not the window's
+ * length, so a retry records only what is left of it.
+ */
 interface HeldStaleMark {
-  expireSeconds: number;
+  until: number;
   since: number;
 }
 
@@ -120,20 +125,25 @@ export function holdFailedRecord(tags: string[]): void {
 
 /**
  * Keeps `tags`, whose stale mark the stale marks refused, and starts retrying
- * them as a mark with the window `expireSeconds` asks for. A tag already kept
- * keeps its first refusal and the shorter window, as two marks join.
+ * them as a mark whose window, as `expireSeconds` asks for it, began at
+ * `markedAt`. A tag already kept keeps its first refusal and the earlier
+ * window's end, as two marks join while the first window is open.
  */
 export function holdFailedStaleMark(
   tags: readonly string[],
-  expireSeconds: number
+  expireSeconds: number,
+  markedAt = Date.now()
 ): void {
   const retry = state();
   retry.staleMarks ??= new Map();
   const now = Date.now();
+  const until = markedAt + staleWindowMs(expireSeconds);
   for (const tag of tags) {
     const held = retry.staleMarks.get(tag);
+    // A new object every time: a retry tells by identity whether the mark it
+    // recorded is still the one kept, or a newer refusal has replaced it.
     retry.staleMarks.set(tag, {
-      expireSeconds: Math.min(held?.expireSeconds ?? Infinity, expireSeconds),
+      until: Math.min(held?.until ?? Infinity, until),
       since: held?.since ?? now,
     });
   }
@@ -150,12 +160,15 @@ export function holdFailedStaleMark(
 }
 
 /**
- * Retries the kept stale marks, each window's tags in one record. A mark
- * refused for longer than {@link STALE_MARK_RETRY_MS}, or whose table or
- * stale marks are gone, is expired at once instead: kept for the next flush
- * and recorded by the expiry retry that follows, which this logs. Answers how
- * many marks were recorded, or false when the ledger was withdrawn meanwhile,
- * which settles nothing.
+ * Retries the kept stale marks, the tags whose windows end together in one
+ * record, with what is left of that window. A mark refused for longer than
+ * {@link STALE_MARK_RETRY_MS}, whose window has ended, or whose table or stale
+ * marks are gone, is expired at once instead: kept for the next flush and
+ * recorded by the expiry retry that follows, which this logs. A tag refused
+ * again while its record was under way stays kept for the next retry: that
+ * refusal is a newer mark the record did not carry. Answers how many marks
+ * were recorded, or false when the ledger was withdrawn meanwhile, which
+ * settles nothing.
  */
 async function retryStaleMarks(
   retry: RetryState,
@@ -163,16 +176,16 @@ async function retryStaleMarks(
 ): Promise<number | false> {
   const held = retry.staleMarks;
   if (held === undefined || held.size === 0) return 0;
-  const { byWindow, expireAtOnce } = sortHeldStaleMarks(held, Date.now());
+  const { byWindowEnd, expireAtOnce } = sortHeldStaleMarks(held, Date.now());
   let recorded = 0;
-  for (const [expireSeconds, tags] of byWindow) {
-    const outcome = await recordStaleMarksAgain(tags, expireSeconds);
+  for (const [until, tags] of byWindowEnd) {
+    const outcome = await retryHeldStaleMarks(held, until, tags);
+    // Withdrawn meanwhile: nothing is settled, nothing forgotten.
     if (retry.generation !== generation) return false;
-    if (outcome === "recorded") {
-      for (const tag of tags) held.delete(tag);
+    if (outcome === "expire") expireAtOnce.push(...tags);
+    else if (outcome !== "failed") {
+      forgetRecorded(held, outcome.recorded);
       recorded += tags.length;
-    } else if (outcome !== "failed") {
-      expireAtOnce.push(...tags);
     }
   }
   expireStaleMarksAtOnce(held, expireAtOnce);
@@ -180,25 +193,66 @@ async function retryStaleMarks(
 }
 
 /**
- * The kept stale marks still to retry, by the window each asks for, and those
- * refused for longer than {@link STALE_MARK_RETRY_MS}, to expire at once.
+ * What one retry of kept marks came to: recorded, with the marks the record
+ * carried as they were kept when it began; to expire at once instead; or
+ * refused again, and kept.
+ */
+type HeldRetry =
+  | { recorded: ReadonlyMap<string, HeldStaleMark | undefined> }
+  | "expire"
+  | "failed";
+
+/** Records `tags`, whose windows end at `until`, again, with what is left of that window. */
+async function retryHeldStaleMarks(
+  held: ReadonlyMap<string, HeldStaleMark>,
+  until: number,
+  tags: string[]
+): Promise<HeldRetry> {
+  // Ended while earlier records ran: an expiry now, as for one sorted so.
+  const left = until - Date.now();
+  if (left <= 0) return "expire";
+  const carried = new Map(tags.map(tag => [tag, held.get(tag)] as const));
+  const outcome = await recordStaleMarksAgain(tags, left);
+  if (outcome === "recorded") return { recorded: carried };
+  return outcome === "failed" ? "failed" : "expire";
+}
+
+/**
+ * Forgets the marks a record carried. A tag refused again while the record
+ * was under way holds a newer mark the record did not carry (a new object,
+ * see {@link holdFailedStaleMark}), so it stays kept for the next retry.
+ */
+function forgetRecorded(
+  held: Map<string, HeldStaleMark>,
+  carried: ReadonlyMap<string, HeldStaleMark | undefined>
+): void {
+  for (const [tag, mark] of carried) {
+    if (held.get(tag) === mark) held.delete(tag);
+  }
+}
+
+/**
+ * The kept stale marks still to retry, by when each one's window ends, and
+ * those to expire at once: refused for longer than
+ * {@link STALE_MARK_RETRY_MS}, or whose window has already ended, which as a
+ * mark would make the entries it covers gone anyway.
  */
 function sortHeldStaleMarks(
   held: ReadonlyMap<string, HeldStaleMark>,
   now: number
-): { byWindow: Map<number, string[]>; expireAtOnce: string[] } {
-  const byWindow = new Map<number, string[]>();
+): { byWindowEnd: Map<number, string[]>; expireAtOnce: string[] } {
+  const byWindowEnd = new Map<number, string[]>();
   const expireAtOnce: string[] = [];
   for (const [tag, mark] of held) {
-    if (now - mark.since >= STALE_MARK_RETRY_MS) {
+    if (now - mark.since >= STALE_MARK_RETRY_MS || mark.until <= now) {
       expireAtOnce.push(tag);
       continue;
     }
-    const tags = byWindow.get(mark.expireSeconds) ?? [];
+    const tags = byWindowEnd.get(mark.until) ?? [];
     tags.push(tag);
-    byWindow.set(mark.expireSeconds, tags);
+    byWindowEnd.set(mark.until, tags);
   }
-  return { byWindow, expireAtOnce };
+  return { byWindowEnd, expireAtOnce };
 }
 
 /**

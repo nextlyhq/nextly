@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { setNextlyLogger } from "../../../observability/logger";
 import { STALE_MARK_RETRY_MS } from "../record-retry";
+import { mergeStaleMark } from "../tag-stale-marks";
 import { publishTagExpiryLedger, TAG_LOOKUP_TTL_MS } from "../tag-expiry-view";
 import useCacheHandler from "../use-cache-handler";
 
@@ -137,6 +138,77 @@ describe("a refused stale record", () => {
     expect(info.mock.calls.map(([payload]) => payload.kind)).toContain(
       "cache-tag-record-recovered"
     );
+  });
+
+  it("keeps a newer refused mark of the same tag when an older retry lands", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    marks.record.mockRejectedValueOnce(new Error("deadlock detected"));
+    // The retry's statement reads the database's time, then answers only
+    // once the test lets it: a write stamped before the newer mark below.
+    let answer: () => void = () => {};
+    marks.record.mockImplementationOnce(async (tags, windowMs) => {
+      const at = marks.now();
+      await new Promise<void>(resolve => {
+        answer = resolve;
+      });
+      for (const tag of tags) {
+        marks.rows.set(tag, mergeStaleMark(marks.rows.get(tag), at, windowMs));
+      }
+      return true;
+    });
+    marks.record.mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["posts"], MAX);
+    // The retry starts, and waits on the database.
+    await vi.advanceTimersByTimeAsync(1_000);
+    vi.advanceTimersByTime(100);
+    // A newer mark of the same tag is refused while the retry waits.
+    const newerAt = Date.now();
+    await useCacheHandler.updateTags(["posts"], { expire: 600 });
+    answer();
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    // Other instances learn of the newer mark too, not only the older one.
+    expect(marks.rows.get("posts")?.staleAt).toBeGreaterThanOrEqual(newerAt);
+  });
+
+  it("records only what is left of the mark's window when a retry lands", async () => {
+    const marks = memoryStaleMarks();
+    marks.record.mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    const markedAt = Date.now();
+    await useCacheHandler.updateTags(["posts"], { expire: 60 });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    // The window still ends where the mark asked, not a minute after the retry.
+    expect(marks.rows.get("posts")?.staleExpiresAt).toBe(markedAt + 60_000);
+  });
+
+  it("is expired at once instead when its window ends before a retry lands", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    marks.record
+      .mockRejectedValueOnce(new Error("deadlock detected"))
+      .mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    await useCacheHandler.updateTags(["posts"], { expire: 2 });
+    // Refused at once and at the first retry; the next retry comes after the
+    // two-second window has ended.
+    await vi.advanceTimersByTimeAsync(10_000);
+
+    expect(marks.rows.has("posts")).toBe(false);
+    expect(ledger.rows.has("posts")).toBe(true);
+    expect(logged("cache-tag-stale-mark-expired-at-once")).toHaveLength(1);
   });
 
   it("is expired at once instead once it has been refused for longer than the retries' bound", async () => {

@@ -1017,11 +1017,15 @@ export function expireAgainAfterStaleFill(
     } else {
       view.againStale ??= new Map();
       const marks = view.againStale.get(tag) ?? [];
-      marks[found.depth] = {
-        staleAt: now,
-        staleExpiresAt: Math.max(now, found.until),
-        goneBefore: 0,
-      };
+      // Joined to the re-mark this depth already holds, as a new mark joins
+      // a tag's row: a window that has ended stays ended (`goneBefore`), so
+      // a page that joined a fill under it, and holds that fill's old value,
+      // is not served stale again under a later window.
+      marks[found.depth] = mergeStaleMark(
+        marks[found.depth],
+        now,
+        Math.max(0, found.until - now)
+      );
       view.againStale.set(tag, marks);
     }
   }
@@ -1125,13 +1129,15 @@ export async function markTagsStale(
 
 /**
  * Records a stale mark of `tags` again, for other instances, without marking
- * them in this process a second time: a retry of a refused record.
+ * them in this process a second time: a retry of a refused record. Its window
+ * is `windowMs`, what is left of the refused mark's, so a retry that lands
+ * late does not open a new window past the one the mark asked for.
  */
 export function recordStaleMarksAgain(
   tags: readonly string[],
-  expireSeconds: number
+  windowMs: number
 ): Promise<StaleRecord> {
-  return recordStale(state(), tags, staleWindowMs(expireSeconds), true);
+  return recordStale(state(), tags, windowMs, true);
 }
 
 /**

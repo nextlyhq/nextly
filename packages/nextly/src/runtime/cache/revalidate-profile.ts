@@ -58,10 +58,13 @@ export async function expireOrMarkStale(
 ): Promise<void> {
   const window = staleWindowOf(durations);
   if (window !== undefined) {
+    // When the window began: a retry of a refused mark ends where this one
+    // would have, rather than opening a new window when it lands.
+    const markedAt = Date.now();
     const marked = await markTagsStale(tags, window);
     if (marked === "recorded") return;
     if (marked === "failed") {
-      holdFailedStaleMark(tags, window);
+      holdFailedStaleMark(tags, window, markedAt);
       return;
     }
   }

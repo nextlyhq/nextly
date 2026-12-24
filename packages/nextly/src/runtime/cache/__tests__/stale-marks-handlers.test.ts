@@ -254,6 +254,56 @@ describe("a use cache fill begun before a stale mark", () => {
     expect(await useCacheRead("after")).toBe("fresh");
   });
 
+  it("keeps a joined page gone once its re-mark's window ends, though a later mark re-marks that depth", async () => {
+    publishTagExpiryLedger(memoryLedger().ledger, memoryStaleMarks().store);
+    // An inner fill begins, held open, before a mark with a one-second window.
+    const innerBegan = Date.now();
+    let finish: (entry: ReturnType<typeof useCacheFill>) => void = () => {};
+    const storing = useCacheHandler.set(
+      "inner",
+      new Promise(resolve => {
+        finish = resolve;
+      })
+    );
+    vi.advanceTimersByTime(10);
+    await useCacheHandler.updateTags(["posts"], { expire: 1 });
+    vi.advanceTimersByTime(10);
+    // A page begun after the mark joins the held fill, and holds its old value.
+    const pageBegan = Date.now();
+    vi.advanceTimersByTime(10);
+    finish(useCacheFill("old", ["posts"], innerBegan));
+    await storing;
+    vi.advanceTimersByTime(10);
+    await HANDLERS["use cache"].fill("page", ["posts"], pageBegan);
+
+    // Past that window, unread: a later mark, with a fill begun before it and
+    // a page that joined that fill, re-marks both depths the page was
+    // covered at (the inner fill's, and the page's own for what joined it).
+    vi.advanceTimersByTime(2_000);
+    const laterInnerBegan = Date.now();
+    let finishLater: (
+      entry: ReturnType<typeof useCacheFill>
+    ) => void = () => {};
+    const storingLater = useCacheHandler.set(
+      "later-inner",
+      new Promise(resolve => {
+        finishLater = resolve;
+      })
+    );
+    vi.advanceTimersByTime(10);
+    await useCacheHandler.updateTags(["posts"], { expire: 600 });
+    vi.advanceTimersByTime(10);
+    const laterPageBegan = Date.now();
+    vi.advanceTimersByTime(10);
+    finishLater(useCacheFill("old", ["posts"], laterInnerBegan));
+    await storingLater;
+    vi.advanceTimersByTime(10);
+    await HANDLERS["use cache"].fill("later-page", ["posts"], laterPageBegan);
+
+    // The page's old value outlived its window: it is not served again.
+    expect(await useCacheRead("page")).toBe("miss");
+  });
+
   it("marks joined fills stale three levels deep, and no deeper", async () => {
     publishTagExpiryLedger(memoryLedger().ledger, memoryStaleMarks().store);
     const began = [Date.now()];
