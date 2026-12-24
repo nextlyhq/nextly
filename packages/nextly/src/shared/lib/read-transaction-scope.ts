@@ -135,6 +135,15 @@ export async function runReadsAndWritesInTransaction<T>(
   }
 }
 
+/**
+ * Whether the calling flow is inside a live read scope
+ * ({@link runReadsInTransaction}), asked before any adapter is looked up, so
+ * code outside one pays a store lookup and nothing else.
+ */
+export function inReadScope(): boolean {
+  return readTransaction.getStore()?.live === true;
+}
+
 /** What the scope asks of an adapter. */
 export type ReadingAdapter = Pick<
   DrizzleAdapter,

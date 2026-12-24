@@ -41,6 +41,11 @@ import { NextlyError } from "../../errors/nextly-error";
 import { emptyRetiredPermissionAnswers } from "../../init/retired-permission-answers";
 import { getAuthLogger } from "../../lib/logger";
 import { coalesce } from "../../shared/lib/coalesce";
+import {
+  adapterForReads,
+  inReadScope,
+  readExecutorOfView,
+} from "../../shared/lib/read-transaction-scope";
 import { consoleLogger } from "../../shared/types";
 
 import {
@@ -98,7 +103,23 @@ interface RbacQueryExecutor {
  * value to the exact chain surface used here (no `any`).
  */
 function rbacQuery(executor?: unknown): RbacQueryExecutor {
-  return (executor ?? getDb()) as RbacQueryExecutor;
+  return (executorInScope(executor) ?? getDb()) as RbacQueryExecutor;
+}
+
+/**
+ * The executor an RBAC read runs on: the caller's, else, inside reads routed
+ * to a transaction the flow holds (`runReadsInTransaction`, as a plugin's
+ * `ctx.db.transaction` routes them), that transaction's own handle. Handed on
+ * as a caller's would be: the read sees the transaction's own role changes,
+ * and nothing it reads is answered from, or kept in, the process's caches, so
+ * a rollback leaves no grant or refusal that never committed behind. Read
+ * through the pool it would also wait, on a pool of one connection, for the
+ * connection the transaction holds. Undefined outside such a scope, where the
+ * pool and its caches answer as before.
+ */
+function executorInScope(executor?: unknown): unknown {
+  if (executor !== undefined || !inReadScope()) return executor;
+  return readExecutorOfView(adapterForReads(getAdapter()));
 }
 
 function getAdapter(): DrizzleAdapter {
@@ -216,6 +237,7 @@ class PermissionChecker {
     // Optional transaction-bound executor; see `hasPermission`.
     executor?: unknown
   ): Promise<ResolvedRoles> {
+    executor = executorInScope(executor);
     if (executor !== undefined || this.ownDatabase) {
       return this.walkRoles(userId, executor);
     }
@@ -719,6 +741,7 @@ export async function listPublicGrants(
   executor?: unknown,
   own?: PublicRoleDatabase
 ): Promise<GrantedPermission[]> {
+  executor = executorInScope(executor);
   try {
     // A database of the caller's own is never answered from, or kept in,
     // what is kept for the configured one.
@@ -798,6 +821,7 @@ export async function hasPermission(
   // Absent, the process's configured dialect, which names the global one.
   dialect?: string
 ): Promise<boolean> {
+  executor = executorInScope(executor);
   try {
     if (executor !== undefined || dialect !== undefined) {
       return await new PermissionChecker(dialect).answerPermission(
@@ -953,6 +977,7 @@ export async function listEffectiveGrants(
   // Optional transaction-bound executor; see `hasPermission`.
   executor?: unknown
 ): Promise<GrantedPermission[]> {
+  executor = executorInScope(executor);
   if (!userId) {
     getAuthLogger()?.log?.("debug", {
       category: "auth",
@@ -1062,6 +1087,7 @@ async function grantsOf(
 export async function listEveryGrant(
   executor?: unknown
 ): Promise<GrantedPermission[]> {
+  executor = executorInScope(executor);
   try {
     // A caller's own database is read uncached, like every transaction-bound
     // read: its rows are its own, and may differ from the pool's.
@@ -1503,6 +1529,7 @@ export async function isSuperAdmin(
   // later requests (a rolled-back transaction would otherwise poison it).
   executor?: unknown
 ): Promise<boolean> {
+  executor = executorInScope(executor);
   if (!userId) return false;
   // Decided once per request on the pool. A failed decision is not kept, and
   // answers `false` as before.
@@ -1540,6 +1567,7 @@ export async function isSuperAdminOrRefuse(
   userId: string,
   executor?: unknown
 ): Promise<boolean> {
+  executor = executorInScope(executor);
   if (!userId) return false;
   try {
     return executor === undefined
@@ -1710,6 +1738,7 @@ export async function listRoleSlugsForUserStrict(
   userId: string,
   executor?: unknown
 ): Promise<string[]> {
+  executor = executorInScope(executor);
   // An absent id names nobody rather than failing, matching the row-level
   // reading of an anonymous caller: there is no lookup to fail at.
   if (!userId) return [];
