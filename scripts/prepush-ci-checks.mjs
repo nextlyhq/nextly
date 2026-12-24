@@ -159,11 +159,19 @@ export const CI_CHECKS = {
       "budget",
       "packs every published package and resolves its types under each module setting"
     ),
+    "nextly root loads without Next.js": runner(
+      "built",
+      "node scripts/check-root-without-next.mjs"
+    ),
     "Stamp unit test records": STAMP_RECORDS,
   },
   comments: {
     Install: SETUP_INSTALL,
     "Comment convention": ci("budget", "9.1 s measured"),
+    "Formatting of the files this change adds or edits": ci(
+      "local",
+      "the commit hook's lint-staged formats each file a commit adds or edits with Prettier, as this step checks them; CI compares with the pull request's base, which only its run has"
+    ),
     "Docs and README claims": ci("budget", "24.2 s measured"),
     "Telemetry page matches the usage catalog": runner(
       "quick",
