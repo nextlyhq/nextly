@@ -144,4 +144,16 @@ describe("the Content navigation's Pin control", () => {
     // On a touch screen, which cannot hover, always shown.
     expect(pin.className).toContain("[@media(hover:none)]:opacity-100");
   });
+
+  it("is a 24px target on every row, collection and Single, pinned or not", () => {
+    renderNav();
+    // The smallest a pointer target may be (WCAG 2.5.8): the menu action's
+    // own 20px is replaced, not added beside.
+    for (const name of ["Pin Posts", "Unpin Pages", "Unpin Homepage"]) {
+      const control = screen.getByRole("button", { name });
+      const classes = control.className.split(/\s+/);
+      expect([name, classes.includes("w-6")]).toEqual([name, true]);
+      expect([name, classes.includes("w-5")]).toEqual([name, false]);
+    }
+  });
 });

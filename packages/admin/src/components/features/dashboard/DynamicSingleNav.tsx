@@ -314,8 +314,10 @@ function SinglePinAction({
       aria-pressed={pinned}
       title={label}
       // Always shown where nothing can hover (a touch screen), as well as on
-      // hover and keyboard focus.
+      // hover and keyboard focus. A 24px target, the smallest a pointer
+      // target may be (WCAG 2.5.8), centred in the 32px row.
       className={cn(
+        "w-6 top-1 peer-data-[size=default]/menu-button:top-1",
         "[@media(hover:none)]:opacity-100",
         pinned && "opacity-100 text-sidebar-accent-foreground"
       )}
