@@ -447,6 +447,8 @@ export class FieldGroupRegistryService extends BaseRegistryService<
    * as `getAllCollectionsForRead` is for collections. A write decides from
    * `getAllComponents`, which reads them as stored.
    */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
   async getAllComponentsForRead(): Promise<DynamicFieldGroupRecord[]> {
     return this.lookingUp(undefined, () => this.getAllRecordsForRead());
   }

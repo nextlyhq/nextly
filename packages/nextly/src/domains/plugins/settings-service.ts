@@ -387,12 +387,10 @@ interface DecodedSettings {
  * unseen. The general settings' bound (`GENERAL_SETTINGS_READ_INTERVAL_MS`),
  * since both are values every copy reads and this one follows.
  */
-export const PLUGIN_SETTINGS_READ_INTERVAL_MS = 2000;
+const PLUGIN_SETTINGS_READ_INTERVAL_MS = 2000;
 
 /** One plugin's followed stored rows, by owner. */
-function followedSettingsOf(
-  owner: string
-): FollowedState<PluginSettingRow[]> {
+function followedSettingsOf(owner: string): FollowedState<PluginSettingRow[]> {
   return followedState<PluginSettingRow[]>(`nextly_plugin_settings:${owner}`);
 }
 
@@ -1154,12 +1152,12 @@ export class PluginSettingsService {
         [],
         stored => this.rowsForUpdate(stored, {}, undefined).rows
       ).catch((error: unknown) => {
-          getNextlyLogger().warn({
-            kind: "plugin-settings-secret-repair-failed",
-            plugin: this.deps.owner,
-            message: error instanceof Error ? error.message : String(error),
-          });
+        getNextlyLogger().warn({
+          kind: "plugin-settings-secret-repair-failed",
+          plugin: this.deps.owner,
+          message: error instanceof Error ? error.message : String(error),
         });
+      });
     }
     return decoded;
   }

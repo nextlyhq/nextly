@@ -29,6 +29,7 @@
  * @module init/keep-start-reads
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import type { Table } from "drizzle-orm";
 
 import type { SchemaRegistry } from "../database/schema-registry";
 import { container } from "../di/container";
@@ -52,9 +53,7 @@ async function asDrizzleRow(
 ): Promise<Record<string, unknown>> {
   const { getColumns } = await import("drizzle-orm");
   const row: Record<string, unknown> = {};
-  for (const [property, column] of Object.entries(
-    getColumns(table as Parameters<typeof getColumns>[0])
-  )) {
+  for (const [property, column] of Object.entries(getColumns(table as Table))) {
     const value = raw[column.name];
     row[property] =
       value === null || value === undefined || value instanceof Date
