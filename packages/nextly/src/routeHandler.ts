@@ -106,7 +106,6 @@ import { assertClientConfigs } from "./plugins/validate-client-config";
 import { assertDocumentViews } from "./plugins/validate-document-views";
 import {
   parseRestRoute,
-  isPublicEndpoint,
   requiresAuthOnly,
   handleAuthRequest,
   getDispatcher,
@@ -700,70 +699,69 @@ async function serveServiceRequest(
   }
 
   // ==================== AUTHENTICATION & AUTHORIZATION ====================
-  // Check if endpoint is public
-  const isPublic = isPublicEndpoint(service, method);
-
+  // Every route this router answers is judged here, with no tier that skips
+  // the check: the auth routes, which take no credential of the router's, are
+  // answered by the auth router before it, and a visitor to a route that serves
+  // one is judged by the Public role below.
   let authorizedUser: AuthContext | undefined;
 
-  if (!isPublic) {
-    // Check if this is /api/me endpoint - requires auth only
-    if (params[0] === "me") {
-      const authResult = await requireAuthentication(req);
-      if (isErrorResponse(authResult)) {
-        return refuseRequest(req, method, authResult);
-      }
-      // Add user ID to route params for /api/me endpoints
-      if (routeParams) {
-        routeParams.userId = authResult.userId;
-      }
-      const keyRefusal = await refuseKeyWithoutIdentityGrant(
+  // Check if this is /api/me endpoint - requires auth only
+  if (params[0] === "me") {
+    const authResult = await requireAuthentication(req);
+    if (isErrorResponse(authResult)) {
+      return refuseRequest(req, method, authResult);
+    }
+    // Add user ID to route params for /api/me endpoints
+    if (routeParams) {
+      routeParams.userId = authResult.userId;
+    }
+    const keyRefusal = await refuseKeyWithoutIdentityGrant(
+      req,
+      service,
+      method,
+      authResult
+    );
+    if (keyRefusal) return keyRefusal;
+    authorizedUser = authResult;
+  }
+  // Check if endpoint requires auth only (no specific permission)
+  else if (requiresAuthOnly(service, method)) {
+    const authResult = await requireAuthentication(req);
+    if (isErrorResponse(authResult)) {
+      return refuseRequest(req, method, authResult);
+    }
+    authorizedUser = authResult;
+  }
+  // Require specific permission based on service/method/operation
+  else {
+    // A request carrying no credential to a route that serves visitors is
+    // judged by the Public role, which is read through the app's services,
+    // so they are initialised before it is judged, as `getDispatcher()`
+    // would only do after. A route that serves no visitor still refuses
+    // such a request before anything boots.
+    if (servesVisitor(service, method) && carriesNoCredential(req)) {
+      await ensureServicesInitialized();
+    }
+    let authResult: Awaited<ReturnType<typeof resolveAuthorization>>;
+    try {
+      authResult = await resolveAuthorization(
         req,
         service,
         method,
-        authResult
+        operation,
+        routeParams,
+        httpMethod,
+        entryInPath
       );
-      if (keyRefusal) return keyRefusal;
-      authorizedUser = authResult;
+    } catch (error) {
+      return gateRuleCouldNotRun(req, error);
     }
-    // Check if endpoint requires auth only (no specific permission)
-    else if (requiresAuthOnly(service, method)) {
-      const authResult = await requireAuthentication(req);
-      if (isErrorResponse(authResult)) {
-        return refuseRequest(req, method, authResult);
-      }
-      authorizedUser = authResult;
+    if (isErrorResponse(authResult)) {
+      return refuseRequest(req, method, authResult);
     }
-    // Require specific permission based on service/method/operation
-    else {
-      // A request carrying no credential to a route that serves visitors is
-      // judged by the Public role, which is read through the app's services,
-      // so they are initialised before it is judged, as `getDispatcher()`
-      // would only do after. A route that serves no visitor still refuses
-      // such a request before anything boots.
-      if (servesVisitor(service, method) && carriesNoCredential(req)) {
-        await ensureServicesInitialized();
-      }
-      let authResult: Awaited<ReturnType<typeof resolveAuthorization>>;
-      try {
-        authResult = await resolveAuthorization(
-          req,
-          service,
-          method,
-          operation,
-          routeParams,
-          httpMethod,
-          entryInPath
-        );
-      } catch (error) {
-        return gateRuleCouldNotRun(req, error);
-      }
-      if (isErrorResponse(authResult)) {
-        return refuseRequest(req, method, authResult);
-      }
-      // `null` is a visitor the gate admitted: dispatched with no caller, so
-      // the service judges it as the visitor it is.
-      authorizedUser = authResult ?? undefined;
-    }
+    // `null` is a visitor the gate admitted: dispatched with no caller, so
+    // the service judges it as the visitor it is.
+    authorizedUser = authResult ?? undefined;
   }
 
   const crossSite = refuseCrossSiteIdentityWrite(
