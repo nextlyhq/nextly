@@ -99,20 +99,26 @@ export interface RewriteCopiesDecided {
 
 /**
  * How a rewrite of a shared field is judged under its row lock, from the languages that show the
- * live copy: as a publish of the shared part is where a language other than the one the rewrite's
- * own checks are told shows it, so the refusal asked for that case before the transaction is
- * thrown, and each copy's field rules are asked in each language that shows it (the languages
- * answered). The default language counts as any other: a rewrite in French while English alone is
- * live changes what English shows. Null where nothing is live, or where the rewrite's own language
- * alone shows it, whose checks are its own.
+ * live copy: as a publish of the shared part is, so the refusal asked for that case before the
+ * transaction is thrown, and each copy's field rules are asked in each language that shows it
+ * (the languages answered). Null where nothing is live, or where the rewrite is in the default
+ * language and the default alone shows it, whose checks are its own, as a save of the default
+ * language is judged. A rewrite in another language is judged as shared even where its own
+ * language alone is live, as a save in it is: such a save is held, and its publish asks every
+ * language, while the rewrite is written live at once.
  */
 export function sharedRewriteJudgedIn(args: {
   showing: readonly string[];
   /** The language the rewrite's own checks are told: its own, the default for a shared field's. */
   rewrittenIn: string | undefined;
+  defaultLocale: string | undefined;
   refusal: ServiceErrorEnvelope | null;
 }): readonly string[] | null {
-  if (!args.showing.some(locale => locale !== args.rewrittenIn)) {
+  if (args.showing.length === 0) return null;
+  if (
+    args.rewrittenIn === args.defaultLocale &&
+    args.showing.every(locale => locale === args.defaultLocale)
+  ) {
     return null;
   }
   if (args.refusal) throw errorFromServiceEnvelope(args.refusal);

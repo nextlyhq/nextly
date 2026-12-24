@@ -7077,8 +7077,8 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * How a rewrite of a shared field of a translated entry is judged while a language other than the
-   * one it is written in is live, read before the transaction: such a rewrite changes what every
+   * How a rewrite of a shared field of a translated entry is judged while it is live, read before
+   * the transaction (`sharedRewriteJudgedIn` says when): such a rewrite changes what every
    * language shows, so it is judged as a publish of the shared part is, the person's update and
    * publish told every language (null where they allow it, or for the system); and whether the
    * entry's languages keep a status of their own, which says how to read which are live under the
@@ -7142,12 +7142,11 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * A rewrite of a shared field, judged under the row lock while a language other than the one the
-   * rewrite is told shows the live copy, the default included, as a publish of the shared part is
-   * (`sharedRewriteJudgedIn`): the refusal asked before the transaction, then the person's update
-   * and publish again on the locked row, told every language. Answers the languages whose field
-   * rules judge each copy; null for a translated field's rewrite, or while the rewrite's own
-   * language alone shows it.
+   * A rewrite of a shared field, judged under the row lock as a publish of the shared part is while
+   * any language shows the live copy (`sharedRewriteJudgedIn`): the refusal asked before the
+   * transaction, then the person's update and publish again on the locked row, told every
+   * language. Answers the languages whose field rules judge each copy; null for a translated
+   * field's rewrite, or for one in the default language while the default alone shows it.
    */
   private async judgeSharedRewriteUnderLock(
     tx: TransactionContext,
@@ -7160,6 +7159,7 @@ export class CollectionMutationService extends BaseService {
       // The language the rewrite's own checks are told: a translated field's own, the default for
       // a shared one's (`rewriteRefusal` told no language resolves to it).
       rewrittenIn: args.translatedIn ?? this.localization?.defaultLocale,
+      defaultLocale: this.localization?.defaultLocale,
       refusal: args.sharedRewrite.refusal,
     });
     if (judgedIn !== null) {
