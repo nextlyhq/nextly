@@ -12,10 +12,10 @@ import { describe, expect, it, vi } from "vitest";
 import {
   discardUploads,
   storeVisitorFile,
-  tooLargeMessage,
   type VisitorUploadContext,
 } from "./visitor-upload";
 import { formBuilder } from "../plugin";
+import { tooLargeMessage } from "../utils/upload-rules";
 import { visitorWordsFor } from "../utils/visitor-words";
 
 /** Upload records by file id, and the services over them. */

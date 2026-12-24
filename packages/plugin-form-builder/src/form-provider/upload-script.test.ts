@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { tooLargeMessage } from "../handlers/visitor-upload";
+import { tooLargeMessage } from "../utils/upload-rules";
 import { visitorWordsFor } from "../utils/visitor-words";
 
 import { UPLOAD_SCRIPT } from "./upload-script";

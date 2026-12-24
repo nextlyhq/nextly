@@ -43,10 +43,11 @@ import type { ResolvedFormBuilderConfig } from "../types";
 import {
   acceptPatternsOf,
   fileMatchesAccept,
-  readableBytes,
   safeUploadName,
+  tooLargeMessage,
   uploadLimitOf,
 } from "../utils/upload-rules";
+import type { VisitorWords } from "../utils/visitor-words";
 
 import { countAgainstLimit } from "./spam-detection";
 import {
@@ -99,11 +100,6 @@ export interface StoredUpload {
   readonly filename: string;
   readonly mimeType: string;
   readonly size: number;
-}
-
-/** The words for a file over `limit` bytes. */
-export function tooLargeMessage(limit: number): string {
-  return `This file is too large. The limit is ${readableBytes(limit)}.`;
 }
 
 /** Whether this install lets visitors upload files at all. */
@@ -254,12 +250,18 @@ async function keepPrivately(
 /**
  * Judge, store and record one visitor's file for `field` of the form
  * `formId`. Refused files are never kept: one stored that the field then
- * refuses, or whose record cannot be written, is deleted.
+ * refuses, or whose record cannot be written, is deleted. A file larger than
+ * the field takes is refused in `words`, the page's (English where none).
  */
 export async function storeVisitorFile(
   ctx: VisitorUploadContext,
   config: ResolvedFormBuilderConfig,
-  upload: { formId: string; field: FileField; file: File }
+  upload: {
+    formId: string;
+    field: FileField;
+    file: File;
+    words?: Pick<VisitorWords, "fileTooLarge">;
+  }
 ): Promise<StoredUpload | UploadRefusal> {
   const { formId, field, file } = upload;
   if (file.size === 0) {
@@ -270,7 +272,7 @@ export async function storeVisitorFile(
     return {
       ok: false,
       code: "SIZE_EXCEEDED",
-      message: tooLargeMessage(limit),
+      message: tooLargeMessage(limit, upload.words),
     };
   }
   const patterns = acceptPatternsOf(field, config.uploads);
@@ -347,6 +349,8 @@ export interface SentFilesInput {
   readonly files: FormPost["files"];
   /** The visitor's request, for their upload limit. */
   readonly request: Request;
+  /** The page's words, which a file too large is refused in. */
+  readonly words?: Pick<VisitorWords, "fileTooLarge">;
 }
 
 /** Why a field's files were refused before any was kept, or `undefined`. */
@@ -404,13 +408,18 @@ async function keepFieldFiles(
   field: FileField,
   kept: string[]
 ): Promise<string[] | FilesRefused> {
-  const { ctx, config, formId, request } = input;
+  const { ctx, config, formId, request, words } = input;
   const ids: string[] = [];
   for (const file of input.files?.get(field.name) ?? []) {
     await holdUploadRate(request, formId, config);
     let stored: StoredUpload | UploadRefusal;
     try {
-      stored = await storeVisitorFile(ctx, config, { formId, field, file });
+      stored = await storeVisitorFile(ctx, config, {
+        formId,
+        field,
+        file,
+        ...(words === undefined ? {} : { words }),
+      });
     } catch (error) {
       if (!NextlyError.isValidation(error)) throw error;
       stored = {

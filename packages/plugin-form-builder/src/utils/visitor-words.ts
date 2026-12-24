@@ -2,7 +2,8 @@
  * The words a form shows its visitors that the form's author did not write:
  * a dropdown's empty first choice, the required marks, the messages a send
  * comes back to, an "Other" choice's words and the reasons an answer is
- * refused. Each follows the page's language.
+ * refused, a file too large for its field among them. Each follows the
+ * page's language.
  *
  * The plugin ships them in English, Spanish, French, German, Portuguese,
  * Italian and Dutch. Where a browser says the same thing in its own form
@@ -68,6 +69,11 @@ export interface VisitorWords {
   readonly hintAtLeast: string;
   readonly hintAtMost: string;
   readonly hintExactly: string;
+  /**
+   * A file larger than its field takes, refused: by the server, and by the
+   * page's script before it is sent. Names the field's limit as `{size}`.
+   */
+  readonly fileTooLarge: string;
 }
 
 /**
@@ -131,6 +137,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Choose at least {min}.",
     hintAtMost: "Choose up to {max}.",
     hintExactly: "Choose {min}.",
+    fileTooLarge: "This file is too large. Please choose one up to {size}.",
   },
   es: {
     submit: "Enviar",
@@ -158,6 +165,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Elige al menos {min}.",
     hintAtMost: "Elige hasta {max}.",
     hintExactly: "Elige {min}.",
+    fileTooLarge:
+      "Este archivo es demasiado grande. Selecciona uno de hasta {size}.",
   },
   fr: {
     submit: "Envoyer",
@@ -185,6 +194,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Choisissez-en au moins {min}.",
     hintAtMost: "Choisissez-en jusqu'à {max}.",
     hintExactly: "Choisissez-en {min}.",
+    fileTooLarge:
+      "Ce fichier est trop volumineux. Veuillez choisir un fichier de {size} maximum.",
   },
   de: {
     submit: "Senden",
@@ -212,6 +223,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Mindestens {min} auswählen.",
     hintAtMost: "Bis zu {max} auswählen.",
     hintExactly: "Genau {min} auswählen.",
+    fileTooLarge: "Diese Datei ist zu groß. Wähle eine Datei bis {size} aus.",
   },
   pt: {
     submit: "Enviar",
@@ -239,6 +251,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Escolha pelo menos {min}.",
     hintAtMost: "Escolha até {max}.",
     hintExactly: "Escolha {min}.",
+    fileTooLarge:
+      "Este arquivo é muito grande. Selecione um arquivo de até {size}.",
   },
   it: {
     submit: "Invia",
@@ -266,6 +280,8 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Scegli almeno {min}.",
     hintAtMost: "Scegli fino a {max}.",
     hintExactly: "Scegli {min}.",
+    fileTooLarge:
+      "Questo file è troppo grande. Seleziona un file fino a {size}.",
   },
   nl: {
     submit: "Verzenden",
@@ -293,6 +309,7 @@ export const BUILT_IN_VISITOR_WORDS: Readonly<Record<string, VisitorWords>> = {
     hintAtLeast: "Kies er minstens {min}.",
     hintAtMost: "Kies er maximaal {max}.",
     hintExactly: "Kies er {min}.",
+    fileTooLarge: "Dit bestand is te groot. Selecteer een bestand tot {size}.",
   },
 };
 
