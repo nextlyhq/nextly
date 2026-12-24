@@ -1206,6 +1206,53 @@ export default defineConfig({ plugins });
     });
   });
 
+  describe("the capabilities the installed plugin provides", () => {
+    /**
+     * A plugin whose manifest says it provides `declared` (or leaves
+     * `provides` out when undefined), and whose definition provides `defined`.
+     */
+    async function providing(
+      declared: string[] | undefined,
+      defined: string[]
+    ) {
+      await installed({
+        manifest: {
+          ...PLAIN.manifest,
+          nextly: {
+            format: 1,
+            core: "*",
+            databases: ["sqlite"],
+            plugin: { export: "acmePlugin" },
+            ...(declared === undefined ? {} : { provides: declared }),
+          },
+        },
+        entry: `export const acmePlugin = { name: "@acme/p", version: "1.0.0", nextly: "*", provides: ${JSON.stringify(defined)} };\n`,
+      });
+    }
+
+    it("adds a plugin whose manifest names what its definition provides", async () => {
+      await providing(["page-metadata"], ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
+    it("adds a plugin whose manifest leaves provides out, as versions published before the manifest named it", async () => {
+      await providing(undefined, ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
+    it("refuses a plugin whose manifest names other capabilities than its definition provides, naming each", async () => {
+      await providing(["ai"], ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBe(2);
+      const said = output.join("\n");
+      expect(said).toContain("(PLUGIN_DECLARATION_DISAGREES)");
+      expect(said).toContain('"page-metadata"');
+      expect(said).toContain('"ai"');
+      expect(await config()).toBe(CONFIG);
+    });
+  });
+
   describe("under --json at a terminal", () => {
     it("asks nothing, the database step's consent included", async () => {
       install.terminal = true;

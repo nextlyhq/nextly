@@ -89,7 +89,8 @@ Everything else the barrel exports, including: `Accordion`, `Alert`, `AlertDialo
 `TreeView` and its `TREE_INDENT_PX`, the table state components, the layout primitives (`Stack`, `Grid`, `Stat`,
 `PageShell`, `Bleed`, `PageHeader`, `PageFrame`, `PageFrameListener`, `SHELL_MEASURE`),
 `Toaster` and the shortcut manager (`ShortcutProvider`, `ShortcutScope`, `useShortcuts`,
-`useShortcutManager`, `useActiveShortcuts`, `createShortcutManager`, `parseKeys`).
+`useShortcutManager`, `useActiveShortcuts`, `createShortcutManager`, `parseKeys`,
+`EDITING_SHORTCUT_SCOPE`).
 
 `SHELL_MEASURE` is the width-to-length mapping `PageShell` applies, exported because a
 surface whose CONTENT carries the measure — an editor that seats a rail beside its
@@ -123,6 +124,12 @@ Single-listener behaviour is a property a surface OPTS INTO by registering throu
 Existing `document` and `window` handlers keep working and keep competing with each other until
 they adopt it; the manager stands down for a key another owner has already claimed, but it
 cannot arbitrate between two listeners that never told it they exist.
+
+`EDITING_SHORTCUT_SCOPE` is how a surface that is not a field, but where an author types as if
+it were (an editor's canvas, its panels), declares so: spread onto its element, it holds every
+shortcut opening on a plain character, a single key or a sequence, to the typing rule inside it.
+Named keys (Delete, Enter, Escape, the arrows) and chords with a modifier still answer there.
+`role="application"` counts as the same declaration.
 
 The context menu and the resizable split are the editor-shell primitives: an editor needs
 a right-click menu and draggable regions, and both belong in the kit rather than inside

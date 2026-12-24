@@ -350,6 +350,7 @@ async function previewLinks(
       method: "POST",
       headers: {
         cookie: await sessionCookie(i.admin),
+        origin: ORIGIN,
         "content-type": "application/json",
       },
       body: JSON.stringify(body),

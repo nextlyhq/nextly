@@ -340,7 +340,7 @@ async function queryRequest(
       headers: {
         ...(typeof asker === "string"
           ? { authorization: `Bearer ${asker}` }
-          : { cookie: asker.session }),
+          : { cookie: asker.session, origin: "http://localhost" }),
         "content-type": "application/json",
         ...(init.stream ? { accept: "application/x-ndjson" } : {}),
       },
@@ -589,6 +589,7 @@ describe("a declared card's Field setting, held on the layout write", () => {
       method,
       headers: {
         cookie: session,
+        origin: "http://localhost",
         ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

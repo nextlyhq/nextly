@@ -380,6 +380,19 @@ export { isLocaleSelector } from "nextly";
 export { previewUrlFromTemplate, readableTitleText } from "nextly/config";
 
 /**
+ * The value a copy of a document is given where its source's would collide.
+ * @experimental `firstFreeCopyValue("Spring sale", isTaken)` answers the
+ *   first of "Spring sale (Copy)", "Spring sale (Copy 2)", … that `isTaken`
+ *   says is free, the same value the core's duplicate gives a required unique
+ *   text, so a plugin naming a copy apart from its siblings spells "a copy"
+ *   as the core does. `copyValue("Spring sale")` is the first of them, the
+ *   title a duplicate gives its copy. Intended to be stable;
+ *   `plugin-page-builder`'s template copies exercise both, and they graduate
+ *   per D55 once that ships in a release.
+ */
+export { copyValue, firstFreeCopyValue } from "nextly/config";
+
+/**
  * Whether a Single's own name is its author's.
  * @experimental `ownIdentityFieldNames` answers which of `title` and `slug`
  *   a Single's author declared as fields of their own, read from its
@@ -1750,6 +1763,42 @@ export {
   type NoticeIntent,
   type PluginNoticeKindDeclaration as NoticeKind,
 } from "nextly";
+
+/**
+ * `noticeReaderFor(userId)` — the person a notice kind's `readable` or
+ * `visible` hook is asked about, as the read path judges them: a
+ * `PluginRouteIdentity` to read as, or `null` for an account that is gone or
+ * deactivated, who is told nothing. Core asks those hooks by user id alone;
+ * this turns the id into the reader core's own notices read as, the stored
+ * account with what a session's user carries, so a read made with it honours
+ * a field rule that reads a claim of the user, such as its role. It is core's
+ * own reader, not a second one: a read with it is judged by the same gate as
+ * any other. A claim only a live session's sign-in adds is not there, as it
+ * is not for core's notices either.
+ *
+ * This export is intended to be stable: its name, its parameter and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { noticeReaderFor } from "nextly";
+
+/**
+ * `withRenamedNoticeKind(plugin, declaredSlug, kindFor)` — `plugin`, whose
+ * `.rename()` also replaces its notice kind (matched by key) with
+ * `kindFor(servedSlug)`, the kind built for the slug the collection named
+ * `declaredSlug` is served under. Core checks a kind's audience against the
+ * renamed collections when the site starts, so a kind still naming the
+ * declared slug would stop a renamed site; the served slug is read by the
+ * same lookup core uses for every other renamed contribution. `kindFor`
+ * should answer the same kind for the same slug.
+ *
+ * This export is intended to be stable: its name, its parameters and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { withRenamedNoticeKind } from "nextly";
 
 /**
  * @experimental `defineSuperAdminEmail(declaration)` — declare one email the

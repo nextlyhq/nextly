@@ -246,16 +246,26 @@ export const SETTINGS_ACTIVITY_KINDS = {
   // (`operations/run/activity`): which operation, the plan it ran or was
   // refused on (none for a run refused before it was planned), how it ended
   // (`done`, `refused`, `out-of-date`, `held`, `failed`), its level, for one
-  // that did not go ahead the error's code as `reason`, and for a call made
-  // with a credential that credential's kind (`cli-sign-in`, `agent-pass`,
-  // `api-key`) as `credential`. Never its input or anything its plan read.
+  // that did not go ahead the error's code as `reason`, for one held for
+  // approval the request it waits in, by its id, as `request`, and for a call
+  // made with a credential that credential's kind (`cli-sign-in`,
+  // `agent-pass`, `api-key`) as `credential`. Never its input or anything its
+  // plan read.
   // The door it came through, the credential's id and the agent are the
   // row's attribution, not facts. Read by whoever may read the site's
   // settings, as the system runs are.
   "operation-runs": {
     type: "data",
     label: "Operation runs",
-    facts: ["operation", "plan", "outcome", "level", "reason", "credential"],
+    facts: [
+      "operation",
+      "plan",
+      "outcome",
+      "level",
+      "reason",
+      "request",
+      "credential",
+    ],
     readWith: "read-settings",
   },
   // One row per change of the site's AI access setting: who changed it, and

@@ -220,7 +220,7 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -640,6 +640,55 @@ describeEachDialectAndStorage(
           ]);
         }
         expect(one((await by.read(path, "en")).hero)?.kind).toBe("Art");
+      });
+    }
+
+    // The same held save, but the writer names the instance by its id: an id a writer sends names
+    // an instance, which is judged in full, so its blank required text is refused, held or not.
+    // Only an id the held change gave an instance sent without one is set aside for judging. Kept
+    // by part only: kept whole, the held instance is read with no id to send.
+    for (const [kind, n] of perLanguageStorage
+      ? ([
+          ["entry", 13],
+          ["Single", 13],
+        ] as const)
+      : []) {
+      it(`${kind}: a new instance another language filled in, saved untouched under its id, is judged`, async () => {
+        const path = await existing(kind, n);
+        await by.ok(
+          by.save(path, "de", { title: "eins", status: "published" })
+        );
+        await by.ok(
+          by.save(path, "en", { hero: { ...UNTOUCHED, kind: "Art" } })
+        );
+        const held = one((await by.read(path, "en", "&draft=1")).hero) as Doc;
+        expect(typeof held.id).toBe("string");
+        const answer = await by.save(path, "de", {
+          hero: { ...UNTOUCHED, id: held.id },
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("kind");
+      });
+    }
+
+    // Untouched and sent without an id, but refused by a rule other than a required field's: still
+    // refused. Only required fields left empty let an untouched instance through a held save.
+    for (const [kind, n] of [
+      ["entry", 14],
+      ["Single", 14],
+    ] as const) {
+      it(`${kind}: a new instance another language filled in, saved untouched by a writer a validator refuses, is refused`, async () => {
+        const path = await existing(kind, n);
+        await by.ok(
+          by.save(path, "de", { title: "eins", status: "published" })
+        );
+        await by.ok(
+          by.save(path, "en", { hero: { ...UNTOUCHED, kind: "Art" } })
+        );
+        const strict = await documentRequests(t, STRICT);
+        const answer = await strict.save(path, "de", { hero: UNTOUCHED });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("not this writer's");
       });
     }
 

@@ -221,3 +221,42 @@ export function leaveOutAbsentNested(
     if (isPlainObject(holder)) delete holder[last];
   }
 }
+
+/**
+ * The held change's values, for the instance write to judge (never to write): each field's one
+ * field-group instance without the id the save gave it, where the writer (`sent`) sent that
+ * instance with none.
+ *
+ * A held change keys a language's text to the instance the save replaced, so an instance sent with
+ * no id takes that instance's id (`withRowIds`). The instance write reads an id as a writer naming
+ * an instance and judges it in full, so an untouched instance judged with the id the save gave it
+ * had its empty required fields refused at a held save, where only the publish refuses them. Judged
+ * as the writer sent it, it is judged as any instance sent with no id. The held change itself keeps
+ * the id. An instance the writer sent with an id, a list of instances, and a field it did not send
+ * are given back as they are.
+ */
+export function judgedAsTheWriterSentIt(
+  values: Record<string, unknown>,
+  sent: Readonly<Record<string, unknown>>,
+  fields: readonly FieldConfig[]
+): Record<string, unknown> {
+  let judged: Record<string, unknown> | undefined;
+  for (const field of directFieldGroupFields(fields)) {
+    const name = (field as { name?: string }).name;
+    if (
+      name === undefined ||
+      (field as { repeatable?: unknown }).repeatable === true
+    )
+      continue;
+    const given = instanceHeld(values[name]);
+    const own = instanceHeld(sent[name]);
+    if (!isPlainObject(given) || given.id === undefined) continue;
+    if (!isPlainObject(own) || own.id !== undefined) continue;
+    const withoutId = { ...given };
+    delete withoutId.id;
+    judged ??= { ...values };
+    // Kept in the shape the field holds it in.
+    judged[name] = Array.isArray(values[name]) ? [withoutId] : withoutId;
+  }
+  return judged ?? values;
+}

@@ -42,6 +42,9 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     codemods: [],
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
+    plan: [],
+    // Without `--site` the run is refused before the plan is read.
+    "plan run": ["plan.json"],
     commands: [],
     // A shell's script: it reads nothing, so any shell names it.
     completion: ["bash"],

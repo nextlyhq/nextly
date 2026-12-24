@@ -278,6 +278,17 @@ export interface HookContext<T = any> extends HookLanguageContext {
   storedStatus?: string | null;
 
   /**
+   * @experimental The stored entry a create copies, by collection and id, on
+   * the `beforeCreate` and `beforeChange` hooks of a duplicate (or another
+   * create from a stored entry, `createFromSource`). Set by the core alone,
+   * from its own read of that entry, which the caller passed first; never from
+   * a write's data, its arguments or its hook `context`, so a hook may trust
+   * it names a row the caller could read. Absent on every other operation.
+   * Read-only: a hook changing it changes nothing.
+   */
+  copiedFrom?: Readonly<{ collection: string; id: string }>;
+
+  /**
    * User performing the operation (if authenticated)
    *
    * Contains user ID and any additional user data passed from the request.

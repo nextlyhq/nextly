@@ -155,8 +155,12 @@ test.describe("the page builder's address, loaded directly", () => {
 
     await page.goto(`/admin/collections/pages/${id}/builder?field=content`);
 
-    await expect(page.getByRole("alert")).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+    // Next's route announcer is an alert on every page too, so the hold's is the alert that
+    // offers to ask again: the retry is read inside it, beside its error, not anywhere on the page.
+    const retry = page.getByRole("button", { name: "Try again" });
+    const hold = page.getByRole("alert").filter({ has: retry });
+    await expect(hold).toBeVisible({ timeout: 30_000 });
+    await expect(hold).toContainText("could not be loaded");
     expect(notFoundDrawn()).toBe(false);
   });
 });

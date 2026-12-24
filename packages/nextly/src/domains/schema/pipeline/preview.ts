@@ -27,6 +27,7 @@ import { getActiveExtensionSchema } from "../extension/build-extension-schema";
 import {
   keptElements,
   pushElementOwners,
+  withGoingIndexDrops,
   withKeptElements,
 } from "../ownership/kept-elements";
 
@@ -170,8 +171,9 @@ export async function previewDesiredSchema(
     db,
     dialect,
     schema: extensions,
-    // The plugins the configuration lists, as the apply reads them, so the preview keeps what it keeps.
-    configuredPlugins: getActiveConfiguredPlugins(),
+    // The plugins the configuration lists, as the apply reads them, so the preview keeps what it
+    // keeps: none before a configuration is published, as the apply reads it.
+    configuredPlugins: getActiveConfiguredPlugins() ?? new Set<string>(),
     managedTables: desiredSchemaTableNames(desired, extensions),
     live: liveSnapshot,
     record: false,
@@ -207,7 +209,13 @@ export async function previewDesiredSchema(
     desiredSnapshot,
     planned: diffed,
   });
-  const allOperations = [...diffed, ...switches.ops];
+  // With the drop of each removed plugin's index that goes with a column, which the diff plans only
+  // for a name of Nextly's form, as the apply plans it (`withGoingIndexDrops`).
+  const allOperations = withGoingIndexDrops({
+    operations: [...diffed, ...switches.ops],
+    owners,
+    live: liveSnapshot,
+  });
 
   // Preview is what the browser asks the operator to confirm, so it must show the operation set the
   // apply can actually run. The apply drops operations on code-first and plugin-owned tables before

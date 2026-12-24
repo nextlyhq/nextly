@@ -46,6 +46,7 @@ import {
   removedEntityHasNoTable,
 } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import { fieldLabelIn } from "@admin/components/features/entries/shared-changes/shared-changes-copy";
 import { useScheduleDocumentAction } from "@admin/components/features/releases/ScheduleDocumentAction";
 import { ScheduledReleaseBanner } from "@admin/components/features/releases/ScheduledReleaseBanner";
 import { useLanguageAddressRedirect } from "@admin/components/features/translations/page/useLanguageAddressRedirect";
@@ -427,6 +428,8 @@ export default function EditEntryPage({
     target: slug && id ? { kind: "collection", slug, id } : undefined,
     document: entry,
     shown: () => shownCopy.current?.(),
+    // Refusals that name fields say them by label, as the form does.
+    fieldLabelOf: fieldLabelIn(collection?.fields ?? []),
     lifecycleEnabled: collection?.status,
     translated:
       localizationEnabled &&
@@ -925,6 +928,8 @@ export default function EditEntryPage({
             {publishing.dialog}
             <EntryForm
               shownCopy={shownCopy}
+              discardSharedChangesAsked={publishing.discardSharedChangesAsked}
+              onSharedDiscardOffer={publishing.onSharedDiscardOffer}
               smartPublish={publishing.smartPublish}
               onPublishOthers={
                 removedFromCode ? undefined : publishing.publishOthers

@@ -1,0 +1,448 @@
+---
+title: Next.js entry points
+description: Every export of Nextly's Next.js entry points, by subpath, what each is for and where a new app uses it, and the recommended next.config.
+---
+
+Nextly's Next.js code lives behind its own subpaths, so the `nextly` root and `nextly/config` load in any Node.js process, with no Next.js at all. This page names every export of those subpaths: `nextly/next`, `nextly/runtime`, `nextly/cache-handler`, `nextly/cache-handlers`, `nextly/actions`, and the `/next` subpaths of `@nextlyhq/blocks-react`, `@nextlyhq/plugin-accounts` and `@nextlyhq/plugin-seo`. For each it says what the export is for and where a new app uses it. Many are marked `@experimental` in their own documentation: their shape may still change before a stable release.
+
+A check in the repository reads these subpaths' exports and fails when this page leaves one out, so the list here is complete.
+
+## Recommended `next.config`
+
+Set `next.config` up with the individual helpers from `nextly/next`, as `create-nextly-app` writes it for a new app. Each line says what it's for, and the config stays readable:
+
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
+import {
+  nextlyHtmlLimitedBots,
+  nextlyTracingIncludes,
+  nextlyUploadHeaders,
+} from "nextly/next";
+
+const nextConfig: NextConfig = {
+  // Nextly runs with Cache Components and Partial Prefetching on. Its cache
+  // handlers make the first read after a write show the new version, where
+  // Next.js's default cache would serve the previous page once more:
+  // https://nextlyhq.com/docs/getting-started/installation#cache-components
+  cacheComponents: true,
+  partialPrefetching: true,
+  cacheHandler: require.resolve("nextly/cache-handler"),
+  cacheMaxMemorySize: 0,
+  cacheHandlers: { default: require.resolve("nextly/cache-handlers") },
+  serverExternalPackages: [
+    "nextly",
+    "@nextlyhq/adapter-drizzle",
+    "drizzle-orm",
+    "drizzle-kit",
+    "bcryptjs",
+    "sharp",
+    "esbuild",
+    "@nextlyhq/adapter-postgres",
+    "pg",
+  ],
+  // Search engines and AI crawlers read each page's whole head in the first
+  // HTML, rather than metadata streamed in after it.
+  htmlLimitedBots: nextlyHtmlLimitedBots,
+  // Files Nextly loads at request time that the build's trace leaves out,
+  // which a host deploying only traced files (Vercel) needs.
+  outputFileTracingIncludes: { "/**": nextlyTracingIncludes() },
+  // Uploads served as static files carry the headers Nextly sends for them:
+  // nosniff, and on an SVG the policy that stops it running script. The
+  // admin's pages refuse to be framed by another site (X-Frame-Options).
+  async headers() {
+    return nextlyUploadHeaders();
+  },
+};
+
+export default nextConfig;
+```
+
+The `serverExternalPackages` list depends on your database: this one is for PostgreSQL. MySQL lists `@nextlyhq/adapter-mysql` and `mysql2`, and SQLite `@nextlyhq/adapter-sqlite` and `better-sqlite3`. In a `next.config.mjs`, which has no `require` of its own, add `import { createRequire } from "node:module";` and `const require = createRequire(import.meta.url);` at the top.
+
+### `withNextly()`, the shortcut
+
+`withNextly()` from `nextly/next` is the shortcut. Wrap your config object in it, and it sets Nextly's server externals, the trace includes, the crawler list, the upload headers, the rewrites that serve plugins' root files (such as `llms.txt` and feeds), and the schema version the build records:
+
+```ts title="next.config.ts"
+import type { NextConfig } from "next";
+import { withNextly } from "nextly/next";
+
+const nextConfig: NextConfig = {
+  cacheComponents: true,
+  partialPrefetching: true,
+  cacheHandler: require.resolve("nextly/cache-handler"),
+  cacheMaxMemorySize: 0,
+  cacheHandlers: { default: require.resolve("nextly/cache-handlers") },
+};
+
+export default withNextly(nextConfig);
+```
+
+It doesn't set Cache Components or the cache handlers: keep those lines, as above. It warns when Cache Components is off. The config it returns is harder to read than the helpers, which is why new apps are generated with the helpers instead.
+
+## `nextly/next`
+
+What `next.config` uses: the helpers above, the shortcut, and the route prefixes the shortcut's rewrites land on.
+
+| Export                       | What it is for                                                                                                                                                        | Where a new app uses it                                          |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `nextlyHtmlLimitedBots`      | A pattern for `htmlLimitedBots`: Next.js's crawler list plus Googlebot and AI crawlers, so they get each page's whole head in the first HTML                          | `next.config.ts`                                                 |
+| `nextlyTracingIncludes`      | The files Nextly loads at request time that the build's trace leaves out: database drivers, adapters and Next.js runtime files                                        | `next.config.ts`, under `outputFileTracingIncludes`              |
+| `nextlyUploadHeaders`        | The `headers()` rules Nextly sends: the admin refuses to be framed by another site, uploads are sent `nosniff`, and an SVG gets a policy that stops it running script | `next.config.ts`, returned from `headers()`                      |
+| `NextlyUploadHeadersOptions` | Options for `nextlyUploadHeaders`: the uploads' public path (default `/uploads`) and the admin's allowed frame ancestors                                              | `next.config.ts`, when the defaults don't fit                    |
+| `NextlyHeaderRule`           | One rule a `headers()` function returns: a `source` and its headers                                                                                                   | types for a hand-written `headers()`                             |
+| `withNextly`                 | The shortcut: wraps a config object and sets the server externals, trace includes, crawler list, plugin file rewrites, upload headers and schema version for you      | `next.config.ts`, in place of the individual helpers (see above) |
+| `WithNextlyOptions`          | Options for `withNextly`: the API route, root and feed files, folder `llms.txt` files, migrations folder, dialect and admin frame ancestors                           | `next.config.ts`, with `withNextly`                              |
+| `KEY_FILE_ROUTE_PREFIX`      | `/indexnow-key`: where the IndexNow key file is answered behind the API route                                                                                         | the rewrites `withNextly` adds                                   |
+| `FEED_FILE_ROUTE_PREFIX`     | `/feed-files`: where a plugin's `feed.xml` rewrites land behind the API route                                                                                         | the rewrites `withNextly` adds                                   |
+| `LLMS_FILE_ROUTE_PREFIX`     | `/llms-files`: where a folder's `llms.txt` and `llms-full.txt` rewrites land behind the API route                                                                     | the rewrites `withNextly` adds                                   |
+
+## `nextly/runtime`
+
+What a Next.js app's routes and server code use: the API route, caching, metadata, preview, the proxy, the readers that page data comes through, and the content and Single routes. Grouped by what they're for.
+
+### The API route and schema
+
+| Export                     | What it is for                                                                                        | Where a new app uses it                  |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createDynamicHandlers`    | Builds the GET, POST, PUT, PATCH, DELETE and OPTIONS handlers that serve Nextly's REST API and admin  | the API catch-all route                  |
+| `bumpSchemaVersion`        | Marks the schema changed in this process, so the next request rereads it; returns the current version | plugins and Nextly itself; rarely an app |
+| `getCollectionsHandler`    | The collections handler, to register schemas at run time, or `undefined` before Nextly is ready       | plugins and Nextly itself; rarely an app |
+| `getCollectionsService`    | The collection service, or `undefined` before Nextly is ready                                         | plugins and Nextly itself; rarely an app |
+| `requireNextly`            | The running Direct API; throws while Nextly isn't registered or is still starting                     | data code on the server                  |
+| `requireNextlyOnceStarted` | The Direct API once any start in progress has finished, retrying a failed start                       | data code on the server                  |
+
+### Caching
+
+| Export                         | What it is for                                                                                 | Where a new app uses it                      |
+| ------------------------------ | ---------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `NextCacheRevalidator`         | Turns Nextly's revalidation into `next/cache` tag and path calls                               | installed by `registerNextCacheRevalidator`  |
+| `registerNextCacheRevalidator` | Makes writes revalidate Next.js's cache; safe to call more than once                           | the server's start-up (`instrumentation.ts`) |
+| `nextlyTags`                   | The cache tags for a content read: the collection, plus the entry and its languages when given | data code on the server                      |
+| `nextlySingleTags`             | The cache tag for a Single read, so a write to the Single refreshes it                         | data code on the server                      |
+| `nextlySiteSettingsTags`       | The cache tag for reads of the site settings, refreshed when they're saved                     | data code on the server                      |
+| `entryIdTag`                   | The tag for one entry in every language: `nextly:{collection}:id:{id}`                         | data code on the server                      |
+| `cachedFind`                   | Runs a read behind Next.js's tagged cache, caching an access refusal too                       | data code on the server                      |
+| `CachedFindOptions`            | Options for `cachedFind`: its tags, key parts and revalidate window                            | data code on the server                      |
+| `registerCachedRead`           | Registers the app's `"use cache"` read function and records whether Cache Components is on     | a `"use cache"` module the app keeps         |
+| `cachedReadRegistered`         | Whether the app registered its `"use cache"` read function                                     | plugins and Nextly itself; rarely an app     |
+| `runRegisteredRead`            | Runs the read registered under a key; the app's `"use cache"` function calls it on a miss      | the app's `"use cache"` function             |
+| `CachedRead`                   | The shape of the app's `"use cache"` function                                                  | the app's `"use cache"` function             |
+| `NextCacheModule`              | The part of `next/cache` Nextly uses: `revalidateTag`, `revalidatePath` and `updateTag`        | plugins and Nextly itself; rarely an app     |
+| `releaseBoundedRevalidate`     | A cached read's revalidate window, capped by the next scheduled release                        | data code on the server                      |
+| `cacheComponentsEnabled`       | Whether a value says Cache Components is on                                                    | plugins and Nextly itself; rarely an app     |
+
+### Media
+
+| Export                | What it is for                                                            | Where a new app uses it |
+| --------------------- | ------------------------------------------------------------------------- | ----------------------- |
+| `mediaRawAddress`     | A media item's `/api/media/<id>/raw` address, which changes with its file | pages that show media   |
+| `mediaIdOfRawAddress` | The media item a `/raw` address names, or `undefined`                     | pages that show media   |
+
+### Page metadata and structured data
+
+| Export                      | What it is for                                                                                | Where a new app uses it                         |
+| --------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `buildMetadata`             | Turns an entry's SEO fields, with fallbacks, into a Next.js `Metadata` object                 | the site's content route, or `generateMetadata` |
+| `BuildMetadataOptions`      | Options for `buildMetadata`: fallbacks, Open Graph and Twitter overrides, languages           | with `buildMetadata`                            |
+| `MetadataEntry`             | An entry with the SEO plugin's `seo` group                                                    | with `buildMetadata`                            |
+| `SeoMetaInput`              | The `seo` group `buildMetadata` reads; every field optional                                   | with `buildMetadata`                            |
+| `jsonLdScriptProps`         | Props for a JSON-LD `script` element, escaped so no value can end it                          | a page that writes structured data              |
+| `JsonLdScriptProps`         | The props `jsonLdScriptProps` returns                                                         | with `jsonLdScriptProps`                        |
+| `contentPageMetadata`       | A resolved page's head: the metadata provider's answer, else the route's `buildMetadata`      | the site's content route                        |
+| `contentPageStructuredData` | A resolved page's JSON-LD text, from the metadata provider                                    | the site's content route                        |
+| `singlePageMetadata`        | The head for a Single a route read itself                                                     | a Single's route                                |
+| `singlePageStructuredData`  | The JSON-LD text for a Single a route read itself                                             | a Single's route                                |
+| `PAGE_METADATA_CAPABILITY`  | `page-metadata`: the capability a metadata provider plugin declares                           | metadata provider plugins                       |
+| `PAGE_METADATA_SERVICE`     | `pageMetadata`: the service key a provider's resolver is registered under                     | metadata provider plugins                       |
+| `PageMetadataResolver`      | A provider's service: `resolve` answers for a page, `tags` names its extra cache dependencies | metadata provider plugins                       |
+| `PageMetadataInput`         | What a resolver is asked about one page                                                       | metadata provider plugins                       |
+| `PageMetadataAnswer`        | A provider's answer: the values a page's head is built from                                   | metadata provider plugins                       |
+| `PageMetadataValues`        | The values one level of precedence supplies: the route's code, or the page's content          | metadata provider plugins                       |
+| `PageMetadataSource`        | The document a route resolved a page to: an entry or a Single                                 | metadata provider plugins                       |
+| `PageMetadataImage`         | A social card image, by absolute or root-relative address                                     | metadata provider plugins                       |
+| `PageImagePreview`          | Google's image preview size: `none`, `standard` or `large`                                    | metadata provider plugins                       |
+| `PageArticle`               | An article's Open Graph details: published and modified times, author, tags                   | metadata provider plugins                       |
+| `PageRobots`                | Whether search engines may index and follow a page, and Google's display rules                | metadata provider plugins                       |
+| `PageStructuredDataHints`   | What a route knows for structured data: the kind of page, its name, what it lists and answers | metadata provider plugins                       |
+| `PageListItem`              | One entry a page lists, such as a post on a blog index                                        | metadata provider plugins                       |
+| `PageQuestion`              | One question a page answers, with its answer                                                  | metadata provider plugins                       |
+| `StructuredDataNode`        | One JSON-LD node of a page's structured data                                                  | metadata provider plugins                       |
+| `StructuredDataValue`       | A JSON value a structured-data node may hold                                                  | metadata provider plugins                       |
+
+### When Nextly is unavailable
+
+| Export                      | What it is for                                                                                            | Where a new app uses it |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `isNextlyUnavailable`       | Whether an error means Nextly failed to start, or its database or a service is unreachable or busy        | a page's error handling |
+| `failRenderWhenUnavailable` | Throws when Nextly is unavailable and the render might be kept for later visitors                         | a page's error handling |
+| `failKeptRender`            | In production, throws when the render might be kept for later visitors; otherwise returns, for a fallback | a page's error handling |
+| `renderedForOneVisit`       | Whether this render serves one request only, so nothing from it is kept                                   | a page's error handling |
+
+### Preview
+
+| Export                         | What it is for                                                                                 | Where a new app uses it                  |
+| ------------------------------ | ---------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createPreviewRoute`           | A `GET` handler that checks a preview link, sets its cookie, turns draft mode on and redirects | the preview route                        |
+| `PreviewRouteConfig`           | Overrides for `createPreviewRoute`; the defaults come from the running instance                | the preview route                        |
+| `PREVIEW_SCOPE_COOKIE`         | `__nextly_preview`: the cookie that holds a session's preview token                            | plugins and Nextly itself; rarely an app |
+| `readPreviewSession`           | Checks the preview cookie's token again and returns what this request may preview              | pages that show drafts                   |
+| `readPreviewScope`             | What this request may preview, built from `readPreviewSession`                                 | pages that show drafts                   |
+| `PreviewScopeReaderConfig`     | Optional inputs for reading the preview scope                                                  | pages that show drafts                   |
+| `previewGrantsDraft`           | Whether a preview covers the named document's draft                                            | pages that show drafts                   |
+| `previewDraftGate`             | A content route's `draft` hook that grants exactly the entry the preview covers                | the site's content route                 |
+| `PreviewDraftGateConfig`       | Options for `previewDraftGate`                                                                 | the site's content route                 |
+| `previewSingleDraftGate`       | A Single route's `draft` hook that grants exactly the Single the preview covers                | a Single's route                         |
+| `PreviewSingleDraftGateConfig` | Options for `previewSingleDraftGate`                                                           | a Single's route                         |
+| `DraftGateRequest`             | What a content route hands its `draft` hook                                                    | the site's content route                 |
+| `SingleDraftRequest`           | What a Single route's `draft` hook is given: the slug and language                             | a Single's route                         |
+
+### The proxy
+
+| Export                | What it is for                                                                                                                                                               | Where a new app uses it                                 |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `createNextlyProxy`   | The app's proxy function: asks plugins' proxy handlers about each request                                                                                                    | `proxy.ts`                                              |
+| `composeProxy`        | One proxy made from Nextly's and the site's own, Nextly's handlers asked first                                                                                               | `proxy.ts`, beside a site's own proxy                   |
+| `nextlyProxyMatcher`  | The paths the proxy runs for (not `_next`, the admin or static files). Next.js reads `proxy.ts`'s matcher as a literal, so write its pattern out there rather than import it | `proxy.ts`, its pattern written out in `config.matcher` |
+| `nextlyProxyRunsFor`  | Whether a path is one the proxy runs for                                                                                                                                     | `proxy.ts`                                              |
+| `PROXY_DATABASE_POOL` | The database pool the proxy starts Nextly with: one connection, closed soon after use                                                                                        | plugins and Nextly itself; rarely an app                |
+| `NextlyProxy`         | The function `createNextlyProxy` returns                                                                                                                                     | `proxy.ts`                                              |
+| `NextlyProxyDeps`     | How the proxy reaches Next.js and starts Nextly; tests replace it                                                                                                            | plugins and Nextly itself; rarely an app                |
+| `NextlyProxyEvent`    | The event Next.js passes a proxy                                                                                                                                             | `proxy.ts`                                              |
+| `SiteProxy`           | The shape of a site's own proxy function                                                                                                                                     | `proxy.ts`, beside a site's own proxy                   |
+
+### Public readers
+
+| Export                     | What it is for                                                                                  | Where a new app uses it                  |
+| -------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createPublicReader`       | A reader bound to a route that returns only published entries and public fields, read as no one | a page's data provider                   |
+| `PublicReader`             | The reads a page's data provider gets: `find` and `count`                                       | a page's data provider                   |
+| `PublicSourceReader`       | A `PublicReader` that can also read one Single                                                  | a page's data provider                   |
+| `PublicReaderBinding`      | What a route binds a reader to: the language and the fields it hides                            | a page's data provider                   |
+| `PublicReaderDeclarations` | Each source's hidden fields, as dotted paths                                                    | a page's data provider                   |
+| `PublicReaderSource`       | The Direct API reads a public reader is built on                                                | plugins and Nextly itself; rarely an app |
+| `PublicReadQuery`          | What a public list asks for: collection, filters, sort, paging, language and fields             | a page's data provider                   |
+| `PublicReadResult`         | The rows and pagination a public `find` returns                                                 | a page's data provider                   |
+| `PublicCountQuery`         | What a public count narrows by: collection, filters, language                                   | a page's data provider                   |
+| `PublicSingleQuery`        | What a page reads of one Single                                                                 | a page's data provider                   |
+| `PublicSingleResult`       | A Single's document as the public sees it, or `null`                                            | a page's data provider                   |
+| `PublicSource`             | A collection or a Single, by kind and slug                                                      | a page's data provider                   |
+| `PublicFilter`             | One filter row: field, operator and value                                                       | a page's data provider                   |
+| `PublicFilterOp`           | The operators a filter row may use                                                              | a page's data provider                   |
+| `PUBLIC_FILTER_OPS`        | The operators a filter row may use, meaning the same on every database                          | a page's data provider                   |
+| `toPublicFind`             | Turns a public list query into a collection read; a refused query is refused here               | plugins and Nextly itself; rarely an app |
+| `toPublicFindSingle`       | Turns a public Single query into a Single read; it never creates the document                   | plugins and Nextly itself; rarely an app |
+| `isReadRefusal`            | Whether a read error is an access refusal, which a page answers as not found                    | data code on the server                  |
+
+### Editor readers
+
+| Export               | What it is for                                                                               | Where a new app uses it                  |
+| -------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createEditorReader` | A reader that reads as the person editing, drafts included                                   | the page builder's canvas; rarely an app |
+| `EditorSourceReader` | An editor reader: public reads made as the editor, plus reading by id with the working draft | with `createEditorReader`                |
+| `EditorReaderSource` | The public reader's source plus reading by id, for editor readers                            | plugins and Nextly itself; rarely an app |
+| `EditorReaderPerson` | Who an editor reader reads as: the signed-in user and an API key's scope                     | with `createEditorReader`                |
+| `EditorByIdQuery`    | One entry read by id, as the editor canvas reads it                                          | with `createEditorReader`                |
+| `toEditorFind`       | Turns a public list query into the editing person's read                                     | plugins and Nextly itself; rarely an app |
+| `toEditorFindById`   | The by-id read as the editing person: every state, the working draft where editable          | plugins and Nextly itself; rarely an app |
+| `toEditorFindSingle` | Turns a public Single query into the editing person's read, with the working draft           | plugins and Nextly itself; rarely an app |
+
+### Requests, named queries, settings and fields
+
+| Export                      | What it is for                                                                         | Where a new app uses it                   |
+| --------------------------- | -------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `deferToRequest`            | Waits for the request; does nothing outside one or without Next.js                     | data code on the server                   |
+| `isDraftModeRequest`        | Whether this is a Next.js draft mode request                                           | pages that show drafts                    |
+| `openNamedQueryFrame`       | Opens the frame a page builder named query runs in                                     | plugins and Nextly itself; rarely an app  |
+| `NamedQueryFrame`           | A named query's frame: `run` runs inside it, and `read` is its only way to read        | plugins and Nextly itself; rarely an app  |
+| `readPublicSiteSettings`    | Reads the site's public settings                                                       | a layout or page that shows site settings |
+| `PublicSiteSettings`        | The settings a published page may show; `null` where unset                             | with `readPublicSiteSettings`             |
+| `PublicSiteSettingsSource`  | Where settings are read from: an instance, or a reader of public settings              | with `readPublicSiteSettings`             |
+| `bindingFieldShapes`        | A collection's or Single's fields a published binding may read, as a visitor would     | plugins and Nextly itself; rarely an app  |
+| `declaredFieldShapes`       | A collection's or Single's declared fields, whoever may read them; used to check saves | plugins and Nextly itself; rarely an app  |
+| `BindingFieldShape`         | One field, as a binding is checked against it                                          | plugins and Nextly itself; rarely an app  |
+| `BindingFieldShapesOptions` | What the field shapes are for                                                          | plugins and Nextly itself; rarely an app  |
+| `BindingSourceRef`          | Whose fields: `{ collection }` or `{ single }`                                         | plugins and Nextly itself; rarely an app  |
+
+### Content routes
+
+| Export                     | What it is for                                                                                      | Where a new app uses it                  |
+| -------------------------- | --------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createPublicContentRoute` | A content route over public, cacheable reads; returns `generateStaticParams` too                    | the site's content route                 |
+| `createContentRoute`       | A content route over reads that check access; it has no `generateStaticParams` by design            | the site's content route                 |
+| `resolveContent`           | Finds the one entry a slug names, with publish state and access enforced; `null` when there is none | data code on the server                  |
+| `ResolveContentOptions`    | Options for `resolveContent`; a trusted read says how far its trust reaches                         | data code on the server                  |
+| `ContentRoute`             | What a content route returns for its route file                                                     | the site's content route                 |
+| `StaticContentRoute`       | A `ContentRoute` with `generateStaticParams`                                                        | the site's content route                 |
+| `ContentRouteConfig`       | The configuration of a content route                                                                | the site's content route                 |
+| `ContentRouteArgs`         | The optional catch-all route's argument: its params, with `slug`                                    | the site's content route                 |
+| `ContentRouteParams`       | A content route's params: the catch-all `slug` and `locale`                                         | the site's content route                 |
+| `ContentStaticParamsArgs`  | What Next.js passes `generateStaticParams` under a `[locale]` segment                               | the site's content route                 |
+| `ContentEntry`             | A resolved content entry                                                                            | the site's content route                 |
+| `RenderContext`            | What `render` and `buildMetadata` are told about where the entry was found                          | the site's content route                 |
+| `ResolvedContext`          | Where a resolved entry was found, and in which language                                             | the site's content route                 |
+| `NextlyContentReader`      | The Direct API reads `resolveContent` needs                                                         | plugins and Nextly itself; rarely an app |
+| `isReservedPath`           | Whether a path belongs to the framework, the admin or metadata, never content                       | the site's content route                 |
+| `slugToStaticParam`        | A stored slug as a `{ slug: string[] }` static param, or `null` to skip it                          | the site's content route                 |
+
+### Single routes
+
+| Export                    | What it is for                                                                     | Where a new app uses it                  |
+| ------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createPublicSingleRoute` | A Single's page route over public reads: cached, prerendered, refreshed by a write | a Single's route                         |
+| `createSingleRoute`       | A Single's page route over reads that check access: uncached, rendered per request | a Single's route                         |
+| `SingleRoute`             | What a Single route returns for its route file                                     | a Single's route                         |
+| `SingleRouteConfig`       | The configuration of a Single route                                                | a Single's route                         |
+| `SingleRouteArgs`         | What Next.js passes a Single's page and `generateMetadata`                         | a Single's route                         |
+| `SingleRouteParams`       | A Single route's params                                                            | a Single's route                         |
+| `SinglePageAnswerConfig`  | The parts of a Single route's configuration its metadata helpers take              | a Single's route                         |
+| `SingleContext`           | What `render` and `buildMetadata` are told about the Single                        | a Single's route                         |
+| `SingleDocument`          | A resolved Single                                                                  | a Single's route                         |
+| `NextlySingleReader`      | The Direct API read the Single helpers need                                        | plugins and Nextly itself; rarely an app |
+
+### Addresses and lists
+
+| Export              | What it is for                                                          | Where a new app uses it  |
+| ------------------- | ----------------------------------------------------------------------- | ------------------------ |
+| `LIST_PAGE_SEGMENT` | `page`: the segment later list pages sit under, as in `/news/page/2`    | the site's content route |
+| `listPageNumber`    | The page number a path segment names, or `null`                         | the site's content route |
+| `listPageOf`        | Splits a path ending in `page/<n>` into its address and page, or `null` | the site's content route |
+| `slugToPath`        | The encoded path a stored slug is served at, or `null`                  | links between pages      |
+| `addressSegment`    | One address segment, percent-encoded as a URL writes it                 | links between pages      |
+| `addressSegments`   | Segments joined into a URL path, each percent-encoded                   | links between pages      |
+
+### Sitemap and robots
+
+| Export                 | What it is for                                                            | Where a new app uses it |
+| ---------------------- | ------------------------------------------------------------------------- | ----------------------- |
+| `nextlySitemap`        | Builds `app/sitemap.ts`'s default export from your entries and cache tags | `app/sitemap.ts`        |
+| `NextlySitemapOptions` | Options for `nextlySitemap`                                               | `app/sitemap.ts`        |
+| `NextlySitemapEntry`   | One sitemap entry, as Next.js's sitemap type reads it                     | `app/sitemap.ts`        |
+| `nextlyRobots`         | Builds `app/robots.ts`'s default export, answered at request time         | `app/robots.ts`         |
+| `NextlyRobotsOptions`  | Options for `nextlyRobots`                                                | `app/robots.ts`         |
+
+### Languages
+
+| Export                | What it is for                                                                                 | Where a new app uses it      |
+| --------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------- |
+| `requestLanguage`     | The request's language, from its `[locale]` segment, or `null` when it isn't one of the site's | routes under `[locale]`      |
+| `RequestLanguage`     | The language a request is served in, and where it was read                                     | routes under `[locale]`      |
+| `confirmedLanguage`   | Whether a language is one of the site's, checked again once Nextly has started                 | routes under `[locale]`      |
+| `servedAddress`       | The address a path is served at in a language                                                  | language switchers and links |
+| `languageAddressOf`   | The address a path opens at in a language, by the site's language rule                         | language switchers and links |
+| `LanguageAddress`     | A language's address for a path, or unavailable                                                | language switchers and links |
+| `LanguageAddressRule` | How each language's address is formed: a path prefix or a domain                               | language switchers and links |
+
+### The admin
+
+| Export                     | What it is for                                                                                  | Where a new app uses it |
+| -------------------------- | ----------------------------------------------------------------------------------------------- | ----------------------- |
+| `checkAdminComponents`     | In development, rewrites or warns about a stale admin component map; does nothing in production | the admin's layout      |
+| `AdminComponentCheckInput` | What the admin's layout passes `checkAdminComponents`                                           | the admin's layout      |
+
+## `nextly/cache-handler`
+
+Next.js's incremental cache handler, resolved by path in `next.config`. Its only export is the default one.
+
+| Export    | What it is for                                                                                                                          | Where a new app uses it             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------- |
+| `default` | The incremental cache handler: entries kept in memory and expired through Nextly's shared tag ledger, so a write shows on the next read | `next.config.ts`, as `cacheHandler` |
+
+## `nextly/cache-handlers`
+
+The handler for `"use cache"`, resolved by path in `next.config`. Its only export is the default one.
+
+| Export    | What it is for                                                                                                              | Where a new app uses it                      |
+| --------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `default` | The `"use cache"` handler, expired through the same tag ledger; it also serves `"use cache: remote"` when nothing else does | `next.config.ts`, as `cacheHandlers.default` |
+
+## `nextly/actions`
+
+Server actions for media, and a wrapper for your own actions.
+
+| Export                     | What it is for                                                                                                               | Where a new app uses it |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| `withAction`               | Wraps a server action so it returns a typed result rather than throwing; Next.js's redirect and not-found still pass through | your own server actions |
+| `ActionResult`             | `{ ok: true, data }` or `{ ok: false, error }`, from a wrapped action                                                        | your own server actions |
+| `ActionError`              | A failed result's error: code, message and request id, in the REST API's error shape                                         | your own server actions |
+| `uploadMediaAction`        | Checks an uploaded file against the upload rules, stores it, records it and revalidates a path                               | forms that upload media |
+| `UploadMediaActionOptions` | Options for `uploadMediaAction`: the uploading user (required) and the path to revalidate                                    | forms that upload media |
+| `UploadMediaActionResult`  | What `uploadMediaAction` returns: success, the media item, or an error and its status                                        | forms that upload media |
+| `updateMediaAction`        | Updates a media item's alt text, caption and tags, then revalidates a path                                                   | forms that edit media   |
+| `deleteMediaAction`        | Deletes a media file and its record, then revalidates a path                                                                 | forms that delete media |
+
+## `@nextlyhq/blocks-react/next`
+
+Routes and frames that draw pages from blocks. The package's root entry imports no Next.js; these do.
+
+| Export                    | What it is for                                                                                                                    | Where a new app uses it                  |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `createPublicContentPage` | The site's one content route, for pages and entries drawn with a template, over public reads: cached, with `generateStaticParams` | the site's content route                 |
+| `createContentPage`       | That content route over reads that check access                                                                                   | the site's content route                 |
+| `ContentPageConfig`       | The configuration of a content page route; the page builder supplies everything but `pages`                                       | the site's content route                 |
+| `ContentAddressHolder`    | The document a path is served from: a page, or an entry under its template's address                                              | the site's content route                 |
+| `ContentTemplate`         | A collection's published template, which its entries' pages are drawn with                                                        | the site's content route                 |
+| `createPublicBlocksPage`  | A blocks page route over public reads; returns `generateStaticParams` too                                                         | a route drawn from blocks                |
+| `createBlocksPage`        | A blocks page route over reads that check access                                                                                  | a route drawn from blocks                |
+| `BlocksPageConfig`        | The configuration of a blocks page route                                                                                          | a route drawn from blocks                |
+| `createPublicSinglePage`  | A Single drawn as a blocks page over public reads: cached, prerendered, refreshed by a write                                      | a Single's route                         |
+| `createSinglePage`        | A Single drawn as a blocks page over reads that check access; the build reads no database                                         | a Single's route                         |
+| `BlocksSinglePageConfig`  | The configuration of a Single page route                                                                                          | a Single's route                         |
+| `createSiteFrame`         | Returns `SiteFrame`, which draws the site's header, footer and styles around pages written in code                                | the root layout of pages written in code |
+| `SiteFrameProps`          | The props of `SiteFrame`: its children, header, footer, language and path                                                         | the root layout of pages written in code |
+| `SiteFramePart`           | Which header or footer to draw: the default, none, or a component by slug                                                         | the root layout of pages written in code |
+| `SkipLinkLabel`           | The skip link's words: one string, or one per language                                                                            | the root layout of pages written in code |
+| `routeSiteStyles`         | The site style input a route passes its renderer                                                                                  | routes drawn from blocks                 |
+| `SiteStylesInput`         | The site-wide style inputs a route accepts                                                                                        | routes drawn from blocks                 |
+| `SiteStylesProvider`      | A per-render read of the site's styles, with the Singles it reads, for cache tags                                                 | routes drawn from blocks                 |
+| `SiteStylesReadContext`   | What a styles read is told: whether this render may draw draft styles                                                             | routes drawn from blocks                 |
+| `CustomCssSource`         | A host's custom CSS checker, a per-render read of the site's CSS and the Singles it reads                                         | routes drawn from blocks                 |
+| `BlocksLayoutsProvider`   | Where a route finds the site's layouts, with the Singles it reads                                                                 | routes drawn from blocks                 |
+| `siteFontsSheet`          | The site's font faces as a stylesheet, with a name for its bytes                                                                  | the fonts stylesheet route               |
+| `designMetadataFor`       | The title, description and image an entry's blocks give its page's metadata, outside a route                                      | the metadata provider                    |
+| `DerivedPageSeo`          | What a page's own blocks say about it, for composing its metadata                                                                 | the metadata provider                    |
+| `readBindingSources`      | Reads what a page's bindings need, or nothing when it has none                                                                    | routes drawn from blocks                 |
+| `BindingSourcesArgs`      | What a binding read is given: the documents, entry, reader, budget and language                                                   | routes drawn from blocks                 |
+| `DEFAULT_MAX_QUERIES`     | `500`: the reads one page render may make when its route sets no `maxQueries`                                                     | routes drawn from blocks                 |
+| `LinkPrefetch`            | How a link prefetches: `auto`, `intent`, or not at all                                                                            | routes drawn from blocks                 |
+| `BLOCKS_REACT_NEXT_ENTRY` | The subpath's name, kept as a marker so the entry is never left out of a build                                                    | nowhere: it only marks the entry         |
+
+## `@nextlyhq/plugin-accounts/next`
+
+Visitor accounts in a Next.js app: who is signed in, the server actions behind the account forms, and the pages email links land on. See [Accounts](/docs/plugins/accounts).
+
+| Export                          | What it is for                                                                                                        | Where a new app uses it                  |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `currentAccount`                | The signed-in account, or `null`, read from the session cookie on each call                                           | pages and layouts for signed-in visitors |
+| `requireAccount`                | The signed-in account, or a redirect to sign in that returns to this page                                             | pages only signed-in visitors may see    |
+| `signUpAction`                  | Signs a visitor up (name, address, password)                                                                          | the sign-up form                         |
+| `signInAction`                  | Signs a visitor in, then sends them to an address on this site, else home                                             | the sign-in form                         |
+| `signOutAction`                 | Signs this browser out                                                                                                | a sign-out button                        |
+| `signOutEverywhereAction`       | Signs the account out everywhere                                                                                      | account settings                         |
+| `verifyAddressAction`           | Verifies an address by its link, or by the address and a code                                                         | the verify page                          |
+| `resendVerificationAction`      | Sends the verification email again                                                                                    | the verify page                          |
+| `removeUnverifiedAccountAction` | "This wasn't me": removes an unverified account, from its email link                                                  | the not-me page                          |
+| `requestPasswordResetAction`    | Sends a password reset link                                                                                           | the forgot-password form                 |
+| `resetPasswordAction`           | Sets a new password from a reset link                                                                                 | the reset page                           |
+| `changePasswordAction`          | Changes the password, given the current one                                                                           | account settings                         |
+| `changeAddressAction`           | Asks to change the account's address, given the current password                                                      | account settings                         |
+| `confirmAddressChangeAction`    | Confirms an address change, by link or code, in the session that asked                                                | the confirm-address page                 |
+| `cancelAddressChangeAction`     | Cancels an address change, from the old address's link                                                                | the cancel-address-change page           |
+| `acceptInvitationAction`        | Accepts an invitation with a new password and signs the visitor in                                                    | the accept-invitation page               |
+| `deleteAccountAction`           | Deletes the account, given the current password                                                                       | account settings                         |
+| `AccountFormAction`             | An action shaped for `useActionState`: previous state and form data in, new state out                                 | the account forms                        |
+| `AccountFormState`              | A form's state: idle, done, or refused with a code and message                                                        | the account forms                        |
+| `initialAccountFormState`       | A form's state before its first submission                                                                            | the account forms, with `useActionState` |
+| `linkPageHeaders`               | The `headers()` rules that send `Referrer-Policy: strict-origin` on pages email links land on                         | `next.config.ts`                         |
+| `linkPageMetadata`              | The `strict-origin` referrer metadata for pages email links land on                                                   | the email-link pages                     |
+| `linkPageToken`                 | What an email-link page's form sends as its token: empty when the cookie holds it, else the link's token or a message | the email-link pages                     |
+| `LinkPageToken`                 | A link page's token, or no token with a message                                                                       | the email-link pages                     |
+| `LinkPage`                      | Which email-link page: verify, not me, reset, confirm or cancel an address change, accept an invitation               | the email-link pages                     |
+
+## `@nextlyhq/plugin-seo/next`
+
+What the SEO plugin adds to a Next.js route. See [SEO](/docs/plugins/seo).
+
+| Export           | What it is for                                                                                                            | Where a new app uses it                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `notFoundLogged` | Use it in place of `notFound()`: answers 404 and records the address in the SEO plugin's not-found log after the response | the content route, where an entry isn't found |

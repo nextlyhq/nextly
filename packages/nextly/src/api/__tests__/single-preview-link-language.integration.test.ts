@@ -157,7 +157,10 @@ async function call(
   segments: string[],
   body?: unknown
 ): Promise<Response> {
-  const headers: Record<string, string> = { cookie: await cookieOf(userId) };
+  const headers: Record<string, string> = {
+    cookie: await cookieOf(userId),
+    origin: "http://localhost",
+  };
   if (body !== undefined) headers["content-type"] = "application/json";
   const request = new Request(`http://localhost/api/${segments.join("/")}`, {
     method,
@@ -189,7 +192,7 @@ async function linkLanguageOf(
   expect(dispatched.status, await dispatched.clone().text()).toBe(200);
   const routed = await getSchemaRoute(
     new Request(`http://localhost/api/singles/${slug}/schema`, {
-      headers: { cookie: await cookieOf(userId) },
+      headers: { cookie: await cookieOf(userId), origin: "http://localhost" },
     }),
     { params: Promise.resolve({ slug }) }
   );

@@ -70,6 +70,18 @@ export interface SharedStructureShape {
    * field name.
    */
   fieldGroup?: true;
+  /** Set instead where the field holds its one instance in place, kept by field name. */
+  inPlace?: true;
+}
+
+/**
+ * Whether the field holds field-group instances, one in place among them: only there does a value
+ * name its kind. An ordinary group or a repeater's row names none, whatever type key it holds.
+ */
+export function holdsInstances(
+  shape: Pick<SharedStructureShape, "fieldGroup" | "inPlace">
+): boolean {
+  return shape.fieldGroup === true || shape.inPlace === true;
 }
 
 /** A component's own fields, by its slug, as the document's components resolve them. */
@@ -501,7 +513,7 @@ export function componentStructureShape(
     texts,
     inner,
     ...(slugs.length > 1 ? { byType } : {}),
-    ...(inPlace ? {} : { fieldGroup: true as const }),
+    ...(inPlace ? { inPlace: true as const } : { fieldGroup: true as const }),
   };
 }
 

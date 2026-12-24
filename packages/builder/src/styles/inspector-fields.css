@@ -191,6 +191,15 @@
   color: var(--nx-muted-foreground);
 }
 
+/*
+ * Controls the person's role does not let them use: the reason first, then
+ * the controls it holds, a small gap between.
+ */
+.nx-inspector__held-for-role {
+  display: grid;
+  gap: 0.5rem;
+}
+
 /* On the first line of a reason that wraps, not centred across all of it. */
 .nx-inspector__held-reason > .nx-inspector__source-icon {
   margin-block-start: 0.1875rem;

@@ -283,6 +283,9 @@ describe.each(getConfiguredTestDialects())(
           method,
           headers: {
             ...headers,
+            // Same-origin, as the browser sends it: a write the session makes
+            // from nowhere the site accepts is refused before it runs.
+            origin: "http://localhost",
             ...(body === undefined || isForm
               ? {}
               : { "content-type": "application/json" }),

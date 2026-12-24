@@ -73,6 +73,12 @@ export interface ValidationIssue {
   readonly code?: string;
   /** A complete sentence, ready to show someone. */
   readonly message?: string;
+  /**
+   * The language the issue is about, where the server names one: a publish of
+   * chosen languages is refused per language, so the admin can say which in
+   * its own words.
+   */
+  readonly locale?: string;
 }
 
 /**
@@ -138,6 +144,7 @@ export function normalizeValidationIssues(
     path: readable(issue.path),
     code: readable(issue.code),
     message: readable(issue.message),
+    locale: readable(issue.locale),
   }));
 }
 

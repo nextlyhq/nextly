@@ -550,9 +550,22 @@ describe("SingleEntryService", () => {
         publicMessage: "bad component field",
         statusCode: 400,
       });
-      ctx.adapter.transaction.mockRejectedValueOnce(
-        Object.assign(new Error("database error"), { cause: validationError })
+      // The real adapter wraps whatever its transaction callback throws. Wrap
+      // every transaction call so, not only the first: the reads before the
+      // save run on the caller's transaction too (`readBeforeTransaction`),
+      // so the first call is one of them, and the save's own write is the one
+      // that throws here.
+      const runOnAdapter = ctx.adapter.transaction.getMockImplementation()!;
+      ctx.adapter.transaction.mockImplementation(
+        async (...args: Parameters<typeof runOnAdapter>) => {
+          try {
+            return await runOnAdapter(...args);
+          } catch (error) {
+            throw Object.assign(new Error("database error"), { cause: error });
+          }
+        }
       );
+      ctx.adapter.update.mockRejectedValueOnce(validationError);
 
       const result = await ctx.service.update(
         "site-settings",
