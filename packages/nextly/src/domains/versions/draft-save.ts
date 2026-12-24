@@ -22,6 +22,7 @@ import { getService } from "../../di";
 import type { SystemColumnEntity } from "../../lib/system-columns";
 import { isDecimalField, sameDecimal } from "../../shared/lib/decimal-text";
 import type { ShapeDefinitions } from "../../shared/lib/denied-change";
+import { anyFieldGroupHasAccessRule } from "../../shared/lib/field-level-registry";
 import { fieldsOfRow } from "../field-groups/decimals-by-value";
 import { fieldGroupOfInstance } from "../field-groups/field-group-instances";
 import { holdsOneOfSeveral } from "../field-groups/one-instance";
@@ -411,6 +412,9 @@ export function shapeDefinitionsIn(
   const at = (owner: string | undefined, path: readonly string[]) =>
     fieldAt(owner === undefined ? fields : (groupFields(owner) ?? []), path);
   return {
+    judgesInstances: (["read", "create", "update"] as const).some(
+      anyFieldGroupHasAccessRule
+    ),
     oneOfSeveral: (owner, path) => holdsOneOfSeveral(at(owner, path)),
     holdsGroups: (owner, path) => {
       const field = at(owner, path);

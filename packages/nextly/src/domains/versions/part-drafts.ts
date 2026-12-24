@@ -25,10 +25,11 @@
  * @module domains/versions/part-drafts
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
+import { idForKind } from "../../shared/lib/id-for-kind";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 import { isUuid } from "../collections/services/collection-id";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
@@ -1240,17 +1241,6 @@ function idOfItsOwnKind(
   const own = idForKind(`${scope}\u0000${id}`, kind);
   const replaced = stored.id === id && readFieldGroupType(stored) !== kind;
   return replaced || stored.id === own ? own : id;
-}
-
-/**
- * A UUID derived from `id` (scoped to its document and field) and `kind` alone: the same for every
- * save that sends the pair, and no other document's or field's.
- */
-function idForKind(id: string, kind: string): string {
-  const hex = createHash("sha256").update(`${kind}\u0000${id}`).digest("hex");
-  // Laid out as a version 4, variant 1 UUID, as every instance id the system gives is.
-  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 /**

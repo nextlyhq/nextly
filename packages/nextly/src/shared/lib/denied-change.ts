@@ -44,6 +44,7 @@ import { NextlyError } from "../../errors";
 
 import { detachData } from "./detach";
 import type { ValidationIssue } from "./entry-validation";
+import { idForKind } from "./id-for-kind";
 import { pairRowsById, rowId, type RowKey, storedIndexOf } from "./row-pairing";
 
 // Every pairing of rows (denied changes, kept passwords, saved row ids) reads a row's id from the
@@ -412,7 +413,7 @@ export async function keepDeniedAtStored(input: {
   // the same update changes would be judged against that sibling's old value:
   // the stale verdict allows it, the restoration leaves it out, and the
   // whole-column write deletes a value the final document protects.
-  const asLeft = overlay(pairedWith, permitted, update);
+  const asLeft = overlay(pairedWith, permitted, update, asWritten?.fresh);
   const permittedStored = detachData(isRecord(asLeft) ? asLeft : pairedWith);
   await input.applyRules(permittedStored);
   const putBack: RowsPutBack = new WeakMap();
@@ -1278,11 +1279,17 @@ function newInstancesIn(
           value,
           place.at
         );
-        if (isRecord(place.holder)) assign(place.holder, place.key, placed);
+        if (Array.isArray(place.holder)) {
+          place.holder[Number(place.key)] = placed;
+        } else if (isRecord(place.holder)) {
+          assign(place.holder, place.key, placed);
+        }
         eachReplacedInstance(value, placed, walk, place.at, place.path);
-      } else if (isRecord(value)) {
-        fresh.add(value);
+        return;
       }
+      // By itself or in a list of one: the instance itself is the new one.
+      const instance = instanceHeld(value);
+      if (isRecord(instance)) fresh.add(instance);
     },
   };
   eachReplacedInstance(document, pairedWith, walk);
@@ -1430,9 +1437,10 @@ function replacedInRows(
     const at = liveAt(index);
     if (at === undefined) return;
     const path = `${prefix}[${String(index)}]`;
-    // A row of a list of instances paired with the other's by its id is that instance.
+    // A row of a list of instances paired with the other's is that instance where it is of its
+    // kind, and otherwise one put in its place.
     if (instancesHere) {
-      walk.same?.({
+      const place = {
         path,
         value: row,
         other: liveRows[at],
@@ -1440,7 +1448,13 @@ function replacedInRows(
         within: rows,
         key: String(at),
         at: where,
-      });
+      };
+      const definitions = walk.definitions;
+      if (!sameKindAt({ ...where, definitions }, row, liveRows[at])) {
+        walk.visit(place);
+        return;
+      }
+      walk.same?.(place);
     }
     eachReplacedInstance(row, liveRows[at], walk, where, path);
   });
@@ -1853,7 +1867,8 @@ function unescapedKey(step: string): string {
  * pass all pair it so too. At every depth the definitions name such a field (`oneOfSeveral`): on
  * the document, in a named group, in a repeater's rows and in a field group's instance, each place
  * told as {@link inShapeOf} tells it. A list's rows are paired with `live`'s by id, or by place in a
- * list stored without ids. A copy where anything changes.
+ * list stored without ids, a row of another kind than the stored one under its id given an id of
+ * its own first (`rowsUnderOwnIds`). A copy where anything changes.
  */
 function instancesNamedAsLive(
   value: unknown,
@@ -1863,9 +1878,12 @@ function instancesNamedAsLive(
 ): unknown {
   if (Array.isArray(value)) {
     if (!Array.isArray(live)) return value;
-    const liveAt = rowPairing(value, live);
-    let out: unknown[] = value;
-    value.forEach((row, index) => {
+    const rows = definitions.judgesInstances
+      ? rowsUnderOwnIds(value, live, { ...where, definitions })
+      : value;
+    const liveAt = rowPairing(rows, live);
+    let out: unknown[] = rows;
+    rows.forEach((row, index) => {
       const at = liveAt(index);
       if (at === undefined) return;
       const named = instancesNamedAsLive(row, live[at], definitions, where);
@@ -1894,6 +1912,49 @@ function instancesNamedAsLive(
     out[key] = named;
   }
   return out;
+}
+
+/**
+ * `rows`, a list of field-group instances at `where`, each under an id that names it: a row sent
+ * under the id of a stored one of another kind is not that row but a new one, as an instance in a
+ * table of its own is told by its field group and id together. It takes an id of its own, derived
+ * from the one it was sent under and its kind (`idForKind`), so a change held, saved again and
+ * published names one row, and the stored row keeps its id, the values and the text of every
+ * language kept by it. Any other list, and a list with no such row, is given back as it is.
+ */
+function rowsUnderOwnIds(
+  rows: unknown[],
+  stored: readonly unknown[],
+  where: ShapePlace
+): unknown[] {
+  const { definitions, owner, path } = where;
+  // A field's one instance given in a list of one is no row: it is told by its field.
+  if (!definitions.holdsGroups(owner, path)) return rows;
+  if (definitions.oneOfSeveral(owner, path)) return rows;
+  const storedUnder = new Map<string, unknown[]>();
+  for (const row of stored) {
+    const id = rowId(row);
+    if (id === undefined) continue;
+    const under = storedUnder.get(id);
+    if (under === undefined) storedUnder.set(id, [row]);
+    else under.push(row);
+  }
+  if (storedUnder.size === 0) return rows;
+  const named = rows.map(row => {
+    const id = rowId(row);
+    if (id === undefined || !isRecord(row)) return row;
+    const under = storedUnder.get(id);
+    if (under?.some(held => sameKindAt(where, row, held))) return row;
+    const own = idForKind(
+      id,
+      groupAt(where, row) ?? readFieldGroupType(row) ?? ""
+    );
+    // Stored under its own id already, where an earlier save gave it one.
+    return under !== undefined || storedUnder.has(own)
+      ? { ...row, id: own }
+      : row;
+  });
+  return named.some((row, index) => row !== rows[index]) ? named : rows;
 }
 
 /**
@@ -2295,7 +2356,10 @@ function restoreArray(
   const pairing = rowPairing(before, rows);
   const paired = new Set<number>();
   const out = before.map((row, index) => {
-    const at = pairing(index);
+    // A row put in place of a live one of another kind (`fresh`) is not that row: it pairs with
+    // none, and the live one is a row this document drops.
+    const isNew = isRecord(row) && fresh?.has(row) === true;
+    const at = isNew ? undefined : pairing(index);
     if (at !== undefined) paired.add(at);
     if (isRecord(row) && settled?.has(row)) return row;
     return restoreDenied(
@@ -2429,6 +2493,11 @@ interface ShapePlace {
  * where there is none: the field's name through the plain groups and repeaters around it.
  */
 export interface ShapeDefinitions {
+  /**
+   * Whether any field group declares an access rule, so its instances are judged one by one: only
+   * then is a row of another kind given an id of its own ({@link rowsUnderOwnIds}).
+   */
+  readonly judgesInstances: boolean;
   /** Whether the field offers several field groups and holds one. */
   readonly oneOfSeveral: (
     owner: string | undefined,
@@ -2564,7 +2633,9 @@ function overlay(
    * strip (a repeater's own protected `id` field) still on its rows. Rows are paired by these, as
    * the restoration pairs them. Omitted, by `permitted`'s own.
    */
-  sent: unknown = permitted
+  sent: unknown = permitted,
+  /** The rows of `sent` put in place of a stored one of another kind, laid over none. */
+  fresh?: WeakSet<object>
 ): unknown {
   if (permitted === undefined) return stored;
   if (Array.isArray(stored)) {
@@ -2579,19 +2650,28 @@ function overlay(
     const sentOf = new Map(pairRowsById(stored, ids).kept);
     return stored.map((row, index) => {
       const at = sentOf.get(index);
-      return at === undefined ? row : overlay(row, permitted[at], ids[at]);
+      const by = at === undefined ? undefined : ids[at];
+      return at === undefined || (isRecord(by) && fresh?.has(by) === true)
+        ? row
+        : overlay(row, permitted[at], by, fresh);
     });
   }
   if (!isRecord(stored)) return isRecord(permitted) ? stored : permitted;
   if (!isRecord(permitted)) return stored;
-  return overlayRecord(stored, permitted, isRecord(sent) ? sent : permitted);
+  return overlayRecord(
+    stored,
+    permitted,
+    isRecord(sent) ? sent : permitted,
+    fresh
+  );
 }
 
 /** {@link overlay} for one record: its own keys, then the ones the update adds. */
 function overlayRecord(
   stored: Record<string, unknown>,
   permitted: Record<string, unknown>,
-  sent: Record<string, unknown> = permitted
+  sent: Record<string, unknown> = permitted,
+  fresh?: WeakSet<object>
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(stored)) {
@@ -2599,7 +2679,7 @@ function overlayRecord(
       out,
       key,
       hasOwn(permitted, key)
-        ? overlay(stored[key], permitted[key], sent[key])
+        ? overlay(stored[key], permitted[key], sent[key], fresh)
         : stored[key]
     );
   }

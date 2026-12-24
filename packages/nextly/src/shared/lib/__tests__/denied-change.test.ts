@@ -85,10 +85,11 @@ function severalAt([owner, name]: [
  * field groups: these schemas declare no field of one field group whose instances name none.
  */
 function byType(
-  definitions: Omit<ShapeDefinitions, "groupOf">
+  definitions: Omit<ShapeDefinitions, "groupOf" | "judgesInstances">
 ): ShapeDefinitions {
   return {
     ...definitions,
+    judgesInstances: true,
     groupOf: (owner, path, value) =>
       definitions.holdsGroups(owner, path) &&
       typeof value === "object" &&
@@ -2577,6 +2578,46 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       expect(kept).toEqual(
         keeps ? { spot: { ...stored.spot, words: "w" } } : sent
       );
+    }
+  );
+
+  // Rows stored before rows were given ids pair by place, where they are of one kind.
+  it.each([
+    ["the same kind", "quote", [{ kind: "quote", words: "w", seal: "s" }]],
+    [
+      "another kind",
+      "card",
+      [
+        { kind: "quote", seal: "s" },
+        { kind: "card", words: "w" },
+      ],
+    ],
+  ])(
+    "keeps a refused value stored without ids where a row of %s is sent in its place",
+    async (_what, kind, expected) => {
+      const type = currentFieldGroupTypeKey;
+      const row = ({ kind: of, ...more }: Record<string, unknown>) => ({
+        [type]: of,
+        ...more,
+      });
+      const rowsOfSeveral = byType({
+        oneOfSeveral: () => false,
+        holdsGroups: (_owner, path) => path.join(".") === "rows",
+      });
+      const { kept } = await keepDeniedAtStored({
+        definitions: rowsOfSeveral,
+        replacedAsNew: rowsOfSeveral,
+        update: { rows: [row({ kind, words: "w" })] },
+        stored: { rows: [row({ kind: "quote", seal: "s" })] },
+        // A quote's seal is not this writer's to change.
+        applyRules: document => {
+          for (const each of document.rows as Record<string, unknown>[]) {
+            if (each[type] === "quote") delete each.seal;
+          }
+          return Promise.resolve();
+        },
+      });
+      expect(kept).toEqual({ rows: expected.map(row) });
     }
   );
 

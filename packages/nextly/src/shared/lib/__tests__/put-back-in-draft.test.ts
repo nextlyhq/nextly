@@ -10,6 +10,7 @@ import { takePutBackFromPending } from "../put-back-in-draft";
 
 /** A schema that narrows no field: each holds field groups, of the type an instance names. */
 const ANY_SHAPE: ShapeDefinitions = {
+  judgesInstances: true,
   oneOfSeveral: () => true,
   holdsGroups: () => true,
   groupOf: (_owner, _path, value) =>
