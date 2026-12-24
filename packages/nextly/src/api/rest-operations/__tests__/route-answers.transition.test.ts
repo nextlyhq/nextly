@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { parseRestRoute } from "../../../route-handler/route-parser";
+import { REST_OPERATIONS } from "../table";
 
 import { walkAnswers, type WalkedAnswer } from "./route-walk";
 
@@ -26,10 +27,19 @@ const FIXTURE = join(__dirname, "fixtures", "route-answers.json");
 const router = (segments: readonly string[], method: string) =>
   parseRestRoute([...segments], method);
 
+/** The declared routes, whose neighbourhoods the walk asks below its first, whole step. */
+const PATTERNS = REST_OPERATIONS.map(operation => operation.path);
+
+/**
+ * Routes at the walk's deepest, which a walk that never reached that far would leave out: an
+ * entry version's restore and a Single suggestion's accept, both seven segments.
+ */
+const DEEPEST_METHODS = ["restoreEntryVersion", "acceptSingleSuggestion"];
+
 describe("the router's answers under the table's resources", () => {
   if (process.env.NEXTLY_RECORD_ROUTE_ANSWERS === "1") {
     it("records them", () => {
-      const answers = walkAnswers(router);
+      const answers = walkAnswers(router, PATTERNS);
       writeFileSync(FIXTURE, `${JSON.stringify(answers, null, 1)}\n`);
       expect(answers.length).toBeGreaterThan(0);
     });
@@ -38,7 +48,7 @@ describe("the router's answers under the table's resources", () => {
 
   it("are the recorded ones, request by request", () => {
     const recorded = JSON.parse(readFileSync(FIXTURE, "utf8")) as WalkedAnswer[];
-    const now = walkAnswers(router);
+    const now = walkAnswers(router, PATTERNS);
     const key = (answer: WalkedAnswer) => `${answer.method} /${answer.path.join("/")}`;
     const nowByKey = new Map(now.map(answer => [key(answer), answer]));
     const missing = recorded.filter(answer => !nowByKey.has(key(answer)));
@@ -53,7 +63,10 @@ describe("the router's answers under the table's resources", () => {
       added: [],
       changed: [],
     });
-    // The fixture is not empty: a walk that answered nothing would agree with an empty record.
+    // The fixture is not empty, and reached the deepest routes: a walk that answered nothing, or
+    // stopped short, would agree with a record made the same way.
     expect(recorded.length).toBeGreaterThan(100);
+    const methods = new Set(recorded.map(answer => answer.answer.method));
+    expect(DEEPEST_METHODS.filter(method => !methods.has(method))).toEqual([]);
   });
 });

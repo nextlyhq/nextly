@@ -3,11 +3,12 @@
  * table uses, the operations table and the router's smaller tables alike.
  *
  * A route matches a path of exactly its length, segment by segment: a literal segment must be
- * equal, and a `:name` segment takes any non-empty value into the route params. Where several
- * routes of the request's method match, the most specific wins: at the first position where one
- * has a literal and the other a value, the literal. So `GET /collections/schema/:name` wins over
- * `GET /collections/:name/entries` for `/collections/schema/entries`, whatever order the rows are
- * written in.
+ * equal, and a `:name` segment takes any non-empty value into the route params. A route marked
+ * `trailing` also matches a longer path, its further segments ignored. Where several routes of
+ * the request's method match, the most specific wins: at the first position where one has a
+ * literal and the other a value, the literal, and where neither does, the one of exactly the
+ * path's length. So `GET /collections/schema/:name` wins over `GET /collections/:name/entries`
+ * for `/collections/schema/entries`, whatever order the rows are written in.
  *
  * @module api/rest-operations/match
  * @experimental
@@ -17,6 +18,8 @@
 export interface MatchableRoute {
   readonly verb: string;
   readonly path: readonly string[];
+  /** Whether a longer path matches too, its further segments ignored. */
+  readonly trailing?: boolean;
 }
 
 /** A matched route and the values its `:name` segments took. */
@@ -30,12 +33,15 @@ export function isValueSegment(segment: string): boolean {
   return segment.startsWith(":");
 }
 
-/** The `:name` parts of `path` read from `params`, or null when it does not match. */
+/** The `:name` parts of `route`'s path read from `params`, or null when it does not match. */
 function namedParts(
-  path: readonly string[],
+  route: MatchableRoute,
   params: readonly string[]
 ): Record<string, string> | null {
-  if (path.length !== params.length) return null;
+  const { path } = route;
+  if (route.trailing === true ? params.length < path.length : params.length !== path.length) {
+    return null;
+  }
   const named: Record<string, string> = {};
   for (const [index, part] of path.entries()) {
     const value = params[index];
@@ -51,17 +57,18 @@ function namedParts(
 }
 
 /**
- * Whether `a` is more specific than `b`, two paths of one length: at the first position where
- * one has a literal and the other a value, the one with the literal is.
+ * Whether `a` is more specific than `b`, two routes matching one path: at the first position
+ * where one has a literal and the other a value, the one with the literal is; where neither
+ * does, the one of exactly the path's length is, over one matching it with trailing segments.
  */
-function moreSpecific(a: readonly string[], b: readonly string[]): boolean {
-  for (const [index, part] of a.entries()) {
-    const other = b[index];
-    if (other === undefined) return false;
+function moreSpecific(a: MatchableRoute, b: MatchableRoute): boolean {
+  for (const [index, part] of a.path.entries()) {
+    const other = b.path[index];
+    if (other === undefined) break;
     const aValue = isValueSegment(part);
     if (aValue !== isValueSegment(other)) return !aValue;
   }
-  return false;
+  return b.trailing === true && a.trailing !== true;
 }
 
 /**
@@ -76,9 +83,9 @@ export function matchRoute<R extends MatchableRoute>(
   let best: RouteMatch<R> | null = null;
   for (const route of table) {
     if (route.verb !== verb) continue;
-    const named = namedParts(route.path, params);
+    const named = namedParts(route, params);
     if (named === null) continue;
-    if (best === null || moreSpecific(route.path, best.route.path)) {
+    if (best === null || moreSpecific(route, best.route)) {
       best = { route, named };
     }
   }
@@ -94,7 +101,7 @@ export function indistinguishableRoutes<R extends MatchableRoute>(
   table: readonly R[]
 ): (readonly [R, R])[] {
   const shapeOf = (route: R) =>
-    `${route.verb} ${route.path.map(part => (isValueSegment(part) ? ":" : part)).join("/")}`;
+    `${route.verb} ${route.path.map(part => (isValueSegment(part) ? ":" : part)).join("/")}${route.trailing === true ? "/…" : ""}`;
   const seen = new Map<string, R>();
   const pairs: (readonly [R, R])[] = [];
   for (const route of table) {

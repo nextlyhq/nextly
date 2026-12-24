@@ -82,4 +82,9 @@ export interface RestOperation {
    * out.
    */
   readonly internal?: true;
+  /**
+   * Also answered with further segments after the path, as the router has always answered this
+   * route. The document names the route without them.
+   */
+  readonly trailing?: true;
 }

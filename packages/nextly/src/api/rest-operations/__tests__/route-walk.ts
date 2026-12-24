@@ -1,15 +1,15 @@
 /**
  * A walk of the REST router's answers under the resources the declared operations table owns:
- * every request built from the words those routes use, and two stand-ins for a value in the
- * path, each sent to a router function, and every answer it gives kept.
+ * requests built from the words those routes use and two stand-ins for a value in the path,
+ * each sent to a router function, and every answer it gives kept.
  *
  * The router is a function from a method and a path to an answer, so what it answers can be
- * read only by asking. The walk asks every method of every path of up to four segments built
- * from that vocabulary, then extends each answered path by up to two more segments, which
- * reaches the deepest routes (an entry's version's restore, a suggestion's accept) through
- * the routes above them. A route whose every shorter prefix answers nothing, and whose path
- * is deeper than four, is the one shape the walk cannot reach; none of these resources has
- * one.
+ * read only by asking. The walk asks every method of every path of up to four segments (the
+ * resource and three more) built from that vocabulary, which covers every route near the root
+ * and every spelling of a value there as a route word. Deeper, it asks the neighbourhood of each
+ * declared route: the route itself, it with any one segment changed to any word, shortened by
+ * one segment and lengthened by one. A route answered outside the table deeper than four
+ * segments and nowhere near a declared one is the shape it cannot see.
  */
 import type { ParsedRoute } from "../../../route-handler/routes/parsed-route";
 
@@ -105,21 +105,7 @@ function kept(route: ParsedRoute | null | undefined): WalkedAnswer["answer"] | n
 }
 
 /** The two stand-ins for a value in the path. */
-const STAND_INS: ReadonlySet<string> = new Set(["w0rd", "7"]);
-
-/**
- * Whether the walk extends `path`: when each segment its answers bind as a value is a stand-in.
- * A path whose value is spelled like a route word answers as the stand-in's path does, or is
- * one of the precedence cases the first step already asked; extending every such spelling
- * would multiply the walk by the vocabulary's size at each value.
- */
-function representative(
-  path: readonly string[],
-  answers: readonly WalkedAnswer["answer"][]
-): boolean {
-  const bound = new Set(answers.flatMap(answer => Object.values(answer.routeParams)));
-  return path.slice(1).every(segment => !bound.has(segment) || STAND_INS.has(segment));
-}
+const STAND_INS: readonly string[] = ["w0rd", "7"];
 
 /** Every path of `length` segments after `resource`, from the walk's vocabulary. */
 function* pathsOf(
@@ -135,50 +121,70 @@ function* pathsOf(
   }
 }
 
+/** The first step's depth: every path of up to this many segments after the resource. */
+const FULL_DEPTH = 3;
+
+/** `pattern` with each `:value` segment as each stand-in in turn. */
+function* instances(pattern: readonly string[]): Generator<readonly string[]> {
+  const index = pattern.findIndex(segment => segment.startsWith(":"));
+  if (index === -1) {
+    yield pattern;
+    return;
+  }
+  for (const standIn of STAND_INS) {
+    yield* instances([...pattern.slice(0, index), standIn, ...pattern.slice(index + 1)]);
+  }
+}
+
 /**
- * Every answer `router` gives under the table's resources, in a stable order: method, then
- * path. Each request is asked once.
+ * The paths near `pattern`, a declared route's segments: the pattern with each value as either
+ * stand-in, each of those with any one segment replaced by any word of the vocabulary, without
+ * its last segment, and with one more segment of any word. A route the router answers outside
+ * the table sits next to one it declares (a sibling word, a trailing segment), which is where
+ * this looks; anything nearer the root the first step reads whole.
  */
-export function walkAnswers(router: WalkedRouter): WalkedAnswer[] {
-  const answers = new Map<string, WalkedAnswer>();
-  const asked = new Set<string>();
-  const ask = (method: string, path: readonly string[]): WalkedAnswer["answer"] | null => {
-    const key = `${method} /${path.join("/")}`;
-    if (asked.has(key)) return answers.get(key)?.answer ?? null;
-    asked.add(key);
-    const answer = kept(router(path, method));
-    if (answer === null) return null;
-    answers.set(key, { method, path, answer });
-    return answer;
-  };
-  /** Asks every method of `path`; whether the walk extends it. */
-  const askAll = (path: readonly string[]): boolean => {
-    const got = WALK_METHODS.map(method => ask(method, path)).filter(
-      (answer): answer is WalkedAnswer["answer"] => answer !== null
-    );
-    return got.length > 0 && representative(path, got);
-  };
-  const toExtend: (readonly string[])[] = [];
-  for (const resource of TABLE_RESOURCES) {
-    for (let length = 0; length <= 3; length += 1) {
-      for (const path of pathsOf(resource, length)) {
-        if (askAll(path)) toExtend.push(path);
+function* neighbourhood(pattern: readonly string[]): Generator<readonly string[]> {
+  for (const path of instances(pattern)) {
+    yield path;
+    yield path.slice(0, -1);
+    for (const segment of WALK_SEGMENTS) yield [...path, segment];
+    for (let index = 1; index < path.length; index += 1) {
+      for (const segment of WALK_SEGMENTS) {
+        yield [...path.slice(0, index), segment, ...path.slice(index + 1)];
       }
     }
   }
-  // Each answered path, extended by up to two segments; what answers is extended in turn.
-  const extended = new Set<string>();
-  for (let index = 0; index < toExtend.length; index += 1) {
-    const base = toExtend[index];
-    if (base === undefined || extended.has(base.join("/"))) continue;
-    extended.add(base.join("/"));
-    for (const first of WALK_SEGMENTS) {
-      const one = [...base, first];
-      if (askAll(one)) toExtend.push(one);
-      for (const second of WALK_SEGMENTS) {
-        const two = [...one, second];
-        if (askAll(two)) toExtend.push(two);
-      }
+}
+
+/**
+ * Every answer `router` gives under the table's resources, in a stable order: method, then path.
+ * The first step asks every method of every path of up to {@link FULL_DEPTH} segments after the
+ * resource, built from the vocabulary; the second, the neighbourhood of each of `patterns`.
+ */
+export function walkAnswers(
+  router: WalkedRouter,
+  patterns: readonly (readonly string[])[]
+): WalkedAnswer[] {
+  const answers = new Map<string, WalkedAnswer>();
+  const asked = new Set<string>();
+  const ask = (path: readonly string[], remember: boolean): void => {
+    for (const method of WALK_METHODS) {
+      const key = `${method} /${path.join("/")}`;
+      if (answers.has(key) || asked.has(key)) continue;
+      if (remember) asked.add(key);
+      const answer = kept(router(path, method));
+      if (answer !== null) answers.set(key, { method, path, answer });
+    }
+  };
+  for (const resource of TABLE_RESOURCES) {
+    for (let length = 0; length <= FULL_DEPTH; length += 1) {
+      // Each path once by construction: nothing to remember.
+      for (const path of pathsOf(resource, length)) ask(path, false);
+    }
+  }
+  for (const pattern of patterns) {
+    for (const path of neighbourhood(pattern)) {
+      if (path.length > 0) ask(path, true);
     }
   }
   return [...answers.values()].sort((a, b) =>
