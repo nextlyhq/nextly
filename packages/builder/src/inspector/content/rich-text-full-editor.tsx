@@ -416,11 +416,15 @@ function FullEditorToolbar({
   );
   const offersColours = useOffersWordColours();
   const custom = useCustomWordColours();
-  const actions = FULL_EDITOR_ACTIONS.filter(
-    action =>
+  // Each drawn only where pressing it does something, as on the canvas: the
+  // editor has the verb behind it.
+  const actions = FULL_EDITOR_ACTIONS.filter(action => {
+    if (action === "wordStyle") return session?.wordStyle !== undefined;
+    return (
       !isWordColourAction(action) ||
       (offersColours && session?.setStyle !== undefined)
-  );
+    );
+  });
   // The one button Tab reaches; the arrows move it.
   const [stop, setStop] = React.useState(0);
   const disabled = session === null;
