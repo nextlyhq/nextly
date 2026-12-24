@@ -139,3 +139,22 @@ export {
   type LimitStoreContractCase,
   type LimitStorePair,
 } from "./domains/limits/limit-store-contract";
+
+/**
+ * The REST operations table and the OpenAPI document built from it. @internal Not a runtime API:
+ * exported here for the repository's own scripts (the documentation's endpoint list is generated
+ * from the document), and its shape may change while the document is completed.
+ */
+export {
+  buildOpenApiDocument,
+  type OpenApiDocument,
+  type OpenApiDocumentOptions,
+} from "./api/rest-operations/openapi";
+export type {
+  RestAuth,
+  RestEnvelope,
+  RestOperation,
+  RestStability,
+  RestVerb,
+} from "./api/rest-operations/operation";
+export { REST_OPERATIONS } from "./api/rest-operations/table";
