@@ -1014,8 +1014,10 @@ export class SingleQueryService extends BaseService {
         : undefined;
     // The shared part's pending change concerns every language, so each
     // language's editor read says whether there is one.
+    // Told only on a translated Single: an untranslated one has no shared part to publish apart
+    // from a language, so it has no shared changes to wait or to be discarded.
     const withSharedSignal = (document: SingleDocument): SingleDocument =>
-      parts
+      parts && singleMeta.localized === true
         ? {
             ...document,
             _sharedChangesPending: parts.shared !== undefined,

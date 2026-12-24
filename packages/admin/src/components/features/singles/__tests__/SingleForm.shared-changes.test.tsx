@@ -15,6 +15,8 @@ const hooks = vi.hoisted(() => ({
   viewing: null as unknown,
   /** Whether a field reports work the form's values do not hold. */
   fieldWork: false,
+  /** The update answer in the language on screen. */
+  updateAnswer: "allowed" as "allowed" | "refused",
 }));
 
 vi.mock(
@@ -53,7 +55,7 @@ vi.mock("@admin/hooks/queries/useDocumentLock", () => ({
 }));
 vi.mock("@admin/hooks/useUpdateAnswer", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/hooks/useUpdateAnswer")>()),
-  useUpdateAnswer: () => "allowed",
+  useUpdateAnswer: () => hooks.updateAnswer,
 }));
 vi.mock(
   "@admin/components/features/versions/viewed-version-host",
@@ -120,6 +122,7 @@ const renderEditor = () =>
 beforeEach(() => {
   hooks.viewing = null;
   hooks.fieldWork = false;
+  hooks.updateAnswer = "allowed";
   window.localStorage.clear();
 });
 
@@ -128,6 +131,13 @@ describe("the Single editor's offer to discard shared changes", () => {
     renderEditor();
     expect(screen.getByText(NOTICE)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: ACTION })).toBeInTheDocument();
+  });
+
+  // The discard names the language on screen, so it is judged there.
+  it("holds the discard from a person who may not update the language on screen", () => {
+    hooks.updateAnswer = "refused";
+    renderEditor();
+    expect(screen.queryByRole("button", { name: ACTION })).toBeNull();
   });
 
   it("holds the discard while a past version is on screen, still saying the changes wait", () => {

@@ -18,6 +18,10 @@ const hooks = vi.hoisted(() => ({
   viewing: null as unknown,
   /** Whether a field reports work the form's values do not hold. */
   fieldWork: false,
+  /** The update answer in the language on screen. */
+  updateAnswer: "allowed" as "allowed" | "refused",
+  /** Whether the person may update the default language, as a request naming none is judged. */
+  defaultLanguageUpdate: true,
   discard: vi.fn(),
 }));
 
@@ -36,11 +40,11 @@ vi.mock("../../PreviewMode/PreviewPanes", () => ({
 }));
 vi.mock("@admin/hooks/useUpdateAnswer", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/hooks/useUpdateAnswer")>()),
-  useUpdateAnswer: () => "allowed",
+  useUpdateAnswer: () => hooks.updateAnswer,
 }));
 vi.mock("@admin/hooks/useCanRequest", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/hooks/useCanRequest")>()),
-  useCanRequest: () => true,
+  useCanRequest: () => hooks.defaultLanguageUpdate,
 }));
 vi.mock("../UnsavedWorkContext", async importOriginal => {
   const real = await importOriginal<typeof import("../UnsavedWorkContext")>();
@@ -113,6 +117,8 @@ const pastVersion = {
 beforeEach(() => {
   hooks.viewing = null;
   hooks.fieldWork = false;
+  hooks.updateAnswer = "allowed";
+  hooks.defaultLanguageUpdate = true;
 });
 
 describe("the entry editor's offer to discard shared changes", () => {
@@ -120,6 +126,19 @@ describe("the entry editor's offer to discard shared changes", () => {
     render(<EntryForm collection={collection} entry={entry} mode="edit" />);
     expect(screen.getByText(NOTICE)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: ACTION })).toBeInTheDocument();
+  });
+
+  // Broken by judging the discard in the default language: it names the language on screen.
+  it("offers the discard to a person who may update the language on screen, not the default", () => {
+    hooks.defaultLanguageUpdate = false;
+    render(<EntryForm collection={collection} entry={entry} mode="edit" />);
+    expect(screen.getByRole("button", { name: ACTION })).toBeInTheDocument();
+  });
+
+  it("holds the discard from a person who may update the default language, not the one on screen", () => {
+    hooks.updateAnswer = "refused";
+    render(<EntryForm collection={collection} entry={entry} mode="edit" />);
+    expect(screen.queryByRole("button", { name: ACTION })).toBeNull();
   });
 
   it("holds the discard while a past version is on screen, still saying the changes wait", () => {

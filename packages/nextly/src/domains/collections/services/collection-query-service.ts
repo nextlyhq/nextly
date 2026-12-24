@@ -6002,7 +6002,15 @@ export class CollectionQueryService extends BaseService {
           draftsKeptByPart() && draftLocale !== SHARED_DRAFT_SLOT
             ? await findPartDrafts(draftRepo, draftRef, draftLocale)
             : undefined;
-        if (parts) sharedChangesPending = parts.shared !== undefined;
+        // Told only on a translated entry: an untranslated one has no shared part to publish apart
+        // from a language, so it has no shared changes to wait or to be discarded, though per-language
+        // storage still keeps its pending values in a shared draft.
+        if (
+          parts &&
+          (collection as { localized?: boolean }).localized === true
+        ) {
+          sharedChangesPending = parts.shared !== undefined;
+        }
         // A structured field's held share is laid over the entry as this
         // read assembled it, in the language it reads.
         const workingDraft = parts

@@ -1154,7 +1154,9 @@ export function EntryForm({
     onOffer: onSharedDiscardOffer,
     document: mode === "edit" ? entry : null,
     language: editingLanguage,
-    mayDiscard: canSave && !editsHeld && !lock.readOnly,
+    // Judged in the language on screen, which the discard names (`editsHeld` holds it where that
+    // language's update is refused), as the editor's own saves are.
+    mayDiscard: !editsHeld && !lock.readOnly,
     unsaved: hasUnsavedWork,
     discard: {
       scope: entry?.id
