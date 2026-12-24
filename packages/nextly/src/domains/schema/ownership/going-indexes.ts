@@ -18,11 +18,18 @@
  *   an index where the history does not record it (`holdsGeneratedDrop`, `going-index-drops.ts`).
  *   Exact text, compared whole: nothing is parsed.
  *
+ * An earlier pending file of the same run counts for a later one where it is the generator's text,
+ * unedited, and its snapshot records that it drops the index first (`FileHistory.droppedEarlier`):
+ * judged from its hash and that record, never its SQL, it drops the index before any later file
+ * runs, or the run stops there. So a column a companion file the generator writes beside its main
+ * file drops (turning translation on) runs in the same run as the main file that drops the index.
+ *
  * Anything else that removes such a column on SQLite is refused before the run's first file: a file
  * written or edited by hand, even a correct one, a dialect's own variant (which has no hash), and a
- * generated file written where no database holding the index could be read. An earlier file of the
- * same run that drops the index does not count: it has not run, and is not judged by its SQL. Once
- * the history records it applied, the database no longer holds the index, and nothing is asked.
+ * generated file written where no database holding the index could be read. Any other earlier file
+ * of the same run that drops the index does not count: it has not run, and is not judged by its
+ * SQL. Once the history records it applied, the database no longer holds the index, and nothing is
+ * asked.
  *
  * SQLite names an index once for the whole database, so a file's drop of an index by name reaches
  * an index of that name wherever it stands. The snapshot records, for each index the file drops
@@ -183,6 +190,11 @@ export interface FileHistory {
    * stood (`SnapshotFile.goingIndexDrops`); none where it records none.
    */
   drops?: readonly GoingIndexDrop[];
+  /**
+   * The drops recorded by the run's pending files before this one that are the generator's text,
+   * unedited: each of those indexes is gone before this file runs. None where there are none.
+   */
+  droppedEarlier?: readonly GoingIndexDrop[];
 }
 
 /**
@@ -199,11 +211,29 @@ export function unhandledGoingIndexes(args: {
 }): GoingWithColumn[] {
   if (args.dialect !== "sqlite") return [];
   const { history } = args;
-  if (history?.generated !== true) return [...args.going];
-  return args.going.filter(
+  // An earlier generated file of the run drops these first, as its snapshot records.
+  const left = args.going.filter(
+    index => !droppedBy(history?.droppedEarlier ?? [], index)
+  );
+  if (history?.generated !== true) return left;
+  return left.filter(
     index =>
       !recordedIn(history.before, index) &&
       !holdsGeneratedDrop(args.statements, "sqlite", index.table, index)
+  );
+}
+
+/** Whether `drops` holds the drop of `index`: its name, on its table and its one column. */
+function droppedBy(
+  drops: readonly GoingIndexDrop[],
+  index: GoingWithColumn
+): boolean {
+  return drops.some(
+    drop =>
+      fold(drop.table) === fold(index.table) &&
+      fold(drop.index) === fold(index.name) &&
+      index.columns.length === 1 &&
+      fold(drop.column) === fold(index.columns[0] ?? "")
   );
 }
 
@@ -229,7 +259,7 @@ export function refuseUnhandledGoingIndexes(args: {
     unhandled,
     `${args.entity}: removing its column ${describeGoingWith(unhandled)}, and SQLite cannot drop a column while an index stands on it, so nothing was changed. ` +
       `Only a file \`nextly migrate:create\` wrote, unedited, is trusted to drop the index first, and ${why}. ` +
-      "An earlier file of this run that drops the index counts only once it has been applied (`nextly migrate --step 1`). " +
+      "An earlier file of this run that drops the index counts only where `nextly migrate:create` wrote it, unedited, to drop that index, or once it has been applied (`nextly migrate --step 1`). " +
       "Write the file again with `nextly migrate:create` where it can read a database that holds the index, or restore it to the text `nextly migrate:create` wrote."
   );
 }
@@ -355,16 +385,21 @@ export async function runFileHistories<
 ): Promise<Map<F, FileHistory>> {
   const histories = new Map<F, FileHistory>();
   let before: NextlySchemaSnapshot | null = null;
+  // The drops recorded by the pending generated files so far, which run before the next file.
+  const earlier: GoingIndexDrop[] = [];
   for (const file of files) {
     const target = await snapshotOf(file.name);
     if (runs.has(file)) {
+      const generated = isGeneratedText(file.content, target?.migrationHash);
       histories.set(file, {
-        generated: isGeneratedText(file.content, target?.migrationHash),
+        generated,
         before,
         // The file's own snapshot says which indexes it drops first, whatever its text now is: an
         // edited file still holds the drop, and the check of where it reaches only refuses.
         drops: target?.goingIndexDrops,
+        droppedEarlier: earlier.length > 0 ? [...earlier] : undefined,
       });
+      if (generated) earlier.push(...(target?.goingIndexDrops ?? []));
     }
     before = target?.snapshot ?? before;
   }

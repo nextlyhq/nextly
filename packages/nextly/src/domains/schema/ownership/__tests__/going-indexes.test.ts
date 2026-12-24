@@ -377,6 +377,77 @@ describe("runFileHistories: what the history says of each file of a run", () => 
     });
   });
 
+  it("counts, for a later file, an earlier pending file that is the generator's text and records the drop, as a companion file the generator writes after its main file", async () => {
+    // `b` is the generator's main file, which records the drop; `c`, written beside it with no
+    // snapshot of its own, drops the column.
+    const main = file("b_translate");
+    const companion = file("c_translate_enable");
+    const drops = [{ table: TABLE, index: INDEX, column: "code" }];
+    const snapshots: Record<
+      string,
+      {
+        snapshot: NextlySchemaSnapshot;
+        migrationHash: string;
+        goingIndexDrops?: typeof drops;
+      } | null
+    > = {
+      a: { snapshot: snapshot(false), migrationHash: "applied" },
+      b_translate: {
+        snapshot: snapshot(false),
+        migrationHash: computeMigrationHash(main.content),
+        goingIndexDrops: drops,
+      },
+      c_translate_enable: null,
+    };
+    const histories = await runFileHistories(
+      [file("a"), main, companion],
+      new Set([main, companion]),
+      name => Promise.resolve(snapshots[name] ?? null)
+    );
+
+    expect(unhandled([DROP_COLUMN], histories.get(companion))).toEqual([]);
+    // The main file is judged on its own, as before.
+    expect(histories.get(main)?.droppedEarlier).toBeUndefined();
+  });
+
+  it("does not count an earlier pending file's recorded drop where that file is not the generator's text", async () => {
+    const main = file("b_translate", "-- edited by hand");
+    const companion = file("c_translate_enable");
+    const histories = await runFileHistories(
+      [main, companion],
+      new Set([main, companion]),
+      name =>
+        Promise.resolve(
+          name === "b_translate"
+            ? {
+                snapshot: snapshot(false),
+                migrationHash: computeMigrationHash("-- as written"),
+                goingIndexDrops: [
+                  { table: TABLE, index: INDEX, column: "code" },
+                ],
+              }
+            : null
+        )
+    );
+
+    expect(unhandled([DROP_COLUMN], histories.get(companion))).toEqual([INDEX]);
+  });
+
+  it("does not count an earlier recorded drop of another index, or of that index on another column", async () => {
+    for (const drop of [
+      { table: TABLE, index: "idx_other", column: "code" },
+      { table: TABLE, index: INDEX, column: "title" },
+    ]) {
+      expect(
+        unhandled([DROP_COLUMN], {
+          generated: false,
+          before: snapshot(false),
+          droppedEarlier: [drop],
+        })
+      ).toEqual([INDEX]);
+    }
+  });
+
   it("carries the indexes each pending file's own snapshot records it drops before their column", async () => {
     const removing = file("b_remove_code");
     const drops = [{ table: TABLE, index: INDEX, column: "code" }];

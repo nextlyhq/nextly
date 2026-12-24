@@ -135,6 +135,11 @@ const withIndex = (index: {
     },
   });
 const single = withIndex({ name: INDEX, columns: ["code"] });
+/**
+ * On `code` alone, under a name of the plugin's own, as its DDL makes one (its schema may declare
+ * only names of Nextly's form): a name the schema diff never drops itself.
+ */
+const LOOKUP = "dpg_code_lookup";
 const composite = withIndex({ name: COMPOSITE, columns: ["code", "rank"] });
 const keyed = withIndex({ name: UNIQUE, columns: ["code"], unique: true });
 
@@ -284,40 +289,68 @@ describeEachDialect(
         { promptChannel: "terminal" }
       );
 
-    it("a push takes the index with the field it alone stands on", async () => {
-      const url = await databaseFor(dialect);
-      vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${TABLE}.code`);
-      await boot(url, [single]);
-      // The control: the push made the index, recorded as the plugin's.
-      expect((await shapeOf(url)).indexes).toContain(INDEX);
+    /**
+     * The plugin's index on `code`: made by its schema hook under a name of the form Nextly gives
+     * its own, or by its DDL under a name of its own, and recorded as the plugin's either way.
+     */
+    const NAMINGS = [
+      {
+        naming: "a name of Nextly's form",
+        index: INDEX,
+        build: (url: string) => boot(url, [single]),
+      },
+      {
+        naming: "a name of the plugin's own",
+        index: LOOKUP,
+        build: async (url: string) => {
+          await boot(url, []);
+          await buildPluginIndex(url, LOOKUP, `(${q("code")})`);
+        },
+      },
+    ];
 
-      await boot(url, []);
-      const pushed = await push(false);
+    it.each(NAMINGS)(
+      "a push takes the index with the field it alone stands on, under $naming",
+      async ({ build, index }) => {
+        const url = await databaseFor(dialect);
+        vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${TABLE}.code`);
+        await build(url);
+        // The control: the push made the index, recorded as the plugin's.
+        expect((await shapeOf(url)).indexes).toContain(index);
 
-      expect(pushed.success, JSON.stringify(pushed)).toBe(true);
-      const after = await shapeOf(url);
-      expect(after.columns).not.toContain("code");
-      expect(after.columns).toContain("rank");
-      expect(after.indexes).not.toContain(INDEX);
-    }, 120_000);
+        await boot(url, []);
+        const pushed = await push(false);
 
-    it("a push names the index beside the field's column in its data-loss question, before any consent", async () => {
-      const url = await databaseFor(dialect);
-      await boot(url, [single]);
-      const before = await shapeOf(url);
-      expect(before.indexes).toContain(INDEX);
+        expect(pushed.success, JSON.stringify(pushed)).toBe(true);
+        const after = await shapeOf(url);
+        expect(after.columns).not.toContain("code");
+        expect(after.columns).toContain("rank");
+        expect(after.indexes).not.toContain(index);
+      },
+      120_000
+    );
 
-      // No consent given, and no one to ask: the question is refused with what it asked about.
-      await boot(url, []);
-      const pushed = await push(false);
+    it.each(NAMINGS)(
+      "a push names the index beside the field's column in its data-loss question, before any consent, under $naming",
+      async ({ build, index }) => {
+        const url = await databaseFor(dialect);
+        await build(url);
+        const before = await shapeOf(url);
+        expect(before.indexes).toContain(index);
 
-      expect(pushed.success).toBe(false);
-      const said = pushed.success ? "" : pushed.error.message;
-      expect(said).toContain(
-        `also removes the index "${INDEX}" that the plugin "${PLUGIN}" added to ${TABLE}, whose plugin is no longer in the configuration`
-      );
-      expect(await shapeOf(url)).toEqual(before);
-    }, 120_000);
+        // No consent given, and no one to ask: the question is refused with what it asked about.
+        await boot(url, []);
+        const pushed = await push(false);
+
+        expect(pushed.success).toBe(false);
+        const said = pushed.success ? "" : pushed.error.message;
+        expect(said).toContain(
+          `also removes the index "${index}" that the plugin "${PLUGIN}" added to ${TABLE}, whose plugin is no longer in the configuration`
+        );
+        expect(await shapeOf(url)).toEqual(before);
+      },
+      120_000
+    );
 
     /** The collection with `code` renamed to `renamed`, a rename the push asks about. */
     const renamedSchema = {

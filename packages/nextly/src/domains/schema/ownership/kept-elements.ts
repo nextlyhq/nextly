@@ -45,13 +45,13 @@ import type {
   TableSpec,
 } from "../pipeline/diff/types";
 
+import type { GoingWithColumn } from "./going-indexes";
 import {
   assertNoOwnerChange,
   ELEMENT_NOUNS,
   ownerRecordKey,
   type OwnerRecord,
 } from "./owner-registry";
-import type { GoingWithColumn } from "./going-indexes";
 import { standsOnRemovedColumnAlone } from "./removed-elements";
 
 /** The kinds of element one owner can add to another's table. */
@@ -589,6 +589,61 @@ export function indexesGoingWithDrops(input: {
       },
     ];
   });
+}
+
+/**
+ * `operations` with a drop of each index of a plugin no longer in the configuration that goes with
+ * a column the push drops (`goesWithDroppedColumns`) where the plan has none. The diff drops only
+ * an index named in the form Nextly names its own (`isManagedIndexName`), and a plugin names its
+ * indexes as it likes. Each drop goes just before its table's first column drop, where the diff puts
+ * an index drop whose column it drops, since SQLite refuses to drop a column an index stands on. So
+ * every index that goes with its column is dropped first, and named in the push's data-loss question
+ * (`indexesGoingWithDrops`). None where the push read no owner record.
+ */
+export function withGoingIndexDrops(input: {
+  operations: readonly Operation[];
+  owners: Pick<PushElementOwners, "rows" | "declaring"> | undefined;
+  live: NextlySchemaSnapshot;
+}): Operation[] {
+  const out = [...input.operations];
+  if (input.owners === undefined) return out;
+  const live = byName(input.live);
+  const dropped = droppedColumnsOf(input.operations);
+  for (const element of removedOwnersElements(
+    input.owners.rows,
+    input.owners.declaring
+  )) {
+    if (element.kind !== "index") continue;
+    const table = element.table.toLowerCase();
+    const liveTable = live.get(table);
+    const liveIndex = liveTable?.indexes?.find(
+      each => each.name === element.name
+    );
+    const planned = out.some(
+      op =>
+        op.type === "drop_index" &&
+        op.tableName.toLowerCase() === table &&
+        op.index.name === element.name
+    );
+    if (
+      liveIndex === undefined ||
+      planned ||
+      !goesWithDroppedColumns(liveTable, element.name, dropped.get(table))
+    ) {
+      continue;
+    }
+    const at = out.findIndex(
+      op => op.type === "drop_column" && op.tableName.toLowerCase() === table
+    );
+    const column = out[at];
+    if (column?.type !== "drop_column") continue;
+    out.splice(at, 0, {
+      type: "drop_index",
+      tableName: column.tableName,
+      index: liveIndex,
+    });
+  }
+  return out;
 }
 
 /** The columns `operations` drop, lower-cased, by lower-cased table. */

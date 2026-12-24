@@ -80,6 +80,7 @@ import {
   pushElementOwners,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
+  withGoingIndexDrops,
   withKeptElements,
 } from "../ownership/kept-elements";
 import {
@@ -1276,7 +1277,14 @@ export class PushSchemaPipeline {
           desiredSnapshot: snapshotBeforeRenames,
           planned: diffed,
         });
-        const allOperations = [...diffed, ...switches.ops];
+        // With the drop of each removed plugin's index that goes with a column the push drops, which
+        // the diff plans only for a name of Nextly's form (`withGoingIndexDrops`): it is dropped
+        // before its column, and the push's question names it.
+        const allOperations = withGoingIndexDrops({
+          operations: [...diffed, ...switches.ops],
+          owners: elementOwners,
+          live: liveSnapshot,
+        });
 
         // A UI save owns only the entity being edited. An operation targeting a code-first or
         // plugin-owned table is dropped here, BEFORE anything reads the operation set, because those

@@ -18,6 +18,7 @@ import {
   ownerRowsToRecord,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
+  withGoingIndexDrops,
   withKeptElements,
   type KeptElement,
 } from "../kept-elements";
@@ -553,6 +554,96 @@ describe("refuseChangesToKeptElements, by operation", () => {
         live,
       })
     ).not.toThrow();
+  });
+});
+
+describe("withGoingIndexDrops", () => {
+  // A removed plugin's index on the app's `code` alone, under a name of the plugin's own, which the
+  // diff never drops itself; the push drops `code`.
+  const code = { name: "code", type: "integer", nullable: true };
+  const lookup = {
+    name: "plugin_code_lookup",
+    columns: ["code"],
+    unique: false,
+  };
+  const liveWithLookup: NextlySchemaSnapshot = {
+    tables: [{ name: POSTS, columns: [headline, code], indexes: [lookup] }],
+  };
+  const dropCode = {
+    type: "drop_column",
+    tableName: POSTS,
+    columnName: "code",
+  } as Operation;
+  const addColumn = {
+    type: "add_column",
+    tableName: POSTS,
+    column: { name: "extra", type: "text", nullable: true },
+  } as Operation;
+  const gone = {
+    rows: [row("@t/gone", "index", lookup.name)],
+    declaring: new Set(["app"]),
+  };
+
+  it("drops the index just before its table's first column drop, where the diff planned none", () => {
+    const operations = withGoingIndexDrops({
+      operations: [addColumn, dropCode],
+      owners: gone,
+      live: liveWithLookup,
+    });
+
+    expect(operations).toEqual([
+      addColumn,
+      { type: "drop_index", tableName: POSTS, index: lookup },
+      dropCode,
+    ]);
+  });
+
+  it("adds nothing where the diff drops it already, the column stays, the plugin is still configured, or no record was read", () => {
+    const planned = [
+      { type: "drop_index", tableName: POSTS, index: lookup } as Operation,
+      dropCode,
+    ];
+    expect(
+      withGoingIndexDrops({
+        operations: planned,
+        owners: gone,
+        live: liveWithLookup,
+      })
+    ).toEqual(planned);
+    expect(
+      withGoingIndexDrops({
+        operations: [addColumn],
+        owners: gone,
+        live: liveWithLookup,
+      })
+    ).toEqual([addColumn]);
+    expect(
+      withGoingIndexDrops({
+        operations: [dropCode],
+        owners: { ...gone, declaring: new Set(["app", "@t/gone"]) },
+        live: liveWithLookup,
+      })
+    ).toEqual([dropCode]);
+    expect(
+      withGoingIndexDrops({
+        operations: [dropCode],
+        owners: undefined,
+        live: liveWithLookup,
+      })
+    ).toEqual([dropCode]);
+  });
+
+  it("adds nothing for an index that also stands on a column the push keeps", () => {
+    const wide = { ...lookup, columns: ["code", "headline"] };
+    expect(
+      withGoingIndexDrops({
+        operations: [dropCode],
+        owners: gone,
+        live: {
+          tables: [{ name: POSTS, columns: [headline, code], indexes: [wide] }],
+        },
+      })
+    ).toEqual([dropCode]);
   });
 });
 

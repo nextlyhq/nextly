@@ -603,8 +603,15 @@ describe.each(getConfiguredTestDialects())(
       return { code, said: said.join("\n") };
     }
 
-    /** `nextly migrate` with `config`: its exit code and what it said. */
-    async function migrate(config: unknown, step?: number) {
+    /**
+     * `nextly migrate` with `config`: its exit code and what it said. `backupConfirmed` is the
+     * operator's `--backup-confirmed`, which lets the earlier layout's data step run.
+     */
+    async function migrate(
+      config: unknown,
+      step?: number,
+      backupConfirmed = false
+    ) {
       state.config = config;
       tick();
       const { context, said } = command();
@@ -614,6 +621,7 @@ describe.each(getConfiguredTestDialects())(
             cwd: state.dir,
             ...CONSENT,
             ...(step === undefined ? {} : { step }),
+            ...(backupConfirmed ? { backupConfirmed: true } : {}),
           },
           context
         )
@@ -1866,7 +1874,7 @@ describe.each(getConfiguredTestDialects())(
       _resetPerLanguageStorage();
     });
 
-    it("migrate:create turns translation on where it moves a field's column a removed plugin's index stands on, dropping the index first on SQLite", async () => {
+    it("migrate:create and nextly migrate turn translation on where it moves a field's column a removed plugin's index stands on, dropping the index first on SQLite", async () => {
       setPerLanguageStorage(false);
       const url = await emptyDatabase();
       use(url);
@@ -1903,6 +1911,16 @@ describe.each(getConfiguredTestDialects())(
         // PostgreSQL and MySQL drop the index with its column: the files name it nowhere.
         expect(up).not.toContain(INDEX);
       }
+
+      // And `nextly migrate` runs them as written, in one run, with the backup confirmed that the
+      // earlier layout's data step asks for: the column's drop is a later file's than the index's,
+      // which the earlier file's own record vouches for.
+      const ran = await migrate(translated, undefined, true);
+      expect(ran.said).not.toContain("FOREIGN_ELEMENT_REMOVED");
+      expect(ran.code, ran.said).toBe(undefined);
+      const after = await shapeOf(url, TABLE);
+      expect(after.columns, ran.said).not.toContain("code");
+      expect(after.indexes, ran.said).not.toContain(INDEX);
       _resetPerLanguageStorage();
     });
 
