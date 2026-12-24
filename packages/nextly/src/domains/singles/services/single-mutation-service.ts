@@ -392,7 +392,8 @@ import {
   proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
   rewriteChangesShared,
-  rewriteCopyStanding,
+  rewriteDocuments,
+  type RewriteDocuments,
   rewriteShownIn,
   type RewriteCopiesDecided,
   type RewriteLiveShared,
@@ -10462,40 +10463,33 @@ export class SingleMutationService extends BaseService {
             refusal: args.sharedRewrite.refusal,
           })
         : null;
+    let keys: ReturnType<typeof partKeysOf> | undefined;
     // Each other language showing a shared rewrite is asked its field rules of the copy as it is
-    // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`.
-    const liveIn = new Map<string, Promise<Record<string, unknown>>>();
-    const liveDocumentIn = (locale: string) => {
-      const read =
-        liveIn.get(locale) ??
+    // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`. Each
+    // copy's own rules read it over its own document (`rewriteDocuments`).
+    const documents = rewriteDocuments({
+      decided,
+      live: liveBefore.document,
+      read: locale =>
         this.rewriteLiveSingle(
           tx,
           { ...args, translatedIn: locale },
           entryId
-        ).then(live => live.document);
-      liveIn.set(locale, read);
-      return read;
-    };
-    let keys: ReturnType<typeof partKeysOf> | undefined;
+        ).then(live => live.document),
+    });
     await judgeRewriteCopies(decided, (copy, value, current) =>
       judgeRewrittenCopy({
         languages: judgedIn,
         copy,
-        // Over the copy's own document in its language (`rewriteCopyStanding`).
-        own: async () =>
+        own: () =>
           this.assertSingleRewriteAllowed(tx, args, entryId, {
             copy,
             value,
             current,
-            standing: await rewriteCopyStanding({
-              copy,
-              decided,
-              live: liveBefore.document,
-              liveIn: liveDocumentIn,
-            }),
+            documents,
           }),
         shownIn: async locale => {
-          const read = liveDocumentIn(locale);
+          const read = documents.liveIn(locale);
           keys ??= partKeysOf(singleMeta.fields, {
             executor: tx.getDrizzle(),
           });
@@ -10788,8 +10782,8 @@ export class SingleMutationService extends BaseService {
       copy: FieldRewriteCopy;
       value: unknown;
       current: unknown;
-      /** The copy's own document, which its rules read the new value over. */
-      standing?: Record<string, unknown>;
+      /** Where the copy's own document is read, which its rules read the new value over. */
+      documents: RewriteDocuments;
     }
   ): Promise<void> {
     const { singleMeta, field, call, companion } = args;
@@ -10797,7 +10791,12 @@ export class SingleMutationService extends BaseService {
     const slug = singleMeta.slug;
     const fields = singleMeta.fields;
     const written = singleRewritePayload(fields, field, value);
-    await this.refuseSingleRewriteByFieldRules(tx, args, entryId, judged);
+    await this.refuseSingleRewriteByFieldRules(tx, args, entryId, {
+      copy,
+      value,
+      current: judged.current,
+      standing: await judged.documents.standing(copy),
+    });
     const defaultLocale = this.localization?.defaultLocale ?? null;
     const issues = await validateEntryData(
       relationshipValidationView({ [field]: written }, fields),

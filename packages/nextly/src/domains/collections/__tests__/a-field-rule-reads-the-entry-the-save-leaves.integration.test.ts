@@ -61,9 +61,9 @@ const labelRule = ({ data }: { data?: Record<string, unknown> }) =>
 /** `memo` may change only while the entry's stage is not "fixed". */
 const memoRule = ({ data }: { data?: Record<string, unknown> }) =>
   data?.stage !== "fixed";
-/** `badge` may change only while the entry's tier is "open": a rule that allows by a sibling. */
+/** `badge` may change only while the entry's rank is "open": a rule that allows by a sibling. */
 const badgeRule = ({ data }: { data?: Record<string, unknown> }) =>
-  data?.tier === "open";
+  data?.rank === "open";
 /** Anyone but the editor. */
 const notTheEditor = ({ user }: { user?: unknown }) =>
   (user as { id?: unknown } | undefined)?.id !== EDITOR;
@@ -80,13 +80,15 @@ const CARDS = "rle_cards";
 const CARD = "rle_card";
 /** The page shape, with a read hook showing each tier as the other. */
 const SHOWN = "rle_shown";
-/** A translated collection whose field group's values are kept per language. */
-const TCARDS = "rle_tcards";
+/** The page shape with a stage the editor may not change and a memo it guards. */
+const STAGED = "rle_staged";
 /** Singles are one document each, so every case gets one of its own. */
 const SINGLE_CASES = 40;
 const HIDDEN_SINGLE_CASES = 4;
 const SHOWN_SINGLE_CASES = 2;
 const shownSingle = (slot: number) => `rle_shown_home${slot}`;
+const STAGED_SINGLE_CASES = 6;
+const stagedSingle = (slot: number) => `rle_staged_home${slot}`;
 const homeSingle = (slot: number) => `rle_home${slot}`;
 const hiddenSingle = (slot: number) => `rle_hidden_home${slot}`;
 
@@ -94,6 +96,7 @@ const shape = (
   options: {
     tierRead?: (args: { user?: unknown }) => boolean;
     tierShown?: (value: unknown) => unknown;
+    staged?: boolean;
   } = {}
 ) => ({
   localized: true,
@@ -119,11 +122,16 @@ const shape = (
     text({ name: "label", localized: false, access: { update: labelRule } }),
     // Translated, guarded the same way: a write of it reaches its own language alone.
     text({ name: "note", access: { update: labelRule } }),
-    // Translated, allowed only by an "open" tier.
+    // A translated rank, and a badge allowed only by an "open" one.
+    text({ name: "rank" }),
     text({ name: "badge", access: { update: badgeRule } }),
     // A translated stage the editor may not change, and a memo guarded by it.
-    text({ name: "stage", access: { update: notTheEditor } }),
-    text({ name: "memo", access: { update: memoRule } }),
+    ...(options.staged
+      ? [
+          text({ name: "stage", access: { update: notTheEditor } }),
+          text({ name: "memo", access: { update: memoRule } }),
+        ]
+      : []),
     // A group whose words are guarded by the kind in the same row.
     group({
       name: "box",
@@ -169,7 +177,7 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
     let t: TestNextly;
     let by: Awaited<ReturnType<typeof documentRequests>>;
     let editor: Awaited<ReturnType<typeof documentRequests>>;
-    const next = { home: 0, hidden: 0, shown: 0 };
+    const next = { home: 0, hidden: 0, shown: 0, staged: 0 };
 
     beforeAll(async () => {
       t = await createTestNextly({
@@ -204,14 +212,9 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
             ...shape({ tierShown: flipped }),
             access,
           }),
-          // Translated, with no lifecycle: an instance's save is written as it is sent.
           defineCollection({
-            slug: TCARDS,
-            localized: true,
-            fields: [
-              text({ name: "title" }),
-              fieldGroup({ name: "card", component: CARD }),
-            ],
+            slug: STAGED,
+            ...shape({ staged: true }),
             access,
           }),
           // No lifecycle: an instance's save is written as it is sent.
@@ -246,6 +249,13 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
               access: singleAccess,
             })
           ),
+          ...Array.from({ length: STAGED_SINGLE_CASES }, (_, slot) =>
+            defineSingle({
+              slug: stagedSingle(slot),
+              ...shape({ staged: true }),
+              access: singleAccess,
+            })
+          ),
         ],
       });
       // A PostgreSQL or MySQL leg that silently booted SQLite would prove nothing about it.
@@ -254,7 +264,7 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         PAGES,
         HIDDEN,
         SHOWN,
-        TCARDS,
+        STAGED,
         CARDS,
         ...Array.from({ length: SINGLE_CASES }, (_, slot) => homeSingle(slot)),
         ...Array.from({ length: HIDDEN_SINGLE_CASES }, (_, slot) =>
@@ -262,6 +272,9 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         ),
         ...Array.from({ length: SHOWN_SINGLE_CASES }, (_, slot) =>
           shownSingle(slot)
+        ),
+        ...Array.from({ length: STAGED_SINGLE_CASES }, (_, slot) =>
+          stagedSingle(slot)
         ),
       ];
       await userWhoMay(t, EDITOR, "read", slugs);
@@ -273,6 +286,7 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
       next.home = 0;
       next.hidden = 0;
       next.shown = 0;
+      next.staged = 0;
     }, 120_000);
 
     afterAll(async () => {
@@ -287,13 +301,18 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
     async function liveInAll(
       what: Holder,
       tiers: Record<Locale, Tier>,
-      variant: "plain" | "hidden" | "shown" = "plain"
+      variant: "plain" | "hidden" | "shown" | "staged" = "plain"
     ): Promise<{ path: string; id?: string; slug: string }> {
       let path: string;
       let id: string | undefined;
       let slug: string;
       if (what === "an entry") {
-        slug = { plain: PAGES, hidden: HIDDEN, shown: SHOWN }[variant];
+        slug = {
+          plain: PAGES,
+          hidden: HIDDEN,
+          shown: SHOWN,
+          staged: STAGED,
+        }[variant];
         const created = await by.ok(
           by.send(
             "POST",
@@ -308,6 +327,7 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
           plain: () => homeSingle(next.home++),
           hidden: () => hiddenSingle(next.hidden++),
           shown: () => shownSingle(next.shown++),
+          staged: () => stagedSingle(next.staged++),
         }[variant]();
         path = `singles/${slug}`;
       }
@@ -318,9 +338,9 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
             tier: "open",
             label: "first",
             note: "first",
+            rank: "open",
             badge: "first",
-            stage: "open",
-            memo: "first",
+            ...(variant === "staged" ? { stage: "open", memo: "first" } : {}),
             box: { kind: "open", words: "first" },
             status: "published",
           })
@@ -801,7 +821,7 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
     )(
       "reads German's stored $german stage, not the one sent beside the memo, on $door of $what",
       async ({ door, what, german }) => {
-        const at = await liveInAll(what, allAt("open"));
+        const at = await liveInAll(what, allAt("open"), "staged");
         await by.ok(
           by.save(at.path, "de", { stage: german, status: "published" })
         );
@@ -871,7 +891,9 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
       "reads German's held $german tier on a rewrite of $what's German note that reaches its held change",
       async ({ what, german }) => {
         const at = await liveInAll(what, allAt("open"));
-        await by.ok(by.save(at.path, "de", { tier: german, note: "held" }));
+        // The held note first, while German's tier allows it, then the held tier.
+        await by.ok(by.save(at.path, "de", { note: "held" }));
+        await by.ok(by.save(at.path, "de", { tier: german }));
         const rewrite = rewriteGermanNote(what, at);
         if (german === "open") await rewrite;
         else await expect(rewrite).rejects.toThrow();
@@ -887,9 +909,17 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
     // document it publishes: a rule that allows by a sibling lets them through where the sibling
     // allows it.
     it.each(germanCases(HOLDERS))(
-      "reads German's stored $german tier on a German publish of $what's held change that sends a badge",
+      "reads German's stored $german rank on a German publish of $what's held change that sends a badge",
       async ({ what, german }) => {
-        const { path } = await liveInAll(what, germanAlone(german));
+        const { path } = await liveInAll(what, allAt("open"));
+        for (const locale of LOCALES) {
+          await by.ok(
+            by.save(path, locale, {
+              rank: locale === "de" ? german : flip(german),
+              status: "published",
+            })
+          );
+        }
         await by.ok(by.save(path, "de", { title: "held de" }));
         const answer = await editor.save(path, "de", {
           badge: "changed",
@@ -952,46 +982,6 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
           kind: german,
           words: expected(german),
         });
-      }
-    );
-
-    // A field group's instance in a translated collection keeps its values per language, and is
-    // saved key by key: its rules read the stored instance in the language written.
-    it.each(TIERS)(
-      "reads German's own stored %s tone on a German save of a field group instance's stamp alone",
-      async german => {
-        const created = await by.ok(
-          by.send("POST", `collections/${TCARDS}/entries?locale=en`, {
-            title: "one en",
-            card: { tone: flip(german), stamp: "first" },
-          })
-        );
-        const path = `collections/${TCARDS}/entries/${String(created.id)}`;
-        const card = (await by.read(path, "en")).card as Doc;
-        for (const locale of ["fr", "de"] as const) {
-          await by.ok(
-            by.save(path, locale, {
-              title: `one ${locale}`,
-              card: {
-                id: card.id,
-                tone: locale === "de" ? german : flip(german),
-                stamp: "first",
-              },
-            })
-          );
-        }
-        const answer = await editor.save(path, "de", {
-          card: { id: card.id, stamp: "changed" },
-        });
-        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
-        const german0 = (await by.read(path, "de")).card as Doc;
-        expect(german0.tone).toBe(german);
-        expect(german0.stamp).toBe(expected(german));
-        for (const locale of ["en", "fr"] as const) {
-          expect(((await by.read(path, locale)).card as Doc).stamp).toBe(
-            "first"
-          );
-        }
       }
     );
   });

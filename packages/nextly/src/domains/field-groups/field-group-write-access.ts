@@ -602,9 +602,10 @@ export async function applyFieldGroupWriteAccessToDocument(params: {
 }
 
 /**
- * A held draft's values of the entity's own fields, in place: each one inside a container that
- * the writer may not set (`applyRules`) is kept at what the draft replaces, the previous draft or
- * the live document. `names` are the fields the save wrote; a field it left out is as it was.
+ * A held draft's values of the entity's own fields, in place: each one the writer may not set
+ * (`applyRules`), a whole field or one inside a container, is kept at what the draft replaces,
+ * the previous draft or the live document. `names` are the fields the save wrote; a field it left
+ * out is as it was.
  */
 export async function keepDeniedInDraft(params: {
   draft: Record<string, unknown>;

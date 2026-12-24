@@ -546,7 +546,8 @@ import {
   proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
   rewriteChangesShared,
-  rewriteCopyStanding,
+  rewriteDocuments,
+  type RewriteDocuments,
   rewriteShownIn,
   type RewriteCopiesDecided,
   rewrittenCopies,
@@ -7236,34 +7237,27 @@ export class CollectionMutationService extends BaseService {
         ? await this.judgeSharedRewriteUnderLock(tx, args, filteredWrites)
         : null;
     // Each other language showing a shared rewrite is asked its field rules of the copy as it is
-    // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`.
-    const liveIn = new Map<string, Promise<Record<string, unknown>>>();
-    const liveDocumentIn = (locale: string) => {
-      const read =
-        liveIn.get(locale) ??
-        this.rewriteLiveDocument(tx, args, locale).then(live => live.document);
-      liveIn.set(locale, read);
-      return read;
-    };
+    // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`. Each
+    // copy's own rules read it over its own document (`rewriteDocuments`).
+    const documents = rewriteDocuments({
+      decided,
+      live: liveBefore.document,
+      read: locale =>
+        this.rewriteLiveDocument(tx, args, locale).then(live => live.document),
+    });
     let keys: ReturnType<typeof partKeysOf> | undefined;
     await judgeRewriteCopies(decided, (copy, value, current) =>
       judgeRewrittenCopy({
         languages: judgedIn,
         copy,
-        // Over the copy's own document in its language (`rewriteCopyStanding`).
-        own: async () =>
+        own: () =>
           this.assertRewrittenValueAllowed(tx, args, copy, {
             value,
             current,
-            standing: await rewriteCopyStanding({
-              copy,
-              decided,
-              live: liveBefore.document,
-              liveIn: liveDocumentIn,
-            }),
+            documents,
           }),
         shownIn: async locale => {
-          const read = liveDocumentIn(locale);
+          const read = documents.liveIn(locale);
           keys ??= partKeysOf(args.fields, { executor: tx.getDrizzle() });
           const live = await read;
           await this.refuseRewrittenValueByFieldRules(tx, args, copy, {
@@ -7597,13 +7591,17 @@ export class CollectionMutationService extends BaseService {
     judged: {
       value: unknown;
       current: unknown;
-      /** The copy's own document, which its rules read the new value over. */
-      standing?: Record<string, unknown>;
+      /** Where the copy's own document is read, which its rules read the new value over. */
+      documents: RewriteDocuments;
     }
   ): Promise<void> {
     const { params, fields, field } = args;
     const written = this.rewritePayloadValue(args, judged.value);
-    await this.refuseRewrittenValueByFieldRules(tx, args, copy, judged);
+    await this.refuseRewrittenValueByFieldRules(tx, args, copy, {
+      value: judged.value,
+      current: judged.current,
+      standing: await judged.documents.standing(copy),
+    });
     // Judged by the language rules an update in that language is: a
     // translated field another language may leave blank is not required
     // there.

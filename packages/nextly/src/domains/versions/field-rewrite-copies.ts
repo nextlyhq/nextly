@@ -236,27 +236,42 @@ export async function judgeRewriteCopies(
   }
 }
 
-/**
- * A copy's own document, as it stands without the rewrite, which the copy's field rules read its
- * new value over (`refuseRewriteKeptByFieldRules`'s `standing`): the live document for the live
- * copy, and for a draft its held change laid over the live document in its language
- * (`liveIn`, the draft's own language; `live` for a draft kept under none), as a save of that
- * draft reads it.
- */
-export async function rewriteCopyStanding(args: {
-  copy: FieldRewriteCopy;
-  decided: RewriteCopiesDecided;
-  /** The live document the live copy is in. */
-  live: Record<string, unknown>;
+/** Where a rewrite's copies find the documents their field rules read them over. */
+export interface RewriteDocuments {
+  /** Each language's live document, read once each. */
   liveIn: (locale: string) => Promise<Record<string, unknown>>;
-}): Promise<Record<string, unknown>> {
-  const { copy, decided, live } = args;
-  if (copy.form === "live") return live;
-  const slot = decided.drafts.find(
-    draft => draft.slot.locale === copy.locale
-  )?.slot;
-  const base = copy.locale === null ? live : await args.liveIn(copy.locale);
-  return { ...base, ...slot?.snapshot };
+  /**
+   * A copy's own document, as it stands without the rewrite, which the copy's field rules read
+   * its new value over (`refuseRewriteKeptByFieldRules`'s `standing`): the live document for the
+   * live copy, and for a draft its held change laid over the live document in its language (the
+   * live copy's, for a draft kept under no language), as a save of that draft reads it.
+   */
+  standing: (copy: FieldRewriteCopy) => Promise<Record<string, unknown>>;
+}
+
+/** {@link RewriteDocuments} for `decided`, with `live` the live copy's document and `read` each language's. */
+export function rewriteDocuments(args: {
+  decided: RewriteCopiesDecided;
+  live: Record<string, unknown>;
+  read: (locale: string) => Promise<Record<string, unknown>>;
+}): RewriteDocuments {
+  const read = new Map<string, Promise<Record<string, unknown>>>();
+  const liveIn = (locale: string) => {
+    const document = read.get(locale) ?? args.read(locale);
+    read.set(locale, document);
+    return document;
+  };
+  return {
+    liveIn,
+    standing: async copy => {
+      if (copy.form === "live") return args.live;
+      const slot = args.decided.drafts.find(
+        draft => draft.slot.locale === copy.locale
+      )?.slot;
+      const base = copy.locale === null ? args.live : await liveIn(copy.locale);
+      return { ...base, ...slot?.snapshot };
+    },
+  };
 }
 
 /**
