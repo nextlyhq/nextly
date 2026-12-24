@@ -72,6 +72,13 @@ const notTheEditor = ({ user }: { user?: unknown }) =>
 /** `token` may change only while `meta`'s label is "changed": a rule reading a group's row. */
 const tokenRule = ({ data }: { data?: Record<string, unknown> }) =>
   (data?.meta as Record<string, unknown> | undefined)?.label === "changed";
+/** `tag` reads the seal of the field group held in `holder`. */
+const tagRule = ({ data }: { data?: Record<string, unknown> }) =>
+  (
+    (data?.holder as Record<string, unknown> | undefined)?.piece as
+      | Record<string, unknown>
+      | undefined
+  )?.seal === "changed";
 /** `remark` may change only while the shared lock is not "fixed". */
 const remarkRule = ({ data }: { data?: Record<string, unknown> }) =>
   data?.lock !== "fixed";
@@ -98,7 +105,7 @@ const SHOWN = "rle_shown";
 /** The page shape with a stage the editor may not change and a memo it guards. */
 const STAGED = "rle_staged";
 /** Singles are one document each, so every case gets one of its own. */
-const SINGLE_CASES = 72;
+const SINGLE_CASES = 80;
 const HIDDEN_SINGLE_CASES = 4;
 const SHOWN_SINGLE_CASES = 2;
 const shownSingle = (slot: number) => `rle_shown_home${slot}`;
@@ -169,9 +176,16 @@ const shape = (
       name: "holder",
       fields: [fieldGroup({ name: "piece", component: INNER })],
     }),
+    // A second group holding a field group inline under the same field name.
+    group({
+      name: "spare",
+      fields: [fieldGroup({ name: "piece", component: INNER })],
+    }),
     // A token guarded by meta's label, a lock every language shares, and a translated remark
     // guarded by the lock.
     text({ name: "token", access: { update: tokenRule } }),
+    // A tag guarded by the seal of the field group held inline in `holder`.
+    text({ name: "tag", access: { update: tagRule } }),
     text({ name: "lock", localized: false }),
     text({ name: "remark", access: { update: remarkRule } }),
     // A group allowed only by an "open" rank, as a whole.
@@ -1438,6 +1452,71 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         expect(inner.seal).toBe(
           sends === "the other mark" ? "first" : expected(mark)
         );
+      }
+    );
+
+    // An instance held inline is read over the stored instance at its own place, in its own
+    // group, whatever another group holds under the same field name.
+    it.each(HOLDERS.flatMap(what => TIERS.map(mark => ({ what, mark }))))(
+      "reads the stored $mark mark of the field group held inline in $what's second group, the first group's the other",
+      async ({ what, mark }) => {
+        const { path } = await liveInAll(what, allAt("open"));
+        await by.ok(
+          by.save(path, "de", {
+            holder: { piece: { mark: "open", seal: "first" } },
+            spare: { piece: { mark: "open", seal: "first" } },
+            status: "published",
+          })
+        );
+        await by.ok(
+          by.save(path, "de", {
+            holder: { piece: { mark: flip(mark), seal: "first" } },
+            spare: { piece: { mark, seal: "first" } },
+            status: "published",
+          })
+        );
+        await editor.ok(
+          editor.save(path, "de", {
+            spare: { piece: { seal: "changed" } },
+            status: "published",
+          })
+        );
+        const read = await by.read(path, "de");
+        const spare = (read.spare as Doc).piece as Doc;
+        expect(spare.mark).toBe(mark);
+        expect(spare.seal).toBe(expected(mark));
+        expect(((read.holder as Doc).piece as Doc).seal).toBe("first");
+      }
+    );
+
+    // Pins the current order in which inline field-group instances are judged after entry rules;
+    // the order changes in a follow-up.
+    it.each(HOLDERS.flatMap(what => TIERS.map(mark => ({ what, mark }))))(
+      "pins the order in which $what's inline field-group instance is judged after entry rules, its stored mark $mark",
+      async ({ what, mark }) => {
+        const { path } = await liveInAll(what, allAt("open"));
+        await by.ok(
+          by.save(path, "de", {
+            holder: { piece: { mark: "open", seal: "first" } },
+            status: "published",
+          })
+        );
+        await by.ok(
+          by.save(path, "de", {
+            holder: { piece: { mark, seal: "first" } },
+            status: "published",
+          })
+        );
+        await editor.ok(
+          editor.save(path, "de", {
+            holder: { piece: { mark, seal: "changed" } },
+            tag: "changed",
+            status: "published",
+          })
+        );
+        const read = await by.read(path, "de");
+        expect(((read.holder as Doc).piece as Doc).seal).toBe(expected(mark));
+        expect(read.tag).toBe("changed");
       }
     );
 

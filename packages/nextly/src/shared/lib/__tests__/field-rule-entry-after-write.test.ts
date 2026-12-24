@@ -336,6 +336,27 @@ describe("a rule reads its nested rows as the write leaves them", () => {
       });
     }
   );
+
+  it.each(["fixed", "open"] as const)(
+    "pairs a stored list without ids by place with every entry counted, the second row stored %s",
+    async tier => {
+      registerRowRules();
+      // An entry that is no row sits first in the list sent: the row after it is the stored row
+      // at the same place, the second, as the save restores it, not the first stored row.
+      const data: Doc = {
+        lines: ["not a row", { tier: "open", label: "new" }],
+      };
+      await update(data, {
+        lines: [
+          { tier: "open", label: "a" },
+          { tier, label: "old" },
+        ],
+      });
+      expect(data).toEqual({
+        lines: ["not a row", tier === "fixed" ? {} : { label: "new" }],
+      });
+    }
+  );
 });
 
 describe("ruleEntryAfterWrite", () => {

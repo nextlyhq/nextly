@@ -43,6 +43,7 @@ import {
   takePutBackFromPending,
   type PutBackFromLive,
 } from "../../shared/lib/put-back-in-draft";
+import { pairRowsById } from "../../shared/lib/row-pairing";
 import { getFieldType } from "../schema/field-types/field-type-registry";
 import { shapeDefinitionsIn } from "../versions/draft-save";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
@@ -541,13 +542,7 @@ export async function applyInlineFieldGroupWriteAccess(params: {
     // An instance held inline is written whole with its container: a value its rules refuse
     // keeps the one the stored instance at its place holds.
     ...(params.stored
-      ? {
-          storedInline: await storedInlineInstances(
-            params.stored,
-            params.fields,
-            fieldGroupFields
-          ),
-        }
+      ? { storedInline: storedAtPlace(params.data, params.stored) }
       : {}),
   });
 }
@@ -967,49 +962,28 @@ async function storedInstancesById(
 }
 
 /**
- * Each instance `document` holds inline, by its id where it carries one and by its field and its
- * place among that field's instances (`inlineKeys`), as the walk reaches them.
+ * Each object `sent` holds, at any depth, with the object `stored` holds at its place: key by key,
+ * and in a list by `pairRowsById` (by id, or by place where the stored list carries none), the
+ * pairing the save restores a refused value by. An instance held inline is read over the one this
+ * finds for it, in its own container, whatever another container holds under its field's name.
  */
-async function storedInlineInstances(
-  document: Record<string, unknown>,
-  fields: readonly FieldConfig[],
-  fieldGroupFields: FieldGroupFieldsBySlug
-): Promise<Map<string, Record<string, unknown>>> {
-  const instances = new Map<string, Record<string, unknown>>();
-  const keys = inlineKeys();
-  await forEachFieldGroupInstance(
-    detachData(document),
-    fields,
-    fieldGroupFields,
-    reached => {
-      if (reached.inline) {
-        for (const key of keys(reached)) instances.set(key, reached.instance);
-      }
-      return Promise.resolve();
-    },
-    { declaredComponentDecides: true }
-  );
-  return instances;
-}
-
-/**
- * The keys an inline instance is found by: its id where it carries one, then its field and how
- * many inline instances of that field the walk reached before it.
- */
-function inlineKeys(): (reached: {
-  instance: Record<string, unknown>;
-  field: string;
-}) => string[] {
-  const seen = new Map<string, number>();
-  return reached => {
-    const at = seen.get(reached.field) ?? 0;
-    seen.set(reached.field, at + 1);
-    const id = rowId(reached.instance);
-    return [
-      ...(id === undefined ? [] : [`id:${id}`]),
-      `at:${reached.field}:${at}`,
-    ];
-  };
+function storedAtPlace(
+  sent: unknown,
+  stored: unknown,
+  found = new WeakMap<object, Record<string, unknown>>()
+): WeakMap<object, Record<string, unknown>> {
+  if (Array.isArray(sent) && Array.isArray(stored)) {
+    for (const [storedAt, sentAt] of pairRowsById(stored, sent).kept) {
+      storedAtPlace(sent[sentAt], stored[storedAt], found);
+    }
+  } else if (isRecord(sent) && isRecord(stored)) {
+    found.set(sent, stored);
+    for (const [name, value] of Object.entries(sent)) {
+      if (Object.hasOwn(stored, name))
+        storedAtPlace(value, stored[name], found);
+    }
+  }
+  return found;
 }
 
 /**
@@ -1973,11 +1947,10 @@ async function judgeFieldGroupInstances(params: {
    * one is read over it, as its own save reads it.
    */
   storedInstances?: ReadonlyMap<string, Record<string, unknown>>;
-  /** The stored instances held inline (`storedInlineInstances`), which an inline update keeps a refused value from. */
-  storedInline?: ReadonlyMap<string, Record<string, unknown>>;
+  /** The stored instance at each inline instance's place (`storedAtPlace`), which an inline update keeps a refused value from. */
+  storedInline?: WeakMap<object, Record<string, unknown>>;
 }): Promise<void> {
   const { access, existing } = params;
-  const inlineKeyOf = inlineKeys();
   const seen = {
     created: new WeakSet<object>(),
     replaced: new WeakSet<object>(),
@@ -1995,9 +1968,7 @@ async function judgeFieldGroupInstances(params: {
         seen
       );
       const heldInline = inline
-        ? inlineKeyOf(reached)
-            .map(key => params.storedInline?.get(key))
-            .find(found => found !== undefined)
+        ? params.storedInline?.get(instance)
         : undefined;
       if (params.inlineOnly && !inline) return;
       const stored =

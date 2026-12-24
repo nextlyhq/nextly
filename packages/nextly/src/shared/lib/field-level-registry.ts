@@ -932,7 +932,7 @@ async function applyNestedWriteAccess(
   storedValue: unknown
 ): Promise<unknown> {
   const rows = nestedRows(value);
-  const storedRows = storedRowsFor(rows, storedValue);
+  const storedRows = storedRowsFor(value, storedValue);
   const left: (Record<string, unknown> | undefined)[] = [];
   for (const [at, row] of rows.entries()) {
     left.push(
@@ -981,25 +981,27 @@ async function refusedUntilSettled(
 }
 
 /**
- * The row a stored container holds at each place `rows` are sent in, as the
- * write pairs them (`pairRowsById`, the pairing the save restores refused
- * values by); a group's one row is its stored value. Undefined where it holds
- * none.
+ * The row a stored container holds for each row of `value` (`nestedRows`), as
+ * the write pairs them: over both lists as they are, every entry counted
+ * (`pairRowsById`), as the save restores refused values by; a group's one row
+ * is its stored value. Undefined where it holds none.
  */
 function storedRowsFor(
-  rows: readonly Record<string, unknown>[],
+  value: unknown,
   storedValue: unknown
 ): (Record<string, unknown> | undefined)[] {
-  const opened = openNestedContainer(storedValue);
-  if (!opened) return rows.map(() => undefined);
-  const storedRows = opened.rows;
-  if (!Array.isArray(parsedContainer(storedValue))) {
-    return rows.map((_, at) => (at === 0 ? storedRows[0] : undefined));
+  const rows = nestedRows(value);
+  const stored = parsedContainer(storedValue);
+  if (!Array.isArray(value) || !Array.isArray(stored)) {
+    const first = openNestedContainer(storedValue)?.rows[0];
+    return rows.map((_, at) => (at === 0 ? first : undefined));
   }
-  const storedAt = storedIndexOf(pairRowsById(storedRows, rows));
-  return rows.map((_, at) => {
+  const storedAt = storedIndexOf(pairRowsById(stored, value));
+  return value.flatMap((entry, at) => {
+    if (!isNestedRow(entry)) return [];
     const index = storedAt(at);
-    return index === undefined ? undefined : storedRows[index];
+    const row: unknown = index === undefined ? undefined : stored[index];
+    return [isNestedRow(row) ? row : undefined];
   });
 }
 
