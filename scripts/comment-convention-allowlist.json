@@ -820,10 +820,6 @@
     "count": 1,
     "digests": ["618413b00a8fa802"]
   },
-  "packages/nextly/src/route-handler/routes/collections.ts": {
-    "count": 1,
-    "digests": ["f5ffbbe2b158e4dd"]
-  },
   "packages/nextly/src/route-handler/routes/schema.ts": {
     "count": 1,
     "digests": ["d1938ae75e12cb5f"]

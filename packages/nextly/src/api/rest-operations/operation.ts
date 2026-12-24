@@ -46,7 +46,8 @@ export type RestAuth =
   | {
       readonly kind: "permission";
       readonly action: string;
-      readonly target: "entity" | string;
+      /** `"entity"` for the collection or Single the path names, else the fixed resource's name. */
+      readonly target: string;
       readonly anyOf?: readonly string[];
       readonly visitor?: true;
     };
