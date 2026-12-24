@@ -1,0 +1,67 @@
+/*
+ * Design › Text › "Word styles": the sample line at the top of a style's
+ * editor, its size field with the unit said beside it, and its color's
+ * controls in a row. Admin tokens for every colour, so both themes follow.
+ */
+
+/* A line of text at the panel's size, a few words of it in the style. */
+.nx-word-styles__sample {
+  margin: 0 0 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--nx-border);
+  border-radius: var(--radius-sm);
+  background: var(--nx-background);
+  color: var(--nx-foreground);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* The size and its unit on one line: the number, then what it is a percent of. */
+.nx-word-styles__size {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.nx-word-styles__size input {
+  flex: none;
+  width: 5.5rem;
+}
+
+.nx-word-styles__unit {
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+}
+
+/* The color, the site's colors (◇) and "No color", wrapping when narrow. */
+.nx-word-styles__color {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.375rem;
+}
+
+/*
+ * A style's row: its name, then what it does in muted words on the right
+ * ("112% of the text, Primary"), as the panel's other rows set a value beside
+ * a name. No icon column: a word style has no swatch. A long summary is cut,
+ * with its full text on hover.
+ */
+.nx-word-styles__row {
+  grid-template-columns: minmax(0, max-content) minmax(0, 1fr);
+}
+
+.nx-word-styles__row .nx-vars__name {
+  max-width: 10rem;
+}
+
+.nx-word-styles__summary {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--nx-muted-foreground);
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

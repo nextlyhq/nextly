@@ -58,7 +58,7 @@ import {
   type WhereFilter,
   type UserContext,
 } from "./collections/index";
-import type { TrustBound } from "./collections/trust-grant";
+import type { HookExemptRead, TrustBound } from "./collections/trust-grant";
 import type { FieldGroupDataService } from "./field-groups/field-group-data-service";
 import type { FieldGroupRegistryService } from "./field-groups/field-group-registry-service";
 import { consoleLogger } from "./shared";
@@ -1081,6 +1081,8 @@ export class CollectionsHandler {
     details?: boolean;
     /** See `CollectionEntryService.getEntry`. @internal */
     otherLanguagesAskedAlone?: boolean;
+    /** A grant waiving the collection's read hooks; see `CollectionEntryService.getEntry`. */
+    hookExemptRead?: HookExemptRead;
   }) {
     return this.entryService.getEntry(params);
   }

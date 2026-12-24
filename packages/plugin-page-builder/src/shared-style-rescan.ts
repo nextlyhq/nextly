@@ -149,6 +149,18 @@ export async function formsOfRows(
 }
 
 /**
+ * `documents`, read only until `signal` is aborted where a caller gave one
+ * ({@link stoppedBy}), and unchanged where it gave none: what each
+ * {@link StillUsed} reads its walk through.
+ */
+export function stoppedByIfGiven(
+  documents: StoredDocuments,
+  signal: AbortSignal | undefined
+): StoredDocuments {
+  return signal === undefined ? documents : stoppedBy(documents, signal);
+}
+
+/**
  * The same stored documents, read only until `signal` is aborted: every read
  * asked after that throws instead of reaching the database. A walk whose
  * answer nobody waits for any more (its time ran out) stops at its next read,
@@ -378,8 +390,15 @@ function stillUsedWords(
  * is named; without `firstReadable`, no document is named.
  */
 export interface StillUsed {
-  /** Every stored document still referencing any of the ids, read past access. */
-  uses(ids: readonly string[]): Promise<readonly StoredUse[]>;
+  /**
+   * Every stored document still referencing any of the ids, read past access.
+   * `signal`, when given, is aborted once the caller stops waiting: a walk
+   * reads through {@link stoppedBy} with it, so it stops at its next read.
+   */
+  uses(
+    ids: readonly string[],
+    signal?: AbortSignal
+  ): Promise<readonly StoredUse[]>;
   /** The title of the first of these the caller may open, if any. */
   firstReadable?(uses: readonly StoredUse[]): Promise<string | undefined>;
 }
@@ -413,11 +432,36 @@ export async function firstReadableWithin(
 }
 
 /**
+ * The words a removal is refused in when its walk of the stored pages ran out
+ * of time: nothing was removed, and it can be tried again. A conflict, as every
+ * removal refused for a reason other than a use is (`removalRefusalOf`), so
+ * the in-use code never marks a removal no page was found to use.
+ */
+export const USES_NOT_CHECKED_MESSAGE =
+  "Nothing was removed. The site's pages could not all be checked in time. Try again shortly.";
+
+function usesNotCheckedRefusal(
+  ids: readonly string[],
+  logKey: string
+): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message: USES_NOT_CHECKED_MESSAGE,
+    logContext: { [logKey]: ids, cause: "stored-uses-timed-out" },
+  });
+}
+
+/**
  * Refuse, with the in-use refusal, when a stored document still references
  * any of the ids: the stored documents' own answer, read past the index,
  * which every removal of a shared style or a variable asks. One
  * implementation for both, so the two refusals cannot drift. `logKey` names
  * what the ids are in the server log (`classIds`, `variableIds`).
+ *
+ * The walk itself is held to {@link REMOVAL_COUNT_MS}, the removal's time box,
+ * as the uncovered pages' reads are: past it the removal is refused, nothing
+ * removed, and the walk is told to stop, since an answer nobody waits for is
+ * not worth the rest of the reads. A walk that fails fails as before.
  *
  * The first use is named within {@link REMOVAL_COUNT_MS}; past it the uses
  * are counted, as for a write whose author cannot be asked, so the refusal
@@ -429,7 +473,12 @@ export async function refuseStoredUses(
   stillUsed: StillUsed,
   logKey: string
 ): Promise<void> {
-  const uses = await stillUsed.uses(ids);
+  const stop = new AbortController();
+  const uses = await within(stillUsed.uses(ids, stop.signal), REMOVAL_COUNT_MS);
+  if (uses === TIMED_OUT) {
+    stop.abort();
+    throw usesNotCheckedRefusal(ids, logKey);
+  }
   if (uses.length === 0) return;
   const named = await firstReadableWithin(stillUsed, uses, REMOVAL_COUNT_MS);
   const message = stillUsedWords(

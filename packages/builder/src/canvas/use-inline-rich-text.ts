@@ -60,6 +60,7 @@ import {
   type FormatInlineStyles,
 } from "./format-bar-state";
 import { formatTurnInto } from "./format-turn-into";
+import { WORD_STYLE_DRAWING } from "./format-word-style";
 import {
   INLINE_EDIT_DISCARDED,
   INLINE_EDIT_UNAVAILABLE,
@@ -312,6 +313,8 @@ interface EditorSession {
   block?(kind: FormatBlockAction): void;
   /** Every word format off the selected words, where the editor has it. */
   clearFormatting?(): void;
+  /** A word style on the selected words, where the editor has it. */
+  wordStyle?(id: string | null): void;
   /** The selected words' own colours, where the editor sets them. */
   readonly setStyle?: FormatSession["setStyle"];
 }
@@ -338,6 +341,10 @@ interface AttachOptions {
   };
   /** A whole passage's selection, told as it moves and changes. */
   readonly onSelection?: (state: FormatSelection) => void;
+  /** How the words wearing a word style are drawn while edited. */
+  readonly wordStyles?: {
+    readonly classOf: (id: string) => string | undefined;
+  };
   /** How the words' own colours are stored, drawn and pasted. */
   readonly styles?: FormatInlineStyles;
 }
@@ -364,6 +371,10 @@ function formatVerbs(session: EditorSession): FormatSession | null {
     ...(session.clearFormatting === undefined
       ? {}
       : { clearFormatting: () => session.clearFormatting?.() }),
+    // And Word style, as the block buttons are.
+    ...(session.wordStyle === undefined
+      ? {}
+      : { wordStyle: (id: string | null) => session.wordStyle?.(id) }),
     ...(session.setStyle === undefined
       ? {}
       : {
@@ -383,7 +394,11 @@ const ONE_PARAGRAPH_MODE: NonNullable<AttachOptions["paragraph"]> = {
   onDropped: () => formatBar.setDropped(true),
   onSelection: state => formatBar.selected(state),
 };
-const ONE_PARAGRAPH: AttachOptions = { paragraph: ONE_PARAGRAPH_MODE };
+const ONE_PARAGRAPH: AttachOptions = {
+  paragraph: ONE_PARAGRAPH_MODE,
+  // Marked words drawn with the page's own class while they are edited.
+  wordStyles: WORD_STYLE_DRAWING,
+};
 
 /**
  * How a whole passage is attached: its selection told to the format bar, so
@@ -391,6 +406,7 @@ const ONE_PARAGRAPH: AttachOptions = { paragraph: ONE_PARAGRAPH_MODE };
  */
 const WHOLE_PASSAGE: AttachOptions = {
   onSelection: state => formatBar.selected(state),
+  wordStyles: WORD_STYLE_DRAWING,
 };
 
 /**
@@ -412,7 +428,7 @@ function attachPassage(
   const mode =
     takeBlocks === undefined
       ? ONE_PARAGRAPH
-      : { paragraph: { ...ONE_PARAGRAPH_MODE, takeBlocks } };
+      : { ...ONE_PARAGRAPH, paragraph: { ...ONE_PARAGRAPH_MODE, takeBlocks } };
   return live.attach(element, value, { ...mode, ...coloured });
 }
 

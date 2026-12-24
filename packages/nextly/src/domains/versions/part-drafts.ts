@@ -554,6 +554,10 @@ export async function findPartDrafts(
  * pending change it holds in that language laid over it, where it holds one.
  * Asked only where a read shows that change (`resolveDraftOverlay`), in the
  * language slot that rule names; the caller asks it first.
+ *
+ * With `sharedPart: false`, kept by part, only the language's own part is laid
+ * over it, as a promote that puts nothing live carries it (`partsPromoted`): the
+ * document a save taking its language down writes, the shared part left held.
  */
 export async function withPendingChange(
   repo: VersionsRepository,
@@ -561,16 +565,34 @@ export async function withPendingChange(
   locale: string | null,
   live: Record<string, unknown>,
   fields: readonly PartField[],
-  executor?: unknown
+  executor?: unknown,
+  options: { sharedPart?: boolean } = {}
 ): Promise<Record<string, unknown>> {
   if (!draftsKeptByPart() || locale === SHARED_DRAFT_SLOT) {
     const draft = await repo.findWorkingDraft(ref, locale);
     return draft ? { ...live, ...valuesOf(draft) } : live;
   }
-  const parts = await findPartDrafts(repo, ref, locale);
+  const found = await findPartDrafts(repo, ref, locale);
+  const parts =
+    options.sharedPart === false ? partsPromoted(found, false) : found;
   if (!holdsPendingChange(parts)) return live;
   const keys = await partKeysOf(fields, { executor });
   return combinedDraft(live, parts, { keys, live });
+}
+
+/**
+ * Whether a save naming `status` takes its language down: a status other than published, for a
+ * language whose own status is published. Such a save is never held, since a shared change made
+ * in it is refused, so it writes the language's own held part over the live document and leaves
+ * the shared part held for the languages still live. The language's status is read only for a
+ * save that names such a status.
+ */
+export async function takesItsLanguageDown(
+  status: unknown,
+  languageStatus: () => Promise<unknown>
+): Promise<boolean> {
+  if (typeof status !== "string" || status === "published") return false;
+  return (await languageStatus()) === "published";
 }
 
 /** Where {@link combinedDraft} finds what a structured field's drafts leave out. */

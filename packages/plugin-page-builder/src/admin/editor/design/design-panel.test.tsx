@@ -20,7 +20,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as React from "react";
 import * as ReactDOM from "react-dom";
 
-import { blockStyleFoldId, FontChoicesContext } from "@nextlyhq/builder/shell";
+import {
+  blockStyleFoldId,
+  DESIGN_SYSTEM_RIGHT_WORDS,
+  FontChoicesContext,
+} from "@nextlyhq/builder/shell";
+
+import { DesignHeldForRoleContext } from "../editor-rights";
 
 import {
   DesignFonts,
@@ -33,6 +39,7 @@ import {
   useDesignBrowse,
   useDesignHeaderSlot,
 } from "./design-panel";
+
 import { StyleRevisionContext } from "./site-style-history";
 
 afterEach(cleanup);
@@ -209,6 +216,29 @@ describe("a style change undone behind the open tab", () => {
 });
 
 describe("the panel's header", () => {
+  it("says under the title why the panel is read-only for the person's role, and nothing for anyone else", () => {
+    const tabs = {
+      colours: () => null,
+      type: () => null,
+      spacing: () => null,
+      styles: () => null,
+    };
+    const { unmount } = render(
+      <DesignHeldForRoleContext.Provider value={DESIGN_SYSTEM_RIGHT_WORDS}>
+        <DesignPanel
+          view={{ current: "colours", choose: vi.fn() }}
+          tabs={tabs}
+        />
+      </DesignHeldForRoleContext.Provider>
+    );
+    expect(screen.getByText(DESIGN_SYSTEM_RIGHT_WORDS)).toBeTruthy();
+    unmount();
+    render(
+      <DesignPanel view={{ current: "colours", choose: vi.fn() }} tabs={tabs} />
+    );
+    expect(screen.queryByText(DESIGN_SYSTEM_RIGHT_WORDS)).toBeNull();
+  });
+
   it("is titled Design, above the tabs Colors, Text, Spacing and Styles", () => {
     renderPanel("colours");
     const heading = screen.getByRole("heading", { name: "Design" });

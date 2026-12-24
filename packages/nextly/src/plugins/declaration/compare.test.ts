@@ -852,3 +852,49 @@ describe("the emails to the site's owners each side names", () => {
     ]);
   });
 });
+
+describe("the capabilities each side says the plugin provides", () => {
+  it("agree when both name the same capabilities", () => {
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ provides: ["page-metadata"] }),
+        definition({ provides: ["page-metadata"] })
+      )
+    ).toEqual([]);
+  });
+
+  it("differ when only the definition provides one, the declaration saying nothing", () => {
+    // A plugin's own declaration test holds the two to each other, so a
+    // declaration that leaves `provides` out disagrees with a definition that
+    // provides something.
+    expect(
+      comparePluginPackageDeclaration(
+        declaration(),
+        definition({ provides: ["page-metadata"] })
+      )
+    ).toEqual([
+      {
+        kind: "provides",
+        direction: "more",
+        message:
+          'The plugin\'s definition has the capability it provides "page-metadata", which the declaration does not list.',
+      },
+    ]);
+  });
+
+  it("differ when only the declaration lists one", () => {
+    expect(
+      comparePluginPackageDeclaration(
+        declaration({ provides: ["ai"] }),
+        definition()
+      )
+    ).toEqual([
+      {
+        kind: "provides",
+        direction: "less",
+        message:
+          'The declaration lists the capability it provides "ai", which the plugin\'s definition does not have.',
+      },
+    ]);
+  });
+});

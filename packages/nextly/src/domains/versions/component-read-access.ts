@@ -26,7 +26,9 @@ import {
 import {
   forEachFieldGroupInstance,
   isRecord,
+  keepWhatAllKept,
   nameOf,
+  namesNoType,
   subFieldsOf,
   type ComponentFieldMap,
 } from "../field-groups/field-group-instances";
@@ -35,6 +37,7 @@ import {
   fieldGroupSlugList,
 } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
+import { isTextByInstance } from "../i18n/shared-structure";
 
 import { isListField } from "./diff/field-cardinality";
 
@@ -55,7 +58,8 @@ export interface ComponentReadCaller {
    * Set for a live document: a field declared with one component judges its
    * value by that component, whatever type the value claims, since a hook may
    * retag it. Unset for a version, whose snapshot keeps the component it was
-   * captured under, which is the one its values were written against.
+   * captured under, which is the one its values were written against, and by
+   * the one its field declares as well.
    */
   declaredComponentDecides?: boolean;
 }
@@ -76,29 +80,48 @@ export async function applyComponentReadAccess(
   componentFields: ComponentFieldMap,
   caller: ComponentReadCaller
 ): Promise<void> {
-  await forEachFieldGroupInstance(
-    entry,
-    fields,
-    componentFields,
-    ({ instance, slug }) =>
-      applyFieldReadAccess(
-        {
-          kind: "fieldGroup",
-          slug,
-          entry: instance,
-          user: caller.user,
-          authenticatedScope: caller.authenticatedScope,
-          grants: caller.grants,
-          overrideAccess: false,
-        },
-        caller.redactions
-      ),
-    {
-      declaredComponentDecides: caller.declaredComponentDecides === true,
-      // A live read withholds what no rules can judge; a version keeps it.
-      withholdMalformed: caller.declaredComponentDecides === true,
-    }
-  );
+  const judge = (
+    document: Record<string, unknown>,
+    declaredComponentDecides: boolean
+  ) =>
+    forEachFieldGroupInstance(
+      document,
+      fields,
+      componentFields,
+      ({ instance, slug }) =>
+        applyFieldReadAccess(
+          {
+            kind: "fieldGroup",
+            slug,
+            entry: instance,
+            user: caller.user,
+            authenticatedScope: caller.authenticatedScope,
+            grants: caller.grants,
+            overrideAccess: false,
+          },
+          caller.redactions
+        ),
+      {
+        declaredComponentDecides,
+        // A live read withholds what no rules can judge; a version keeps it.
+        withholdMalformed: caller.declaredComponentDecides === true,
+        // A version's dynamic-zone blocks keep the types they were captured under.
+        liveZones: caller.declaredComponentDecides === true,
+        versionRead: caller.declaredComponentDecides !== true,
+      }
+    );
+  if (caller.declaredComponentDecides === true) {
+    await judge(entry, true);
+    return;
+  }
+  // Also by the field group its field declares: a version may have been recorded when the field
+  // declared a different group. Each judges the whole document as stored, on a copy of its own,
+  // and what either withholds is withheld, so neither's rules see the other's removals.
+  const byRecorded = structuredClone(entry);
+  const byDeclared = structuredClone(entry);
+  await judge(byRecorded, false);
+  await judge(byDeclared, true);
+  keepWhatAllKept(entry, [byRecorded, byDeclared]);
 }
 
 /**
@@ -150,18 +173,66 @@ function pairedRows(
 }
 
 /**
+ * {@link pairedRows}, each with what names its place in a list: its index, or its id where a
+ * language's text of a field-group field is kept by row id, each entry being a row's text.
+ */
+function namedRows(
+  field: FieldConfig,
+  beforeValue: unknown,
+  afterValue: unknown
+): {
+  place: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+}[] {
+  return pairedRows(beforeValue, afterValue).flatMap(
+    ({ index, before, after }) => {
+      const byId =
+        isFieldGroupField(field) &&
+        namesNoType(before) &&
+        isTextByInstance(before);
+      if (!byId) return [{ place: String(index), before, after }];
+      return Object.entries(before).flatMap(([id, held]) => {
+        const kept = after[id];
+        return isRecord(held) && isRecord(kept)
+          ? [{ place: id, before: held, after: kept }]
+          : [];
+      });
+    }
+  );
+}
+
+/**
  * The fields one row of a container declares: a component instance's own
- * type's, or its field's single one; a group's or repeater's own fields.
+ * type's and its field's single one, since a version is judged by both, or
+ * every type its field offers where it names none; a group's or repeater's own
+ * fields.
  */
 function rowFields(
   field: FieldConfig,
   row: Record<string, unknown>,
   componentFields: ComponentFieldMap
-): readonly FieldConfig[] | undefined {
-  if (!isFieldGroupField(field)) return subFieldsOf(field);
-  return componentFields.get(
-    readFieldGroupType(row) ?? extractFieldGroupReferences(field).single ?? ""
-  );
+): readonly FieldConfig[] {
+  if (!isFieldGroupField(field)) return subFieldsOf(field) ?? [];
+  const judgedBy = [
+    readFieldGroupType(row),
+    extractFieldGroupReferences(field).single,
+  ].filter(slug => slug !== undefined);
+  const slugs = judgedBy.length > 0 ? judgedBy : fieldGroupSlugList(field);
+  return [...new Set(slugs)].flatMap(slug => componentFields.get(slug) ?? []);
+}
+
+/**
+ * The keys a field-group instance lost to a redaction, one that no known field declares among
+ * them. None for any other row, whose fields name what it lost.
+ */
+function keysLost(
+  field: FieldConfig,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>
+): string[] {
+  if (!isFieldGroupField(field)) return [];
+  return Object.keys(before).filter(key => !(key in after));
 }
 
 /**
@@ -215,13 +286,16 @@ export function nestedWithheldPaths(
       paths.add(path);
       return;
     }
-    for (const row of pairedRows(beforeObj[name], afterObj[name])) {
-      const inner = rowFields(field, row.before, componentFields);
+    for (const row of namedRows(field, beforeObj[name], afterObj[name])) {
       // A row of a list is named by its index, decided by the field's
       // cardinality as the comparison reads rows: a single group or instance
       // is named by none, even arriving as a one-element array.
-      const rowPath = isListField(field) ? `${path}.${row.index}` : path;
-      if (inner) walk(row.before, row.after, inner, rowPath);
+      const rowPath = isListField(field) ? `${path}.${row.place}` : path;
+      for (const key of keysLost(field, row.before, row.after)) {
+        paths.add(`${rowPath}.${key}`);
+      }
+      const inner = rowFields(field, row.before, componentFields);
+      walk(row.before, row.after, inner, rowPath);
     }
   };
   walk(before, after, fields, prefix);
