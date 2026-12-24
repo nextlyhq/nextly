@@ -47,14 +47,21 @@ import {
 const TAG = z.string().trim().min(1).max(MAX_TAG_LENGTH);
 
 /**
- * A path on the site, as `revalidatePath` takes one: from its root. A route pattern
- * (`/blog/[slug]`) is refused: it names no page without a type, and a page's own path does.
+ * The longest path `revalidatePath` revalidates. Past it, Next.js warns and returns without
+ * revalidating anything, and throws nothing, so a longer path would be reported purged.
+ */
+const MAX_PATH_LENGTH = 1024;
+
+/**
+ * A path on the site, as `revalidatePath` takes one: from its root, and no longer than it
+ * revalidates. A route pattern (`/blog/[slug]`) is refused: it names no page without a type, and
+ * a page's own path does.
  */
 const PATH = z
   .string()
   .trim()
   .min(1)
-  .max(2048)
+  .max(MAX_PATH_LENGTH)
   .refine(path => path.startsWith("/"), {
     message: "A path starts with /, as in /blog/hello.",
   })
