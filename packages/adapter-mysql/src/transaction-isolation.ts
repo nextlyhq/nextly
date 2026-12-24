@@ -60,20 +60,6 @@ export interface VariablesQueryClient {
 }
 
 /**
- * What the adapter decided at connect: what it reports, and the level it
- * sends before each transaction whose call names none.
- */
-export interface IsolationDecision {
-  /** What `getCapabilities().transactionIsolation` reports. */
-  readonly report: TransactionIsolationReport;
-  /**
-   * The level sent before each transaction whose call names none, or
-   * `undefined` to send none (sessions that start with autocommit off).
-   */
-  readonly send: ConfiguredIsolation | undefined;
-}
-
-/**
  * What each warning says before anyone changes the setting it names: it is
  * the whole server's, so other apps on that server are changed with it.
  */
@@ -123,8 +109,8 @@ export function configuredIsolationFrom(
  * The level the adapter's transactions open at when the call names none, and
  * the warning to show when the configured level could not be kept.
  *
- * - Sessions that start with autocommit off: REPEATABLE READ, the session's
- *   own level, with a warning; nothing is sent, whichever level is configured,
+ * - Sessions that start with autocommit off: none, so a transaction runs at the
+ *   session's own level, with a warning; whichever level is configured,
  *   since MySQL refuses any level set inside the transaction a pooled
  *   statement left open, and the write that statement made would be lost.
  * - Configured `"repeatable read"`: REPEATABLE READ, as asked, with no warning,
@@ -137,39 +123,30 @@ export function configuredIsolationFrom(
  *
  * @param configured - `MySqlAdapterConfig.transactionIsolation`, if set
  * @param settings - The server's settings, or `undefined` when they could not be read
- * @returns The decision, frozen: what is reported and what is sent
+ * @returns What `getCapabilities().transactionIsolation` reports, frozen: its
+ *   `level` is the one sent before each such transaction, none where it has none
  */
 export function decideTransactionIsolation(
   configured: ConfiguredIsolation | undefined,
   settings: SessionSettings | undefined
-): IsolationDecision {
+): TransactionIsolationReport {
   const asked = configured === "repeatable read";
   const autocommitOff = settings !== undefined && startsInTransaction(settings);
   // Of no concern to a site that asked for REPEATABLE READ, which the log takes.
   const statementLog =
     !asked && settings !== undefined && logsStatements(settings);
   if (!asked && !statementLog && !autocommitOff) {
-    return decision({ level: "read committed" }, "read committed");
+    return Object.freeze({ level: "read committed" });
   }
   const warnings = [
     ...(statementLog ? [STATEMENT_LOG_WARNING] : []),
     ...(autocommitOff ? [AUTOCOMMIT_OFF_WARNING] : []),
   ];
-  return decision(
-    {
-      level: "repeatable read",
-      ...(warnings.length === 0 ? {} : { warning: warnings.join(" ") }),
-    },
-    autocommitOff ? undefined : "repeatable read"
-  );
-}
-
-/** A decision and its report, both frozen, so no caller can change the level a pool runs at. */
-function decision(
-  report: TransactionIsolationReport,
-  send: ConfiguredIsolation | undefined
-): IsolationDecision {
-  return Object.freeze({ report: Object.freeze(report), send });
+  // Frozen, so no caller can change the level a pool runs at.
+  return Object.freeze({
+    ...(autocommitOff ? {} : { level: "repeatable read" as const }),
+    ...(warnings.length === 0 ? {} : { warning: warnings.join(" ") }),
+  });
 }
 
 /** Whether `value` is MySQL's "on" (`ON`, or `1`), in any case. */

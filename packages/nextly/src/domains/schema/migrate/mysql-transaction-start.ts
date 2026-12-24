@@ -16,8 +16,8 @@ import type { TransactionIsolationLevel } from "@nextlyhq/adapter-drizzle/types"
 /**
  * Opens a MySQL transaction through `send`: the level the adapter reports
  * (`getCapabilities().transactionIsolation.level`) first, as a one-shot `SET TRANSACTION`, then
- * `START TRANSACTION`. With no level reported (an adapter that reports none), the bare
- * `START TRANSACTION` alone, as before.
+ * `START TRANSACTION`. With no level reported (an adapter that reports none, or one that sets none
+ * because the server's sessions start with autocommit off), the bare `START TRANSACTION` alone.
  *
  * Only where no transaction is open on the connection, after a `COMMIT` or a statement's implicit
  * one: MySQL refuses `SET TRANSACTION` inside an open transaction (error 1568).

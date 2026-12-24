@@ -775,7 +775,7 @@ describe("@nextly/adapter-mysql", () => {
         expect(logger.warn).not.toHaveBeenCalled();
       });
 
-      it("sends no level where sessions start with autocommit off, reporting REPEATABLE READ and the warning", async () => {
+      it("sends no level where sessions start with autocommit off, reporting none and the warning", async () => {
         serverWithBinaryLog([
           { Variable_name: "autocommit", Value: "OFF" },
           { Variable_name: "log_bin", Value: "OFF" },
@@ -793,7 +793,6 @@ describe("@nextly/adapter-mysql", () => {
         expect(levelsSent()).toEqual([]);
         expect(sent()).toContain("START TRANSACTION");
         expect(adapter.getCapabilities().transactionIsolation).toEqual({
-          level: "repeatable read",
           warning: expect.stringContaining("autocommit=1"),
         });
       });

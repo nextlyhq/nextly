@@ -238,7 +238,7 @@ For Nextly to set the level, the server needs `autocommit=1`, MySQL's default.
 
 After the change, restart the app.
 
-The adapter reports the level it chose as the experimental `transactionIsolation` capability, with the warning when a server setting decided it. Nextly prints that warning once for each adapter it uses, at start and in each CLI command; the adapter does not log it itself, so an application using the adapter on its own reads it from `getCapabilities().transactionIsolation`.
+The adapter reports the level it sets as the experimental `transactionIsolation` capability, with no level where it sets none, and the warning when a server setting decided it. Nextly prints that warning once for each adapter it uses, at start and in each CLI command; the adapter does not log it itself, so an application using the adapter on its own reads it from `getCapabilities().transactionIsolation`.
 
 ## Differences from PostgreSQL
 

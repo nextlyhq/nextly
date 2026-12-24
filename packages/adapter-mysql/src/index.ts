@@ -72,6 +72,7 @@ import {
   type PoolConfig,
   type SslConfig,
   type TransactionBounds,
+  type TransactionIsolationReport,
 } from "@nextlyhq/adapter-drizzle/types";
 import {
   acceptsForShare,
@@ -106,7 +107,6 @@ import {
   decideTransactionIsolation,
   readSessionSettings,
   setTransactionIsolationStatement,
-  type IsolationDecision,
 } from "./transaction-isolation";
 import { vercelPoolView } from "./vercel-pool";
 
@@ -496,7 +496,7 @@ export class MySqlAdapter extends DrizzleAdapter {
    * and the server's settings (`decideTransactionIsolation`). Undefined until
    * then, when a transaction is sent no level and runs at the session's own.
    */
-  private isolation: IsolationDecision | undefined;
+  private isolation: TransactionIsolationReport | undefined;
 
   /**
    * Whether a transaction context sets savepoints, read from the server's
@@ -1097,7 +1097,7 @@ export class MySqlAdapter extends DrizzleAdapter {
       enforcesCheckConstraints: this.enforcesCheckConstraints, // Known once connected
       serverVersion: this.serverVersion, // Known once connected
       exactCollation: this.exactCollation, // Known once connected
-      transactionIsolation: this.isolation?.report, // Known once connected
+      transactionIsolation: this.isolation, // Known once connected
     };
   }
 
@@ -1218,7 +1218,7 @@ export class MySqlAdapter extends DrizzleAdapter {
           // Drizzle's BEGIN on this connection. A level named in Drizzle's own
           // transaction config is sent by Drizzle after this one, just before
           // its BEGIN, so the level a call names still wins.
-          await this.setIsolation(connection, this.isolation?.send);
+          await this.setIsolation(connection, this.isolation?.level);
         } catch (error) {
           connection.destroy();
           throw error;
@@ -1409,7 +1409,7 @@ export class MySqlAdapter extends DrizzleAdapter {
     await this.setIsolation(
       connection,
       options?.isolationLevel,
-      this.isolation?.send
+      this.isolation?.level
     );
 
     // Set read-only mode if specified

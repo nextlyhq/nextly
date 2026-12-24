@@ -21,7 +21,7 @@
 // On a server whose sessions start with autocommit off, a pooled statement
 // leaves a transaction open, where a level set before the next transaction
 // would be refused (error 1568): the adapter sends none there, and reports
-// REPEATABLE READ with a warning.
+// none, with a warning.
 //
 // Self-skips when TEST_MYSQL_URL is unset.
 
@@ -327,7 +327,9 @@ describe.skipIf(!available)(
        * starts it, set as the connection opens and before any caller has it,
        * as the adapter's own time-zone pin is (mysql2's `connection` event).
        */
-      async function autocommitOffAdapter(): Promise<MySqlAdapter> {
+      async function autocommitOffAdapter(
+        configured: "repeatable read" | undefined
+      ): Promise<MySqlAdapter> {
         const createPool = mysql.createPool.bind(mysql);
         const opened = vi.spyOn(mysql, "createPool").mockImplementation(((
           config: never
@@ -351,6 +353,9 @@ describe.skipIf(!available)(
           const off = createMySqlAdapter({
             url: TEST_DB_URL,
             pool: { max: 1 },
+            ...(configured === undefined
+              ? {}
+              : { transactionIsolation: configured }),
           });
           await off.connect();
           expect(opened).toHaveBeenCalled();
@@ -360,43 +365,59 @@ describe.skipIf(!available)(
         }
       }
 
-      it("keeps a write a pooled statement left open, and runs the transaction after it, sending no level", async () => {
-        const off = await autocommitOffAdapter();
-        try {
-          // The case runs on a connection set up this way, not on the server's own default.
-          expect(
-            (
-              await off.executeQuery<{ on: unknown }>(
-                "SELECT @@SESSION.autocommit AS `on`"
-              )
-            )[0]?.on
-          ).toBe(0);
-          // An ordinary write, left in the transaction the session opened for it.
-          await off.executeQuery(
-            `INSERT INTO ${TABLE} (id, title) VALUES ('pending', 'left open')`
-          );
-          // A SET TRANSACTION here would be refused (error 1568) and the write
-          // above lost with the connection; none is sent, so START TRANSACTION
-          // commits it, as it did before the adapter set a level.
-          await off.transaction(ctx =>
-            ctx.execute(
+      /** Stores a row in a transaction opened each way the adapter opens one. */
+      const insertInTransaction = {
+        "the adapter's transaction": (off: MySqlAdapter, text: string) =>
+          off.transaction(ctx => ctx.execute(text)),
+        "the Drizzle handle's transaction": (off: MySqlAdapter, text: string) =>
+          off
+            .getDrizzle<DrizzleHandle>()
+            .transaction(tx => tx.execute(sql.raw(text))),
+      };
+
+      it.each([
+        ["the adapter's transaction", undefined],
+        ["the adapter's transaction", "repeatable read"],
+        ["the Drizzle handle's transaction", undefined],
+        ["the Drizzle handle's transaction", "repeatable read"],
+      ] as const)(
+        "keeps a write a pooled statement left open, and runs %s after it, sending no level, with %s configured",
+        async (through, configured) => {
+          const off = await autocommitOffAdapter(configured);
+          try {
+            // The case runs on a connection set up this way, not on the server's own default.
+            expect(
+              (
+                await off.executeQuery<{ on: unknown }>(
+                  "SELECT @@SESSION.autocommit AS `on`"
+                )
+              )[0]?.on
+            ).toBe(0);
+            // An ordinary write, left in the transaction the session opened for it.
+            await off.executeQuery(
+              `INSERT INTO ${TABLE} (id, title) VALUES ('pending', 'left open')`
+            );
+            // A SET TRANSACTION here would be refused (error 1568) and the write
+            // above lost with the connection; none is sent, so START TRANSACTION
+            // commits it, as it did before the adapter set a level.
+            await insertInTransaction[through](
+              off,
               `INSERT INTO ${TABLE} (id, title) VALUES ('tx', 'in the transaction')`
-            )
-          );
-          // Read on another connection, which sees only what was committed.
-          const rows = await adapter.executeQuery<{ id: string }>(
-            `SELECT id FROM ${TABLE} ORDER BY id`
-          );
-          expect(rows.map(row => row.id)).toEqual(["pending", "row", "tx"]);
-          expect(off.getCapabilities().transactionIsolation).toEqual({
-            level: "repeatable read",
-            warning: expect.stringContaining("autocommit"),
-          });
-        } finally {
-          await off.executeQuery("ROLLBACK").catch(() => undefined);
-          await off.disconnect();
+            );
+            // Read on another connection, which sees only what was committed.
+            const rows = await adapter.executeQuery<{ id: string }>(
+              `SELECT id FROM ${TABLE} ORDER BY id`
+            );
+            expect(rows.map(row => row.id)).toEqual(["pending", "row", "tx"]);
+            expect(off.getCapabilities().transactionIsolation).toEqual({
+              warning: expect.stringContaining("autocommit"),
+            });
+          } finally {
+            await off.executeQuery("ROLLBACK").catch(() => undefined);
+            await off.disconnect();
+          }
         }
-      });
+      );
     });
   }
 );

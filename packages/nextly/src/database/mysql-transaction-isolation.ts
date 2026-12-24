@@ -49,7 +49,7 @@ export function mysqlTransactionIsolationFrom(
 interface ReportingAdapter {
   getCapabilities(): {
     dialect: string;
-    transactionIsolation?: { level: string; warning?: string };
+    transactionIsolation?: { level?: string; warning?: string };
   };
 }
 

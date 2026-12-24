@@ -216,9 +216,9 @@ export interface DatabaseCapabilities {
    * Reported by the MySQL adapter once it has connected (see
    * `MySqlAdapterConfig.transactionIsolation`): READ COMMITTED by default, or
    * REPEATABLE READ when configured so, or when the server's binary log is
-   * statement-based, which READ COMMITTED cannot write to, or when its
-   * sessions start with autocommit off, where no level is set; those cases
-   * carry the warning, naming the server setting to change. PostgreSQL and SQLite
+   * statement-based, which READ COMMITTED cannot write to. Where the server's
+   * sessions start with autocommit off, no level is set and none is reported.
+   * Those two cases carry the warning, naming the server setting. PostgreSQL and SQLite
    * leave it unset: they send no level of their own, so a transaction runs at
    * the server's default (READ COMMITTED on PostgreSQL) or serially (SQLite).
    * Optional, so an adapter written before it still satisfies this type. Core
@@ -237,8 +237,11 @@ export interface DatabaseCapabilities {
  * @experimental
  */
 export interface TransactionIsolationReport {
-  /** The level a transaction runs at when the call names none. */
-  level: TransactionIsolationLevel;
+  /**
+   * The level the adapter sets for a transaction whose call names none.
+   * Absent where it sets none, so such a transaction runs at the session's own.
+   */
+  level?: TransactionIsolationLevel;
   /**
    * Set only when the adapter could not keep the level it was configured
    * for: why, and what to change. Meant to be shown as it is.
