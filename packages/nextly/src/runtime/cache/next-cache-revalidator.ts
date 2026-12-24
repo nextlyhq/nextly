@@ -229,13 +229,15 @@ function expireTags(
 }
 
 /**
- * Revalidates the paths a write names. A path carries no tag to hand off: its
- * failure is logged, and the write's tags beside it still expire the reads.
+ * Revalidates the paths a write names, and answers those it could not after a
+ * retry. A path carries no tag to hand off: its failure is logged, and the
+ * write's tags beside it still expire the reads.
  */
 function revalidatePaths(
   next: NextCacheModule,
   intents: RevalidationIntent[]
-): void {
+): string[] {
+  const failed: string[] = [];
   for (const target of intents.flatMap(intent => intent.paths ?? [])) {
     const error = withOneRetry(() =>
       next.revalidatePath(target.path, target.type)
@@ -244,8 +246,10 @@ function revalidatePaths(
       consoleLogger.warn(
         `[nextly] could not revalidate the path ${target.path}: ${error}`
       );
+      failed.push(target.path);
     }
   }
+  return failed;
 }
 
 /**
@@ -341,9 +345,14 @@ export class NextCacheRevalidator implements CacheRevalidator {
       holdForNextRequest(handedOff);
       return this.waitForRequest(pending, own, failed.noRequest);
     }
-    revalidatePaths(resolved, intents);
-    if (failed.size === 0) return;
-    return this.defer(failed, own);
+    const failedPaths = revalidatePaths(resolved, intents);
+    const outcome =
+      failed.size === 0 ? undefined : await this.defer(failed, own);
+    // Said beside the tags' outcome, so a caller that revalidated a path alone
+    // can tell it did not happen.
+    return failedPaths.length === 0
+      ? outcome
+      : { ...(outcome ?? { deferredTags: [] }), failedPaths };
   }
 
   /**

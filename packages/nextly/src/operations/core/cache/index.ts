@@ -109,6 +109,14 @@ function refusePathHere(door: Door, input: PurgeInput): void {
 }
 
 /**
+ * What a purge of everything does not reach, said alike in its help and after it runs: a read
+ * cached under one entry's own tag alone. Next.js matches tags whole, and a purge cannot name
+ * every entry, so such a read keeps its copy until that entry changes.
+ */
+const NOT_REACHED_BY_EVERYTHING =
+  "A read cached under one entry's own tag alone, as an embedded component's or layout's is, is not among them: it refreshes when that entry changes.";
+
+/**
  * Every tag Nextly puts on a cached read, each once: every collection's and Single's, with the
  * extra tags their `revalidate.tags` name, spelled by the builders every write's tags come from,
  * and the site settings'.
@@ -170,8 +178,7 @@ const purge = defineOperation({
   command: ["cache", "purge"],
   aliases: [],
   summary: "Purge the site's cached pages",
-  description:
-    "Expires the site's cached pages, so visitors see what is stored now on their next visit. With no tag or path: every tag Nextly puts on a cached read (each collection's and Single's, with the extra tags their revalidate settings name, and the site settings'), opted-out ones included. With tag: only that tag. With path: that page, through the site's command door only, since only the running Next.js server revalidates a path; on this machine a path is refused. On this machine the tags are recorded in the cache tag expiry ledger, which every running instance reads, so no server needs to be running. Stored content is not changed; dryRun lists what would be purged.",
+  description: `Expires the site's cached pages, so visitors see what is stored now on their next visit. With no tag or path: every tag Nextly puts on a cached read (each collection's and Single's, with the extra tags their revalidate settings name, and the site settings'), opted-out ones included. ${NOT_REACHED_BY_EVERYTHING} With tag: only that tag. With path: that page, through the site's command door only, since only the running Next.js server revalidates a path; on this machine a path is refused. On this machine the tags are recorded in the cache tag expiry ledger, which every running instance reads, so no server needs to be running. Stored content is not changed; dryRun lists what would be purged.`,
   input: INPUT,
   output: OUTPUT,
   level: "change",
@@ -187,7 +194,7 @@ const purge = defineOperation({
   dryRun: true,
   long: false,
   examples: [
-    { summary: "Purge every cached page", input: {} },
+    { summary: "Purge every Nextly cache tag", input: {} },
     { summary: "Purge one tag", input: { tag: "nextly:posts" } },
     { summary: "Purge one page, on the site", input: { path: "/blog" } },
   ],
@@ -226,6 +233,16 @@ const purge = defineOperation({
         },
       });
     }
+    // A path that could not be revalidated has no ledger to carry it: that page was not purged.
+    const failedPaths = outcome?.failedPaths ?? [];
+    if (failedPaths.length > 0) {
+      throw NextlyError.internal({
+        logContext: {
+          reason: "cache-purge-paths-failed",
+          failed: failedPaths.length,
+        },
+      });
+    }
     return {
       scope:
         input.tag === undefined && input.path === undefined
@@ -238,7 +255,7 @@ const purge = defineOperation({
   },
   text: result => [
     result.scope === "everything"
-      ? `Purged every cached page: ${result.tags.length} cache ${result.tags.length === 1 ? "tag" : "tags"} expired.`
+      ? `Purged every collection's, Single's and the site settings' cached reads: ${result.tags.length} cache ${result.tags.length === 1 ? "tag" : "tags"} expired.`
       : `Purged ${[
           ...(result.tags.length === 0
             ? []
@@ -247,6 +264,9 @@ const purge = defineOperation({
               ]),
           ...result.paths,
         ].join(", ")}.`,
+    ...(result.scope === "everything"
+      ? [`  ${NOT_REACHED_BY_EVERYTHING}`]
+      : []),
     result.deferred
       ? "  Some pages may take a moment to change: the site recorded those tags for its instances."
       : "  Pages rebuild on their next visit.",

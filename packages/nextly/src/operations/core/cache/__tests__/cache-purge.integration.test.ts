@@ -284,6 +284,32 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
     });
   });
 
+  it("fails a path purge the site could not revalidate, rather than reporting the page purged", async () => {
+    const site = await install(dialect);
+    // A `next/cache` whose path revalidation fails every time, the retry included.
+    const next = {
+      revalidateTag:
+        vi.fn<(tag: string, profile?: string | { expire?: number }) => void>(),
+      revalidatePath: vi.fn<(path: string, type?: "page" | "layout") => void>(
+        () => {
+          throw new Error("revalidatePath failed");
+        }
+      ),
+    } satisfies NextCacheModule;
+    const nextAdapter = new NextCacheRevalidator(() => next);
+    container.register<CacheRevalidator>("cacheRevalidator", () => nextAdapter);
+
+    const purged = await run(
+      site.list,
+      "cache.purge",
+      { path: "/blog" },
+      site.sam,
+      { door: "site" }
+    );
+    expect(next.revalidatePath).toHaveBeenCalledTimes(2);
+    expect(purged).toMatchObject({ status: "failed", exitCode: 1 });
+  });
+
   it("refuses a person who may not change settings before recording anything", async () => {
     const site = await install(dialect);
 

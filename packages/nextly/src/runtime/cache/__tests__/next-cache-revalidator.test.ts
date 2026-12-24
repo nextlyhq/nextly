@@ -84,6 +84,27 @@ describe("NextCacheRevalidator", () => {
     expect(next.revalidatePath).toHaveBeenCalledWith("/blog/old", undefined);
   });
 
+  it("says which paths it could not revalidate after a retry, and nothing when every one was", async () => {
+    const next = fakeNextCache();
+    next.revalidatePath.mockImplementation(path => {
+      if (path === "/blog/old") throw new Error("revalidatePath failed");
+    });
+    const revalidator = new NextCacheRevalidator(() => next);
+    const outcome = await revalidator.flush([
+      {
+        tags: ["nextly:posts:id:1"],
+        paths: [{ path: "/blog/new" }, { path: "/blog/old" }],
+      },
+    ]);
+    expect(outcome).toEqual({ deferredTags: [], failedPaths: ["/blog/old"] });
+
+    next.revalidatePath.mockReset();
+    const clean = await revalidator.flush([
+      { tags: ["nextly:posts:id:1"], paths: [{ path: "/blog/new" }] },
+    ]);
+    expect(clean).toBeUndefined();
+  });
+
   it("no-ops when next/cache is unavailable", async () => {
     const revalidator = new NextCacheRevalidator(() => null);
     // Must not throw when there is no Next cache to talk to.
