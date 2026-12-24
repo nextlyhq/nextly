@@ -208,19 +208,21 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("describes a field saved to a collection, and no longer one removed from it", async () => {
+      // Not `title` or `slug`: every collection's table has those columns, and the Builder never
+      // stores a field of either name, so neither would reach the registry this reads.
       await send("POST", "collections", {
         name: "articles",
         label: "Article",
-        fields: [{ name: "title", type: "text" }],
+        fields: [{ name: "headline", type: "text" }],
       });
 
       // Built before the change, so the change is what the next document shows.
       const before = articleSchemas(await nextDocument());
-      expect(before.entry.properties).toHaveProperty("title");
+      expect(before.entry.properties).toHaveProperty("headline");
       expect(before.entry.properties).not.toHaveProperty("rating");
 
       await saveArticleFields([
-        { name: "title", type: "text" },
+        { name: "headline", type: "text" },
         { name: "rating", type: "number" },
       ]);
       const saved = await nextDocument();
@@ -231,13 +233,13 @@ describe.each(getConfiguredTestDialects())(
         anyOf: [{ type: "number" }, { type: "null" }],
       });
       expect(added.create.properties).toHaveProperty("rating");
-      expect(added.entry.properties).toHaveProperty("title");
+      expect(added.entry.properties).toHaveProperty("headline");
 
-      await saveArticleFields([{ name: "title", type: "text" }]);
+      await saveArticleFields([{ name: "headline", type: "text" }]);
       const removed = articleSchemas(await nextDocument());
       expect(removed.entry.properties).not.toHaveProperty("rating");
       expect(removed.create.properties).not.toHaveProperty("rating");
-      expect(removed.entry.properties).toHaveProperty("title");
+      expect(removed.entry.properties).toHaveProperty("headline");
     });
   }
 );
