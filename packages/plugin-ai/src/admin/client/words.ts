@@ -129,13 +129,32 @@ function shortDay(iso: string): string {
   });
 }
 
-/** What a warning says beside a provider, named by `name`. */
-export function warningWords(warning: AIProviderWarning, name: string): string {
+/**
+ * What Mistral's terms say about training, as read on 23 December 2026: its
+ * free plan may train on what is sent, an opt-out switch covers API use, and
+ * nothing says whether paid plans start with it on. Kept to what the terms
+ * say, so the warning claims no more than they do.
+ */
+const MISTRAL_TRAINING =
+  "On Mistral’s free plan, Mistral may use what you send to train its models, and it doesn’t say whether paid plans differ. To opt out, turn off “Anonymous improvement data” under Privacy in Mistral’s Admin panel. (Mistral’s terms, read 23 December 2026.)";
+
+/**
+ * What a warning says beside a provider of `kind`, named by `name`. The
+ * training warning follows each provider's own terms, which differ.
+ */
+export function warningWords(
+  warning: AIProviderWarning,
+  kind: AIProviderKind,
+  name: string
+): string {
   switch (warning) {
     case "free-tier-may-train":
-      return `A free-tier ${name} key lets ${name} use what you send to improve its models. Use a paid key for site content.`;
+      return kind === "mistral"
+        ? MISTRAL_TRAINING
+        : `A free-tier ${name} key lets ${name} use what you send to improve its models. Use a paid key for site content.`;
     case "gateway-falls-back-to-vercel-keys":
-      return "With your own key, the Gateway falls back to Vercel’s keys when yours fails, unless “Fallback to Vercel Keys” is turned off in Vercel.";
+      // Vercel's own name for the setting, which is turned on to stop it.
+      return "With your own key, the Gateway falls back to Vercel’s keys when yours fails, unless “No Fallback to Vercel Keys” is turned on in Vercel.";
     case "local-model-best-effort":
       return "Best effort: local models often can’t keep to the answer shape AI tasks need. Test my key shows which roles work.";
     case "unencrypted-address":

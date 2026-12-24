@@ -44,6 +44,14 @@ import { SidebarProvider } from "@admin/components/layout/sidebar";
 import type { MainMenuCategory } from "../sidebar-types";
 import { SubSidebarContent } from "../SubSidebarContent";
 
+/** Every Settings gate passed: these tests are about other panels. */
+const EVERY_SETTINGS_GATE = {
+  hasPermission: () => true,
+  canAccessApiKeys: true,
+  canAccessWebhooks: true,
+  isSuperAdmin: true,
+};
+
 afterEach(() => {
   cleanup();
   branding = { plugins: [] } as AdminBranding;
@@ -99,8 +107,7 @@ function renderPanel(selectedMain: MainMenuCategory, search = "") {
         onPluginSearchChange={() => undefined}
         isActive={() => false}
         hasPermission={() => true}
-        canAccessApiKeys
-        canAccessWebhooks
+        navAccess={EVERY_SETTINGS_GATE}
         pluginCollectionsForSection={[]}
         showBuilder
       />
@@ -216,8 +223,7 @@ describe("a plugin's own panel", () => {
           onPluginSearchChange={() => undefined}
           isActive={() => false}
           hasPermission={() => true}
-          canAccessApiKeys
-          canAccessWebhooks
+          navAccess={EVERY_SETTINGS_GATE}
           pluginCollectionsForSection={
             [
               { id: "c1", name: "forms", labels: { plural: "Forms" } },
@@ -248,8 +254,7 @@ describe("a plugin's own panel", () => {
           onPluginSearchChange={() => undefined}
           isActive={() => false}
           hasPermission={() => true}
-          canAccessApiKeys
-          canAccessWebhooks
+          navAccess={EVERY_SETTINGS_GATE}
           pluginCollectionsForSection={
             [
               { id: "c1", name: "forms", labels: { plural: "Forms" } },
