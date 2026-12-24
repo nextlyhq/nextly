@@ -133,6 +133,7 @@ import {
 import {
   assignRepeaterRowIds,
   reachesRepeaterField,
+  withSavedRowIds,
 } from "../../../shared/lib/repeater-row-ids";
 import {
   issuesTheReaderMaySee,
@@ -5136,26 +5137,35 @@ export class SingleMutationService extends BaseService {
           const fieldGroupsAsSaved = async (
             components: Record<string, unknown>,
             stored: Record<string, unknown>
-          ): Promise<Record<string, unknown>> =>
-            Object.keys(components).length === 0
-              ? components
-              : (
-                  await keepDeniedAtStored({
-                    update: components,
-                    stored,
-                    applyRules: data =>
-                      applyInlineFieldGroupWriteAccess({
-                        data,
-                        fields: fieldConfigs,
-                        source: this.fieldGroupDataService,
-                        operation: "update",
-                        access: singleWriteAccess,
-                        executor: tx.getDrizzle(),
-                        stored,
-                        inlineOnly: false,
-                      }),
-                  })
-                ).kept;
+          ): Promise<Record<string, unknown>> => {
+            if (Object.keys(components).length === 0) return components;
+            const { kept } = await keepDeniedAtStored({
+              update: components,
+              stored,
+              applyRules: data =>
+                applyInlineFieldGroupWriteAccess({
+                  data,
+                  fields: fieldConfigs,
+                  source: this.fieldGroupDataService,
+                  operation: "update",
+                  access: singleWriteAccess,
+                  executor: tx.getDrizzle(),
+                  stored,
+                  inlineOnly: false,
+                }),
+            });
+            // Each repeater row given its saved id, as the field-group save gives it last: a row
+            // sent unchanged without its id is the stored row at its place, its text in another
+            // language with it, never a new row.
+            // Every field group the save reaches, those placed directly on the Single included:
+            // their rows get ids from the field-group save, which this mirrors.
+            const schemas =
+              singleComponentSchemas ??
+              (await resolveComponentSchemas(fieldConfigs, tx.getDrizzle()));
+            return withSavedRowIds(kept, stored, fieldConfigs, {
+              fieldsOf: slug => schemas.get(slug)?.fields,
+            });
+          };
           // Judged on the whole document, its field groups and links included, and only where a
           // live language would show the change: the check reads the live document.
           const sharedChangeOfSave = async (): Promise<boolean> =>

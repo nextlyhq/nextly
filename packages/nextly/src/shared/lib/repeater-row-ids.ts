@@ -42,6 +42,8 @@ import { randomUUID } from "node:crypto";
 import { declaresOwnId } from "../../collections/fields/repeater-row-identity";
 import { extractFieldGroupReferences } from "../../domains/field-groups/storage/field-group-field-type";
 
+import { addressableFieldsOf } from "../addressable-fields";
+
 import { rowId } from "./denied-change";
 import {
   instanceFields,
@@ -79,6 +81,89 @@ export function assignRepeaterRowIds(
   newId: () => string = randomUUID
 ): void {
   assignLevel(data, stored, fields, { reach, newId }, true, new WeakSet());
+}
+
+/**
+ * The field-group instances `components` holds, by field name, with every repeater row in them
+ * given its saved id as the field-group save gives it ({@link assignRepeaterRowIds}): paired with
+ * the instance each replaces in `stored`, so a row sent unchanged without its id is the stored row
+ * at its place, and its text in another language stays with it. An instance in a list pairs by
+ * its own id; one without an id is new. A copy: neither argument is changed.
+ */
+export function withSavedRowIds(
+  components: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  fields: readonly NamedField[],
+  reach: FieldGroupReach
+): Record<string, unknown> {
+  const byName = new Map(
+    addressableFieldsOf(fields).flatMap(field =>
+      typeof field.name === "string" ? [[field.name, field] as const] : []
+    )
+  );
+  const withIds = (
+    field: NamedField,
+    instance: unknown,
+    previous: unknown
+  ): unknown => {
+    if (!isPlainRecord(instance)) return instance;
+    const copy = structuredClone(instance);
+    // The instance's own fields, by the field group it names, as the field-group save reads them.
+    const own = instanceFields(copy, extractFieldGroupReferences(field), {
+      reach,
+      untypedZoneRows: "unknown",
+    });
+    if (!own) return copy;
+    const storedInstance = isPlainRecord(previous) ? previous : undefined;
+    assignRepeaterRowIds(copy, storedInstance, own, reach);
+    // A field group placed directly in this one is a row of its own, which the walk above leaves
+    // to that row's own save: its rows are given their ids the same way, by its stored instance.
+    const placed = Object.fromEntries(
+      addressableFieldsOf(own).flatMap(child => {
+        if (
+          typeof child.name !== "string" ||
+          !Object.hasOwn(copy, child.name)
+        ) {
+          return [];
+        }
+        const { single, many } = extractFieldGroupReferences(child);
+        return single === undefined && many === undefined
+          ? []
+          : [[child.name, copy[child.name]] as const];
+      })
+    );
+    if (Object.keys(placed).length === 0) return copy;
+    return {
+      ...copy,
+      ...withSavedRowIds(placed, storedInstance ?? {}, own, reach),
+    };
+  };
+  return Object.fromEntries(
+    Object.entries(components).map(([name, value]) => {
+      const field = byName.get(name);
+      if (!field) return [name, value];
+      const previous = parsedValue(stored[name]);
+      if (Array.isArray(value)) {
+        const storedList = Array.isArray(previous) ? previous : [];
+        return [
+          name,
+          value.map(instance =>
+            withIds(
+              field,
+              instance,
+              storedList.find(
+                row =>
+                  rowId(row) !== undefined && rowId(row) === rowId(instance)
+              )
+            )
+          ),
+        ];
+      }
+      // One instance, stored by itself or as a list of one.
+      const one = Array.isArray(previous) ? previous[0] : previous;
+      return [name, withIds(field, value, one)];
+    })
+  );
 }
 
 /**

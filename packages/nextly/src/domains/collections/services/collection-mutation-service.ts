@@ -216,6 +216,7 @@ import {
 import {
   assignRepeaterRowIds,
   reachesRepeaterField,
+  withSavedRowIds,
 } from "../../../shared/lib/repeater-row-ids";
 import { ruleDocuments } from "../../../shared/lib/rule-documents";
 import {
@@ -9722,16 +9723,33 @@ export class CollectionMutationService extends BaseService {
    */
   private async fieldGroupsAsSaved(
     tx: TransactionContext,
-    args: Pick<SharedSaveJudged, "fields" | "save" | "writer">,
+    args: Pick<
+      SharedSaveJudged,
+      "fields" | "save" | "writer" | "componentSchemas"
+    >,
     stored: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
-    const writer = args.writer;
-    if (
-      writer === undefined ||
-      Object.keys(args.save.components).length === 0
-    ) {
+    if (Object.keys(args.save.components).length === 0) {
       return args.save.components;
     }
+    // Each repeater row given its saved id, as the field-group save gives it last: a row sent
+    // unchanged without its id is the stored row at its place, its text in another language with
+    // it, never a new row.
+    const schemas =
+      args.componentSchemas ??
+      (await resolveComponentSchemas(
+        args.fields as unknown as FieldConfig[],
+        tx.getDrizzle()
+      ));
+    // Every field group the save reaches, those placed directly on the entry included: their rows
+    // get ids from the field-group save, which this mirrors.
+    const reach: FieldGroupReach = {
+      fieldsOf: slug => schemas.get(slug)?.fields,
+    };
+    const saved = (components: Record<string, unknown>) =>
+      withSavedRowIds(components, stored, args.fields, reach);
+    const writer = args.writer;
+    if (writer === undefined) return saved(args.save.components);
     const { kept } = await keepDeniedAtStored({
       update: args.save.components,
       stored,
@@ -9747,7 +9765,7 @@ export class CollectionMutationService extends BaseService {
           inlineOnly: false,
         }),
     });
-    return kept;
+    return saved(kept);
   }
 
   /**
