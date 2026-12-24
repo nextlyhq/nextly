@@ -1,5 +1,11 @@
 import { buildErrorResponse } from "../../api/error-response";
 import { readOrGenerateRequestId } from "../../api/request-id";
+import { matchRoute } from "../../api/rest-operations/match";
+import {
+  AUTH_OPERATIONS,
+  type AuthOperation,
+  type AuthOperationId,
+} from "../../api/rest-operations/table-auth-routes";
 import type { AuditLogWriter } from "../../domains/audit/audit-log-writer";
 import {
   isLimitStoreDown,
@@ -52,42 +58,18 @@ import {
 import { handleVerifyEmail, handleResendVerification } from "./verify-email";
 
 /**
- * POST paths under `/auth/*` that share one per-IP rate-limit bucket.
- * Login is the obvious credential-stuffing target, but register /
- * forgot-password / reset-password are also sensitive (user enumeration,
- * mailbomb, token-grinding) and an attacker who maxes one shouldn't be
- * able to refresh their budget by switching to another.
+ * The auth route a request names, or null: its method and path matched against the auth rows of
+ * the REST operations table, through the matcher every declared route table uses. Each route
+ * answers its own path's length only, and a name every object inherits (`constructor`) names
+ * none, since the rows are matched by their segments, never looked up by a key.
  */
-const RATE_LIMITED_AUTH_PATHS = new Set([
-  "login",
-  "register",
-  "forgot-password",
-  // Sends an email on request, like forgot-password: unlimited, it is a way
-  // to mail any registered address as often as someone likes.
-  "verify-email/resend",
-  // Consumes the single-use verification token, as reset-password consumes
-  // its own: the same grind surface for an attacker holding no token.
-  "verify-email",
-  "reset-password",
-  // Same bucket as reset-password: both consume a token, so both are
-  // grind-able by an attacker holding no token at all.
-  "accept-invite",
-  "challenge/resolve",
-  // Consumes a single-purpose pending token and sets a password — same
-  // grind/replay surface as the other token-consuming paths.
-  "set-initial-password",
-  // Spends a first administrator's one-time sign-in link and sets a password:
-  // the same grind surface as reset-password, for an attacker holding no link.
-  "first-admin-link",
-]);
+function authOperationOf(method: string, authPath: string): AuthRow | null {
+  const segments = ["auth", ...(authPath === "" ? [] : authPath.split("/"))];
+  return matchRoute<AuthRow>(AUTH_OPERATIONS, segments, method)?.route ?? null;
+}
 
-/**
- * POST paths under `/auth/*` whose handler counts a request against the same
- * auth rate limit itself, once it has judged it: setup, which counts only a
- * wrong setup token, so a valid one completes setup whatever the budget holds.
- * The router does not limit these before they are handled.
- */
-const HANDLER_LIMITED_AUTH_PATHS = new Set(["setup"]);
+/** One of the auth rows, as declared: its id is one the handler map is keyed by. */
+type AuthRow = (typeof AUTH_OPERATIONS)[number];
 
 /**
  * The setup dependencies with a token store in place. Absent, setup in
@@ -123,11 +105,11 @@ function withSetupToken<T extends { isProduction: boolean }>(
  * then held to the REST limit's ceiling like any other request.
  */
 export function hasAuthRateLimit(method: string, authPath: string): boolean {
-  return (
-    method.toUpperCase() === "POST" &&
-    (RATE_LIMITED_AUTH_PATHS.has(authPath) ||
-      HANDLER_LIMITED_AUTH_PATHS.has(authPath))
+  const operation: AuthOperation | null = authOperationOf(
+    method.toUpperCase(),
+    authPath
   );
+  return operation?.limit !== undefined;
 }
 
 /**
@@ -411,128 +393,113 @@ async function dispatchAuthRequest(
   authPath: string,
   deps: AuthRouterDeps
 ): Promise<Response | null> {
-  const method = request.method.toUpperCase();
+  const operation = authOperationOf(request.method.toUpperCase(), authPath);
+  if (operation === null) return null;
+  if (operation.verb === "GET")
+    return AUTH_ANSWERS[operation.id](request, deps);
 
-  if (method === "GET") {
-    switch (authPath) {
-      case "setup-status":
-        return handleSetupStatus(request, withSetupToken(deps));
-      case "session":
-        return handleSession(request, deps);
-      case "csrf":
-        return handleCsrf(request, deps);
-      case "ui":
-        // Public (pre-auth): the login screen fetches the auth-page UI config.
-        return handleAuthUi(request, deps);
-      case "pending":
-        // Public (pre-auth): the login page asks which challenge, if any, an
-        // interrupted login left outstanding. Answers from the HttpOnly
-        // cookie and never returns the token itself.
-        return handlePending(request, deps);
-      default:
-        return null;
-    }
+  const declared: AuthOperation = operation;
+  let place: ReadingPlace | undefined;
+  // Only the routes limited before handling; setup limits itself.
+  if (declared.limit === "before") {
+    const limited = await checkAuthIpRateLimit(request, authPath, deps);
+    if (limited.refused) return limited.refused;
+    place = limited.place;
   }
-
-  if (method === "POST") {
-    let place: ReadingPlace | undefined;
-    // Only the paths limited before handling; setup limits itself.
-    if (RATE_LIMITED_AUTH_PATHS.has(authPath)) {
-      const limited = await checkAuthIpRateLimit(request, authPath, deps);
-      if (limited.refused) return limited.refused;
-      place = limited.place;
-    }
-    // A body the limiter stopped reading is read to its end by the handler,
-    // at the client's pace, so its reading place is held until the handler
-    // has answered, however it ends.
-    try {
-      return await handleAuthPost(request, authPath, deps);
-    } finally {
-      place?.release();
-    }
+  // A body the limiter stopped reading is read to its end by the handler,
+  // at the client's pace, so its reading place is held until the handler
+  // has answered, however it ends.
+  try {
+    return await auditCsrfFailure(request, authPath, deps, () =>
+      answerWrite(operation, request, deps)
+    );
+  } finally {
+    place?.release();
   }
-
-  if (method === "PATCH") {
-    return auditCsrfFailure(request, authPath, deps, () => {
-      switch (authPath) {
-        case "change-password":
-          return handleChangePassword(request, deps);
-        default:
-          return Promise.resolve(null);
-      }
-    });
-  }
-
-  return null;
 }
 
-/** The handler for an auth POST the limit has admitted. */
-function handleAuthPost(
+/**
+ * An auth write the limit has admitted, answered by its handler. A route held to this site by
+ * its origin alone (a refresh, which sets new session cookies and takes no token, since the
+ * admin's silent refresh has none to send) must come from this site or an allowed origin, as
+ * every other auth write must: it is refused as every CSRF failure is, before its handler runs.
+ */
+function answerWrite(
+  operation: AuthRow,
   request: Request,
-  authPath: string,
   deps: AuthRouterDeps
 ): Promise<Response | null> {
-  return auditCsrfFailure(request, authPath, deps, () => {
-    switch (authPath) {
-      case "login":
-        return handleLogin(request, deps);
-      case "challenge/resolve":
-        return handleChallengeResolve(request, deps);
-      case "logout":
-        return handleLogout(request, deps);
-      case "refresh":
-        // A refresh sets new session cookies: it takes no token, since the
-        // admin's silent refresh has none to send, but it must come from this
-        // site or an allowed origin, as every other auth write must.
-        // Refused as every CSRF failure is, its status from the error code.
-        return validateOrigin(request, deps.allowedOrigins)
-          ? handleRefresh(request, deps)
-          : Promise.resolve(
-              buildAuthErrorResponse(
-                NextlyError.csrfFailed({
-                  logContext: { reason: "refresh-cross-site" },
-                }),
-                readOrGenerateRequestId(request)
-              )
-            );
-      case "setup":
-        // Setup is not on the limited paths: a valid token must open it
-        // whatever the budgets hold. Only a wrong token is counted.
-        return handleSetup(request, withSetupToken(deps), {
-          limitWithoutValidToken: async wrong => {
-            const limited = await checkAuthIpRateLimit(wrong, "setup", deps);
-            // Setup has already read its whole body and hands the limiter
-            // those bytes, so nothing is left to read from the client: a
-            // place the limiter held for the rest is given back at once.
-            limited.place?.release();
-            return limited.refused;
-          },
-        });
-      case "register":
-        return handleRegister(request, deps);
-      case "forgot-password":
-        return handleForgotPassword(request, deps);
-      case "reset-password":
-        return handleResetPassword(request, deps);
-      case "accept-invite":
-        return handleAcceptInvite(request, deps);
-      case "set-initial-password":
-        return handleSetInitialPassword(request, deps);
-      case "first-admin-link":
-        // Loaded when asked: a site redeems this once, so every other request's
-        // module graph stays as it was.
-        return import("./first-admin-link").then(module =>
-          module.handleFirstAdminLink(request, deps)
-        );
-      case "verify-email":
-        return handleVerifyEmail(request, deps);
-      case "verify-email/resend":
-        return handleResendVerification(request, deps);
-      default:
-        return Promise.resolve(null);
-    }
-  });
+  const { auth, path }: AuthOperation = operation;
+  if (
+    auth.kind === "checked-when-called" &&
+    auth.csrf === "origin" &&
+    !validateOrigin(request, deps.allowedOrigins)
+  ) {
+    return Promise.resolve(
+      buildAuthErrorResponse(
+        NextlyError.csrfFailed({
+          logContext: { reason: `${path.at(-1)}-cross-site` },
+        }),
+        readOrGenerateRequestId(request)
+      )
+    );
+  }
+  return AUTH_ANSWERS[operation.id](request, deps);
 }
+
+/** What answers an auth route once the router has admitted it. */
+type AuthAnswer = (
+  request: Request,
+  deps: AuthRouterDeps
+) => Promise<Response | null>;
+
+/**
+ * The handler of each auth route, by its row's id. Keyed by the rows' own ids, so a route
+ * declared with no handler, or a handler left for a route no longer declared, does not compile.
+ */
+const AUTH_ANSWERS: Record<AuthOperationId, AuthAnswer> = {
+  getSetupStatus: (request, deps) =>
+    handleSetupStatus(request, withSetupToken(deps)),
+  getSession: handleSession,
+  getCsrfToken: handleCsrf,
+  // Public (pre-auth): the login screen fetches the auth-page UI config.
+  getAuthUi: handleAuthUi,
+  // Public (pre-auth): the login page asks which challenge, if any, an
+  // interrupted login left outstanding. Answers from the HttpOnly cookie and
+  // never returns the token itself.
+  getPendingSignIn: handlePending,
+  signIn: handleLogin,
+  resolveSignInChallenge: handleChallengeResolve,
+  signOut: handleLogout,
+  refreshSession: handleRefresh,
+  // Setup is not limited before it is handled: a valid token must open it
+  // whatever the budgets hold. Only a wrong token is counted.
+  setUpSite: (request, deps) =>
+    handleSetup(request, withSetupToken(deps), {
+      limitWithoutValidToken: async wrong => {
+        const limited = await checkAuthIpRateLimit(wrong, "setup", deps);
+        // Setup has already read its whole body and hands the limiter
+        // those bytes, so nothing is left to read from the client: a
+        // place the limiter held for the rest is given back at once.
+        limited.place?.release();
+        return limited.refused;
+      },
+    }),
+  register: handleRegister,
+  forgotPassword: handleForgotPassword,
+  resetPassword: handleResetPassword,
+  acceptInvite: handleAcceptInvite,
+  setInitialPassword: handleSetInitialPassword,
+  // Loaded when asked: a site redeems this once, so every other request's
+  // module graph stays as it was.
+  redeemFirstAdminLink: (request, deps) =>
+    import("./first-admin-link").then(module =>
+      module.handleFirstAdminLink(request, deps)
+    ),
+  verifyEmail: handleVerifyEmail,
+  resendEmailVerification: handleResendVerification,
+  changePassword: handleChangePassword,
+};
 
 /**
  * Stamp `Cache-Control: no-store` (and the legacy `Pragma: no-cache`)

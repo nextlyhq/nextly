@@ -19,7 +19,12 @@ import { z, type ZodType } from "zod";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 
 import { isValueSegment } from "./match";
-import type { RestAuth, RestEnvelope, RestOperation } from "./operation";
+import type {
+  DeclaredOperation,
+  RestAuth,
+  RestEnvelope,
+  RestMount,
+} from "./operation";
 
 /** An OpenAPI 3.1 document, as plain data. */
 export type OpenApiDocument = Record<string, unknown>;
@@ -36,6 +41,12 @@ export interface OpenApiDocumentOptions {
 /** The mount the scaffolded app gives the router: session cookies are scoped to `/admin`. */
 const DEFAULT_SERVER_URL = "/admin/api";
 
+/** The public API's mount, which serves visitors' reads (media) and the health check. */
+const PUBLIC_SERVER_URL = "/api";
+
+/** The envelopes answered as JSON: every one but a file's bytes and an empty answer. */
+type JsonEnvelope = Exclude<RestEnvelope, "bytes" | "empty">;
+
 /** A reference to a component schema. */
 function ref(name: string): { $ref: string } {
   return { $ref: `#/components/schemas/${name}` };
@@ -48,7 +59,7 @@ const ANY_OBJECT = { type: "object", additionalProperties: true } as const;
  * The response envelopes (`api/response-shapes.ts`), as component schemas, by envelope name.
  * The items, documents and data inside them are generic objects until operations declare them.
  */
-const ENVELOPE_SCHEMAS: Record<RestEnvelope, Record<string, unknown>> = {
+const ENVELOPE_SCHEMAS: Record<JsonEnvelope, Record<string, unknown>> = {
   list: {
     type: "object",
     required: ["items", "meta"],
@@ -87,7 +98,7 @@ const ENVELOPE_SCHEMAS: Record<RestEnvelope, Record<string, unknown>> = {
 };
 
 /** The component name of an envelope's schema. */
-function envelopeSchemaName(envelope: RestEnvelope): string {
+function envelopeSchemaName(envelope: JsonEnvelope): string {
   return `${envelope.charAt(0).toUpperCase()}${envelope.slice(1)}Envelope`;
 }
 
@@ -159,6 +170,10 @@ function securityOf(auth: RestAuth): {
         permission,
       };
     }
+    case "checked-when-called":
+      // The handler judges the caller (a sign-in's credentials, a one-time token, a session
+      // cookie): the router asks for no credential of its own.
+      return { security: [{}] };
   }
 }
 
@@ -179,7 +194,7 @@ export function openApiPath(path: readonly string[]): string {
 }
 
 /** The parameters of an operation: its path's values, then its declared query's properties. */
-function parametersOf(operation: RestOperation): Record<string, unknown>[] {
+function parametersOf(operation: DeclaredOperation): Record<string, unknown>[] {
   const pathParameters = operation.path.filter(isValueSegment).map(part => ({
     name: part.slice(1),
     in: "path",
@@ -203,15 +218,75 @@ function parametersOf(operation: RestOperation): Record<string, unknown>[] {
 }
 
 /** What a successful answer holds: the operation's envelope, or `null` where it may answer none. */
-function successSchemaOf(operation: RestOperation): Record<string, unknown> {
-  const envelope = ref(envelopeSchemaName(operation.envelope));
+function successSchemaOf(
+  operation: DeclaredOperation,
+  envelope: JsonEnvelope
+): Record<string, unknown> {
+  const answer = ref(envelopeSchemaName(envelope));
   return operation.orNull === true
-    ? { anyOf: [envelope, { type: "null" }] }
-    : envelope;
+    ? { anyOf: [answer, { type: "null" }] }
+    : answer;
+}
+
+/**
+ * The successful answers of an operation: its JSON envelope; a file's bytes, or a redirect to
+ * where they are, or a note that the copy held is still current; or nothing at all.
+ */
+function successResponsesOf(
+  operation: DeclaredOperation
+): Record<string, unknown> {
+  if (operation.envelope === "empty") {
+    return { "2XX": { description: "The request was carried out." } };
+  }
+  if (operation.envelope === "bytes") {
+    return {
+      "2XX": {
+        description: "The file's bytes.",
+        content: {
+          "application/octet-stream": {
+            schema: {
+              type: "string",
+              contentMediaType: "application/octet-stream",
+            },
+          },
+        },
+      },
+      "3XX": {
+        description:
+          "Sent on to where the bytes are, or the copy the caller holds is still current.",
+      },
+    };
+  }
+  return {
+    "2XX": {
+      description: "The request was carried out.",
+      content: {
+        "application/json": {
+          schema: successSchemaOf(operation, operation.envelope),
+        },
+      },
+    },
+  };
+}
+
+/** The servers of an operation served on other mounts than the admin's API alone, or none. */
+function serversOf(
+  mounts: readonly RestMount[] | undefined,
+  gatedUrl: string
+): Record<string, unknown> {
+  if (mounts === undefined) return {};
+  return {
+    servers: mounts.map(mount => ({
+      url: mount === "public" ? PUBLIC_SERVER_URL : gatedUrl,
+    })),
+  };
 }
 
 /** One operation as an OpenAPI operation object. */
-function operationObject(operation: RestOperation): Record<string, unknown> {
+function operationObject(
+  operation: DeclaredOperation,
+  gatedUrl: string
+): Record<string, unknown> {
   const { security, permission } = securityOf(operation.auth);
   const parameters = parametersOf(operation);
   return {
@@ -231,17 +306,21 @@ function operationObject(operation: RestOperation): Record<string, unknown> {
           },
         }),
     responses: {
-      "2XX": {
-        description: "The request was carried out.",
-        content: {
-          "application/json": { schema: successSchemaOf(operation) },
-        },
-      },
+      ...successResponsesOf(operation),
       "4XX": { $ref: "#/components/responses/Refused" },
       "5XX": { $ref: "#/components/responses/Failed" },
     },
+    ...serversOf(operation.mounts, gatedUrl),
     security,
     ...(permission === undefined ? {} : { "x-nextly-permission": permission }),
+    ...(operation.auth.kind === "checked-when-called"
+      ? {
+          "x-nextly-checked-by-handler": true,
+          ...(operation.auth.csrf === undefined
+            ? {}
+            : { "x-nextly-csrf": operation.auth.csrf }),
+        }
+      : {}),
     "x-nextly-stability": operation.stability,
   };
 }
@@ -251,16 +330,17 @@ function operationObject(operation: RestOperation): Record<string, unknown> {
  * methods the router answers it at.
  */
 export function buildOpenApiDocument(
-  operations: readonly RestOperation[],
+  operations: readonly DeclaredOperation[],
   options: OpenApiDocumentOptions
 ): OpenApiDocument {
+  const gatedUrl = options.serverUrl ?? DEFAULT_SERVER_URL;
   const paths: Record<string, Record<string, unknown>> = {};
   for (const operation of operations) {
     if (operation.internal === true) continue;
     const path = openApiPath(operation.path);
     paths[path] = {
       ...(paths[path] ?? {}),
-      [operation.verb.toLowerCase()]: operationObject(operation),
+      [operation.verb.toLowerCase()]: operationObject(operation, gatedUrl),
     };
   }
   const errorContent = {
@@ -272,12 +352,12 @@ export function buildOpenApiDocument(
       title: options.title ?? "Nextly REST API",
       version: options.version,
     },
-    servers: [{ url: options.serverUrl ?? DEFAULT_SERVER_URL }],
+    servers: [{ url: gatedUrl }],
     paths,
     components: {
       schemas: {
         ...Object.fromEntries(
-          (Object.keys(ENVELOPE_SCHEMAS) as RestEnvelope[]).map(envelope => [
+          (Object.keys(ENVELOPE_SCHEMAS) as JsonEnvelope[]).map(envelope => [
             envelopeSchemaName(envelope),
             ENVELOPE_SCHEMAS[envelope],
           ])
