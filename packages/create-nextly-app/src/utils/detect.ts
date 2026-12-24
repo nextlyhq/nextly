@@ -131,7 +131,7 @@ export async function packageManagerSignals(
  * or by `devEngines.packageManager`, which Corepack enforces: installing with
  * another fails part-way. Undefined when it declares none.
  */
-export async function declaredAppPackageManager(
+async function declaredAppPackageManager(
   cwd: string
 ): Promise<PackageManager | undefined> {
   let manifest: {

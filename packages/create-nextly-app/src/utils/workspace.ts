@@ -314,38 +314,51 @@ export function withJsonWorkspace(text: string, entry: string): string {
 }
 
 /**
- * Where the array at `keys` (top-level key, then nested keys) opens and
- * closes in JSON `text`: the offsets of its `[` and `]`. Read by scanning the
- * text, strings and nesting tracked, so the edit lands on the list itself.
+ * Where the array at `keys` (a top-level key, then a key inside its object)
+ * opens and closes in JSON `text`: the offsets of its `[` and `]`. Read from
+ * the text's own keys, strings and nesting tracked, so the edit lands on the
+ * list itself; a nested key is looked for only inside the object the key
+ * before it names.
  */
 function arraySpan(
   text: string,
   keys: readonly string[]
 ): { open: number; close: number } | undefined {
-  let depth = 0;
   let wanted = 0;
+  let within = text.length;
+  for (const { key, depth, valueAt } of objectKeys(text)) {
+    if (valueAt > within) return undefined;
+    if (depth !== wanted + 1 || key !== keys[wanted]) continue;
+    if (wanted === keys.length - 1) {
+      return text[valueAt] === "["
+        ? { open: valueAt, close: matchingClose(text, valueAt) }
+        : undefined;
+    }
+    if (text[valueAt] !== "{") return undefined;
+    within = matchingClose(text, valueAt);
+    wanted++;
+  }
+  return undefined;
+}
+
+/** Each object key in JSON `text`, in order: its depth, and where its value starts. */
+function* objectKeys(
+  text: string
+): Generator<{ key: string; depth: number; valueAt: number }> {
+  let depth = 0;
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (char === '"') {
       const end = stringEnd(text, i);
-      const key = JSON.parse(text.slice(i, end + 1)) as string;
-      const after = /^\s*:/.exec(text.slice(end + 1));
-      if (after && depth === wanted + 1 && key === keys[wanted]) {
-        let at = end + 1 + after[0].length;
-        while (/\s/.test(text[at] ?? "")) at++;
-        if (wanted === keys.length - 1) {
-          if (text[at] !== "[") return undefined;
-          return { open: at, close: matchingClose(text, at) };
-        }
-        wanted++;
+      const colon = /^\s*:\s*/.exec(text.slice(end + 1));
+      if (colon) {
+        const key = JSON.parse(text.slice(i, end + 1)) as string;
+        yield { key, depth, valueAt: end + 1 + colon[0].length };
       }
       i = end;
-      continue;
-    }
-    if (char === "{" || char === "[") depth++;
+    } else if (char === "{" || char === "[") depth++;
     else if (char === "}" || char === "]") depth--;
   }
-  return undefined;
 }
 
 /** The offset of the quote that closes the string opening at `start`. */

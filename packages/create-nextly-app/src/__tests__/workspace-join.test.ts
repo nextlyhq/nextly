@@ -211,6 +211,15 @@ describe("adding a project to the workspace's list", () => {
     );
   });
 
+  it("takes no other object's packages list for a workspaces object without one", () => {
+    expect(() =>
+      withJsonWorkspace(
+        '{"workspaces":{"nohoist":["a"]},"config":{"packages":["b"]}}',
+        "x"
+      )
+    ).toThrow("no `workspaces` list");
+  });
+
   it("changes nothing for a project the list already names, by a glob or a path", async () => {
     await file("pnpm-workspace.yaml", "packages:\n  - apps/*\n");
     const workspace = (await findEnclosingWorkspace(join(repo, "apps/site")))!;
