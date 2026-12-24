@@ -43,9 +43,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The default branch, `dev`, on every trigger: a schedule's event
-          # carries no repository, and its `github.ref` is the default branch.
-          ref: ${{ github.event.repository.default_branch || github.ref }}
+          # The ref the run was started on. A schedule's `github.ref` is the
+          # default branch, `dev`, so the nightly run tests `dev`; a dispatch's
+          # is the branch it was started from, so a branch's fix can be tested
+          # in a shuffled order before it merges (and a seed replayed against
+          # it), rather than `dev`'s code under the branch's workflow file.
+          ref: ${{ github.ref }}
           persist-credentials: false
 
       - name: Setup pnpm
