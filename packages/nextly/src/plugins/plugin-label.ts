@@ -137,11 +137,38 @@ export function isVerifiedBootedNextlyPlugin(name: string): boolean {
 
 /**
  * Whether a file a plugin was defined in can be held to a package folder: an
- * absolute path on this machine, outside a Next.js build's output (`.next`),
- * where every package's code is bundled together and none keeps its folder.
+ * absolute path on this machine, outside a Next.js build's output, where
+ * every package's code is bundled together and none keeps its folder. The
+ * output is `.next` unless the app's `distDir` names another folder, so it is
+ * known by that name or by the files a build writes at its root.
  */
 function judgeable(file: string): boolean {
-  return isAbsolute(file) && !file.split(/[\\/]/).includes(".next");
+  return (
+    isAbsolute(file) &&
+    !file.split(/[\\/]/).includes(".next") &&
+    !insideNextOutput(file)
+  );
+}
+
+/**
+ * Files a Next.js build writes at the root of its output folder, whatever
+ * `distDir` calls it: `BUILD_ID` from a production build, and
+ * `build-manifest.json` from a development one.
+ */
+const NEXT_OUTPUT_MARKERS = ["BUILD_ID", "build-manifest.json"];
+
+/** Whether a folder above `file` holds a file a Next.js build writes at its output's root. */
+function insideNextOutput(file: string): boolean {
+  let folder = dirname(file);
+  for (;;) {
+    const at = folder;
+    if (NEXT_OUTPUT_MARKERS.some(marker => existsSync(join(at, marker)))) {
+      return true;
+    }
+    const parent = dirname(folder);
+    if (parent === folder) return false;
+    folder = parent;
+  }
 }
 
 /** `file`'s real path, its links followed; itself where it cannot be read. */

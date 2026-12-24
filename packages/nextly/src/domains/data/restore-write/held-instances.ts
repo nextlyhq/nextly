@@ -35,6 +35,8 @@ export async function keepDeniedInstanceValuesAtHeld(args: {
   const { kept } = await keepDeniedAtStored({
     update: args.data,
     stored: args.held,
+    // A restore writes what a version holds, never refused for rows without ids.
+    idlessCopies: "keep",
     applyRules: document =>
       applyFieldGroupWriteAccessToDocument({
         document,

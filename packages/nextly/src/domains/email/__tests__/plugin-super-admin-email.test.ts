@@ -561,6 +561,13 @@ describe("a plugin's email to the site's owners", () => {
       ["Lisu letters", "\uA4E0\uA4F0\uA4EB\uA4D4\uA4E1\uA4EC Alerts"],
       ["Coptic small letters", "\u2C9Bext\u2CD1y"],
       ["Coptic capitals", "\u2C9Ae\u2CAC\u2CA6\u2CD0\u2CA8"],
+      // Letters that pass for Latin ones but whose UTS #39 prototype is not
+      // ASCII (Greek epsilon's is Latin open e), and symbols it maps itself.
+      ["a Greek epsilon", "N\u03B5xtly"],
+      ["a Greek eta for n", "\u03B7extly"],
+      ["a Greek chi", "Ne\u03C7tly"],
+      ["a Greek tau", "Nex\u03C4ly"],
+      ["a vertical line for l", "Next|y"],
     ])("sees a Nextly claim written with %s", (_how, label) => {
       expect(superAdminEmailLabel(label, "@acme/ai", NO_HOSTS)).toBe(
         "@acme/ai"

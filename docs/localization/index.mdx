@@ -373,10 +373,9 @@ Everything chosen moves together, or nothing moves:
 - **The shared part stays live while a language does.** Unpublishing the shared part while a
   language you did not choose stays live is refused, naming that language.
 - **A languages-only publish changes no shared value.** Pending edits to the shared part stay
-  pending until the shared part is published. To throw them away instead, send
-  `DELETE /api/collections/{slug}/entries/{id}/versions/working-draft?part=shared`: each
-  language's pending change stays. Where the shared part keeps no draft of its own, as on a
-  Single, the request is refused with `NO_SHARED_DRAFT` and nothing is discarded.
+  pending until the shared part is published. Someone who may publish one language alone can't
+  publish it while its pending change holds a shared edit; to throw the shared edits away instead,
+  see [Discarding shared changes](#discarding-shared-changes).
 - **A unique translated field needs a value in each language.** A unique field is never filled
   from another language, so a language whose required unique field is empty is refused with
   `UNIQUE_VALUE_REQUIRED_IN_LANGUAGE`.
@@ -390,6 +389,39 @@ By default a language whose required translated field is empty publishes and sho
 falls back to. To require each language to hold its own value, set `requireEveryLanguage: true`
 on the collection (experimental); a language missing one is refused with
 `REQUIRED_IN_LANGUAGE`.
+
+## Discarding shared changes
+
+`DELETE /api/collections/{slug}/entries/{id}/versions/working-draft/shared-changes?locale=fr`
+(and `DELETE /api/singles/{slug}/versions/working-draft/shared-changes?locale=fr` for a Single)
+puts back the live value of each shared field the language's pending change edits, so the
+language can then be published alone. It works on entries and Singles, in both storage layouts:
+
+- **Only what you may write.** A field your field rules refuse you is left as it is, and so is a
+  field group kept per language, whose instances can't be matched to the live ones safely. The
+  answer names each field it put back in `discarded` and each one it left in `kept`, with the
+  reason (`may-not-write` or `copy-by-hand`). A field you may not read is counted
+  (`hiddenDiscarded`, `hiddenKept`), never named.
+- **The language's own values stay**, and so do live and the other languages. A list keeping one
+  structure in every language takes its live rows back, each with the language's text: its pending
+  text where it holds some, its live text otherwise.
+- **Judged as it is written.** The values put back are built first, and your field rules judge
+  those very values on the document they land in. Kept whole, that is the discarding language's
+  own pending change, judged in that language alone. Kept by part, the shared draft shows in every
+  language, so the rules of every configured language are asked, each on that language's whole
+  document: a discard can be refused there even where a save in the one language would pass, which
+  is deliberate, as for a publish of the shared part.
+- **Kept by part** (`experimental.perLanguageStorage`), shared edits wait in the one shared draft
+  every language shares, so the discard also puts back shared edits saved from other languages.
+  The shared draft goes once nothing is left in it.
+- **Kept whole**, they wait in the language's own pending change, which is saved without them.
+- **Versioned like a save.** Send `_rev` (or `_overwrite=true`) in the query string, as a discard
+  of a pending change takes them. Updating the language is enough; no publish permission is asked.
+- **A document with no languages** has nothing shared to discard: the request is refused (409).
+
+`DELETE .../versions/working-draft?part=shared` is different: it removes the whole shared draft,
+whatever it holds, and needs the shared part to keep a draft of its own, so on a Single it is
+refused with `NO_SHARED_DRAFT`.
 
 ## Access rules and languages
 

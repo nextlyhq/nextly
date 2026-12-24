@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 // Unit suites only; the integration lane, which boots Nextly, has its own
 // config.
 export default defineConfig({
@@ -7,6 +10,7 @@ export default defineConfig({
   // compile a test's JSX to `React.createElement` with no `React` in scope.
   esbuild: { jsx: "automatic" },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

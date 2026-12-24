@@ -77,6 +77,7 @@ import {
   LEDGER_RETENTION_MS,
   type TagExpiryLedgerAdapter,
 } from "../../runtime/cache/tag-expiry-ledger";
+import { staleMarksFor } from "../../runtime/cache/tag-stale-marks";
 
 /** Batches of the ledger's prune one drain runs, so its turn stays short. */
 const DRAIN_LEDGER_PRUNE_BATCHES = 5;
@@ -168,7 +169,8 @@ export interface RunDrainDeps {
     previewLinks?: boolean;
     /**
      * Prune the cache tag expiry ledger past the age the cache handlers serve
-     * entries for, for the secrets sweep's reason.
+     * entries for, and the cache tag stale marks with it, for the secrets
+     * sweep's reason.
      */
     cacheTagExpiries?: boolean;
     /**
@@ -218,6 +220,8 @@ export interface RunDrainResult {
     previewLinks: number;
     /** Cache tag expiries past the ledger's age removed on this call. */
     cacheTagExpiries: number;
+    /** Cache tag stale marks past the same age removed on this call. */
+    cacheTagStaleMarks: number;
     /** Notices past the Inbox's windows removed on this call. */
     notices: number;
     /**
@@ -311,6 +315,7 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
       pluginEvents: 0,
       previewLinks: 0,
       cacheTagExpiries: 0,
+      cacheTagStaleMarks: 0,
       notices: 0,
       contentEvents: 0,
     },
@@ -815,24 +820,34 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
       // few short statements, never one long lock; and by the drain's
       // deadline, checked between them. What is left waits for the next turn.
       if (cacheTagsTurn && !deadlineSpent()) {
-        // The ledger is made inside the `try` too: whatever fails, building it
-        // or pruning, a drain whose deliveries succeeded must not reject.
-        try {
-          result.pruned.cacheTagExpiries = await ledgerFor(
-            retention.prune.adapter
-          ).prune(LEDGER_RETENTION_MS, {
-            maxBatches: DRAIN_LEDGER_PRUNE_BATCHES,
-            // Stopped between batches at the drain's budget, as the sweeps
-            // above are: a slow database must not carry the drain past it.
-            deadline: deadline?.getTime(),
-            clock: () => now().getTime(),
-          });
-        } catch (error) {
-          // Quietly, as the sweeps above.
-          warnQuietly(
+        // Stopped between batches at the drain's budget, as the sweeps above
+        // are: a slow database must not carry the drain past it.
+        const limits = {
+          maxBatches: DRAIN_LEDGER_PRUNE_BATCHES,
+          deadline: deadline?.getTime(),
+          clock: () => now().getTime(),
+        };
+        result.pruned.cacheTagExpiries = await pruneCacheTagsQuietly(
+          retention.prune.logger,
+          "Cache tag expiries retention pass failed",
+          () =>
+            ledgerFor(retention.prune.adapter).prune(
+              LEDGER_RETENTION_MS,
+              limits
+            )
+        );
+        // The stale marks on the same turn, by a prune of their own, bounded
+        // the same two ways, after the ledger's and only while time is left.
+        // Apart from it, so a failure of one leaves the other.
+        if (!deadlineSpent()) {
+          result.pruned.cacheTagStaleMarks = await pruneCacheTagsQuietly(
             retention.prune.logger,
-            "Cache tag expiries retention pass failed",
-            { error: error instanceof Error ? error.message : "unknown error" }
+            "Cache tag stale marks retention pass failed",
+            () =>
+              staleMarksFor(retention.prune.adapter).prune(
+                LEDGER_RETENTION_MS,
+                limits
+              )
           );
         }
         heldTurns.delete(CACHE_TAG_EXPIRIES_RETENTION_DRAIN_GATE_KEY);
@@ -847,6 +862,27 @@ export async function runDrain(deps: RunDrainDeps): Promise<RunDrainResult> {
   }
 
   return result;
+}
+
+/**
+ * One of the cache tag tables' prunes, quietly, as the sweeps are: the store
+ * is made inside the `try` too, so whatever fails, building it or pruning, a
+ * drain whose deliveries succeeded does not reject. How many rows it removed;
+ * 0 when it failed.
+ */
+async function pruneCacheTagsQuietly(
+  logger: Parameters<typeof warnQuietly>[0],
+  failure: string,
+  prune: () => Promise<number>
+): Promise<number> {
+  try {
+    return await prune();
+  } catch (error) {
+    warnQuietly(logger, failure, {
+      error: error instanceof Error ? error.message : "unknown error",
+    });
+    return 0;
+  }
 }
 
 /**

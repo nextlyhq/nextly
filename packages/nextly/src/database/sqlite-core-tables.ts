@@ -1,5 +1,6 @@
 import { APPROVAL_REQUESTS_TABLE } from "../schemas/approval-requests/table-name";
 import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-name";
+import { CACHE_TAG_STALE_MARKS_TABLE } from "../schemas/cache-tag-stale-marks/table-name";
 import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
 import { CLI_SIGN_IN_REQUESTS_TABLE } from "../schemas/cli-sign-in-requests/table-name";
 import { DASHBOARD_PINS_TABLE } from "../schemas/dashboard-pins/table-name";
@@ -790,6 +791,10 @@ export function generateSqliteCoreTableStatements(): string[] {
       "cancel_requested_at" INTEGER,
       "person_actions" TEXT,
       "released_dedupe_key" TEXT,
+      "error_fingerprint" TEXT,
+      "stuck_since" INTEGER,
+      "alerted_fingerprint" TEXT,
+      "alerted_at" INTEGER,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
     )`,
@@ -946,6 +951,17 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE INDEX IF NOT EXISTS "ncte_expired_at_idx"
       ON "${CACHE_TAG_EXPIRIES_TABLE}" ("expired_at")`,
+    // The cache tags a revalidate profile marked stale, read beside the
+    // expiry ledger. Integers of milliseconds, as the Drizzle bundle declares.
+    `CREATE TABLE IF NOT EXISTS "${CACHE_TAG_STALE_MARKS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "tag" TEXT NOT NULL,
+      "stale_at" INTEGER NOT NULL,
+      "stale_expires_at" INTEGER NOT NULL,
+      "gone_before" INTEGER NOT NULL DEFAULT 0
+    )`,
+    `CREATE INDEX IF NOT EXISTS "nctsm_stale_at_idx"
+      ON "${CACHE_TAG_STALE_MARKS_TABLE}" ("stale_at")`,
     // The sign-ins and passes the command line and agents hold. Columns match
     // schemas/cli-credentials/sqlite.ts; times are integers of milliseconds.
     `CREATE TABLE IF NOT EXISTS "${CLI_CREDENTIALS_TABLE}" (

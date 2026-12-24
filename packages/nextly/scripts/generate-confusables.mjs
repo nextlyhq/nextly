@@ -128,9 +128,6 @@ writeFileSync(
  * @module shared/lib/confusable-prototypes.generated
  */
 
-/** The Unicode version this data was read from. */
-export const CONFUSABLES_UNICODE_VERSION = ${JSON.stringify(UNICODE_VERSION)};
-
 /** Each code point that passes for ASCII letters or digits, with what it passes for. */
 export const CONFUSABLE_PROTOTYPES: ReadonlyArray<readonly [number, string]> = [
 ${entries.join("\n")}

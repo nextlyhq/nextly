@@ -153,6 +153,33 @@ describe("a plugin's claim, read against the code that defined it", () => {
     ).toBe(false);
   });
 
+  it("lets the installed package decide in a build output folder of any name, known by the files Next.js writes there", async () => {
+    // A custom distDir: a production build writes BUILD_ID at its root, a
+    // development build build-manifest.json.
+    for (const [distDir, marker] of [
+      [".next-e2e-prod", "BUILD_ID"],
+      ["build-dev", "build-manifest.json"],
+    ] as const) {
+      mkdirSync(join(app, distDir), { recursive: true });
+      writeFileSync(join(app, distDir, marker), "{}");
+      const bundled = await definedAt(
+        `${distDir}/server/chunks/414.mjs`,
+        "@nextlyhq/plugin-real"
+      );
+      expect(
+        isVerifiedNextlyPackage("@nextlyhq/plugin-real", app, bundled)
+      ).toBe(true);
+    }
+    // A folder with no such file is the app's own code, judged by its path.
+    const own = await definedAt(
+      "build-own/server/chunks/415.mjs",
+      "@nextlyhq/plugin-real"
+    );
+    expect(isVerifiedNextlyPackage("@nextlyhq/plugin-real", app, own)).toBe(
+      false
+    );
+  });
+
   it("does not hold for a definition that never went through definePlugin", () => {
     // A definition built as a plain object, as code that skips definePlugin
     // would: it carries no record of where it was defined, and so no claim.
