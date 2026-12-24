@@ -115,4 +115,17 @@ describe("the recorded starter", () => {
     expect(untouchedStarterArea(record, "h", undefined)).toBeNull();
     expect(untouchedStarterArea(null, "h", header)).toBeNull();
   });
+
+  it("reads a record an earlier release wrote naming no set, and judges it untouched as any other", () => {
+    // Five words, `-` first where its starter was made in no set.
+    const value = `- ${encodeStarterRecord(record)}`;
+    expect(value.split(" ")).toHaveLength(5);
+    const read = decodeStarterRecord(value);
+    expect(read).toEqual(record);
+    expect(untouchedStarterArea(read, "h", header)).toBe("header");
+    expect(
+      untouchedStarterArea(read, "f", starterDocument("footer", "pages", []))
+    ).toBe("footer");
+    expect(untouchedStarterArea(read, "h", { edited: true })).toBeNull();
+  });
 });

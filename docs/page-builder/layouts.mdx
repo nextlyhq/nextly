@@ -194,6 +194,41 @@ through its own Nextly instance, pass that reader as `nextly`. A homepage you se
 pages wears its header and footer like any other page: see
 [Homepage](/docs/page-builder/home-page).
 
+### The main landmark and the skip link
+
+Turn on `main` and the route draws the page inside one `<main id="main-content" tabindex="-1">`, with
+a skip link to it as the first thing a keyboard reaches, before the header's links. Screen
+reader users can then jump to the page's content, and keyboard users can skip the menu.
+
+```tsx title="app/(frontend)/[...slug]/page.tsx"
+const { ContentPage, generateMetadata } = createBlocksPage({
+  collections: ["pages"],
+  field: "content",
+  layouts: pageBuilderLayouts(),
+  main: true,
+});
+```
+
+`main` is off by default, because many sites already draw a `<main>` in their own layout. A
+page must have exactly one, so an existing site makes one choice:
+
+- **Your layout draws `<main>`:** keep `main` off. Your layout owns the landmark, and its skip
+  link if it has one.
+- **Your layout draws no `<main>`:** turn `main` on, and the route draws it and the skip link.
+
+Never both: two `<main>` elements tell a screen reader the page has two main parts. A page
+whose own blocks already draw a `main` (a Section or Container set to **main**) gets no second
+one from the route.
+
+The skip link says "Skip to content". Give it your own words, one string or one per language,
+with `skipLinkLabel`:
+
+```ts
+skipLinkLabel: { en: "Skip to content", de: "Zum Inhalt springen" },
+```
+
+These options are experimental.
+
 ### Singles
 
 A Single served at its own address, such as a landing page, takes the same option on its
@@ -261,3 +296,74 @@ and the page builder draws one too, the editor says so once a session, above the
 canvas: visitors may see two. Either let your code draw them (set
 `siteHeaderFooter: "code"` and take the `layouts` option off your page route), or
 remove the header from your site's layout and let the page builder draw it.
+
+## Pages written in code: the site frame
+
+<Callout type="info">
+  `createSiteFrame` is **experimental**: its name and options may change before
+  it is marked stable.
+</Callout>
+
+Pages you write in code, such as an account page, a search page or a product page, can wear the
+same header and footer as your builder pages. Build the frame from the same options object as
+your page route, so the two always draw the same header from the same settings:
+
+```ts title="src/site.ts"
+import { createSiteFrame } from "@nextlyhq/blocks-react/next";
+import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
+
+export const pages = {
+  collections: ["pages"],
+  field: "content",
+  layouts: pageBuilderLayouts(),
+};
+
+export const { SiteFrame } = createSiteFrame(pages);
+```
+
+```tsx title="app/(frontend)/account/page.tsx"
+import { SiteFrame } from "@/site";
+
+export default function AccountPage() {
+  return (
+    <SiteFrame path="/account">
+      <h1>Your account</h1>
+      {/* ... */}
+    </SiteFrame>
+  );
+}
+```
+
+The frame draws the site's header and footer, and its variables, fonts and CSS, around your
+page. They are chosen, read, cached and refreshed exactly as for a builder page: publishing the
+header, or changing the site's default, reaches the coded page too.
+
+| Prop              | Values                                         | Default                  | What it does                                                                                                                                                                                                                       |
+| ----------------- | ---------------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `header`          | `"default"`, `"none"`, `{ component: "slug" }` | `"default"`              | The site's default header, no header, or a published header component by its slug. A slug that names no published component draws the default, and the server log names it.                                                        |
+| `footer`          | the same                                       | `"default"`              | The same, for the footer.                                                                                                                                                                                                          |
+| `path`            | the page's own address                         | none                     | Marks the menu's link to this page as the current page (`aria-current="page"`). Without it, no link is marked.                                                                                                                     |
+| `locale`          | a language code                                | the route's locale       | The language the header and footer are drawn in.                                                                                                                                                                                   |
+| `main`            | `true` / `false`                               | the route's `main` (off) | Draws your page inside `<main id="main-content">` with the skip link first. Where not given, the page route's own `main` decides, so one setting covers the route and the frame and a layout with its own `<main>` never gets two. |
+| `skipLinkLabel`   | a string, or one per language                  | "Skip to content"        | The skip link's words.                                                                                                                                                                                                             |
+| `whenUnavailable` | `"draw-content"` / `"keep-last-good"`          | `"draw-content"`         | What happens when the header and footer can't be drawn. See below.                                                                                                                                                                 |
+
+A coded page isn't an entry, so a block in the header that shows the page's own fields (its
+title, say) draws as it does when that field is empty: the binding's fallback, or, with none,
+the words stored in the block. Give such a binding a fallback, or keep it out of a header that
+coded pages wear.
+
+### When the header and footer can't be drawn
+
+The frame never takes your page down. When it can't draw the header and footer, because Nextly can't be reached or anything else in the frame fails, it draws your page's own content without them and logs why (at most once a minute).
+
+- **`"draw-content"`** (the default): the page shows its content without the header and footer. A page Next.js keeps (a static page, one revalidated on a schedule, or one built by `next build`) is kept that way for at most a minute, so it gets its header back soon after Nextly is back. A page drawn on every visit keeps nothing.
+- **`"keep-last-good"`**: while the site is serving, a page Next.js keeps fails to render instead, so Next.js goes on serving the page's last good version, header included. If there is no last good version yet, for example a page drawn for the first time since a deploy, the visitor gets an error page for that moment. `next build`, and a page drawn on every visit, draw the content as `"draw-content"` does: a build never fails because Nextly was away.
+
+### Code from Settings > Code
+
+The frame doesn't add the code from **Settings > Code** to the page. That code can read the
+address of every page it runs on, and a coded page may carry something private in its address,
+such as a password reset link's token. Your site's `<SiteCode>` in its root layout still runs on
+coded pages: list such pages in its `skip` to keep the code off them. See
+[Site code](/docs/page-builder/site-code).

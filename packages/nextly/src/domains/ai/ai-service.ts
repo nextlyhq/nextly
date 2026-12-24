@@ -54,6 +54,7 @@ import {
   type AIProviderStream,
   type AIRunContentReader,
   type AIRunResult,
+  type AIRunStartedBy,
   type AIRunTarget,
   type AIRunUsage,
   type AIStatus,
@@ -61,6 +62,10 @@ import {
   type AITaskStatus,
   type AIUsageEvent,
 } from "./ai-contract";
+// How a run started, kept in a file of its own: attribution only, never
+// authority, decided in that one place.
+import { askedOfRun, type AIRunFreshness } from "./run-asked";
+import { runAttribution, type RunAttribution } from "./run-attribution";
 
 /**
  * Who a call is made as: the checked caller, or `null` for trusted server
@@ -170,6 +175,7 @@ type AICallerRefusal =
   | "key-expired"
   | "key-changed"
   | "account-inactive"
+  | "ai-access-off"
   | "standing-unreadable";
 
 /** A key's refusal by authentication, as a run records it. */
@@ -182,6 +188,8 @@ const KEY_REFUSAL: Readonly<
   unknown: "key-revoked",
   expired: "key-expired",
   "creator-inactive": "account-inactive",
+  // A key marked as an agent's, while AI access is Off.
+  "ai-access-off": "ai-access-off",
 };
 
 /** The same values, each counted once, in any order. */
@@ -285,11 +293,29 @@ export interface AITaskName {
 }
 
 /** What a run or a stream is asked to do. */
-export interface AIRunArgs {
+export interface AIRunArgs extends AIRunFreshness {
   task: AITaskName;
   input: unknown;
   target?: AIRunTarget | null;
   agent?: AIAgent | null;
+  /**
+   * @experimental How the caller says the run started. A claim, kept only
+   * where core can stand behind it ({@link runAttribution}): an agent's run
+   * is recorded as `"agent"` whatever is claimed, and a claim core can't
+   * verify as `"api"`. None is `"api"`.
+   *
+   * Attribution only, never authority: core decides no permission, budget,
+   * limit or anything else on it.
+   */
+  startedBy?: AIRunStartedBy;
+  /**
+   * @experimental The bulk job the run belongs to: given only with
+   * `startedBy: "bulk"`, and 1 to 64 letters, digits, underscores or
+   * hyphens. Refused otherwise.
+   *
+   * Attribution only, never authority: core decides nothing on it.
+   */
+  jobId?: string | null;
 }
 
 /** What an embedding is asked to do. */
@@ -516,6 +542,8 @@ function slugOf(permission: AIPermissionRef | undefined): string | undefined {
 /** The errors that are core's own answers to an admission, not failures. */
 const REFUSAL_CODES = new Set([
   "INVALID_INPUT",
+  // A run's attribution core refuses (`runAttribution`).
+  "VALIDATION_ERROR",
   "FORBIDDEN",
   "NOT_FOUND",
   "AUTH_REQUIRED",
@@ -558,6 +586,8 @@ interface AdmittedTask {
   task: AITaskRef;
   shapes: AITaskRunDeclaration | undefined;
   input: unknown;
+  /** How the run started, as core derived it from the caller and the claim. */
+  attribution: RunAttribution;
 }
 
 /**
@@ -815,6 +845,7 @@ function providerRequest(
     target: args.target ?? null,
     personId: asked === null ? null : String(asked.person.id),
     agent: args.agent ?? null,
+    ...askedOfRun(args, admitted.attribution),
     ...(shapes === undefined
       ? {}
       : { declaration: shapes.providerDeclaration }),
@@ -1004,8 +1035,9 @@ export function createAIService(deps: AIServiceDeps): AIService {
   /**
    * Every check a task run passes before the provider is asked, in order:
    * AI is here, the caller may use it, may read the target and edit it where
-   * the result is written, the input fits the task's shape, and the task's
-   * role has a model. Preconditions, so all of them run before any work.
+   * the result is written, the input fits the task's shape, how it says it
+   * started is one it may claim, and the task's role has a model.
+   * Preconditions, so all of them run before any work.
    */
   async function admitTask(
     caller: AICaller,
@@ -1033,10 +1065,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
       shapes === undefined
         ? args.input
         : await parsedInput(task, shapes, args.input);
+    // How the run started, checked with its input, so a claim the run can't
+    // carry is refused before the provider is asked anything.
+    const attribution = runAttribution(caller, args);
     if (!(await admittedRoles(provider, admission))[task.role]) {
       throw noModelError(task);
     }
-    return { provider, task, shapes, input };
+    return { provider, task, shapes, input, attribution };
   }
 
   /** A run's input parsed by its task's input shape, or refused. */

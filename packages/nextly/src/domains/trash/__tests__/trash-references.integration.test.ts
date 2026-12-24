@@ -1234,6 +1234,52 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     }
   });
 
+  it("invalidates the cached reads of an entry it writes back into, where a field group that held it has no table now", async () => {
+    const t = await boot(dialect);
+    const id = await make(t, PAGES, { title: "Cited", slug: "cited" });
+    const direct = await make(t, NOTES, { title: "Direct", page: id });
+    await make(t, NOTES, { title: "Grouped", links: { relatedPage: id } });
+    await t.nextly.delete({ collection: PAGES, id });
+    // What removing the field group leaves: the table the reference to the
+    // entry was kept from is gone.
+    const [row] = await t.adapter.select<{ id: string; stored: unknown }>(
+      TRASH_TABLE,
+      { where: { and: [{ column: "itemId", op: "=", value: id }] } }
+    );
+    const stored = (
+      typeof row.stored === "string" ? JSON.parse(row.stored) : row.stored
+    ) as TrashedEntry;
+    expect(
+      (stored.incoming ?? []).filter(kept => kept.source?.kind === "fieldGroup")
+    ).toHaveLength(1);
+    await t.adapter.update(
+      TRASH_TABLE,
+      {
+        stored: {
+          ...stored,
+          incoming: (stored.incoming ?? []).map(kept =>
+            kept.source?.kind === "fieldGroup"
+              ? { ...kept, table: `${kept.table}_gone` }
+              : kept
+          ),
+        },
+      },
+      { and: [{ column: "id", op: "=", value: row.id }] }
+    );
+    const revalidator = container.get<CacheRevalidator>("cacheRevalidator");
+    const flush = vi.spyOn(revalidator, "flush");
+
+    try {
+      expect(await restoreOf(t, { id })).toMatchObject({ restored: true });
+      const tags = flush.mock.calls.flatMap(call =>
+        (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+      );
+      expect(tags).toContain(`nextly:${NOTES}:id:${direct}`);
+    } finally {
+      flush.mockRestore();
+    }
+  });
+
   it("restores a translated slug another entry has in its language, as a create would allow, when its field does not say unique", async () => {
     const t = await boot(dialect);
     const id = await make(t, ARTICLES, { title: "First", slug: "shared" });
@@ -1377,7 +1423,13 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
       .then(() => undefined, refusalOf);
     const refused = await restoreOf(t, { id }).then(() => undefined, refusalOf);
 
-    expect(refused).toMatchObject({ status: 409 });
+    expect(refused).toMatchObject({
+      status: 409,
+      // Which field to bring back, and until when that helps.
+      message: expect.stringMatching(
+        /Declare "metaBefore" with that field group again.*removed for good 30 days after the delete\.$/
+      ) as string,
+    });
     expect(described).toEqual(refused);
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
@@ -1425,10 +1477,18 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
 
     const refused = await restoreOf(t, { id }).then(
       () => undefined,
-      (error: unknown) => (NextlyError.is(error) ? error.statusCode : error)
+      (error: unknown) =>
+        NextlyError.is(error)
+          ? { status: error.statusCode, message: error.publicMessage }
+          : error
     );
 
-    expect(refused).toBe(409);
+    expect(refused).toMatchObject({
+      status: 409,
+      message: expect.stringContaining(
+        "Let the field hold a list again, then restore the entry."
+      ) as string,
+    });
     expect((await trashed(t, id)).stored.tables.length).toBeGreaterThan(0);
   });
 

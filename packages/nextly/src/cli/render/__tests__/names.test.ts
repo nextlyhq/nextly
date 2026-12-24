@@ -313,6 +313,7 @@ describe("the word lists", () => {
       "resume",
       "enable",
       "disable",
+      "request",
     ]);
   });
 });

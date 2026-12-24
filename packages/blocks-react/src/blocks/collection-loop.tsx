@@ -41,6 +41,7 @@ import type { ReactElement } from "react";
 
 import type { BlockRenderArgs, ListPageContext, PageContext } from "../context";
 import { LIST_ACTION_ATTRIBUTE, LIST_REF_ATTRIBUTE } from "../editor-markers";
+import type { LinkComponent } from "../link-element";
 import { registeredBlocks } from "../resolver";
 
 import { COLLECTIONS } from "./categories";
@@ -65,7 +66,7 @@ import {
   wholeCount,
   type ListOutcome,
 } from "./list-read";
-import { readNamedList } from "./named-read";
+import { readNamedList, refuseBlockedRun } from "./named-read";
 import { readClaimOf } from "./props";
 
 export interface CollectionLoopProps
@@ -339,6 +340,7 @@ async function readNamedSource(
       itemSource: rowsCollection,
     });
   if ("blocking" in base) {
+    refuseBlockedRun(ctx.namedQueries, props.namedQuery, nodeId);
     return {
       outcome: {
         items: [],
@@ -381,11 +383,13 @@ function pageLinks(
   paging: ListPageContext | undefined,
   read: Pick<ListRead, "outcome" | "matching">,
   props: CollectionLoopProps,
-  partClass: BlockRenderArgs<CollectionLoopProps>["partClass"]
+  partClass: BlockRenderArgs<CollectionLoopProps>["partClass"],
+  linkComponent: LinkComponent | undefined
 ): ReactElement | null {
   if (paging === undefined || read.outcome.failed) return null;
   return (
     <ListPages
+      {...(linkComponent === undefined ? {} : { linkComponent })}
       page={paging.page}
       pages={
         // The route's own count where it served this page by one, so the
@@ -460,7 +464,7 @@ export async function renderCollectionLoop({
         nodeId: node.id,
         hasItem: hasItem(node),
       },
-      pageLinks(paging, named, props, partClass)
+      pageLinks(paging, named, props, partClass, ctx.link)
     );
   }
   // A cleared text field persists as an empty string, which is a collection
@@ -556,7 +560,8 @@ export async function renderCollectionLoop({
     paging,
     { outcome, ...(matching === undefined ? {} : { matching }) },
     props,
-    partClass
+    partClass,
+    ctx.link
   );
   return drawList(
     read,
@@ -825,6 +830,25 @@ const PAGE_LINK_BORDER = {
   style: "solid",
 } as const;
 
+/** How a link to one of a list's pages looks: a box a finger can hit, its border, its colours. */
+const PAGE_LINK_LOOK = {
+  display: "inline-flex",
+  alignItems: "center",
+  justifyContent: "center",
+  boxSizing: "border-box",
+  minWidth: "2.5rem",
+  minHeight: "2.5rem",
+  padding: { inlineStart: "0.75rem", inlineEnd: "0.75rem" },
+  borderRadius: "6px",
+  border: {
+    ...PAGE_LINK_BORDER,
+    color: { $token: "color.border-strong" },
+  },
+  backgroundColor: { $token: "color.background" },
+  color: { $token: "color.text" },
+  textDecoration: "none",
+} as const;
+
 /**
  * The links between a list's pages, named so a site styles them as it
  * styles the list. They must read as controls in a host whose reset strips
@@ -849,41 +873,26 @@ const COLLECTION_LOOP_PARTS = {
   },
   "page-link": {
     baseStyles: {
-      base: {
-        base: {
-          display: "inline-flex",
-          alignItems: "center",
-          justifyContent: "center",
-          boxSizing: "border-box",
-          minWidth: "2.5rem",
-          minHeight: "2.5rem",
-          padding: { inlineStart: "0.75rem", inlineEnd: "0.75rem" },
-          borderRadius: "6px",
-          border: {
-            ...PAGE_LINK_BORDER,
-            color: { $token: "color.border-strong" },
-          },
-          backgroundColor: { $token: "color.background" },
-          color: { $token: "color.text" },
-          textDecoration: "none",
-        },
-      },
+      base: { base: PAGE_LINK_LOOK },
       hover: {
         base: { backgroundColor: { $token: "color.surface" } },
       },
     },
   },
+  // The current page is a part of its own, which it alone wears, rather than a state laid over a
+  // plain link's look: two parts' rules weigh the same and are written in their names' order, so
+  // the plain link's would win. It takes the link's whole look, filled with the primary colour.
   "current-page": {
     baseStyles: {
       base: {
         base: {
+          ...PAGE_LINK_LOOK,
           border: { ...PAGE_LINK_BORDER, color: { $token: "color.primary" } },
           backgroundColor: { $token: "color.primary" },
           color: { $token: "color.background" },
         },
       },
-      // Kept filled under the pointer, which the plain link's hover would
-      // otherwise repaint.
+      // Kept filled under the pointer.
       hover: {
         base: { backgroundColor: { $token: "color.primary" } },
       },

@@ -52,9 +52,12 @@ const RESERVED_COLLECTION = new Set([...RESERVED, "created_by"]);
 
 export interface SeedBuilderCollectionOptions {
   slug: string;
-  /** User-defined fields (reserved names are dropped, as the real create flow does). */
+  /**
+   * User-defined fields (reserved names are dropped, as the real create flow does). A group with
+   * no name only lays its fields out, as the Builder makes one.
+   */
   fields: Array<
-    { name: string; type: string; source?: string } & Record<string, unknown>
+    { name?: string; type: string; source?: string } & Record<string, unknown>
   >;
   /** Draft/Published flag — adds a `status` system column when true. */
   status?: boolean;
@@ -63,7 +66,7 @@ export interface SeedBuilderCollectionOptions {
   /**
    * Languages: translatable fields leave the main table for a
    * `<table>_locales` companion, and every other field is shared by every
-   * language. Collections only.
+   * language.
    */
   localized?: boolean;
   /**
@@ -117,8 +120,10 @@ export async function seedBuilderCollection(
   // Only non-reserved fields are user-defined; the schema service auto-adds
   // id/title/slug/timestamps/created_by (and status when hasStatus).
   const userFields = opts.fields
-    .map(f => ({ ...f, name: f.name.toLowerCase() }))
-    .filter(f => !RESERVED_COLLECTION.has(f.name))
+    .map(f =>
+      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+    )
+    .filter(f => typeof f.name !== "string" || !RESERVED_COLLECTION.has(f.name))
     // Tag as a user field so the reconciler can tell user vs plugin provenance.
     .map(f => ({ source: "ui", ...f })) as unknown as FieldDefinition[];
 
@@ -189,11 +194,13 @@ function companionCreateSql(
     tableName: string;
     fields: FieldDefinition[];
     opts: SeedBuilderCollectionOptions;
+    /** Which kind of entity the companion belongs to: a collection unless named. */
+    kind?: "collection" | "single";
   }
 ): string {
   const spec = deriveCompanionSpec({
     slug: args.slug,
-    kind: "collection",
+    kind: args.kind ?? "collection",
     dbName: args.tableName,
     fields: args.fields,
     dialect: adapter.getCapabilities().dialect,
@@ -218,8 +225,10 @@ export async function seedBuilderSingle(
   const tableName = `single_${slug}`;
 
   const userFields = opts.fields
-    .map(f => ({ ...f, name: f.name.toLowerCase() }))
-    .filter(f => !RESERVED.has(f.name))
+    .map(f =>
+      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+    )
+    .filter(f => typeof f.name !== "string" || !RESERVED.has(f.name))
     .map(f => ({ source: "ui", ...f })) as unknown as FieldDefinition[];
 
   const schemaService = new DynamicCollectionSchemaService(
@@ -232,9 +241,23 @@ export async function seedBuilderSingle(
     {
       isSingle: true,
       hasStatus: opts.status === true,
+      localized: opts.localized === true,
     }
   );
   await executeStatements(adapter, migrationSQL);
+  // A translated Single keeps its translatable values in a companion, as a collection does.
+  if (opts.localized === true) {
+    await executeStatements(
+      adapter,
+      companionCreateSql(adapter, {
+        slug,
+        tableName,
+        fields: userFields,
+        opts,
+        kind: "single",
+      })
+    );
+  }
 
   const registry = new SingleRegistryService(adapter, silentLogger);
   await registry.registerSingle({
@@ -244,6 +267,10 @@ export async function seedBuilderSingle(
     fields: userFields as unknown as FieldConfig[],
     source: "ui",
     status: opts.status === true,
+    ...(opts.localized === true ? { localized: true } : {}),
+    // Versioning as the registry stores it once resolved, where the seed names one: a Single
+    // keeps working drafts only where its drafts are on.
+    ...(opts.versions === undefined ? {} : { versions: opts.versions }),
     schemaHash: `seed_${slug}`,
   });
 
@@ -251,7 +278,7 @@ export async function seedBuilderSingle(
     tableName,
     userFields,
     adapter.getCapabilities().dialect,
-    { status: opts.status === true }
+    { status: opts.status === true, localized: opts.localized === true }
   );
   registerRuntimeTable(adapter, tableName, table);
 
@@ -271,8 +298,10 @@ export async function seedBuilderComponent(
   const dialect = adapter.getCapabilities().dialect;
 
   const userFields = opts.fields
-    .map(f => ({ ...f, name: f.name.toLowerCase() }))
-    .filter(f => !RESERVED.has(f.name))
+    .map(f =>
+      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+    )
+    .filter(f => typeof f.name !== "string" || !RESERVED.has(f.name))
     .map(f => ({ source: "ui", ...f })) as unknown as FieldConfig[];
 
   const schemaService = new FieldGroupSchemaService(dialect);

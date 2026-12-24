@@ -35,6 +35,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,10 +51,16 @@ import {
 } from "../../__tests__/helpers/record-statements";
 import { defineCollection, defineConfig, text } from "../../config";
 import { createAdapter } from "../../database/factory";
+import { getDialectTables } from "../../database/index";
 import { shutdownServices } from "../../di/register";
+import { writeFirstStamp } from "../../domains/environments/stamp/store";
+import { readThisDatabaseEnvironment } from "../../domains/environments/this-database";
+import { MetaService } from "../../domains/meta/services/meta-service";
 import { createPluginSettingsStore } from "../../domains/plugins/settings-store";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
 import { recordPluginLifecycle } from "../../domains/schema/ownership/plugin-lifecycle-state";
+import { storeSchemaVersion } from "../../domains/schema/schema-version";
+import { SCHEMA_VERSION_READ_INTERVAL_MS } from "../../domains/schema/stored-schema-seq";
 import { getNextly, startSettled } from "../../init";
 import {
   definePlugin,
@@ -66,7 +73,9 @@ import {
 } from "../../plugins/test-nextly";
 import { resetDispatcherForTests } from "../../route-handler/auth-handler";
 import { createDynamicHandlers } from "../../routeHandler";
+import { ServiceContainer } from "../../services";
 import { _resetEnvCache } from "../../shared/lib/env";
+import { consoleLogger } from "../../shared/types";
 import { sanitizeConfig } from "../../shared/types/config";
 
 const PLUGIN = definePlugin({
@@ -283,6 +292,66 @@ describe.each(getConfiguredTestDialects())(
       }
     }
 
+    /**
+     * Make the database a live site's as the super admins' schema-change
+     * item reads it: stamped production, with a super admin, and checked to
+     * hold an applied schema change from the last day (the pushes its own
+     * migration journaled), which a running site's first read would tell
+     * them of.
+     */
+    async function liveForSchemaChangeNotices(): Promise<void> {
+      const adapter = await adapterFor();
+      try {
+        await writeFirstStamp(new MetaService(adapter, consoleLogger), {
+          environment: "production",
+          environmentSource: "config",
+          siteId: null,
+          stampedAt: new Date().toISOString(),
+          stampedBy: "start",
+          hostProject: null,
+          storageFingerprint: null,
+          databaseFingerprint: null,
+          adoptedFrom: null,
+        });
+        const tables = getDialectTables(dialect);
+        const writes = adapter.getDrizzle() as unknown as {
+          insert(table: unknown): { values(row: unknown): Promise<unknown> };
+        };
+        const role = (
+          await new ServiceContainer(adapter).roles.ensureSuperAdminRole()
+        ).id;
+        const admin = randomUUID();
+        await writes.insert(tables.users).values({
+          id: admin,
+          email: "ada@example.com",
+          name: "Ada",
+          isActive: true,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+        await writes.insert(tables.userRoles).values({
+          id: randomUUID(),
+          userId: admin,
+          roleId: role,
+          createdAt: new Date(),
+        });
+        // Positive controls: production's, by its stamp, and a change from
+        // the last day to tell of.
+        expect(
+          (await readThisDatabaseEnvironment(adapter, consoleLogger))
+            .environment
+        ).toBe("production");
+        const q = (name: string) =>
+          dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+        const applied = await adapter.executeQuery<{ id: unknown }>(
+          `SELECT ${q("id")} FROM ${q("nextly_schema_events")} WHERE ${q("status")} = 'applied' AND ${q("event_type")} IN ('dev_push', 'ui_save', 'db_sync', 'file_apply')`
+        );
+        expect(applied.length).toBeGreaterThan(0);
+      } finally {
+        await adapter.disconnect();
+      }
+    }
+
     /** Enter the build phase, as `next build` sets it for the app it boots. */
     function enterBuildPhase(): void {
       vi.stubEnv("NODE_ENV", "production");
@@ -341,11 +410,19 @@ describe.each(getConfiguredTestDialects())(
      */
     async function buildStart(
       plugins: PluginDefinition[],
-      runMigrationsOnBoot: boolean
+      runMigrationsOnBoot: boolean,
+      beforeRead?: () => Promise<void>
     ): Promise<{ calls: RecordedStatement[]; refusal?: unknown }> {
       enterBuildPhase();
       const { recorder, stop } = await startRecording();
       let adapter: DrizzleAdapter | undefined;
+      // What `beforeRead` itself sends is the test's, not the build's.
+      let own: [number, number] | undefined;
+      const builds = () =>
+        recorder.calls.filter(
+          (_call, index) =>
+            own === undefined || index < own[0] || index >= own[1]
+        );
       try {
         // Opened inside the recording, as the build's own process opens it.
         adapter = await adapterFor();
@@ -354,16 +431,43 @@ describe.each(getConfiguredTestDialects())(
           adapter,
         });
         await startSettled();
+        if (beforeRead !== undefined) {
+          const from = recorder.calls.length;
+          await beforeRead();
+          own = [from, recorder.calls.length];
+        }
         await nextly.find({ overrideAccess: true, collection: "nbwa" });
         await startSettled();
         await nextly.shutdown();
-        return { calls: [...recorder.calls] };
+        return { calls: [...builds()] };
       } catch (refusal) {
         await adapter?.disconnect().catch(() => {});
-        return { calls: [...recorder.calls], refusal };
+        return { calls: [...builds()], refusal };
       } finally {
         await stop();
       }
+    }
+
+    /**
+     * Move the stored schema version from a connection of the test's own, as
+     * a deploy's `nextly migrate` running while the build does would, then
+     * wait out the interval the served version is read again after, so the
+     * build's next read finds it moved.
+     */
+    async function moveStoredVersion(): Promise<void> {
+      const other = await adapterFor();
+      try {
+        expect(
+          await storeSchemaVersion(other.getDrizzle(), dialect, {
+            wrote: true,
+          })
+        ).toBe(true);
+      } finally {
+        await other.disconnect();
+      }
+      await new Promise(resolve =>
+        setTimeout(resolve, SCHEMA_VERSION_READ_INTERVAL_MS + 200)
+      );
     }
 
     /** Everything a refusal says: its message and its public message. */
@@ -445,6 +549,25 @@ describe.each(getConfiguredTestDialects())(
       await shutdownServices();
 
       expect(writesIn(recorder.calls)).toEqual([]);
+      expect(await structure()).toEqual(before);
+    }, 240_000);
+
+    it("against production's database with a schema change in the last day, tells no super admin of it when the version moves", async () => {
+      // The stored version moves while the build runs, so its content read
+      // reloads, which a running site takes for a deploy to catch the super
+      // admins up on. The build records none of their items.
+      await migrateFor(BUILD_COLLECTIONS, [PLUGIN]);
+      await liveForSchemaChangeNotices();
+      const before = await structure();
+
+      const { calls, refusal } = await buildStart(
+        [PLUGIN],
+        false,
+        moveStoredVersion
+      );
+
+      expect(refusal).toBeUndefined();
+      expect(writesIn(calls)).toEqual([]);
       expect(await structure()).toEqual(before);
     }, 240_000);
 

@@ -217,6 +217,7 @@ export async function discardWorkingDraft(
           locale: args.locale ?? null,
           actor: args.actor,
           user: args.user,
+          authenticatedScope: args.authenticatedScope,
           version: args.version,
           onVersion,
         })

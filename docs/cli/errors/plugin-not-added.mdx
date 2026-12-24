@@ -1,0 +1,24 @@
+---
+title: PLUGIN_NOT_ADDED
+description: "`nextly plugins update` named a plugin this project has not added: its package is not in package.json and node_modules."
+---
+
+## Cause
+
+`nextly plugins update` named a plugin this project has not added: its package is not in package.json and node_modules.
+
+`nextly plugins update` moves a plugin the project already has to a newer version. It reads the version the project has from the package in `node_modules`, listed in `package.json`, so a plugin that was never added, or was removed, has nothing to update. The run was refused before anything was read from the package registry or changed, and ended with exit code 2.
+
+## Fix
+
+- Check the name: `nextly plugins list` shows the plugins this project has.
+- To add the plugin, run `nextly plugins add <name>`, which installs the newest version that fits.
+
+## Example
+
+```text
+✗ @acme/notes is not added to this project, so there is nothing to update.
+  Why:  Its package is not in the project's package.json and node_modules. Nothing was changed.
+  Next: Run `nextly plugins add @acme/notes` to add it, or `nextly plugins list` to see the plugins this project has.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-not-added  (PLUGIN_NOT_ADDED)
+```

@@ -123,6 +123,80 @@ describe("a menu's links", () => {
     ]);
   });
 
+  it("lists a link with nowhere to go, a sub-link too, but not a top link that opens its sub-links", () => {
+    expect(
+      found(
+        [
+          menu("m", [
+            { id: "nowhere", label: "Contact" },
+            { id: "unsafe", label: "Run", href: "javascript:alert(1)" },
+            {
+              id: "opener",
+              label: "Services",
+              children: [
+                { id: "child", label: "Repairs" },
+                { id: "drawn", label: "Parts", href: "/parts" },
+              ],
+            },
+            { id: "typed", label: "Shop", href: "/shop" },
+          ]),
+        ],
+        { linkedPages: SITE }
+      )
+    ).toEqual(
+      ["nowhere", "unsafe", "child"].map(item => ({
+        nodeId: "m",
+        what: "Menu link has no address",
+        todo: "Pick a page or paste a link for it in Links.",
+        fix: { tab: "content", id: "links", item },
+      }))
+    );
+  });
+
+  it("lists a top link with no address whose every sub-link is left out too, as the page leaves both out", () => {
+    expect(
+      found(
+        [
+          menu("m", [
+            {
+              id: "empty-opener",
+              label: "Services",
+              children: [{ id: "child", label: "Repairs" }],
+            },
+            {
+              id: "draft-opener",
+              label: "Parts",
+              children: [page("parts")],
+            },
+          ]),
+        ],
+        { linkedPages: SITE }
+      ).map(each => [each.what, each.fix?.item])
+    ).toEqual([
+      ["Menu link has no address", "empty-opener"],
+      ["Menu link has no address", "child"],
+      ["Menu link has no address", "draft-opener"],
+      ["Menu link goes to a page that isn’t published", "l-parts"],
+    ]);
+  });
+
+  it("keeps a top link that opens a dropdown whose sub-link stands in by its typed address for a page that's gone", () => {
+    expect(
+      found(
+        [
+          menu("m", [
+            {
+              id: "opener",
+              label: "Services",
+              children: [page("gone", { label: "Repairs", href: "/repairs" })],
+            },
+          ]),
+        ],
+        { linkedPages: SITE }
+      ).map(each => [each.what, each.fix?.item])
+    ).toEqual([["Menu link goes to a page that isn’t there", "l-gone"]]);
+  });
+
   it("lists a picked page with no title of its own and a link with no label, whatever the list calls the page", () => {
     // The site's pages read with no title of their own as an empty one.
     const untitled = facts({ nameless: { title: "", published: true } });

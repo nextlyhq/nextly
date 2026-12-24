@@ -12,7 +12,7 @@
  *
  * Mounted under the environment's strip by the strip's own lazily loaded
  * view (`EnvironmentMarkView`), so the shell every page shares holds one
- * mount for the strip and the banner, and only the question (`useHeldSite`).
+ * mount for the strip and the banner, and only the question (`useHeldRoute`).
  * The banner itself, its words and the reading of the answer
  * (`HeldBannerView.tsx`) are fetched once the server says the site is held,
  * since most sites never are. A fetch that fails is said in the console and
@@ -26,8 +26,17 @@ import type React from "react";
 
 import { retryableModule } from "@admin/lib/retryable-module";
 
+import { isRecord } from "../dashboard/answer-guards";
+
 import { LoadedWithAnswer } from "./LoadedWithAnswer";
-import { useHeldSite } from "./useHeldSite";
+import { type HeldAnswer, useHeldRoute } from "./useHeldSite";
+
+/** The server's answer where it says the site is held, or null. */
+function heldAnswer(answer: unknown): HeldAnswer | null {
+  return isRecord(answer) && answer.held === true
+    ? (answer as HeldAnswer)
+    : null;
+}
 
 /** The banner's own code, fetched once the site is held. */
 const heldBannerBody = retryableModule(() =>
@@ -46,7 +55,7 @@ export function HeldBanner({
   action?: React.ReactNode;
   asked?: boolean;
 }): React.JSX.Element | null {
-  const { data, dataUpdatedAt } = useHeldSite(asked);
+  const { data, dataUpdatedAt } = useHeldRoute(asked, heldAnswer);
   if (data === null || data === undefined) return null;
   return (
     <LoadedWithAnswer

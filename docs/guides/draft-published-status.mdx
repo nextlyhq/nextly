@@ -1,6 +1,6 @@
 ---
 title: Draft / Published Status
-description: Enable a Draft / Published lifecycle on collections and singles, with side-by-side examples for code-first config and the Visual Schema Builder.
+description: Enable a Draft / Published lifecycle on collections and singles, with side-by-side examples for code-first config and the Schema Builder.
 ---
 
 Nextly supports an opt-in Draft / Published lifecycle for collections and singles. When enabled, every record carries a `status` system column (`'draft'` or `'published'`); the admin entry create/edit page splits its primary action into **Save Draft** + **Publish** (or **Update**), and public-facing API queries can filter unpublished records out by default.
@@ -28,7 +28,7 @@ export const Posts = defineCollection({
 });
 ```
 
-### Visual Schema Builder
+### Schema Builder
 
 1. Open the collection in the Builder.
 2. Click the **Settings** icon in the toolbar.
@@ -65,7 +65,7 @@ export const Homepage = defineSingle({
 });
 ```
 
-In the Visual Schema Builder, the toggle lives in the same Settings → Advanced tab on the single's Builder page.
+In the Schema Builder, the toggle lives in the same Settings → Advanced tab on the single's Builder page.
 
 ## What a draft may hold
 
@@ -184,10 +184,14 @@ and it is spelled with the wildcard locale:
 ```typescript
 // Read it in every language first: that read's `_rev` covers each
 // translation, so the takedown is refused if any of them changed since.
+// Both calls are checked as `user`, the person taking the page down.
 const current = await nextly.findByID({
   collection: "pages",
   id: page.id,
   locale: "*",
+  // Every state, so a draft main row with live translations is read too.
+  status: "all",
+  user,
 });
 
 // Take the document down in every language it has.
@@ -195,6 +199,7 @@ await nextly.update({
   collection: "pages",
   id: page.id,
   locale: "*",
+  user,
   data: { status: "draft", _rev: current._rev },
 });
 ```
@@ -217,26 +222,33 @@ language moves every translation of its document when the release runs.
 
 ## Filtering on the public site
 
-Use the standard field-filter syntax with the column name `status`:
+Ask for published entries with the read's own `status` option:
 
 ```typescript
-import { nextly } from "nextly";
+import { nextly, type UserContext } from "nextly";
 
-// Public list page — only published posts.
+// The signed-in person, from your session.
+declare const user: UserContext;
+
+// Public list page — only published posts. A trusted read returns drafts
+// too, so `status` is what keeps them off the page, a translation still in
+// draft included.
 const published = await nextly.find({
   collection: "posts",
-  where: { status: { equals: "published" } },
+  overrideAccess: true,
+  status: "published",
 });
 
-// Admin-only path — show all entries regardless of status.
-const all = await nextly.find({ collection: "posts" });
+// Admin-only path — every entry the signed-in person may read, drafts
+// included. Checked as `user` (their id and roles), so it needs `read-posts`.
+const all = await nextly.find({ collection: "posts", user, status: "all" });
 ```
 
 The `nextly` proxy above reads the Nextly the process has started, and waits for a start still under way. A project starts it when the server starts with a `src/instrumentation.ts` that calls `createRegister(config)()` in `register()`, which a new project ships and an existing app adds as part of [installation](/docs/getting-started/installation#4-set-up-admin-routes). Where nothing has started it, in a standalone script or an app without the hook, the proxy throws `Nextly services not initialized` the moment it is the first Nextly code a worker runs.
 
 Use `await getNextly({ config })` unless you know the process has been initialised. It initialises rather than assuming, so it is correct in both cases; the proxy is the lighter import for code that provably runs after initialisation.
 
-The query shape (`{ status: { equals: "published" } }`) works identically across all three dialects. The system column is indexed, so filtering by status is fast even on large tables.
+The `status` option scopes the read's translations too. A `where` filter on the column (`{ status: { equals: "published" } }`) is also accepted and works identically across all three dialects, but it filters the document's main row only, so on a trusted read a published post can still show a translation that is a draft. The system column is indexed, so filtering by status is fast even on large tables.
 
 ## Admin behaviour
 

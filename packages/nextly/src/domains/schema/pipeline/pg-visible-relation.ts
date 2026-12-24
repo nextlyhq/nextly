@@ -32,9 +32,91 @@
  * `quote_ident` is the inverse of that parse, so the text goes back in as the
  * one identifier the catalog says it is.
  *
+ * ## Two kinds of name, never interchangeable
+ *
+ * A read is handed one of two kinds of name, and each must reach `to_regclass`
+ * its own way (`pgRelationOf`):
+ *
+ * - a STORED name (a plain string): the table's own name as the catalog keeps
+ *   it and a statement quotes it, unquoted and unqualified (`dc_TrashCase_Notes`).
+ *   It is quoted before it is resolved, for the reason above.
+ * - REGCLASS text (`{ regclass }`): the relation as `oid::regclass::text` writes
+ *   it, already quoted where its name needs quotes and qualified by its schema
+ *   where its bare name would not reach it (`"S".posts`, `public."Posts"`). It
+ *   is resolved as written: quoted again, the whole text becomes one identifier
+ *   (`"public.posts"`) that names nothing.
+ *
+ * Neither may be tried as the other on a miss: a stored `Posts` read unquoted
+ * would answer for a lower-case `posts` table.
+ *
  * @module domains/schema/pipeline/pg-visible-relation
  */
+import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql, type SQL } from "drizzle-orm";
+
+import { NextlyError } from "../../../errors/nextly-error";
+
+/**
+ * A table's own name as the catalog stores it: unquoted, unqualified, exact in
+ * case (`dc_TrashCase_Notes`). What every dialect's catalog reads take.
+ */
+export type StoredTableName = string;
+
+/**
+ * A PostgreSQL relation named by its `regclass` text, as `oid::regclass::text`
+ * writes it: quoted where needed, schema-qualified where its bare name would not
+ * reach it. Read as written, never quoted again.
+ */
+export interface PgRegclassText {
+  readonly regclass: string;
+}
+
+/** How a PostgreSQL catalog read names its relation: a stored name, or regclass text. */
+export type PgRelationName = StoredTableName | PgRegclassText;
+
+/**
+ * The relation `name` resolves to (`regclass`), or NULL where none does: a
+ * stored name quoted first, regclass text as written.
+ */
+export function pgRelationOf(name: PgRelationName): SQL {
+  return typeof name === "string"
+    ? pgRelationOfStored(sql`${name}`)
+    : sql`to_regclass(${name.regclass})`;
+}
+
+/**
+ * The relation an unqualified statement reaches for a stored name, given as
+ * SQL: a bound value, or a catalog column read row by row (`t.relname`). The one
+ * place a stored name becomes a relation, so every read resolves it alike.
+ */
+export function pgRelationOfStored(name: SQL): SQL {
+  return sql`to_regclass(quote_ident(${name}))`;
+}
+
+/**
+ * Refuses regclass text on MySQL or SQLite: it names a PostgreSQL relation only, so it is never
+ * read there as a table name it is not.
+ */
+export function refuseRegclassOn(
+  dialect: SupportedDialect,
+  name: PgRegclassText
+): never {
+  throw NextlyError.internal({
+    logContext: {
+      reason: "regclass text names a PostgreSQL relation only",
+      dialect,
+      relation: name.regclass,
+    },
+  });
+}
+
+/** `name` as the stored name the MySQL and SQLite reads take (`refuseRegclassOn`). */
+export function storedNameOn(
+  dialect: SupportedDialect,
+  name: PgRelationName
+): StoredTableName {
+  return typeof name === "string" ? name : refuseRegclassOn(dialect, name);
+}
 
 /**
  * True for the one `information_schema.columns` row set whose relation an
@@ -52,7 +134,7 @@ import { sql, type SQL } from "drizzle-orm";
  * and the equality asks whether they are the same relation. The same device the
  * sequence-ownership check in `introspect-live.ts` already uses.
  */
-export const PG_RELATION_THE_WRITES_HIT: SQL = sql`format('%I.%I', c.table_schema, c.table_name)::regclass = to_regclass(quote_ident(c.table_name))`;
+export const PG_RELATION_THE_WRITES_HIT: SQL = sql`format('%I.%I', c.table_schema, c.table_name)::regclass = ${pgRelationOfStored(sql`c.table_name`)}`;
 
 /**
  * The same question asked of a `pg_class` row, which carries the OID directly.
@@ -61,4 +143,4 @@ export const PG_RELATION_THE_WRITES_HIT: SQL = sql`format('%I.%I', c.table_schem
  * drift: they must agree about which relation they are describing, or the
  * columns come from one table and the indexes from another.
  */
-export const PG_CLASS_IS_THE_RELATION_THE_WRITES_HIT: SQL = sql`t.oid = to_regclass(quote_ident(t.relname))`;
+export const PG_CLASS_IS_THE_RELATION_THE_WRITES_HIT: SQL = sql`t.oid = ${pgRelationOfStored(sql`t.relname`)}`;

@@ -15,6 +15,11 @@
  * times a minute per tag it serves. A write recorded anywhere is therefore
  * seen by every instance within the TTL and one request.
  *
+ * A revalidate profile's stale mark (`revalidateTag(tag, "max")`) is kept apart
+ * from the expiries, in the stale marks (`tag-stale-marks`), and asked in the
+ * same lookup. An entry is then fresh, stale (served while it refreshes) or
+ * gone; an expiry always makes it gone, whatever a mark says.
+ *
  * @module runtime/cache/tag-expiry-view
  */
 import { getNextlyLogger } from "../../observability/logger";
@@ -24,6 +29,16 @@ import {
   TAG_EXPIRY_GRACE_MS,
   type TagExpiryLedger,
 } from "./tag-expiry-ledger";
+import {
+  markGoneBefore,
+  mergeStaleMark,
+  staleVerdict,
+  staleWindowMs,
+  type StaleMark,
+  type StaleVerdict,
+  type TagStaleMarkLookup,
+  type TagStaleMarks,
+} from "./tag-stale-marks";
 
 /** How long a tag's answer from the ledger is reused before it is asked again. */
 export const TAG_LOOKUP_TTL_MS = 5_000;
@@ -181,8 +196,20 @@ function wakeNext(calls: LedgerCalls, kind: LedgerCall): void {
 interface TagLookup {
   /** When the tag last expired, on the database's clock; 0 when it never has. */
   expiredAt: number;
+  /**
+   * The tag's stale mark, on the database's clock, when the stale marks hold
+   * one. Absent in a lookup an earlier copy of this module wrote.
+   */
+  stale?: StaleMark;
   /** When the ledger was asked, on this process's clock. */
   askedAt: number;
+  /**
+   * When the stale marks read behind `stale` was asked, on this process's
+   * clock: a mark this process recorded before then is in the row it read.
+   * Absent in a lookup an earlier copy of this module wrote, or one with no
+   * stale marks read behind it.
+   */
+  startedAt?: number;
   /**
    * The copy of this module whose offset the expiry is judged by: the one
    * that asked, or that bounded another copy's answer when it could not ask;
@@ -203,6 +230,20 @@ const THIS_COPY = Symbol("tag expiry view");
 function isForeignExpiry(lookup: TagLookup | undefined): boolean {
   return (
     lookup !== undefined && lookup.by !== THIS_COPY && lookup.expiredAt > 0
+  );
+}
+
+/**
+ * Whether `lookup` found anything another copy of this module looked up, an
+ * expiry or a stale mark: asked again, so this copy judges it by the offset
+ * it learns itself.
+ */
+function isForeignAnswer(lookup: TagLookup | undefined): boolean {
+  return (
+    isForeignExpiry(lookup) ||
+    (lookup !== undefined &&
+      lookup.by !== THIS_COPY &&
+      lookup.stale !== undefined)
   );
 }
 
@@ -228,6 +269,12 @@ function expiryKnown(
 
 interface ViewState {
   ledger?: TagExpiryLedger;
+  /**
+   * The stale marks, published with the ledger and withdrawn with it. Absent
+   * while none is published, or in state an earlier copy of this module made:
+   * a profile then expires its tags at once, as before marks were kept.
+   */
+  staleMarks?: TagStaleMarks;
   /** Callers waiting for a ledger to be published, each told once one is. */
   ledgerWaiters?: Array<() => void>;
   /** The ledger's answers, per tag. */
@@ -248,6 +295,27 @@ interface ViewState {
    * it was kept may have made this state.
    */
   again?: Map<string, number[]>;
+  /**
+   * Tags this process marked stale itself, on this process's clock, joined as
+   * the stale marks join them (`mergeStaleMark`): so the writer serves its own
+   * mark's entries stale and refreshes them at once, not a lookup later.
+   * Optional, as `again` is.
+   */
+  ownStale?: Map<string, StaleMark>;
+  /**
+   * When each of this process's own stale marks, as `ownStale` holds it now,
+   * was recorded in the stale marks, on this process's clock. A lookup begun
+   * after then read a row that holds it. Optional, as `ownStale` is.
+   */
+  ownStaleLanded?: Map<string, number>;
+  /**
+   * The stale counterpart of `again`: per tag and depth, a local stale mark
+   * made as a `use cache` fill begun before a stale mark finished, so a page
+   * that joined that fill is served stale and refreshed too (see
+   * `expireAgainAfterStaleFill`). Each is a mark on this process's clock whose
+   * window ends with the mark it follows. Optional, as `again` is.
+   */
+  againStale?: Map<string, (StaleMark | undefined)[]>;
   /**
    * The ledger times this process's own records wrote, per tag. A lookup
    * answering one of these is judged by `own` and by the database time the
@@ -396,10 +464,18 @@ function isOwnRecord(view: ViewState, tag: string, at: number): boolean {
   );
 }
 
-/** Publishes the ledger the handlers read and record into; `null` withdraws it. */
-export function publishTagExpiryLedger(ledger: TagExpiryLedger | null): void {
+/**
+ * Publishes the ledger the handlers read and record into, with the stale marks
+ * kept beside it; `null` withdraws both. Without stale marks, a profile's
+ * window is not kept and its tags expire at once.
+ */
+export function publishTagExpiryLedger(
+  ledger: TagExpiryLedger | null,
+  staleMarks?: TagStaleMarks
+): void {
   const view = state();
   view.ledger = ledger ?? undefined;
+  view.staleMarks = ledger === null ? undefined : staleMarks;
   // A new ledger is asked afresh about every tag, and its database's clock
   // is learned afresh.
   view.lookups.clear();
@@ -481,16 +557,15 @@ function sweep(view: ViewState, now: number): void {
   view.sweptAt = now;
   const databaseHorizon = now + offsetOf(view) - LEDGER_RETENTION_MS;
   for (const [tag, lookup] of view.lookups) {
-    const drop =
-      lookup.expiredAt > 0
-        ? lookup.expiredAt < databaseHorizon
-        : now - lookup.askedAt >= TAG_LOOKUP_TTL_MS;
-    if (drop) view.lookups.delete(tag);
+    if (lookupDecidesNothing(lookup, now, databaseHorizon)) {
+      view.lookups.delete(tag);
+    }
   }
   const horizon = now - LEDGER_RETENTION_MS;
   for (const [tag, expiredAt] of view.own) {
     if (expiredAt < horizon) view.own.delete(tag);
   }
+  sweepOwnStaleMarks(view, horizon);
   sweepAgain(view, horizon);
   for (const [tag, refusal] of view.refusals) {
     if (refusal.at < horizon) view.refusals.delete(tag);
@@ -504,6 +579,38 @@ function sweep(view: ViewState, now: number): void {
   forgetSupersededRecords(view, now);
 }
 
+/**
+ * Whether a lookup can be dropped: one that found no expiry and no stale mark
+ * once past its TTL; one that found either once older than the ledger keeps
+ * one. A stale mark is kept as an expiry is, through a refresh that fails:
+ * its window may end meanwhile, and past it the entries it marked are gone.
+ */
+function lookupDecidesNothing(
+  lookup: TagLookup,
+  now: number,
+  databaseHorizon: number
+): boolean {
+  const decides = Math.max(lookup.expiredAt, lookup.stale?.staleAt ?? 0);
+  return decides > 0
+    ? decides < databaseHorizon
+    : now - lookup.askedAt >= TAG_LOOKUP_TTL_MS;
+}
+
+/** Drops this process's stale marks and re-marks older than `horizon` (its clock). */
+function sweepOwnStaleMarks(view: ViewState, horizon: number): void {
+  for (const [tag, mark] of view.ownStale ?? []) {
+    if (mark.staleAt < horizon) {
+      view.ownStale?.delete(tag);
+      view.ownStaleLanded?.delete(tag);
+    }
+  }
+  for (const [tag, marks] of view.againStale ?? []) {
+    if (marks.every(mark => (mark?.staleAt ?? 0) < horizon)) {
+      view.againStale?.delete(tag);
+    }
+  }
+}
+
 /** Drops superseded own records once no lookup that may hold one is reused. */
 function forgetSupersededRecords(view: ViewState, now: number): void {
   for (const [tag, records] of view.mineSuperseded) {
@@ -511,6 +618,144 @@ function forgetSupersededRecords(view: ViewState, now: number): void {
     if (kept.length === 0) view.mineSuperseded.delete(tag);
     else view.mineSuperseded.set(tag, kept);
   }
+}
+
+/**
+ * Asks the ledger, and the stale marks beside it, about `tags`: both tables by
+ * key, one after the other, as one bounded call. A lookup so holds at most one
+ * of the database's connections at a time, as it did with the ledger alone:
+ * a site on a pool of one or two connections, as serverless functions often
+ * are, keeps the rest for its own queries, and a refresh costs one more
+ * primary-key read rather than one more connection. A stale marks read that
+ * fails leaves what was known of the marks, without failing the expiries read
+ * before it; an expiries read that fails asks the marks nothing.
+ */
+function askLedger(view: ViewState, ledger: TagExpiryLedger, tags: string[]) {
+  const marks = view.staleMarks;
+  return withinLedgerBound(view, "lookup", async () => {
+    const expiries = await ledger.expiriesOf(tags);
+    // When the stale marks are asked: their row is read after this, so a
+    // mark this process recorded before it is in what comes back.
+    const marksAskedAt = Date.now();
+    const markLookup =
+      marks === undefined
+        ? undefined
+        : // Typed, since an inferred return widens the unique symbol to
+          // `symbol` and the answer could no longer be told from a lookup.
+          await marks
+            .marksOf(tags)
+            .catch((error: unknown): typeof MARKS_UNREAD => {
+              warnOnce("the cache tag stale marks could not be read", error);
+              return MARKS_UNREAD;
+            });
+    return [expiries, markLookup, marksAskedAt] as const;
+  });
+}
+
+/** What {@link askLedger} answers when both reads answered in time. */
+type LedgerAnswer = Exclude<
+  Awaited<ReturnType<typeof askLedger>>,
+  typeof NO_ANSWER | typeof TURNED_AWAY
+>;
+
+/**
+ * Keeps what a lookup that did not answer leaves. Unlike a read that failed,
+ * which says the ledger is down, one that never answered may have been about
+ * to say these tags expired. So they count as expired when it was given up
+ * on: an entry begun before then is refused and read afresh, and one begun
+ * after it is served. The next lookup, a TTL later, says what the ledger
+ * holds. The stale marks known before are kept.
+ */
+function rememberUnanswered(
+  view: ViewState,
+  tags: string[],
+  answer: typeof NO_ANSWER | typeof TURNED_AWAY
+): void {
+  warnOnce(
+    "the cache tag expiry ledger could not be read",
+    answer === NO_ANSWER
+      ? `no answer within ${LEDGER_CALL_TIMEOUT_MS} ms`
+      : "an earlier lookup has not answered"
+  );
+  const givenUpAt = Date.now();
+  for (const tag of tags) {
+    const known = view.lookups.get(tag);
+    view.lookups.set(tag, {
+      expiredAt: Math.max(
+        expiryKnown(view, known, givenUpAt),
+        givenUpAt + offsetOf(view)
+      ),
+      stale: known?.stale,
+      // The mark kept keeps the ordering evidence it was read with.
+      startedAt: known?.startedAt,
+      askedAt: givenUpAt,
+      by: THIS_COPY,
+    });
+  }
+}
+
+/** Keeps what a lookup answered, and the database's clock it learned. */
+function rememberAnswered(
+  view: ViewState,
+  tags: string[],
+  [expiries, markLookup, marksAskedAt]: LedgerAnswer
+): void {
+  const finishedAt = Date.now();
+  // A read that found no rows carries no clock to learn from. Each read that
+  // found one gives a lower bound on the offset as this answer arrives (its
+  // statement ran before then), so the larger is the tighter.
+  const marksRead = markLookup === MARKS_UNREAD ? undefined : markLookup?.now;
+  const read = Math.max(expiries?.now ?? -Infinity, marksRead ?? -Infinity);
+  if (Number.isFinite(read)) view.lowerOffsetMs = read - finishedAt;
+  for (const tag of tags) {
+    view.lookups.set(tag, {
+      expiredAt: expiries?.expired.get(tag) ?? 0,
+      stale: markOf(view, tag, markLookup),
+      askedAt: finishedAt,
+      // A failed read keeps the mark read before, with when that was asked.
+      startedAt:
+        markLookup === MARKS_UNREAD
+          ? view.lookups.get(tag)?.startedAt
+          : marksAskedAt,
+      by: THIS_COPY,
+    });
+  }
+}
+
+/**
+ * Keeps what a lookup that failed leaves: not asked again until the TTL
+ * passes, so a ledger that is down is not read on every request; what was
+ * known before is kept, an expiry another copy looked up bounded so this copy
+ * can judge by it. Left as that copy's, it would be asked again at every read.
+ */
+function rememberFailed(view: ViewState, tags: string[]): void {
+  const failedAt = Date.now();
+  for (const tag of tags) {
+    const known = view.lookups.get(tag);
+    view.lookups.set(tag, {
+      expiredAt: expiryKnown(view, known, failedAt),
+      stale: known?.stale,
+      startedAt: known?.startedAt,
+      askedAt: failedAt,
+      by: THIS_COPY,
+    });
+  }
+}
+
+/** What the stale marks read answers when it failed: what was known is kept. */
+const MARKS_UNREAD = Symbol("stale marks unread");
+
+/**
+ * The stale mark to keep for `tag` after a lookup: the one read; the one
+ * known before, when the read failed; none when there is no store or table.
+ */
+function markOf(
+  view: ViewState,
+  tag: string,
+  lookup: TagStaleMarkLookup | typeof MARKS_UNREAD | undefined
+): StaleMark | undefined {
+  if (lookup === MARKS_UNREAD) return view.lookups.get(tag)?.stale;
+  return lookup?.marks.get(tag);
 }
 
 /**
@@ -533,9 +778,10 @@ export async function refreshTagExpiries(
     if (asking !== undefined) pending.add(asking);
     else if (
       now - (lookup?.askedAt ?? -Infinity) >= TAG_LOOKUP_TTL_MS ||
-      // An expiry another copy of this module looked up, whose offset this
-      // copy has not learned with it: asked again, which tells it.
-      isForeignExpiry(lookup)
+      // An expiry or a stale mark another copy of this module looked up,
+      // whose offset this copy has not learned with it: asked again, which
+      // tells it.
+      isForeignAnswer(lookup)
     ) {
       stale.push(tag);
     }
@@ -543,60 +789,15 @@ export async function refreshTagExpiries(
   if (stale.length > 0) {
     const read = (async () => {
       try {
-        const answer = await withinLedgerBound(view, "lookup", () =>
-          ledger.expiriesOf(stale)
-        );
+        const answer = await askLedger(view, ledger, stale);
         if (answer === NO_ANSWER || answer === TURNED_AWAY) {
-          warnOnce(
-            "the cache tag expiry ledger could not be read",
-            answer === NO_ANSWER
-              ? `no answer within ${LEDGER_CALL_TIMEOUT_MS} ms`
-              : "an earlier lookup has not answered"
-          );
-          // Unlike a read that failed, which says the ledger is down, one that
-          // never answered may have been about to say these tags expired. So
-          // they count as expired when it was given up on: an entry begun
-          // before then is refused and read afresh, and one begun after it is
-          // served. The next lookup, a TTL later, says what the ledger holds.
-          const givenUpAt = Date.now();
-          for (const tag of stale) {
-            view.lookups.set(tag, {
-              expiredAt: Math.max(
-                expiryKnown(view, view.lookups.get(tag), givenUpAt),
-                givenUpAt + offsetOf(view)
-              ),
-              askedAt: givenUpAt,
-              by: THIS_COPY,
-            });
-          }
+          rememberUnanswered(view, stale, answer);
           return;
         }
-        const finishedAt = Date.now();
-        // A read that found no rows carries no clock to learn from.
-        if (answer?.now !== undefined) {
-          view.lowerOffsetMs = answer.now - finishedAt;
-        }
-        for (const tag of stale) {
-          view.lookups.set(tag, {
-            expiredAt: answer?.expired.get(tag) ?? 0,
-            askedAt: finishedAt,
-            by: THIS_COPY,
-          });
-        }
+        rememberAnswered(view, stale, answer);
       } catch (error) {
         warnOnce("the cache tag expiry ledger could not be read", error);
-        // Not asked again until the TTL passes, so a ledger that is down is
-        // not read on every request; what was known before is kept, an
-        // expiry another copy looked up bounded so this copy can judge by it.
-        // Left as that copy's, it would be asked again at every read.
-        const failedAt = Date.now();
-        for (const tag of stale) {
-          view.lookups.set(tag, {
-            expiredAt: expiryKnown(view, view.lookups.get(tag), failedAt),
-            askedAt: failedAt,
-            by: THIS_COPY,
-          });
-        }
+        rememberFailed(view, stale);
       } finally {
         for (const tag of stale) view.asking.delete(tag);
       }
@@ -655,26 +856,188 @@ function latestAgain(view: ViewState, tag: string): number {
 }
 
 /**
+ * What may be done with an entry begun at `begunAt` (this process's clock)
+ * carrying `tags`: `"gone"` when one of its tags expired after it began, a
+ * stale mark's window over it has ended, or it is older than the ledger keeps
+ * an expiry, past which a pruned row could no longer say so; `"stale"` when a
+ * tag was marked stale after it began and the window is open, so it is served
+ * while it refreshes; `"fresh"` otherwise. Asks nothing;
+ * `refreshTagExpiries` first.
+ */
+export function entryState(
+  tags: Iterable<string>,
+  begunAt: number
+): StaleVerdict {
+  if (Date.now() - begunAt > LEDGER_RETENTION_MS) return "gone";
+  const view = state();
+  let found: StaleVerdict = "fresh";
+  for (const tag of tags) {
+    const verdict = markedSince(view, tag, begunAt)?.verdict;
+    if (verdict === "gone") return "gone";
+    if (verdict === "stale") found = "stale";
+  }
+  return found;
+}
+
+/**
  * Whether an entry begun at `storedAt` (this process's clock) carrying `tags`
- * must not be served: one of its tags expired after it began, or it is older
- * than the ledger keeps an expiry, past which a pruned row could no longer say
- * so. Asks nothing; `refreshTagExpiries` first.
+ * must not be served at all: {@link entryState} is `"gone"`.
  */
 export function isEntryExpired(
   tags: Iterable<string>,
   storedAt: number
 ): boolean {
-  if (Date.now() - storedAt > LEDGER_RETENTION_MS) return true;
-  const view = state();
-  for (const tag of tags) {
-    if (expiredSince(view, tag, storedAt)) return true;
-  }
-  return false;
+  return entryState(tags, storedAt) === "gone";
 }
 
-/** Whether `tag` expired after something begun at `begunAt` (this process's clock). */
-function expiredSince(view: ViewState, tag: string, begunAt: number): boolean {
-  return staleDepth(view, tag, begunAt) !== undefined;
+/**
+ * What came after something begun at `begunAt` for `tag`, the worst of it:
+ * an expiry or an ended window (`"gone"`) over an open window (`"stale"`),
+ * and of two of a kind the shallower. `depth` is 0 for a write or a mark
+ * (this process's or another instance's) and `d` for a re-expiry or a stale
+ * re-mark at depth `d`; `until` is when an open window ends, on this process's
+ * clock.
+ */
+interface Marked {
+  verdict: "gone" | "stale";
+  depth: number;
+  until: number;
+}
+
+function worse(a: Marked | undefined, b: Marked): Marked {
+  if (a === undefined) return b;
+  if (a.verdict !== b.verdict) return a.verdict === "gone" ? a : b;
+  if (a.depth !== b.depth) return a.depth < b.depth ? a : b;
+  return a.until <= b.until ? a : b;
+}
+
+/** What `mark` makes of something begun at `begunAt` for `tag`, as a {@link Marked}. */
+function judged(
+  mark: StaleMark,
+  begunAt: number,
+  now: number,
+  onDatabaseClock: boolean,
+  depth: number,
+  offset: number
+): Marked | undefined {
+  const verdict = staleVerdict(mark, begunAt, now, onDatabaseClock);
+  if (verdict === "fresh") return undefined;
+  return { verdict, depth, until: mark.staleExpiresAt - offset };
+}
+
+/** A stale mark to judge an entry by, and whether it is on the database's clock. */
+interface MarkToJudge {
+  mark: StaleMark;
+  onDatabaseClock: boolean;
+}
+
+/**
+ * The stale marks of `tag` to judge an entry by: the shared mark the last
+ * lookup read, and this process's own, reconciled by what is known of their
+ * order rather than by the clock offset, a lower bound that a slow lookup
+ * makes lower still.
+ *
+ * - The stale marks read was asked after this process's own mark was
+ *   recorded: the row it read holds that mark, joined by the merge rule, so
+ *   it alone decides.
+ * - This process's mark was made after the stale marks read was asked: the
+ *   two join by the merge rule, as they will once it is recorded; where
+ *   their order is not known, the earlier end is kept (fail closed).
+ * - Otherwise each is judged on its own, as neither is known to hold the
+ *   other: an own mark refused, or not yet recorded when the lookup began.
+ */
+function staleMarksOf(view: ViewState, tag: string): MarkToJudge[] {
+  const lookup = view.lookups.get(tag);
+  const shared = lookup?.stale;
+  const own = view.ownStale?.get(tag);
+  if (own === undefined) {
+    return shared === undefined
+      ? []
+      : [{ mark: shared, onDatabaseClock: true }];
+  }
+  if (shared === undefined) return [{ mark: own, onDatabaseClock: false }];
+  const startedAt = lookup?.startedAt;
+  const landed = view.ownStaleLanded?.get(tag);
+  // Strictly after: a read asked in the instant the record landed may have
+  // read the row before it.
+  if (startedAt !== undefined && landed !== undefined && startedAt > landed) {
+    return [{ mark: shared, onDatabaseClock: true }];
+  }
+  if (startedAt !== undefined && own.staleAt > startedAt) {
+    // Joined by the merge rule, on the database's clock. The own mark's time
+    // there is a lower bound: past the shared mark it is surely the later and
+    // sets the end; before it, the order is not known, so it joins as a
+    // retried mark does, keeping or shortening the end (fail closed).
+    const offset = offsetOf(view);
+    const at = own.staleAt + offset;
+    const merged = mergeStaleMark(
+      shared,
+      at,
+      own.staleExpiresAt - own.staleAt,
+      { retried: at < shared.staleAt }
+    );
+    return [
+      {
+        mark: {
+          ...merged,
+          goneBefore: Math.max(
+            merged.goneBefore,
+            own.goneBefore > 0 ? own.goneBefore + offset : 0
+          ),
+        },
+        onDatabaseClock: true,
+      },
+    ];
+  }
+  return [
+    { mark: shared, onDatabaseClock: true },
+    { mark: own, onDatabaseClock: false },
+  ];
+}
+
+/**
+ * The worst of what came after something begun at `begunAt` for `tag`:
+ * expiries and re-expiries (`staleDepth`), the stale mark another instance
+ * recorded, this process's own, and its stale re-marks. Another instance's
+ * mark is judged on the database's clock by the lower bound learned for it,
+ * so its window's end is judged late, never early: stale may be served up to
+ * a lookup's lifetime past it, while an expiry is never missed.
+ */
+function markedSince(
+  view: ViewState,
+  tag: string,
+  begunAt: number
+): Marked | undefined {
+  const expired = staleDepth(view, tag, begunAt);
+  if (expired === 0) return { verdict: "gone", depth: 0, until: 0 };
+  let found: Marked | undefined =
+    expired === undefined
+      ? undefined
+      : { verdict: "gone", depth: expired, until: 0 };
+  const now = Date.now();
+  const offset = offsetOf(view);
+  const candidates: (Marked | undefined)[] = staleMarksOf(view, tag).map(
+    ({ mark, onDatabaseClock }) => {
+      const shift = onDatabaseClock ? offset : 0;
+      return judged(
+        mark,
+        begunAt + shift,
+        now + shift,
+        onDatabaseClock,
+        0,
+        shift
+      );
+    }
+  );
+  (view.againStale?.get(tag) ?? []).forEach((mark, index) => {
+    if (mark !== undefined) {
+      candidates.push(judged(mark, begunAt, now, false, index + 1, 0));
+    }
+  });
+  for (const candidate of candidates) {
+    if (candidate !== undefined) found = worse(found, candidate);
+  }
+  return found;
 }
 
 /**
@@ -712,7 +1075,13 @@ const JOINED_FILL_DEPTH = 3;
 /**
  * Expires again, in this process and now, the tags of a `use cache` fill that
  * began before one of them expired: the fill holds the value from before the
- * expiry. Answers whether the fill is stale, and so must not be stored.
+ * expiry. Answers whether the fill must not be stored.
+ *
+ * A fill that began before a stale mark, and before no expiry, is stored: it
+ * is read as stale, so it is served while it refreshes, as any entry under the
+ * mark is. Its tags are marked stale again here instead, with the window of
+ * the mark it followed, so a page that joined it is served stale and
+ * refreshed rather than kept with the old value; the same depth bound holds.
  *
  * The fill itself is refused when stored, but Next.js shares an in-flight
  * fill between concurrent requests, so a page whose render began after the
@@ -734,29 +1103,71 @@ export function expireAgainAfterStaleFill(
 ): boolean {
   const view = state();
   const now = localNow();
-  let stale = false;
+  let refused = false;
   for (const tag of new Set(tags)) {
-    const depth = staleDepth(view, tag, begunAt);
-    if (depth === undefined) continue;
-    stale = true;
-    if (depth >= JOINED_FILL_DEPTH) continue;
-    view.again ??= new Map();
-    const depths = view.again.get(tag) ?? [];
-    depths[depth] = now;
-    view.again.set(tag, depths);
+    const found = markedSince(view, tag, begunAt);
+    if (found === undefined) continue;
+    if (found.verdict === "gone") refused = true;
+    if (found.depth >= JOINED_FILL_DEPTH) continue;
+    if (found.verdict === "gone") {
+      view.again ??= new Map();
+      const depths = view.again.get(tag) ?? [];
+      depths[found.depth] = now;
+      view.again.set(tag, depths);
+    } else {
+      view.againStale ??= new Map();
+      const marks = view.againStale.get(tag) ?? [];
+      // Joined to the re-mark this depth already holds, as a new mark joins
+      // a tag's row: a window that has ended stays ended (`goneBefore`), so
+      // a page that joined a fill under it, and holds that fill's old value,
+      // is not served stale again under a later window.
+      marks[found.depth] = mergeStaleMark(
+        marks[found.depth],
+        now,
+        Math.max(0, found.until - now)
+      );
+      view.againStale.set(tag, marks);
+    }
   }
-  return stale;
+  return refused;
 }
 
-/** The latest expiry among `tags`, on this process's clock; 0 when none expired. */
+/**
+ * The latest expiry among `tags`, on this process's clock; 0 when none expired.
+ * A stale mark counts only where it has made entries gone: an ended window,
+ * and a window past its end. One still open does not, since Next.js discards
+ * every entry begun before what this answers, where a stale one is served.
+ */
 export function latestExpiry(tags: Iterable<string>): number {
   const view = state();
   let latest = 0;
   for (const tag of tags) {
     const expiredAt = expiryOf(view, tag);
     if (expiredAt > 0) latest = Math.max(latest, expiredAt - offsetOf(view));
+    latest = Math.max(latest, staleGoneBefore(view, tag));
   }
   return latest;
+}
+
+/** Before when `tag`'s stale marks have made entries gone, on this process's clock; 0 for none. */
+function staleGoneBefore(view: ViewState, tag: string): number {
+  const now = Date.now();
+  const offset = offsetOf(view);
+  // Judged on the mark's own clock, as `staleVerdict` judges an entry, and
+  // brought back to this process's.
+  const goneBefore = (mark: StaleMark, clockOffset: number): number => {
+    const before = markGoneBefore(mark, now + clockOffset);
+    return before > 0 ? before - clockOffset : 0;
+  };
+  return Math.max(
+    0,
+    ...staleMarksOf(view, tag).map(({ mark, onDatabaseClock }) =>
+      goneBefore(mark, onDatabaseClock ? offset : 0)
+    ),
+    ...(view.againStale?.get(tag) ?? []).map(mark =>
+      mark === undefined ? 0 : goneBefore(mark, 0)
+    )
+  );
 }
 
 /**
@@ -780,6 +1191,134 @@ export async function expireTags(
   const now = localNow();
   for (const tag of tags) view.own.set(tag, now);
   return record(view, tags, false);
+}
+
+/**
+ * What became of a stale mark outside this process: recorded; no stale marks
+ * published (with or without a ledger); no table yet; or a write the database
+ * refused or did not answer, which a retry may get past. Each but the first
+ * leaves the caller to expire the tags at once, or to retry the mark.
+ */
+export type StaleRecord =
+  | "recorded"
+  | "no-store"
+  | "no-table"
+  | "failed"
+  | "ended";
+
+/**
+ * Marks `tags` stale now with the window `expireSeconds` asks for: in this
+ * process at once (`ownStale`), so its own entries are served stale and
+ * refreshed from the next read, and in the stale marks for every other
+ * instance. With no stale marks published nothing is marked, and the caller
+ * expires the tags at once instead.
+ */
+export async function markTagsStale(
+  tags: readonly string[],
+  expireSeconds: number
+): Promise<StaleRecord> {
+  const view = state();
+  if (view.ledger === undefined || view.staleMarks === undefined) {
+    return "no-store";
+  }
+  const windowMs = staleWindowMs(expireSeconds);
+  const now = localNow();
+  view.ownStale ??= new Map();
+  const made = new Map<string, StaleMark>();
+  for (const tag of tags) {
+    const mark = mergeStaleMark(view.ownStale.get(tag), now, windowMs);
+    view.ownStale.set(tag, mark);
+    made.set(tag, mark);
+    // Not in the shared row until this record lands.
+    view.ownStaleLanded?.delete(tag);
+  }
+  const outcome = await recordStale(view, tags, { ms: windowMs }, false);
+  if (outcome === "recorded") noteOwnMarksLanded(view, made);
+  return outcome;
+}
+
+/**
+ * Records a stale mark of `tags` again, for other instances, without marking
+ * them in this process a second time: a retry of a refused record. Its window
+ * runs to `until`, the refused mark's own end on this process's clock, worked
+ * out once the record has a slot, so neither a late retry nor a wait for a
+ * slot opens a window past the one the mark asked for. Answers `"ended"` when
+ * none of it is left.
+ */
+export async function recordStaleMarksAgain(
+  tags: readonly string[],
+  until: number
+): Promise<StaleRecord> {
+  const view = state();
+  const owned = new Map(tags.map(tag => [tag, view.ownStale?.get(tag)]));
+  const outcome = await recordStale(view, tags, { until }, true);
+  if (outcome === "recorded") noteOwnMarksLanded(view, owned);
+  return outcome;
+}
+
+/**
+ * Notes that this process's own marks `owned`, as they were when a record of
+ * them began, are in the stale marks now. A mark made meanwhile is not.
+ */
+function noteOwnMarksLanded(
+  view: ViewState,
+  owned: ReadonlyMap<string, StaleMark | undefined>
+): void {
+  const landedAt = Date.now();
+  for (const [tag, mark] of owned) {
+    if (mark === undefined || view.ownStale?.get(tag) !== mark) continue;
+    view.ownStaleLanded ??= new Map();
+    view.ownStaleLanded.set(tag, landedAt);
+  }
+}
+
+/** What a stale record answers when the window it was to carry had ended. */
+const WINDOW_ENDED: unique symbol = Symbol("stale mark window ended");
+
+/**
+ * Writes a stale mark of `tags` to the stale marks, within the same bound as
+ * the ledger's records; `again` marks a retry, which says nothing more.
+ */
+async function recordStale(
+  view: ViewState,
+  tags: readonly string[],
+  window: { ms: number } | { until: number },
+  again: boolean
+): Promise<StaleRecord> {
+  const marks = view.staleMarks;
+  if (view.ledger === undefined || marks === undefined) return "no-store";
+  let failure: unknown;
+  try {
+    // A retry is recorded as one: it never lengthens a newer mark's window.
+    const answer = await withinLedgerBound(
+      view,
+      "record",
+      (): Promise<boolean | typeof WINDOW_ENDED> => {
+        const windowMs = "ms" in window ? window.ms : window.until - Date.now();
+        if (!(windowMs > 0)) return Promise.resolve(WINDOW_ENDED);
+        return marks.record(tags, windowMs, { retried: again });
+      }
+    );
+    if (answer === WINDOW_ENDED) return "ended";
+    if (answer === true) return "recorded";
+    if (answer === false) return "no-table";
+    failure =
+      answer === NO_ANSWER
+        ? `no answer within ${LEDGER_CALL_TIMEOUT_MS} ms`
+        : "an earlier record has not answered";
+  } catch (error) {
+    failure = error;
+  }
+  warnOnce("the cache tag stale marks could not record a mark", failure);
+  if (!again) {
+    getNextlyLogger().warn({
+      kind: "cache-tag-stale-mark-failed",
+      message: `the cache tag stale marks refused the stale mark of ${tags.join(", ")}; it is retried, and the tags expire at once if it keeps failing`,
+      tags: [...tags],
+      error: failure instanceof Error ? failure.message : String(failure),
+    });
+  }
+  return "failed";
 }
 
 /**

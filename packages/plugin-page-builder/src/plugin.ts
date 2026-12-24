@@ -22,6 +22,10 @@ import {
 
 import { pageBuilderArchive } from "./archive";
 import {
+  bindingsToFixKind,
+  withRenamedBindingsAlert,
+} from "./bindings-report/alert";
+import {
   bindingsToFixAttention,
   bindingsToFixWidget,
 } from "./bindings-report/widget";
@@ -46,6 +50,7 @@ import {
 } from "./custom-css";
 import { customWordColoursRoutes } from "./custom-word-colours";
 import {
+  endSeedAtStart,
   installDefaultLayout,
   seedDefaultLayoutAtStart,
 } from "./default-layout/install";
@@ -169,6 +174,7 @@ import {
   SITE_CODE_SAVED_AUDIT,
   SITE_CODE_SAVED_METADATA,
 } from "./site-code/route";
+import { siteFontsStylesheetRoute } from "./site-fonts/stylesheet";
 import {
   BREAKPOINT_REMOVED_AUDIT,
   BREAKPOINT_REMOVED_METADATA,
@@ -249,7 +255,7 @@ export const pageBuilder = (
     siteStyle: siteStyle.siteStyle,
     pageCollection: pages.pageCollection,
   });
-  const plugin = definePlugin({
+  const declared = definePlugin({
     name: PAGE_BUILDER_PLUGIN_NAME,
     version: PLUGIN_VERSION,
     // The floor states the version carrying the APIs this plugin needs, not the
@@ -447,9 +453,13 @@ export const pageBuilder = (
       const removed = removedSiteStyleOption(opts.siteStyle);
       if (removed !== undefined) ctx.logger.warn(removed);
     },
-    // The start's background work on the address store, stopped and waited
-    // for before the site's database closes under it (`stopAddressClaims`).
+    // The start's background work, ended before the services are cleared
+    // and the site's database closes under it: the seed of the default
+    // header and footer first (`endSeedAtStart`), whose writes may still
+    // reach the address store, then the address store's own passes
+    // (`stopAddressClaims`).
     destroy: async () => {
+      await endSeedAtStart();
       await stopAddressClaims(state);
     },
     // Seed a fresh site's starter header and footer once the system is
@@ -485,6 +495,9 @@ export const pageBuilder = (
       // screen, REST route or Direct API call reaches them.
       schema: pageBuilderSchema,
       archive: pageBuilderArchive(def), // Its data in archives (`archive`).
+      // The "Missing fields" alert in each page editor's Inbox, with their
+      // own count, while the report holds broken bindings they may see.
+      notices: [bindingsToFixKind(bindingsVisibleTo)],
       // The audit rows this plugin writes: one per breakpoint removed, with
       // what removing it dropped, and one per removal undone.
       audit: {
@@ -594,6 +607,8 @@ export const pageBuilder = (
       // plugin route declares one permission, so the tier a role may read
       // without the other has to be reachable without the other's gate.
       routes: [
+        // The site's fonts as a stylesheet of their own, at `/_site/`.
+        siteFontsStylesheetRoute(),
         // Other plugins' page checks about the page being edited.
         providedChecksRoute(() => pageCheckProviders.all()),
         components.blocksList,
@@ -731,6 +746,9 @@ export const pageBuilder = (
       admin: adminContributions(def),
     },
   });
+  // Its `.rename()` also renames the pages collection the alert is addressed
+  // by; wrapped before anything below is keyed by the plugin object.
+  const plugin = withRenamedBindingsAlert(declared, bindingsVisibleTo);
   // The route a site renders its pages with reads this page builder's own
   // queries through `namedQueriesOf`: bound to this definition, never to a
   // registry another site's boot can replace.

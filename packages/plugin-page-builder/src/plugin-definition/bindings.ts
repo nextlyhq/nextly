@@ -14,6 +14,11 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 import { bindingFieldsRoute } from "../binding-fields-route";
+import {
+  alertFollowsPass,
+  bindingsToFixKind,
+  reportBindingsToFix,
+} from "../bindings-report/alert";
 import { schemaFingerprint } from "../bindings-report/fingerprint";
 import { BINDINGS_REPORT_JOB } from "../bindings-report/job";
 import { layoutRegionsOf } from "../bindings-report/layout-regions";
@@ -230,7 +235,7 @@ export function bindingReportParts(def: Definition): BindingReportParts {
     const site = state.rewriteInstall?.site;
     if (ctx === null || site === undefined) return "paused" as const;
     const walk = siteWalkSource(site);
-    return runFullCheck(
+    const outcome = await runFullCheck(
       {
         documents: cursor => walk.documents(cursor),
         cursorOf: document => walk.cursorOf(document),
@@ -261,6 +266,34 @@ export function bindingReportParts(def: Definition): BindingReportParts {
       bindingReportDeps,
       deadline
     );
+    // Once counted, the Inbox alert follows the report: recorded while it
+    // holds a broken binding, fixed once it holds none. The kind is the one
+    // this site declared, addressed by its pages collection as installed. A
+    // pass that paused, or ran to its deadline, leaves it to the next pass.
+    if (!alertFollowsPass(outcome, deadline)) return outcome;
+    await followWithAlert(
+      ctx,
+      bindingsToFixKind(
+        bindingsVisibleTo,
+        ctx.self.collections[PAGES_SLUG] ?? PAGES_SLUG
+      )
+    );
+    return outcome;
+  };
+  /** Record or fix the alert by the report's rows, where the Inbox is on. */
+  const followWithAlert = async (
+    ctx: InitContext,
+    kind: ReturnType<typeof bindingsToFixKind>
+  ) => {
+    const notices = ctx.notices;
+    const store = bindingReportDeps.store();
+    if (notices === undefined || store === null) return;
+    try {
+      await reportBindingsToFix(notices, kind, await store.list());
+    } catch {
+      // Core has logged the failed call with the plugin and the kind; the
+      // report itself stands, and the next pass records again.
+    }
   };
   return { bindingReportDeps, bindingsVisibleTo, bindingReportPass };
 }

@@ -39,7 +39,7 @@ import type { PackageManifest } from "./installed-package";
 import { versionsNewestFirst, type RegistryPackage } from "./registry-read";
 
 /** The keyword a package lists to say it is a Nextly plugin. */
-const PLUGIN_KEYWORD = "nextly-plugin";
+export const PLUGIN_KEYWORD = "nextly-plugin";
 
 /**
  * Whether `manifest` says it is a Nextly plugin: the `nextly-plugin` keyword,
@@ -73,7 +73,7 @@ export interface PluginFitCheck {
  * its place is never one it then refuses. Asked without the registry's
  * record, so it offers no version of its own.
  */
-function addWouldTake(
+export function addWouldTake(
   found: RegistryPackage,
   version: string,
   site: PluginSiteFacts
@@ -93,7 +93,7 @@ function addWouldTake(
 }
 
 /** Whether `version` is one a person on `from` would be offered: a prerelease only beside one. */
-function sameTrack(version: string, from: string): boolean {
+export function sameTrack(version: string, from: string): boolean {
   return prerelease(from) !== null || prerelease(version) === null;
 }
 

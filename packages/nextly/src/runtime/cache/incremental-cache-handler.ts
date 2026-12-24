@@ -7,6 +7,11 @@
  * another instance, or outside any request, expires it here too. Configured in
  * `next.config` with `cacheMaxMemorySize: 0`, so Next.js keeps no second copy.
  *
+ * A tag a revalidate profile marked stale makes its entries stale rather than
+ * gone. Next.js judges such an entry here only by its age against its
+ * revalidate time, so a stale one is handed back dated past that time, and
+ * Next.js serves it while it renders a fresh one in the background.
+ *
  * @module runtime/cache/incremental-cache-handler
  */
 
@@ -18,11 +23,19 @@ import {
   type BuildOutputEntry,
   type CacheHandlerContext,
 } from "./build-output";
-import { holdFailedRecord, retryFailedRecordsAtRead } from "./record-retry";
-import { markIncrementalHandlerInUse } from "./shared-handlers";
+import { retryFailedRecordsAtRead } from "./record-retry";
+import { resumeDataTags } from "./resume-data-tags";
 import {
-  expireTags,
-  isEntryExpired,
+  expireOrMarkStale,
+  noteStaleReadExpiredAtOnce,
+  type TagExpiryDurations,
+} from "./revalidate-profile";
+import {
+  markIncrementalHandlerInUse,
+  takeUnservedRemoteKind,
+} from "./shared-handlers";
+import {
+  entryState,
   localNow,
   refreshTagExpiries,
   tagExpiryLedgerPublished,
@@ -46,6 +59,105 @@ interface CacheContext {
   softTags?: readonly string[];
   /** The kind of entry asked for: a page, a route response, a fetch. */
   kind?: unknown;
+  /** A cached fetch's revalidate time, as the read asks for it. */
+  revalidate?: unknown;
+}
+
+/** An entry `freshEntry` found servable: as it is, or stale, to be refreshed. */
+interface Servable {
+  stored: StoredEntry;
+  stale: boolean;
+}
+
+/**
+ * The revalidate time Next.js stores for a cached fetch with none
+ * (`unstable_cache` with `revalidate: false`), in seconds: no age it can
+ * judge stale by.
+ */
+const NEXT_INFINITE_CACHE_SECONDS = 0xfffffffe;
+
+/**
+ * The revalidate time handed back with a stale page or route response, in
+ * seconds, and how far back its time is dated, in milliseconds, so Next.js
+ * finds that time passed even for an entry stored a moment ago.
+ */
+const STALE_RESPONSE_REVALIDATE_SECONDS = 1;
+const STALE_RESPONSE_AGE_MS = 2_000;
+
+/** Whether `value` is a cached fetch (`unstable_cache`, a cached `fetch`). */
+function isFetch(value: unknown): boolean {
+  return (value as { kind?: unknown } | null)?.kind === "FETCH";
+}
+
+/**
+ * The revalidate time Next.js judges a cached fetch's age by, computed as it
+ * does (the read's own, else the stored one), when it is one an age can pass:
+ * a positive number short of {@link NEXT_INFINITE_CACHE_SECONDS}. Otherwise
+ * `undefined`, and such a fetch cannot be served stale.
+ */
+function fetchRevalidateSeconds(
+  stored: StoredEntry,
+  ctx: CacheContext | undefined
+): number | undefined {
+  const asked = typeof ctx?.revalidate === "number" ? ctx.revalidate : 0;
+  const seconds = asked || revalidateOf(stored.value);
+  return typeof seconds === "number" &&
+    Number.isFinite(seconds) &&
+    seconds > 0 &&
+    seconds < NEXT_INFINITE_CACHE_SECONDS
+    ? seconds
+    : undefined;
+}
+
+/**
+ * What a stale entry is handed back as. A cached fetch is dated past its
+ * revalidate time, which is all Next.js reads for one. A page or route
+ * response gets a one-second revalidate time and is dated past it, with no
+ * passed `expire`: Next.js serves it and renders it afresh in the background,
+ * even where it carries no time of its own (`revalidate: false`). Next.js
+ * keeps that lifetime for the route in this process until the refreshed entry
+ * is read, which hands back its own.
+ */
+function staleResponse(
+  stored: StoredEntry,
+  ctx: CacheContext | undefined
+): { lastModified: number; value: unknown; cacheControl?: unknown } {
+  if (isFetch(stored.value)) {
+    // Never undefined here: `freshEntry` refuses such a fetch.
+    const seconds = fetchRevalidateSeconds(stored, ctx) ?? 0;
+    return {
+      lastModified: Math.min(
+        stored.lastModified,
+        Date.now() - (seconds + 1) * 1000
+      ),
+      value: stored.value,
+      cacheControl: stored.cacheControl,
+    };
+  }
+  const own: { expire?: unknown } =
+    typeof stored.cacheControl === "object" && stored.cacheControl !== null
+      ? stored.cacheControl
+      : {};
+  const lastModified = Math.min(
+    stored.lastModified,
+    Date.now() - STALE_RESPONSE_AGE_MS
+  );
+  // Next.js expires a response at `lastModified + expire`: dated back, its
+  // `expire` is lengthened by as much, so the hard expiry it was stored with
+  // stays where it was rather than coming forward and making a visitor wait.
+  const expire =
+    typeof own.expire === "number"
+      ? { expire: own.expire + (stored.lastModified - lastModified) / 1000 }
+      : {};
+  return {
+    lastModified,
+    value: stored.value,
+    cacheControl: {
+      ...own,
+      ...expire,
+      revalidate: STALE_RESPONSE_REVALIDATE_SECONDS,
+    },
+  };
 }
 
 /** The tags a stored page or response carries in its cache-tags header. */
@@ -252,6 +364,10 @@ export default class NextlyIncrementalCacheHandler {
   // before it renders, so reads this process caches keep their lifetimes.
   constructor(ctx?: CacheHandlerContext) {
     markIncrementalHandlerInUse();
+    // Next.js constructs this only once every `cacheHandlers` entry is
+    // registered, and before it renders: the point where `"use cache:
+    // remote"` can be given nextly's handler when nothing else serves it.
+    takeUnservedRemoteKind();
     this.fromBuild = buildOutputReader(ctx);
   }
 
@@ -264,16 +380,20 @@ export default class NextlyIncrementalCacheHandler {
     cacheControl?: unknown;
   } | null> {
     const read = rememberRead(key);
-    const stored = await this.freshEntry(key, ctx);
-    // A miss sets off a render, and so does an entry served past its
+    const found = await this.freshEntry(key, ctx);
+    // A miss sets off a render, and so does an entry served stale or past its
     // revalidate time (Next.js fills it again in the background): either read
     // holds its start, as the render's. One served within its time started
     // no render.
     markAnswer(
       read,
-      stored === undefined || dueForRevalidation(stored) ? "missed" : "served"
+      found === undefined || found.stale || dueForRevalidation(found.stored)
+        ? "missed"
+        : "served"
     );
-    if (stored === undefined) return null;
+    if (found === undefined) return null;
+    if (found.stale) return staleResponse(found.stored, ctx);
+    const { stored } = found;
     return {
       lastModified: stored.lastModified,
       value: stored.value,
@@ -281,11 +401,15 @@ export default class NextlyIncrementalCacheHandler {
     };
   }
 
-  /** The entry stored for `key` while none of its tags expired after it began. */
+  /**
+   * The entry stored for `key` while none of its tags expired after it began,
+   * and whether one was marked stale since. A cached fetch with no revalidate
+   * time cannot be served stale, so a mark refuses it, as an expiry would.
+   */
   private async freshEntry(
     key: string,
     ctx: CacheContext | undefined
-  ): Promise<StoredEntry | undefined> {
+  ): Promise<Servable | undefined> {
     // Where a timer may never fire, a read retries what the ledger refused.
     const retrying = retryFailedRecordsAtRead();
     if (retrying !== undefined) await retrying;
@@ -300,11 +424,18 @@ export default class NextlyIncrementalCacheHandler {
     // Only the tags this entry carries are asked about, so a hit costs at
     // most one ledger read, and none while their answers are fresh.
     await refreshTagExpiries(tags);
-    if (isEntryExpired(tags, stored.begunAt)) {
+    const state = entryState(tags, stored.begunAt);
+    const refused =
+      state === "gone" ||
+      (state === "stale" &&
+        isFetch(stored.value) &&
+        fetchRevalidateSeconds(stored, ctx) === undefined);
+    if (refused) {
+      if (state === "stale") noteStaleReadExpiredAtOnce(tags);
       entries().deleteIf(key, stored);
       return undefined;
     }
-    return stored;
+    return { stored, stale: state === "stale" };
   }
 
   /**
@@ -322,6 +453,9 @@ export default class NextlyIncrementalCacheHandler {
       ctx
     );
     if (!built) return undefined;
+    // The reads the copy holds for its resumption, which its own header can
+    // miss: a route's fallback shell is filled from another page of the route.
+    const readTags = resumeDataTags(built.value);
     // A build copy naming a content tag is served only once what expired
     // since the build can be asked: before the ledger is published, a write
     // another process recorded would go unseen, and the stale page could be
@@ -330,6 +464,7 @@ export default class NextlyIncrementalCacheHandler {
     // it is served at once; every later read asks about those tags as well.
     const contentTags = [
       ...headerTags(built.value),
+      ...readTags,
       ...(ctx?.tags ?? []),
     ].filter(tag => !tag.startsWith(NEXT_IMPLICIT_TAG_PREFIX));
     if (contentTags.length > 0 && !(await expiriesCanBeAsked())) {
@@ -343,7 +478,7 @@ export default class NextlyIncrementalCacheHandler {
       value: built.value,
       lastModified: built.lastModified,
       begunAt: built.lastModified,
-      tags: [],
+      tags: readTags,
       cacheControl: built.cacheControl ?? ctx?.cacheControl,
     };
     entries().set(key, entry, sizeOf(built.value));
@@ -363,7 +498,9 @@ export default class NextlyIncrementalCacheHandler {
           value: data,
           lastModified: Date.now(),
           begunAt: fillBegan(key),
-          tags: ctx?.tags ?? [],
+          // Read once here rather than on every get: a page's postponed
+          // state is compressed, and its reads' tags never change.
+          tags: [...(ctx?.tags ?? []), ...resumeDataTags(data)],
           cacheControl: ctx?.cacheControl,
         },
         sizeOf(data)
@@ -372,12 +509,14 @@ export default class NextlyIncrementalCacheHandler {
     return Promise.resolve();
   }
 
-  async revalidateTag(tags: string | string[]): Promise<void> {
-    const expired = Array.isArray(tags) ? tags : [tags];
-    // A refused record is retried, by the next flush and by a timer. No table
-    // is not: every request would expire the tags again, and until the
-    // migration runs no instance shares expiries to miss.
-    if ((await expireTags(expired)) === "failed") holdFailedRecord(expired);
+  // A profile with a positive `expire` (`"max"`) marks the tags stale on
+  // every instance; no profile and `{ expire: 0 }` expire them at once, as
+  // every write Nextly makes does (see revalidate-profile).
+  async revalidateTag(
+    tags: string | string[],
+    durations?: TagExpiryDurations
+  ): Promise<void> {
+    await expireOrMarkStale(Array.isArray(tags) ? tags : [tags], durations);
   }
 
   // No `resetRequestCache`: this handler keeps no per-request state, and

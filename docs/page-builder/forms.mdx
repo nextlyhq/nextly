@@ -14,9 +14,10 @@ A Form works with JavaScript off. A visitor fills it in and presses the button; 
 posts the answers, and comes back to the same page with the answer in place of the form, or
 a message above it. On a page served by the page builder's routes, the form posts to its
 own page, which answers a refused send with every refused field and the visitor's answers
-(see [A refused send](#a-refused-send)). There it adds one small script, about 2 KB, which
-only a page drawing such a form loads; with JavaScript on, a refused send is drawn again in
-place, without leaving the page.
+(see [A refused send](#a-refused-send)). A page drawing a form adds one small script, about
+2 KB: with JavaScript on, a refused send is drawn again in place, without leaving the page,
+and an accepted one sends an event your analytics can hook (see
+[Tracking a sent form](#tracking-a-sent-form)).
 
 ### Picking a form from the Forms plugin
 
@@ -145,6 +146,96 @@ message hidden, with an id the route's answer names in the address's fragment
 `-invalid`, or `-invalid-<n>` for the field at position `n`), and a CSS `:target` rule shows
 the one named. A browser without `:has()` shows the sent message above the fields rather than in
 their place.
+
+### Tracking a sent form
+
+Once a send is accepted, the form sends a DOM event, `nextly:form-sent`, on its `<form>`
+element. It bubbles, so one listener on `document` hears every form on the page, and
+`event.target` is the form itself. It fires only for an accepted send, never for a refused, closed or
+failing one, so an analytics conversion counts real sends rather than button presses.
+`event.detail` says which form, and nothing the visitor typed:
+
+```ts
+type FormSentDetail = {
+  block: string; // the Form block's id on its page
+  item?: string; // the entry's position, for a form a list draws once per entry
+  form?: { provider: string; ref: string }; // the picked form; absent for a simple form
+};
+```
+
+Add the listener before the page's own script runs, so it hears an event sent as the page
+loads: an inline script in the root layout, as below, or a component placed before the
+page's content. A script loaded later (`next/script` with its default `afterInteractive`)
+can miss it. For Google Tag Manager, push it into the data layer, then trigger on the
+custom event `form_sent`:
+
+```html
+<script>
+  document.addEventListener("nextly:form-sent", event => {
+    window.dataLayer = window.dataLayer || [];
+    window.dataLayer.push({
+      event: "form_sent",
+      form_block: event.detail.block,
+      form_ref: event.detail.form?.ref,
+    });
+  });
+</script>
+```
+
+In a React component of your own, `onFormSent` from `@nextlyhq/blocks-react` adds the same
+listener and returns the call that removes it, so it fits an effect as it is:
+
+```tsx
+"use client";
+import { onFormSent } from "@nextlyhq/blocks-react";
+import { useEffect } from "react";
+
+import { track } from "./analytics"; // your analytics call
+
+export function FormConversions() {
+  useEffect(
+    () =>
+      onFormSent(detail => {
+        track("form sent", { block: detail.block, form: detail.form?.ref });
+      }),
+    []
+  );
+  return null;
+}
+```
+
+When it fires:
+
+- A send made with JavaScript on is answered without leaving the page, and the event fires
+  before the page shows the form's message or moves to the page **Go to a page** names.
+- A plain post (JavaScript not yet loaded, a form with a file field, or a page drawn outside
+  the page builder's routes) comes back to the page at the form's message through a
+  redirect, and the event fires once the page has loaded. Reloading that page, moving back
+  to it, or opening its address as it is fires nothing; so does a send answered in place
+  whose move to the message loads the page again.
+- A plain post whose form goes to another page once sent lands on that page, and fires
+  nothing there: track that page's view instead.
+- A send kept as spam (a filled spam trap, or a failed bot check) is answered as accepted, so
+  the visitor never learns it was caught, and fires the event too.
+
+The event needs the block's small script, which every page drawing a Form loads; without
+JavaScript there is no event, and the form still works. The editor's canvas never sends it.
+A page is reached "through a redirect" by any redirect of the same site, so a link to a
+form's message that passes through one of your own (a trailing slash, a language prefix)
+fires the event too.
+
+### A form in a popup
+
+The page builder has no popup block yet, so a Form block is always drawn in the page's
+flow. To show a form in a popup (a "Request a quote" button, say), draw it in your own code
+inside a `<dialog>`: read the form from the Forms plugin's public read,
+`GET /api/forms/:slug`, which gives its fields, its bot check's site key and each hidden
+field's `prefill`, and send it to the plugin's JSON route, `POST /api/forms/:slug/submit`
+(see [the Forms plugin](/docs/plugins/form-builder)). Load the bot check's script when the
+dialog first opens, not with the page, and count the conversion when the JSON route answers
+with success. The same validation, storage, emails and spam checks apply as on a page
+builder page; hidden fields are the exception, sent as your code fills them (see
+[Hidden fields filled from the page](/docs/plugins/form-builder#hidden-fields-filled-from-the-page)).
 
 ### Known limits
 

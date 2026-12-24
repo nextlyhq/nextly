@@ -97,6 +97,7 @@ export type {
   FileFormField,
   DateFormField,
   TimeFormField,
+  HiddenFieldPrefill,
   HiddenFormField,
   ConsentFormField,
   ConsentAnswer,

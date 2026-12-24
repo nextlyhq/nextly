@@ -78,6 +78,7 @@ Each switch starts at the kind's default and saves at once, for that person only
 | Translations out of date                                       | on         | on, daily summary          |
 | Email isn't sending (critical)                                 | always     | can't email this one       |
 | API key expiring, Someone took over your edit, Invite accepted | on         | can't email this one       |
+| Schema changed                                                 | on         | off; at most hourly if on  |
 
 - **In the app off** hides that kind's notices from your Inbox and its counts. They are still kept,
   and come back, read or unread as they were, when you turn it on again. Their email still goes if
@@ -93,6 +94,10 @@ Each switch starts at the kind's default and saves at once, for that person only
 - **A workflow email also follows the site's own switch** in that workflow's settings. It is sent
   only when both are on. Where the site has turned it off in every workflow, the row says "Turned
   off for this site"; where in some, "Turned off for some workflows".
+- **A system alert's email also follows the site's "Email system alerts" setting** (see
+  [System alerts](#system-alerts)). While it is off, the row says "Turned off for this site", no
+  email of that kind goes to anyone, and the alert still reaches your Inbox. For Scheduled work
+  isn't running, which is critical, In the app is then locked on, with the reason.
 
 You are offered only the kinds you may receive. A choice you made for a kind you can no longer
 receive is kept out of the list and ignored, and is used again if you can receive it again. Your
@@ -183,11 +188,69 @@ dashboard's Needs attention, so an alert and Needs attention agree. One exceptio
 to the exact time it already missed is listed in Needs attention again, but its fixed "missed its time"
 alert doesn't reopen. A release that misses any other time gets a new alert as usual.
 
+### System alerts
+
+Three alerts are about the site itself failing rather than about anyone's content: **Background job
+failed**, **Scheduled work isn't running** and **Email isn't sending**. These are system alerts, and
+they reach only people who hold the **Receive system alerts** permission (`receive-system-alerts`)
+and may also open the screen the alert links to:
+
+| Alert                        | Also needs                                            |
+| ---------------------------- | ----------------------------------------------------- |
+| Background job failed        | `manage-background-jobs` (Settings › Background Jobs) |
+| Scheduled work isn't running | `manage-background-jobs` (Settings › Background Jobs) |
+| Email isn't sending          | `read-email-providers` (Settings › Email › Sending)   |
+
+No preset role has Receive system alerts, the built-in Admin role included. Super admins hold it, as
+they hold every permission, so by default only super admins get system alerts. To have someone else
+get them, give their role Receive system alerts in **Settings › Roles**. A site's own content
+admins, who usually have the Admin role, therefore aren't sent the site's failures unless you choose
+to give them the permission. Someone who loses either permission stops seeing these alerts at once,
+including ones already in their Inbox, and sees them again if it comes back.
+
+**When you upgrade** from an earlier release, people with the Admin role stop getting these three
+alerts, in their Inbox and by email, and their open ones leave their Inbox: the permission is not
+given to anyone automatically. The dashboard's Needs attention is unchanged: it still lists email that
+isn't sending to everyone who may change the email settings. Each super admin gets one notice in For
+you, "System alerts now go only to people with “Receive system alerts”", linking to Roles. It is told
+once, only to super admins whose accounts existed before the upgrade, and is never emailed.
+
+**If nobody receives an alert**, it is recorded for nobody, and the site logs one warning for that
+alert at most once an hour. Where nobody holds the permission (every super admin deactivated, and no
+role given it), the warning is `No one receives system alerts; give "Receive system alerts" to a
+role.` Where people hold it but none may open the alert's screen, it names that screen's permission
+instead, such as `No one receives this system alert: the people with "Receive system alerts" can't
+open its screen; give them "manage-background-jobs" too.` The failure is still shown where it
+happened, such as on the Background Jobs screen.
+
+#### Email system alerts
+
+**Settings › Background Jobs › Email system alerts** decides whether system alerts are also emailed.
+It is on unless someone turns it off. Off stops the emails only: every system alert still reaches each
+holder's Inbox. Turn it off on a staging or test site so its failures don't email anyone. The setting
+is shown to, and can be changed by, people who receive system alerts and may manage background jobs,
+signed in to the admin; an API key can't read or change it.
+
+A staging site often runs on a copy of production's database, which would carry production's setting
+with it. So the setting can also be turned off where the site is deployed, with the environment
+variable `NEXTLY_SYSTEM_ALERT_EMAILS`:
+
+| Value                           | What it does                                                                                  |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| `off`, `false`, `0`, `no`       | System alert emails are off whatever the setting says. The setting can't be changed meanwhile |
+| `on`, `true`, `1`, `yes`, unset | The setting decides                                                                           |
+| other                           | Ignored, with one warning in the log; the setting decides                                     |
+
+Values are read in any case, with spaces around them ignored. Removing the variable gives back
+whatever the setting held. The setting is one of the site's own, so an export, an import or a
+site-to-site copy of content never carries it; a whole-database copy does, which is what the variable
+is for.
+
 ### Email isn't sending
 
-While the site's email isn't going out, every super admin and every person who may change the email
-settings has one open alert, "Email isn't sending", linked to the email settings; the Inbox shows when
-it was raised. Queued email (`nextly.email.queue`, and every email Nextly sends itself) raises the
+While the site's email isn't going out, everyone who receives [system alerts](#system-alerts) and may
+open the email settings has one open alert, "Email isn't sending", linked to the email settings; the
+Inbox shows when it was raised. Queued email (`nextly.email.queue`, and every email Nextly sends itself) raises the
 alert. Email isn't going out when:
 
 - the newest attempt the provider failed came after the newest email that was sent: the provider
@@ -249,8 +312,8 @@ alerts. It is not critical, so it doesn't put the red mark on the Inbox button.
 
 ### Who a failed job alert reaches
 
-When a background job fails for good (its attempts are spent), every super admin and everyone who
-may manage background jobs get an alert, each their own: "Job 'email:send' failed: SMTP refused",
+When a background job fails for good (its attempts are spent), everyone who receives [system
+alerts](#system-alerts) and may manage background jobs gets an alert, each their own: "Job 'email:send' failed: SMTP refused",
 with the first line of the job's last error, credentials and URL queries taken out, at most 200
 characters. Failures of one kind of job group into one row, "3 'email:send' jobs failed". The alert
 links to the Background Jobs screen showing that kind's failed jobs. A failed attempt that will be
@@ -308,8 +371,8 @@ enabled, when it is deleted, or, while it is only failing, when a delivery to it
 
 Scheduled publishing, releases, queued email and webhook deliveries run only when something calls
 the site's jobs trigger (see [When scheduled work stops](/docs/jobs#when-scheduled-work-stops)). When no pass has run for more than 15
-minutes and work is waiting, every super admin and everyone who may manage background jobs get one
-alert for the site, each their own: "Scheduled work is late", a warning, saying when the queue last
+minutes and work is waiting, everyone who receives [system alerts](#system-alerts) and may manage
+background jobs gets one alert for the site, each their own: "Scheduled work is late", a warning, saying when the queue last
 ran. Once a scheduled release or publish is missed, it becomes "Scheduled work isn't running: a
 scheduled release was missed", critical, back at the top and unread again. It is still one alert.
 If queued email is waiting on the same queue, the alert says how many emails are waiting, rather
@@ -323,7 +386,8 @@ Done while it is open, and it is fixed for everyone once a pass runs and nothing
 
 Its email is off by default. Turn it on in Notification settings and you get one email when the
 alert first reaches you for an incident, sent straight through the site's email provider, never the
-job queue, which is the thing that has stopped.
+job queue, which is the thing that has stopped. It is sent only while [Email system
+alerts](#email-system-alerts) is on.
 
 ### Who an abandoned plugin event alert reaches
 
@@ -395,6 +459,32 @@ written yet tells nobody. The translations list still shows "out of date" to eve
   so.
 
 Its email goes as a daily summary.
+
+### Who is told the live site's schema changed
+
+When a schema change is applied to your site's production database, every super admin gets a For
+you item for that hour: "Schema changed by Sara", or "Schema changed by a deploy" when no person
+applied it, with what changed ("Posts, and 2 more"). A database is production's when its own
+environment stamp says so, the one your site's first start or a deploy's first `nextly migrate`
+writes; the shell `nextly migrate` runs in doesn't decide it. In development nothing about schema
+changes ever reaches the Inbox.
+
+- Changes applied later in the same hour update that hour's item, "Schema changed by Sara and 1
+  other · 4 changes": back at the top, unread. The next hour starts a new item.
+- You are not told of your own changes: your item for the hour counts only what others changed,
+  and you get none for an hour whose changes were all yours. An API key's change counts as its
+  maker's.
+- A schema save in the admin, or a database sync your running site applies, is told as soon as it
+  is applied. A migration `nextly migrate` applies is told when your site next starts, or when a
+  request to the running site finds the schema changed under it: a site serving requests notices
+  within seconds, an idle one at its next request. A site looks back on the last 24 hours of changes
+  when it does, so a deploy that migrates hours before the site restarts still reaches you, in the
+  hour the migration was applied.
+- Only super admins receive it, and someone who stops being one stops seeing it. "What changed"
+  names a collection or Single by its label, and a migration by its file name.
+
+Its email is off by default; you can turn it on in your notification settings, and it then goes
+at most hourly, naming the items you haven't read.
 
 ### Done
 
@@ -520,6 +610,98 @@ Each kind says:
 - **For an alert, how it is fixed**: the plugin calls `ctx.notices.resolve(kind, { subjectId })`
   when the problem is over, and may give `resolve` in the kind, asked when someone opens their
   alerts, for a subject fixed some other way.
+
+### Reading for the person a notice is shown to
+
+A kind whose subject people read through access rules can say what each person may be told:
+`readable(userId, notices)` gives each notice's snapshot as that person may see it, and
+`visible(userId)` whether they see the kind at all. Both are handed a user id. To read as that person,
+pass it to `noticeReaderFor` from `@nextlyhq/plugin-sdk`: it answers the identity a route's caller
+resolves to, the reader core's own notices use, or `null` for an account that is gone or
+deactivated, who is told nothing. A read made with it is judged by the site's access rules as any
+read is, field rules included, so a rule that reads a claim of the user, such as
+`req.user.role !== "guest"`, is honoured.
+
+```ts
+import {
+  defineNoticeKind,
+  noticeReaderFor,
+  type PluginRouteIdentity,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+// The plugin's own count, read as the person it is handed.
+declare function countFor(reader: PluginRouteIdentity): Promise<number>;
+
+export const reportKind = defineNoticeKind({
+  key: "acme-reports.reports-to-fix",
+  intent: "operational",
+  label: "Reports to fix",
+  subjectType: "report",
+  data: z.object({}),
+  render: () => ({ title: "Reports to fix" }),
+  audience: { action: "update", resource: "reports" },
+  visible: async userId => {
+    const reader = await noticeReaderFor(userId);
+    return reader !== null && (await countFor(reader)) > 0;
+  },
+});
+```
+
+It carries what the stored account carries, as core's own notices do, so a claim that only a live
+session's sign-in adds is not there. `noticeReaderFor` is meant to be stable: its name, parameter and
+answer change only with a major version.
+
+### Following a renamed collection
+
+A kind's audience names one of the plugin's collections, and a host may rename it with
+`.rename()`. The site checks each audience against the collections as renamed, so wrap the plugin
+with `withRenamedNoticeKind` from `@nextlyhq/plugin-sdk`: give it the collection's declared slug
+and a function that builds the kind for the slug it is served under. Each rename puts that kind in
+place of the one with the same key. Answer the same kind for the same slug, as the plugin records
+with the kind it declared.
+
+```ts
+import {
+  defineNoticeKind,
+  definePlugin,
+  withRenamedNoticeKind,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+const buildFailing = (slug: string) =>
+  defineNoticeKind({
+    key: "acme-billing.payments-failing",
+    intent: "operational",
+    label: "Payments failing",
+    subjectType: "gateway",
+    data: z.object({ gateway: z.string() }),
+    render: data => ({ title: `Payments through ${data.gateway} are failing` }),
+    audience: { action: "update", resource: slug },
+  });
+
+// One kind per served slug, so the plugin records with the kind it declared.
+const kinds = new Map<string, ReturnType<typeof buildFailing>>();
+const failingFor = (slug: string) => {
+  const kind = kinds.get(slug) ?? buildFailing(slug);
+  kinds.set(slug, kind);
+  return kind;
+};
+
+export const billing = withRenamedNoticeKind(
+  definePlugin({
+    name: "@acme/billing",
+    version: "1.0.0",
+    nextly: ">=0.0.2",
+    contributes: { notices: [failingFor("invoices")] },
+  }),
+  "invoices",
+  failingFor
+);
+```
+
+`withRenamedNoticeKind` is meant to be stable: its name, parameters and answer change only with a
+major version.
 
 The site refuses to start, naming the plugin and the kind, when a plugin declares a kind with any
 other intent (`promotional` included), a key that doesn't start with the plugin's slug and a dot

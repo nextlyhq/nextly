@@ -1,0 +1,25 @@
+---
+title: PLUGIN_UPDATE_FAILED
+description: "A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, or the error says why not."
+---
+
+## Cause
+
+A step of `nextly plugins update` failed after the plan was approved, so every project file it changed was put back and the packages were installed again from the restored lockfile, or the error says why not.
+
+After you approve the plan, `nextly plugins update` applies it as one step, the same way `nextly plugins add` does: it installs the newer version, checks its declaration, changes `nextly.config.ts` where the plan says so, adds any new env vars and files, generates types, loads the config with the plugin, applies the new version's migrations to the database, and runs a health check. One of these steps failed, or the health check found a problem, and the message names the step and why. Every project file the run had changed or added was put back as it was (`package.json`, the lockfile, `nextly.config.ts`, env files, added files, generated types), and `node_modules` was installed again from the restored lockfile, so the site keeps the version it had. If that install could not run, the message says so: run your package manager's install yourself so `node_modules` matches the restored lockfile. A migration that fails runs inside its own transaction and leaves nothing behind; one its plugin marks to run outside a transaction can leave the statements before the failing one applied, which the command does not undo.
+
+## Fix
+
+- Fix what the reason names: a migration the database refuses, a file that can't be written, a config that no longer loads with the new version, a type generation error.
+- If the new version's migration itself fails, tell the plugin's author, and stay on the version you have.
+- Run the command again. Nothing from the failed run is left in your project files.
+
+## Example
+
+```text
+✗ Updating @acme/notes failed at its database step; the site keeps 1.0.0.
+  Why:  relation "missing" does not exist. Put back as they were: nextly.config.ts, package.json, pnpm-lock.yaml. node_modules was installed again from the restored lockfile.
+  Next: Fix what the reason names, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-update-failed  (PLUGIN_UPDATE_FAILED)
+```

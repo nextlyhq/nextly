@@ -70,6 +70,8 @@ export interface DocumentLockSurface extends DocumentLockAffordances {
    * them down under the banner that says so (`useHeldReveal`).
    */
   readonly settling: boolean;
+  /** Whether this editor's own claim on the document stands now. */
+  readonly held: boolean;
   /**
    * The editor's answer to someone else's change the strip says: given by the
    * editor that says it (`withHeldChange`), absent where nothing does.
@@ -322,6 +324,7 @@ export function useDocumentLockSurface({
     change,
     settleChange,
     // Idle before the claim's effect has run, as well as acquiring after.
+    held: state.status === "held-by-me",
     settling:
       enabled &&
       Boolean(options.entryId) &&

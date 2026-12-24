@@ -37,6 +37,7 @@ import { partsTheSiteDrawsWith } from "../default-layout/part-default-guard";
 import { SITE_PART_FIELDS } from "../default-layout/part-fields";
 import { readLayoutSettings } from "../default-layout/store";
 import { documentVersionOf, withVersionFrom } from "../document-version";
+import { GONE, unlessGone } from "../unless-gone";
 
 import {
   documentKeyOf,
@@ -369,12 +370,13 @@ export async function documentHosts(
   // blocks field inside one is found here too.
   const fieldGroups = await site.fieldGroups?.();
   if (at.kind === "collection") {
-    return hostsOf(
-      at,
-      await site.resolveCollection(at.slug),
-      site.locales(),
-      fieldGroups
-    );
+    // A collection removed or renamed since the document was marked or
+    // listed leaves it nothing to judge, as a Single the site no longer lists
+    // does; any other failure is thrown, so its rows are never dropped.
+    const declaration = await unlessGone(() => site.resolveCollection(at.slug));
+    return declaration === GONE
+      ? []
+      : hostsOf(at, declaration, site.locales(), fieldGroups);
   }
   const singles = await site.singles();
   const single = singles?.find(entry => entry.slug === at.slug);

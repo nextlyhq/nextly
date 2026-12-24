@@ -6,16 +6,29 @@
  * run, and name the step and why.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { NextlyError } from "../../../errors/nextly-error";
+import { CliError } from "../../errors/cli-error";
+import { reportCliError } from "../../errors/report";
 
 import {
   ApplyStopped,
   HealthCheckFailed,
   applyPlan,
+  runAccessStep,
+  wasPrintedByStep,
   type ApplyStep,
 } from "./apply";
 import { PLUGIN_ADD_APPLY_STEPS, type PluginAddApplyStep } from "./plan";
@@ -141,6 +154,50 @@ describe("applyPlan", () => {
     expect(await files()).toEqual(BEFORE);
   });
 
+  it("ends with the error a step printed before it ended the process, redacted", async () => {
+    // As a reused command does: it prints its error, then exits. The address and the folder
+    // stand for what a configuration error can quote.
+    const folder = join(homedir(), "sites", "demo");
+    const { applied, exitCode, error } = await apply(
+      steps("types", () => {
+        reportCliError(
+          NextlyError.configuration({
+            logMessage: `the database at postgres://site:hunter2@db.internal:5432/site could not be read from ${folder}`,
+          })
+        );
+        return process.exit(1);
+      })
+    );
+    expect(exitCode).toBe(1);
+    expect(applied.failedStep).toBe("types");
+    // The code, so a reader of the result alone can look the error up.
+    expect(applied.reason).toMatch(/\(UNEXPECTED_ERROR\)$/);
+    expect(applied.reason).toContain("postgres://[redacted]@db.internal");
+    expect(applied.reason).toContain(join("~", "sites", "demo"));
+    expect(applied.reason).not.toContain("hunter2");
+    expect(applied.reason).not.toContain(homedir());
+    // The run ends on that error, its code kept, its words redacted the same way.
+    expect(error).toBeInstanceOf(CliError);
+    expect((error as CliError).code).toBe("UNEXPECTED_ERROR");
+    expect((error as CliError).why).not.toContain("hunter2");
+    expect(wasPrintedByStep(error)).toBe(true);
+    expect(await files()).toEqual(BEFORE);
+  });
+
+  it("does not take an error an earlier step printed for a later step's exit", async () => {
+    const list = steps("types", () => process.exit(1));
+    const config = list.find(each => each.step === "config");
+    if (config === undefined) throw new Error("no config step");
+    const run = config.run;
+    config.run = async () => {
+      reportCliError(new Error("printed by the config step and recovered"));
+      return run();
+    };
+    const { applied, error } = await apply(list);
+    expect(applied.reason).toBe("It ended with exit code 1.");
+    expect(error).not.toBeInstanceOf(CliError);
+  });
+
   it("puts every file back when the run is stopped, and ends as interrupted", async () => {
     const list = steps();
     // The signal comes while the config step runs; the step finishes, and
@@ -259,5 +316,65 @@ describe("applyPlan", () => {
     expect(applied.reason).toContain(
       "node_modules could not be installed again from the restored lockfile"
     );
+  });
+});
+
+describe("runAccessStep", () => {
+  let root: string;
+  let project: string;
+
+  beforeEach(async () => {
+    root = await mkdtemp(join(tmpdir(), "nextly-access-step-"));
+    project = join(root, "project");
+    await mkdir(join(project, "node_modules"), { recursive: true });
+  });
+
+  afterEach(async () => {
+    await rm(root, { recursive: true, force: true });
+  });
+
+  /** Runs the step for a plugin with no project files, a person approving it. */
+  const record = () =>
+    runAccessStep({
+      cwd: project,
+      packageName: "@acme/p",
+      declaration: { access: { outbound: ["api.example.com"] } },
+      how: "--yes",
+      recordFile: join(project, "nextly.plugins.json"),
+      sources: {
+        localOwner: async () => ({ name: "Ada", email: "ada@example.com" }),
+        gitUser: async () => undefined,
+        agent: async () => null,
+      },
+    });
+
+  it("records the access in the record file beside the config", async () => {
+    const done = await record();
+    expect(done.detail).toBe(
+      "recorded in nextly.plugins.json, approved by Ada <ada@example.com> (--yes)"
+    );
+    expect(
+      JSON.parse(await readFile(join(project, "nextly.plugins.json"), "utf8"))
+    ).toMatchObject({ plugins: { "@acme/p": { files: [] } } });
+  });
+
+  it("refuses a record file that is a link out of the project, and leaves its target as it was", async () => {
+    const outside = join(root, "outside.json");
+    await writeFile(outside, "theirs\n");
+    await symlink(outside, join(project, "nextly.plugins.json"));
+    await expect(record()).rejects.toThrow(
+      /nextly\.plugins\.json can't be written/
+    );
+    expect(await readFile(outside, "utf8")).toBe("theirs\n");
+  });
+
+  it("refuses a record file that is a link into node_modules", async () => {
+    const inside = join(project, "node_modules", "record.json");
+    await writeFile(inside, "theirs\n");
+    await symlink(inside, join(project, "nextly.plugins.json"));
+    await expect(record()).rejects.toThrow(
+      /nextly\.plugins\.json can't be written/
+    );
+    expect(await readFile(inside, "utf8")).toBe("theirs\n");
   });
 });

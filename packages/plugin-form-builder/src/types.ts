@@ -6,7 +6,7 @@
  * @packageDocumentation
  */
 
-import type { CollectionConfig, FieldDefinition, RequestContext } from "nextly";
+import type { CollectionConfig, FieldConfig, RequestContext } from "nextly";
 import type { ComponentType } from "react";
 
 import type { RedirectRelationships } from "./utils/redirect-target";
@@ -258,20 +258,26 @@ export interface FormFieldToggles {
 }
 
 /** What a host may override on a collection this plugin contributes. */
-export type CollectionOverrides = Partial<CollectionConfig> & {
+export type CollectionOverrides = Omit<Partial<CollectionConfig>, "fields"> & {
   slug?: string;
   labels?: { singular?: string; plural?: string };
-  /** Fields can be an array or a function receiving defaultFields */
+  /**
+   * Fields can be an array or a function receiving defaultFields: field
+   * configs, as the field helpers (`text()`, `select()`, `group()`) make
+   * them and the collection's own fields are. In place of the collection
+   * config's `fields`, not beside it: intersected with it, this refused the
+   * function, and the helpers' results with it.
+   */
   fields?:
-    | FieldDefinition[]
-    | ((args: { defaultFields: FieldDefinition[] }) => FieldDefinition[]);
+    | FieldConfig[]
+    | ((args: { defaultFields: FieldConfig[] }) => FieldConfig[]);
 };
 
 /** The same, once the plugin's defaults have filled in what a host omitted. */
 export type ResolvedCollectionOverrides = {
   slug: string;
   labels: { singular: string; plural: string };
-} & Partial<CollectionConfig>;
+} & Omit<CollectionOverrides, "slug" | "labels">;
 
 export interface FormBuilderPluginOptions {
   /**
@@ -1052,11 +1058,33 @@ export interface TimeFormField extends Omit<BaseFormField, "type"> {
 }
 
 /**
+ * Where a hidden field's value is filled from, on the page the form is sent
+ * from:
+ * - `query`: the page address's parameter named `param` (`utm_source`);
+ * - `path`: the page's path (`/pricing`);
+ * - `title`: the page's title;
+ * - `url`: the page's whole address, without its fragment;
+ * - `referrer`: the address of the page that sent the visitor there, as the
+ *   browser gives it (often only the other site's origin).
+ */
+export type HiddenFieldPrefill =
+  | { readonly source: "query"; readonly param: string }
+  | { readonly source: "path" | "title" | "url" | "referrer" };
+
+/**
  * Hidden field.
  */
 export interface HiddenFormField extends Omit<BaseFormField, "type"> {
   type: "hidden";
+  /** Sent when no prefill applies, or its source gives nothing. */
   defaultValue?: string;
+  /**
+   * Where the value is filled from on the page the form is sent from: a
+   * parameter of its address, its path, title, address or the page before
+   * it. Filled by the plugin's page script; {@link defaultValue} is sent
+   * where the source gives nothing or no script runs.
+   */
+  prefill?: HiddenFieldPrefill;
 }
 
 /**

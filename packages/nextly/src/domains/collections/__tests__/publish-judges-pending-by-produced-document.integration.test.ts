@@ -70,7 +70,10 @@ async function boot(
   const h = current.getService("collectionsHandler") as CollectionsHandler;
   const created = await h.createEntry(
     { collectionName: SLUG, overrideAccess: true },
-    { kind: "public", guarded: "old", status: "published" }
+    // A title too: the collection declares none, so publishing is refused by
+    // the title's required rule since an untitled draft stays untitled
+    // (#6010).
+    { title: "old", kind: "public", guarded: "old", status: "published" }
   );
   expect(created.success, JSON.stringify(created)).toBe(true);
   const id = (created.data as { id: string }).id;

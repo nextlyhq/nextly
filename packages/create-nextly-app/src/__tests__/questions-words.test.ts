@@ -133,7 +133,7 @@ describe("a Website run", () => {
       [
         "HOSTING AND DATA · 2/4",
         "◆ Database",
-        "› ● SQLite  great on your own machine and on a single server; on Vercel, choose PostgreSQL",
+        "› ● SQLite  works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL",
         "  ○ PostgreSQL",
         "  ○ MySQL",
         "enter Continue · esc Back · tab Skip to review",
@@ -246,6 +246,14 @@ describe("the connection string", () => {
     expect(maskConnectionString("postgres://localhost:5432/app")).toBe(
       "postgres://localhost:5432/app"
     );
+  });
+
+  it("masks a one-letter secret where it stands, and leaves the same letter inside the host shown", () => {
+    // The user name, the password and the query value are all "x"; so is the
+    // host's first letter, which is part of a longer word and not a secret.
+    expect(
+      maskConnectionString("postgres://x:x@xhost.example.com/app?password=x")
+    ).toBe("postgres://•:•@xhost.example.com/app?••••••••••");
   });
 
   it("masks everything after the scheme while its :// is broken mid-edit", () => {
@@ -414,7 +422,7 @@ describe("each answer to where the site runs", () => {
     expect(shown.db.split("\n").slice(1, 6)).toEqual([
       "◆ Database",
       "  On Vercel, SQLite cannot keep your data, so PostgreSQL is pre-selected.",
-      "  ○ SQLite  great on your own machine and on a single server; on Vercel, choose PostgreSQL",
+      "  ○ SQLite  works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL",
       "› ● PostgreSQL",
       "  ○ MySQL",
     ]);

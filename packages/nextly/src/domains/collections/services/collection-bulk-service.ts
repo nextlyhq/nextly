@@ -17,6 +17,8 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
+
 import type { RuleFilter } from "../../../auth/access/rule-answer";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { RequestActor } from "../../../auth/request-actor";
@@ -36,17 +38,25 @@ import type { TrustBound } from "../../../services/collections/trust-grant";
 import { narrows } from "../../../services/collections/trust-grant";
 import type { Logger } from "../../../services/shared";
 import { BaseService } from "../../../shared/base-service";
+import { isRequired } from "../../../shared/lib/entry-validation";
 import { assertFilterableFields } from "../../../shared/lib/filterable-fields";
 import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { PAGINATION_DEFAULTS } from "../../../types/pagination";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import {
+  builderColumnIsUnique,
+  fieldProducesColumn,
+} from "../../schema/field-rules";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { DOCUMENT_VERSION_KEY } from "../../versions/document-revision";
 import {
   sameValuesVersionRequirement,
   versionRequiredFor,
 } from "../../versions/stale-version";
+import { copyValue, firstFreeCopyValue } from "../copy-value";
 
 import type { CollectionAccessService } from "./collection-access-service";
+import { errorToServiceResult } from "./collection-mutation/results";
 import type {
   CollectionMutationService,
   DeleteRowFilter,
@@ -361,6 +371,8 @@ type LegacyBatchVerdict =
       id: string;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      /** What a delete took with the item; see `LegacyBatchState.takenAlong`. */
+      takenAlong?: readonly TakenDocument[];
     }
   | {
       ok: false;
@@ -373,7 +385,11 @@ type LegacyBatchVerdict =
       envelope: ServiceErrorEnvelope;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      takenAlong?: readonly TakenDocument[];
     };
+
+/** An entry a delete took with an item, in its own collection. */
+type TakenDocument = { collection: string; entryId: string };
 
 /** One failed item in a legacy batch's accounting; every one carries a code. */
 type LegacyBatchError = BatchOperationResult["errors"][number] & {
@@ -397,6 +413,12 @@ interface LegacyBatchState {
   eventRecorded: boolean | undefined;
   /** Every committed item's intent, including committed-then-failed ones. */
   intents: RevalidationIntent[];
+  /**
+   * Every entry a committed item's delete took with it through a relation,
+   * gathered as the intents are: the releases holding them are rechecked
+   * once the batch commits, with those holding the items themselves.
+   */
+  takenAlong: TakenDocument[];
   /** Set when the operation's abort policy fired on a thrown error. */
   integrityAbort: boolean;
   /**
@@ -414,6 +436,7 @@ function newLegacyBatchState(): LegacyBatchState {
     errors: [],
     eventRecorded: undefined,
     intents: [],
+    takenAlong: [],
     integrityAbort: false,
   };
 }
@@ -527,6 +550,7 @@ async function runLegacyBatchItem<TItem>(
   if (verdict.revalidationIntent) {
     state.intents.push(verdict.revalidationIntent);
   }
+  if (verdict.takenAlong) state.takenAlong.push(...verdict.takenAlong);
   if (verdict.eventRecorded) state.eventRecorded = true;
 
   if (verdict.ok) {
@@ -698,44 +722,106 @@ function batchDeleteRowGate(
 }
 
 /**
- * What a duplicate creates from the caller's read of its source: every field
- * but the system ones (id, timestamps) and the unique slug, " (Copy)" after a
- * title-like field, and the caller's overrides on top.
+ * The fields a duplicate never copies: the system's own (auto-generated) and
+ * the slug, which the create derives afresh from the copy's title.
  */
-function duplicateDataOf(
+const UNCOPIED_FIELDS = new Set(["id", "createdAt", "updatedAt", "slug"]);
+
+/** The title-like fields a copy is marked as one in: "Spring sale (Copy)". */
+const TITLE_FIELDS = new Set(["title", "name", "label", "subject"]);
+
+/** The field types a unique value can be given a free copy of: text. */
+const COPYABLE_UNIQUE_TYPES = new Set(["text", "textarea"]);
+
+/**
+ * A declared field, as the collection's record holds it: the shape the schema
+ * rules and the validator each read, so a duplicate asks them, not a copy.
+ */
+type DuplicatedField = FieldDefinition;
+
+/**
+ * What a duplicate creates from the caller's read of its source: every field
+ * but the system ones and the slug, a title-like field marked as a copy, each
+ * value the collection keeps unique made free, and the caller's overrides on
+ * top.
+ *
+ * A unique value would collide with its source's, refused by the column's
+ * index or by a plugin's guard naming the holder, so it is never copied as it
+ * is. A unique text that is required or names the entry (a title-like field)
+ * gets the first free copy of its value ("X (Copy)", "X (Copy 2)", …), as a
+ * generated slug is de-duplicated. Any other unique value is cleared, which a
+ * required one then refuses by its field's name: a value of another kind
+ * cannot be invented.
+ */
+async function duplicateDataOf(
   sourceEntry: Record<string, unknown>,
-  overrides: Record<string, unknown> | undefined
-): Record<string, unknown> {
+  overrides: Record<string, unknown> | undefined,
+  fields: readonly DuplicatedField[],
+  isTaken: (field: string, candidate: string) => Promise<boolean>
+): Promise<Record<string, unknown>> {
+  const unique = uniqueFieldsByName(fields);
   const duplicateData: Record<string, unknown> = {};
-
-  // System fields to exclude (auto-generated or need special handling)
-  const excludedFields = new Set([
-    "id",
-    "createdAt",
-    "updatedAt",
-    "slug", // Unique field - should be cleared
-  ]);
-
-  // Copy all fields from source entry
   for (const [key, value] of Object.entries(sourceEntry)) {
-    if (!excludedFields.has(key)) {
-      duplicateData[key] = value;
+    if (UNCOPIED_FIELDS.has(key)) continue;
+    const rule = unique.get(key);
+    duplicateData[key] =
+      rule === undefined
+        ? copiedValue(key, value)
+        : await freeUniqueValue(key, value, rule, isTaken);
+  }
+  // The caller's overrides win, a unique value of its own among them.
+  return overrides ? { ...duplicateData, ...overrides } : duplicateData;
+}
+
+/** The collection's fields that hold a unique value, by name. */
+function uniqueFieldsByName(
+  fields: readonly DuplicatedField[]
+): ReadonlyMap<string, DuplicatedField> {
+  const unique = new Map<string, DuplicatedField>();
+  // The rule the column's unique constraint is made by, as a restore from the
+  // trash reads it: declared unique, or a one-to-one relation, unique by its
+  // kind; over the fields stored on the row, a group with no name's included.
+  for (const field of fieldsStoredOnRow(fields)) {
+    if (
+      builderColumnIsUnique(field) &&
+      typeof field.name === "string" &&
+      fieldProducesColumn(field)
+    ) {
+      unique.set(field.name, field);
     }
   }
+  return unique;
+}
 
-  // Append " (Copy)" to common title fields
-  const titleFields = ["title", "name", "label", "subject"];
-  for (const field of titleFields) {
-    if (duplicateData[field] && typeof duplicateData[field] === "string") {
-      duplicateData[field] = `${duplicateData[field]} (Copy)`;
-    }
-  }
+/** A value no unique rule holds: a title-like text marked as a copy, any other as it is. */
+function copiedValue(key: string, value: unknown): unknown {
+  return TITLE_FIELDS.has(key) && typeof value === "string" && value !== ""
+    ? copyValue(value)
+    : value;
+}
 
-  // Apply field overrides if provided
-  if (overrides) {
-    Object.assign(duplicateData, overrides);
+/**
+ * A unique value made free: the first free copy of a text that is required
+ * or names the entry, and none (null) for any other.
+ */
+async function freeUniqueValue(
+  key: string,
+  value: unknown,
+  rule: DuplicatedField,
+  isTaken: (field: string, candidate: string) => Promise<boolean>
+): Promise<unknown> {
+  // Required in either spelling the validator reads, so the copy agrees with
+  // the check that would refuse it.
+  const namesOrRequired = isRequired(rule) || TITLE_FIELDS.has(key);
+  if (
+    !namesOrRequired ||
+    !COPYABLE_UNIQUE_TYPES.has(String(rule.type)) ||
+    typeof value !== "string" ||
+    value === ""
+  ) {
+    return null;
   }
-  return duplicateData;
+  return firstFreeCopyValue(value, candidate => isTaken(key, candidate));
 }
 
 /** What {@link CollectionBulkService.createFromSource} is asked. */
@@ -793,17 +879,40 @@ function refusedSourceRead(
   };
 }
 
-/** A copy that threw, as the service's failure envelope. */
-function failedCopy(error: unknown): CollectionServiceResult {
-  return {
-    success: false,
-    statusCode:
-      error instanceof Error && "statusCode" in error
-        ? (error as Error & { statusCode: number }).statusCode
-        : 500,
-    message: error instanceof Error ? error.message : "Failed to copy entry",
-    data: null,
-  };
+/**
+ * A copy that threw, as the service's failure envelope: the one conversion
+ * every write uses, so a refusal keeps its code, its public message and the
+ * field it names, and a driver's text never reaches the caller.
+ */
+function failedCopy(
+  error: unknown,
+  dialect: Parameters<typeof errorToServiceResult>[2]
+): CollectionServiceResult {
+  return errorToServiceResult(
+    error,
+    { defaultMessage: "Failed to copy entry" },
+    dialect
+  );
+}
+
+/**
+ * The refusal of a copy whose unique `field` cannot be given a free value:
+ * it is stored where no value can be compared. Names the field, never a value.
+ */
+function uncheckableCopyRefusal(
+  collectionName: string,
+  field: string
+): NextlyError {
+  return NextlyError.validation({
+    errors: [
+      {
+        path: field,
+        code: "UNIQUE_NOT_CHECKABLE",
+        message: `A copy can't be given a free value for "${field}": its stored values can't be compared. Give the copy its own value.`,
+      },
+    ],
+    logContext: { reason: "copy-unique-unstored", collectionName, field },
+  });
 }
 
 export class CollectionBulkService extends BaseService {
@@ -862,7 +971,16 @@ export class CollectionBulkService extends BaseService {
       source: { collection: params.collectionName, id: params.entryId },
       // The live row is copied, never a pending working draft.
       sourceView: "live",
-      data: sourceEntry => duplicateDataOf(sourceEntry, params.overrides),
+      // Built once the source read has succeeded, so a source the caller may
+      // not read is refused before the collection's unique columns are asked.
+      data: async sourceEntry =>
+        duplicateDataOf(
+          sourceEntry,
+          params.overrides,
+          await this.mutationService.declaredFieldsOf(params.collectionName),
+          (field, candidate) =>
+            this.copyValueTaken(params.collectionName, field, candidate)
+        ),
       user: params.user,
       overrideAccess: params.overrideAccess,
       trusted: params.trusted,
@@ -872,6 +990,29 @@ export class CollectionBulkService extends BaseService {
       actor: params.actor,
       authenticatedScope: params.authenticatedScope,
     });
+  }
+
+  /**
+   * Whether `candidate` is held in `field` by another entry, in the default
+   * language a duplicate writes. A field stored where no value can be
+   * compared refuses the copy by its name rather than reading as free.
+   */
+  private async copyValueTaken(
+    collectionName: string,
+    field: string,
+    candidate: string
+  ): Promise<boolean> {
+    // A duplicate writes the default language: no language named.
+    const held = await this.mutationService.fieldValueHeld(
+      collectionName,
+      field,
+      candidate,
+      null
+    );
+    if (held === "unstored") {
+      throw uncheckableCopyRefusal(collectionName, field);
+    }
+    return held === "held";
   }
 
   /**
@@ -895,7 +1036,9 @@ export class CollectionBulkService extends BaseService {
       /** What to create, or how to build it from the caller's read of the source. */
       data:
         | Record<string, unknown>
-        | ((source: Record<string, unknown>) => Record<string, unknown>);
+        | ((
+            source: Record<string, unknown>
+          ) => Record<string, unknown> | Promise<Record<string, unknown>>);
       /**
        * Which of the source the caller reads. `live`: the live row, as a
        * duplicate copies it. `editor` (the default): as the editor's own read
@@ -967,9 +1110,11 @@ export class CollectionBulkService extends BaseService {
 
       // 2. What the copy tells its validators, minted from that read alone.
       const copiedFrom = readSourceCopy(params.source, sourceResult);
+      // Awaited: a builder may read (a duplicate asks which unique values are
+      // free), and a plain one answers at once.
       const data =
         typeof params.data === "function"
-          ? params.data(sourceResult.data as Record<string, unknown>)
+          ? await params.data(sourceResult.data as Record<string, unknown>)
           : params.data;
 
       // 3. Create the new entry using createEntry (inherits all hooks and
@@ -999,7 +1144,7 @@ export class CollectionBulkService extends BaseService {
         : this.mutationService.createEntryInTransaction(tx, create, data));
     } catch (error: unknown) {
       this.logger.error("Error in createFromSource", { error: error });
-      return failedCopy(error);
+      return failedCopy(error, this.dialect);
     }
   }
 
@@ -2468,6 +2613,8 @@ export class CollectionBulkService extends BaseService {
       // their intents go with them — an undone delete busts no tags.
       state.eventRecorded = false;
       state.intents.length = 0;
+      // Nor does it take anything with it.
+      state.takenAlong.length = 0;
       // When the transaction callback itself threw (stopOnError or worker throw),
       // the aborting failure is the highest-index error recorded by the loop.
       // If the callback completed normally and the transaction failed on COMMIT,
@@ -2501,11 +2648,13 @@ export class CollectionBulkService extends BaseService {
     const result = toBatchResult(state);
     // The documents this batch was asked to delete, handed to the early stop
     // once, after the batch's own transaction, as the bulk update hands over
-    // its own and for the same reason every one asked.
+    // its own and for the same reason every one asked; with them, every entry
+    // a relation deleted with one of them.
     if (committed) {
       await this.mutationService.recheckReleasesHolding(
         params.collectionName,
-        ids
+        ids,
+        state.takenAlong
       );
     }
 
@@ -2889,6 +3038,7 @@ export class CollectionBulkService extends BaseService {
               id: entryId,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             }
           : {
               ok: false,
@@ -2896,6 +3046,7 @@ export class CollectionBulkService extends BaseService {
               envelope: deleteResult,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             };
       },
       () => true

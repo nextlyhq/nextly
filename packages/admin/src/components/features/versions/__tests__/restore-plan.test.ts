@@ -871,3 +871,43 @@ describe("removedFieldsOf", () => {
     expect(removedFieldsOf(null).size).toBe(0);
   });
 });
+
+// A version holds the one instance of a field offering several field groups in
+// a list, at every depth. Put into the editor so, its input shows none of its
+// fields and the next save stores it empty: the restore would lose the text it
+// was asked to bring back.
+describe("restorePlan — a field group inside another", () => {
+  const hero = { id: "i1", _componentType: "hero", heading: "Hello" };
+  const lead = {
+    name: "lead",
+    type: "component",
+    components: ["hero"],
+    componentSchemas: {
+      hero: { fields: [{ name: "heading", type: "text" }] },
+    },
+  };
+  const panel = {
+    name: "panel",
+    type: "component",
+    component: "card",
+    componentFields: [{ name: "note", type: "text" }, lead],
+  };
+  const of = (current: unknown) =>
+    restorePlan(
+      input({
+        fields: [panel] as unknown as FieldConfig[],
+        snapshot: { panel: { id: "c1", note: "Note", lead: [hero] } },
+        current: { panel: current },
+      })
+    );
+
+  it("puts the instance itself back", () => {
+    expect(of({ id: "c1", note: "Note", lead: null })).toMatchObject([
+      { name: "panel", value: { id: "c1", note: "Note", lead: hero } },
+    ]);
+  });
+
+  it("offers nothing where the editor holds the same instance", () => {
+    expect(of({ id: "c1", note: "Note", lead: hero })).toEqual([]);
+  });
+});

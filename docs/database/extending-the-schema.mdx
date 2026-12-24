@@ -3,8 +3,6 @@ title: Extending the schema
 description: Add tables and indexes of your own with a dialect-neutral DSL, ordered hooks, and a per-dialect escape hatch that refuses what migrations cannot carry.
 ---
 
-# Extending the schema
-
 Your collections and singles become tables automatically. This page is about
 the rest: a join table, a cache, an index the schema pipeline would not have
 thought to create.
@@ -271,10 +269,18 @@ before and never saw it, the next dev push or `migrate:create` will add it.
 ```ts
 defineCollection({
   slug: "places",
-  fields: [text({ name: "country" }), text({ name: "city" })],
+  fields: [
+    text({ name: "country", localized: false }),
+    text({ name: "city", localized: false }),
+  ],
   indexes: [{ fields: ["country", "city"], unique: true }],
 });
 ```
+
+Text fields are kept per language, in the collection's `_locales` table, so a text
+field an index names says `localized: false`, which keeps it on the collection's own
+table. See [`indexes`](/docs/configuration/collections#indexes). On a field that already holds
+values, see [When a field stops being translated](/docs/localization#when-a-field-stops-being-translated).
 
 <Callout type="warn">
 A unique index over columns that already contain duplicate rows will fail to
@@ -584,8 +590,20 @@ naming the column (`PLUGIN_COLUMN_NOT_MIGRATED`). The hook checks `schema.getTab
 `nextly migrate:create --plugin` compiles the plugin's own modules without the
 app's tables (see [Hooks](/docs/plugins/schema#hooks-when-a-declaration-is-not-enough)).
 A full plugin uninstall leaves such a column in place, since the app's
-migrations made it; once the plugin is removed from the config, the app's next
-`nextly migrate:create` drops it, asking for the data-loss consent.
+migrations made it, and keeps the record that it is the plugin's, so a
+development push and `nextly migrate`'s core upgrade keep it after that, as they
+do when the plugin is taken out of the config. Removing a departed plugin's data
+is a step of its own, which `nextly plugins remove --data` will take once it
+ships; until then the column stays. `nextly migrate:create` keeps it too,
+data-loss consent or not: each migration snapshot records which plugin added
+each part of an app's or a core table, and a part of a plugin no longer in the
+config is kept as the newest snapshot has it. Two limits for now. A history
+whose newest snapshot predates that record keeps nothing on its word, and a CLI
+older than this release writes snapshots without it, so upgrade the CLI on every
+machine that writes migrations. And the database's record is written by `nextly
+migrate` from the configuration: on a database migrated before this release, run
+the upgraded `nextly migrate` once with the plugin still in the config before
+you take it out, or no record names the column as the plugin's.
 
 It reaches the row's id and the columns the CALLER contributed, and nothing
 else: naming the table's own columns, or a column another plugin contributed,

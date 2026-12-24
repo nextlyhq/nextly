@@ -63,6 +63,8 @@ const SHARED = [
   "packages/nextly/src/collections/config/define-collection.ts",
   "packages/nextly/src/singles/config/types.ts",
   "packages/nextly/src/route-handler/route-parser.ts",
+  // Where `route-parser.ts` keeps its parsers, one module per route area.
+  "packages/nextly/src/route-handler/routes",
   "packages/nextly/src/direct-api/nextly.ts",
   "packages/nextly/src/direct-api/types/collections.ts",
   "packages/nextly/src/errors/public-data.ts",
@@ -180,8 +182,7 @@ describe("review workflows' public surface", () => {
   it("is read from the files that hold it", () => {
     // The workflows domain alone is dozens of files; a moved directory reads as none.
     expect(workflowOnly.length).toBeGreaterThan(80);
-    expect(shared).toHaveLength(SHARED.length);
-    for (const path of WORKFLOW_ONLY) {
+    for (const path of [...WORKFLOW_ONLY, ...SHARED]) {
       expect(sourceFiles(path), path).not.toHaveLength(0);
     }
   });

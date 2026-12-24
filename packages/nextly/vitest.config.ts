@@ -5,6 +5,13 @@ import path from "path";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { configDefaults, defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
+import {
+  COMPILER_TESTS_ENV,
+  filesThatRunTheCompiler,
+} from "./src/__tests__/compiler-files";
 import { nextlyForTemplates } from "./src/__tests__/template-imports";
 import { UNIT_FILE } from "./src/__tests__/unit-files";
 
@@ -109,6 +116,11 @@ const CHANGES_GLOBAL_SINGLETONS = [
   "src/domains/widgets/__tests__/canonical.test.ts",
   "src/domains/widgets/__tests__/dismissible.test.ts",
   "src/domains/widgets/__tests__/publish.test.ts",
+  // Symbol.for("nextly/cache-components-queued-warnings"), Symbol.for("nextly/cache-components-off-warned"):
+  // `withNextly()` on a config with Cache Components off queues its warning,
+  // with a timer that sends it on after the file has ended.
+  "src/__tests__/with-nextly-external-packages.test.ts",
+  "src/__tests__/with-nextly-root-files.test.ts",
 ];
 
 /**
@@ -130,13 +142,20 @@ const KEEPS_MODULE_STATE = [
   "src/domains/releases/__tests__/releases-service.test.ts",
 ];
 
+/**
+ * The unit files that run the TypeScript compiler (`compiler-files.ts` says
+ * why they run apart). They take the place of either project above: their own
+ * project gives each a fresh module graph, as the isolated one does.
+ */
+const compilerFiles = filesThatRunTheCompiler(__dirname);
+
 const isolatedFiles = [
   ...new Set([
     ...filesThatLeaveState(),
     ...CHANGES_GLOBAL_SINGLETONS,
     ...KEEPS_MODULE_STATE,
   ]),
-];
+].filter(file => !compilerFiles.includes(file));
 
 export default defineConfig({
   // A template's `nextly` imports resolve to this package's source.
@@ -150,6 +169,7 @@ export default defineConfig({
     },
   },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },
@@ -162,7 +182,12 @@ export default defineConfig({
     ],
     globals: true,
     environment: "node",
-    setupFiles: ["./src/__tests__/setup.ts"],
+    // The globals a Next.js server sets at boot first, so a suite loading
+    // Next.js's server modules finds them; then the suite's own setup.
+    setupFiles: [
+      "./src/__tests__/next-server-globals.ts",
+      "./src/__tests__/setup.ts",
+    ],
     // Capped below the (cores - 1) default: the pre-push gate runs this suite
     // alongside admin's on the same machine, and every worker competing for
     // every core made route/service tests exceed their timeouts — flaking the
@@ -193,7 +218,10 @@ export default defineConfig({
         test: {
           name: "nextly",
           include: ["src/**/*.test.ts", "src/**/*.spec.ts"],
-          exclude: isolatedFiles,
+          exclude: [...isolatedFiles, ...compilerFiles],
+          // A file here that starts the compiler some other way than by
+          // importing `tsc-cli` is refused by it, rather than run beside others.
+          env: { [COMPILER_TESTS_ENV]: "refused" },
           isolate: false,
           setupFiles: ["./src/__tests__/shared-module-guards.ts"],
           // A worker keeps every module its files load: about 1.2 GB live once
@@ -214,7 +242,28 @@ export default defineConfig({
         test: {
           name: "nextly (isolated)",
           include: isolatedFiles,
+          env: { [COMPILER_TESTS_ENV]: "refused" },
           sequence: { groupOrder: 1 },
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "nextly (compiler)",
+          include: compilerFiles,
+          env: { [COMPILER_TESTS_ENV]: "one-at-a-time" },
+          // One file at a time, after both projects above have finished, so
+          // only one compiler runs at once: the one `local-limits` sized its
+          // checkers for. Three at once, as three parallel workers ran them,
+          // took a 16 GB machine past its memory and these files past their
+          // timeouts.
+          // `fileParallelism`, not `maxWorkers: 1`: a `--maxWorkers` on the
+          // command line, which `scripts/bounded.mjs` passes to every run,
+          // replaces a project's `maxWorkers`, and the files ran three at
+          // once again. Vitest sets one worker for a project without file
+          // parallelism whatever `--maxWorkers` says.
+          fileParallelism: false,
+          sequence: { groupOrder: 2 },
         },
       },
     ],

@@ -18,6 +18,10 @@
  * before the operation's own code is called: a run the person may not follow
  * is refused exactly as one that does not exist.
  *
+ * Another is judged on whose approval requests it reads: core's own `approvals.` operations
+ * (`own-approval-requests`) run as the person, and are handed only the requests of the sign-in the
+ * door resolved, so no permission decides which requests are theirs.
+ *
  * Both exceptions are core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
  * and a stored permission unless it is a plugin's read of its own data. The
@@ -47,6 +51,7 @@ import { longOperationOf, type FollowedRuns } from "../long/runs";
 import {
   DOORS_WITHOUT_PERMISSION,
   mayFollowBackgroundRuns,
+  mayReadOwnApprovalRequests,
   mayRunWithoutPermission,
 } from "../start-up-checks";
 
@@ -71,8 +76,12 @@ function pairedWithDoor(caller: RunCaller, door: Door): boolean {
   return caller.kind === "person";
 }
 
-/** The stored permission that lets a person follow every background run. */
-const MANAGE_BACKGROUND_JOBS = "manage-background-jobs";
+/**
+ * The stored permission that lets a person follow every background run.
+ *
+ * @experimental
+ */
+export const MANAGE_BACKGROUND_JOBS = "manage-background-jobs";
 
 /**
  * What the access step may read to judge a `background-run` operation: a run's kind, and the
@@ -141,16 +150,17 @@ export async function accessFor(
     }
     case "background-run":
       return backgroundRunAccess(op, caller, subject);
+    case "own-approval-requests":
+      // Read again here, beside the list's check: only core's own `approvals.` operations are
+      // handed the caller's requests. They run as the person; which requests are theirs is the
+      // sign-in the door hands, never a permission (`run-operation.ts`).
+      return mayReadOwnApprovalRequests(op)
+        ? asPerson(op, caller)
+        : refused(operationNotTrusted(op.command, "own-approval-requests"));
     case "own-data":
       // A plugin reading its own data needs no stored permission, but it
       // still runs as a person, never as no one.
-      if (caller.kind !== "person") {
-        return refused(operationNeedsPerson(op.command));
-      }
-      return {
-        kind: "allowed",
-        access: { kind: "person", person: caller.person },
-      };
+      return asPerson(op, caller);
     case "maintenance":
       if (!mayRunWithoutPermission(op, "maintenance")) {
         return refused(operationNotTrusted(op.command, "maintenance"));
@@ -180,6 +190,17 @@ export async function accessFor(
       // never trusted, should one reach here another way.
       return refused(operationNeedsPerson(op.command));
   }
+}
+
+/**
+ * Access as the person who asked, with no stored permission asked: refused to anyone who is not a
+ * person, since an operation on the site's data never runs as no one.
+ */
+function asPerson(op: Accessed, caller: RunCaller): AccessAnswer {
+  if (caller.kind !== "person") {
+    return refused(operationNeedsPerson(op.command));
+  }
+  return { kind: "allowed", access: { kind: "person", person: caller.person } };
 }
 
 /**

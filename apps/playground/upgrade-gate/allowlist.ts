@@ -11,6 +11,7 @@
  * failure prints each new one ready to paste. Where the dialects spell an
  * operation differently, each spelling is an entry of its own.
  */
+import { JOB_STUCK_MARK_OPERATIONS } from "./allowlist-jobs";
 import type { AllowedOperation } from "./catalog";
 
 /**
@@ -208,6 +209,14 @@ const TEMPLATE_PICKS_KEPT =
 const HELD_WRITES_KEPT =
   "While a data run writes entries it sends no webhook, in-process event or cache expiry per entry: each write leaves a row here instead, and when the run ends one event and one cache expiry are sent and its rows removed. The table is new, so nothing an installation held lives in it, and it stays empty until a run writes.";
 
+/** Why the runs held for a person's approval get a table. */
+const APPROVAL_REQUESTS_KEPT =
+  "A run held for a person's approval on the approval page is recorded as a request, one row per request, with what it would run until it ends and what it ended with. The table is new, so nothing an installation held lives in it, and it stays empty until a run is held.";
+
+/** Why the cache tags a revalidate profile marks stale get a table. */
+const CACHE_TAG_STALE_MARKS_KEPT =
+  'A cache tag marked stale by a revalidate profile such as "max" is recorded here, one row per tag, so every instance serves its cached entries stale while they refresh. The table is new, so nothing an installation held lives in it, and it stays empty until a site calls revalidateTag with such a profile.';
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -246,6 +255,10 @@ const MEDIA_ADMIN_THUMBNAILS_ADDED =
 /** Why the webhooks table gains each address's prefix. */
 const WEBHOOK_URL_PREFIX_ADDED =
   "The webhooks table gains a nullable column for the start of each endpoint's address (scheme, host and at most its path's first word), which screens, alerts and logs name it by now that the address itself is stored sealed. It is new, and the same `nextly migrate` fills it and seals each stored address with NEXTLY_SECRET, which opens back to the address it held, so no address is lost.";
+
+/** Why an API key gains the mark that it is an agent's key. */
+const API_KEY_AGENT_MARK_ADDED =
+  "The API keys table gains each key's mark that an admin made it for an agent, a flag that is not null and defaults to off. Adding it gives every key an installation holds the value off and changes no value it had, so every existing key keeps working exactly as before until an admin marks it.";
 
 /** Why the webhooks table gains each endpoint's staging switch. */
 const WEBHOOK_STAGING_SWITCH_ADDED =
@@ -294,7 +307,30 @@ const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
 const DESIGN_CHANGES_KEPT =
   'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
 
+/**
+ * Why the table of the entries and Singles each person opened last is created
+ * (#6199): the content panel and the command palette list them back.
+ */
+const RECENT_ITEMS_TABLE =
+  "The table the entries and Singles each person opened last are kept in (`nextly_recent_items`) is created empty: no release before it kept any, so the content panel and the command palette list nothing until a person opens something after the upgrade.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  ...JOB_STUCK_MARK_OPERATIONS,
+  {
+    operation: "add column api_keys.for_agent: boolean not null default false",
+    dialects: ["postgresql"],
+    reason: API_KEY_AGENT_MARK_ADDED,
+  },
+  {
+    operation: "add column api_keys.for_agent: tinyint(1) not null default 0",
+    dialects: ["mysql"],
+    reason: API_KEY_AGENT_MARK_ADDED,
+  },
+  {
+    operation: "add column api_keys.for_agent: integer not null default false",
+    dialects: ["sqlite"],
+    reason: API_KEY_AGENT_MARK_ADDED,
+  },
   {
     operation: "create table nextly_trash",
     reason: TRASH_CREATED,
@@ -1649,6 +1685,10 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: HELD_WRITES_KEPT,
   },
   {
+    operation: "create table nextly_approval_requests",
+    reason: APPROVAL_REQUESTS_KEPT,
+  },
+  {
     operation: "add column dc_templates.alternate_of: text null",
     dialects: ["postgresql", "sqlite"],
     reason: TEMPLATE_ALTERNATES,
@@ -2066,8 +2106,7 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: SET_STORAGE_DROPPED,
   },
   {
-    operation:
-      "drop column single_page_builder_settings.default_layout",
+    operation: "drop column single_page_builder_settings.default_layout",
     reason: SET_STORAGE_DROPPED,
   },
   {
@@ -2076,8 +2115,7 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     reason: SET_STORAGE_DROPPED,
   },
   {
-    operation:
-      "drop column single_page_builder_settings.seeded_layout",
+    operation: "drop column single_page_builder_settings.seeded_layout",
     reason: SET_STORAGE_DROPPED,
   },
   {
@@ -2089,5 +2127,13 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     operation:
       "drop index single_page_builder_settings.idx_single_page_builder_settings_seeded_layout",
     reason: SET_STORAGE_DROPPED,
+  },
+  {
+    operation: "create table nextly_cache_tag_stale_marks",
+    reason: CACHE_TAG_STALE_MARKS_KEPT,
+  },
+  {
+    operation: "create table nextly_recent_items",
+    reason: RECENT_ITEMS_TABLE,
   },
 ];

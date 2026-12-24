@@ -34,6 +34,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { loadDialectTables } from "../../../database/dialect-tables";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import { getCoreSchema } from "../../../schemas/core-schema";
+import { configuredPluginNames } from "../extension/active-schema";
 import type { ExtensionSchema } from "../extension/build-extension-schema";
 import {
   coreContributions,
@@ -84,6 +85,18 @@ export interface AppStreamTables {
     source: EntityContributionSource;
     dialect: SupportedDialect;
   };
+  /**
+   * The extension schema the stream was compiled from, for the command's other questions of the
+   * same configuration (which plugins it names, what each declares): none where nothing declares
+   * one. Kept in memory with the stream, and written nowhere.
+   */
+  extensionSchema?: ExtensionSchema;
+  /**
+   * Every plugin the configuration lists, by name, whatever it declares: what tells a plugin taken
+   * out of the configuration from one still there, whose recorded parts the app's migrations keep
+   * (`plugin-owners.ts`). Absent, as for a stream built by hand, no plugin is read as departed.
+   */
+  configuredPlugins?: ReadonlySet<string>;
 }
 
 /** An empty stream, for a configuration that declares no extension schema. */
@@ -293,7 +306,14 @@ export async function compileAppStreamTables(input: {
       ? {}
       : { fieldGroupTypeColumns: input.fieldGroupTypeColumns }),
   });
-  if (!schema) return uncontributedAppStreamTables(input.dialect);
+  // The plugins the configuration lists, on both answers below.
+  const configuredPlugins = configuredPluginNames(input.config.plugins ?? []);
+  if (!schema) {
+    return {
+      ...uncontributedAppStreamTables(input.dialect),
+      configuredPlugins,
+    };
+  }
 
   const appOwned = appOwnedTableNames(schema);
   const contributed = appContributedTables(schema, appOwned);
@@ -305,6 +325,8 @@ export async function compileAppStreamTables(input: {
     contributed,
     baselines,
     entityContributions: { source: schema, dialect: input.dialect },
+    extensionSchema: schema,
+    configuredPlugins,
   };
 }
 

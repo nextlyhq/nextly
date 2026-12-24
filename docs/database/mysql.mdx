@@ -167,6 +167,8 @@ const adapter = createMySqlAdapter({
 
 `ssl: true` enables SSL with driver defaults; `ssl: false` (or omitted) disables it. The full `SslConfig` shape (`rejectUnauthorized`, `ca`, `cert`, `key`) is the same as the [PostgreSQL adapter](/docs/database/postgres#ssl-tls).
 
+A MySQL 8 user with the default `caching_sha2_password` login, connecting without TLS, needs TLS (the `ssl` option) or, on a network you trust, `allowPublicKeyRetrieval=true` in the connection URL. Without either, a login the server has not cached yet is refused, and Nextly's error names `allowPublicKeyRetrieval` as the way through.
+
 ## MySQL-specific options
 
 | Option               | Type      | Default          | Description                                                                                    |
@@ -303,4 +305,4 @@ The adapter reports the following capabilities at runtime:
 - [Database support](/docs/database/support) -- minimum versions and the MySQL-compatible variants policy
 - [Production migrations](/docs/guides/production-migrations) -- forward-only deploy patterns
 - [PostgreSQL setup](/docs/database/postgres) -- recommended for production
-- [SQLite setup](/docs/database/sqlite) -- great on your own machine and on a single server; on Vercel, choose PostgreSQL
+- [SQLite setup](/docs/database/sqlite) -- works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL

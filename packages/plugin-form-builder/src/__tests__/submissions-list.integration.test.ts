@@ -21,7 +21,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { ServiceContainer } from "nextly";
+import { ServiceContainer, type WhereFilter } from "nextly";
 import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
@@ -241,7 +241,7 @@ async function rowsOf(
     collection: SUBMISSIONS,
     where: { id: { in: [...ids] } },
     limit: 100,
-  })) as { items: SubmissionRow[] };
+  })) as unknown as { items: SubmissionRow[] };
   return found.items;
 }
 
@@ -254,10 +254,11 @@ describe.each(getConfiguredTestDialects())(
         (
           (await t.nextly.find({
             collection: SUBMISSIONS,
-            where: listWhere(scope),
+            // The admin's list filter, built as plain query data.
+            where: listWhere(scope) as WhereFilter,
             sort: LIST_SORT,
             limit: 100,
-          })) as { items: Array<{ data: { full_name: string } }> }
+          })) as unknown as { items: Array<{ data: { full_name: string } }> }
         ).items.map(row => row.data.full_name);
 
       // All excludes spam; the 1st's midnight is in, the 6th's is out.

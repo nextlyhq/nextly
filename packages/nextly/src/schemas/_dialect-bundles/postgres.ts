@@ -52,9 +52,11 @@ export {
 } from "../plugin-events/postgres";
 export { nextlyLimitStore } from "../limit-store/postgres";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/postgres";
+export { nextlyCacheTagStaleMarks } from "../cache-tag-stale-marks/postgres";
 export { nextlyCliCredentialsPg as nextlyCliCredentials } from "../cli-credentials/postgres";
 export { nextlyCliSignInRequestsPg as nextlyCliSignInRequests } from "../cli-sign-in-requests/postgres";
 export { nextlyDataRunsPg as nextlyDataRuns } from "../data-runs/postgres";
+export { nextlyApprovalRequestsPg as nextlyApprovalRequests } from "../approval-requests/postgres";
 export { nextlyHeldWritesPg as nextlyHeldWrites } from "../held-writes/postgres";
 export { nextlySpentChallenges } from "../spent-challenges/postgres";
 export { nextlySchemaOwners } from "../schema-owners/postgres";
@@ -152,6 +154,10 @@ export { nextlyNoticeSettingsPg as nextlyNoticeSettings } from "../notice-settin
 // creates.
 export { nextlyDashboardPinsPg as nextlyDashboardPins } from "../dashboard-pins/postgres";
 export { nextlyDashboardPreferencesPg as nextlyDashboardPreferences } from "../dashboard-preferences/postgres";
+// The entries and Singles each person opened in their editor; in the bundle
+// for the reason the releases note above gives — this map is what the push
+// creates.
+export { nextlyRecentItemsPg as nextlyRecentItems } from "../recent-items/postgres";
 // Which media items each document uses; in the bundle for the reason the
 // releases note above gives — this map is what the push creates.
 export { nextlyMediaUsagePg as nextlyMediaUsage } from "../media-usage/postgres";
