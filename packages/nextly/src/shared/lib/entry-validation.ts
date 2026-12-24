@@ -54,7 +54,11 @@ import type {
 } from "../../plugins/contributions";
 import { addressableFields, addressableFieldsOf } from "../addressable-fields";
 
-import { isDecimalText } from "./decimal-text";
+import {
+  isDecimalField,
+  isDecimalText,
+  isWellFormedDecimal,
+} from "./decimal-text";
 import { detachedField } from "./detached-field";
 import { applyFieldDefaults } from "./field-defaults";
 import {
@@ -452,21 +456,24 @@ function fieldJudgesFractions(field: ValidatableField): boolean {
 }
 
 /**
- * Whether `value` is a field group row's decimal as a read gives it: its text.
- * Only there: an entry's own decimal is read as a number, as is one in a group
- * or repeater, and a text for either is refused as it always was.
+ * Whether `value` is a decimal written as its text, judged as the number it names. A decimal
+ * column is exact, so its value may come back as text: from a read, from a version that holds
+ * what a read gave, or from a group an earlier release or an import stored that way, which a save
+ * then sends back. So wherever a decimal is judged, its text in the strict spelling
+ * (`isWellFormedDecimal`: a sign, digits, a fraction) is that number. A field group row's own
+ * decimal may also be spelled as SQLite reads a very small or large one back, with an exponent
+ * (`isDecimalText`), and only there. A list of decimals (`hasMany`) holds JSON numbers and takes no text.
  */
 function readsAsDecimalText(
   field: ValidatableField,
   value: unknown,
   options: ValidateEntryOptions
 ): value is string {
+  if (!isDecimalField(field)) return false;
+  if (isWellFormedDecimal(value)) return true;
   return (
     options.fieldGroupRow === true &&
     options.insideContainer !== true &&
-    field.type === "number" &&
-    field.hasMany !== true &&
-    (field as { dbType?: unknown }).dbType === "decimal" &&
     isDecimalText(value)
   );
 }

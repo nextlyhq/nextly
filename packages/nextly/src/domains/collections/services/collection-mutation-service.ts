@@ -196,6 +196,7 @@ import {
   relationshipValidationView,
 } from "../../../shared/lib/field-transform";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import { onWrittenOf } from "../../../shared/lib/on-written";
 import {
@@ -8912,7 +8913,10 @@ export class CollectionMutationService extends BaseService {
     // (`fieldsStoredOnRow`), as the creating SQL makes them.
     for (const field of fieldsStoredOnRow(fields)) {
       if (isJsonFieldType(field.type, field) && data[field.name] != null) {
-        data[field.name] = toJsonColumnValue(data[field.name]);
+        // A decimal in a group or a repeater is stored as JSON's number, its text turned into it.
+        data[field.name] = toJsonColumnValue(
+          decimalTextAsNumbers(data[field.name], field)
+        );
       }
     }
   }

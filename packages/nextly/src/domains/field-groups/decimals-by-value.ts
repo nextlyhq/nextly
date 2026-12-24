@@ -90,8 +90,38 @@ function decimalView(
 }
 
 /**
- * `views` with each field group field of `fields` compared by its decimals'
- * values first, then through the view it has.
+ * A decimal field's value, or a group's or a repeater's that holds decimals,
+ * with each decimal in one spelling, or null where it holds none. Such a
+ * decimal may be a number, or the text its exact column or a version gave
+ * back: the same number written either way is no difference.
+ */
+function ownDecimalView(field: FieldConfig): View | null {
+  if (isDecimalOfRow(field)) return decimalByValue;
+  if (field.type !== "group" && field.type !== "repeater") return null;
+  const views = new Map<string, View>();
+  for (const own of addressableFields(
+    (field as { fields?: unknown }).fields
+  ) as FieldConfig[]) {
+    const view = typeof own.name === "string" ? ownDecimalView(own) : null;
+    if (view) views.set(own.name as string, view);
+  }
+  if (views.size === 0) return null;
+  const row: View = value =>
+    value === null || typeof value !== "object" || Array.isArray(value)
+      ? value
+      : Object.fromEntries(
+          Object.entries(value as Record<string, unknown>).map(
+            ([key, held]) => [key, (views.get(key) ?? (same => same))(held)]
+          )
+        );
+  if (field.type === "group") return row;
+  return value => (Array.isArray(value) ? value.map(row) : value);
+}
+
+/**
+ * `views` with each field of `fields` that holds a decimal compared by its
+ * decimals' values first, then through the view it has: a field group field,
+ * a decimal field itself, and a group or a repeater holding one.
  */
 export function withDecimalsByValue(
   views: ReadonlyMap<string, View>,
@@ -101,7 +131,8 @@ export function withDecimalsByValue(
   const all = new Map(views);
   for (const field of fields) {
     if (!field.name) continue;
-    const decimals = decimalView(field, componentFields);
+    const decimals =
+      decimalView(field, componentFields) ?? ownDecimalView(field);
     if (decimals === null) continue;
     const then = views.get(field.name);
     all.set(field.name, then ? value => then(decimals(value)) : decimals);

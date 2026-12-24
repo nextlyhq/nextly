@@ -25,6 +25,7 @@ import {
   NOT_AN_ENTRY_WRITE,
   validateEntryData,
 } from "../../../shared/lib/entry-validation";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import {
   pluginEmptyValue,
@@ -637,7 +638,10 @@ export function serializeJsonFields(
     if (!("name" in field) || !field.name) continue;
 
     if (shouldTreatAsJson(field) && result[field.name] != null) {
-      result[field.name] = toJsonColumnValue(result[field.name]);
+      // A decimal in a group or a repeater is stored as JSON's number, its text turned into it.
+      result[field.name] = toJsonColumnValue(
+        decimalTextAsNumbers(result[field.name], field)
+      );
     }
   }
 

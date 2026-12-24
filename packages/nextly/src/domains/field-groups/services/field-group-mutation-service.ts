@@ -54,6 +54,7 @@ import {
   normalizeRelationshipFields,
 } from "../../../shared/lib/field-transform";
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import {
   carryStoredPasswords,
@@ -1253,7 +1254,7 @@ export class FieldGroupMutationService extends BaseService {
         // of the same fields, so a scalar JSON document has to be written the
         // same way on both sides or a translation reads back differently from
         // the value it was translated from.
-        out[column] = toJsonColumnValue(value);
+        out[column] = toJsonColumnValue(decimalTextAsNumbers(value, field));
       } else {
         out[column] = value;
       }
@@ -4031,8 +4032,10 @@ export class FieldGroupMutationService extends BaseService {
         continue;
       }
 
+      // A decimal in a group or a repeater of the row is stored as JSON's number; the row's own
+      // decimal columns keep their text.
       result[columnName] = shouldTreatAsJson(field)
-        ? toJsonColumnValue(value)
+        ? toJsonColumnValue(decimalTextAsNumbers(value, field))
         : value;
     }
 
