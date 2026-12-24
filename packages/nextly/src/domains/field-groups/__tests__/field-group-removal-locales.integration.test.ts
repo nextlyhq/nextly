@@ -314,7 +314,11 @@ describe.each(getConfiguredTestDialects())(
       const res = await handlers.PATCH!(
         new Request(`http://localhost/api/${path.join("/")}`, {
           method: "PATCH",
-          headers: { cookie: writerCookie, "content-type": "application/json" },
+          headers: {
+            cookie: writerCookie,
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           body: JSON.stringify(body),
         }),
         { params: Promise.resolve({ params: path }) }

@@ -18,6 +18,8 @@ import {
   pluginRouteBootDecision,
 } from "../../plugins/routes/should-register";
 
+import { claimForBuiltIn, type BuiltInBody } from "./session-write-checks";
+
 /**
  * One mount's pass: the answer a plugin route gives this request, or `null`
  * when none of that mount's routes claims it.
@@ -135,12 +137,15 @@ export function mayReachPluginRoute(method: string, params: string[]): boolean {
 }
 
 /**
- * Serve a request the built-in router answers, after the REST limit for it.
- * A limit already decided answers nothing here, so a request is counted once.
+ * Serve a request the built-in router answers, once the router's claim on it
+ * holds (`claimForBuiltIn`): the REST limit, the origin of a write the
+ * session cookie authenticates, and, where `body` is `"json"`, a JSON body.
  */
 export async function withinBuiltInLimit(
-  serve: () => Promise<Response>
+  req: Request,
+  serve: () => Promise<Response>,
+  body: BuiltInBody = "unread"
 ): Promise<Response> {
-  const refused = await currentRestLimitGate()?.settle("core");
+  const refused = await claimForBuiltIn(req, body);
   return refused ?? serve();
 }
