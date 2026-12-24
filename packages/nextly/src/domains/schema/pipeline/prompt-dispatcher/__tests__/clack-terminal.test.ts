@@ -15,7 +15,7 @@ import {
   PromptCancelledError,
   TTYRequiredError,
 } from "../clack-terminal";
-import { ttyRequiredDetail } from "../errors";
+import { ttyRequiredDetail, ttyRequiredRenames } from "../errors";
 
 // Spy hooks for the @clack/prompts entry points the dispatcher uses.
 // We mock the module so tests can drive prompt outcomes deterministically
@@ -170,6 +170,35 @@ describe("ClackTerminalPromptDispatcher - non-TTY", () => {
         channel: "terminal",
       })
     ).rejects.toThrow(TTYRequiredError);
+  });
+
+  it("carries every rename it would have asked about, beyond the three its message lists", async () => {
+    // A caller that words the refusal its own way reads the pairs from here, not from the text.
+    const dispatcher = new ClackTerminalPromptDispatcher();
+    const many = Array.from({ length: 4 }, (_, i) =>
+      candidate(`from_${i}`, `to_${i}`)
+    );
+
+    const error = await dispatcher
+      .dispatch({
+        candidates: many,
+        events: [],
+        classification: "destructive",
+        channel: "terminal",
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as TTYRequiredError
+      );
+
+    expect(error).toBeInstanceOf(TTYRequiredError);
+    expect(error?.renames).toEqual(
+      many.map(({ tableName, fromColumn, toColumn }) => ({
+        tableName,
+        fromColumn,
+        toColumn,
+      }))
+    );
   });
 
   it("names how many candidates it did not list", async () => {
@@ -373,6 +402,36 @@ describe("ClackTerminalPromptDispatcher - non-TTY", () => {
       /column dc_posts\.excerpt \(3 non-empty values\)[\s\S]*NEXTLY_ACCEPT_DATA_LOSS=dc_posts\.excerpt,dc_posts\.byline/
     );
     expect(mockConfirm).not.toHaveBeenCalled();
+  });
+
+  it("refuses a drop with what the caller knows of the column", async () => {
+    // The development start tells it a Single's column an earlier release made under the wrong name.
+    const dispatcher = new ClackTerminalPromptDispatcher(() => {}, {
+      dropReason: (table, column) =>
+        table === "dc_posts" && column === "excerpt"
+          ? "made under the wrong name"
+          : undefined,
+    });
+
+    const error = await dispatcher
+      .dispatch({
+        candidates: [],
+        events: [dropEvent("excerpt"), dropEvent("byline")],
+        classification: "interactive",
+        channel: "terminal",
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as Error
+      );
+
+    expect(error?.message).toContain(
+      "column dc_posts.excerpt (3 non-empty values): made under the wrong name"
+    );
+    // A drop it says nothing of is listed as before.
+    expect(error?.message).toMatch(
+      /column dc_posts\.byline \(3 non-empty values\)(?!:)/
+    );
   });
 
   it("refuses every drop when the consent names only one, naming the other", async () => {
@@ -678,6 +737,27 @@ describe("ClackTerminalPromptDispatcher - destructive_drop events", () => {
     // Listed above the question, with what the column holds.
     expect(printed).toContain(
       "  - column dc_posts.excerpt (3 non-empty values)"
+    );
+  });
+
+  it("lists a drop with what the caller knows of the column, before asking", async () => {
+    mockConfirm.mockResolvedValue(false);
+    const printed: string[] = [];
+    const dispatcher = new ClackTerminalPromptDispatcher(
+      line => printed.push(line),
+      { dropReason: () => "made under the wrong name" }
+    );
+
+    const result = await dispatcher.dispatch({
+      candidates: [],
+      events: [dropEvent("excerpt")],
+      classification: "interactive",
+      channel: "terminal",
+    });
+
+    expect(result.proceed).toBe(false);
+    expect(printed).toContain(
+      "  - column dc_posts.excerpt (3 non-empty values): made under the wrong name"
     );
   });
 
@@ -1101,5 +1181,26 @@ describe("TTYRequiredError", () => {
   it("is instanceof Error", () => {
     const err = new TTYRequiredError("x");
     expect(err).toBeInstanceOf(Error);
+  });
+
+  it("gives back the renames it carries, found through the errors wrapping it", () => {
+    const rename = {
+      tableName: "single_site_settings",
+      fromColumn: "_site_title",
+      toColumn: "site_title",
+    };
+    const refusal = new TTYRequiredError("x", [rename]);
+
+    expect(ttyRequiredRenames(refusal)).toEqual([rename]);
+    // A SQLite apply runs in the adapter's transaction, which wraps what its work threw.
+    expect(
+      ttyRequiredRenames(new Error("transaction failed", { cause: refusal }))
+    ).toEqual([rename]);
+  });
+
+  it("gives back no renames for any other error, or for none", () => {
+    expect(ttyRequiredRenames(new Error("other"))).toEqual([]);
+    expect(ttyRequiredRenames(new TTYRequiredError("x"))).toEqual([]);
+    expect(ttyRequiredRenames(undefined)).toEqual([]);
   });
 });

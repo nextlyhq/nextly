@@ -75,6 +75,7 @@ const RENAME_TABLE: readonly {
     becomes: `webhooks ${verb}`,
     operation: `webhooks.${verb}`,
   })),
+  { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
   // New with the operation list: its own name, with no older one to answer to.
   { today: "cache purge", becomes: "cache purge", operation: "cache.purge" },
 ];

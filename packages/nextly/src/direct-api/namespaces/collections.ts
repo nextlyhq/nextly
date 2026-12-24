@@ -812,6 +812,9 @@ export async function rewriteField(
     expectedVersion: args.expectedVersion,
     set: args.set,
     reason: args.reason,
+    ...(args.withoutReview === undefined
+      ? {}
+      : { withoutReview: args.withoutReview }),
   });
   const access = accessOptions(config);
   const caller = {

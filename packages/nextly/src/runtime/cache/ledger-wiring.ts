@@ -2,7 +2,8 @@
  * Connects the tag expiry ledger to the rest of nextly when it registers.
  *
  * The cache handlers are handed the ledger, so they ask it what expired and
- * record what this instance expires. The expiry hand-off records into it too:
+ * record what this instance expires, and the stale marks beside it, for the
+ * tags a revalidate profile marks stale. The expiry hand-off records into it too:
  * a write made outside a request (a job, the CLI, a script), whose tags
  * Next.js cannot expire there, reaches every instance through the ledger,
  * and is still expired in Next.js's own cache at this process's next request. Both are withdrawn when
@@ -31,6 +32,7 @@ import {
   type TagExpiryLedgerAdapter,
 } from "./tag-expiry-ledger";
 import { expireTags, publishTagExpiryLedger } from "./tag-expiry-view";
+import { staleMarksFor } from "./tag-stale-marks";
 
 /**
  * Hands expiries to the ledger. The tags expire in this process at once, as
@@ -65,10 +67,13 @@ export function ledgerWithdrawn(): boolean {
   return globalForWiring.__nextly_tag_ledger_withdrawn === true;
 }
 
-/** Publishes `adapter`'s ledger to the handlers and installs the hand-off into it. */
+/**
+ * Publishes `adapter`'s ledger and stale marks to the handlers, and installs
+ * the hand-off into the ledger.
+ */
 export function installTagExpiryLedger(adapter: TagExpiryLedgerAdapter): void {
   const ledger: TagExpiryLedger = ledgerFor(adapter);
-  publishTagExpiryLedger(ledger);
+  publishTagExpiryLedger(ledger, staleMarksFor(adapter));
   // Tags the in-process hand-off took before this registration (a plugin's
   // write between a release and the next registration) go to the ledger
   // rather than being left in a hand-off nothing drains any more.
@@ -87,7 +92,7 @@ export function installTagExpiryLedger(adapter: TagExpiryLedgerAdapter): void {
   }
 }
 
-/** Withdraws the ledger and restores the in-process hand-off. */
+/** Withdraws the ledger and the stale marks, and restores the in-process hand-off. */
 export function withdrawTagExpiryLedger(): void {
   publishTagExpiryLedger(null);
   // A second withdrawal before the next registration keeps the in-process
