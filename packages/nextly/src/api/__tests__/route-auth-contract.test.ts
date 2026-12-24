@@ -87,10 +87,20 @@ function namesOf(declaration: Node | null): [string, Node][] {
   );
 }
 
-/** Whether a function's own code awaits an auth call. */
+const FUNCTION_TYPES = new Set<string>([
+  "ArrowFunctionExpression",
+  "FunctionDeclaration",
+  "FunctionExpression",
+]);
+
+/**
+ * Whether a function's own code awaits an auth call. A function written inside it is not its own
+ * code: declaring one does not run it.
+ */
 function awaitsAuth(code: Node): boolean {
   let found = false;
   walk(code, node => {
+    if (node !== code && FUNCTION_TYPES.has(node.type)) return false;
     found ||=
       node.type === "AwaitExpression" &&
       node.argument.type === "CallExpression" &&
@@ -194,6 +204,20 @@ describe("api route auth contract", () => {
     expect(
       unchecked("void requireRoutePermission(request, slug); return save();")
     ).toEqual(["PATCH"]);
+    // Made only by a function written inside the handler, in each form one can take.
+    for (const inner of [
+      `const check = async () => { ${checked} };`,
+      `const check = async function () { ${checked} };`,
+      `async function check() { ${checked} }`,
+      `const check = { async run() { ${checked} } };`,
+    ]) {
+      expect(unchecked(`${inner} return save(request);`), inner).toEqual([
+        "PATCH",
+      ]);
+      expect(unchecked(`${inner} ${checked} return save(request);`)).toEqual(
+        []
+      );
+    }
     // A wrapper of something the module does not declare is not taken on trust.
     expect(
       handlersOf("export const POST = claimedWrite(imported);", "fixture.ts")
