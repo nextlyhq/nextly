@@ -680,6 +680,65 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
       }
     );
 
+    // A save adds to the held change, so a check of it reads the held change too: English's held
+    // tier decides, not its live one, for a plugin's check and for a restore alike.
+    it.each(cases(HOLDERS))(
+      "answers a plugin's check of a save of $what that sends label alone by English's held tier, live $english",
+      async ({ what, english }) => {
+        const { id, slug, path } = await liveWithEnglishAt(what, english);
+        await by.ok(by.save(path, "en", { tier: flip(english) }));
+        const write = {
+          fields: ["label"],
+          data: { label: "changed" },
+          locale: "en",
+        };
+        const allowed = await mayWriteEntry(
+          EDITOR_CONTEXT as never,
+          what === "an entry"
+            ? { collection: slug, id: id as string, ...write }
+            : { single: slug, ...write }
+        );
+        expect(allowed).toBe(flip(english) === "open");
+        // And the write it checked does what it said.
+        await editor.ok(editor.save(path, "en", { label: "changed" }));
+        expect(await heldLabel(path)).toBe(expected(flip(english)));
+        expect(await liveLabel(path)).toBe("first");
+      }
+    );
+
+    it.each(cases(HOLDERS))(
+      "reads English's held tier on a restore of $what's label alone, live $english",
+      async ({ what, english }) => {
+        const { path } = await liveWithEnglishAt(what, "open");
+        await by.ok(
+          by.save(path, "en", { label: "changed", status: "published" })
+        );
+        const { json } = await by.send("GET", `${path}/versions?limit=50`);
+        const changed = ((json.items ?? json.data) as Doc[])
+          .filter(version => version.locale === "en")
+          .map(version => Number(version.versionNo))
+          .sort((a, b) => b - a)[0];
+        await by.ok(
+          by.save(path, "en", { label: "first", status: "published" })
+        );
+        await setTiers(path, englishAt(english));
+        await by.ok(by.save(path, "en", { tier: flip(english) }));
+        const answer = await editor.send(
+          "POST",
+          `${path}/versions/${changed}/restore`,
+          { fields: ["label"], _overwrite: true }
+        );
+        if (flip(english) === "open") {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        } else {
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          expect(JSON.stringify(answer.json)).toContain("NOTHING_TO_RESTORE");
+        }
+        expect(await liveLabel(path)).toBe("first");
+        expect(await heldLabel(path)).toBe(expected(flip(english)));
+      }
+    );
+
     // A field group's instance is saved key by key: its rules read the stored instance with the
     // save laid over it.
     it.each(TIERS)(
