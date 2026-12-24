@@ -25,7 +25,10 @@ import type { ShapeDefinitions } from "../../shared/lib/denied-change";
 import { fieldsOfRow, isDecimalOfRow } from "../field-groups/decimals-by-value";
 import { holdsOneOfSeveral } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
-import { isFieldGroupFieldType } from "../field-groups/storage/field-group-field-type";
+import {
+  extractFieldGroupReferences,
+  isFieldGroupFieldType,
+} from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 
 import { NO_PART, type ChangedParts } from "./changed-parts";
@@ -398,6 +401,12 @@ export function shapeDefinitionsIn(
     holdsGroups: (owner, path) => {
       const field = at(owner, path);
       return field !== undefined && isFieldGroupFieldType(field.type);
+    },
+    singleGroupOf: (owner, path) => {
+      const field = at(owner, path);
+      return field !== undefined && isFieldGroupFieldType(field.type)
+        ? extractFieldGroupReferences(field).single
+        : undefined;
     },
   };
 }

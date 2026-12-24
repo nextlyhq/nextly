@@ -304,7 +304,7 @@ import {
   keepDeniedAtStoredOnUpdate,
   keepDeniedFieldGroupsInDraft,
   keepDeniedInCleanedPart,
-  mayHideInside,
+  judgesStoredValues,
   reachesFieldGroup,
   unreadBy,
   withNewRowDefaults,
@@ -3418,14 +3418,13 @@ export class CollectionMutationService extends BaseService {
     const translated =
       this.localization &&
       args.overrideAccess !== true &&
-      (hasFieldAccessRule("collection", args.collectionName, "update") ||
-        (anyFieldGroupHasAccessRule("update") &&
-          reachesFieldGroup(args.fields as unknown as FieldConfig[])) ||
-        mayHideInside(
-          { kind: "collection", slug: args.collectionName },
-          args.fields as unknown as FieldConfig[],
-          args.overrideAccess
-        ))
+      // Read where a rule judges the stored values (`judgesStoredValues`), a field group's create
+      // rules among them: an instance the stored document holds is updated, any other created.
+      judgesStoredValues(
+        { kind: "collection", slug: args.collectionName },
+        args.fields as unknown as FieldConfig[],
+        args.overrideAccess
+      )
         ? await this.readCompanionLocalizedValues(
             args.tx ?? { getDrizzle: <T = unknown>() => this.db as T },
             args.collectionName,

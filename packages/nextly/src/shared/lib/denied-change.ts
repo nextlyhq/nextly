@@ -1423,7 +1423,12 @@ function replacedInFields(
   where: ShapePlace,
   prefix: string
 ): void {
-  const kind = readFieldGroupType(promoted) ?? readFieldGroupType(live);
+  // An instance of a field holding one field group names none: its field's declared one says what
+  // its fields are, so the instances inside it are told at their own places too.
+  const kind =
+    readFieldGroupType(promoted) ??
+    readFieldGroupType(live) ??
+    walk.definitions.singleGroupOf?.(where.owner, where.path);
   const group =
     kind !== undefined && walk.definitions.holdsGroups(where.owner, where.path)
       ? kind
@@ -2317,6 +2322,14 @@ export interface ShapeDefinitions {
     owner: string | undefined,
     path: readonly string[]
   ) => boolean;
+  /**
+   * The one field group a field of a single field group holds, whose instances name none: what
+   * their fields are, at any depth. Absent, or `undefined`, where the field holds several or none.
+   */
+  readonly singleGroupOf?: (
+    owner: string | undefined,
+    path: readonly string[]
+  ) => string | undefined;
 }
 
 /** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */

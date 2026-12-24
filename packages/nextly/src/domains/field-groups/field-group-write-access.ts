@@ -273,7 +273,7 @@ function holdsUnnamedInstance(value: unknown): boolean {
  * judge it, so an installation that hides nothing inside a container, and
  * trusted code, read nothing more.
  */
-export function mayHideInside(
+function mayHideInside(
   entity: { kind: EntityKind; slug: string },
   fields: readonly FieldConfig[],
   overrideAccess: boolean | undefined
@@ -299,8 +299,19 @@ export function judgesStoredValues(
   if (overrideAccess === true) return false;
   return (
     hasFieldAccessRule(entity.kind, entity.slug, "update") ||
-    (anyFieldGroupHasAccessRule("update") && reachesFieldGroup(fields)) ||
+    (fieldGroupRulesAskStored() && reachesFieldGroup(fields)) ||
     mayHideInside(entity, fields, overrideAccess)
+  );
+}
+
+/**
+ * Whether any field group declares a rule an update asks of what is stored: its update rules of
+ * the instances it updates or removes, and its create rules of those it creates, which only the
+ * stored document tells apart. Where one does, an update reads its field groups as stored.
+ */
+function fieldGroupRulesAskStored(): boolean {
+  return (
+    anyFieldGroupHasAccessRule("update") || anyFieldGroupHasAccessRule("create")
   );
 }
 
@@ -632,8 +643,9 @@ export interface StoredFieldGroupSource {
  * every other write-path read of them is: an expanded relationship would put a
  * whole related row where an id belongs.
  *
- * Read only where a field group's update rules can judge an instance, so an
- * installation that declares none pays no query.
+ * Read only where a field group's rules can judge an instance against it
+ * (`fieldGroupRulesAskStored`), so an installation that declares none pays no
+ * query.
  */
 export async function withStoredFieldGroups(params: {
   stored: Record<string, unknown>;
@@ -647,7 +659,7 @@ export async function withStoredFieldGroups(params: {
 }): Promise<Record<string, unknown>> {
   if (params.access.overrideAccess) return params.stored;
   if (!params.source) return params.stored;
-  if (!anyFieldGroupHasAccessRule("update")) return params.stored;
+  if (!fieldGroupRulesAskStored()) return params.stored;
   return params.source.populateComponentData({
     entry: { ...params.stored },
     parentTable: params.parentTable,
@@ -1059,7 +1071,10 @@ async function keepProtectedInlineInstances(params: {
     if (!isRecord(instance) || !isRecord(within)) continue;
     const slug = slugOf.get(instance);
     if (slug === undefined) continue;
-    if (await holdsProtectedValue(instance, slug, params)) {
+    // Judged as an inline instance is judged on a write: under no stored row id of its own.
+    if (
+      await holdsProtectedValue(instance, slug, { ...params, inline: true })
+    ) {
       within[place.key] = detachData(place.other);
     }
   }
@@ -1542,6 +1557,11 @@ interface ProtectedInstanceParams {
    * absent where there is one language, or no way to read another.
    */
   translations?: (id: string) => Promise<Record<string, unknown>[]>;
+  /**
+   * Whether the instance is stored inline, in a container: its rules are told no row id of its
+   * own, as a write of it tells them (`standingOf`).
+   */
+  inline?: boolean;
 }
 
 /**
@@ -1716,7 +1736,8 @@ async function holdsProtectedValueHere(
     user: access.user,
     authenticatedScope: access.authenticatedScope,
     overrideAccess: false,
-    id: typeof row.id === "string" ? row.id : undefined,
+    id:
+      params.inline !== true && typeof row.id === "string" ? row.id : undefined,
     grants: access.grants,
   });
   if (inner) {
