@@ -19,6 +19,7 @@ import {
   SIGNED_IN,
   UPDATE_API_KEYS,
 } from "./table-auth";
+import { PROFILE_BODY } from "./table-bodies";
 
 export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
   // --------------------------------------------------------------------------
@@ -50,6 +51,7 @@ export const ACCOUNT_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Update current user profile: name, image, interfaceLanguage.",
     auth: SIGNED_IN,
+    body: PROFILE_BODY,
     envelope: "mutation",
     stability: "stable",
   },

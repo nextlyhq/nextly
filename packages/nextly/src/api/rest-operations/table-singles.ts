@@ -6,6 +6,13 @@
  * @experimental
  */
 import { PublishPartsBody } from "../../dispatcher/handlers/publish-parts-body";
+import {
+  AcceptBody,
+  DismissBody,
+  FieldNamed,
+  KeepCurrentBody,
+  LanguageNamed,
+} from "../../dispatcher/handlers/translation-request-bodies";
 
 import type { RestOperation } from "./operation";
 import {
@@ -18,6 +25,13 @@ import {
   UNPUBLISH,
   UPDATE,
 } from "./table-auth";
+import {
+  AUTOSAVE_SNAPSHOT,
+  DOCUMENT_DATA,
+  RESTORE_BODY,
+  VERSION_BODY,
+  VERSION_LABEL_BODY,
+} from "./table-bodies";
 
 export const SINGLE_OPERATIONS: readonly RestOperation[] = [
   // --------------------------------------------------------------------------
@@ -179,6 +193,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Update single content.",
     auth: STATUS_WRITE_OR_VISITOR,
+    body: DOCUMENT_DATA,
     envelope: "mutation",
     stability: "stable",
     entry: { body: "update", answers: "one" },
@@ -192,6 +207,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Publish a Single's document in every language at once.",
     auth: PUBLISH,
+    body: VERSION_BODY,
     envelope: "action",
     stability: "stable",
   },
@@ -301,6 +317,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Save the caller's rolling recovery point for a Single.",
     auth: UPDATE,
+    body: AUTOSAVE_SNAPSHOT,
     envelope: "mutation",
     stability: "stable",
   },
@@ -339,6 +356,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Bring one language's pending change to a Single up to date with the live shared values.",
     auth: UPDATE,
+    body: VERSION_BODY,
     envelope: "mutation",
     stability: "stable",
   },
@@ -363,6 +381,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Name a saved version of a Single.",
     auth: UPDATE,
+    body: VERSION_LABEL_BODY,
     envelope: "mutation",
     stability: "stable",
   },
@@ -389,6 +408,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     summary: "Restore a Single to one of its saved versions.",
     // Asked on the grant alone, as an entry's restore is.
     auth: UPDATE,
+    body: RESTORE_BODY,
     envelope: "action",
     stability: "stable",
   },
@@ -406,6 +426,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Say what changed in the source of one translated field of a Single, named by `locale` and `field` in the query.",
     auth: READ,
+    query: FieldNamed,
     envelope: "data",
     stability: "experimental",
   },
@@ -419,6 +440,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     summary:
       "List a Single's units of translation work in the language `locale` names in the query.",
     auth: READ,
+    query: LanguageNamed,
     envelope: "data",
     stability: "experimental",
   },
@@ -432,6 +454,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Keep a translated field of a Single as it is after its source changed.",
     auth: UPDATE,
+    body: KeepCurrentBody,
     envelope: "action",
     stability: "experimental",
   },
@@ -445,6 +468,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Accept a translation suggestion for a Single, as suggested or as changed.",
     auth: UPDATE,
+    body: AcceptBody,
     envelope: "action",
     stability: "experimental",
   },
@@ -457,6 +481,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Dismiss a translation suggestion for a Single.",
     auth: UPDATE,
+    body: DismissBody,
     envelope: "action",
     stability: "experimental",
   },
