@@ -227,6 +227,7 @@ import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import {
+  judgedAsTheWriterSentIt,
   leaveOutAbsentNested,
   withoutUntouchedNewInstances,
 } from "../../field-groups/untouched-new-instances";
@@ -6557,11 +6558,17 @@ export class SingleMutationService extends BaseService {
                 {
                   ...componentWrite(
                     stripSingleComponentTags(
-                      Object.fromEntries(
-                        Object.keys(attemptComponentFields).map(name => [
-                          name,
-                          pending[name],
-                        ])
+                      // Each one instance as the save sent it: an id the held change gave it is
+                      // not the writer's.
+                      judgedAsTheWriterSentIt(
+                        Object.fromEntries(
+                          Object.keys(attemptComponentFields).map(name => [
+                            name,
+                            pending[name],
+                          ])
+                        ),
+                        attemptComponentFields,
+                        fieldConfigs
                       ),
                       fieldConfigs,
                       componentResolver

@@ -318,6 +318,7 @@ import {
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
 import {
+  judgedAsTheWriterSentIt,
   leaveOutAbsentNested,
   withoutUntouchedNewInstances,
 } from "../../field-groups/untouched-new-instances";
@@ -17027,8 +17028,13 @@ export class CollectionMutationService extends BaseService {
       ...this.heldComponentWrite(
         tx,
         ctx,
-        Object.fromEntries(
-          heldComponentNames.map(name => [name, draftDocument[name]])
+        // Each one instance as the save sent it: an id the held change gave it is not the writer's.
+        judgedAsTheWriterSentIt(
+          Object.fromEntries(
+            heldComponentNames.map(name => [name, draftDocument[name]])
+          ),
+          ctx.componentFieldData,
+          ctx.fields as unknown as FieldConfig[]
         )
       ),
       ...(absent ? { absent } : {}),
