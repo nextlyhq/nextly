@@ -7,6 +7,13 @@
  * @experimental
  */
 import { PublishPartsBody } from "../../dispatcher/handlers/publish-parts-body";
+import {
+  AcceptBody,
+  DismissBody,
+  FieldNamed,
+  KeepCurrentBody,
+  LanguageNamed,
+} from "../../dispatcher/handlers/translation-request-bodies";
 
 import type { RestOperation } from "./operation";
 import {
@@ -20,6 +27,17 @@ import {
   UNPUBLISH,
   UPDATE,
 } from "./table-auth";
+import {
+  AUTOSAVE_SNAPSHOT,
+  BULK_DELETE_BODY,
+  BULK_UPDATE_BODY,
+  DOCUMENT_DATA,
+  DUPLICATE_BODY,
+  RESTORE_BODY,
+  UPDATE_BY_QUERY_BODY,
+  VERSION_BODY,
+  VERSION_LABEL_BODY,
+} from "./table-bodies";
 
 export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
   // --------------------------------------------------------------------------
@@ -212,6 +230,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
       target: "entity",
       visitor: true,
     },
+    body: DOCUMENT_DATA,
     envelope: "mutation",
     stability: "stable",
   },
@@ -224,6 +243,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Bulk update by query.",
     auth: STATUS_WRITE,
+    body: UPDATE_BY_QUERY_BODY,
     envelope: "bulk",
     stability: "stable",
   },
@@ -251,6 +271,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     // Asked on the grant alone: the service asks the rule in each language
     // the entries it deletes hold, before it deletes.
     auth: { kind: "permission", action: "delete", target: "entity" },
+    body: BULK_DELETE_BODY,
     envelope: "bulk",
     stability: "stable",
     trailing: true,
@@ -264,6 +285,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Bulk update by IDs.",
     auth: STATUS_WRITE,
+    body: BULK_UPDATE_BODY,
     envelope: "bulk",
     stability: "stable",
     trailing: true,
@@ -289,6 +311,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Update entry.",
     auth: STATUS_WRITE_OR_VISITOR,
+    body: DOCUMENT_DATA,
     envelope: "mutation",
     stability: "stable",
   },
@@ -325,6 +348,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "create",
     summary: "Duplicate entry.",
     auth: { kind: "permission", action: "create", target: "entity" },
+    body: DUPLICATE_BODY,
     envelope: "mutation",
     stability: "stable",
     trailing: true,
@@ -351,6 +375,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Publish an entry in every language at once.",
     auth: PUBLISH,
+    body: VERSION_BODY,
     envelope: "mutation",
     stability: "stable",
   },
@@ -388,6 +413,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Unpublish an entry in every language at once.",
     auth: UNPUBLISH,
+    body: VERSION_BODY,
     envelope: "mutation",
     stability: "stable",
   },
@@ -511,6 +537,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Save the caller's rolling recovery point for an entry.",
     auth: UPDATE,
+    body: AUTOSAVE_SNAPSHOT,
     envelope: "mutation",
     stability: "stable",
   },
@@ -572,6 +599,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Bring one language's pending change to an entry up to date with the live shared values.",
     auth: UPDATE,
+    body: VERSION_BODY,
     envelope: "mutation",
     stability: "stable",
   },
@@ -610,6 +638,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Name a saved version of an entry.",
     auth: UPDATE,
+    body: VERSION_LABEL_BODY,
     envelope: "mutation",
     stability: "stable",
   },
@@ -655,6 +684,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     // Asked on the grant alone: the service asks the rule in the restored
     // version's language, before it writes.
     auth: UPDATE,
+    body: RESTORE_BODY,
     envelope: "action",
     stability: "stable",
   },
@@ -680,6 +710,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Say what changed in the source of one translated field of an entry, named by `locale` and `field` in the query.",
     auth: READ,
+    query: FieldNamed,
     envelope: "data",
     stability: "experimental",
   },
@@ -699,6 +730,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     summary:
       "List an entry's units of translation work in the language `locale` names in the query.",
     auth: READ,
+    query: LanguageNamed,
     envelope: "data",
     stability: "experimental",
   },
@@ -718,6 +750,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Keep a translated field of an entry as it is after its source changed.",
     auth: UPDATE,
+    body: KeepCurrentBody,
     envelope: "action",
     stability: "experimental",
   },
@@ -739,6 +772,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     summary:
       "Accept a translation suggestion for an entry, as suggested or as changed.",
     auth: UPDATE,
+    body: AcceptBody,
     envelope: "action",
     stability: "experimental",
   },
@@ -759,6 +793,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     operation: "update",
     summary: "Dismiss a translation suggestion for an entry.",
     auth: UPDATE,
+    body: DismissBody,
     envelope: "action",
     stability: "experimental",
   },
