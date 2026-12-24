@@ -7,26 +7,28 @@
  * A Builder entity's own registry row names its workflow, and a judgement of that row either
  * attaches the workflow under the entity's slug or records the entity as fallen back from it, the
  * fallback naming the workflow the row it judged named (`WorkflowFallback.workflow`) and, where the
- * attachment was refused, the rule that refused it (`WorkflowFallback.rule`) and what it read of
- * the row (`WorkflowFallback.judged`). A judgement that does neither under the slug the entity has
- * now (the entity was renamed since, and judging it again did not run), whose fallback names
+ * attachment was refused, the rule that refused it (`WorkflowFallback.rule`). For the `fields`
+ * rule the judgement also records what that rule read of the row
+ * (`WorkflowJudgement.fieldsReadings`). A judgement that does neither under the slug the entity
+ * has now (the entity was renamed since, and judging it again did not run), whose fallback names
  * another workflow than the row names, whose fallback is the `drafts` rule's while the row keeps
- * drafts, or whose fallback is the `fields` rule's while the row's stored fields or localized flag
- * differ from those it read, did not judge the row as it stands, so its attaching nothing is no
- * answer: the publish gate holds the entity's publishes back rather than let them through, and a
- * restore leaves the entity's review states as kept rather than remove them.
+ * drafts, or whose fallback is the `fields` rule's while the row reads otherwise than it recorded,
+ * did not judge the row as it stands, so its attaching nothing is no answer: the publish gate
+ * holds the entity's publishes back rather than let them through, and a restore leaves the
+ * entity's review states as kept rather than remove them.
  *
- * A recorded fallback answers the row where the row names the workflow the fallback names and
- * bears the fallback out (a workflow not defined; the `fields` rule's on the row it read; the
- * `attachment` rule's, which reads the other entities rather than the row). It answers the row too
- * where the row keeps no drafts, whatever workflow it names: the `drafts` rule refuses every one.
- * And it answers a row naming a workflow the judgement offers no Builder entity
- * (`WorkflowJudgement.candidates`), which falls back under the same judgement (`missing`). In each
- * the entity has no workflow either way. An entity the code owns, and a Builder one that names no
- * workflow, are answered by the judgement as it stands.
+ * A recorded fallback answers a row that keeps no drafts, whatever workflow it names: the
+ * `drafts` rule refuses every one. A `fields` fallback answers the row it read, whatever workflow
+ * it names, since that rule refuses every one alike. Otherwise a fallback answers a row naming the
+ * workflow it records, where it records a workflow the site does not define (`missing`) or the
+ * `attachment` rule (which reads the other entities), and a row naming a workflow the judgement
+ * offers no Builder entity (`WorkflowJudgement.candidates`), which falls back under the same
+ * judgement (`missing`). An entity the code owns, and a Builder one that names no workflow, are
+ * answered by the judgement as it stands.
  *
  * @module domains/workflows/unjudged-builder-workflow
  */
+import type { FieldConfig } from "../../collections/fields/types";
 import { container } from "../../di/container";
 import { getService } from "../../di/service-access";
 
@@ -37,6 +39,7 @@ import {
   type WorkflowJudgement,
   workflowAttachedTo,
   workflowFallbackOf,
+  workflowFieldsReadingsOf,
 } from "./registry";
 
 /**
@@ -56,7 +59,10 @@ import {
  * `keepsDrafts`): a Builder row, at an address the code does not own.
  */
 export async function unjudgedBuilderWorkflow(
-  judgement: Pick<WorkflowJudgement, "registered" | "fallbacks" | "candidates">,
+  judgement: Pick<
+    WorkflowJudgement,
+    "registered" | "fallbacks" | "candidates" | "fieldsReadings"
+  >,
   entity: { kind: "collection" | "single"; slug: string },
   executor?: unknown
 ): Promise<string | null> {
@@ -69,55 +75,70 @@ export async function unjudgedBuilderWorkflow(
   if (target === null || named === undefined) return null;
   const fallback = workflowFallbackOf(kind, slug, judgement.fallbacks);
   if (fallback === null) return named;
-  return fallbackAnswers(fallback, target, named, judgement) ? null : named;
+  return (await fallbackAnswers(fallback, target, named, judgement))
+    ? null
+    : named;
 }
 
 /**
- * Whether `fallback`, recorded for the row `target` reads (naming `named`), answers it. Any
- * fallback answers a row that does not keep drafts (`keepsDrafts`): a judgement refuses every
- * workflow it could name by the `drafts` rule, so the entity has none either way. Else a fallback
- * is the judgement of a row naming `fallback.workflow`, compared by slug as the judgement resolves
- * a Builder row's workflow among its candidates (`resolveBuilderTarget`): a row naming another
- * workflow the judgement offers was not judged. Of the rules that refuse an attachment, `drafts`
- * reads the row's own settings, so its fallback does not answer a row that keeps drafts; `fields`
- * reads the row's fields and localized flag beside the components they reach, so its fallback
- * answers the row it read (`judged`: the same stored-fields hash, the same flag); `attachment`
- * reads the other entities, and its fallback answers the row as recorded.
+ * Whether `fallback`, recorded for the row `target` reads (naming `named`), answers it.
+ *
+ * Any fallback answers a row that does not keep drafts (`keepsDrafts`): a judgement refuses every
+ * workflow it could name by the `drafts` rule, so the entity has none either way. A fallback of
+ * the `fields` rule answers the row that rule read, whatever workflow it names, since that rule
+ * refuses every one alike: the same reading of its fields and localized flag
+ * (`draftSplitFieldsReading`, compared with those the judgement recorded, `fieldsReadings`).
+ * Otherwise a fallback is the judgement of a row naming `fallback.workflow`, compared by slug as
+ * the judgement resolves a Builder row's workflow among its candidates (`resolveBuilderTarget`):
+ * a row naming another workflow the judgement offers was not judged. For the workflow it
+ * recorded, a `drafts` one does not answer a row that keeps drafts; a workflow the site does not
+ * define (`missing`), and the `attachment` rule's, which reads the other entities, are answered
+ * as recorded.
  */
-function fallbackAnswers(
+async function fallbackAnswers(
   fallback: WorkflowFallback,
   target: BuilderWorkflowTarget,
   named: string,
-  judgement: Pick<WorkflowJudgement, "candidates">
-): boolean {
+  judgement: Pick<WorkflowJudgement, "candidates" | "fieldsReadings">
+): Promise<boolean> {
   if (!keepsDrafts(target)) return true;
+  if (fallback.reason === "cannot-attach" && fallback.rule === "fields") {
+    return readsAsRecorded(fallback, target, judgement);
+  }
   if (named !== fallback.workflow) {
     return !judgement.candidates.some(
       candidate => candidate.workflow.slug === named
     );
   }
-  if (fallback.reason !== "cannot-attach") return true;
   // The row keeps drafts, so it is not the row the `drafts` rule refused.
-  if (fallback.rule === "drafts") return false;
-  if (fallback.rule === "fields") return readSameRow(fallback.judged, target);
-  return true;
+  return !(fallback.reason === "cannot-attach" && fallback.rule === "drafts");
 }
 
 /**
- * Whether `target`, the row as it stands, is the row `judged` records: the same stored-fields hash
- * (compared where both sides have one) and the same localized flag. A fallback recorded without
- * what it read (`judged` absent) answers as recorded.
+ * Whether the row `target` reads as one the `fields` rule read when it recorded `fallback`: its
+ * reading (`draftSplitFieldsReading`, of the fields the row holds and its localized flag) is one
+ * of those the judgement recorded. A judgement that recorded none answers as recorded.
  */
-function readSameRow(
-  judged: WorkflowFallback["judged"],
-  target: BuilderWorkflowTarget
-): boolean {
-  if (judged === undefined) return true;
-  const sameFields =
-    judged.schemaHash === null ||
-    target.schemaHash === undefined ||
-    judged.schemaHash === target.schemaHash;
-  return sameFields && judged.localized === (target.localized === true);
+async function readsAsRecorded(
+  fallback: WorkflowFallback,
+  target: BuilderWorkflowTarget,
+  judgement: Pick<WorkflowJudgement, "fieldsReadings">
+): Promise<boolean> {
+  const recorded = workflowFieldsReadingsOf(
+    fallback.kind,
+    fallback.slug,
+    judgement
+  );
+  if (recorded.length === 0) return true;
+  // Loaded when a `fields` fallback is asked about, as the judgement loads the draft split.
+  const { draftSplitFieldsReading, sameDraftSplitFieldsReading } = await import(
+    "../versions/draft-split-eligibility"
+  );
+  const reading = draftSplitFieldsReading(
+    target.fields,
+    target.localized === true
+  );
+  return recorded.some(each => sameDraftSplitFieldsReading(each, reading));
 }
 
 /**
@@ -162,8 +183,11 @@ interface StoredRow {
   workflow?: string | null;
   /** The history setting, as the registry read returns it (`storedVersions` reads it). */
   versions?: unknown;
-  /** The hash of the stored fields, which a fallback's `judged` is compared with. */
-  schemaHash?: string | null;
+  /**
+   * The fields the row stores, parsed by the registry read: what a `fields` fallback's reading is
+   * compared with. The read the gate already makes returns them.
+   */
+  fields?: unknown;
 }
 
 /**
@@ -180,7 +204,9 @@ function rowAsJudged(
   return {
     slug,
     tableName: row.tableName,
-    fields: [],
+    // The fields as stored, which a `fields` fallback's reading is compared with; nothing else in
+    // the question reads them.
+    fields: Array.isArray(row.fields) ? (row.fields as FieldConfig[]) : [],
     status: row.status === true,
     localized: row.localized === true,
     versions,
@@ -189,9 +215,6 @@ function rowAsJudged(
       ? { configPath: row.configPath }
       : {}),
     ...(typeof row.workflow === "string" ? { workflow: row.workflow } : {}),
-    ...(typeof row.schemaHash === "string"
-      ? { schemaHash: row.schemaHash }
-      : {}),
   };
 }
 

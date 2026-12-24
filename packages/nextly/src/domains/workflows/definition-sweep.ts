@@ -489,7 +489,11 @@ export async function followWorkflowsForDocuments(
   // records as fallen back reads (`unjudgedBuilderWorkflow`).
   judgement: Pick<
     WorkflowJudgement,
-    "registered" | "builderRowsUnread" | "fallbacks" | "candidates"
+    | "registered"
+    | "builderRowsUnread"
+    | "fallbacks"
+    | "candidates"
+    | "fieldsReadings"
   > = currentWorkflowJudgement()
 ): Promise<void> {
   if (documents.length === 0) return;
@@ -518,7 +522,10 @@ export async function followWorkflowsForDocuments(
 async function followDocument(
   tx: TransactionContext,
   adapter: WriteEventDeps["adapter"],
-  judgement: Pick<WorkflowJudgement, "registered" | "fallbacks" | "candidates">,
+  judgement: Pick<
+    WorkflowJudgement,
+    "registered" | "fallbacks" | "candidates" | "fieldsReadings"
+  >,
   document: ReviewDocument
 ): Promise<void> {
   const registered = [...judgement.registered.values()];

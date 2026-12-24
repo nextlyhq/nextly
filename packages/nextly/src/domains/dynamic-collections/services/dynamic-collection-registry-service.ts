@@ -382,14 +382,14 @@ export class DynamicCollectionRegistryService extends BaseService {
         webhooks: this.dynamicCollections.webhooks,
         // What the workflow's judgement reads of the row: the workflow it
         // names, its Draft/Published switch, its history setting, its
-        // localized flag and the hash of its stored fields, which tell an
-        // update that sends them whether it changes them
+        // localized flag and its fields, which tell an update that sends
+        // them whether it changes them
         // (`workflowsFollowRowWrite`).
         workflow: this.dynamicCollections.workflow,
         status: this.dynamicCollections.status,
         versions: this.dynamicCollections.versions,
         localized: this.dynamicCollections.localized,
-        schemaHash: this.dynamicCollections.schemaHash,
+        fields: this.dynamicCollections.fields,
       })
       .from(this.dynamicCollections)
       .where(eq(this.dynamicCollections.slug, collectionSlug))
@@ -457,7 +457,8 @@ export class DynamicCollectionRegistryService extends BaseService {
         // fields or localized flag of an entity the judgement records a
         // fallback for, takes effect in this process, as a rename's does: the
         // workflows are judged again once it commits, only where the update
-        // bears on them
+        // bears on them. An update that would take another entity's workflow
+        // is refused before the row is written
         // (`workflowsFollowRowWrite`). Loaded when an update is made, as a
         // rename loads the refresh, so this module pulls no workflow machinery
         // into the boot graph.
@@ -471,13 +472,9 @@ export class DynamicCollectionRegistryService extends BaseService {
             kind: "collection",
             slug: collectionSlug,
             stored: existing[0],
-            sent: {
-              workflow: updates.workflow,
-              status: updates.status,
-              versions: updates.versions,
-              fields: updates.fields,
-              localized: updates.localized,
-            },
+            // The object itself, which `isJudgedByRun` knows an update of
+            // Nextly's own start by.
+            sent: updates,
           },
           () => writeRegistryRows(this.adapter, () => writeRow(this.db))
         );
@@ -493,15 +490,26 @@ export class DynamicCollectionRegistryService extends BaseService {
         // so a collection or Single that takes the same snake_case form while this waits is seen,
         // and one that tries while the rename holds the lock is refused. The rule is the one
         // every road applies (reserved names, routes, a taken slug, and a same snake_case form
-        // among collections and Singles).
+        // among collections and Singles). So is what the new address, and anything else this update
+        // sends, does to the other entities' workflows (`assertRowWriteTakesNoWorkflow`).
         const renamed = await renameEntity(this.adapter, {
           dialect: this.dialect,
           move,
-          judgeTarget: () =>
-            assertGlobalResourceSlugAvailable(this.adapter, targetSlug, {
+          judgeTarget: async () => {
+            await assertGlobalResourceSlugAvailable(this.adapter, targetSlug, {
               currentResourceType: "collection",
               currentResourceId: existing[0].id,
-            }),
+            });
+            const { assertRowWriteTakesNoWorkflow } = await import(
+              "./builder-workflow-refresh"
+            );
+            await assertRowWriteTakesNoWorkflow(this.adapter, {
+              kind: "collection",
+              slug: collectionSlug,
+              renamedTo: targetSlug,
+              sent: updates,
+            });
+          },
           writeRegistry: async tx => {
             const written = await writeRow(
               tx.drizzleWithRelations<DatabaseAdapter["db"]>(

@@ -8,12 +8,18 @@
  * A rename of a collection or Single takes effect the same way, once it commits
  * (`renameEntity`), so the workflow follows the entity to its new slug in that process too, and so
  * does a write of its registry row that changes the workflow it names, through the exported
- * collections service or the Single registry (`workflowsFollowRowWrite`).
+ * collections service or the Single registry (`workflowsFollowRowWrite`). Such a write, a rename
+ * among them, is refused where it would take another entity's workflow, as a Builder save is
+ * (`assertRowWriteTakesNoWorkflow`).
  *
  * @module domains/dynamic-collections/services/builder-workflow-refresh
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import type {
+  LoadedBuilderEntities,
+  LoadedBuilderEntity,
+} from "../../../di/load-dynamic-tables";
 import type { Logger } from "../../../shared/types";
 import type { PermissionSeedService } from "../../auth/services/permission-seed-service";
 import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
@@ -21,7 +27,13 @@ import {
   builderVersionsOnSave,
   storedBuilderVersions,
 } from "../../versions/builder-versions";
-import type { ConfiguredComponent } from "../../workflows/registry";
+import type {
+  BuilderWorkflowTarget,
+  ConfiguredComponent,
+  WorkflowChangeContext,
+} from "../../workflows/registry";
+
+import { isJudgedByRun } from "./judged-by-run";
 
 /**
  * Whether a Builder save bears on a workflow: it names one or removes one, the entity names one
@@ -196,8 +208,8 @@ export async function refreshAfterBuilderSave(
 /**
  * What a registry row write of a collection or Single holds that its workflow's judgement reads:
  * the workflow it names, its Draft/Published switch, its history setting, its fields and whether
- * it is localized; and, as stored, the hash of its stored fields. As stored before the write, or
- * as the write sends them, a key left `undefined` where it sends none.
+ * it is localized. As stored before the write, or as the write sends them, a key left `undefined`
+ * where it sends none.
  */
 export interface WorkflowRowSettings {
   workflow?: unknown;
@@ -205,24 +217,31 @@ export interface WorkflowRowSettings {
   versions?: unknown;
   fields?: unknown;
   localized?: unknown;
-  schemaHash?: unknown;
 }
 
 /**
- * Write a collection's or Single's registry row with `write`, and where the write bears on its
- * workflow (`rowWriteBearsOnWorkflow`) have it take effect in this process as a rename does
- * (`renameEntity`): the write holds the schema lock, so its refresh serializes with saves and an
- * older one never publishes over a newer save's, and once it commits the workflows are judged again
- * with the rows as it left them (`refreshAfterBuilderSave`, which logs a refresh that fails rather
- * than fail the write that landed). Held until an enclosing transaction commits where the write is
- * nested in one, and dropped if that rolls back. The rows of the exported collections service
- * (`updateCollectionMetadata`) and the Single registry (`updateSingle`) are written so.
+ * Write a collection's or Single's registry row with `write`. Where the write changes what its
+ * workflow's judgement reads (`rowWriteOutcome`), it holds the schema lock, so it serializes with
+ * saves and an older refresh never publishes over a newer save's. While a migration holds that lock
+ * the write is refused at once with nothing written (`SERVICE_UNAVAILABLE`), for the caller to send
+ * again once the migration ends. Under the lock:
+ * - it is refused before anything is written where it would take another entity's workflow
+ *   (`assertRowWriteTakesNoWorkflow`);
+ * - where it bears on the entity's own workflow, it takes effect in this process as a rename does
+ *   (`renameEntity`): once it commits the workflows are judged again with the rows as it left them
+ *   (`refreshAfterBuilderSave`, which logs a refresh that fails rather than fail the write that
+ *   landed), held until an enclosing transaction commits where the write is nested in one, and
+ *   dropped if that rolls back.
  *
- * A write that does not bear on the workflow, one that sends none of these settings included, runs
- * as it is and leaves the judgement in force as it stands. So does one made inside a Schema
- * Builder change (`inSchemaBuilderChange`): every Builder save and schema route writes its row
- * inside one and judges the workflows again once its whole save is made (`workflowsFollowSave`),
- * so it is judged once. A rename is followed by `renameEntity` itself.
+ * The rows of the exported collections service (`updateCollectionMetadata`) and the Single registry
+ * (`updateSingle`) are written so. `sent` is the update as the caller sent it, the object itself.
+ *
+ * A write that changes none of these settings runs as it is and leaves the judgement in force as
+ * it stands. So does one Nextly's own start or upgrade makes (`isJudgedByRun`), and one made inside
+ * a Schema Builder change (`inSchemaBuilderChange`): every Builder save and schema route writes its
+ * row inside one, judges it before it writes, and judges the workflows again once its whole save is
+ * made (`workflowsFollowSave`), so it is judged once. A rename is judged and followed inside
+ * `renameEntity`.
  */
 export async function workflowsFollowRowWrite<T>(
   adapter: DrizzleAdapter,
@@ -235,7 +254,9 @@ export async function workflowsFollowRowWrite<T>(
   },
   write: () => Promise<T>
 ): Promise<T> {
-  if (!(await rowWriteBearsOnWorkflow(row))) return write();
+  if (isJudgedByRun(row.sent)) return write();
+  const { bearsOnOwn, mayTake } = await rowWriteOutcome(row);
+  if (!bearsOnOwn && !mayTake) return write();
   // Loaded with the writer scope it asks, as the schema lock loads it.
   const { inSchemaBuilderChange } = await import(
     "../../schema/migrate-create/writer-hold"
@@ -251,54 +272,133 @@ export async function workflowsFollowRowWrite<T>(
       issuesDdl: false,
     },
     async () => {
+      if (mayTake) {
+        await assertRowWriteTakesNoWorkflow(adapter, {
+          ...entity,
+          sent: row.sent,
+        });
+      }
       const written = await write();
       // Judged from the committed rows: run now where the write's transaction was its own, held
       // until the enclosing one commits where it was nested. The workflow sent is the save's body,
       // so the refresh runs for a removal as for a workflow named, and for a write of the other
       // settings alone, of an entity the judgement records a fallback for, as for any save of it.
-      await adapter.afterCommit(() =>
-        refreshAfterBuilderSave({ workflow: row.sent.workflow }, entity)
-      );
+      if (bearsOnOwn) {
+        await adapter.afterCommit(() =>
+          refreshAfterBuilderSave({ workflow: row.sent.workflow }, entity)
+        );
+      }
       return written;
     }
   );
 }
 
 /**
- * Whether a row write bears on the entity's workflow: it changes the workflow the row names; or,
- * while the judgement in force records a fallback for the entity, it changes what that fallback's
- * rule read of the row: whether the entity keeps drafts (`keepsDrafts`, read as a judgement reads
- * the row), its fields (by the hash of what it stores) or its localized flag. A write that sends
- * none of them, or sends what the row holds, does not.
+ * Refuse a write of a Builder collection's or Single's registry row that would take another
+ * entity's workflow, with the refusal a Schema Builder save gets (`assertNoWorkflowTaken`): the
+ * entity as the write leaves it, what it sends over its row, judged beside the configuration in
+ * force and every other Builder entity. Asked under the schema lock, before anything is written,
+ * and every row is read here, the entity's own among them. A rename (`renamedTo`) is judged under
+ * the new slug, the entity under its earlier one left out.
+ *
+ * The entity's own workflow is not refused where it cannot be used: it falls back, as at a start.
+ * Nothing is judged for a row the code owns, for one Nextly's own start or upgrade writes
+ * (`isJudgedByRun`), or where a registry cannot be read (`storedWorkflowSides`).
  */
-async function rowWriteBearsOnWorkflow(row: {
+export async function assertRowWriteTakesNoWorkflow(
+  adapter: DrizzleAdapter,
+  row: {
+    kind: "collection" | "single";
+    slug: string;
+    renamedTo?: string;
+    sent: WorkflowRowSettings;
+  }
+): Promise<void> {
+  if (isJudgedByRun(row.sent)) return;
+  const stored = await storedWorkflowSides(adapter, { strict: false });
+  if (stored === null) return;
+  const { rows, ...context } = stored;
+  const list = row.kind === "collection" ? "collections" : "singles";
+  const own = rows[list].find(each => each.slug === row.slug);
+  // The Builder's own rows only, as a judgement tells them (`workflowSidesOf`).
+  const isBuilders = context.builder[list].some(each => each.slug === row.slug);
+  if (own === undefined || !isBuilders) return;
+  const { assertNoWorkflowTaken } = await import("../../workflows/registry");
+  await assertNoWorkflowTaken(
+    await targetAfterWrite(own, row.sent, row.renamedTo ?? row.slug),
+    row.kind,
+    context,
+    row.renamedTo === undefined ? {} : { renamedFrom: row.slug }
+  );
+}
+
+/** The entity `stored` holds, under `slug`, as the registry judges it once `sent` is written. */
+async function targetAfterWrite(
+  stored: LoadedBuilderEntity,
+  sent: WorkflowRowSettings,
+  slug: string
+): Promise<BuilderWorkflowTarget> {
+  const [{ builderWorkflowTarget }, { storedVersions }] = await Promise.all([
+    import("../../workflows/registry"),
+    import("../../../di/load-dynamic-tables"),
+  ]);
+  return builderWorkflowTarget({
+    slug,
+    status: sent.status === undefined ? stored.status : sent.status === true,
+    versions:
+      sent.versions === undefined
+        ? stored.versions
+        : storedVersions(sent.versions),
+    localized:
+      sent.localized === undefined ? stored.localized : sent.localized === true,
+    fields: Array.isArray(sent.fields) ? sent.fields : stored.fields,
+    workflow: workflowAfter(stored, sent),
+  });
+}
+
+/** The workflow a row names once a write lands: the one it sends, else the stored one. */
+function workflowAfter(
+  stored: WorkflowRowSettings,
+  sent: WorkflowRowSettings
+): string | null {
+  return workflowNamed(
+    sent.workflow === undefined ? stored.workflow : sent.workflow
+  );
+}
+
+/**
+ * What a row write that keeps the entity's slug does to the workflows, by the row as the caller
+ * read it. A write that changes the workflow the row names, whether the entity keeps drafts
+ * (`keepsDrafts`, read as a judgement reads the row), or what the `fields` rule reads of its fields
+ * and localized flag:
+ * - bears on the entity's own workflow (`bearsOnOwn`) where it changes the workflow named, or where
+ *   the judgement in force records a fallback for the entity, whose rule read those settings;
+ * - may take another entity's (`mayTake`) where the row names a workflow once it lands, whose
+ *   permissions it can come to seed.
+ *
+ * A write that sends none of these settings, or sends what the row holds, does neither.
+ */
+async function rowWriteOutcome(row: {
   kind: "collection" | "single";
   slug: string;
   stored: WorkflowRowSettings;
   sent: WorkflowRowSettings;
-}): Promise<boolean> {
+}): Promise<{ bearsOnOwn: boolean; mayTake: boolean }> {
   const { stored, sent } = row;
-  const named = (workflow: unknown) =>
-    namesWorkflow(workflow) ? workflow : null;
-  if (
-    sent.workflow !== undefined &&
-    named(sent.workflow) !== named(stored.workflow)
-  ) {
-    return true;
+  const after = workflowAfter(stored, sent);
+  const mayTake = after !== null;
+  if (after !== workflowNamed(stored.workflow)) {
+    return { bearsOnOwn: true, mayTake };
   }
-  const sendsJudgedSettings = [
-    sent.status,
-    sent.versions,
-    sent.fields,
-    sent.localized,
-  ].some(value => value !== undefined);
-  if (!sendsJudgedSettings) return false;
-  const registry = await import("../../workflows/registry");
-  if (registry.workflowFallbackOf(row.kind, row.slug) === null) return false;
-  return (
+  const changesSettings =
     (await changesDraftsKept(row.slug, stored, sent)) ||
-    (await changesFieldsOrLocalized(stored, sent))
-  );
+    (await changesFieldsOrLocalized(stored, sent));
+  if (!changesSettings) return { bearsOnOwn: false, mayTake: false };
+  const registry = await import("../../workflows/registry");
+  return {
+    bearsOnOwn: registry.workflowFallbackOf(row.kind, row.slug) !== null,
+    mayTake,
+  };
 }
 
 /** Whether the write changes whether the entity keeps drafts, as a judgement reads the row. */
@@ -331,28 +431,29 @@ async function changesDraftsKept(
 }
 
 /**
- * Whether the write changes the entity's localized flag, or its fields: compared by the hash a
- * save stores of them (`calculateSchemaHash`) with the one the row stores.
+ * Whether the write changes what the `fields` rule reads of the entity: its reading
+ * (`draftSplitFieldsReading`, of its fields and its localized flag) as the row stores it, against
+ * the row as the write leaves it. The same reading a judgement records, so a write that leaves
+ * it as it is (an unrelated field added, the fields resent) judges nothing again.
  */
 async function changesFieldsOrLocalized(
   stored: WorkflowRowSettings,
   sent: WorkflowRowSettings
 ): Promise<boolean> {
-  if (
-    sent.localized !== undefined &&
-    (sent.localized === true) !== (stored.localized === true)
-  ) {
-    return true;
-  }
-  if (!Array.isArray(sent.fields)) return false;
-  const { calculateSchemaHash } = await import(
-    "../../schema/services/schema-hash"
+  if (sent.fields === undefined && sent.localized === undefined) return false;
+  const { draftSplitFieldsReading, sameDraftSplitFieldsReading } = await import(
+    "../../versions/draft-split-eligibility"
   );
-  return (
-    calculateSchemaHash(
-      sent.fields as Parameters<typeof calculateSchemaHash>[0]
-    ) !== stored.schemaHash
+  const listOf = (fields: unknown) => (Array.isArray(fields) ? fields : []);
+  const before = draftSplitFieldsReading(
+    listOf(stored.fields),
+    stored.localized === true
   );
+  const after = draftSplitFieldsReading(
+    listOf(sent.fields === undefined ? stored.fields : sent.fields),
+    (sent.localized === undefined ? stored.localized : sent.localized) === true
+  );
+  return !sameDraftSplitFieldsReading(before, after);
 }
 
 /** Seed `entity`'s permissions, its workflow's step permissions among them, where seeding runs. */
@@ -439,12 +540,10 @@ export async function judgeBuilderSave(
   }
   const names =
     namesWorkflow(stored?.workflow) || namesWorkflow(after.workflow);
-  const [{ container }, registry, { loadBuilderEntities, workflowSidesOf }] =
-    await Promise.all([
-      import("../../../di/container"),
-      import("../../workflows/registry"),
-      import("../../../di/load-dynamic-tables"),
-    ]);
+  const [{ container }, registry] = await Promise.all([
+    import("../../../di/container"),
+    import("../../workflows/registry"),
+  ]);
   // Where the entity names none and no workflow is in force anywhere (none attached, none fallen
   // back from), no attachment exists for this save to take, and the registry is not read.
   if (
@@ -454,22 +553,13 @@ export async function judgeBuilderSave(
   ) {
     return;
   }
-  const config = container.has("config")
-    ? container.get<
-        Parameters<typeof registry.judgeWorkflowAttachments>[0] & {
-          fieldGroups?: readonly ConfiguredComponent[];
-        }
-      >("config")
-    : {};
-  const rows = container.has("adapter")
-    ? await loadBuilderEntities(
-        container.get<DrizzleAdapter>("adapter"),
-        undefined,
-        { strict: names }
-      )
-    : { collections: [], singles: [], components: [] };
-  if ((rows.unreadRegistries?.length ?? 0) > 0) return;
-  const sides = workflowSidesOf(config, rows);
+  const sides = await storedWorkflowSides(
+    container.has("adapter")
+      ? container.get<DrizzleAdapter>("adapter")
+      : undefined,
+    { strict: names }
+  );
+  if (sides === null) return;
   const list = kind === "collection" ? "collections" : "singles";
   await registry.assertBuilderWorkflowNamed(
     {
@@ -491,9 +581,43 @@ export async function judgeBuilderSave(
               [list]: sides.builder[list].filter(each => each.slug !== slug),
             }
           : sides.builder,
-      source: { components: config.fieldGroups ?? [] },
+      source: sides.source,
     }
   );
+}
+
+/**
+ * What one Builder entity's change is judged beside, as the registry holds it now: the
+ * configuration in force and the Builder's collections and Singles (`workflowSidesOf`), where field
+ * groups are read from, and the rows themselves. Null where a registry could not be read, which
+ * leaves the change unjudged; `strict` throws there instead. No row without an adapter.
+ */
+async function storedWorkflowSides(
+  adapter: DrizzleAdapter | undefined,
+  options: { strict: boolean }
+) {
+  const [{ container }, { loadBuilderEntities, workflowSidesOf }] =
+    await Promise.all([
+      import("../../../di/container"),
+      import("../../../di/load-dynamic-tables"),
+    ]);
+  const config = container.has("config")
+    ? container.get<
+        WorkflowChangeContext["config"] & {
+          fieldGroups?: readonly ConfiguredComponent[];
+        }
+      >("config")
+    : {};
+  const rows: LoadedBuilderEntities =
+    adapter === undefined
+      ? { collections: [], singles: [], components: [] }
+      : await loadBuilderEntities(adapter, undefined, options);
+  if ((rows.unreadRegistries?.length ?? 0) > 0) return null;
+  return {
+    ...workflowSidesOf(config, rows),
+    source: { components: config.fieldGroups ?? [] },
+    rows,
+  };
 }
 
 /**
@@ -525,9 +649,14 @@ export async function settleSchemaRouteSave(
   if (versions !== undefined) updateData.versions = versions;
 }
 
+/** The workflow a stored or sent workflow setting names, or null where it names none. */
+function workflowNamed(workflow: unknown): string | null {
+  return typeof workflow === "string" && workflow !== "" ? workflow : null;
+}
+
 /** Whether a stored or sent workflow setting names one. */
 function namesWorkflow(workflow: unknown): boolean {
-  return typeof workflow === "string" && workflow !== "";
+  return workflowNamed(workflow) !== null;
 }
 
 /** The workflow a request body sends, a slug or null to remove it; undefined where it sends none. */

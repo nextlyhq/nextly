@@ -54,8 +54,6 @@ export type DynamicTableRow = {
   versions?: unknown;
   /** The review workflow a Builder entity names, where the registry has the column. */
   workflow?: string | null;
-  /** The hash of the stored fields, read for the workflows registry (`loadBuilderEntities`). */
-  schema_hash?: string | null;
   localized?: boolean | number | null;
   /**
    * Ownership, as the registry recorded it. These tables hold code-first and plugin-owned rows
@@ -469,13 +467,6 @@ export interface LoadedBuilderEntity {
    * has the column); absent where it names none.
    */
   workflow?: string;
-  /**
-   * The hash of the stored fields (collections and Singles, where the registry has the column): a
-   * workflow fallback for a refused attachment records it with the row's localized flag, so the
-   * question asked of the entity tells the row it judged from one changed since
-   * (`unjudgedBuilderWorkflow`).
-   */
-  schemaHash?: string;
 }
 
 /**
@@ -524,16 +515,14 @@ export interface LoadedBuilderEntities {
 const OPTIONAL_REGISTRY_COLUMNS = ["localized", "source", "config_path"];
 
 /**
- * The optional columns of a collection or Single registry: those every registry has, the review
- * workflow a Builder entity names, which a registry `nextly migrate` has not brought up to this
- * release yet lacks (its entities then name none), and the hash of its stored fields, which a
- * workflow fallback records. A field group has none, so its registry is never asked for one,
- * which would cost every read of it a refused statement first.
+ * The optional columns of a collection or Single registry: those every registry has, and the
+ * review workflow a Builder entity names, which a registry `nextly migrate` has not brought up to
+ * this release yet lacks (its entities then name none). A field group has none, so its registry
+ * is never asked for one, which would cost every read of it a refused statement first.
  */
 const OPTIONAL_ENTITY_REGISTRY_COLUMNS = [
   ...OPTIONAL_REGISTRY_COLUMNS,
   "workflow",
-  "schema_hash",
 ];
 
 /**
@@ -751,12 +740,19 @@ export function workflowSidesOf<
           (row.source === undefined || row.source === "ui") &&
           !codeOwns.has(row.slug)
       )
-      .map(row =>
-        builderWorkflowTarget({
+      .map(row => {
+        // The fields judged: those `fieldsOf` gives (a development start's, plugin fields merged
+        // in, before it writes them), else as stored. Where they differ, the stored ones go with
+        // them, so a fallback the `fields` rule records reads both.
+        const judged = fields?.(row.slug);
+        return builderWorkflowTarget({
           ...row,
-          fields: fields?.(row.slug) ?? row.fields,
-        })
-      );
+          fields: judged ?? row.fields,
+          ...(judged === undefined || judged === row.fields
+            ? {}
+            : { storedFields: row.fields }),
+        });
+      });
   return {
     config: code,
     builder: {
@@ -796,22 +792,18 @@ export async function judgeWorkflowsWithBuilderRows(
 }
 
 /**
- * What the workflows registry reads of a collection's or Single's row: its history setting, the
- * workflow it names, and the hash of its stored fields. Nothing for a field group, which has none
- * of them.
+ * What the workflows registry reads of a collection's or Single's row: its history setting and
+ * the workflow it names. Nothing for a field group, which has neither.
  */
 function workflowSettingsOf(
   row: DynamicTableRow,
   hasSettings: boolean
-): Pick<LoadedBuilderEntity, "versions" | "workflow" | "schemaHash"> {
+): Pick<LoadedBuilderEntity, "versions" | "workflow"> {
   if (!hasSettings) return {};
   return {
     versions: storedVersions(row.versions),
     ...(typeof row.workflow === "string" && row.workflow !== ""
       ? { workflow: row.workflow }
-      : {}),
-    ...(typeof row.schema_hash === "string"
-      ? { schemaHash: row.schema_hash }
       : {}),
   };
 }

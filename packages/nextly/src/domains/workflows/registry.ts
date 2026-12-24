@@ -20,6 +20,7 @@ import { resolveBuilderVersions } from "../versions/builder-versions";
 import type {
   DraftSplitDisabledReason,
   DraftSplitEligibility,
+  DraftSplitFieldsReading,
 } from "../versions/draft-split-eligibility";
 import { resolveVersionsConfig } from "../versions/resolve-config";
 
@@ -68,15 +69,13 @@ export interface BuilderWorkflowTarget
   extends Omit<WorkflowTarget, "workflow"> {
   workflow?: string;
   /**
-   * The hash of the fields its registry row stores, where the row was read: a fallback refusing
-   * its attachment records it (`WorkflowFallbackBase.judged`).
+   * The fields its registry row stores, where they are not the fields judged: a development start
+   * judges the fields it reconciled (plugin fields merged in) before it writes them to the row. A
+   * fallback refused by the `fields` rule records the reading of both
+   * (`WorkflowJudgement.fieldsReadings`).
    */
-  schemaHash?: string;
+  storedFields?: readonly FieldConfig[];
 }
-
-/** A Builder target with its workflow resolved among the candidates: what the rules judge. */
-type ResolvedBuilderTarget = WorkflowTarget &
-  Pick<BuilderWorkflowTarget, "schemaHash">;
 
 /**
  * A workflow a Builder collection or Single may name: every workflow the site's code attaches,
@@ -100,33 +99,8 @@ export interface WorkflowFallbackBase {
   reason: "missing" | "cannot-attach";
   /** The rule that refuses the attachment (`WorkflowAttachmentRule`), on a `cannot-attach` one. */
   rule?: WorkflowAttachmentRule;
-  /**
-   * What the judgement read of the entity's registry row, on a `cannot-attach` one judged from
-   * the row (`WorkflowFallbackJudgedRow`).
-   */
-  judged?: WorkflowFallbackJudgedRow;
   /** Why, in words, as a refused code attachment would say it. */
   why: string;
-}
-
-/**
- * What a judgement read of a Builder entity's registry row when it refused the entity's
- * attachment: the hash of its stored fields (null where the row stores none) and whether it is
- * localized, the two the `fields` rule's refusal reads of the row itself.
- */
-export interface WorkflowFallbackJudgedRow {
-  schemaHash: string | null;
-  localized: boolean;
-}
-
-/** What a fallback refusing `target`'s attachment records of its row (`judged`). */
-function judgedRowOf(
-  target: Pick<ResolvedBuilderTarget, "schemaHash" | "localized">
-): WorkflowFallbackJudgedRow {
-  return {
-    schemaHash: target.schemaHash ?? null,
-    localized: target.localized === true,
-  };
 }
 
 /**
@@ -170,6 +144,13 @@ export interface WorkflowJudgement {
    * is registered from it, attached or only listed.
    */
   configPath?: string | null;
+  /**
+   * For each Builder entity this judgement records as fallen back by the `fields` rule, by
+   * `kind:slug`, what that rule read of it (`draftSplitFieldsReading`): of the fields judged, and
+   * of the fields its row stored then where those differ. The question asked of the entity
+   * compares its row as it stands with them (`unjudgedBuilderWorkflow`).
+   */
+  fieldsReadings?: ReadonlyMap<string, readonly DraftSplitFieldsReading[]>;
 }
 
 /** What each draft-split refusal means for an attachment. */
@@ -386,14 +367,19 @@ const BUILDER_LISTS = [
 /**
  * One Builder target's workflow resolved among the candidates and judged by the draft split's
  * predicate (`eligibilityProblem`): the target with its workflow, or why it falls back. A target
- * naming no workflow is answered as it is.
+ * naming no workflow is answered as it is. A fallback refused by the `fields` rule comes with the
+ * readings that rule made (`fieldsReadingsOf`).
  */
 async function resolveBuilderTarget(
   { workflow: named, ...entity }: BuilderWorkflowTarget,
   kind: "collection" | "single",
   candidates: ReadonlyMap<string, WorkflowCandidate>,
   source: WorkflowComponentSource
-): Promise<{ target: ResolvedBuilderTarget; fallback?: WorkflowFallback }> {
+): Promise<{
+  target: WorkflowTarget;
+  fallback?: WorkflowFallback;
+  readings?: readonly DraftSplitFieldsReading[];
+}> {
   if (named === undefined) return { target: entity };
   const candidate = candidates.get(named);
   if (candidate === undefined) {
@@ -415,20 +401,43 @@ async function resolveBuilderTarget(
     source,
     builderWords(kind)
   );
-  return problem === null
-    ? { target }
-    : {
-        target: entity,
-        fallback: {
-          kind,
-          slug: entity.slug,
-          workflow: named,
-          reason: "cannot-attach",
-          rule: problem.rule,
-          judged: judgedRowOf(entity),
-          why: problem.why,
-        },
-      };
+  if (problem === null) return { target };
+  return {
+    target: entity,
+    fallback: {
+      kind,
+      slug: entity.slug,
+      workflow: named,
+      reason: "cannot-attach",
+      rule: problem.rule,
+      why: problem.why,
+    },
+    ...(problem.rule === "fields"
+      ? { readings: await fieldsReadingsOf(entity) }
+      : {}),
+  };
+}
+
+/**
+ * The readings the `fields` rule made of `entity` (`draftSplitFieldsReading`): of the fields
+ * judged, and, where the row stores others (a development start's merged plugin fields, judged
+ * before they are written), of the fields as stored then. A row matching either is the row that
+ * rule judged.
+ */
+async function fieldsReadingsOf(
+  entity: Pick<BuilderWorkflowTarget, "fields" | "storedFields" | "localized">
+): Promise<DraftSplitFieldsReading[]> {
+  // Loaded where an attachment is judged, as the draft split's predicate is (`draftSplitOf`).
+  const { draftSplitFieldsReading } = await import(
+    "../versions/draft-split-eligibility"
+  );
+  const localized = entity.localized === true;
+  return [
+    draftSplitFieldsReading(entity.fields, localized),
+    ...(entity.storedFields === undefined
+      ? []
+      : [draftSplitFieldsReading(entity.storedFields, localized)]),
+  ];
 }
 
 /**
@@ -460,7 +469,7 @@ function builderAttachmentProblems(
  * refuse is added to `fallbacks`.
  */
 function acceptedOf(
-  targets: readonly ResolvedBuilderTarget[],
+  targets: readonly WorkflowTarget[],
   kind: "collection" | "single",
   problems: ReadonlyMap<string, string>,
   fallbacks: WorkflowFallback[]
@@ -476,7 +485,6 @@ function acceptedOf(
       workflow: target.workflow.slug,
       reason: "cannot-attach",
       rule: "attachment",
-      judged: judgedRowOf(target),
       why,
     });
     return false;
@@ -504,17 +512,19 @@ async function judgeBuilderTargets(
   accepted: { collections: WorkflowTarget[]; singles: WorkflowTarget[] };
   fallbacks: WorkflowFallback[];
   codeConflicts: WorkflowFallback[];
+  fieldsReadings: Map<string, readonly DraftSplitFieldsReading[]>;
 }> {
   const fallbacks: WorkflowFallback[] = [];
+  const fieldsReadings = new Map<string, readonly DraftSplitFieldsReading[]>();
   // Every Builder entity, each with its workflow where it names a usable one: an entity without
   // one still owns its built-in permissions.
   const resolved = {
-    collections: [] as ResolvedBuilderTarget[],
-    singles: [] as ResolvedBuilderTarget[],
+    collections: [] as WorkflowTarget[],
+    singles: [] as WorkflowTarget[],
   };
   for (const [list, kind] of BUILDER_LISTS) {
     for (const each of builder[list] ?? []) {
-      const { target, fallback } = await resolveBuilderTarget(
+      const { target, fallback, readings } = await resolveBuilderTarget(
         each,
         kind,
         candidates,
@@ -522,6 +532,9 @@ async function judgeBuilderTargets(
       );
       resolved[list].push(target);
       if (fallback !== undefined) fallbacks.push(fallback);
+      if (readings !== undefined) {
+        fieldsReadings.set(fieldsReadingKey(kind, each.slug), readings);
+      }
     }
   }
   const problems = builderAttachmentProblems(code, resolved);
@@ -538,7 +551,13 @@ async function judgeBuilderTargets(
     accepted,
     fallbacks,
     codeConflicts: codeConflictsOf(code, problems),
+    fieldsReadings,
   };
+}
+
+/** The key `WorkflowJudgement.fieldsReadings` files an entity's readings under. */
+function fieldsReadingKey(kind: "collection" | "single", slug: string): string {
+  return `${kind}:${slug}`;
 }
 
 /**
@@ -664,13 +683,14 @@ export async function judgeWorkflowAttachments(
     singles?: readonly BuilderWorkflowTarget[];
   } = {}
 ): Promise<WorkflowJudgement> {
-  const { attached, offered, candidates, accepted, fallbacks } =
+  const { attached, offered, candidates, accepted, fallbacks, fieldsReadings } =
     await judgedAttachments(config, source, builder);
   return {
     registered: registeredFrom(attached, accepted, candidates, configPath),
     fallbacks,
     candidates: offered,
     configPath,
+    fieldsReadings,
   };
 }
 
@@ -754,6 +774,11 @@ const published = processGlobal("workflows", () => ({
   builderRowsUnread: null as readonly string[] | null,
   /** The configuration file the last judgement came from; null where none was published. */
   configPath: null as string | null,
+  /** What the last judgement's `fields` rule read of each entity it refused; null where none. */
+  fieldsReadings: null as ReadonlyMap<
+    string,
+    readonly DraftSplitFieldsReading[]
+  > | null,
 }));
 
 /**
@@ -772,6 +797,7 @@ export function publishWorkflows(
   // Nor a read of the Builder's registries, nor a configuration file: each entry carries its own.
   published.builderRowsUnread = null;
   published.configPath = null;
+  published.fieldsReadings = null;
   return previous;
 }
 
@@ -872,6 +898,9 @@ export function currentWorkflowJudgement(): WorkflowJudgement {
     ...(published.configPath === null
       ? {}
       : { configPath: published.configPath }),
+    ...(published.fieldsReadings === null
+      ? {}
+      : { fieldsReadings: published.fieldsReadings }),
   };
 }
 
@@ -889,7 +918,20 @@ export function publishWorkflowJudgement(
   published.candidates = judgement.candidates;
   published.builderRowsUnread = judgement.builderRowsUnread ?? null;
   published.configPath = judgement.configPath ?? null;
+  published.fieldsReadings = judgement.fieldsReadings ?? null;
   return previous;
+}
+
+/**
+ * The readings the `fields` rule made of the Builder collection or Single `kind`/`slug` in
+ * `judgement` (`WorkflowJudgement.fieldsReadings`): none where it records no such fallback.
+ */
+export function workflowFieldsReadingsOf(
+  kind: "collection" | "single",
+  slug: string,
+  judgement: Pick<WorkflowJudgement, "fieldsReadings">
+): readonly DraftSplitFieldsReading[] {
+  return judgement.fieldsReadings?.get(fieldsReadingKey(kind, slug)) ?? [];
 }
 
 /**
@@ -904,7 +946,7 @@ export function builderWorkflowTarget(entity: {
   localized?: boolean;
   fields: readonly FieldConfig[];
   workflow?: string | null;
-  schemaHash?: string;
+  storedFields?: readonly FieldConfig[];
 }): BuilderWorkflowTarget {
   const versions =
     entity.versions === null || entity.versions === undefined
@@ -919,10 +961,10 @@ export function builderWorkflowTarget(entity: {
     ...(typeof entity.workflow === "string" && entity.workflow !== ""
       ? { workflow: entity.workflow }
       : {}),
-    // Where the row was read, the hash of its stored fields, which a fallback records.
-    ...(typeof entity.schemaHash === "string"
-      ? { schemaHash: entity.schemaHash }
-      : {}),
+    // The fields the row stores, where the judgement judges others.
+    ...(entity.storedFields === undefined
+      ? {}
+      : { storedFields: entity.storedFields }),
   };
 }
 
@@ -971,6 +1013,20 @@ export function builderWorkflowTargetsOfDefinition(
 }
 
 /**
+ * Everything a start judges one Builder entity's change with: the configuration and every Schema
+ * Builder collection and Single as stored, the entity's stored self among them unless the change
+ * creates it. The entity is judged as the change would leave it, in place of its stored self.
+ */
+export interface WorkflowChangeContext {
+  config: Parameters<typeof judgeWorkflowAttachments>[0];
+  builder: {
+    collections?: readonly BuilderWorkflowTarget[];
+    singles?: readonly BuilderWorkflowTarget[];
+  };
+  source?: WorkflowComponentSource;
+}
+
+/**
  * Refuse a save of a Builder collection or Single that a start would answer with an attachment it
  * cannot make, by the judgement a start makes (`judgeWorkflowAttachments`), before the save stores
  * anything. Two things are refused:
@@ -979,7 +1035,7 @@ export function builderWorkflowTargetsOfDefinition(
  *   unvalidated, and one the judgement falls back from is refused with its reason;
  * - an attachment of ANY other entity, code's or the Builder's, that the judgement accepts as the
  *   entities stand and refuses once the save lands, such as a collection whose slug seeds a
- *   permission another's workflow also names.
+ *   permission another's workflow also names (`assertNoWorkflowTaken`).
  * An entity already refused before the save does not stop it: only what the save brings is.
  */
 export async function assertBuilderWorkflowNamed(
@@ -991,19 +1047,7 @@ export async function assertBuilderWorkflowNamed(
     workflow: unknown;
   },
   kind: "collection" | "single",
-  /**
-   * Everything a start judges the entity with: the configuration and every Schema Builder
-   * collection and Single as stored, the entity's stored self among them unless the save creates
-   * it. The entity is judged as the save would leave it, in place of its stored self.
-   */
-  context: {
-    config: Parameters<typeof judgeWorkflowAttachments>[0];
-    builder: {
-      collections?: readonly BuilderWorkflowTarget[];
-      singles?: readonly BuilderWorkflowTarget[];
-    };
-    source?: WorkflowComponentSource;
-  }
+  context: WorkflowChangeContext
 ): Promise<void> {
   if (
     entity.workflow !== undefined &&
@@ -1025,11 +1069,50 @@ export async function assertBuilderWorkflowNamed(
     fields: entity.fields as readonly FieldConfig[],
     workflow: typeof entity.workflow === "string" ? entity.workflow : null,
   });
-  // The whole judgement, as a start makes it, with the entities as stored and as the save leaves
+  await assertNoWorkflowTaken(target, kind, context, {
+    refuseOwn: own => {
+      if (target.workflow === undefined) return;
+      throw NextlyError.validation({
+        errors: [
+          {
+            path: "workflow",
+            code: "workflow_cannot_attach",
+            message: `\`${own.workflow}\` cannot be chosen for \`${target.slug}\`: ${own.why}`,
+          },
+        ],
+      });
+    },
+  });
+}
+
+/**
+ * Refuse a change of one Builder collection or Single that would take an attachment from ANY other
+ * entity, code's or the Builder's: one the judgement accepts as the entities stand and refuses once
+ * the entity stands as `target`. The one comparison a Schema Builder save
+ * (`assertBuilderWorkflowNamed`) and a write of the entity's registry row
+ * (`assertRowWriteTakesNoWorkflow`) are judged by. An attachment already refused as the entities
+ * stand does not stop the change: only what it brings is refused.
+ */
+export async function assertNoWorkflowTaken(
+  /** The entity as the change leaves it. */
+  target: BuilderWorkflowTarget,
+  kind: "collection" | "single",
+  context: WorkflowChangeContext,
+  options: {
+    /** The slug a rename moves the entity from, whose stored self the change leaves nowhere. */
+    renamedFrom?: string;
+    /**
+     * Told the refusal of the entity's own attachment before any other entity's is looked at: a
+     * caller that refuses it throws here. Without it, the entity falls back as at a start.
+     */
+    refuseOwn?: (own: WorkflowFallback) => void;
+  } = {}
+): Promise<void> {
+  // The whole judgement, as a start makes it, with the entities as stored and as the change leaves
   // them: the candidates, the drafts, and the attachment rules over every entity.
   const list = kind === "collection" ? "collections" : "singles";
   const others = (context.builder[list] ?? []).filter(
-    each => each.slug !== target.slug
+    each => each.slug !== target.slug && each.slug !== options.renamedFrom
   );
   const source = context.source ?? {};
   const after = refusedAttachments(
@@ -1039,17 +1122,7 @@ export async function assertBuilderWorkflowNamed(
     })
   );
   const own = after.get(`${kind}:${target.slug}`);
-  if (own !== undefined && target.workflow !== undefined) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: "workflow",
-          code: "workflow_cannot_attach",
-          message: `\`${own.workflow}\` cannot be chosen for \`${target.slug}\`: ${own.why}`,
-        },
-      ],
-    });
-  }
+  if (own !== undefined) options.refuseOwn?.(own);
   const before = refusedAttachments(
     await judgedAttachments(context.config, source, context.builder)
   );

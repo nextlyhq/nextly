@@ -1178,7 +1178,7 @@ Every page that has a next one also carries `meta.nextBefore`: an opaque positio
 }
 ```
 
-`GET /admin/api/workflows/fallbacks` lists, as a [list envelope](#list), the Schema Builder collections and Singles whose workflow this start could not use, so they run with none: each with its `kind` (`collection` or `single`), `slug`, the `workflow` it names, the `reason` (`missing`, where the site defines no such workflow, or `cannot-attach`), for `cannot-attach` the `rule` that refuses it (`drafts`, where the entity does not keep drafts; `fields`, where a field or a component it reaches cannot keep a draft beside the live version; or `attachment`, where the attachment rules refuse it beside the other entities) and `judged`, what that judgement read of the entity's registry row (`schemaHash`, the hash of its stored fields, and `localized`), and `why`, in words. It asks what `GET /admin/api/workflows` asks.
+`GET /admin/api/workflows/fallbacks` lists, as a [list envelope](#list), the Schema Builder collections and Singles whose workflow this start could not use, so they run with none: each with its `kind` (`collection` or `single`), `slug`, the `workflow` it names, the `reason` (`missing`, where the site defines no such workflow, or `cannot-attach`), for `cannot-attach` the `rule` that refuses it (`drafts`, where the entity does not keep drafts; `fields`, where a field or a component it reaches cannot keep a draft beside the live version; or `attachment`, where the attachment rules refuse it beside the other entities), and `why`, in words. It asks what `GET /admin/api/workflows` asks.
 
 `GET /admin/api/workflows/{slug}/settings` returns:
 

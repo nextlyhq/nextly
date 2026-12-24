@@ -30,6 +30,7 @@ import {
   workflowFallbacks,
   workflowFallbackWarning,
   type BuilderWorkflowTarget,
+  workflowFieldsReadingsOf,
 } from "../registry";
 import type { Workflow } from "../types";
 
@@ -263,7 +264,6 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "drafts",
-        judged: { schemaHash: null, localized: false },
         why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
       {
@@ -272,43 +272,65 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "drafts",
-        judged: { schemaHash: null, localized: false },
         why: "it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
       },
     ]);
   });
 
-  it("falls back by the `fields` rule where the Builder entity keeps drafts but a field it holds cannot keep one", async () => {
-    const { registered, fallbacks } = await judgeWorkflowAttachments(
-      {},
-      null,
-      NO_REGISTRY,
-      {
-        collections: [
-          builderTarget("news", "review", {
-            fields: [
-              TITLE,
-              { name: "secret", type: "password" } as FieldConfig,
-            ],
-            schemaHash: "the-stored-fields",
-            localized: true,
-          }),
-        ],
-      }
-    );
-    expect(registered.size).toBe(0);
-    expect(fallbacks).toEqual([
+  it("falls back by the `fields` rule where the Builder entity keeps drafts but a field it holds cannot keep one, recording what that rule read", async () => {
+    const judgement = await judgeWorkflowAttachments({}, null, NO_REGISTRY, {
+      collections: [
+        builderTarget("news", "review", {
+          fields: [
+            TITLE,
+            { name: "secret", type: "password" } as FieldConfig,
+            {
+              name: "sections",
+              type: "component",
+              components: ["hero", "aside"],
+            } as unknown as FieldConfig,
+          ],
+          localized: true,
+        }),
+      ],
+    });
+    expect(judgement.registered.size).toBe(0);
+    expect(judgement.fallbacks).toEqual([
       {
         kind: "collection",
         slug: "news",
         workflow: "review",
         reason: "cannot-attach",
         rule: "fields",
-        // What the judgement read of the row it refused: the stored fields' hash, the flag.
-        judged: { schemaHash: "the-stored-fields", localized: true },
         why: "it has a password field, so it cannot keep a draft beside the live version.",
       },
     ]);
+    expect(workflowFieldsReadingsOf("collection", "news", judgement)).toEqual([
+      {
+        passwordReachable: true,
+        storedFieldGroups: ["aside", "hero"],
+        virtualFieldGroups: [],
+        localized: true,
+      },
+    ]);
+  });
+
+  it("records what the `fields` rule read of both the fields judged and the fields the row stores, where a start judges others than it stores", async () => {
+    const judgement = await judgeWorkflowAttachments({}, null, NO_REGISTRY, {
+      collections: [
+        builderTarget("news", "review", {
+          // As a development start judges it: a plugin's password field merged in before the
+          // start writes it to the row.
+          fields: [TITLE, { name: "secret", type: "password" } as FieldConfig],
+          storedFields: [TITLE],
+        }),
+      ],
+    });
+    expect(
+      workflowFieldsReadingsOf("collection", "news", judgement).map(
+        reading => reading.passwordReachable
+      )
+    ).toEqual([true, false]);
   });
 
   it("falls back where a permission the workflow seeds would be another entity's, by the code's rule", async () => {
@@ -328,7 +350,6 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "attachment",
-        judged: { schemaHash: null, localized: false },
         why: "`publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
       },
     ]);
@@ -582,7 +603,6 @@ describe("the Builder's entities as its definition file records them", () => {
         workflow: "review",
         reason: "cannot-attach",
         rule: "drafts",
-        judged: { schemaHash: null, localized: false },
         why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
     ]);

@@ -231,9 +231,11 @@ migrate:check` (as a warning: the check still passes) and in the admin: on the c
 settings in the Schema Builder, and in Settings › Workflows.
 
 Once you choose another workflow for the collection, turn on the drafts its workflow needs, or
-change the fields that keep it from drafts, the workflow takes effect at the next start or Schema
-Builder save. A running instance that has not judged the collection's registry row since then
-holds its publishes: they wait for review until the workflow takes effect there.
+change its own fields that keep it from drafts (remove a password field, take a field group out
+of what one of its fields allows, or change whether it is translated), the workflow takes effect
+at the next start or Schema Builder save. A running instance that has not judged the collection's
+registry row since then holds its publishes: they wait for review until the workflow takes effect
+there.
 
 <Callout type="warn">
   After you delete or rename a workflow in code, run `nextly migrate:check`
