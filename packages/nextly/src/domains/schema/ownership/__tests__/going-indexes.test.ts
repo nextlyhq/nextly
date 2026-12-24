@@ -156,9 +156,7 @@ describe("refuseUnhandledGoingIndexes", () => {
 
   it("names the file, the index, its plugin and both ways out, as a refusal over another owner's element", () => {
     const error = refusal(history(false));
-    expect(error.publicMessage).toContain(
-      "Migration 20261224_remove_code.sql"
-    );
+    expect(error.publicMessage).toContain("Migration 20261224_remove_code.sql");
     expect(error.publicMessage).toContain(
       `the index "${INDEX}" that the plugin "@t/indexer" added to ${TABLE}`
     );
@@ -273,9 +271,7 @@ describe("runFileHistories: what the history says of each file of a run", () => 
       new Set([plain]),
       name =>
         Promise.resolve(
-          name === "a"
-            ? { snapshot: snapshot(true), migrationHash: "x" }
-            : null
+          name === "a" ? { snapshot: snapshot(true), migrationHash: "x" } : null
         )
     );
     expect(histories.get(plain)).toEqual({
@@ -308,9 +304,9 @@ describe("isGeneratedText and holdsGeneratedDrop", () => {
           holdsGeneratedDrop(statements, dialect, TABLE, GOING),
           statements.join("\n")
         ).toBe(true);
-        expect(
-          holdsGeneratedDrop([DROP_COLUMN], dialect, TABLE, GOING)
-        ).toBe(false);
+        expect(holdsGeneratedDrop([DROP_COLUMN], dialect, TABLE, GOING)).toBe(
+          false
+        );
       }
     }
   );
@@ -430,10 +426,7 @@ describe.each<SupportedDialect>(["sqlite", "postgresql", "mysql"])(
             statements: second.statements,
             history: {
               ...fileHistory,
-              generated: isGeneratedText(
-                edited,
-                second.recorded.migrationHash
-              ),
+              generated: isGeneratedText(edited, second.recorded.migrationHash),
             },
           }).length
         ).toBe(dialect === "sqlite" ? 1 : 0);

@@ -1623,7 +1623,9 @@ describe.each(getConfiguredTestDialects())(
       if (dialect === "sqlite") {
         expect(ran.code, ran.said).toBe(1);
         expect(ran.said).toContain(INDEX);
-        expect(ran.said).toContain("nothing drops the index before the column");
+        // The file is `migrate:create`'s own, unedited, and still does not drop the index: it was
+        // written where no database holding it could be read.
+        expect(ran.said).toContain("this file does not drop it");
         // A refusal the CLI names, not an error it did not expect.
         expect(ran.said).toContain("FOREIGN_ELEMENT_REMOVED");
         // Nothing ran, the earlier file included.
@@ -1637,7 +1639,7 @@ describe.each(getConfiguredTestDialects())(
       }
     });
 
-    it("nextly migrate applies, on every dialect, an earlier pending file dropping the plugin's index and a later one, written where no database was read, removing its column", async () => {
+    it("nextly migrate, on SQLite, does not count an earlier pending file dropping the plugin's index for a later one, written where no database was read, removing its column; applied first, it counts", async () => {
       _resetPerLanguageStorage();
       const url = await emptyDatabase();
       use(url);
@@ -1664,13 +1666,68 @@ describe.each(getConfiguredTestDialects())(
       );
       use(url);
 
-      // The earlier file drops the index before the later one drops its column.
       const ran = await migrate(pluggedWith(false, false));
 
-      wentThrough(ran);
       const after = await shapeOf(url, TABLE);
-      expect(after.columns).not.toContain("code");
-      expect(after.indexes).not.toContain(DECLARED_INDEX);
+      if (dialect !== "sqlite") {
+        // PostgreSQL and MySQL drop the index with its column: nothing is asked of the file.
+        wentThrough(ran);
+        expect(after.columns).not.toContain("code");
+        expect(after.indexes).not.toContain(DECLARED_INDEX);
+        return;
+      }
+      // The earlier file has not run, and is not read for what it drops: the later file is judged
+      // on its own history, which does not record the index, and it does not drop it. Nothing ran.
+      expect(ran.code, ran.said).toBe(1);
+      expect(ran.said).toContain("FOREIGN_ELEMENT_REMOVED");
+      expect(ran.said).toContain(DECLARED_INDEX);
+      expect(ran.said).toContain("nextly migrate --step 1");
+      expect(after.columns).toContain("code");
+      expect(after.indexes).toContain(DECLARED_INDEX);
+
+      // Applied first, the earlier file has dropped the index, and the later one then runs.
+      wentThrough(await migrate(pluggedWith(false, false), 1));
+      expect((await shapeOf(url, TABLE)).indexes).not.toContain(DECLARED_INDEX);
+      wentThrough(await migrate(pluggedWith(false, false)));
+      const end = await shapeOf(url, TABLE);
+      expect(end.columns).not.toContain("code");
+      expect(end.indexes).not.toContain(DECLARED_INDEX);
+    });
+
+    it("nextly migrate, on SQLite, refuses before its first statement a file migrate:create wrote to drop the index first, once a comment is added to it; elsewhere the column takes the index", async () => {
+      _resetPerLanguageStorage();
+      const url = await emptyDatabase();
+      use(url);
+      wentThrough(await migrateCreate("add_posts", shaped({})));
+      wentThrough(await migrate(shaped({})));
+      // A development push made the plugin's index; the history does not record it.
+      await buildIndex(url);
+      const removed = shaped({ without: ["code"], departed: true });
+      const written = files();
+      wentThrough(await migrateCreate("remove_code", removed));
+      const [file] = files().filter(name => !written.includes(name));
+      expect(file).toBeDefined();
+      const path = join(state.dir, "migrations", file ?? "");
+      // The control: as written, the file drops the index before the column.
+      expect(readFileSync(path, "utf-8")).toContain(INDEX);
+      // One line of review added: the SQL the file runs is the same, but it is no longer the text
+      // its snapshot recorded.
+      writeFileSync(path, `${readFileSync(path, "utf-8")}-- reviewed\n`);
+
+      const ran = await migrate(removed);
+
+      const after = await shapeOf(url, TABLE);
+      if (dialect === "sqlite") {
+        expect(ran.code, ran.said).toBe(1);
+        expect(ran.said).toContain("FOREIGN_ELEMENT_REMOVED");
+        expect(ran.said).toContain("not the text its snapshot recorded");
+        expect(after.columns).toContain("code");
+        expect(after.indexes).toContain(INDEX);
+      } else {
+        wentThrough(ran);
+        expect(after.columns).not.toContain("code");
+        expect(after.indexes).not.toContain(INDEX);
+      }
     });
 
     it("nextly migrate applies, rolls back and applies again a file dropping a removed plugin's index its history does not record with its field", async () => {

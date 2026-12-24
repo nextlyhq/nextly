@@ -5,7 +5,10 @@
  * index goes with the column. An index of the plugin's that also stands on a field the app keeps
  * is still refused, and so is a key on the plugin's own table that points at the removed column
  * (with the unique index the key needs): the key is on a table the app's change does not touch. A
- * refusal changes nothing, before any statement, on every dialect.
+ * refusal changes nothing, before any statement, on every dialect. A push the person answers with a
+ * rename keeps the index on the renamed column, except where it cannot be carried as it stands: a
+ * partial index whose condition names the column, and a rename that also changes the column's type
+ * (into JSON), which are refused before the first statement.
  *
  * Each road as it runs: a development push, and `nextly migrate:create` then `nextly migrate`, the
  * file of the last case written where no database was read, so `nextly migrate` is the one that
@@ -28,7 +31,13 @@ import { runMigrateCreate } from "../../../cli/commands/migrate-create";
 import type { CommandContext } from "../../../cli/program";
 import type { mergeSetupResultIntoConfig as MergeSetupResultIntoConfig } from "../../../cli/utils/config-loader";
 import { createLogger } from "../../../cli/utils/logger";
-import { defineCollection, defineConfig, number, text } from "../../../config";
+import {
+  defineCollection,
+  defineConfig,
+  json,
+  number,
+  text,
+} from "../../../config";
 import { createAdapter } from "../../../database/factory";
 import { clearServices } from "../../../di/register";
 import {
@@ -327,15 +336,14 @@ describeEachDialect(
       components: {},
     };
 
-    it("a push that renames the field keeps the index on it, where the answer is a rename", async () => {
-      const url = await databaseFor(dialect);
-      await boot(url, [single]);
-      expect((await shapeOf(url)).indexes).toContain(INDEX);
-      await boot(url, []);
+    /**
+     * The push of `schema` on the current start, the person answering each rename it asks about
+     * with "rename".
+     */
+    async function pushAnsweringRename(schema: unknown) {
       const adapter = handle?.adapter as unknown as DrizzleAdapter;
       clearCachedSnapshot();
       clearLiveSnapshots();
-      // The person answers each rename the push asks about with "rename".
       const pipeline = new PushSchemaPipeline({
         executor: new DrizzleStatementExecutor(dialect, adapter.getDrizzle()),
         renameDetector: new RegexRenameDetector(),
@@ -354,9 +362,8 @@ describeEachDialect(
         notifier: noopNotifier,
         adapter,
       });
-
-      const pushed = await pipeline.apply({
-        desired: renamedSchema as never,
+      return pipeline.apply({
+        desired: schema as never,
         db: adapter.getDrizzle(),
         dialect,
         source: "code",
@@ -369,6 +376,41 @@ describeEachDialect(
             }
           : {}),
       });
+    }
+
+    /** An index of the plugin's on the collection's table, made as its DDL makes one, and recorded. */
+    async function buildPluginIndex(
+      url: string,
+      name: string,
+      definition: string
+    ): Promise<void> {
+      await on(url, async adapter => {
+        await adapter.executeQuery(
+          `CREATE INDEX ${q(name)} ON ${q(TABLE)} ${definition}`
+        );
+        await new SchemaOwnersRepository(adapter.getDrizzle(), dialect).upsert([
+          {
+            ownerKind: "plugin",
+            ownerId: PLUGIN,
+            migratedBy: `plugin:${PLUGIN}`,
+            ownerVersion: "1.0.0",
+            schemaVersion: 1,
+            state: "active",
+            tableName: TABLE,
+            elementKind: "index",
+            elementName: name,
+          },
+        ]);
+      });
+    }
+
+    it("a push that renames the field keeps the index on it, where the answer is a rename", async () => {
+      const url = await databaseFor(dialect);
+      await boot(url, [single]);
+      expect((await shapeOf(url)).indexes).toContain(INDEX);
+      await boot(url, []);
+
+      const pushed = await pushAnsweringRename(renamedSchema);
 
       expect(pushed.success, JSON.stringify(pushed)).toBe(true);
       const after = await shapeOf(url);
@@ -376,6 +418,80 @@ describeEachDialect(
       expect(after.columns).not.toContain("code");
       // The column kept its values under its new name, and the plugin's index stays on it.
       expect(after.indexes).toContain(INDEX);
+    }, 120_000);
+
+    it("a push refuses renaming the field a partial index of the plugin's names in its condition, keeping the index and the column", async () => {
+      // MySQL has no partial indexes.
+      if (dialect === "mysql") return;
+      const url = await databaseFor(dialect);
+      await boot(url, [single]);
+      await boot(url, []);
+      // Made once the plugin is gone, as its own DDL made it while it was there.
+      const partial = "idx_dpg_code_set";
+      await buildPluginIndex(
+        url,
+        partial,
+        `(${q("code")}) WHERE ${q("code")} IS NOT NULL`
+      );
+      const before = await shapeOf(url);
+      expect(before.indexes).toContain(partial);
+
+      const pushed = await pushAnsweringRename(renamedSchema);
+
+      expect(pushed.success).toBe(false);
+      const said = pushed.success ? "" : pushed.error.message;
+      expect(said).toContain(partial);
+      expect(said).toContain(PLUGIN);
+      expect(said).toContain("its condition names");
+      // Refused before anything ran: the column keeps its name, and the index its condition.
+      expect(await shapeOf(url)).toEqual(before);
+    }, 120_000);
+
+    it("a push refuses renaming a column the plugin's index stands on into a JSON field, before the first statement, where the rename changes its type", async () => {
+      const url = await databaseFor(dialect);
+      await boot(url, [single]);
+      await boot(url, []);
+      // A column an earlier release named with a leading underscore and stored as text, the one
+      // pair a rename may turn into JSON; the plugin indexed it.
+      const legacy = "_payload";
+      const textType = dialect === "mysql" ? "VARCHAR(255)" : "TEXT";
+      await on(url, adapter =>
+        adapter.executeQuery(
+          `ALTER TABLE ${q(TABLE)} ADD COLUMN ${q(legacy)} ${textType}`
+        )
+      );
+      const onLegacy = "idx_dpg_payload";
+      await buildPluginIndex(url, onLegacy, `(${q(legacy)})`);
+      const before = await shapeOf(url);
+      expect(before.columns).toContain(legacy);
+      expect(before.indexes).toContain(onLegacy);
+
+      const pushed = await pushAnsweringRename({
+        collections: {
+          [SLUG]: {
+            slug: SLUG,
+            tableName: TABLE,
+            fields: [...fields(true), json({ name: "payload" })],
+          },
+        },
+        singles: {},
+        components: {},
+      });
+
+      if (dialect === "sqlite") {
+        // SQLite stores JSON as text: the rename changes no type, and the index follows it.
+        expect(pushed.success, JSON.stringify(pushed)).toBe(true);
+        const after = await shapeOf(url);
+        expect(after.columns).toContain("payload");
+        expect(after.indexes).toContain(onLegacy);
+        return;
+      }
+      expect(pushed.success).toBe(false);
+      const said = pushed.success ? "" : pushed.error.message;
+      expect(said).toContain(onLegacy);
+      expect(said).toContain(`by changing the type of the column "${legacy}"`);
+      // Nothing ran: MySQL commits a rename as it runs, so a refusal after it would leave it.
+      expect(await shapeOf(url)).toEqual(before);
     }, 120_000);
 
     it("a push names the index where it asks whether the field was renamed, as dropping it takes the index", async () => {

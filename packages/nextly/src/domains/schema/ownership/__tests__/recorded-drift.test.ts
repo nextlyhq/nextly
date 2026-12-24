@@ -354,9 +354,9 @@ describe("withoutRecordedPluginElements, for an index that goes with the column 
   it.each<SupportedDialect>(["postgresql", "mysql", "sqlite"])(
     "keeps it where the same statements are in a file that is not the generator's text, on %s",
     dialect => {
-      expect(
-        judged(dialect, dropped(dialect), { generated: false })
-      ).toEqual(["plugin_title_idx"]);
+      expect(judged(dialect, dropped(dialect), { generated: false })).toEqual([
+        "plugin_title_idx",
+      ]);
     }
   );
 

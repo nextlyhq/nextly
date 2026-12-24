@@ -633,10 +633,7 @@ describe("keptThroughRenames", () => {
 
   it("keeps the index, on the column's new name, where the answers renamed its column", () => {
     const renamed = keptThroughRenames({
-      operations: [
-        dropIndex,
-        renameCode("integer", "integer"),
-      ],
+      operations: [dropIndex, renameCode("integer", "integer")],
       desired: renamedTo,
       owners: { rows, declaring: new Set(["app"]) },
       live: liveWithCode,
@@ -682,7 +679,7 @@ describe("keptThroughRenames", () => {
     expect(said).toContain(
       `change the index "idx_code" that the plugin "@t/gone" added to the table "${POSTS}" by changing the type of the column "code"`
     );
-    expect(said).toContain("renames to \"renamed\"");
+    expect(said).toContain('renames to "renamed"');
   });
 
   it("does not take a spelling of the same type for a type change", () => {

@@ -130,7 +130,9 @@ export function isGeneratedText(
   content: string,
   recordedHash: string | undefined
 ): boolean {
-  return recordedHash !== undefined && matchesMigrationHash(content, recordedHash);
+  return (
+    recordedHash !== undefined && matchesMigrationHash(content, recordedHash)
+  );
 }
 
 /**
@@ -271,7 +273,10 @@ export async function runFileHistories<
   runs: ReadonlySet<F>,
   snapshotOf: (
     name: string
-  ) => Promise<{ snapshot: NextlySchemaSnapshot; migrationHash?: string } | null>
+  ) => Promise<{
+    snapshot: NextlySchemaSnapshot;
+    migrationHash?: string;
+  } | null>
 ): Promise<Map<F, FileHistory>> {
   const histories = new Map<F, FileHistory>();
   let before: NextlySchemaSnapshot | null = null;
