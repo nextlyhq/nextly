@@ -1,6 +1,6 @@
 /**
  * The notice a schema change raises: one toast however many responses carry the change, saying the
- * editor's unsaved changes stay, which lets clicks through to the panel under it.
+ * editor can keep working, which lets clicks through to the panel under it.
  */
 import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,14 +27,14 @@ describe("announceSchemaRefresh", () => {
     expect(ids).toEqual(["schema-updated", "schema-updated", "schema-updated"]);
   });
 
-  it("says unsaved changes stay, and lets clicks through", () => {
+  it("says the editor can keep working, and lets clicks through", () => {
     announceSchemaRefresh(new QueryClient());
     const [message, options] = info.mock.calls[0] as [
       string,
       { style?: { pointerEvents?: unknown } },
     ];
     expect(message).toBe(SCHEMA_REFRESH_MESSAGE);
-    expect(message).toContain("unsaved changes stay");
+    expect(message).toContain("you can keep working");
     expect(options.style?.pointerEvents).toBe("none");
   });
 

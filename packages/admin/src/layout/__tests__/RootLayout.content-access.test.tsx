@@ -1,7 +1,7 @@
 /**
  * The layout's part in what the admin offers for each collection and Single:
  * it asks the server's answer again when the schema changes elsewhere, telling
- * the editor once that their unsaved changes stay, and it hands a content
+ * the editor once that they can keep working, and it hands a content
  * route's entity to the guard, which decides the route from that answer rather
  * than from a permission slug.
  *
@@ -134,7 +134,7 @@ describe("RootLayout and what the user may do with content", () => {
     );
   });
 
-  it("tells the editor once, for a burst of schema changes, that unsaved changes stay", async () => {
+  it("tells the editor once, for a burst of schema changes, that they can keep working", async () => {
     toastInfo.mockClear();
     renderAt({ routeType: "public" });
 
@@ -143,7 +143,7 @@ describe("RootLayout and what the user may do with content", () => {
 
     await waitFor(() => expect(toastInfo).toHaveBeenCalledTimes(2));
     for (const [message, options] of toastInfo.mock.calls) {
-      expect(message).toContain("unsaved changes stay");
+      expect(message).toContain("you can keep working");
       // One toast: the second replaces the first under the same id.
       expect(options).toMatchObject({ id: "schema-updated" });
     }

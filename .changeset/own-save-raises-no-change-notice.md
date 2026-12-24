@@ -29,4 +29,4 @@
 "@nextlyhq/plugin-accounts": patch
 ---
 
-An editor's own save no longer raises the "changed this document" notice when the lock's heartbeat answers before the save does. A schema change (a deploy, a code-first edit) now says once that unsaved changes stay, and its notice lets clicks through to the panel under it.
+An editor's own save no longer raises the "changed this document" notice when the lock's heartbeat answers before the save does. A schema change (a deploy, a code-first edit) now says once that the editor can keep working, and its notice lets clicks through to the panel under it.

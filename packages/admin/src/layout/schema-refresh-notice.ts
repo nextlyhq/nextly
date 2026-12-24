@@ -13,12 +13,12 @@ import type { QueryClient } from "@tanstack/react-query";
 import { invalidateContentCaches } from "../hooks/schema-change-invalidation";
 
 /**
- * Says the editor's work is safe, which it is: the refresh asks the content caches again, and an
- * editor's form keeps what is unsaved over a copy of the version it shows (`resetDecision`), with
- * access asked again in place so no open editor unmounts (`askAccessAgainInPlace`).
+ * Says the editor may keep working, and promises nothing about unsaved work: an editor's form keeps
+ * what is unsaved over a copy of the version it shows (`resetDecision`), but a change that takes the
+ * editor's access away closes the screen.
  */
 export const SCHEMA_REFRESH_MESSAGE =
-  "This site's setup was updated. Fresh settings are loading, and your unsaved changes stay as they are.";
+  "This site's setup was updated. Fresh settings are loading, and you can keep working.";
 
 /**
  * Tell the editor once, however many responses carry the change (one deploy can move the schema
@@ -29,7 +29,8 @@ export function announceSchemaRefresh(queryClient: QueryClient): void {
     // One toast: a repeat replaces it rather than stacking another.
     id: "schema-updated",
     // Never in the way: an editor's panels can sit under the corner it shows in, so a click
-    // passes through it to them, and it leaves on its own rather than staying while hovered.
+    // passes through it to them, and it leaves on its own rather than staying while hovered. It
+    // has no close button or action that this would make unreachable.
     style: { pointerEvents: "none" },
   });
   invalidateContentCaches(queryClient);
