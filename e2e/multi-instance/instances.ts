@@ -225,6 +225,11 @@ async function buildAndStart(
       path.join(appA, "nextly", "cached-read.cache-components.ts"),
       path.join(appA, "nextly", "cached-read.ts")
     );
+    // The `"use cache: remote"` read, in place of its uncached form.
+    copyFileSync(
+      path.join(appA, "lib", "remote-read.cache-components.ts"),
+      path.join(appA, "lib", "remote-read.ts")
+    );
   }
   const env: NodeJS.ProcessEnv = {
     ...process.env,
