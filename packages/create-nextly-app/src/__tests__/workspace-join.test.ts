@@ -6,7 +6,14 @@
  * directories, and through whole scaffolds with fake package managers.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -46,7 +53,9 @@ vi.mock("@nextlyhq/telemetry", async () =>
 let repo: string;
 
 beforeEach(async () => {
-  repo = await mkdtemp(join(tmpdir(), "nextly-join-"));
+  // Its real path, as a process started in it reports its folder (macOS's
+  // temporary folder is a link into /private).
+  repo = await realpath(await mkdtemp(join(tmpdir(), "nextly-join-")));
   // The repository's root bounds every walk, as in a real checkout.
   await mkdir(join(repo, ".git"));
   ui.reset();
