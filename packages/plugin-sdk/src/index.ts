@@ -1771,6 +1771,23 @@ export {
 export { noticeReaderFor } from "nextly";
 
 /**
+ * `withRenamedNoticeKind(plugin, declaredSlug, kindFor)` — `plugin`, whose
+ * `.rename()` also replaces its notice kind (matched by key) with
+ * `kindFor(servedSlug)`, the kind built for the slug the collection named
+ * `declaredSlug` is served under. Core checks a kind's audience against the
+ * renamed collections when the site starts, so a kind still naming the
+ * declared slug would stop a renamed site; the served slug is read by the
+ * same lookup core uses for every other renamed contribution. `kindFor`
+ * should answer the same kind for the same slug.
+ *
+ * This export is intended to be stable: its name, its parameters and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { withRenamedNoticeKind } from "nextly";
+
+/**
  * @experimental `defineSuperAdminEmail(declaration)` — declare one email the
  * plugin may send the site's owners (its super admins), and list it in
  * `contributes.superAdminEmails`: its `event`, what happened (`label`), why

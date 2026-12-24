@@ -26,6 +26,7 @@ import {
   type PluginContext,
   type PluginDefinition,
   type PluginRouteIdentity,
+  withRenamedNoticeKind,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
@@ -205,46 +206,15 @@ export async function reportBindingsToFix(
 }
 
 /**
- * The name `.rename()` gave one of the plugin's declared collections, as core
- * reads it: the map's own entry for that slug, or the slug unchanged.
- */
-function renamedSlug(
-  renameMap: Readonly<Record<string, string>> | undefined,
-  declared: string
-): string {
-  const map = renameMap ?? {};
-  return Object.prototype.hasOwnProperty.call(map, declared)
-    ? (map[declared] ?? declared)
-    : declared;
-}
-
-/**
  * `plugin`, whose `.rename()` also renames the pages collection its alert is
- * addressed by. Core takes a kind's audience as written and checks it
- * against the renamed collections at startup, so a kind still naming the
- * declared collection would stop a renamed site from starting.
+ * addressed by: the plugin SDK's `withRenamedNoticeKind`, with this alert's
+ * kind for the served slug.
  */
 export function withRenamedBindingsAlert<P extends PluginDefinition>(
   plugin: P,
   visible: BindingsVisibleTo
 ): P {
-  const rename = plugin.rename;
-  if (rename === undefined) return plugin;
-  return {
-    ...plugin,
-    rename: map => {
-      const renamed = rename(map);
-      const kind = bindingsToFixKind(
-        visible,
-        renamedSlug(renamed.renameMap, PAGES_SLUG)
-      );
-      const notices = (renamed.contributes?.notices ?? []).map(each =>
-        each.key === BINDINGS_TO_FIX_KIND_KEY ? kind : each
-      );
-      return withRenamedBindingsAlert(
-        { ...renamed, contributes: { ...renamed.contributes, notices } },
-        visible
-      );
-    },
-  };
+  return withRenamedNoticeKind(plugin, PAGES_SLUG, slug =>
+    bindingsToFixKind(visible, slug)
+  );
 }

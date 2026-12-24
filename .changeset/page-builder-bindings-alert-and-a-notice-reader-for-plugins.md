@@ -48,3 +48,8 @@ A plugin's alert may also ask core to open it again when the same problem
 comes back after it was fixed: `ctx.notices.record` takes an optional
 `onRepeat: "reopen"` for an alert (experimental, like the rest of
 `ctx.notices`).
+
+A plugin whose notice kind names one of its collections can keep it addressed
+through a host's `.rename()` with `withRenamedNoticeKind` from
+`@nextlyhq/plugin-sdk`, which the Page Builder and the Form Builder now both
+use; it is meant to be stable.

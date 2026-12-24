@@ -638,6 +638,57 @@ It carries what the stored account carries, as core's own notices do, so a claim
 session's sign-in adds is not there. `noticeReaderFor` is meant to be stable: its name, parameter and
 answer change only with a major version.
 
+### Following a renamed collection
+
+A kind's audience names one of the plugin's collections, and a host may rename it with
+`.rename()`. The site checks each audience against the collections as renamed, so wrap the plugin
+with `withRenamedNoticeKind` from `@nextlyhq/plugin-sdk`: give it the collection's declared slug
+and a function that builds the kind for the slug it is served under. Each rename puts that kind in
+place of the one with the same key. Answer the same kind for the same slug, as the plugin records
+with the kind it declared.
+
+```ts
+import {
+  defineNoticeKind,
+  definePlugin,
+  type NoticeKind,
+  withRenamedNoticeKind,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
+
+// One kind per served slug, its audience naming that slug.
+const kinds = new Map<string, NoticeKind>();
+function failingFor(slug: string): NoticeKind {
+  const held = kinds.get(slug);
+  if (held) return held;
+  const kind = defineNoticeKind({
+    key: "acme-billing.payments-failing",
+    intent: "operational",
+    label: "Payments failing",
+    subjectType: "gateway",
+    data: z.object({ gateway: z.string() }),
+    render: data => ({ title: `Payments through ${data.gateway} are failing` }),
+    audience: { action: "update", resource: slug },
+  });
+  kinds.set(slug, kind);
+  return kind;
+}
+
+export const billing = withRenamedNoticeKind(
+  definePlugin({
+    name: "@acme/billing",
+    version: "1.0.0",
+    nextly: ">=0.0.2",
+    contributes: { notices: [failingFor("invoices")] },
+  }),
+  "invoices",
+  failingFor
+);
+```
+
+`withRenamedNoticeKind` is meant to be stable: its name, parameters and answer change only with a
+major version.
+
 The site refuses to start, naming the plugin and the kind, when a plugin declares a kind with any
 other intent (`promotional` included), a key that doesn't start with the plugin's slug and a dot
 (`acme-billing.` for `@acme/billing`) or that uses one of core's namespaces, a key declared twice,

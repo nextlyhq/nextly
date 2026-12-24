@@ -1253,6 +1253,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "upload (value)",
   "validateFieldValues (value)",
   "widgetChartColour (value)",
+  "withRenamedNoticeKind (value)",
   "withSiteRootsRead (value)",
 ]
 `;
