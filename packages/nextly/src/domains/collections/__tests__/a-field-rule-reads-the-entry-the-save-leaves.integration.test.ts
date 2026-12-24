@@ -69,6 +69,12 @@ const badgeRule = ({ data }: { data?: Record<string, unknown> }) =>
 /** Anyone but the editor. */
 const notTheEditor = ({ user }: { user?: unknown }) =>
   (user as { id?: unknown } | undefined)?.id !== EDITOR;
+/** `token` may change only while `meta`'s label is "changed": a rule reading a group's row. */
+const tokenRule = ({ data }: { data?: Record<string, unknown> }) =>
+  (data?.meta as Record<string, unknown> | undefined)?.label === "changed";
+/** `remark` may change only while the shared lock is not "fixed". */
+const remarkRule = ({ data }: { data?: Record<string, unknown> }) =>
+  data?.lock !== "fixed";
 /** The other tier: what a read hook shows of a stored one, on the collection that shows it so. */
 const flipped = (value: unknown) =>
   value === "fixed" ? "open" : value === "open" ? "fixed" : value;
@@ -92,7 +98,7 @@ const SHOWN = "rle_shown";
 /** The page shape with a stage the editor may not change and a memo it guards. */
 const STAGED = "rle_staged";
 /** Singles are one document each, so every case gets one of its own. */
-const SINGLE_CASES = 64;
+const SINGLE_CASES = 72;
 const HIDDEN_SINGLE_CASES = 4;
 const SHOWN_SINGLE_CASES = 2;
 const shownSingle = (slot: number) => `rle_shown_home${slot}`;
@@ -163,6 +169,11 @@ const shape = (
       name: "holder",
       fields: [fieldGroup({ name: "piece", component: INNER })],
     }),
+    // A token guarded by meta's label, a lock every language shares, and a translated remark
+    // guarded by the lock.
+    text({ name: "token", access: { update: tokenRule } }),
+    text({ name: "lock", localized: false }),
+    text({ name: "remark", access: { update: remarkRule } }),
     // A group allowed only by an "open" rank, as a whole.
     group({
       name: "panel",
@@ -1426,6 +1437,89 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         // instance as sent first: refused there, it is not taken back (the stricter answer).
         expect(inner.seal).toBe(
           sends === "the other mark" ? "first" : expected(mark)
+        );
+      }
+    );
+
+    // A rule at the top reads a group's row as the save leaves it: a label refused in the row
+    // stays as the row holds it, so a token allowed only by the changed label is refused with it.
+    it.each(HOLDERS.flatMap(what => TIERS.map(tier => ({ what, tier }))))(
+      "judges a token on German's meta row whose stored $tier tier decides its label, in $what",
+      async ({ what, tier }) => {
+        const { path } = await liveInAll(what, allAt("open"));
+        // Each language's row written while its tier allows the label, then German's tier set to
+        // `tier` and the other languages' to the other one.
+        for (const locale of LOCALES) {
+          for (const rowTier of ["open", locale === "de" ? tier : flip(tier)]) {
+            await by.ok(
+              by.save(path, locale, {
+                meta: { tier: rowTier, label: "first" },
+                status: "published",
+              })
+            );
+          }
+        }
+        await editor.ok(
+          editor.save(path, "de", {
+            meta: { label: "changed" },
+            token: "changed",
+            status: "published",
+          })
+        );
+        const german = await by.read(path, "de");
+        expect((german.meta as Doc).label).toBe(expected(tier));
+        expect(german.token ?? null).toBe(tier === "open" ? "changed" : null);
+        for (const locale of ["en", "fr"] as const) {
+          const read = await by.read(path, locale);
+          expect((read.meta as Doc).label).toBe("first");
+          expect(read.token ?? null).toBeNull();
+        }
+      }
+    );
+
+    // A rewrite of a held copy reads it as a held save in its language does: the live document
+    // with every part of the held change laid over it, the shared part included.
+    it.each(HOLDERS.flatMap(what => TIERS.map(held => ({ what, held }))))(
+      "reads the held $held lock on a rewrite of $what's held German remark, the live lock fixed",
+      async ({ what, held }) => {
+        const at = await liveInAll(what, allAt("open"));
+        // The remark live and held in German while no lock refuses it, then the lock live as
+        // "fixed" and held in German as `held`: in the shared part where each language keeps its
+        // own part, in German's held change where it keeps the whole document.
+        await by.ok(
+          by.save(at.path, "de", { remark: "first", status: "published" })
+        );
+        await by.ok(by.save(at.path, "de", { remark: "held" }));
+        await by.ok(
+          by.save(at.path, "en", { lock: "fixed", status: "published" })
+        );
+        await by.ok(by.save(at.path, "de", { lock: held }));
+        const asked = {
+          field: "remark",
+          locale: "de",
+          expectedVersion: String((await by.read(at.path, "de"))._rev),
+          // The held copy alone: the live remark stays as it is.
+          set: {
+            from: (current: unknown, copy: { form: string }) =>
+              copy.form === "draft" ? "changed" : current,
+          },
+          reason: "Reworded",
+          overrideAccess: false,
+          user: EDITOR_CONTEXT.user,
+        };
+        const rewrite =
+          what === "an entry"
+            ? t.nextly.rewriteField({
+                collection: at.slug,
+                id: at.id as string,
+                ...asked,
+              } as never)
+            : t.nextly.rewriteField({ single: at.slug, ...asked } as never);
+        if (held === "open") await rewrite;
+        else await expect(rewrite).rejects.toThrow();
+        expect(await liveOf(at.path, "de", "remark")).toBe("first");
+        expect(await heldOf(at.path, "de", "remark")).toBe(
+          held === "open" ? "changed" : "held"
         );
       }
     );

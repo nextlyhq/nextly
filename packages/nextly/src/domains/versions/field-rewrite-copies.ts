@@ -252,22 +252,28 @@ export interface RewriteDocuments {
   /**
    * A copy's own document, as it stands without the rewrite, which the copy's field rules read
    * its new value over (`refuseRewriteKeptByFieldRules`'s `standing`): the live document for the
-   * live copy, and for a draft its held change laid over the live document in its language (the
-   * live copy's, for a draft kept under no language), as a save of that draft reads it.
+   * live copy, and for a draft the document as a held save in its language reads it, with every
+   * part of the held change laid over the live document there.
    */
   standing: (copy: FieldRewriteCopy) => Promise<Record<string, unknown>>;
 }
 
 /**
- * {@link RewriteDocuments} for `decided`, with `live` the live copy's document and `read` each
- * language's. A shared field's copies (`translatedIn` null, under `localization`) are judged in
- * the default language, whose document carries its translated values: the live copy over that
- * language's live document, and a draft kept under no language over it too.
+ * {@link RewriteDocuments}, with `live` the live copy's document, `read` each language's, and
+ * `editorsView` a language's live document as its editors are shown it: the view a held save in
+ * that language reads (`withPendingChange`, which lays the shared part and the language's own
+ * where each is kept apart). A shared field's copies (`translatedIn` null, under `localization`)
+ * are judged in the default language, whose document carries its translated values: the live
+ * copy over that language's live document, and a draft kept under no language as that language's
+ * editors are shown it.
  */
 export function rewriteDocuments(args: {
-  decided: RewriteCopiesDecided;
   live: Record<string, unknown>;
   read: (locale: string) => Promise<Record<string, unknown>>;
+  editorsView: (
+    locale: string | null,
+    live: Record<string, unknown>
+  ) => Promise<Record<string, unknown>>;
   /** The language a translated field is rewritten in; null for a shared field. */
   translatedIn: string | null;
   /** The content's languages, when it has several. */
@@ -287,12 +293,9 @@ export function rewriteDocuments(args: {
     liveIn,
     standing: async copy => {
       if (copy.form === "live") return own();
-      const slot = args.decided.drafts.find(
-        draft => draft.slot.locale === copy.locale
-      )?.slot;
-      const base =
-        copy.locale === null ? await own() : await liveIn(copy.locale);
-      return { ...base, ...slot?.snapshot };
+      return copy.locale === null
+        ? args.editorsView(sharedIn ?? null, await own())
+        : args.editorsView(copy.locale, await liveIn(copy.locale));
     },
   };
 }

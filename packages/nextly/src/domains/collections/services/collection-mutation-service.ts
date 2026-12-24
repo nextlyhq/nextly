@@ -7346,12 +7346,21 @@ export class CollectionMutationService extends BaseService {
     // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`. Each
     // copy's own rules read it over its own document (`rewriteDocuments`).
     const documents = rewriteDocuments({
-      decided,
       live: liveBefore.document,
       translatedIn,
       localization: this.localization,
       read: locale =>
         this.rewriteLiveDocument(tx, args, locale).then(live => live.document),
+      editorsView: (locale, live) =>
+        this.asItsEditorsSeeIt({
+          stored: live,
+          storedId: args.params.entryId,
+          collectionName: args.params.collectionName,
+          fields: args.fields,
+          params: { locale: locale ?? undefined },
+          executor: tx.getDrizzle(),
+          tx,
+        }),
     });
     let keys: ReturnType<typeof partKeysOf> | undefined;
     await judgeRewriteCopies(decided, (copy, value, current) =>

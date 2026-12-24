@@ -269,6 +269,75 @@ describe("a refused value never lets another field through", () => {
   });
 });
 
+describe("a rule reads its nested rows as the write leaves them", () => {
+  /**
+   * The writer may not change a row's `tier`; a row's `label` may change only while the row's tier
+   * is not "fixed"; and the top-level `token` only while `meta`'s label is "new".
+   */
+  function registerRowRules(): void {
+    const rowFields = [
+      { name: "tier", access: { update: () => false } },
+      {
+        name: "label",
+        access: {
+          update: ({ data }: { data?: Doc }) => data?.tier !== "fixed",
+        },
+      },
+    ];
+    registerFieldFunctions("collection", "pages", [
+      { name: "meta", fields: rowFields },
+      { name: "lines", fields: rowFields },
+      {
+        name: "token",
+        access: {
+          update: ({ data }: { data?: Doc }) =>
+            (data?.meta as Doc | undefined)?.label === "new",
+        },
+      },
+    ]);
+  }
+
+  it.each([
+    ["fixed", {}],
+    ["open", { token: "new" }],
+  ] as const)(
+    "judges a top-level rule on a group row whose stored %s tier decides its label",
+    async (tier, kept) => {
+      registerRowRules();
+      const data: Doc = {
+        meta: { tier: "open", label: "new" },
+        token: "new",
+      };
+      await update(data, { meta: { tier, label: "old" }, token: "old" });
+      // The row's label is refused where its stored tier is "fixed", so it stays "old" and the
+      // token's rule refuses the entry the write leaves.
+      expect(data).toEqual({
+        meta: tier === "fixed" ? {} : { label: "new" },
+        ...kept,
+      });
+    }
+  );
+
+  it.each(["fixed", "open"] as const)(
+    "pairs a row sent with an id with the stored row at its place where no stored row has one, stored %s",
+    async tier => {
+      registerRowRules();
+      // Rows stored before rows were given ids: the row sent at a place is the row stored there.
+      const data: Doc = {
+        lines: [{ id: "client-id", tier: "open", label: "new" }],
+      };
+      await update(data, { lines: [{ tier, label: "old" }] });
+      expect(data).toEqual({
+        lines: [
+          tier === "fixed"
+            ? { id: "client-id" }
+            : { id: "client-id", label: "new" },
+        ],
+      });
+    }
+  );
+});
+
 describe("ruleEntryAfterWrite", () => {
   it("lays the write over the stored entry, field by field", () => {
     expect(

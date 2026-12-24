@@ -1258,6 +1258,8 @@ export class SingleMutationService extends BaseService {
     singleMeta: DynamicSingleRecord;
     stored: Record<string, unknown>;
     locale: string | undefined;
+    /** The transaction to read the held change on, where the caller holds one. */
+    tx?: TransactionContext;
   }): Promise<Record<string, unknown>> {
     const { singleMeta, stored } = args;
     const fields = singleMeta.fields ?? [];
@@ -1280,7 +1282,7 @@ export class SingleMutationService extends BaseService {
         : undefined;
     const seen = overlay?.overlay
       ? await withPendingChange(
-          new VersionsRepository(this.adapter),
+          new VersionsRepository(args.tx ?? this.adapter),
           {
             scopeKind: "single",
             scopeSlug: args.slug,
@@ -10622,7 +10624,6 @@ export class SingleMutationService extends BaseService {
     // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`. Each
     // copy's own rules read it over its own document (`rewriteDocuments`).
     const documents = rewriteDocuments({
-      decided,
       live: liveBefore.document,
       translatedIn,
       localization: this.localization,
@@ -10632,6 +10633,14 @@ export class SingleMutationService extends BaseService {
           { ...args, translatedIn: locale },
           entryId
         ).then(live => live.document),
+      editorsView: (locale, live) =>
+        this.asItsEditorsSeeIt({
+          slug,
+          singleMeta,
+          stored: { ...live, id: entryId },
+          locale: locale ?? undefined,
+          tx,
+        }),
     });
     await judgeRewriteCopies(decided, (copy, value, current) =>
       judgeRewrittenCopy({

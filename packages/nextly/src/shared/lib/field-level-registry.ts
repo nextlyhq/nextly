@@ -66,6 +66,7 @@ import type { AccessRuleContext, AccessRuleTarget } from "../types/access";
 
 import { detachData } from "./detach";
 import type { ValidatableField } from "./entry-validation";
+import { pairRowsById, storedIndexOf } from "./row-pairing";
 import { ruleEntryAfterWrite } from "./rule-documents";
 
 type MaybePromise<T> = T | Promise<T>;
@@ -494,16 +495,16 @@ function attachValidators(
  * are skipped (they carry no nested fields to process).
  */
 function nestedRows(value: unknown): Record<string, unknown>[] {
-  if (Array.isArray(value)) {
-    return value.filter(
-      (row): row is Record<string, unknown> =>
-        row !== null && typeof row === "object" && !Array.isArray(row)
-    );
-  }
+  if (Array.isArray(value)) return value.filter(isNestedRow);
   if (value !== null && typeof value === "object") {
     return [value as Record<string, unknown>];
   }
   return [];
+}
+
+/** Whether a repeater's entry is a row, an object carrying nested fields. */
+function isNestedRow(row: unknown): row is Record<string, unknown> {
+  return row !== null && typeof row === "object" && !Array.isArray(row);
 }
 
 /**
@@ -815,7 +816,7 @@ export async function readableWithoutEntry(
  * reads a sibling field's value can't flip from deny to allow purely
  * because an earlier-registered field was already deleted (registration
  * order must not change the outcome). Denied fields are removed only after
- * all rules at the level have run. Nested containers recurse first.
+ * all rules at the level have run.
  *
  * Each rule reads the level as the write leaves it (`levelAsWritten`). At the
  * top level, written field by field over the stored entry where the caller
@@ -823,47 +824,51 @@ export async function readableWithoutEntry(
  * read as sent, a refused child at the value the stored row holds (the row the
  * container holds at its place) or absent where none is held.
  *
+ * Nested rows are judged first, each on its own row, and the level's rules read
+ * each row as it leaves them (`applyNestedWriteAccess`): a child refused there
+ * is at the value its stored row holds, so no field here is allowed by a value
+ * the write does not keep. A nested rule reads only its row, so nothing refused
+ * here changes what a row's rules decided.
+ *
  * A refused field is not written, so the rules are asked again with every
  * refused field as the write leaves it, and each further field they refuse is
- * refused too, until a pass refuses nothing more (`refuseUntilSettled`).
+ * refused too, until a pass refuses nothing more (`refusedUntilSettled`).
  * Refusals only grow, so it ends, and every field the write keeps is allowed
  * on the document as written; where rules turn on each other's verdicts, the
  * answer errs on refusing.
+ *
+ * Answers the level as the write leaves it, for the level holding it, or
+ * undefined where the write leaves it as sent.
  */
 async function applyWriteAccessRec(
   data: Record<string, unknown>,
   fns: Record<string, FieldFunctions>,
   level: WriteLevel
-): Promise<void> {
-  const { operation, ctx } = level;
-  // Taken BEFORE the recursion below, which rewrites nested containers in
-  // place as it redacts them: a rule at this level that reads into a nested
-  // value must see what the level held when it was entered, not what an
-  // earlier-registered field's recursion left behind. Skipped entirely when no
-  // rule at this level will run.
-  const sent = levelHasAccessCallback(fns, operation)
-    ? detachData(data)
-    : undefined;
-  const judged = (name: string) => name in data || removesStored(level, name);
-  const denied = new Set<string>();
-  const snapshot = sent ? levelAsWritten(level, sent, denied) : undefined;
+): Promise<Record<string, unknown> | undefined> {
+  const rows: Record<string, unknown> = {};
   for (const [name, entry] of Object.entries(fns)) {
-    if (!judged(name)) continue;
-    if (entry.fields && name in data) {
-      await applyNestedWriteAccess(
-        data[name],
-        entry.fields,
-        level,
-        level.stored?.[name]
-      );
-    }
-    const fn = entry.access?.[operation];
-    if (fn && !(await fieldRuleAllows(fn, operation, ctx, snapshot, name))) {
-      denied.add(name);
-    }
+    if (!entry.fields || !(name in data)) continue;
+    const left = await applyNestedWriteAccess(
+      data[name],
+      entry.fields,
+      level,
+      level.stored?.[name]
+    );
+    if (left !== undefined) rows[name] = left;
   }
-  if (sent) await refuseUntilSettled(fns, level, { sent, judged, denied });
+  const rowsChanged = Object.keys(rows).length > 0;
+  if (!levelHasAccessCallback(fns, level.operation)) {
+    return rowsChanged ? { ...data, ...rows } : undefined;
+  }
+  // Taken AFTER the rows are judged, with each as the write leaves it in place of the row the
+  // recursion redacted in place, and detached, so nothing a rule does reaches the write.
+  const sent = detachData({ ...data, ...rows });
+  const judged = (name: string) => name in data || removesStored(level, name);
+  const denied = await refusedUntilSettled(fns, level, { sent, judged });
   for (const name of denied) delete data[name];
+  return denied.size > 0 || rowsChanged
+    ? levelAsWritten({ ...level, asStored: undefined }, sent, denied)
+    : undefined;
 }
 
 /** How one level of a write is written, which its rules read it as. */
@@ -916,59 +921,70 @@ function levelAsWritten(
 
 /**
  * Each row of a nested container judged as written whole, over the row the
- * stored container holds at its place (`storedRowsFor`).
+ * stored container holds at its place (`storedRowsFor`). Answers the container
+ * as the write leaves it, each row as its rules leave it, or undefined where
+ * every row is left as sent.
  */
 async function applyNestedWriteAccess(
   value: unknown,
   fields: Record<string, FieldFunctions>,
   level: WriteLevel,
   storedValue: unknown
-): Promise<void> {
+): Promise<unknown> {
   const rows = nestedRows(value);
   const storedRows = storedRowsFor(rows, storedValue);
+  const left: (Record<string, unknown> | undefined)[] = [];
   for (const [at, row] of rows.entries()) {
-    await applyWriteAccessRec(row, fields, {
-      operation: level.operation,
-      ctx: level.ctx,
-      stored: storedRows[at],
-      fieldByField: false,
-    });
+    left.push(
+      await applyWriteAccessRec(row, fields, {
+        operation: level.operation,
+        ctx: level.ctx,
+        stored: storedRows[at],
+        fieldByField: false,
+      })
+    );
   }
+  if (left.every(row => row === undefined)) return undefined;
+  if (!Array.isArray(value)) return left[0];
+  let at = 0;
+  return value.map(row => (isNestedRow(row) ? (left[at++] ?? row) : row));
 }
 
 /**
- * The level's rules asked again, with every refused field as the write leaves
- * it, while a pass refuses a further field: refusals only grow, so it ends.
+ * The fields the level's rules refuse: asked on the level as the write leaves
+ * it, then again with every refused field as the write leaves it, while a pass
+ * refuses a further field. Refusals only grow, so it ends.
  */
-async function refuseUntilSettled(
+async function refusedUntilSettled(
   fns: Record<string, FieldFunctions>,
   level: WriteLevel,
   pass: {
     sent: Record<string, unknown>;
     judged: (name: string) => boolean;
-    denied: Set<string>;
   }
-): Promise<void> {
+): Promise<Set<string>> {
   const { operation, ctx } = level;
-  const { sent, judged, denied } = pass;
-  for (let refusedLastPass = denied.size; refusedLastPass > 0; ) {
-    const again = levelAsWritten(level, sent, denied);
+  const denied = new Set<string>();
+  for (let refusedLastPass = -1; refusedLastPass !== 0; ) {
+    const asWritten = levelAsWritten(level, pass.sent, denied);
     refusedLastPass = 0;
     for (const [name, entry] of Object.entries(fns)) {
       const fn = entry.access?.[operation];
-      if (!fn || !judged(name) || denied.has(name)) continue;
-      if (!(await fieldRuleAllows(fn, operation, ctx, again, name))) {
+      if (!fn || !pass.judged(name) || denied.has(name)) continue;
+      if (!(await fieldRuleAllows(fn, operation, ctx, asWritten, name))) {
         denied.add(name);
         refusedLastPass += 1;
       }
     }
   }
+  return denied;
 }
 
 /**
  * The row a stored container holds at each place `rows` are sent in, as the
- * write pairs them: by id where rows carry one, else by position; a group's
- * one row is its stored value. Undefined where it holds none.
+ * write pairs them (`pairRowsById`, the pairing the save restores refused
+ * values by); a group's one row is its stored value. Undefined where it holds
+ * none.
  */
 function storedRowsFor(
   rows: readonly Record<string, unknown>[],
@@ -980,15 +996,10 @@ function storedRowsFor(
   if (!Array.isArray(parsedContainer(storedValue))) {
     return rows.map((_, at) => (at === 0 ? storedRows[0] : undefined));
   }
-  const byId = new Map<string, Record<string, unknown>>();
-  for (const row of storedRows) {
-    const id = typeof row.id === "string" && row.id !== "" ? row.id : undefined;
-    if (id !== undefined) byId.set(id, row);
-  }
-  return rows.map((row, at) => {
-    const id = typeof row.id === "string" && row.id !== "" ? row.id : undefined;
-    if (id !== undefined) return byId.get(id);
-    return byId.size === 0 ? storedRows[at] : undefined;
+  const storedAt = storedIndexOf(pairRowsById(storedRows, rows));
+  return rows.map((_, at) => {
+    const index = storedAt(at);
+    return index === undefined ? undefined : storedRows[index];
   });
 }
 
