@@ -4,17 +4,18 @@
  * the dispatcher path (which templates actually mount via
  * `createDynamicHandlers`) must not leave the same listing unauthenticated —
  * otherwise anonymous callers could still enumerate component schemas.
+ *
+ * The router has no public tier any longer: the routes answered with no credential (the auth
+ * routes) are answered by the auth router before it, and its `isPublicEndpoint` answered for
+ * those alone, under a service name no parser produced. With it removed, so are this file's
+ * checks that the component routes and the retired `forms` service were not in that tier, and
+ * that registering was: no route can be in a tier that does not exist.
  */
 import { describe, expect, it } from "vitest";
 
-import { isPublicEndpoint, requiresAuthOnly } from "../route-parser";
+import { requiresAuthOnly } from "../route-parser";
 
 describe("component route auth tier", () => {
-  it("does not expose component listing or retrieval as public endpoints", () => {
-    expect(isPublicEndpoint("field-groups", "listComponents")).toBe(false);
-    expect(isPublicEndpoint("field-groups", "getComponent")).toBe(false);
-  });
-
   it("requires authentication (no specific permission) to list components", () => {
     // Same class as listCollections/listSingles/getComponent: any signed-in
     // user may read builder-surface metadata; the palette needs it.
@@ -40,22 +41,7 @@ describe("component route auth tier", () => {
       // describes. Its verb is GET, which is exactly why leaving it out would be easy.
       "previewComponentReconcile",
     ]) {
-      expect(isPublicEndpoint("field-groups", method)).toBe(false);
       expect(requiresAuthOnly("field-groups", method)).toBe(false);
     }
-  });
-
-  it("keeps genuinely public endpoints public", () => {
-    // Regression guard: the change must not tighten unrelated public routes.
-    expect(isPublicEndpoint("auth", "register")).toBe(true);
-  });
-
-  it("no longer answers for forms, which the core does not serve", () => {
-    // `forms` was public here because the core once served the form builder's
-    // endpoints. The plugin serves them now, at the same addresses, and decides
-    // their auth itself through `public: true` on the routes it contributes.
-    // Left behind, this would grant an unauthenticated tier to a service name
-    // the parser can no longer produce.
-    expect(isPublicEndpoint("forms", "submit")).toBe(false);
   });
 });

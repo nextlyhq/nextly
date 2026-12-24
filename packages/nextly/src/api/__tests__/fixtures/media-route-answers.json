@@ -1,0 +1,6600 @@
+[
+  {
+    "method": "GET",
+    "path": [],
+    "route": {
+      "type": "list-media"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "bulk",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["bulk", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "bulk"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["contents"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "contents",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["contents", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "contents"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["copy"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "copy",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["copy", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "copy"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["counts"],
+    "route": {
+      "type": "media-counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "counts",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["counts", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "counts"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "bulk", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/bulk/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "contents", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/contents/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "copy", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/copy/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "counts", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/counts/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "deletions", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/deletions/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "file", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/file/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "folders", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/folders/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "move", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/move/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "raw", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/raw/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "replace", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/replace/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "root", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/root/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "undo", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/undo/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "usage", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/usage/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "x", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/x/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "7", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/7/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "bulk"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/bulk"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "contents"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/contents"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "copy"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/copy"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "counts"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/counts"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "deletions"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/deletions"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "file"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/file"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "folders"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/folders"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "move"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/move"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "raw"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/raw"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "replace"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/replace"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "root"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/root"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "undo"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/undo"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "usage"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/usage"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "x"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/x"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "7"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/7"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "constructor", "constructor"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/constructor/constructor"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["folders"],
+    "route": {
+      "type": "list-folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "bulk"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "bulk", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "contents"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "contents", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "copy"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "copy", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "counts"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "counts", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "deletions"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "deletions", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "file"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "file", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "folders"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "folders", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "move"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "move", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "raw"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "raw", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "replace"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "replace", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "root"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "root", "contents"],
+    "route": {
+      "type": "get-root-contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "undo"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "undo", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "usage"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "usage", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "x"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "x", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "7"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "7", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "constructor"],
+    "route": {
+      "type": "get-folder",
+      "folderId": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "constructor", "contents"],
+    "route": {
+      "type": "get-folder-contents",
+      "folderId": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "move",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["move", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "move"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["raw"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "raw",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["raw", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "raw"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["replace"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "replace",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["replace", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "replace"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["root"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "root",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["root", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "root"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["undo"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "undo",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["undo", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "undo"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["usage"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "usage",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["usage", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "usage"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["x"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "x",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["x", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "x"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["7"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "7",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["7", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "7"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["constructor"],
+    "route": {
+      "type": "get-media",
+      "mediaId": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "bulk"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "bulk"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "contents"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "copy"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "copy"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "counts"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "counts"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "deletions"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "deletions"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "file"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "file"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "folders"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "folders"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "move"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "move"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "raw"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "raw"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "replace"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "replace"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "root"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "root"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "undo"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "undo"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "usage"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "usage"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "x"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "x"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "7"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "7"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "copy", "constructor"],
+    "route": {
+      "type": "serve-media-copy",
+      "mediaId": "constructor",
+      "width": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "raw"],
+    "route": {
+      "type": "serve-media-bytes",
+      "mediaId": "constructor"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "GET",
+    "path": ["constructor", "usage"],
+    "route": {
+      "type": "media-usage",
+      "mediaId": "constructor"
+    },
+    "action": "read",
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "uploads", "2026", "12", "photo.jpg"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/uploads/2026/12/photo.jpg"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["file", "uploads", "a b", "c%d.png"],
+    "route": {
+      "type": "serve-stored-file",
+      "address": "/uploads/a%20b/c%25d.png"
+    },
+    "action": null,
+    "publicMount": false
+  },
+  {
+    "method": "GET",
+    "path": ["folders", "root", "contents", "x"],
+    "route": {
+      "type": "get-root-contents"
+    },
+    "action": "read",
+    "publicMount": true
+  },
+  {
+    "method": "POST",
+    "path": [],
+    "route": {
+      "type": "upload-media"
+    },
+    "action": "create",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["bulk", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "bulk"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["contents", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "contents"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["copy", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "copy"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["counts", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "counts"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["deletions"],
+    "route": {
+      "type": "delete-media-later"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["deletions", "undo"],
+    "route": {
+      "type": "undo-delete-media"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["folders"],
+    "route": {
+      "type": "create-folder"
+    },
+    "action": "create",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["move", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "move"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["raw", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "raw"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["replace", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "replace"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["root", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "root"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["undo", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "undo"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["usage", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "usage"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["x", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "x"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["7", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "7"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "POST",
+    "path": ["constructor", "replace"],
+    "route": {
+      "type": "replace-media",
+      "mediaId": "constructor"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["bulk", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "bulk"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["contents"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "contents"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["contents", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "contents"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["copy"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "copy"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["copy", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "copy"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["counts", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "counts"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "bulk"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "bulk"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "contents"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "contents"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "copy"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "copy"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "counts"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "counts"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "deletions"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "deletions"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "file"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "file"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "folders"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "folders"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "move"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "move"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "raw"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "raw"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "replace"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "replace"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "root"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "root"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "undo"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "undo"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "usage"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "usage"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "x"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "x"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "7"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "7"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["folders", "constructor"],
+    "route": {
+      "type": "update-folder",
+      "folderId": "constructor"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["move"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "move"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["move", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "move"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["raw"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "raw"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["raw", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "raw"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["replace"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "replace"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["replace", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "replace"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["root"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "root"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["root", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "root"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["undo"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "undo"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["undo", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "undo"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["usage"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "usage"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["usage", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "usage"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["x"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "x"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["x", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "x"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["7"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "7"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["7", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "7"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["constructor"],
+    "route": {
+      "type": "update-media",
+      "mediaId": "constructor"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "PATCH",
+    "path": ["constructor", "move"],
+    "route": {
+      "type": "move-media",
+      "mediaId": "constructor"
+    },
+    "action": "update",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["bulk"],
+    "route": {
+      "type": "bulk-delete-media"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["contents"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "contents"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["copy"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "copy"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "bulk"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "bulk"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "contents"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "contents"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "copy"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "copy"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "counts"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "counts"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "deletions"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "deletions"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "file"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "file"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "folders"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "folders"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "move"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "move"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "raw"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "raw"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "replace"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "replace"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "root"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "root"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "undo"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "undo"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "usage"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "usage"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "x"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "x"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "7"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "7"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["folders", "constructor"],
+    "route": {
+      "type": "delete-folder",
+      "folderId": "constructor"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["move"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "move"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["raw"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "raw"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["replace"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "replace"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["root"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "root"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["undo"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "undo"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["usage"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "usage"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["x"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "x"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["7"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "7"
+    },
+    "action": "delete",
+    "publicMount": false
+  },
+  {
+    "method": "DELETE",
+    "path": ["constructor"],
+    "route": {
+      "type": "delete-media",
+      "mediaId": "constructor"
+    },
+    "action": "delete",
+    "publicMount": false
+  }
+]

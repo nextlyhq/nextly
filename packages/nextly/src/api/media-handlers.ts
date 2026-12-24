@@ -120,6 +120,12 @@ import {
   respondList,
   respondMutation,
 } from "./response-shapes";
+import { matchRoute } from "./rest-operations/match";
+import {
+  MEDIA_OPERATIONS,
+  type MediaOperation,
+  type MediaRouteType,
+} from "./rest-operations/table-media";
 import { storedFileCacheControl } from "./stored-file-response";
 import {
   answerForStoredAddress,
@@ -168,74 +174,50 @@ let handlerConfig: GetNextlyOptions | undefined;
 // Authorization
 // ============================================================
 
+/** The permission on `media` a row asks, or none where its handler judges the caller. */
+function mediaActionOf(
+  operation: MediaOperation
+): "create" | "read" | "update" | "delete" | undefined {
+  const { auth } = operation;
+  if (auth.kind !== "permission") return undefined;
+  const { action } = auth;
+  return action === "create" ||
+    action === "read" ||
+    action === "update" ||
+    action === "delete"
+    ? action
+    : undefined;
+}
+
 /**
- * The media permission action each route requires. Reads gate on `read`,
- * writes on the verb they perform. `move-media` is an update (it changes the
- * file's folder), and every `*-folder` mutation gates on the same action as
- * the equivalent media mutation.
+ * The media permission action each route requires, read from its row: reads gate on `read`,
+ * writes on the verb they perform; `move-media` is an update (it changes the file's folder), and
+ * every `*-folder` mutation gates on the same action as the equivalent media mutation. A stored
+ * file's route has none: its handler judges the caller by the collections the file belongs to.
+ *
+ * @internal Read by the media routes' transition check too.
  */
-const MEDIA_ACTION_BY_ROUTE: Partial<
+export const MEDIA_ACTION_BY_ROUTE: Partial<
   Record<ParsedMediaRoute["type"], "create" | "read" | "update" | "delete">
-> = {
-  "list-media": "read",
-  "get-media": "read",
-  "list-folders": "read",
-  "get-folder": "read",
-  "get-folder-contents": "read",
-  "get-root-contents": "read",
-  "media-counts": "read",
-  "media-usage": "read",
-  // A copy is read as the item is, so it is never more readable than it.
-  "serve-media-copy": "read",
-  // So is an item's own file, past the fonts its route serves to anyone.
-  "serve-media-bytes": "read",
-  "upload-media": "create",
-  "create-folder": "create",
-  "update-media": "update",
-  "replace-media": "update",
-  "move-media": "update",
-  "update-folder": "update",
-  "delete-media": "delete",
-  "delete-folder": "delete",
-  "bulk-delete-media": "delete",
-  // Both halves of a delete that can be undone ask the delete permission,
-  // checked by the gate before either writes or removes a mark.
-  "delete-media-later": "delete",
-  "undo-delete-media": "delete",
-};
-
-/** Route types that only read — the sole surface the public mount serves. */
-const READ_ROUTE_TYPES = new Set<ParsedMediaRoute["type"]>([
-  "list-media",
-  "get-media",
-  "list-folders",
-  "get-folder",
-  "get-folder-contents",
-  "get-root-contents",
-  "media-counts",
-  "serve-media-copy",
-  "serve-media-bytes",
-]);
+> = Object.fromEntries(
+  MEDIA_OPERATIONS.flatMap(operation => {
+    const action = mediaActionOf(operation);
+    return action === undefined ? [] : [[operation.route, action]];
+  })
+);
 
 /**
- * Gate a parsed route.
+ * The routes the public, reads-only mount serves: the rows whose mounts name it. Every other
+ * route answers it as not found.
  *
- * - Public mount (`requireAuth` false): reads pass; any write is not served
- *   here at all — it 404s exactly like an unknown path, so the public surface
- *   never exposes a write endpoint. Writes live only on the gated admin mount.
- * - Admin mount (`requireAuth` true): every operation is checked with
- *   `requirePermission(req, action, "media")`, which authenticates the session
- *   or API key and verifies the matching `{action}-media` permission. On
- *   success the acting user id is returned so writes attribute to the real
- *   caller, never a client-supplied `uploadedBy`/`createdBy`. A read by a
- *   visitor, a request carrying no credential, is judged by the one decision
- *   with the Public role's grants (`read-media`), as a checked Direct API read
- *   naming nobody is: allowed, it is served with no caller; refused, it keeps
- *   the sign-in answer, since signing in could grant it. A write always needs
- *   a signed-in caller.
- *
- * Returns a `Response` to short-circuit (401/403), or the acting identity.
+ * @internal Read by the media routes' transition check too.
  */
+export const READ_ROUTE_TYPES = new Set<ParsedMediaRoute["type"]>(
+  MEDIA_OPERATIONS.filter(operation =>
+    (operation.mounts as readonly string[]).includes("public")
+  ).map(operation => operation.route)
+);
+
 async function gateMediaRoute(
   request: Request,
   route: ParsedMediaRoute,
@@ -421,31 +403,12 @@ function createAuthenticatedContext(userId: string): RequestContext {
 // Route Parsing
 // ============================================================
 
-interface ParsedMediaRoute {
-  type:
-    | "list-media"
-    | "upload-media"
-    | "get-media"
-    | "update-media"
-    | "delete-media"
-    | "move-media"
-    | "serve-media-bytes"
-    | "serve-media-copy"
-    | "serve-stored-file"
-    | "bulk-delete-media"
-    | "list-folders"
-    | "create-folder"
-    | "get-folder"
-    | "update-folder"
-    | "delete-folder"
-    | "get-folder-contents"
-    | "get-root-contents"
-    | "media-counts"
-    | "media-usage"
-    | "replace-media"
-    | "delete-media-later"
-    | "undo-delete-media"
-    | "not-found";
+/**
+ * @internal A media request's route, as the media routes' transition check reads it: one of the
+ * routes the media rows of the operations table declare, or none.
+ */
+export interface ParsedMediaRoute {
+  type: MediaRouteType | "not-found";
   mediaId?: string;
   folderId?: string;
   /** A copy's width, as the path wrote it. */
@@ -454,130 +417,50 @@ interface ParsedMediaRoute {
   address?: string;
 }
 
-function parseMediaRoute(
+/**
+ * The route a media request names, matched against the media rows of the operations table
+ * through the shared matcher, with the ids its path carries. A path whose word after `media`
+ * a group of routes owns (`file`, `deletions`, `folders` at any length, `counts` and `bulk` at
+ * their own) is answered by that group alone, so no other route reads that word as an id.
+ *
+ * @internal Read by the media routes' transition check too.
+ */
+export function parseMediaRoute(
   path: string[] | undefined,
   method: string
 ): ParsedMediaRoute {
-  const segments = path || [];
-
-  if (segments.length === 0) {
-    if (method === "GET") return { type: "list-media" };
-    if (method === "POST") return { type: "upload-media" };
-    return { type: "not-found" };
+  const segments = ["media", ...(path ?? [])];
+  const word = segments[1];
+  const owned = MEDIA_OPERATIONS.some(
+    (operation: MediaOperation) =>
+      operation.path[1] === word &&
+      (operation.ownsWord === "at-any-length" ||
+        (operation.ownsWord === "at-its-length" &&
+          operation.path.length === segments.length))
+  );
+  const candidates: readonly MediaRow[] = owned
+    ? MEDIA_OPERATIONS.filter(operation => operation.path[1] === word)
+    : MEDIA_OPERATIONS;
+  const match = matchRoute(candidates, segments, method);
+  if (match === null) return { type: "not-found" };
+  const { route, named } = match;
+  if (route.route === "serve-stored-file") {
+    // A stored file is named by its whole address, every segment after `file`.
+    return {
+      type: route.route,
+      address: `/${segments.slice(2).map(encodeURIComponent).join("/")}`,
+    };
   }
-
-  // "file" names a stored file by its address (`file/uploads/<key>`), for
-  // the admin to draw local media through its own gated mount: the session
-  // cookie is scoped to `/admin` and never reaches `/uploads`. Matched before
-  // the id blocks, so it is never read as a media id.
-  if (segments[0] === "file") {
-    if (segments.length > 1 && method === "GET") {
-      return {
-        type: "serve-stored-file",
-        address: `/${segments.slice(1).map(encodeURIComponent).join("/")}`,
-      };
-    }
-    return { type: "not-found" };
-  }
-
-  // "counts" and "bulk" must be matched before the generic
-  // segments.length === 1 block so neither is mistaken for a media ID.
-  if (segments[0] === "counts" && segments.length === 1) {
-    if (method === "GET") return { type: "media-counts" };
-    return { type: "not-found" };
-  }
-
-  // "deletions" is matched before the generic one- and two-segment blocks
-  // so it is never read as a media id.
-  if (segments[0] === "deletions") {
-    if (segments.length === 1 && method === "POST") {
-      return { type: "delete-media-later" };
-    }
-    if (segments.length === 2 && segments[1] === "undo" && method === "POST") {
-      return { type: "undo-delete-media" };
-    }
-    return { type: "not-found" };
-  }
-
-  if (segments[0] === "bulk" && segments.length === 1) {
-    if (method === "DELETE") return { type: "bulk-delete-media" };
-    return { type: "not-found" };
-  }
-
-  if (segments[0] === "folders") {
-    if (segments.length === 1) {
-      if (method === "GET") return { type: "list-folders" };
-      if (method === "POST") return { type: "create-folder" };
-      return { type: "not-found" };
-    }
-
-    if (segments[1] === "root" && segments[2] === "contents") {
-      if (method === "GET") return { type: "get-root-contents" };
-      return { type: "not-found" };
-    }
-
-    if (segments.length === 3 && segments[2] === "contents") {
-      if (method === "GET")
-        return { type: "get-folder-contents", folderId: segments[1] };
-      return { type: "not-found" };
-    }
-
-    if (segments.length === 2) {
-      if (method === "GET")
-        return { type: "get-folder", folderId: segments[1] };
-      if (method === "PATCH")
-        return { type: "update-folder", folderId: segments[1] };
-      if (method === "DELETE")
-        return { type: "delete-folder", folderId: segments[1] };
-      return { type: "not-found" };
-    }
-
-    return { type: "not-found" };
-  }
-
-  if (segments.length === 2 && segments[1] === "raw") {
-    if (method === "GET")
-      return { type: "serve-media-bytes", mediaId: segments[0] };
-    return { type: "not-found" };
-  }
-
-  if (segments.length === 3 && segments[1] === "copy") {
-    if (method === "GET")
-      return {
-        type: "serve-media-copy",
-        mediaId: segments[0],
-        width: segments[2],
-      };
-    return { type: "not-found" };
-  }
-
-  if (segments.length === 2 && segments[1] === "usage") {
-    if (method === "GET") return { type: "media-usage", mediaId: segments[0] };
-    return { type: "not-found" };
-  }
-
-  if (segments.length === 2 && segments[1] === "replace") {
-    if (method === "POST")
-      return { type: "replace-media", mediaId: segments[0] };
-    return { type: "not-found" };
-  }
-
-  if (segments.length === 2 && segments[1] === "move") {
-    if (method === "PATCH") return { type: "move-media", mediaId: segments[0] };
-    return { type: "not-found" };
-  }
-
-  if (segments.length === 1) {
-    if (method === "GET") return { type: "get-media", mediaId: segments[0] };
-    if (method === "PATCH")
-      return { type: "update-media", mediaId: segments[0] };
-    if (method === "DELETE")
-      return { type: "delete-media", mediaId: segments[0] };
-    return { type: "not-found" };
-  }
-
-  return { type: "not-found" };
+  return {
+    type: route.route,
+    ...(named.mediaId === undefined ? {} : { mediaId: named.mediaId }),
+    ...(named.folderId === undefined ? {} : { folderId: named.folderId }),
+    ...(named.width === undefined ? {} : { width: named.width }),
+  };
 }
+
+/** One of the media rows, as declared. */
+type MediaRow = (typeof MEDIA_OPERATIONS)[number];
 
 /**
  * Throw a canonical 404 for paths/methods this dispatcher doesn't serve.

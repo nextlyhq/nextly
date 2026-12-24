@@ -69,30 +69,9 @@ export function getActionFromMethod(httpMethod: string): string {
 }
 
 /**
- * Check if endpoint is public (no auth required)
- */
-export function isPublicEndpoint(service: string, method: string): boolean {
-  // Public endpoints that don't require authentication
-  if (service === "auth") {
-    return [
-      "register",
-      "generatePasswordResetToken",
-      "resetPasswordWithToken",
-      "verifyEmail",
-    ].includes(method);
-  }
-  return false;
-}
-
-/**
  * Check if endpoint requires auth but no specific permission
  */
 export function requiresAuthOnly(service: string, method: string): boolean {
-  if (service === "auth") {
-    return ["changePassword", "generateEmailVerificationToken"].includes(
-      method
-    );
-  }
   // Collection schema reads: admin UI needs these for sidebar and entry forms.
   // Any authenticated user can read schemas; sidebar filtering handles visibility.
   if (service === "collections" && ["listCollections"].includes(method)) {
