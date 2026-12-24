@@ -33,6 +33,10 @@ export const UPLOAD_SCRIPT = `
 // part of this module: their files hold no send, since the server ignores a
 // hidden field's answer and a visitor can't reach them to try again.
 const uploadsOutOfSight = new WeakSet();
+// What runs on a form just before a send its uploads held is made again,
+// added to by the conditions' part: a field reading an upload's answer is
+// judged on it first, so the browser asks for what the server will.
+const uploadsBeforeSend = [];
 const UPLOAD_STYLE_ID = "nextly-forms-files-style";
 const UPLOAD_STYLE = [
   ".nx-forms-files{list-style:none;margin:.5em 0 0;padding:0;display:grid;gap:.375em}",
@@ -151,6 +155,7 @@ function uploadField(input) {
       say("Your form was not sent. Some files were not uploaded: try them again or remove them.");
       return;
     }
+    for (const before of uploadsBeforeSend) before(form);
     // Called on the form, as a control named \`requestSubmit\` or \`submit\`
     // would stand in the form's own property of that name.
     if (HTMLFormElement.prototype.requestSubmit) HTMLFormElement.prototype.requestSubmit.call(form);

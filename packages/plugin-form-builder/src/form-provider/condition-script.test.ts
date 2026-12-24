@@ -1216,6 +1216,29 @@ describe("a send held while a file uploads", () => {
     // The visitor's one send went; the upload's end makes no other.
     expect(counter.sent()).toBe(1);
   });
+
+  it("judges the fields reading the upload before the send is made again", async () => {
+    const row = formOf([
+      { type: "file", name: "plan", label: "Floor plan" },
+      {
+        type: "text",
+        name: "notes",
+        label: "Notes on the plan",
+        required: true,
+        conditionalLogic: when([{ field: "plan", comparison: "isNotEmpty" }]),
+      },
+    ]);
+    const on = await page(row);
+    const counter = sendCounter(on.form);
+    pickFile(on.control("plan"), "plan.pdf");
+    counter.send();
+    expect(counter.sent()).toBe(0);
+    uploads[0]?.done("file-1");
+    // Uploaded, the plan shows the notes, which are asked for first.
+    expect(on.hidden()).toEqual(new Set());
+    expect(counter.sent()).toBe(0);
+    expect(on.control("notes").validity.valid).toBe(false);
+  });
 });
 
 describe("a file field whose upload failed", () => {

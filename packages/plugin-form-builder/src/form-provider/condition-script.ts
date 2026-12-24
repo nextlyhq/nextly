@@ -344,6 +344,11 @@ function readyConditions() {
   // a file's upload ending, changes its answers without an input event.
   for (const form of [...conditionForms]) judgeConditions(form);
 }
+// Judged on an upload's answer before the send it held is made again: the
+// page's observer would see that answer only after the send.
+uploadsBeforeSend.push(form => {
+  if (conditionForms.has(form)) judgeConditions(form);
+});
 readyConditions();
 new MutationObserver(readyConditions).observe(document.documentElement, { childList: true, subtree: true });
 }
