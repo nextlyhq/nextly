@@ -14,6 +14,7 @@ import type { OperationDefinition } from "../definition";
 
 import { API_KEYS_OPERATIONS } from "./api-keys";
 import { APPROVALS_OPERATIONS } from "./approvals";
+import { CACHE_OPERATIONS } from "./cache";
 import { DISCOVER_OPERATIONS } from "./discover";
 import { JOBS_OPERATIONS } from "./jobs";
 import { PLUGINS_OPERATIONS } from "./plugins";
@@ -30,4 +31,5 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...TELEMETRY_OPERATIONS,
   ...PLUGINS_OPERATIONS,
   ...WEBHOOKS_OPERATIONS,
+  ...CACHE_OPERATIONS,
 ];

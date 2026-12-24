@@ -270,6 +270,7 @@ describe("a site's command door", () => {
       "webhooks.get",
       "webhooks.test",
       "webhooks.redeliver",
+      "cache.purge",
       "pages.export",
       "pages.import",
       "pages.schedule",
