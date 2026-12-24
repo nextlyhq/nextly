@@ -1189,30 +1189,6 @@
   min-width: 0;
 }
 
-.nx-inspector__options {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  inline-size: var(--nx-builder-control-height);
-  block-size: var(--nx-builder-control-height);
-  padding: 0;
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--nx-muted-foreground);
-  cursor: pointer;
-}
-
-.nx-inspector__options:hover {
-  color: var(--nx-foreground);
-}
-
-.nx-inspector__options:focus-visible {
-  outline: 2px solid var(--nx-accent);
-  outline-offset: -2px;
-}
-
 /*
  * What a control writes, in its tooltip: what it does in words, then the code
  * on a line of its own, in the panel's monospace.
