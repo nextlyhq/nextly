@@ -8,7 +8,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/plain-click
  */
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { MouseEvent } from "react";
 
 /**
  * Whether a click is the plain primary one this page may handle itself.
@@ -26,29 +26,24 @@ function isPlainClick(event: MouseEvent): boolean {
 }
 
 /**
- * The handlers that move to `href` within the admin.
+ * The handler that moves to `href` within the admin.
  *
- * Space as well as Enter for a link drawn over the page's own sections: there
- * it stands for a section a person activates, and a control that answers to
- * Enter and not Space reads as broken to a keyboard user. Enter needs nothing
- * here: the browser follows the link, as a click.
+ * A click only, and the click is how Enter arrives too: the browser follows a
+ * focused link on Enter by clicking it. Space is not handled, because Space
+ * does not activate a link (it scrolls the page); a link answering it as well
+ * made Space a way to leave the page from a link a person was only typing
+ * near, as when a search box a click missed leaves focus on a link beside it.
+ * A link inside a menu item still opens on Space, through the menu item.
  */
 export function navigateWithin(
   href: string,
   onNavigate: (href: string) => void
 ): {
   onClick: (event: MouseEvent) => void;
-  onKeyDown: (event: KeyboardEvent) => void;
 } {
   return {
     onClick: event => {
       if (!isPlainClick(event)) return;
-      event.preventDefault();
-      onNavigate(href);
-    },
-    onKeyDown: event => {
-      if (event.key !== " ") return;
-      // The page would otherwise scroll, which is Space's meaning on a link.
       event.preventDefault();
       onNavigate(href);
     },

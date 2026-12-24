@@ -37,6 +37,7 @@ function stateOf(overrides: Partial<PartsState> = {}): PartsState {
   return {
     configured: ["en", "es", "fr"],
     translated: true,
+    sharedMovesEveryLanguage: false,
     defaultLocale: "en",
     sharedLive: true,
     languages: new Map(),
@@ -99,6 +100,53 @@ const draft = (values: Record<string, unknown> = {}) => ({
 });
 
 describe("publishing chosen parts, rule by rule", () => {
+  // A document marked translated whose languages share one status: the shared part moves every
+  // language with it, so a choice including it is a request for every language, and a choice of
+  // languages alone is refused.
+  describe("a document with one status for every language", () => {
+    const oneStatus = () =>
+      stateOf({ translated: false, sharedMovesEveryLanguage: true });
+
+    it.each(["publish", "unpublish"] as const)(
+      "moves every language when a %s's choice includes the shared part",
+      async direction => {
+        const { issues, moves } = await run(
+          { direction, locales: ["fr"], shared: true },
+          { state: oneStatus() }
+        );
+
+        expect(issues).toEqual([]);
+        // Every language, as `locales: "all"` moves them: no chosen parts.
+        expect(moves).toEqual([{ direction, parts: undefined }]);
+      }
+    );
+
+    it("refuses a choice of languages without the shared part, and moves nothing", async () => {
+      const { issues, moves } = await run(
+        { direction: "unpublish", locales: ["fr"] },
+        { state: oneStatus() }
+      );
+
+      expect(issues.map(issue => issue.code)).toEqual(["NOT_TRANSLATED"]);
+      expect(moves).toEqual([]);
+    });
+
+    it("keeps a document that keeps a status per language choosing its parts", async () => {
+      const { issues, moves } = await run(
+        { direction: "unpublish", locales: ["fr"], shared: true },
+        { state: stateOf() }
+      );
+
+      expect(issues).toEqual([]);
+      expect(moves).toEqual([
+        {
+          direction: "unpublish",
+          parts: { locales: new Set(["fr"]), shared: true },
+        },
+      ]);
+    });
+  });
+
   it("refuses a request that chooses nothing, and moves nothing", async () => {
     const { issues, moves } = await run(
       { direction: "publish", locales: [] },
