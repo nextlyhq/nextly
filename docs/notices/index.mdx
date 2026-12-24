@@ -623,10 +623,24 @@ read is, field rules included, so a rule that reads a claim of the user, such as
 `req.user.role !== "guest"`, is honoured.
 
 ```ts
-import { noticeReaderFor } from "@nextlyhq/plugin-sdk";
+import {
+  defineNoticeKind,
+  noticeReaderFor,
+  type PluginRouteIdentity,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "nextly/zod";
 
-const reportKind = defineNoticeKind({
-  // ...
+// The plugin's own count, read as the person it is handed.
+declare function countFor(reader: PluginRouteIdentity): Promise<number>;
+
+export const reportKind = defineNoticeKind({
+  key: "acme-reports.reports-to-fix",
+  intent: "operational",
+  label: "Reports to fix",
+  subjectType: "report",
+  data: z.object({}),
+  render: () => ({ title: "Reports to fix" }),
+  audience: { action: "update", resource: "reports" },
   visible: async userId => {
     const reader = await noticeReaderFor(userId);
     return reader !== null && (await countFor(reader)) > 0;
@@ -651,17 +665,12 @@ with the kind it declared.
 import {
   defineNoticeKind,
   definePlugin,
-  type NoticeKind,
   withRenamedNoticeKind,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
-// One kind per served slug, its audience naming that slug.
-const kinds = new Map<string, NoticeKind>();
-function failingFor(slug: string): NoticeKind {
-  const held = kinds.get(slug);
-  if (held) return held;
-  const kind = defineNoticeKind({
+const buildFailing = (slug: string) =>
+  defineNoticeKind({
     key: "acme-billing.payments-failing",
     intent: "operational",
     label: "Payments failing",
@@ -670,9 +679,14 @@ function failingFor(slug: string): NoticeKind {
     render: data => ({ title: `Payments through ${data.gateway} are failing` }),
     audience: { action: "update", resource: slug },
   });
+
+// One kind per served slug, so the plugin records with the kind it declared.
+const kinds = new Map<string, ReturnType<typeof buildFailing>>();
+const failingFor = (slug: string) => {
+  const kind = kinds.get(slug) ?? buildFailing(slug);
   kinds.set(slug, kind);
   return kind;
-}
+};
 
 export const billing = withRenamedNoticeKind(
   definePlugin({
