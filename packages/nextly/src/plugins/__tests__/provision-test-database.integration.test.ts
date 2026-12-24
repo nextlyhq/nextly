@@ -119,10 +119,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await labels(database.adapter)).toEqual(["kept"]);
     });
 
-    it.each([
-      ["first", "second"],
-      ["second", "first"],
-    ] as const)(
+    it.each(["first", "second"] as const)(
       "keeps two provisioned databases until each is released, the %s released first",
       async firstReleased => {
         const both = {
