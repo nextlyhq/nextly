@@ -452,9 +452,15 @@ the rename, so the two commit together or not at all. The Builder's settings don
 change after creation, so today that means a rename made through Nextly's collection service
 (`DynamicCollectionService.updateCollectionMetadata` with a new `slug`).
 
-Its review workflow follows it at once: a workflow the collection or Single names governs it
-under the new slug as soon as the rename commits, with no restart, and each document's review
-state and approval move with it.
+In the instance of your app that made the rename, its review workflow follows it at once: a
+workflow the collection or Single names governs it under the new slug as soon as the rename
+commits, with no restart, and each document's review state and approval move with it.
+
+Any other instance running at the time, such as another server, picks the workflow up under the
+new slug only when it restarts. Until then, that instance holds back publishing in the renamed
+collection or Single, so restart those instances after a rename. In development, saving the
+collection or Single in the Schema Builder also refreshes the instance that serves the save; the
+Schema Builder applies saves in the running app only in development.
 
 What moves to the new slug:
 

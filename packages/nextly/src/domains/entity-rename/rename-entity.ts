@@ -128,9 +128,15 @@ export async function renameEntity<T>(
           })
       );
       // Judged from the committed rows: run now where the rename's transaction was its own, held
-      // until the enclosing one commits where it was nested, and dropped if that rolls back.
+      // until the enclosing one commits where it was nested, and dropped if that rolls back. The
+      // row cache is cleared first, once the rename is durable: a read of the old slug made while
+      // the rename was uncommitted could have kept the old row after the clear inside it, and
+      // must not be served once the judgement no longer names that slug.
       if (row !== null) {
-        await adapter.afterCommit(() => workflowsFollowRename(move));
+        await adapter.afterCommit(() => {
+          clearRegistryRowCache();
+          return workflowsFollowRename(move);
+        });
       }
       return row;
     }

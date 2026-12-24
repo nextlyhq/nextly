@@ -15,7 +15,12 @@
  * - a rename made while a Builder registry cannot be read neither publishes nor follows a
  *   judgement, as a start holds back, and the gate's check still holds the draft back;
  * - a collection no workflow bears on, renamed, judges nothing again: the judgement in force is
- *   the one before the rename, and its drafts publish.
+ *   the one before the rename, and its drafts publish;
+ * - a rename nested in a transaction that rolls back judges nothing again;
+ * - a publish addressed to the earlier slug while the workflows are judged again is refused, where
+ *   a read of that slug made while the rename was uncommitted kept the earlier row in the cache;
+ * - a release's approval check holds a member of an entity the judgement has not judged, as the
+ *   gate refuses its publish, naming the workflow its row names.
  *
  * What would separate a sound rename from a broken one: the workflow left on the old slug, so the
  * gate finds none under the new one and lets an unapproved draft through; a refresh that removes
@@ -28,6 +33,9 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
@@ -46,13 +54,17 @@ import type {
   PublishGate,
   PublishGateQuestion,
 } from "../../collections/services/publish-gate";
+import { cachedCollectionRow } from "../../dynamic-collections/services/collection-row-cache";
+import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import { DynamicCollectionService } from "../../dynamic-collections/services/dynamic-collection-service";
+import { goingLiveHold } from "../../releases/going-live-hold";
 import type { SingleRegistryService } from "../../singles/services/single-registry-service";
 import {
   currentWorkflowJudgement,
   publishWorkflowJudgement,
   workflowAttachedTo,
 } from "../registry";
+import { releaseApprovalSource } from "../release-approval-source";
 import { takeWorkflowStep, type WorkflowCaller } from "../steps";
 
 import { partOf, person, stateOf, versionOf } from "./helpers/step-harness";
@@ -384,6 +396,217 @@ describe.each(getConfiguredTestDialects())(
         "review"
       );
       expect(await publishing(OPEN_RENAMED, id)).toBe("published");
+    });
+
+    it("judges nothing again for a rename nested in a transaction that rolls back", async () => {
+      await boot(dialect);
+      const before = currentWorkflowJudgement();
+
+      const outcome = await app()
+        .adapter.transaction(async () => {
+          await renameCollection(NOTES, NOTES_RENAMED);
+          throw new Error("rolled back on purpose");
+        })
+        .then(
+          () => "committed",
+          (error: unknown) =>
+            error instanceof Error ? error.message : String(error)
+        );
+
+      expect(outcome).toBe("rolled back on purpose");
+      expect(currentWorkflowJudgement().registered).toBe(before.registered);
+      expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
+        "review"
+      );
+      expect(workflowAttachedTo("collection", NOTES_RENAMED)).toBeUndefined();
+    });
+
+    it("serves no earlier row while the workflows are judged again, where a read during the rename kept it, and refuses a publish addressed to it", async () => {
+      await boot(dialect);
+      const id = await draftOf(NOTES);
+      // The collections service a publish resolves its collection through (`getCollection`, the
+      // gate's collection), and the adapter its row cache is kept by.
+      const collections = container.get<{
+        getCollection(slug: string): Promise<unknown>;
+      }>("collectionService");
+      const adapter = Reflect.get(collections, "adapter") as DrizzleAdapter;
+      const earlier = (await collections.getCollection(NOTES)) as Record<
+        string,
+        unknown
+      >;
+      // The rename's transaction, with a read of the earlier slug made after its writes and before
+      // it commits, as another request's read would be: it keeps the earlier row in the cache.
+      const readDuringRename = new Proxy(adapter, {
+        get(target, property, receiver) {
+          const value: unknown = Reflect.get(target, property, receiver);
+          if (typeof value !== "function") return value;
+          if (property !== "transaction") return value.bind(target);
+          return (
+            work: (tx: unknown) => Promise<unknown>,
+            ...rest: unknown[]
+          ) =>
+            Reflect.apply(value, target, [
+              async (tx: unknown) => {
+                const answer = await work(tx);
+                await cachedCollectionRow(target, NOTES, async () =>
+                  structuredClone(earlier)
+                );
+                return answer;
+              },
+              ...rest,
+            ]);
+        },
+      });
+      // Once the workflows judged again are published (the refresh then seeds the renamed
+      // collection's permissions), another request reads the earlier slug and publishes to it.
+      const seeder = container.get<object>("permissionSeedService");
+      const asAnotherRequest = AsyncLocalStorage.snapshot();
+      let earlierRead: unknown = "not asked";
+      let outcome: unknown = "not asked";
+      container.register(
+        "permissionSeedService",
+        () =>
+          new Proxy(seeder, {
+            get(target, property, receiver) {
+              const value: unknown = Reflect.get(target, property, receiver);
+              if (typeof value !== "function") return value;
+              if (property !== "seedCollectionPermissions") {
+                return value.bind(target);
+              }
+              return async (slug: string) => {
+                if (slug === NOTES_RENAMED && outcome === "not asked") {
+                  earlierRead = await asAnotherRequest(() =>
+                    collections.getCollection(NOTES).then(
+                      () => "the earlier row",
+                      () => "not found"
+                    )
+                  );
+                  outcome = await asAnotherRequest(() =>
+                    (
+                      app().getService(
+                        "collectionsHandler"
+                      ) as CollectionsHandler
+                    )
+                      .updateEntry(
+                        {
+                          collectionName: NOTES,
+                          entryId: id,
+                          overrideAccess: true,
+                        },
+                        { status: "published", _overwrite: true }
+                      )
+                      .then(
+                        answer =>
+                          (answer as { success?: unknown }).success === true
+                            ? "published"
+                            : answer,
+                        (error: unknown) => error
+                      )
+                  );
+                }
+                return Reflect.apply(value, target, [slug]);
+              };
+            },
+          })
+      );
+
+      try {
+        await new DynamicCollectionService(
+          readDuringRename,
+          SILENT
+        ).updateCollectionMetadata(NOTES, { slug: NOTES_RENAMED });
+      } finally {
+        container.register("permissionSeedService", () => seeder);
+      }
+
+      expect(
+        workflowAttachedTo("collection", NOTES_RENAMED)?.workflow.slug
+      ).toBe("review");
+      // The row the read during the rename kept is retired before the judgement is published.
+      expect(earlierRead).toBe("not found");
+      expect(outcome).not.toBe("not asked");
+      expect(outcome).not.toBe("published");
+      expect(await statusOf(NOTES_RENAMED, id)).toBe("draft");
+    });
+
+    it("holds a member in a release's approval check where the judgement has not judged its entity", async () => {
+      await boot(dialect);
+      const id = await draftOf(NOTES);
+      const open = await draftOf(OPEN);
+      const before = currentWorkflowJudgement();
+      await renameCollection(NOTES, NOTES_RENAMED);
+      publishWorkflowJudgement(before);
+      const members = [
+        {
+          id: "held",
+          scopeKind: "collection" as const,
+          scopeSlug: NOTES_RENAMED,
+          entryId: id,
+        },
+        {
+          id: "open",
+          scopeKind: "collection" as const,
+          scopeSlug: OPEN,
+          entryId: open,
+        },
+      ];
+
+      const held = await goingLiveHold().held(members);
+      const findings = await releaseApprovalSource(
+        container.get<DrizzleAdapter>("adapter")
+      ).check(
+        members.map(member => ({ ...member, action: "publish" })) as never,
+        {} as never
+      );
+
+      expect([...held]).toEqual(["held"]);
+      expect(findings).toEqual([
+        {
+          memberId: "held",
+          code: "NOT_APPROVED",
+          detail: { workflow: "review" },
+        },
+      ]);
+    });
+
+    it("is held back by the gate's own check for a Single the judgement has not judged under its new slug", async () => {
+      await boot(dialect);
+      await dispatchSingles(
+        "createSingle",
+        {},
+        {
+          slug: HOME,
+          label: HOME,
+          status: true,
+          versions: true,
+          workflow: "review",
+          fields: FIELDS,
+        }
+      );
+      await app().nextly.updateSingle({
+        slug: HOME as never,
+        data: { title: "Draft", _overwrite: true },
+      } as never);
+      const before = currentWorkflowJudgement();
+      await (
+        app().getService("singleRegistryService") as SingleRegistryService
+      ).updateSingle(HOME, { slug: HOME_RENAMED });
+      publishWorkflowJudgement(before);
+      expect(workflowAttachedTo("single", HOME_RENAMED)).toBeUndefined();
+      const doc = (await app().nextly.findSingle({
+        slug: HOME_RENAMED as never,
+        status: "all",
+      } as never)) as unknown as { id?: unknown };
+      const asked = question(String(doc.id), {
+        scope: { kind: "single", slug: HOME_RENAMED },
+      });
+
+      const held = expect.objectContaining({
+        code: "NOT_APPROVED",
+        message: expect.stringContaining('"review" this Single names'),
+      });
+      expect(await gate().refusals(asked)).toEqual([held]);
+      expect((await verdictOn(asked)).refusals).toEqual([held]);
     });
   }
 );

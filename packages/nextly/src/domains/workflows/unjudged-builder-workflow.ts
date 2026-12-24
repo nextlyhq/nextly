@@ -11,8 +11,12 @@
  * and a restore leaves the entity's review states as kept rather than remove them. An entity the
  * code owns, and a Builder one that names no workflow, are answered by the judgement as it stands.
  *
+ * "Judged" means the judgement names the slug, attached or fallen back: a fallback recorded for the
+ * slug answers it even where the row has changed since that judgement.
+ *
  * @module domains/workflows/unjudged-builder-workflow
  */
+import { container } from "../../di/container";
 import { getService } from "../../di/service-access";
 
 import {
@@ -26,11 +30,13 @@ import {
  * under the entity's slug nor named the entity as fallen back from it; null where the judgement has
  * judged the entity under that slug, or the row is the code's or names no workflow.
  *
- * The row is read on `executor` when given (a transaction's handle). It is read through the
- * registry services, as the publish gate reads the entity's table (`documentTableOn`): on a
- * transaction both reads are held by the transaction's memo, so the second costs no query, and
- * both see the transaction's own writes. Outside a transaction the row comes from the registry
- * row cache, for an early answer the caller asks again under its lock.
+ * The row is read on `executor` when given (a transaction's handle), through the registry
+ * services, as the publish gate reads the entity's table (`documentTableOn`), so it sees the
+ * transaction's own writes: one registry read for an entity the judgement attaches nothing to,
+ * which a later read of the same row on that transaction takes from its memo. Outside a
+ * transaction the row comes from the registry row cache, for an early answer the caller asks again
+ * under its lock. Whether the row is judged by the workflow it names is the judgement's own answer
+ * (`workflowSidesOf`): a Builder row, at an address the code does not own.
  */
 export async function unjudgedBuilderWorkflow(
   judgement: Pick<WorkflowJudgement, "registered" | "fallbacks">,
@@ -45,14 +51,36 @@ export async function unjudgedBuilderWorkflow(
     return null;
   }
   const row = await registryRowOf(kind, slug, executor);
-  // A row made in the Builder (or handed to it) is judged by the workflow it names, as a start
-  // judges it (`workflowSidesOf`); a code or plugin row is the configuration's to answer.
-  return row !== null &&
-    row.source === "ui" &&
-    typeof row.workflow === "string" &&
-    row.workflow !== ""
-    ? row.workflow
-    : null;
+  if (row === null) return null;
+  // Loaded when asked, as every judge of Builder rows loads it, so the gate's module pulls no
+  // registry reader into the boot graph.
+  const { workflowSidesOf } = await import("../../di/load-dynamic-tables");
+  const config = container.has("config")
+    ? container.get<Parameters<typeof workflowSidesOf>[0]>("config")
+    : {};
+  // The row as a judgement reads it: only its address, its source, its hand-over mark and the
+  // workflow it names decide whether it is a Builder target and what it names.
+  const asRead = {
+    slug,
+    tableName: row.tableName,
+    fields: [],
+    status: row.status === true,
+    localized: row.localized === true,
+    ...(typeof row.source === "string" ? { source: row.source } : {}),
+    ...(typeof row.configPath === "string"
+      ? { configPath: row.configPath }
+      : {}),
+    ...(typeof row.workflow === "string" ? { workflow: row.workflow } : {}),
+  };
+  const { builder } = workflowSidesOf(
+    config,
+    kind === "collection"
+      ? { collections: [asRead], singles: [] }
+      : { collections: [], singles: [asRead] }
+  );
+  const target =
+    kind === "collection" ? builder.collections[0] : builder.singles[0];
+  return target?.workflow ?? null;
 }
 
 /** `slug`'s registry row, or null where the registry holds none. */
@@ -60,7 +88,14 @@ async function registryRowOf(
   kind: "collection" | "single",
   slug: string,
   executor: unknown
-): Promise<{ source?: string | null; workflow?: string | null } | null> {
+): Promise<{
+  tableName: string;
+  status?: boolean;
+  localized?: boolean;
+  source?: string | null;
+  configPath?: string;
+  workflow?: string | null;
+} | null> {
   if (kind === "single") {
     return getService("singleRegistryService").getSingleBySlug(slug, executor);
   }
