@@ -258,11 +258,20 @@ export interface RewriteDocuments {
   standing: (copy: FieldRewriteCopy) => Promise<Record<string, unknown>>;
 }
 
-/** {@link RewriteDocuments} for `decided`, with `live` the live copy's document and `read` each language's. */
+/**
+ * {@link RewriteDocuments} for `decided`, with `live` the live copy's document and `read` each
+ * language's. A shared field's copies (`translatedIn` null, under `localization`) are judged in
+ * the default language, whose document carries its translated values: the live copy over that
+ * language's live document, and a draft kept under no language over it too.
+ */
 export function rewriteDocuments(args: {
   decided: RewriteCopiesDecided;
   live: Record<string, unknown>;
   read: (locale: string) => Promise<Record<string, unknown>>;
+  /** The language a translated field is rewritten in; null for a shared field. */
+  translatedIn: string | null;
+  /** The content's languages, when it has several. */
+  localization: { defaultLocale: string } | undefined;
 }): RewriteDocuments {
   const read = new Map<string, Promise<Record<string, unknown>>>();
   const liveIn = (locale: string) => {
@@ -270,14 +279,19 @@ export function rewriteDocuments(args: {
     read.set(locale, document);
     return document;
   };
+  const sharedIn =
+    args.translatedIn === null ? args.localization?.defaultLocale : undefined;
+  const own = () =>
+    sharedIn === undefined ? Promise.resolve(args.live) : liveIn(sharedIn);
   return {
     liveIn,
     standing: async copy => {
-      if (copy.form === "live") return args.live;
+      if (copy.form === "live") return own();
       const slot = args.decided.drafts.find(
         draft => draft.slot.locale === copy.locale
       )?.slot;
-      const base = copy.locale === null ? args.live : await liveIn(copy.locale);
+      const base =
+        copy.locale === null ? await own() : await liveIn(copy.locale);
       return { ...base, ...slot?.snapshot };
     },
   };

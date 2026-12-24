@@ -10624,6 +10624,8 @@ export class SingleMutationService extends BaseService {
     const documents = rewriteDocuments({
       decided,
       live: liveBefore.document,
+      translatedIn,
+      localization: this.localization,
       read: locale =>
         this.rewriteLiveSingle(
           tx,

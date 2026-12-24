@@ -3498,6 +3498,12 @@ export class CollectionMutationService extends BaseService {
     /** See `keepDeniedAtStored`'s `idlessCopies`: `"keep"` for a restore. */
     idlessCopies?: "refuse" | "keep";
     /**
+     * Whether the save adds to the held change or publishes it, so its rules
+     * read the held change over the live entry; otherwise the live entry, as a
+     * write that leaves the held change held is read.
+     */
+    heldBase?: boolean;
+    /**
      * The paths that hold a value kept from the stored row because a rule
      * denies it to this writer, with the value each path holds, so the
      * whole-number rule leaves them to the row unless a hook changed one —
@@ -3535,9 +3541,11 @@ export class CollectionMutationService extends BaseService {
       data: args.data,
       stored,
       // What the entry's rules read the save over: the held change over the
-      // live entry, where one is kept, which a held save adds to and a
-      // publish puts live. Read only where a rule can read it.
-      ...(hasFieldAccessRule("collection", args.collectionName, "update")
+      // live entry, where one is kept, for a save that adds to it or publishes
+      // it; the live entry for one that leaves it held. Read only where a rule
+      // can read it.
+      ...(args.heldBase === true &&
+      hasFieldAccessRule("collection", args.collectionName, "update")
         ? { entry: { ...stored, ...(await this.asItsEditorsSeeIt(args)) } }
         : {}),
       storedIn,
@@ -7340,6 +7348,8 @@ export class CollectionMutationService extends BaseService {
     const documents = rewriteDocuments({
       decided,
       live: liveBefore.document,
+      translatedIn,
+      localization: this.localization,
       read: locale =>
         this.rewriteLiveDocument(tx, args, locale).then(live => live.document),
     });
@@ -20278,6 +20288,8 @@ export class CollectionMutationService extends BaseService {
                 params,
                 // A version restore writes what the version holds: never refused for rows without ids.
                 idlessCopies: restorePolicyOf(params.sourceVersionNo),
+                // This save holds the held change or publishes it.
+                heldBase: true,
               })
           )
       );
@@ -27797,6 +27809,8 @@ export class CollectionMutationService extends BaseService {
             tx,
             // A restore writes what a version holds, never refused for rows without ids.
             idlessCopies: "keep",
+            // Held over the held change it replaces.
+            heldBase: true,
           });
           // And its field groups' instances, as their own writes judge an
           // update of an instance the entry holds.

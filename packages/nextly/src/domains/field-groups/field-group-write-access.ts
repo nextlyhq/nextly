@@ -538,6 +538,17 @@ export async function applyInlineFieldGroupWriteAccess(params: {
           ),
         }
       : {}),
+    // An instance held inline is written whole with its container: a value its rules refuse
+    // keeps the one the stored instance at its place holds.
+    ...(params.stored
+      ? {
+          storedInline: await storedInlineInstances(
+            params.stored,
+            params.fields,
+            fieldGroupFields
+          ),
+        }
+      : {}),
   });
 }
 
@@ -944,6 +955,52 @@ async function storedInstancesById(
     { declaredComponentDecides: true }
   );
   return instances;
+}
+
+/**
+ * Each instance `document` holds inline, by its id where it carries one and by its field and its
+ * place among that field's instances (`inlineKeys`), as the walk reaches them.
+ */
+async function storedInlineInstances(
+  document: Record<string, unknown>,
+  fields: readonly FieldConfig[],
+  fieldGroupFields: FieldGroupFieldsBySlug
+): Promise<Map<string, Record<string, unknown>>> {
+  const instances = new Map<string, Record<string, unknown>>();
+  const keys = inlineKeys();
+  await forEachFieldGroupInstance(
+    detachData(document),
+    fields,
+    fieldGroupFields,
+    reached => {
+      if (reached.inline) {
+        for (const key of keys(reached)) instances.set(key, reached.instance);
+      }
+      return Promise.resolve();
+    },
+    { declaredComponentDecides: true }
+  );
+  return instances;
+}
+
+/**
+ * The keys an inline instance is found by: its id where it carries one, then its field and how
+ * many inline instances of that field the walk reached before it.
+ */
+function inlineKeys(): (reached: {
+  instance: Record<string, unknown>;
+  field: string;
+}) => string[] {
+  const seen = new Map<string, number>();
+  return reached => {
+    const at = seen.get(reached.field) ?? 0;
+    seen.set(reached.field, at + 1);
+    const id = rowId(reached.instance);
+    return [
+      ...(id === undefined ? [] : [`id:${id}`]),
+      `at:${reached.field}:${at}`,
+    ];
+  };
 }
 
 /**
@@ -1907,8 +1964,11 @@ async function judgeFieldGroupInstances(params: {
    * one is read over it, as its own save reads it.
    */
   storedInstances?: ReadonlyMap<string, Record<string, unknown>>;
+  /** The stored instances held inline (`storedInlineInstances`), which an inline update keeps a refused value from. */
+  storedInline?: ReadonlyMap<string, Record<string, unknown>>;
 }): Promise<void> {
   const { access, existing } = params;
+  const inlineKeyOf = inlineKeys();
   const seen = {
     created: new WeakSet<object>(),
     replaced: new WeakSet<object>(),
@@ -1925,6 +1985,11 @@ async function judgeFieldGroupInstances(params: {
         existing,
         seen
       );
+      const heldInline = inline
+        ? inlineKeyOf(reached)
+            .map(key => params.storedInline?.get(key))
+            .find(found => found !== undefined)
+        : undefined;
       if (params.inlineOnly && !inline) return;
       const stored =
         storedId === undefined
@@ -1948,6 +2013,9 @@ async function judgeFieldGroupInstances(params: {
           grants: access.grants,
           ...(operation === "update" && stored !== undefined
             ? { entry: stored }
+            : {}),
+          ...(operation === "update" && heldInline !== undefined
+            ? { entry: heldInline, entryWrittenWhole: true }
             : {}),
         });
       await judge(isNew ? "create" : params.operation);

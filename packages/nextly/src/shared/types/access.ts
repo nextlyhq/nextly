@@ -139,11 +139,11 @@ export interface AccessRuleContext {
    * `create` or `update` rule reads the whole entry as the write would leave
    * it: on an update, the entry as stored in the language written with the
    * write's values laid over it, so a field the write leaves out reads its
-   * stored value, and a field whose own rule refuses the value sent reads its
-   * stored value too. Where the entry holds a pending change, the write adds
-   * to it or publishes it, so the rule reads the entry with that change in
-   * place. A rule on a field inside a group or a repeater reads the row it
-   * sits in.
+   * stored value. A refused field keeps its stored value, and every field
+   * the write keeps is allowed on the entry as written. Where the write adds
+   * to the entry's pending change or publishes it, the rule reads the entry
+   * with that change in place. A rule on a field inside a group or a
+   * repeater reads the row it sits in.
    */
   data?: Record<string, unknown>;
   /**

@@ -197,9 +197,9 @@ export async function readDocumentIn(
 /**
  * The document as it is stored in `locale`, for a check that asks the field write rules ahead of a
  * save to read its body over (`applyFieldWriteAccess`'s `entry`), as the save reads its stored
- * entry: read as trusted code reads it, every field included, none filled from another language
- * and no read hook run. Null where there is no document, and where the document declares no field
- * update rule, which leaves nothing to read it.
+ * entry: read as trusted code reads it, with its held change in place, every field included, none
+ * filled from another language and no read hook run. Null where there is no document, and where
+ * the document declares no field update rule, which leaves nothing to read it.
  */
 export async function storedForWriteRules(
   document: TranslatedDocument,
@@ -208,6 +208,8 @@ export async function storedForWriteRules(
   if (!hasFieldAccessRule(document.kind, document.slug, "update")) return null;
   return readDocumentIn(document, { overrideAccess: true }, locale, {
     hooksWaived: true,
+    // With its held change in place, as the save it stands for adds to that change or publishes it.
+    draft: true,
   });
 }
 

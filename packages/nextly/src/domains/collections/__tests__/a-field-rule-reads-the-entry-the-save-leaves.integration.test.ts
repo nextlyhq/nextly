@@ -27,6 +27,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
   grantTo,
+  superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import {
@@ -35,6 +36,7 @@ import {
   defineSingle,
   fieldGroup,
   group,
+  repeater,
   text,
 } from "../../../config";
 import { mayWriteEntry } from "../../../plugins/entry-write-access";
@@ -80,12 +82,17 @@ const CARDS = "rle_cards";
 const CARD = "rle_card";
 /** A field group with a translated mark and a seal every language shares, guarded by the mark. */
 const CREST = "rle_crest";
+/** A field group placed inside a group, held inline: a mark the editor may not change, and a seal it guards. */
+const INNER = "rle_inner";
+/** `label` inside a row may change only while the row's tier is not "fixed". */
+const rowLabelRule = ({ data }: { data?: Record<string, unknown> }) =>
+  data?.tier !== "fixed";
 /** The page shape, with a read hook showing each tier as the other. */
 const SHOWN = "rle_shown";
 /** The page shape with a stage the editor may not change and a memo it guards. */
 const STAGED = "rle_staged";
 /** Singles are one document each, so every case gets one of its own. */
-const SINGLE_CASES = 40;
+const SINGLE_CASES = 64;
 const HIDDEN_SINGLE_CASES = 4;
 const SHOWN_SINGLE_CASES = 2;
 const shownSingle = (slot: number) => `rle_shown_home${slot}`;
@@ -136,6 +143,26 @@ const shape = (
       : []),
     // A field group whose shared seal is guarded by its translated mark.
     fieldGroup({ name: "crest", component: CREST }),
+    // A group and a repeater whose rows hold a tier the editor may not change and a label it
+    // guards, and a group holding a field group inline.
+    group({
+      name: "meta",
+      fields: [
+        text({ name: "tier", access: { update: notTheEditor } }),
+        text({ name: "label", access: { update: rowLabelRule } }),
+      ],
+    }),
+    repeater({
+      name: "lines",
+      fields: [
+        text({ name: "tier", access: { update: notTheEditor } }),
+        text({ name: "label", access: { update: rowLabelRule } }),
+      ],
+    }),
+    group({
+      name: "holder",
+      fields: [fieldGroup({ name: "piece", component: INNER })],
+    }),
     // A group allowed only by an "open" rank, as a whole.
     group({
       name: "panel",
@@ -196,6 +223,19 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         seedPublic: true,
         localization: { locales: [...LOCALES], defaultLocale: "en" },
         fieldGroups: [
+          defineFieldGroup({
+            slug: INNER,
+            fields: [
+              text({ name: "mark", access: { update: notTheEditor } }),
+              text({
+                name: "seal",
+                access: {
+                  update: ({ data }: { data?: Record<string, unknown> }) =>
+                    data?.mark !== "fixed",
+                },
+              }),
+            ],
+          }),
           defineFieldGroup({
             slug: CREST,
             fields: [
@@ -305,7 +345,23 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
       for (const action of ["create", "update", "publish", "unpublish"]) {
         await grantTo(t, EDITOR, action, slugs);
       }
-      by = await documentRequests(t);
+      // Several super admins, taken in turn, so no one key meets the rate a key may ask at.
+      const admins = [await documentRequests(t)];
+      for (const id of ["rle-admin-2", "rle-admin-3", "rle-admin-4"]) {
+        await superAdminUser(t, id);
+        admins.push(await documentRequests(t, id));
+      }
+      let turn = 0;
+      const nextAdmin = () => admins[turn++ % admins.length];
+      by = {
+        send: (...args) => nextAdmin().send(...args),
+        ok: answer => nextAdmin().ok(answer),
+        read: (...args) => nextAdmin().read(...args),
+        save: (...args) => nextAdmin().save(...args),
+        publish: (...args) => nextAdmin().publish(...args),
+        discard: (...args) => nextAdmin().discard(...args),
+        restore: (...args) => nextAdmin().restore(...args),
+      };
       editor = await documentRequests(t, EDITOR);
       next.home = 0;
       next.hidden = 0;
@@ -853,8 +909,9 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         await by.ok(
           by.save(at.path, "de", { stage: german, status: "published" })
         );
+        // The editor sends an open stage, which is refused: the stored one decides the memo.
         await germanWrite(door, what, at, {
-          stage: flip(german),
+          stage: "open",
           memo: "changed",
         });
         const read = door === "a held save" ? heldOf : liveOf;
@@ -1100,6 +1157,217 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
           expect(shown.mark).toBe(marks[locale]);
           expect(shown.seal).toBe(changes ? "changed" : "first");
         }
+      }
+    );
+
+    // The batch and transactional doors write the save over the live entry and leave a held
+    // change held, so their rules read the live entry, whatever the held change holds; a bulk
+    // update publishes the held change with the save, so its rules read the held change. (In the
+    // per-language layout a publish of an entry's held change is covered by its own suites.)
+    it.each(
+      ENTRY_ONLY_DOORS.filter(
+        door => !perLanguageStorage || door !== "a bulk update"
+      ).flatMap(door => TIERS.map(english => ({ door, english })))
+    )(
+      "reads the right base for English's $english live tier on $door of an entry that holds a change",
+      async ({ door, english }) => {
+        const { id, path } = await liveWithEnglishAt("an entry", english);
+        // A held change in English with the other tier.
+        await by.ok(by.save(path, "en", { tier: flip(english) }));
+        const data = {
+          label: "changed",
+          status: "published",
+          _overwrite: true,
+        };
+        const service = t.getService("collectionService");
+        if (door === "a bulk update") {
+          const answer = await editor.send(
+            "POST",
+            `collections/${PAGES}/entries/bulk-update`,
+            { ids: [id], data }
+          );
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          // Published with the held change: read over it.
+          expect(await liveLabel(path)).toBe(expected(flip(english)));
+          return;
+        }
+        if (door === "a batch save") {
+          await service.updateMany(
+            PAGES,
+            [{ id: id as string, data }],
+            EDITOR_CONTEXT as never
+          );
+        } else {
+          await service.withTransaction(tx =>
+            service.updateEntryInTransaction(
+              tx,
+              PAGES,
+              id as string,
+              data,
+              EDITOR_CONTEXT as never
+            )
+          );
+        }
+        // Written over the live entry, the held change left held: read over the live entry.
+        expect(await liveLabel(path)).toBe(expected(english));
+        expect(await liveOf(path, "en", "tier")).toBe(english);
+      }
+    );
+
+    // A rewrite of a shared field is judged in the default language, over its document with its
+    // translated values, which is the only language asked while no other is live.
+    it.each(cases(HOLDERS))(
+      "reads English's stored $english tier on a rewrite of $what's shared label while only English is live",
+      async ({ what, english }) => {
+        let at: { path: string; id?: string; slug: string };
+        if (what === "an entry") {
+          const created = await by.ok(
+            by.send("POST", `collections/${PAGES}/entries?locale=en`, {
+              title: "one en",
+              tier: "open",
+              label: "first",
+              status: "published",
+            })
+          );
+          at = {
+            path: `collections/${PAGES}/entries/${String(created.id)}`,
+            id: String(created.id),
+            slug: PAGES,
+          };
+        } else {
+          const slug = homeSingle(next.home++);
+          at = { path: `singles/${slug}`, slug };
+          await by.ok(
+            by.save(at.path, "en", {
+              title: "one en",
+              tier: "open",
+              label: "first",
+              status: "published",
+            })
+          );
+        }
+        await by.ok(
+          by.save(at.path, "en", { tier: english, status: "published" })
+        );
+        const version = String((await by.read(at.path, "en"))._rev);
+        const asked = {
+          field: "label",
+          expectedVersion: version,
+          set: { value: "changed" },
+          reason: "Reworded",
+          overrideAccess: false,
+          user: EDITOR_CONTEXT.user,
+        };
+        const rewrite =
+          what === "an entry"
+            ? t.nextly.rewriteField({
+                collection: at.slug,
+                id: at.id as string,
+                ...asked,
+              } as never)
+            : t.nextly.rewriteField({ single: at.slug, ...asked } as never);
+        if (english === "open") await rewrite;
+        else await expect(rewrite).rejects.toThrow();
+        expect(await liveLabel(at.path)).toBe(expected(english));
+      }
+    );
+
+    // A rule on a field inside a group or a repeater row reads the row as the save leaves it: a
+    // tier the editor may not change stays as the row holds it, sent or not, and decides the
+    // label beside it.
+    const ROW_SENDS = ["the stored tier", "the other tier", "no tier"] as const;
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["a group", "a repeater row"] as const).flatMap(container =>
+          ROW_SENDS.flatMap(sends =>
+            TIERS.map(tier => ({ what, container, sends, tier }))
+          )
+        )
+      )
+    )(
+      "reads the row's stored $tier tier in $container of $what when the save sends $sends",
+      async ({ what, container, sends, tier }) => {
+        const { path } = await liveInAll(what, allAt("open"));
+        // The row written while its tier allows the label, then its tier.
+        for (const rowTier of ["open", tier]) {
+          await by.ok(
+            by.save(path, "de", {
+              ...(container === "a group"
+                ? { meta: { tier: rowTier, label: "first" } }
+                : { lines: [{ id: "row-a", tier: rowTier, label: "first" }] }),
+              status: "published",
+            })
+          );
+        }
+        const sentTier =
+          sends === "the stored tier"
+            ? { tier }
+            : sends === "the other tier"
+              ? { tier: flip(tier) }
+              : {};
+        await editor.ok(
+          editor.save(path, "de", {
+            ...(container === "a group"
+              ? { meta: { ...sentTier, label: "changed" } }
+              : { lines: [{ id: "row-a", ...sentTier, label: "changed" }] }),
+            status: "published",
+          })
+        );
+        const read = await by.read(path, "de");
+        const row = (
+          container === "a group" ? read.meta : (read.lines as Doc[])[0]
+        ) as Doc;
+        expect(row.tier).toBe(tier);
+        // A tier sent that the row does not hold is refused, and the label beside it is judged on
+        // the row as sent first: refused there, it is not taken back (the stricter answer).
+        expect(row.label).toBe(
+          sends === "the other tier" ? "first" : expected(tier)
+        );
+      }
+    );
+
+    // A field group held inline in a group: its seal reads the instance's mark, which the editor
+    // may not change, as the instance holds it.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["the stored mark", "the other mark"] as const).flatMap(sends =>
+          TIERS.map(mark => ({ what, sends, mark }))
+        )
+      )
+    )(
+      "reads the stored $mark mark of a field group held inline in $what's group when the save sends $sends",
+      async ({ what, sends, mark }) => {
+        const { path } = await liveInAll(what, allAt("open"));
+        await by.ok(
+          by.save(path, "de", {
+            holder: { piece: { mark: "open", seal: "first" } },
+            status: "published",
+          })
+        );
+        await by.ok(
+          by.save(path, "de", {
+            holder: { piece: { mark, seal: "first" } },
+            status: "published",
+          })
+        );
+        await editor.ok(
+          editor.save(path, "de", {
+            holder: {
+              piece: {
+                mark: sends === "the stored mark" ? mark : flip(mark),
+                seal: "changed",
+              },
+            },
+            status: "published",
+          })
+        );
+        const inner = ((await by.read(path, "de")).holder as Doc).piece as Doc;
+        expect(inner.mark).toBe(mark);
+        // A mark sent that the instance does not hold is refused, and the seal is judged on the
+        // instance as sent first: refused there, it is not taken back (the stricter answer).
+        expect(inner.seal).toBe(
+          sends === "the other mark" ? "first" : expected(mark)
+        );
       }
     );
   });
