@@ -81,7 +81,7 @@ describe.each(getConfiguredTestDialects())(
     }
 
     it("removes the account by its owner's link, voiding its links, tells other plugins, and spends the link once", async () => {
-      const { db, deps, core, emitted, signUpAs } = await boot();
+      const { db, deps, core, emitted, recorded, signUpAs } = await boot();
       const { link, notMe } = await signUpAs("dana@example.com");
       const id = (await accountByAddress(db, "dana@example.com"))?.id;
 
@@ -90,6 +90,8 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(await accountByAddress(db, "dana@example.com")).toBeNull();
       expect(deletedIds(emitted)).toEqual([{ accountId: id }]);
+      // And recorded as the durable event, with the deletion.
+      expect(deletedIds(recorded)).toEqual([{ accountId: id }]);
       expect(
         await core.secrets.peekToken({
           purpose: PURPOSES.verifyLink,

@@ -50,11 +50,48 @@ import type {
 } from "../pushschema-pipeline-interfaces";
 import type { TypeChangeEvent } from "../resolution/types";
 
-import { PromptCancelledError, TTYRequiredError } from "./errors";
+import {
+  PromptCancelledError,
+  type RefusedRename,
+  TTYRequiredError,
+} from "./errors";
 
 // Re-export so callers that want to catch these errors can import from the
 // dispatcher module they already depend on.
 export { PromptCancelledError, TTYRequiredError };
+
+/**
+ * A rename candidate as a refusal without a terminal carries it: every pair, not only the three
+ * its text lists, for a caller that words the refusal its own way (the development start names a
+ * Single's column an earlier release named with a leading underscore).
+ */
+function refusedRename({
+  tableName,
+  fromColumn,
+  toColumn,
+}: RenameCandidate): RefusedRename {
+  return { tableName, fromColumn, toColumn };
+}
+
+/**
+ * A column drop as the data-loss judgement lists it: the column and its non-empty values, and
+ * what the caller knows of it (`dropReason`) as its reason, where it says anything.
+ */
+function dropDeletion(
+  drop: DestructiveDropEvent,
+  dropReason:
+    | ((table: string, column: string) => string | undefined)
+    | undefined
+): Deletion {
+  const reason = dropReason?.(drop.tableName, drop.columnName);
+  return {
+    kind: "column",
+    table: drop.tableName,
+    column: drop.columnName,
+    count: nonEmptyValuesOf(drop),
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
 
 /**
  * The drops the rename candidates leave in the plan: each candidate's source
@@ -209,7 +246,15 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
   constructor(
     private readonly print: (line: string) => void = line =>
       consoleLogger.warn(line),
-    private readonly options: { asksAboutTypeChanges?: boolean } = {}
+    private readonly options: {
+      asksAboutTypeChanges?: boolean;
+      /**
+       * What the caller knows of a column a drop would delete, printed beside it in the listing
+       * and the refusal (a Deletion's `reason`): the development push names a Single's column an
+       * earlier release made under the wrong name (`strandedDropReason`). Undefined says nothing.
+       */
+      dropReason?: (table: string, column: string) => string | undefined;
+    } = {}
   ) {}
 
   /**
@@ -266,12 +311,7 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
     const named = consent.given !== null && consent.given.targets !== "all";
     const verdict = await judgeDataLoss({
       deletions: [
-        ...drops.map(drop => ({
-          kind: "column" as const,
-          table: drop.tableName,
-          column: drop.columnName,
-          count: nonEmptyValuesOf(drop),
-        })),
+        ...drops.map(drop => dropDeletion(drop, this.options.dropReason)),
         ...chosen,
       ],
       consent,
@@ -470,7 +510,8 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
       throw new TTYRequiredError(
         // Multi-line so log readers can scan rename vs event sections
         // separately without an arbitrary semicolon-join.
-        `Schema change needs confirmation.\n${parts.join("\n")}`
+        `Schema change needs confirmation.\n${parts.join("\n")}`,
+        candidates.map(refusedRename)
       );
     }
 

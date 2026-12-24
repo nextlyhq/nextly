@@ -12,9 +12,11 @@ import { describe, expect, it } from "vitest";
 import { JOB_STATES } from "../../../schemas/jobs/types";
 
 import {
+  ATTENTION_INCLUDES_STUCK,
   ATTENTION_STATES,
   jobDisplayStatus,
   jobNeedsAttention,
+  storedNarrowingFor,
   storedStatesFor,
   type JobStatusInput,
 } from "../job-display-status";
@@ -94,8 +96,25 @@ describe("what a job row means to a person", () => {
    * rather than on `failed` alone, so adding a status that should raise one —
    * or should not — has to be a decision made here.
    */
-  it("raises attention for a terminal failure and nothing else", () => {
+  it("shows a pending job with its Stuck mark as Stuck, and a Stuck job being tried as running", () => {
+    expect(
+      status({ state: "pending", attemptCount: 5, stuckSince: EXPIRED })
+    ).toBe("stuck");
+    expect(
+      status({
+        state: "pending",
+        attemptCount: 5,
+        stuckSince: EXPIRED,
+        lockedUntil: LIVE,
+      })
+    ).toBe("running");
+    // The control: the same row without the mark is retrying.
+    expect(status({ state: "pending", attemptCount: 5 })).toBe("retrying");
+  });
+
+  it("raises attention for a terminal failure and a Stuck job, and nothing else", () => {
     expect(jobNeedsAttention("failed")).toBe(true);
+    expect(jobNeedsAttention("stuck")).toBe(true);
     for (const quiet of [
       "waiting",
       "retrying",
@@ -121,11 +140,14 @@ describe("the status facts table, checked against the function it describes", ()
   /** Every row shape the derivation can distinguish, over every stored state. */
   const rows = JOB_STATES.flatMap(state =>
     [0, 1].flatMap(attemptCount =>
-      [null, PAST, FUTURE].map(lockedUntil => ({
-        state,
-        attemptCount,
-        lockedUntil,
-      }))
+      [null, PAST, FUTURE].flatMap(lockedUntil =>
+        [null, PAST].map(stuckSince => ({
+          state,
+          attemptCount,
+          lockedUntil,
+          stuckSince,
+        }))
+      )
     )
   );
 
@@ -145,15 +167,19 @@ describe("the status facts table, checked against the function it describes", ()
     ).toBeGreaterThan(2);
   });
 
-  it("selects exactly the states an attention-needing status can hold", () => {
+  it("selects exactly the states an attention-needing status can hold without the Stuck mark", () => {
     // Computed here from the PREDICATE, independently of how the constant is
-    // built, so a constant that stopped tracking the predicate fails.
+    // built, so a constant that stopped tracking the predicate fails. A row
+    // with the Stuck mark is found by the mark instead (below), so `pending`
+    // never joins this list and drags every waiting job into the query.
     const expected = new Set(
       rows
+        .filter(row => row.stuckSince === null)
         .filter(row => jobNeedsAttention(jobDisplayStatus(row, NOW)))
         .map(row => row.state)
     );
     expect(new Set(ATTENTION_STATES)).toEqual(expected);
+    expect(ATTENTION_STATES).not.toContain("pending");
     // The premise: some status really does need attention, so this is not two
     // empty sets agreeing.
     expect(ATTENTION_STATES.length).toBeGreaterThan(0);
@@ -179,6 +205,33 @@ describe("the status facts table, checked against the function it describes", ()
     // The premise: it still answers TRUE for a status it does know, so this is
     // not a predicate that has simply stopped working.
     expect(jobNeedsAttention("failed")).toBe(true);
+  });
+
+  it("finds every row needing attention by its state or by the Stuck mark", () => {
+    // The query a caller makes: state IN ATTENTION_STATES, or the mark set
+    // when ATTENTION_INCLUDES_STUCK. Nothing needing attention escapes it.
+    expect(ATTENTION_INCLUDES_STUCK).toBe(true);
+    for (const row of rows) {
+      if (!jobNeedsAttention(jobDisplayStatus(row, NOW))) continue;
+      const selected =
+        ATTENTION_STATES.includes(row.state) ||
+        (ATTENTION_INCLUDES_STUCK && row.stuckSince !== null);
+      expect(selected, JSON.stringify(row)).toBe(true);
+    }
+  });
+
+  it("narrows a query for Stuck by its mark, and every other status by state alone", () => {
+    expect(storedNarrowingFor("stuck")).toEqual({
+      states: ["pending"],
+      stuck: "only",
+    });
+    expect(storedNarrowingFor("failed")).toEqual({ states: ["failed"] });
+    // Every row shown as Stuck is selected by that narrowing.
+    for (const row of rows) {
+      if (jobDisplayStatus(row, NOW) !== "stuck") continue;
+      expect(row.state).toBe("pending");
+      expect(row.stuckSince).not.toBeNull();
+    }
   });
 
   it("does not select a state that only quiet statuses can hold", () => {

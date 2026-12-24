@@ -26,6 +26,7 @@ import {
 } from "../i18n/shared-structure";
 
 import { isDraftSplitEligible } from "./draft-split-eligibility";
+import { hasLifecycle } from "./recorded-status";
 import type { ComponentSchemas } from "./restore-snapshot";
 import { differingFields, type SharedViews } from "./shared-publish-base";
 import { workingDraftLocale } from "./working-draft-locale";
@@ -34,6 +35,13 @@ export interface DraftHoldInput {
   collectionHasStatus: boolean;
   draftsVersioningEnabled: boolean;
   documentLocalized: boolean;
+  /**
+   * Whether the document keeps any of its content per language (`keepsContentPerLanguage`), the
+   * answer the rules' language reads: a document not marked translated that keeps a value per
+   * language shows its shared values in every language too. Read as `documentLocalized` where a
+   * caller does not say.
+   */
+  keepsContentPerLanguage?: boolean;
   fields: FieldConfig[];
   componentSchemas: ComponentSchemas | null;
   /** The entity's kind, for the eligibility rule only a Single applies. */
@@ -165,13 +173,24 @@ export function namedFieldShapes(
 }
 
 /**
+ * Whether `name` is the lifecycle's status, which a publish moves and is judged as a publish: only
+ * on an entity with Draft/Published (`hasLifecycle`). Without one, a field named `status` is a
+ * value of the document's own, shared or translated as the storage keeps it.
+ */
+function isLifecycleStatusField(name: string, entity: unknown): boolean {
+  return name === "status" && hasLifecycle(entity);
+}
+
+/**
  * Of the fields a document's comparison names shared (`sharedComparison`), those a save's change
- * to is a change to the shared part: never the document's status, which a publish moves and is
- * judged as a publish, nor a password, which is kept as a hash.
+ * to is a change to the shared part: never the lifecycle's status (`isLifecycleStatusField`), which a
+ * publish moves and is judged as a publish, nor a password, which is kept as a hash. `entity` is
+ * the collection's or Single's record.
  */
 export function comparedSharedFields(
   shared: readonly string[],
-  fields: readonly unknown[]
+  fields: readonly unknown[],
+  entity: unknown
 ): string[] {
   const passwords = new Set(
     addressableFields(fields).flatMap(field => {
@@ -179,7 +198,9 @@ export function comparedSharedFields(
       return type === "password" && typeof name === "string" ? [name] : [];
     })
   );
-  return shared.filter(name => name !== "status" && !passwords.has(name));
+  return shared.filter(
+    name => !isLifecycleStatusField(name, entity) && !passwords.has(name)
+  );
 }
 
 /**
@@ -188,17 +209,23 @@ export function comparedSharedFields(
  * it translates. A save of translated values alone cannot, and is judged without reading the live
  * document. `translatedWhole` is the storage's answer (`translatedAsStored(...).whole`), so a field
  * stored on the shared row is never taken for a translated one by what it declares: one laid out in
- * a group with no name, or a relation kept in a junction marked translated.
+ * a group with no name, or a relation kept in a junction marked translated. The lifecycle's status
+ * is never one (`isLifecycleStatusField`); `entity` is the collection's or Single's record.
  */
 export function mayChangeShared(
   fields: readonly unknown[],
   touched: ReadonlySet<string>,
-  translatedWhole: ReadonlySet<string>
+  translatedWhole: ReadonlySet<string>,
+  entity: unknown
 ): boolean {
   return addressableFields(fields).some(field => {
     const { name, type } = field as { name?: unknown; type?: unknown };
     if (typeof name !== "string" || typeof type !== "string") return false;
-    if (!touched.has(name) || name === "status" || type === "password") {
+    if (
+      !touched.has(name) ||
+      isLifecycleStatusField(name, entity) ||
+      type === "password"
+    ) {
       return false;
     }
     return (
@@ -248,12 +275,14 @@ export function wholeChangeSharedEdits(args: {
   refs: readonly { name: string; sharedStructure?: SharedStructureShape }[];
   /** The language's change, holding the whole document. */
   change: Readonly<Record<string, unknown>>;
+  /** The collection's or Single's record, which says whether `status` is the lifecycle's. */
+  entity: unknown;
 }): string[] {
   const { comparison, change } = args;
   return [
     ...differingFields(
-      comparedSharedFields(comparison.shared, args.fields).filter(name =>
-        Object.hasOwn(change, name)
+      comparedSharedFields(comparison.shared, args.fields, args.entity).filter(
+        name => Object.hasOwn(change, name)
       ),
       change,
       comparison.live,
@@ -304,7 +333,7 @@ export function resolveDraftHold(input: DraftHoldInput): DraftHoldDecision {
     holdsShared &&
     !eligible &&
     input.collectionHasStatus &&
-    input.documentLocalized;
+    (input.keepsContentPerLanguage ?? input.documentLocalized);
   return { hold, draftLocale, eligible, refusesSharedEdit };
 }
 
