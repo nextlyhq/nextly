@@ -41,4 +41,30 @@ function rqbCallbackFilterLines(text) {
   return lines;
 }
 
-module.exports = { rqbCallbackFilterLines };
+/**
+ * Whether the first argument of a `drizzle(...)` call, as the gate reads its
+ * first token, is a positional CLIENT: a variable holding a connection or
+ * pool, which v1 removed and which, as the single argument, silently connects
+ * to the wrong database. The forms v1 keeps are left alone:
+ *
+ * - the object form, `drizzle({ ... })`, a string, and no argument;
+ * - a variable named for a connection string (`url`, `connectionString`,
+ *   `dsn`);
+ * - an inline callback, `drizzle(async (query) => ...)` or
+ *   `drizzle(function (...) {...})`: a proxy driver's ONLY constructor.
+ *   `drizzle-orm/mysql-proxy` 1.0.0-rc.4 declares just
+ *   `drizzle(callback: RemoteCallback, config?)`, with no object form, and a
+ *   callback is not a client. An arrow written `(query) =>` starts with `(`,
+ *   which the gate's token never matches, so it was never refused.
+ *
+ * A bare-parameter arrow, `drizzle(query => ...)`, still reads as a client
+ * variable: by its first token it cannot be told from `drizzle(client)`.
+ */
+function positionalClient(arg) {
+  if (arg === "{" || arg === '"' || arg === "'" || arg === "`" || arg === ")")
+    return false;
+  if (arg === "async" || arg === "function") return false;
+  return !/url|connectionstring|dsn/i.test(arg);
+}
+
+module.exports = { positionalClient, rqbCallbackFilterLines };

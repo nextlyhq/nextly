@@ -249,7 +249,13 @@ export function readOptionsFor(path) {
 }
 
 /** Directories that hold generated or vendored code rather than authored source. */
-const EXCLUDED_DIRS = new Set(["node_modules", "dist", ".next", ".turbo", "coverage"]);
+const EXCLUDED_DIRS = new Set([
+  "node_modules",
+  "dist",
+  ".next",
+  ".turbo",
+  "coverage",
+]);
 
 /**
  * Paths whose SUBJECT is the review and release process, where this convention does not apply.
@@ -305,7 +311,9 @@ export function isReviewDomain(file) {
   return REVIEW_DOMAIN_PATHS.some(entry =>
     entry.endsWith("/")
       ? path.startsWith(entry)
-      : path === entry || path.startsWith(`${entry}.`) || path.startsWith(`${entry}/`)
+      : path === entry ||
+        path.startsWith(`${entry}.`) ||
+        path.startsWith(`${entry}/`)
   );
 }
 
@@ -326,26 +334,148 @@ export const ALLOWLIST_FILE = "scripts/comment-convention-allowlist.json";
  * wave of unrelated findings.
  */
 export function readAllowlist(root = process.cwd()) {
-  const raw = JSON.parse(readFileSync(join(root, ALLOWLIST_FILE), "utf8"));
+  return parseAllowlist(readFileSync(join(root, ALLOWLIST_FILE), "utf8"));
+}
+
+/** Whether `entry` is `{ count, digests }`: a positive count, and that many non-empty digests. */
+function isAllowlistEntry(entry) {
+  if (entry === null || typeof entry !== "object") return false;
+  const { count, digests } = entry;
+  if (!Number.isInteger(count) || count < 1 || !Array.isArray(digests))
+    return false;
+  return (
+    digests.length === count &&
+    digests.every(d => typeof d === "string" && d.length > 0)
+  );
+}
+
+/** An allowlist's text, validated as `readAllowlist` validates the working tree's. */
+export function parseAllowlist(text) {
+  const raw = JSON.parse(text);
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-    throw new Error(`${ALLOWLIST_FILE} must be an object mapping each path to its entry`);
+    throw new Error(
+      `${ALLOWLIST_FILE} must be an object mapping each path to its entry`
+    );
   }
   for (const [path, entry] of Object.entries(raw)) {
-    const shaped =
-      entry !== null &&
-      typeof entry === "object" &&
-      Number.isInteger(entry.count) &&
-      entry.count >= 1 &&
-      Array.isArray(entry.digests) &&
-      entry.digests.length === entry.count &&
-      entry.digests.every(d => typeof d === "string" && d.length > 0);
-    if (!shaped) {
+    if (!isAllowlistEntry(entry)) {
       throw new Error(
         `${ALLOWLIST_FILE}: ${path} must be { count: positive integer, digests: string[] of that length }`
       );
     }
   }
   return new Map(Object.entries(raw));
+}
+
+/**
+ * Where the allowlist this change merges into is read from: `COMMENT_ALLOWLIST_BASE` when it is
+ * set (CI sets it to the merge queue's base), else `HEAD^1` in GitHub Actions, where a pull
+ * request's checkout is its merge commit and that commit's first parent is the base, else the
+ * merge base of `origin/dev`, the branch a local change merges into. Null when none can be found,
+ * which the gate fails on rather than passing.
+ *
+ * @param {{ env?: NodeJS.ProcessEnv, mergeBase?: () => string|null }} [options]
+ */
+export function allowlistBase({
+  env = process.env,
+  mergeBase = localMergeBase,
+} = {}) {
+  if (env.COMMENT_ALLOWLIST_BASE) return env.COMMENT_ALLOWLIST_BASE;
+  if (env.GITHUB_ACTIONS === "true") return "HEAD^1";
+  return mergeBase();
+}
+
+/** The merge base of `HEAD` and `origin/dev`, or null when git cannot answer. */
+function localMergeBase() {
+  try {
+    return (
+      execFileSync("git", ["merge-base", "HEAD", "origin/dev"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim() || null
+    );
+  } catch {
+    return null;
+  }
+}
+
+/** The allowlist as it stands at `base`, read from git. */
+function allowlistAt(base) {
+  return parseAllowlist(
+    execFileSync("git", ["show", `${base}:${ALLOWLIST_FILE}`], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 16 * 1024 * 1024,
+    })
+  );
+}
+
+/**
+ * What the head allowlist records that the base's does not, judged on the whole list: every
+ * digest the head records must be one the base records, as many times. So a file split into two,
+ * its recorded offences moving with their comments, is not growth, while a new offence, a raised
+ * count, or a recorded comment copied into another file is. Each failure names a file that
+ * records more of a digest than it did at the base, after the allowlist's own path.
+ *
+ * @param {Map<string, {count: number, digests: string[]}>} base
+ * @param {Map<string, {count: number, digests: string[]}>} head
+ * @returns {string[]}
+ */
+export function allowlistGrowth(base, head) {
+  const tally = list => {
+    const counts = new Map();
+    for (const [path, entry] of list)
+      for (const digest of entry.digests)
+        counts.set(digest, [...(counts.get(digest) ?? []), path]);
+    return counts;
+  };
+  const before = tally(base);
+  const after = tally(head);
+  const grown = new Map();
+  for (const [digest, paths] of after) {
+    const had = before.get(digest) ?? [];
+    if (paths.length <= had.length) continue;
+    // The files holding more of it than at the base; all of them where none does.
+    const more = [...new Set(paths)].filter(
+      path =>
+        paths.filter(p => p === path).length >
+        had.filter(p => p === path).length
+    );
+    for (const path of more.length ? more : [...new Set(paths)])
+      grown.set(path, (grown.get(path) ?? 0) + 1);
+  }
+  // Led by the allowlist's own path, which is never advisory: its growth blocks whatever kind
+  // of file the offence is in.
+  return [...grown]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(
+      ([path, n]) =>
+        `${ALLOWLIST_FILE} — ${path} records ${n} offence(s) the base branch's allowlist does not hold; the allowlist may only shrink, so rewrite the comment rather than record it`
+    );
+}
+
+/**
+ * The gate's judgement of the allowlist against the branch it merges into: its growth, or one
+ * failure saying the base could not be read. Never a pass on an unread base, since a base that
+ * cannot be read is one whose allowlist could be anything.
+ */
+export function allowlistRatchet(
+  head,
+  { base = allowlistBase(), read = allowlistAt } = {}
+) {
+  if (!base)
+    return [
+      `${ALLOWLIST_FILE} — the base branch could not be found, so whether this change grows the allowlist is not known; fetch origin/dev, or set COMMENT_ALLOWLIST_BASE`,
+    ];
+  let before;
+  try {
+    before = read(base);
+  } catch (error) {
+    return [
+      `${ALLOWLIST_FILE} — the allowlist at the base ${base} could not be read (${String(error?.message ?? error).split("\n")[0]}), so whether this change grows it is not known`,
+    ];
+  }
+  return allowlistGrowth(before, head);
 }
 
 /**
@@ -390,7 +520,10 @@ export function normaliseComment(comment) {
 export function digestOffences(offences) {
   return offences
     .map(one =>
-      createHash("sha256").update(normaliseComment(one)).digest("hex").slice(0, 16)
+      createHash("sha256")
+        .update(normaliseComment(one))
+        .digest("hex")
+        .slice(0, 16)
     )
     .sort();
 }
@@ -443,7 +576,10 @@ export function sourceFiles(root) {
  * escapes it. It is a floor rather than a boundary, and worth having because the failure it
  * catches is one nothing else in the repository can see.
  */
-export function commentText(source, { lineComments = true, jsx = false, hashComments = false, shell = false } = {}) {
+export function commentText(
+  source,
+  { lineComments = true, jsx = false, hashComments = false, shell = false } = {}
+) {
   // YAML and shell are not JavaScript. Their comments start at `#`, which no JavaScript parser reads.
   if (hashComments) return hashLineComments(source, { shell });
 
@@ -609,7 +745,13 @@ function hashLineComments(source, { shell = false } = {}) {
       // A bare `(( ))` is arithmetic too, and it is what still made a delimiter SHAPE restriction
       // necessary. Tracking it means the shape rule can go, so valid delimiters like `123` and
       // `EOF!` stop being refused - a refusal that left their bodies scanned as source.
-      if (shell && !quote && c === "(" && line[at + 1] === "(" && substitutions.length === 0) {
+      if (
+        shell &&
+        !quote &&
+        c === "(" &&
+        line[at + 1] === "(" &&
+        substitutions.length === 0
+      ) {
         substitutions.push({ quote, arithmetic: true, depth: 0 });
         at += 1;
         continue;
@@ -756,9 +898,9 @@ export function offencesIn(source, options) {
     for (const { pattern, why } of patterns) {
       if (pattern.test(text)) {
         // Whole. Truncating here would cap what every caller sees, including the digest, so a long
-      // comment could be rewritten past the cut and keep its identity. Shortening is the print
-      // sites' job.
-      found.push({ why, comment: comment.trim() });
+        // comment could be rewritten past the cut and keep its identity. Shortening is the print
+        // sites' job.
+        found.push({ why, comment: comment.trim() });
       }
     }
   }
@@ -841,7 +983,10 @@ function main() {
     // Review tooling is READ, not skipped. It is exempt from the pull-request vocabulary only,
     // which readOptionsFor carries; every other pattern still applies to it.
     if (isReviewDomain(file)) skipped += 1;
-    for (const { why, comment } of offencesIn(readFileSync(file, "utf8"), readOptionsFor(file))) {
+    for (const { why, comment } of offencesIn(
+      readFileSync(file, "utf8"),
+      readOptionsFor(file)
+    )) {
       // Stored WHOLE, and shortened only where it is printed.
       //
       // The digest is taken over these strings, so anything dropped here is text the identity
@@ -879,7 +1024,8 @@ function main() {
     // would let a copy of an already-recorded comment pass unrecorded, and the shrink check below
     // accepts `found >= allowed`, so nothing else would notice it either.
     const remaining = new Map();
-    for (const hash of entry.digests) remaining.set(hash, (remaining.get(hash) ?? 0) + 1);
+    for (const hash of entry.digests)
+      remaining.set(hash, (remaining.get(hash) ?? 0) + 1);
     const unrecorded = digestOffences(found).filter(hash => {
       const left = remaining.get(hash) ?? 0;
       if (left === 0) return true;
@@ -914,6 +1060,12 @@ function main() {
     }
   }
 
+  // The allowlist itself may only shrink, judged against the branch this change merges into
+  // rather than against counts written by hand, which every cleanup had to edit and two
+  // cleanups could collide on. On the default scan, as the shrink check above: an explicit
+  // root is a partial run the caller chose, and the default scan is what CI runs.
+  if (!explicit) failures.push(...allowlistRatchet(allowlist));
+
   // Split by dialect BEFORE deciding the exit status. Advisory findings are printed with the
   // blocking ones - they are real and worth fixing - but they cannot fail the run.
   const blocking = failures.filter(one => !isAdvisory(one.split(" — ")[0]));
@@ -929,7 +1081,9 @@ function main() {
   }
 
   if (blocking.length > 0) {
-    console.error(`${blocking.length} file(s) disagree with ${ALLOWLIST_FILE}:\n`);
+    console.error(
+      `${blocking.length} file(s) disagree with ${ALLOWLIST_FILE}:\n`
+    );
     for (const failure of blocking) console.error(`  ${failure}\n`);
     console.error(
       "Comments describe the code only: state what the code does and why, with no reference to " +
@@ -944,17 +1098,27 @@ function main() {
   // file it read and cleared produce the same silence, so without these a growing allowlist or a
   // widening path exemption would shrink what is actually checked while this line kept saying the
   // same thing.
-  const exempt = [...allowlist.values()].reduce((sum, entry) => sum + entry.count, 0);
+  const exempt = [...allowlist.values()].reduce(
+    (sum, entry) => sum + entry.count,
+    0
+  );
   console.log(
     `${files.length - skipped} of ${files.length} source files across ${roots.join(", ")}: ` +
       "no new comment names a review, tool or change" +
-      (skipped > 0 ? `; ${skipped} read with the pull-request vocabulary allowed` : "") +
-      (exempt > 0 ? `; ${exempt} pre-existing offence(s) still allowlisted` : "") +
+      (skipped > 0
+        ? `; ${skipped} read with the pull-request vocabulary allowed`
+        : "") +
+      (exempt > 0
+        ? `; ${exempt} pre-existing offence(s) still allowlisted`
+        : "") +
       "."
   );
 }
 
 // Only when run directly, so the test can import the parts without the process exiting.
-if (process.argv[1] && process.argv[1].endsWith("check-comment-convention.mjs")) {
+if (
+  process.argv[1] &&
+  process.argv[1].endsWith("check-comment-convention.mjs")
+) {
   main();
 }

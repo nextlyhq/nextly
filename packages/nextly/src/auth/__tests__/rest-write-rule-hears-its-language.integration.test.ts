@@ -152,6 +152,7 @@ async function patch(
       method: "PATCH",
       headers: {
         cookie: `nextly_session=${token}`,
+        origin: "http://localhost",
         "content-type": "application/json",
       },
       body: JSON.stringify(body),

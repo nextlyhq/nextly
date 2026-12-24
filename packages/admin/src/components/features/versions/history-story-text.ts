@@ -7,6 +7,11 @@
  * @module components/features/versions/history-story-text
  */
 
+import {
+  displayCalendarDay,
+  displayTimezone,
+  parseDateInput,
+} from "@admin/lib/dates/format";
 import type {
   DocumentEvent,
   HistoryActorKind,
@@ -314,44 +319,77 @@ export function retentionLine(maxPerDoc: number | false): string {
   return `The newest ${maxPerDoc} versions are kept, with each language's latest published version, named versions and restores.`;
 }
 
-/**
- * A day heading: "Today", "Yesterday", or the weekday and date, with the year
- * only when it is not this one.
- */
-export function dayHeading(day: string, now: Date = new Date()): string {
-  const [year, month, date] = day.split("-").map(Number);
-  const that = new Date(year, month - 1, date);
-  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const days = Math.round((today.getTime() - that.getTime()) / 86_400_000);
-  if (days === 0) return "Today";
-  if (days === 1) return "Yesterday";
-  return that.toLocaleDateString(undefined, {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    ...(that.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
+/** A `yyyy-mm-dd` calendar day as its year, month and day numbers. */
+function calendarParts(day: string | null): [number, number, number] {
+  const [year, month, date] = (day ?? "").split("-").map(Number);
+  return [year, month, date];
 }
 
-/** The time of day something happened, as a row leads with it. */
+/**
+ * A day heading: "Today", "Yesterday", or the weekday and date, with the year
+ * only when it is not this one. `day` is keyed in the admin's display zone
+ * (`dayOf`), so today is read in that zone too: a day the browser's own zone
+ * would call today is yesterday where the panel's times say it is.
+ */
+export function dayHeading(day: string, now: Date = new Date()): string {
+  const [year, month, date] = calendarParts(day);
+  const [thisYear, thisMonth, today] = calendarParts(displayCalendarDay(now));
+  // Two calendar days compared as UTC midnights, so no zone's clock change
+  // makes a day 23 or 25 hours long.
+  const days = Math.round(
+    (Date.UTC(thisYear, thisMonth - 1, today) -
+      Date.UTC(year, month - 1, date)) /
+      86_400_000
+  );
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  // A calendar date written as itself: made and read in UTC, so no zone
+  // moves it to the day before or after.
+  return new Date(Date.UTC(year, month - 1, date)).toLocaleDateString(
+    undefined,
+    {
+      timeZone: "UTC",
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      ...(year === thisYear ? {} : { year: "numeric" }),
+    }
+  );
+}
+
+/**
+ * The time of day something happened, as a row leads with it: in the admin's
+ * display zone, the zone `dayOf` groups the rows by and the zone the pinned
+ * "Currently published" row writes its time in.
+ */
 export function timeOfDay(at: string): string {
-  return new Date(at).toLocaleTimeString(undefined, {
+  // Read as `dayOf` reads it, so a time with no zone is the same instant in
+  // both: UTC, as the server writes it.
+  const when = parseDateInput(at) ?? new Date(at);
+  return when.toLocaleTimeString(undefined, {
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: displayTimezone(),
   });
 }
 
 /**
  * When a version was saved, as the list reads it: the day and month, with
- * the year only when it is not this one, then the time ("2 Oct, 14:02").
+ * the year only when it is not this one, then the time ("2 Oct, 14:02"), the
+ * day read in the same zone as the time.
  */
 export function versionTime(at: string, now: Date = new Date()): string {
-  const that = new Date(at);
-  const day = that.toLocaleDateString(undefined, {
-    day: "numeric",
-    month: "short",
-    ...(that.getFullYear() === now.getFullYear() ? {} : { year: "numeric" }),
-  });
+  const [year] = calendarParts(displayCalendarDay(at));
+  const [thisYear] = calendarParts(displayCalendarDay(now));
+  const day = (parseDateInput(at) ?? new Date(at)).toLocaleDateString(
+    undefined,
+    {
+      day: "numeric",
+      month: "short",
+      timeZone: displayTimezone(),
+      ...(year === thisYear ? {} : { year: "numeric" }),
+    }
+  );
   return `${day}, ${timeOfDay(at)}`;
 }
 
