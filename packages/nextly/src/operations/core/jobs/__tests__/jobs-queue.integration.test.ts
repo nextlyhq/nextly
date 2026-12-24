@@ -129,7 +129,10 @@ async function install(dialect: TestDialect) {
   );
   let now = at(0);
   const clock = () => new Date(now);
-  const kinds = stubKinds();
+  // Each step of a stub run moves the clock on a second, so a pass's time runs out part-way.
+  const kinds = stubKinds(() => {
+    now = new Date(now.getTime() + 1_000);
+  });
   const adapter = adapterOf(n);
   const record = new DataRuns({
     adapter,
@@ -163,7 +166,8 @@ async function install(dialect: TestDialect) {
       if (pass === null) throw new Error(`run ${id} waits on no pass`);
       const runPass = passesRunHere(adapter, passes, {
         now: clock,
-        maxDurationMs: 0,
+        // Two steps of a second each, then it hands on: the run is still running after it.
+        maxDurationMs: 2_500,
       });
       await runPass(pass);
     },
