@@ -61,6 +61,8 @@ const OPENED_ALLOWED: Record<string, string> = {
     "records which media each entry uses, in the media usage table: it reads the entry's row and writes none of the collection's, and a save deleting a field's values leaves the media usage table as it is",
   "domains/collections/services/collection-mutation-service.ts#previewPublishAllLocales":
     "describes a publish and rolls back; it writes nothing that stays",
+  "domains/collections/services/collection-mutation-service.ts#publishPartsReads":
+    "reads the entry's parts on one transaction that writes nothing and locks nothing, before a publish of chosen parts, a save that publishes or a publish of every language decides anything; the write that follows takes the hold and asks again under the row lock",
 };
 
 /** The members that take the hold for an entry write themselves, before its first row statement. */

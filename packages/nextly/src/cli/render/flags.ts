@@ -12,12 +12,14 @@
  * (`input-flags.ts`).
  *
  * `--sudo`, `--accept <plan>` and `--force` are never among them: a run needing more rights asks
- * for them, a plan is accepted by its approval, and a destructive run takes its own consent.
+ * for them, a plan is accepted by its approval, and a destructive run takes its own consent. A
+ * flag the operation keeps for work it no longer does (`retiredFlags`) is taken, hidden from help,
+ * only so a run given it can end saying where that work went (`operations/run/cli.ts`).
  *
  * @module cli/render/flags
  * @experimental
  */
-import { InvalidArgumentError, type Command } from "commander";
+import { InvalidArgumentError, Option, type Command } from "commander";
 
 import { mayRefuseForProductionStamp } from "../../domains/agent-access/policy/policy";
 import type { OperationDefinition } from "../../operations/definition";
@@ -43,6 +45,7 @@ export type FlaggedOperation = Pick<
       | "level"
       | "raise"
       | "effects"
+      | "retiredFlags"
       | "secretInputs"
     >
   >;
@@ -62,6 +65,13 @@ export const FLAG_HELP = Object.freeze({
     "Run it even though this database is stamped production, for this run only",
   yes: "Answer yes to a live site's routine question; never to removing content or media",
 });
+
+/**
+ * The help line of a flag kept for work the command no longer does. Never shown, since the flag
+ * is hidden from help, but read by anything that lists the command's options.
+ */
+const RETIRED_FLAG_HELP =
+  "No longer does anything: a run given it ends naming what does that work now";
 
 /**
  * Whether a run of `operation` may write on a live site: one that may write (`mayWrite`: a level
@@ -126,6 +136,10 @@ export function addOperationFlags(
   // policy says a run could be refused for its database's production stamp, by its own answer.
   if (mayRefuseForProductionStamp(operation)) {
     command.option("--production-database", FLAG_HELP.productionDatabase);
+  }
+  // Hidden, and before the input's flags, so no field of the input takes one of them.
+  for (const flags of operation.retiredFlags?.flags ?? []) {
+    command.addOption(new Option(flags, RETIRED_FLAG_HELP).hideHelp());
   }
   // Last, so a field of the input never takes a flag declared above.
   addInputFlags(command, operation);
