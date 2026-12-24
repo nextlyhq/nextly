@@ -42,6 +42,7 @@ import { BlockToolbar } from "./block-toolbar";
 import { Canvas } from "./canvas";
 import { CanvasInputsHost } from "./canvas-inputs";
 import { FORMAT_BAR_WORDS } from "./format-bar";
+import { HoveredBlockProvider, useHoveredBlockSetter } from "./hovered-block";
 import {
   formatBar,
   RICH_TEXT_FORMAT_ACTIONS,
@@ -477,6 +478,46 @@ describe("the block bar while text is edited", () => {
     expect(
       namesIn(screen.getByRole("toolbar", { name: "Block actions" }))
     ).toEqual(blockBarNames(editor));
+  });
+});
+
+describe("a pointer coming onto the bar while text is edited", () => {
+  /** Points at a block, as a pointer moving over it on the canvas does. */
+  function PointAt({ id }: { id: string | null }): null {
+    const point = useHoveredBlockSetter();
+    React.useEffect(() => point(id), [id, point]);
+    return null;
+  }
+
+  it("keeps the text buttons shown and pressable over the block beneath them", () => {
+    register();
+    const boxes = topBlockBoxes();
+    const editor = editorSpy(pair(), "a");
+    const drawn = (hovered: string | null) => (
+      <HoveredBlockProvider>
+        <PointAt id={hovered} />
+        <HostPage editor={editor} />
+      </HoveredBlockProvider>
+    );
+    try {
+      const { rerender } = render(drawn(null));
+      // The control: the block's own bar, over the next block, steps aside
+      // and lets a press through to it.
+      rerender(drawn("b"));
+      const blockBar = screen.getByRole("toolbar", { name: "Block actions" });
+      expect(blockBar.hasAttribute("data-lets-through")).toBe(true);
+
+      rerender(drawn(null));
+      editWords();
+      // The same pointer, now heading for a text button: the bar holds the
+      // words' buttons, and a press there is meant for one of them.
+      rerender(drawn("b"));
+      const bar = screen.getByRole("toolbar", { name: "Text formatting" });
+      expect(bar.hasAttribute("data-lets-through")).toBe(false);
+      expect(bar.hasAttribute("data-faded")).toBe(false);
+    } finally {
+      boxes.mockRestore();
+    }
   });
 });
 

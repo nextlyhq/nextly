@@ -1,17 +1,18 @@
 "use client";
 
 /**
- * The text buttons: bold, italic, a link, the site's colours and Clear
- * formatting for the words of a passage being edited on the canvas, drawn in
- * the block's own toolbar while the passage is open (`block-toolbar.tsx`), so
- * an author meets one bar while typing rather than a second one fighting the
- * first for room over the words.
+ * The text buttons: bold, italic, a link, a word style, the site's colours
+ * and Clear formatting for the words of a passage being edited on the canvas,
+ * drawn in the block's own toolbar while the passage is open
+ * (`block-toolbar.tsx`), so an author meets one bar while typing rather than
+ * a second one fighting the first for room over the words.
  *
  * ## Configured per block
  *
  * It draws the actions the passage it serves was opened with
- * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link", a text
- * color, a highlight, Clear formatting and "Turn into"; a Rich text adds "H2",
+ * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link", "Word
+ * style", a text color, a highlight, Clear formatting and "Turn into"; a
+ * Rich text adds "H2",
  * "H3", bullets, numbers and quote, each making the caret's block that one
  * and, pressed again, a paragraph. The verbs are the editor's own — the same
  * ⌘B and ⌘I the keys press — so a button and its shortcut cannot disagree.
@@ -41,9 +42,11 @@
  * @module format-bar
  */
 
+import { ChevronDown } from "lucide-react";
 import * as React from "react";
 
 import type { Rect } from "../geometry";
+import { WORD_STYLE_WORDS } from "../glossary/word-style-words";
 import { BlockActionsContext } from "../shell/block-actions-context";
 
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
@@ -70,6 +73,7 @@ import {
   type FormatTarget,
   type WordColourAction,
 } from "./format-bar-state";
+import { useWordStyleChoices, WordStyleChoices } from "./format-word-style";
 import { canvasContentRect, overlaySpaceOf } from "./geometry-dom";
 import { useCanvasTokenModeAt } from "./prefers-dark";
 import { TURN_INTO_TARGETS, type TurnIntoOffer } from "./turn-into-verb";
@@ -154,6 +158,7 @@ function drawnActions(
     // Each drawn only where pressing it does something: the editor has the
     // verb behind it.
     if (action === "clear") return target.session.clearFormatting !== undefined;
+    if (action === "wordStyle") return target.session.wordStyle !== undefined;
     if (isWordColourAction(action)) {
       return offersColours && target.session.setStyle !== undefined;
     }
@@ -507,6 +512,64 @@ function ClearButton(props: ButtonProps): React.JSX.Element {
 }
 
 /**
+ * "Word style": opens the site's word styles in place of the buttons. Only
+ * selected words take one, so with a caret alone it says so and opens
+ * nothing; a choice marks the selected words only.
+ */
+function WordStyleButton(props: ButtonProps): React.JSX.Element {
+  const words = props.state.selection;
+  const caretOnly = words === null || words.collapsed;
+  return (
+    <button
+      {...commonOf(props)}
+      aria-haspopup="menu"
+      aria-expanded={props.state.styling}
+      aria-disabled={caretOnly ? true : undefined}
+      title={caretOnly ? WORD_STYLE_WORDS.selectFirst : undefined}
+      onClick={() => {
+        if (!caretOnly) formatBar.setStyling(true);
+      }}
+    >
+      {WORD_STYLE_WORDS.wordStyle}
+      <ChevronDown aria-hidden="true" size={12} />
+    </button>
+  );
+}
+
+/**
+ * The word styles, open in place of the buttons. Escape, or a choice, goes
+ * back to the words, with the choice made on them.
+ */
+function BarWordStyles({
+  state,
+  target,
+}: {
+  state: FormatBarSnapshot;
+  target: FormatTarget;
+}): React.JSX.Element {
+  const choices = useWordStyleChoices();
+  // Before the list takes the focus (its own effect), so the words' blur is
+  // read as moving into the bar rather than as leaving the edit.
+  React.useLayoutEffect(() => formatBar.setHoldsFocus(true), []);
+  const close = (): void => {
+    formatBar.setStyling(false);
+    backToWords(target);
+  };
+  return (
+    <WordStyleChoices
+      choices={choices}
+      current={state.selection?.wordStyles}
+      classPrefix={FORMAT_BAR_CLASS}
+      onClose={close}
+      onChoose={id => {
+        target.session.wordStyle?.(id);
+        close();
+      }}
+    />
+  );
+}
+
+/**
  * H2, H3, bullets, numbers or quote: makes the caret's block that one, said
  * on while it is; pressed again, back to a paragraph.
  */
@@ -560,6 +623,7 @@ function ActionButton(props: ButtonProps): React.JSX.Element {
     return <ColourButton {...props} colour={action} />;
   }
   if (action === "clear") return <ClearButton {...props} />;
+  if (action === "wordStyle") return <WordStyleButton {...props} />;
   if (isBlockAction(action)) return <BlockButton {...props} block={action} />;
   return (
     <button
@@ -755,6 +819,7 @@ export function TextControls({
   if (state.turning && text.turnInto !== undefined) {
     return <TurnChoices target={target} turnInto={text.turnInto} />;
   }
+  if (state.styling) return <BarWordStyles state={state} target={target} />;
   if (state.colouring !== null) {
     return (
       <WordColours action={state.colouring} state={state} target={target} />
