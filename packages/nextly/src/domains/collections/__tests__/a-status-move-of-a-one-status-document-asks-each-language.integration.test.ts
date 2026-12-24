@@ -85,7 +85,7 @@ type Shape = (typeof SHAPES)[number];
 /** Table names of this file's own, so files sharing these slugs never share a table. */
 const slugOf = (shape: Shape) =>
   shape === "translated without a table" ? "os_tr" : "os_mx";
-const SINGLE_CASES = 10;
+const SINGLE_CASES = 12;
 const singleSlugOf = (shape: Shape, slot: number) =>
   `${slugOf(shape)}_s${slot}`;
 
@@ -276,12 +276,17 @@ describe.each(
       ).catch(() => undefined);
     }
 
-    /** A POST to the publish or unpublish route of French, made for `who` by its key. */
-    async function frenchRoute(
+    /**
+     * A POST to the publish or unpublish route, made for `who` by its key: of the whole document
+     * (`locales: "all"`), which a document keeping one status takes, unless `locales` names some.
+     * Answers the status and the codes the refusal names.
+     */
+    async function route(
       doc: Live,
       who: string,
-      action: "publish" | "unpublish"
-    ): Promise<void> {
+      action: "publish" | "unpublish",
+      locales: readonly string[] | "all" = "all"
+    ): Promise<{ status: number; codes: string }> {
       const path =
         doc.kind === "collection"
           ? `collections/${doc.slug}/entries/${doc.id}/${action}`
@@ -294,15 +299,17 @@ describe.each(
             "content-type": "application/json",
             authorization: `Bearer ${keys.get(who)}`,
           },
-          body: JSON.stringify({
-            locales: ["fr"],
-            shared: true,
-            _overwrite: true,
-          }),
+          body: JSON.stringify({ locales, _overwrite: true }),
         }),
         { params: Promise.resolve({ params: path.split("/") }) }
       );
-      await response.text();
+      return { status: response.status, codes: await response.text() };
+    }
+
+    /** A route's refusal by the rule it asks: not the request refused as naming languages. */
+    function refusedByTheRule(answer: { status: number; codes: string }) {
+      expect(answer.status).toBeGreaterThanOrEqual(400);
+      expect(answer.codes).not.toContain("NOT_TRANSLATED");
     }
 
     describe.each(["collection", "single"] as const)("%s", kind => {
@@ -319,15 +326,33 @@ describe.each(
           expect(await liveInEnglish(doc)).toBe(false);
         });
 
-        it(`[${reach}] a rule allowing only the French it is asked in may not take English down by unpublishing French`, async () => {
+        it(`[${reach}] a rule allowing only the French it is asked in may not take English down through the unpublish route`, async () => {
           const doc = await documentOf(kind, shape, "published");
-          await frenchRoute(doc, FRENCH_ASKED, "unpublish");
+          refusedByTheRule(await route(doc, FRENCH_ASKED, "unpublish"));
           expect(await liveInEnglish(doc)).toBe(true);
         });
 
-        it(`[${reach}] a rule allowing only the French it is asked in may not put English live by publishing French`, async () => {
+        it(`[${reach}] a rule allowing only the French it is asked in may not put English live through the publish route`, async () => {
           const doc = await documentOf(kind, shape, "draft");
-          await frenchRoute(doc, FRENCH_ASKED, "publish");
+          refusedByTheRule(await route(doc, FRENCH_ASKED, "publish"));
+          expect(await liveInEnglish(doc)).toBe(false);
+        });
+
+        it(`[${reach}] control: one allowed every language puts it live through the publish route and takes it down through the unpublish route`, async () => {
+          const doc = await documentOf(kind, shape, "draft");
+          expect((await route(doc, EVERYWHERE, "publish")).status).toBe(200);
+          expect(await liveInEnglish(doc)).toBe(true);
+          expect((await route(doc, EVERYWHERE, "unpublish")).status).toBe(200);
+          expect(await liveInEnglish(doc)).toBe(false);
+        });
+
+        // A document keeping one status is published or taken down whole: a request naming
+        // languages alone is refused before any rule is asked, whoever makes it.
+        it(`[${reach}] a publish naming French alone is refused, the document keeping one status`, async () => {
+          const doc = await documentOf(kind, shape, "draft");
+          const answer = await route(doc, EVERYWHERE, "publish", ["fr"]);
+          expect(answer.status).toBe(400);
+          expect(answer.codes).toContain("NOT_TRANSLATED");
           expect(await liveInEnglish(doc)).toBe(false);
         });
 

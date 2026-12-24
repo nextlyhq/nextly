@@ -300,12 +300,15 @@ describe.each(
           expect(await seen(doc, "fr")).not.toBeNull();
         });
 
-        it(`[${reach}] a French-only publisher's unpublish of French does not take English down`, async () => {
+        // The document is taken down whole (`locales: "all"`), so the unpublish rule is asked; a
+        // request naming French alone would be refused before it, as naming languages.
+        it(`[${reach}] a French-only publisher's unpublish through the route does not take English down`, async () => {
           const doc = await documentOf(kind, "published");
-          await route(doc, FR_ONLY, "unpublish", {
-            locales: ["fr"],
+          const status = await route(doc, FR_ONLY, "unpublish", {
+            locales: "all",
             _overwrite: true,
           });
+          expect(status).toBeGreaterThanOrEqual(400);
           expect(await seen(doc, "en")).not.toBeNull();
         });
 
@@ -335,12 +338,13 @@ describe.each(
           expect(await seen(doc, "en")).toBeNull();
         });
 
-        it(`[${reach}] a French-only publisher's publish of French does not put English live`, async () => {
+        it(`[${reach}] a French-only publisher's publish through the route does not put English live`, async () => {
           const doc = await documentOf(kind, "draft");
-          await route(doc, FR_ONLY, "publish", {
-            locales: ["fr"],
+          const status = await route(doc, FR_ONLY, "publish", {
+            locales: "all",
             _overwrite: true,
           });
+          expect(status).toBeGreaterThanOrEqual(400);
           expect(await seen(doc, "en")).toBeNull();
         });
 
