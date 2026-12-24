@@ -49,6 +49,7 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import { ATTENTION_MAX_COLLECTIONS } from "../../../services/dashboard/attention-source";
 import { sanitizeConfig } from "../../../shared/types/config";
 import { releaseMemberKey } from "../../releases/release-member-key";
+import { ReleasesRepository } from "../../releases/releases-repository";
 import {
   RELEASE_MEMBERS_TABLE,
   RELEASES_TABLE,
@@ -835,6 +836,60 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     expect(third.items.map(row => row.entryId)).toEqual([ids.pageDraft]);
     expect(third.nextBefore).toBeUndefined();
   }, 120_000);
+
+  it("counts a release's members up to a member: the first, the last, and one of another release", async () => {
+    const t = await boot();
+    await owner(t);
+    await people(t);
+    const ids = await seedDrafts(t);
+    const now = Date.now();
+    const counted = await release(t, {
+      title: "Counted",
+      kind: "release",
+      when: new Date(now + DAY),
+      members: [
+        { slug: POSTS, entryId: ids.publicDraft, action: "publish" },
+        { slug: POSTS, entryId: ids.teamDraft, action: "publish" },
+        { slug: PAGES, entryId: ids.pageDraft, action: "publish" },
+      ],
+    });
+    const other = await release(t, {
+      title: "Other",
+      kind: "release",
+      when: new Date(now + 2 * DAY),
+      members: [{ slug: POSTS, entryId: ids.published, action: "unpublish" }],
+    });
+    const repository = new ReleasesRepository(t.adapter);
+    const own = await repository.listMembers(counted);
+    const [outside] = await repository.listMembers(other);
+    expect(own).toHaveLength(3);
+    const point = (member: { createdAt: Date; id: string }) => ({
+      createdAt: member.createdAt,
+      id: member.id,
+    });
+
+    // The first member is the first counted, the last counts them all.
+    expect(await repository.countMembersThrough(counted, point(own[0]!))).toBe(
+      1
+    );
+    expect(await repository.countMembersThrough(counted, point(own[2]!))).toBe(
+      3
+    );
+    // A member of another release counts only this release's own members up
+    // to its place: none before them all, all of them past the last.
+    expect(
+      await repository.countMembersThrough(counted, {
+        createdAt: new Date(own[0]!.createdAt.getTime() - 60_000),
+        id: outside!.id,
+      })
+    ).toBe(0);
+    expect(
+      await repository.countMembersThrough(counted, {
+        createdAt: new Date(own[2]!.createdAt.getTime() + 60_000),
+        id: outside!.id,
+      })
+    ).toBe(3);
+  });
 
   it("answers a forged Scheduled position with nothing the reader's own walk does not list, and refuses one of another shape", async () => {
     const t = await boot();
