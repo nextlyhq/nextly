@@ -151,7 +151,8 @@ function uploadField(input) {
   function settle() {
     if (!held || replacing || rows.some(row => row.state === "uploading")) return;
     releaseSend();
-    if (rows.some(row => row.state === "failed")) {
+    // A failed file holds the send only while its field shows.
+    if (!uploadsOutOfSight.has(input) && rows.some(row => row.state === "failed")) {
       say("Your form was not sent. Some files were not uploaded: try them again or remove them.");
       return;
     }

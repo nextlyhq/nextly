@@ -192,6 +192,7 @@ let adopted: string[] = [];
 /** One upload the page's script started, answered by the test. */
 class FakeUpload {
   private loaded: (() => void)[] = [];
+  private errored: (() => void)[] = [];
   status = 0;
   responseText = "";
   upload = { addEventListener: () => undefined };
@@ -200,6 +201,7 @@ class FakeUpload {
   }
   addEventListener(type: string, listener: () => void): void {
     if (type === "load") this.loaded.push(listener);
+    if (type === "error") this.errored.push(listener);
   }
   open(): void {}
   send(): void {}
@@ -209,6 +211,10 @@ class FakeUpload {
     this.status = 201;
     this.responseText = JSON.stringify({ fileId });
     for (const listener of this.loaded) listener();
+  }
+  /** The upload broken off, as a lost connection breaks it. */
+  failed(): void {
+    for (const listener of this.errored) listener();
   }
 }
 
@@ -1214,6 +1220,38 @@ describe("a send held while a file uploads", () => {
     expect(counter.sent()).toBe(1);
     uploads[0]?.done("file-1");
     // The visitor's one send went; the upload's end makes no other.
+    expect(counter.sent()).toBe(1);
+  });
+
+  it("is made once the hidden field's upload fails, which no longer holds it", async () => {
+    const row = formOf([
+      {
+        type: "radio",
+        name: "method",
+        label: "How you get it",
+        defaultValue: "pickup",
+        options: [
+          { value: "pickup", label: "Pick up" },
+          { value: "delivery", label: "Delivery" },
+        ],
+      },
+      {
+        type: "file",
+        name: "plan",
+        label: "Floor plan",
+        conditionalLogic: forDelivery,
+      },
+    ]);
+    const on = await page(row);
+    const counter = sendCounter(on.form);
+    on.choice("method", "delivery").click();
+    pickFile(on.control("plan"), "plan.pdf");
+    counter.send();
+    expect(counter.sent()).toBe(0);
+    // Hidden while its upload runs, and the upload then fails.
+    on.choice("method", "pickup").click();
+    uploads[0]?.failed();
+    // The send the visitor asked for goes, once.
     expect(counter.sent()).toBe(1);
   });
 
