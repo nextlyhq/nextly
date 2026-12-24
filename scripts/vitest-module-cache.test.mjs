@@ -5,8 +5,8 @@
 // Read from each config's parse: loading forty configs would start their
 // plugins. The scan states its reach (nextly's config is among those read) and
 // is shown a config that reads the setting by another path, one that imports
-// it without passing it, one that passes it under another name, and one that
-// overrides it after passing it.
+// it without passing it, one that passes it under another name, one that passes
+// it only where Vitest does not read it, and one that overrides it after.
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -24,35 +24,60 @@ const ROOT = join(import.meta.dirname, "..");
 const SETTING = join(ROOT, "scripts", "vitest-module-cache.mjs");
 const NAME = "fsModuleCache";
 
-/** Whether `node` is a property named `fsModuleCache`, in any spelling of the key. */
-const namesSetting = node =>
+/** Whether `node` is a property named `name`, in any spelling of the key. */
+const isProperty = (node, name) =>
   node.type === "Property" &&
-  (node.key.name === NAME || literalText(node.key) === NAME);
+  (node.key.name === name || literalText(node.key) === name);
 
-/** The object literal the config's `test` key holds, at the top of `defineConfig({ ... })`. */
-function testOptionsOf(program) {
-  let options = null;
-  walk(program, node => {
-    if (
-      options === null &&
-      node.type === "CallExpression" &&
-      node.callee.name === "defineConfig" &&
-      node.arguments[0]?.type === "ObjectExpression"
-    ) {
-      const test = node.arguments[0].properties.find(
-        each => each.type === "Property" && each.key.name === "test"
-      );
-      if (test?.value.type === "ObjectExpression") options = test.value;
-    }
-  });
-  return options;
+/**
+ * The object the default export hands Vitest: `defineConfig({ ... })`, an
+ * object literal, or a variable declared at the top level as either. Null for
+ * any other shape, which this check cannot read.
+ */
+function exportedConfigOf(program) {
+  const unwrap = node => {
+    if (node?.type === "CallExpression" && node.callee.name === "defineConfig")
+      return unwrap(node.arguments[0]);
+    if (node?.type === "ObjectExpression") return node;
+    if (node?.type !== "Identifier") return null;
+    const declared = program.body
+      .flatMap(statement =>
+        statement.type === "VariableDeclaration" ? statement.declarations : []
+      )
+      .find(declaration => declaration.id.name === node.name);
+    return declared ? unwrap(declared.init) : null;
+  };
+  return unwrap(
+    program.body.find(node => node.type === "ExportDefaultDeclaration")
+      ?.declaration
+  );
+}
+
+/**
+ * The `test` options Vitest reads from `config`: the LAST `test` key, as
+ * JavaScript keeps the last of a repeated key, and whether a spread after it
+ * could replace them.
+ */
+function testOptionsOf(config) {
+  const properties = config?.properties ?? [];
+  const at = properties.findLastIndex(each => isProperty(each, "test"));
+  return {
+    options:
+      properties[at]?.value.type === "ObjectExpression"
+        ? properties[at].value.properties
+        : [],
+    replaced: properties
+      .slice(at + 1)
+      .some(each => each.type === "SpreadElement"),
+  };
 }
 
 /**
  * What is wrong with how the config at `file` (relative to the root) takes the
  * setting: not imported as `fsModuleCache` from `vitest-module-cache.mjs`; not
- * passed to `test` as `fsModuleCache`; or given another value anywhere in the
- * file, or a spread after it in `test` that could.
+ * passed as `fsModuleCache` in the `test` options of the config it exports; or
+ * given another value anywhere in the file, or a spread after it, in `test` or
+ * after `test`, that could.
  */
 export function moduleCacheProblems(source, file) {
   const { program } = parseSource(source, file);
@@ -64,15 +89,15 @@ export function moduleCacheProblems(source, file) {
         each => each.imported?.name === NAME && each.local.name === NAME
       )
   );
-  const options = testOptionsOf(program)?.properties ?? [];
+  const { options, replaced } = testOptionsOf(exportedConfigOf(program));
   const passed = options.findIndex(
-    each => namesSetting(each) && each.shorthand
+    each => isProperty(each, NAME) && each.shorthand
   );
-  let overridden = options
-    .slice(passed + 1)
-    .some(each => each.type === "SpreadElement");
+  let overridden =
+    replaced ||
+    options.slice(passed + 1).some(each => each.type === "SpreadElement");
   walk(program, node => {
-    if (namesSetting(node) && node !== options[passed]) overridden = true;
+    if (isProperty(node, NAME) && node !== options[passed]) overridden = true;
   });
   return [
     !fromSetting &&
@@ -121,7 +146,13 @@ describe("Vitest's module cache", () => {
     const config = test =>
       `${IMPORT}export default defineConfig({ test: { ${test} } });\n`;
 
-    it("passes it as required (the control)", () => {
+    it("passes it as required, directly or through a variable (the controls)", () => {
+      expect(
+        moduleCacheProblems(
+          `${IMPORT}const config = defineConfig({ test: { fsModuleCache } });\nexport default config;\n`,
+          file
+        )
+      ).toEqual([]);
       expect(
         moduleCacheProblems(config("fsModuleCache, globals: true"), file)
       ).toEqual([]);
@@ -156,6 +187,22 @@ describe("Vitest's module cache", () => {
       ]);
     });
 
+    it("passes it in a config it does not export, or in a test key a later one replaces", () => {
+      const missing = ["does not pass fsModuleCache in its test options"];
+      expect(
+        moduleCacheProblems(
+          `${IMPORT}const unused = defineConfig({ test: { fsModuleCache } });\nexport default defineConfig({ test: {} });\n`,
+          file
+        )
+      ).toEqual(missing);
+      expect(
+        moduleCacheProblems(
+          `${IMPORT}export default defineConfig({ test: { fsModuleCache }, test: {} });\n`,
+          file
+        )
+      ).toEqual(missing);
+    });
+
     it("overrides it after passing it, by a key, a spread, or a project's own test options", () => {
       const overridden = [
         "gives fsModuleCache another value after the shared one",
@@ -171,6 +218,12 @@ describe("Vitest's module cache", () => {
       ).toEqual(overridden);
       expect(
         moduleCacheProblems(config("fsModuleCache, ...cached"), file)
+      ).toEqual(overridden);
+      expect(
+        moduleCacheProblems(
+          `${IMPORT}export default defineConfig({ test: { fsModuleCache }, ...base });\n`,
+          file
+        )
       ).toEqual(overridden);
       expect(
         moduleCacheProblems(
