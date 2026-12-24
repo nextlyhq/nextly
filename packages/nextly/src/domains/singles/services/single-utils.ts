@@ -20,12 +20,12 @@ import { NextlyError } from "../../../errors";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { addressableFields } from "../../../shared/addressable-fields";
 import { convertTimestampsToCamelCase } from "../../../shared/lib/case-conversion";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import type { ValidatableField } from "../../../shared/lib/entry-validation";
 import {
   NOT_AN_ENTRY_WRITE,
   validateEntryData,
 } from "../../../shared/lib/entry-validation";
-import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import { toJsonColumnValue } from "../../../shared/lib/json-column-value";
 import {
   pluginEmptyValue,
