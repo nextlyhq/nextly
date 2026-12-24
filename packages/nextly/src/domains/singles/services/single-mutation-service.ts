@@ -161,7 +161,6 @@ import {
 } from "../../collections/services/save-door-gate";
 import * as storedFieldRead from "../../collections/services/stored-field-read";
 import {
-  recordSaveEvent,
   recordTransitionEvents,
   recordWriteEvent,
 } from "../../content-events/write-event";
@@ -511,6 +510,7 @@ import type { WebhookEventType, WebhookResource } from "../../webhooks/types";
 import {
   recordSaveWithdrawingApprovals,
   translatedInPlace,
+  withdrawApprovalsOnRewrite,
 } from "../../workflows/approval-follows-content";
 import { workflowAttachedTo } from "../../workflows/registry";
 import { closeReviewOnDiscard } from "../../workflows/review-state-cleanup";
@@ -10074,8 +10074,10 @@ export class SingleMutationService extends BaseService {
     const actor = actorForWrite(null, person);
     const subject = { kind: "single" as const, slug, id };
     if (args.sameDocument) {
+      // Each version the restore recorded is a save in the Single's history, withdrawing an
+      // approval whose content it changed, as an entry's restore does.
       for (const version of args.runVersions) {
-        await recordSaveEvent(
+        await recordSaveWithdrawingApprovals(
           tx,
           { adapter: this.adapter },
           {
@@ -10085,7 +10087,8 @@ export class SingleMutationService extends BaseService {
             locale: version.locale,
             toState: version.status,
             versionNo: version.versionNo,
-          }
+          },
+          translatedInPlace(singleMeta, singleMeta.fields)
         );
       }
     } else {
@@ -10853,8 +10856,9 @@ export class SingleMutationService extends BaseService {
       this.fieldGroupDataService,
       tx.getDrizzle()
     );
+    const saved: { versionNo: number | null; locale: string | null }[] = [];
     for (const { slot, value } of copies.decided.drafts) {
-      await saveRewrittenDraft(tx, this.versionCapture, {
+      const versionNo = await saveRewrittenDraft(tx, this.versionCapture, {
         ref: copies.ref,
         field,
         fields: singleMeta.fields,
@@ -10870,7 +10874,36 @@ export class SingleMutationService extends BaseService {
         // language, as its saves record them.
         componentLocale: this.localization?.defaultLocale ?? null,
       });
+      saved.push({ versionNo, locale: slot.locale });
     }
+    // An approval no longer holds over content the rewrite changed: each changed copy withdraws
+    // it as a save of that copy does, as an entry's rewrite does (`withdrawApprovalsOnRewrite`).
+    await withdrawApprovalsOnRewrite(
+      tx,
+      { adapter: this.adapter },
+      {
+        document: {
+          scopeKind: "single",
+          scopeSlug: singleMeta.slug,
+          entryId: copies.ref.entryId,
+        },
+        actor: args.actor,
+        personName: call.user?.name ?? null,
+        inPlaceTranslated: translatedInPlace(singleMeta, singleMeta.fields),
+      },
+      [
+        ...(copies.versionNo !== null
+          ? [
+              {
+                versionNo: copies.versionNo,
+                locale: translatedIn ?? null,
+                live: true,
+              },
+            ]
+          : []),
+        ...saved.map(save => ({ ...save, live: false })),
+      ]
+    );
     const changed = rewrittenCopies(copies.decided);
     // A rewrite that changed nothing records nothing.
     if (changed.length > 0) {

@@ -581,6 +581,67 @@ describe.each(
           });
         });
 
+        // Broken by a rewrite that leaves an approval on content it changed: an entry's and a
+        // Single's rewrite withdraw it through the one step (`withdrawApprovalsOnRewrite`).
+        it("a field rewrite that changes approved content withdraws its approval", async () => {
+          const doc = await liveDocument(target);
+          await approvedDraft(doc);
+          const edited = target.translated ? "en" : null;
+          const result = await t.nextly.rewriteField({
+            ...(doc.target.kind === "collection"
+              ? { collection: doc.slug as never, id: doc.id }
+              : { single: doc.slug as never }),
+            field: "title",
+            ...(doc.target.translated ? { locale: "en" } : {}),
+            expectedVersion: await revisionOf(doc, edited),
+            set: {
+              from: (current: unknown, copy: { form: string }) =>
+                copy.form === "draft" ? "Rewritten draft" : current,
+            },
+            reason: "Correcting a typo in the approved draft",
+          } as never);
+          expect(result.item.copies.length).toBeGreaterThan(0);
+
+          expect(
+            (await reviewParts(doc)).find(part => part.part === edited)
+          ).toMatchObject({ approval: null, stage: "review" });
+          expect(await withdrawalsOf(doc)).toHaveLength(1);
+        });
+
+        // Broken by a restore that records its versions without asking, as a Single's did.
+        it("a restore over approved content withdraws its approval", async () => {
+          const doc = await liveDocument(target);
+          await approvedDraft(doc);
+          const edited = target.translated ? "en" : null;
+          const where =
+            doc.target.kind === "collection"
+              ? { collection: doc.slug, id: doc.id }
+              : { single: doc.slug };
+          const { items } = (await t.nextly.versions.list({
+            ...where,
+            overrideAccess: true,
+          } as never)) as unknown as {
+            items: { versionNo: number | null; locale?: string | null }[];
+          };
+          // The oldest version, of the edited language where the document keeps translations:
+          // the content before the approved draft.
+          const older = items
+            .filter(item => edited === null || item.locale === edited)
+            .at(-1);
+          expect(older?.versionNo).toBeTypeOf("number");
+          await t.nextly.versions.restore({
+            ...where,
+            versionNo: older?.versionNo ?? 0,
+            overrideAccess: true,
+            _overwrite: true,
+          } as never);
+
+          expect(
+            (await reviewParts(doc)).find(part => part.part === edited)
+          ).toMatchObject({ approval: null, stage: "review" });
+          expect(await withdrawalsOf(doc)).toHaveLength(1);
+        });
+
         it("a save that changes nothing approved keeps its approval", async () => {
           const doc = await liveDocument(target);
           await approvedDraft(doc);

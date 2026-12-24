@@ -701,7 +701,7 @@ import {
   recordSaveWithdrawingApprovals,
   releaseWorkflowPinsOnPublish,
   translatedInPlace,
-  withdrawApprovalsOnSave,
+  withdrawApprovalsOnRewrite,
 } from "../../workflows/approval-follows-content";
 import { workflowAttachedTo } from "../../workflows/registry";
 import {
@@ -7827,35 +7827,21 @@ export class CollectionMutationService extends BaseService {
     }[]
   ): Promise<void> {
     const { params } = args;
-    for (const save of saves) {
-      try {
-        await withdrawApprovalsOnSave(
-          tx,
-          { adapter: this.adapter },
-          {
-            document: {
-              scopeKind: "collection",
-              scopeSlug: params.collectionName,
-              entryId: params.entryId,
-            },
-            versionNo: save.versionNo,
-            locale: save.locale,
-            actor: args.actor,
-            personName: params.user?.name ?? null,
-            // The live copy's change is judged in every language it reaches:
-            // a shared value is shown in each, so each language's approval is
-            // judged with it laid over, as an in-place save's is.
-            inPlaceTranslated: save.live
-              ? translatedInPlace(args.collection, args.fields)
-              : null,
-          }
-        );
-      } catch (err) {
-        // As every save's: the rewrite must not stand over an approval it
-        // could not withdraw.
-        throw markWriteIntegrityFailure(err);
-      }
-    }
+    await withdrawApprovalsOnRewrite(
+      tx,
+      { adapter: this.adapter },
+      {
+        document: {
+          scopeKind: "collection",
+          scopeSlug: params.collectionName,
+          entryId: params.entryId,
+        },
+        actor: args.actor,
+        personName: params.user?.name ?? null,
+        inPlaceTranslated: translatedInPlace(args.collection, args.fields),
+      },
+      saves
+    );
   }
 
   private async readCompanionSlugsAllLocales(

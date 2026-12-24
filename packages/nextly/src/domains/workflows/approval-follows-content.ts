@@ -763,3 +763,43 @@ export function translatedInPlace(
   if (!localized) return null;
   return [...translatedAsStored(translationColumnsOf(fields), fields).whole];
 }
+
+/**
+ * Withdraw the approvals a field rewrite's changes no longer match, as each save of a changed copy
+ * withdraws them (`withdrawApprovalsOnSave`): the live copy's version, judged with the translated
+ * fields written in place (`inPlaceTranslated`, as an in-place save's is), and each draft's version
+ * alone. The one step an entry's rewrite and a Single's take. A failure is the write's: the
+ * rewrite must not stand over an approval it could not withdraw.
+ */
+export async function withdrawApprovalsOnRewrite(
+  tx: TransactionContext,
+  deps: WriteEventDeps,
+  rewrite: {
+    document: ReviewDocument;
+    actor: RequestActor;
+    personName: string | null;
+    inPlaceTranslated: readonly string[] | null;
+  },
+  saves: readonly {
+    versionNo: number | null;
+    locale: string | null;
+    live: boolean;
+  }[]
+): Promise<void> {
+  for (const save of saves) {
+    try {
+      await withdrawApprovalsOnSave(tx, deps, {
+        document: rewrite.document,
+        versionNo: save.versionNo,
+        locale: save.locale,
+        actor: rewrite.actor,
+        personName: rewrite.personName,
+        // The live copy's change is judged in every language it reaches: a shared value is shown
+        // in each, so each language's approval is judged with it laid over.
+        inPlaceTranslated: save.live ? rewrite.inPlaceTranslated : null,
+      });
+    } catch (err) {
+      throw markWriteIntegrityFailure(err);
+    }
+  }
+}

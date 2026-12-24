@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A Single's save now withdraws an approval whose content it changes, as an entry's save does: the part goes back to the workflow's review stage with a `workflow-approval-withdrawn` event, and a save that changes nothing approved keeps the approval. A save written in place on a translated Single is judged in every language that shows the shared values it wrote.
+A Single's save, restore and field rewrite now withdraw an approval whose content they change, as an entry's do: the part goes back to the workflow's review stage with a `workflow-approval-withdrawn` event, and a save that changes nothing approved keeps the approval. A save written in place on a translated Single is judged in every language that shows the shared values it wrote.
