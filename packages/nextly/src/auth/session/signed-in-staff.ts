@@ -109,5 +109,7 @@ export async function redirectToStaffSignIn(
   options: { returnTo?: string } = {}
 ): Promise<never> {
   const { redirect } = await import("next/navigation");
-  redirect(staffSignInPath(options.returnTo));
+  // Returned, not only called: a function destructured from a dynamic import carries no
+  // declared type the compiler reads as never returning, so the call alone leaves an end.
+  return redirect(staffSignInPath(options.returnTo));
 }
