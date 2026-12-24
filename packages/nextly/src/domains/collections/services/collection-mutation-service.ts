@@ -16246,6 +16246,7 @@ export class CollectionMutationService extends BaseService {
     if (row === undefined) return false;
     const edits = await this.adapter.transaction(async tx =>
       this.sharedEditsOfWholeChange(tx, {
+        collection,
         collectionName: params.collectionName,
         entryId: params.entryId,
         row,
