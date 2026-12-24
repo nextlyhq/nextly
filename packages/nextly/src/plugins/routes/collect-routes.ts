@@ -53,8 +53,8 @@ interface ClaimedPattern {
 const warnedShadowed = new Set<string>();
 
 /**
- * Warns, once a route, of a root route at exactly a core operation's method and path: core
- * answers there first, so the route is never reached, and the REST API's document leaves it out.
+ * Warns, once a route, of a root route whose every request a core operation answers first
+ * (`coreOperationShadowedBy`): the route is never reached, and the REST API's document leaves it out.
  * A warning, not a refusal: a plugin may declare it ahead of a core route it means to replace.
  */
 function warnIfCoreAnswersFirst(

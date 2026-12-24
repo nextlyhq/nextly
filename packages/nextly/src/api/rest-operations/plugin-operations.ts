@@ -7,9 +7,9 @@
  * is that permission, its slug written back exactly; a permission decided at request time, or a
  * route that checks its caller itself, is checked when called, behind a signed-in caller; a route
  * asking only for a signed-in caller is that; and one serving a plugin's own kind of person is
- * that kind's. A root route at exactly a core operation's method and path is never reached, since
- * core answers there first, and is left out (`coreOperationShadowedBy`, which route collection
- * warns of too).
+ * that kind's. A root route is answered only where core declines the path, so one whose every
+ * request a core operation answers first is never reached, and is left out
+ * (`coreOperationShadowedBy`, which route collection warns of too).
  *
  * @module api/rest-operations/plugin-operations
  * @experimental
@@ -53,27 +53,42 @@ function segmentsOf(fullPath: string): string[] {
   return fullPath.split("/").filter(segment => segment !== "");
 }
 
-/** The shape two paths share when no request could tell them apart: a value stands for any. */
-function shapeOf(path: readonly string[]): string {
-  return path.map(part => (isValueSegment(part) ? ":" : part)).join("/");
+/**
+ * Whether a core path answers every request `path` would: as long (or shorter, where core takes
+ * further segments), and at each place a value, which takes any word, or the same word. A value
+ * where core has a word takes words core declines, and is not covered.
+ */
+function covers(core: DeclaredOperation, path: readonly string[]): boolean {
+  const lengthMatches =
+    core.trailing === true
+      ? path.length >= core.path.length
+      : path.length === core.path.length;
+  return (
+    lengthMatches &&
+    core.path.every(
+      (part, index) => isValueSegment(part) || part === path[index]
+    )
+  );
 }
 
 /**
- * The core operation a plugin route never reaches, or undefined: a root route at exactly a core
- * operation's method and path, on the admin's API, where core answers first. A root route
- * overlapping only part of a core path (a word where core takes a value) answers what core
- * declines, and is not one.
+ * The core operation a plugin route never reaches, or undefined: a root route on the admin's API
+ * whose every request a core operation of its method answers first, a root route being asked
+ * only where core declines the path. At exactly a core path, and also at a word where core takes
+ * a value (`/collections/special/entries` beside `/collections/:collectionName/entries`), which
+ * core reads as that value. A value where core has a word answers what core declines, and is not
+ * one.
  */
 export function coreOperationShadowedBy(
   route: Pick<DocumentedRoute, "method" | "fullPath" | "mount">
 ): DeclaredOperation | undefined {
   if (route.mount !== "root") return undefined;
-  const shape = shapeOf(segmentsOf(route.fullPath));
+  const path = segmentsOf(route.fullPath);
   return DECLARED_OPERATIONS.find(
     operation =>
       operation.verb === route.method &&
       (operation.mounts === undefined || operation.mounts.includes("gated")) &&
-      shapeOf(operation.path) === shape
+      covers(operation, path)
   );
 }
 
