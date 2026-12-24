@@ -345,9 +345,14 @@ async function attempt(retry: RetryState): Promise<void> {
   const generation = retry.generation;
   // The stale marks first: one given up as a mark joins the expiries below.
   const marks = await retryStaleMarks(retry, generation);
+  if (marks === false) return;
   // Withdrawn while it ran, even with no marks to retry (the await still
-  // yields): the kept tags wait for the next ledger, untouched.
-  if (marks === false || retry.generation !== generation) return;
+  // yields): the kept tags wait for the next ledger, untouched, and the marks
+  // it gave up as expiries join them there rather than being lost.
+  if (retry.generation !== generation) {
+    holdForNextFlush(marks.expireAtOnce);
+    return;
+  }
   const marked = marks.recorded;
   // A tag whose record landed after it was refused, such as a hand-off that
   // answered after it was given up on, is recorded already: recording it

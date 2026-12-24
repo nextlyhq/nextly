@@ -320,6 +320,28 @@ describe("the read rules for another instance's mark", () => {
     expect(await useCacheRead("k")).toBe("stale");
   });
 
+  it("keeps judging this process's recorded mark when a later ledger read fails", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await HANDLERS["use cache"].fill("k", ["posts"]);
+    vi.advanceTimersByTime(1_000);
+    marks.markElsewhere("posts", 10_000);
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    expect(await useCacheRead("k")).toBe("stale");
+    vi.advanceTimersByTime(1);
+    await useCacheHandler.updateTags(["posts"], { expire: 60 });
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    // The next lookup's ledger read fails: it keeps what was known.
+    vi.spyOn(ledger.ledger, "expiriesOf").mockRejectedValueOnce(
+      new Error("connection reset")
+    );
+    expect(await useCacheRead("k")).toBe("stale");
+    vi.advanceTimersByTime(1_000);
+
+    expect(await useCacheRead("k")).toBe("stale");
+  });
+
   it("serves an incremental entry stale, dated past its revalidate time", async () => {
     const marks = memoryStaleMarks();
     publishTagExpiryLedger(memoryLedger().ledger, marks.store);

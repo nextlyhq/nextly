@@ -686,6 +686,8 @@ function rememberUnanswered(
         givenUpAt + offsetOf(view)
       ),
       stale: known?.stale,
+      // The mark kept keeps the ordering evidence it was read with.
+      startedAt: known?.startedAt,
       askedAt: givenUpAt,
       by: THIS_COPY,
     });
@@ -733,6 +735,7 @@ function rememberFailed(view: ViewState, tags: string[]): void {
     view.lookups.set(tag, {
       expiredAt: expiryKnown(view, known, failedAt),
       stale: known?.stale,
+      startedAt: known?.startedAt,
       askedAt: failedAt,
       by: THIS_COPY,
     });
