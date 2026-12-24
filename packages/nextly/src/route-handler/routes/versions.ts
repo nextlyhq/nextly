@@ -159,6 +159,26 @@ export function parseCollectionEntryVersionRoutes(
     };
   }
 
+  // `versions/working-draft/shared-changes` DELETE discards the shared changes
+  // waiting in one language's pending work (`?locale=` names it), so the
+  // language can be published alone. Authorized as an update, as a discard is:
+  // it only removes pending work.
+  if (
+    additionalParams.length === 3 &&
+    additionalParams[1] === "working-draft" &&
+    additionalParams[2] === "shared-changes" &&
+    httpMethod === "DELETE"
+  ) {
+    routeParams.collectionName = id;
+    routeParams.entryId = subId;
+    return {
+      service: "collections",
+      operation: "update",
+      method: "discardSharedChanges",
+      routeParams,
+    };
+  }
+
   // `versions/working-draft/take-live` POST brings one language's pending
   // change up to date with the live shared values (`?locale=` names it).
   // Authorized as an update, as a discard is: it rewrites the pending change.
@@ -317,6 +337,23 @@ export function parseSingleVersionRoutes(
 ): ParsedRoute | null {
   if (!id || subresource !== "versions") {
     return null;
+  }
+
+  // `versions/working-draft/shared-changes` DELETE: see the collection parser.
+  // Matched before the version actions, whose shape it shares.
+  if (
+    subId === "working-draft" &&
+    additionalParams.length === 1 &&
+    additionalParams[0] === "shared-changes" &&
+    httpMethod.toUpperCase() === "DELETE"
+  ) {
+    routeParams.slug = id;
+    return {
+      service: "singles",
+      operation: "update",
+      method: "discardSingleSharedChanges",
+      routeParams,
+    };
   }
 
   // `versions/working-draft/take-live` POST: see the collection parser. Matched

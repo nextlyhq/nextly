@@ -476,7 +476,7 @@ export function sharedEditsPendingIssues(
         path: edits.join(", "),
         code: "SHARED_EDITS_PENDING",
         locale,
-        message: `${namedLanguage(locale)}'s pending change also edits ${edits.join(", ")}, which every language shares: publish the shared part with it (\`shared: true\`). Publishing the shared part needs someone allowed to publish every language.`,
+        message: `${namedLanguage(locale)}'s pending change also edits ${edits.join(", ")}, which every language shares: publish the shared part with it (\`shared: true\`). Publishing the shared part needs someone allowed to publish every language; to publish ${namedLanguage(locale)} alone, discard the shared changes first.`,
       },
     ];
   });
