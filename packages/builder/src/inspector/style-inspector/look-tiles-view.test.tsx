@@ -18,6 +18,7 @@ import {
   type BlockDocument,
   type BlockNode,
   type NamedClass,
+  type PageEditKind,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
@@ -39,7 +40,8 @@ import {
 } from "vitest";
 
 import type { EditorState } from "../../store/editor-state";
-import { CHOICE_WORDS } from "../../glossary/words";
+import { CHOICE_WORDS, ROLE_RIGHT_WORDS } from "../../glossary/words";
+import { EditorAllowedEditsContext } from "../../rights/editor-rights";
 import { findSettingField, setHereButton } from "../find-a-setting.fixture";
 import { InspectorPanel } from "../inspector-panel";
 import {
@@ -350,6 +352,41 @@ describe("which section opens first", () => {
     const tab = mountStyle(nodeOf("core/section"));
     expect(headings(tab)[0]).toBe("Layout");
     expect(sectionOpen(tab, "Layout")).toBe(true);
+  });
+
+  it("keeps Layout held for a role that may not change it, opened first", () => {
+    // Words and images and layout both out of the role's reach: a block's
+    // own Layout is held, saying why, as it was before the row moved up.
+    render(
+      <EditorAllowedEditsContext.Provider
+        value={new Set<PageEditKind>(["structure", "customValues", "code"])}
+      >
+        <NoticeSinkProvider raise={() => {}}>
+          <InspectorPanel
+            editor={editorFor(nodeOf("core/section"))}
+            classLibrary={LIBRARY}
+          />
+        </NoticeSinkProvider>
+      </EditorAllowedEditsContext.Provider>
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const tab = screen.getByRole("tabpanel", { name: "Style" });
+    expect(appliedRow(tab)).not.toBeNull();
+    expect(headings(tab)[0]).toBe("Layout");
+    expect(sectionOpen(tab, "Layout")).toBe(true);
+    const layout = tab.querySelector('[data-section="layout"]');
+    expect(
+      layout?.querySelector(".nx-inspector__held-reason")?.textContent
+    ).toBe(ROLE_RIGHT_WORDS.content);
+    const controls = [
+      ...(layout?.querySelectorAll<HTMLElement>(
+        'button[role="combobox"], [role="radio"], input'
+      ) ?? []),
+    ];
+    expect(controls.length).toBeGreaterThan(0);
+    for (const control of controls) {
+      expect(control.matches(":disabled")).toBe(true);
+    }
   });
 
   it("opens the first section under the bar where no row is drawn", () => {
