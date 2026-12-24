@@ -899,6 +899,15 @@ export async function keepDeniedFieldGroupsInDraft(params: {
         inlineOnly: false,
         existing,
       }),
+    // An instance the draft puts in place of a field's one instance is held as the publish's
+    // field-group save will write it, a new row: nothing of the instance it replaces is kept in
+    // it, a value its create rules deny included.
+    replacedAsNew: shapeDefinitionsIn(params.fields, slug =>
+      params.fieldGroupFields.get(slug)
+    ),
+    // One live holds is the live instance, kept at live's values, whatever the change it replaces
+    // holds there.
+    live,
   });
   for (const [name, value] of Object.entries(kept)) params.draft[name] = value;
 }

@@ -364,6 +364,7 @@ import {
   keepsOneStatusForEveryLanguageIn,
   keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
+  resolvedGroupsFirst,
 } from "../../i18n/per-language-fields";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
 import {
@@ -5541,18 +5542,11 @@ export class CollectionMutationService extends BaseService {
         localized: (collection as { localized?: unknown }).localized,
         fields: collectionFields(collection),
       },
-      slug => {
-        const known = schemas?.get(slug);
-        if (known?.resolved === true) {
-          return Promise.resolve({
-            localized: known.localized,
-            fields: known.fields,
-          });
-        }
-        return service
+      resolvedGroupsFirst(schemas, slug =>
+        service
           ? service.getComponentDefinition(slug, executor)
-          : Promise.resolve(null);
-      }
+          : Promise.resolve(null)
+      )
     );
   }
 
@@ -8372,7 +8366,9 @@ export class CollectionMutationService extends BaseService {
       SharedSaveJudged,
       "fields" | "save" | "writer" | "componentSchemas"
     >,
-    stored: Record<string, unknown>
+    stored: Record<string, unknown>,
+    /** The live document, where `stored` is a held change laid over it; absent, `stored` is live. */
+    live?: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
     const writer = args.writer;
     if (
@@ -8381,6 +8377,10 @@ export class CollectionMutationService extends BaseService {
     ) {
       return args.save.components;
     }
+    const definitions = shapeDefinitionsIn(
+      args.fields as unknown as FieldConfig[],
+      slug => args.componentSchemas?.get(slug)?.fields
+    );
     const { kept } = await keepDeniedAtStored({
       update: args.save.components,
       stored,
@@ -8398,11 +8398,12 @@ export class CollectionMutationService extends BaseService {
       // A judgement of what the save changes, never a refusal of its own: the save's own gate
       // refuses a row sent without its id where it must.
       idlessCopies: "keep",
-      // A field's one instance sent without its id is the stored one, as the save pairs it.
-      definitions: shapeDefinitionsIn(
-        args.fields as unknown as FieldConfig[],
-        slug => args.componentSchemas?.get(slug)?.fields
-      ),
+      // A field's one instance sent without its id is the stored one, as the save pairs it; one
+      // sent in place of the stored one is a new instance, as the field-group save writes it,
+      // with nothing of the stored instance kept in it.
+      definitions,
+      replacedAsNew: definitions,
+      live,
     });
     return kept;
   }
@@ -8431,7 +8432,12 @@ export class CollectionMutationService extends BaseService {
       await this.snapshotPartsFor(
         {
           parentRow: values,
-          components: await this.fieldGroupsAsSaved(tx, args, against.base),
+          components: await this.fieldGroupsAsSaved(
+            tx,
+            args,
+            against.base,
+            comparison.live
+          ),
           manyToMany: args.save.manyToMany,
         },
         fields,
@@ -14687,11 +14693,16 @@ export class CollectionMutationService extends BaseService {
     }
   ): Promise<void> {
     const keys = await partKeysOf(args.fields, { executor: tx.getDrizzle() });
-    // In the shape a snapshot is read in, as the gate reads the change: JSON as values.
+    // In the shape a snapshot is read in, as the gate reads the change: JSON as values, those laid
+    // out in a group with no name included (`addressableFields`), the change's own as well, so a
+    // field group inside a container stored as JSON text is read and asked its own rules.
+    const stored = addressableFields(
+      args.fields
+    ) as unknown as FieldDefinition[];
     const asRead = (document: Record<string, unknown>) =>
-      this.deserializeJsonFieldsForSnapshot(document, args.fields);
+      this.deserializeJsonFieldsForSnapshot(document, stored);
     const issues = await sharedChangeRefusalsWhereShown({
-      change: args.change,
+      change: asRead(args.change),
       locales: args.locales,
       keys,
       liveIn: locale =>
@@ -14971,7 +14982,8 @@ export class CollectionMutationService extends BaseService {
           grants: args.grants,
         },
       },
-      instances
+      instances,
+      comparison.live
     );
     const names = await this.sharedFieldsChangedFrom(
       tx,

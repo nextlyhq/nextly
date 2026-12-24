@@ -269,6 +269,7 @@ import {
   keepsContentPerLanguage,
   keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
+  resolvedGroupsFirst,
 } from "../../i18n/per-language-fields";
 import {
   publishesPerLanguage,
@@ -948,7 +949,8 @@ export class SingleMutationService extends BaseService {
        */
       fieldGroupsAsSaved?: (
         components: Record<string, unknown>,
-        stored: Record<string, unknown>
+        stored: Record<string, unknown>,
+        live?: Record<string, unknown>
       ) => Promise<Record<string, unknown>>;
     }
   ): Promise<string[]> {
@@ -1013,7 +1015,7 @@ export class SingleMutationService extends BaseService {
     // The field groups as the field-group save stores them, laid over the document the save is
     // laid over: a child its writer may not set is kept there, so it is no change.
     const components = args.fieldGroupsAsSaved
-      ? await args.fieldGroupsAsSaved(args.save.components, base)
+      ? await args.fieldGroupsAsSaved(args.save.components, base, live)
       : args.save.components;
     const intended = mergeComponentPatches(
       { ...base, ...values },
@@ -3140,20 +3142,40 @@ export class SingleMutationService extends BaseService {
    * (`staleParts`, as a `_rev` is), a version that moved means the values
    * were judged against a Single that has since changed. Its own row and the
    * languages the save is judged on, as `_rev` names them; undefined where
-   * the Single has no row yet.
+   * the Single has no row yet. Read on the caller's transaction where the
+   * save runs inside one (`readBeforeTransaction`).
    */
   private async versionJudgedAgainst(row: {
     readonly table: string;
     readonly id: string;
     readonly languages?: { table: string; locales: readonly string[] };
   }): Promise<DecodedVersion | undefined> {
-    const state = await readDocumentRevision(poolRevisionReader(this.adapter), {
-      dialect: this.adapter.dialect,
-      table: row.table,
-      id: row.id,
-      ...(row.languages ? { languages: row.languages } : {}),
-    });
+    const state = await this.readBeforeTransaction(tx =>
+      readDocumentRevision(tx ?? poolRevisionReader(this.adapter), {
+        dialect: this.adapter.dialect,
+        table: row.table,
+        id: row.id,
+        ...(row.languages ? { languages: row.languages } : {}),
+      })
+    );
     return state === undefined ? undefined : versionOfRevision(state);
+  }
+
+  /**
+   * A read the save makes before its own transaction opens. On the pool where
+   * the save is the flow's only transaction, as these reads always were. Where
+   * the save runs inside a caller's transaction, that transaction already holds
+   * a connection, so a read on the pool would take a second one: blind to what
+   * the caller wrote, and on a pool of one waiting for the connection the
+   * caller holds. There it is read on the caller's transaction instead, as a
+   * part joined to it (`tx`), which the save's own transaction joins as well.
+   */
+  private readBeforeTransaction<T>(
+    read: (tx: TransactionContext | undefined) => Promise<T>
+  ): Promise<T> {
+    return this.adapter.transactionOpenInFlow()
+      ? this.adapter.transaction(tx => read(tx))
+      : read(undefined);
   }
 
   /**
@@ -3443,10 +3465,15 @@ export class SingleMutationService extends BaseService {
       }
 
       // 1.5. Load the current document first (no auto-create yet), then run the
-      // access check before any hooks/DB writes.
-      let existingDoc = await this.adapter.selectOne<SingleDocument>(
-        singleMeta.tableName,
-        {}
+      // access check before any hooks/DB writes. On the caller's transaction
+      // where the save runs inside one, so it sees what the caller wrote
+      // (`readBeforeTransaction`).
+      let existingDoc = await this.readBeforeTransaction(tx =>
+        this.adapter.selectOne<SingleDocument>(
+          singleMeta.tableName,
+          {},
+          tx?.getDrizzle()
+        )
       );
 
       // A write that changes only the status of a Single with a lifecycle is
@@ -3796,11 +3823,14 @@ export class SingleMutationService extends BaseService {
       // The component schemas the hold decision needs, resolved OFF the
       // transaction: this reads the component registry, and a registry read
       // inside the transaction would take a second pooled connection that the
-      // open transaction is holding.
+      // open transaction is holding. Inside a caller's transaction they are
+      // read on it (`readBeforeTransaction`), for the same reason.
       const singleComponentSchemas =
         (singleMeta as { status?: boolean }).status === true &&
         singleMeta.versions?.drafts?.enabled === true
-          ? await resolveComponentSchemas(fieldConfigs)
+          ? await this.readBeforeTransaction(tx =>
+              resolveComponentSchemas(fieldConfigs, tx?.getDrizzle())
+            )
           : null;
       // Whether this Single holds a working draft for an edit, by the same
       // predicate as its hold below and the admin's `draftsEnabled`: where it
@@ -4235,8 +4265,13 @@ export class SingleMutationService extends BaseService {
         permissionDenied: SingleResult | null;
       } | null = null;
       // Whether the Single keeps any of its content per language, the answer its rules' language
-      // reads: read once here, before the transaction, for every shared check of this save.
-      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
+      // reads: read once here, before the transaction, for every shared check of this save, from
+      // the field groups' schemas this save already resolved where they hold them.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(
+        singleMeta,
+        undefined,
+        singleComponentSchemas
+      );
       // One status for every language on content that differs by language: a status this write
       // moves is every language's, so its rule is asked once in each language, told that one and
       // all of them, and any refusal refuses the write, whether or not the save's own gate
@@ -5251,9 +5286,14 @@ export class SingleMutationService extends BaseService {
           // writer may not set kept at its value in `stored` (`keepContainersAtStored`), every
           // field group's own rules asked. The one step every check of what this save changes in
           // the shared part reads, so a value the save keeps is no change, and one it writes is.
+          const savedShapes = shapeDefinitionsIn(
+            fieldConfigs,
+            slug => singleComponentSchemas?.get(slug)?.fields
+          );
           const fieldGroupsAsSaved = async (
             components: Record<string, unknown>,
-            stored: Record<string, unknown>
+            stored: Record<string, unknown>,
+            live?: Record<string, unknown>
           ): Promise<Record<string, unknown>> =>
             Object.keys(components).length === 0
               ? components
@@ -5276,11 +5316,11 @@ export class SingleMutationService extends BaseService {
                     // own gate refuses a row sent without its id where it must.
                     idlessCopies: "keep",
                     // A field's one instance sent without its id is the stored one, as the save
-                    // pairs it.
-                    definitions: shapeDefinitionsIn(
-                      fieldConfigs,
-                      slug => singleComponentSchemas?.get(slug)?.fields
-                    ),
+                    // pairs it; one sent in place of the stored one is a new instance, as the
+                    // field-group save writes it, with nothing of the stored instance kept in it.
+                    definitions: savedShapes,
+                    replacedAsNew: savedShapes,
+                    live,
                   })
                 ).kept;
           // Judged on the whole document, its field groups and links included, and only where a
@@ -5427,7 +5467,8 @@ export class SingleMutationService extends BaseService {
             // keeps is no change another language is asked about, and one it writes is.
             const stored = await fieldGroupsAsSaved(
               attemptComponentFields,
-              instances
+              instances,
+              live
             );
             // The document the promotion writes: its scalars over the held change's, its field
             // groups merged as the promotion merges them, never a patch laid over one whole.
@@ -9093,13 +9134,18 @@ export class SingleMutationService extends BaseService {
    */
   private keepsContentPerLanguageOf(
     singleMeta: DynamicSingleRecord,
-    executor?: unknown
+    executor?: unknown,
+    /** Field groups' schemas the caller already resolved, read before the registry is asked. */
+    schemas?: ComponentSchemas | null
   ): Promise<boolean> {
     const service = this.fieldGroupDataService;
-    return keepsContentPerLanguage(singleMeta, slug =>
-      service
-        ? service.getComponentDefinition(slug, executor)
-        : Promise.resolve(null)
+    return keepsContentPerLanguage(
+      singleMeta,
+      resolvedGroupsFirst(schemas, slug =>
+        service
+          ? service.getComponentDefinition(slug, executor)
+          : Promise.resolve(null)
+      )
     );
   }
 

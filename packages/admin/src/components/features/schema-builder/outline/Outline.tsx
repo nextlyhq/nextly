@@ -315,7 +315,12 @@ export function Outline({
   const place = previewPlace(view.preview, roomBeside);
   const list = (
     <div className="min-w-0 flex-1 space-y-4 p-4">
-      <SystemFieldsContainer systemFields={systemFields} />
+      {/* A built-in field's chip opens its settings as a row does. */}
+      <SystemFieldsContainer
+        systemFields={systemFields}
+        onSelect={callbacks.select}
+        selectedId={selectedId}
+      />
       <OutlineToolbar
         query={view.query}
         onQueryChange={view.setQuery}

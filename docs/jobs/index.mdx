@@ -135,8 +135,8 @@ hourly try, or a person's Retry now, runs it.
 
 A job whose type no running instance knows, such as one queued by a newer version during a
 rolling deploy, or whose job type was removed while rows were queued, is tried again every
-10 minutes and never charged an attempt. Still unknown the next time, it becomes **Stuck**
-and is reported once.
+10 minutes, and those tries don't count against its attempts. Still unknown the next time, it
+becomes **Stuck** and is reported once.
 
 The failed-job alert, and the alert raised when scheduled work stops, are system alerts: they reach
 only people who hold **Receive system alerts** and may manage background jobs, which by default is
