@@ -21,6 +21,7 @@ import {
   grantTo,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
+import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
@@ -35,6 +36,7 @@ import {
   relationship,
   text,
 } from "../../../config";
+import { createAdapter } from "../../../database/factory";
 import { clearServices } from "../../../di/register";
 import {
   createTestNextly,
@@ -43,6 +45,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import type { LanguageRegistry } from "../../i18n/language-registry";
 import type { LanguageSettingsService } from "../../i18n/services/language-settings-service";
 import { defineWorkflow } from "../../workflows/define-workflow";
@@ -129,12 +132,12 @@ interface Site {
 async function siteIn(
   dialect: TestDialect,
   languages: readonly string[] | undefined,
-  /** The database of an earlier start, for a later one over the same content. */
-  adapter?: TestNextly["adapter"]
+  /** A database of the case's own, and whether an earlier start already filled it. */
+  over?: { adapter: TestNextly["adapter"]; startedBefore: boolean }
 ): Promise<Site> {
   const t = await createTestNextly({
     dialect,
-    ...(adapter ? { adapter } : {}),
+    ...(over ? { adapter: over.adapter } : {}),
     seedPublic: true,
     ...(languages
       ? {
@@ -241,7 +244,7 @@ async function siteIn(
     DRAFTED_HOME,
   ];
   // A later start finds the people the first one was given.
-  if (adapter === undefined) {
+  if (over?.startedBefore !== true) {
     for (const who of [EDITOR, PUBLISHER, READER]) {
       await userWhoMay(t, who, "read", slugs);
     }
@@ -290,6 +293,38 @@ async function siteIn(
         status: response.status,
         json: (await response.json()) as Doc,
       };
+    },
+  };
+}
+
+/**
+ * A database a case starts a site over more than once: the harness drops the one it made itself at
+ * the next start. In memory on SQLite; elsewhere a database of its own, dropped by `close`.
+ */
+async function ownDatabase(dialect: TestDialect): Promise<{
+  adapter: TestNextly["adapter"];
+  close: () => Promise<void>;
+}> {
+  const scratch =
+    dialect === "sqlite" ? null : await createScratchDatabase(dialect, "ld");
+  vi.stubEnv("DB_DIALECT", dialect);
+  if (scratch) vi.stubEnv("DATABASE_URL", scratch.url);
+  _resetEnvCache();
+  const adapter = await createAdapter(
+    scratch
+      ? { type: dialect, url: scratch.url }
+      : ({ type: "sqlite", memory: true } as Parameters<
+          typeof createAdapter
+        >[0])
+  );
+  return {
+    adapter: adapter as unknown as TestNextly["adapter"],
+    close: async () => {
+      clearServices();
+      await adapter.disconnect().catch(() => undefined);
+      await scratch?.drop();
+      vi.unstubAllEnvs();
+      _resetEnvCache();
     },
   };
 }
@@ -1041,15 +1076,20 @@ describe.each(getConfiguredTestDialects())(
           ?.locales.map(({ code }) => code);
 
       it("has one language, on its first start and on a later one, and saves", async () => {
-        const first = await siteIn(dialect, undefined);
-        // A start over a database handed to it takes its dialect from here.
-        vi.stubEnv("DB_DIALECT", dialect);
+        const { adapter, close } = await ownDatabase(dialect);
         try {
+          const first = await siteIn(dialect, undefined, {
+            adapter,
+            startedBefore: false,
+          });
           expect(await first.t.adapter.select("nextly_languages")).toEqual([]);
           expect(listOf(first.t)).toEqual(["en"]);
 
           clearServices();
-          const later = await siteIn(dialect, undefined, first.t.adapter);
+          const later = await siteIn(dialect, undefined, {
+            adapter,
+            startedBefore: true,
+          });
           expect(await later.t.adapter.select("nextly_languages")).toEqual([]);
           expect(listOf(later.t)).toEqual(["en"]);
 
@@ -1061,24 +1101,26 @@ describe.each(getConfiguredTestDialects())(
           expect(answer.status, JSON.stringify(answer.json)).toBe(200);
           expect((await visitorSees(later, LIVE, id)).price).toBe(20);
         } finally {
-          vi.unstubAllEnvs();
-          // The first start made the database, so ending it removes it.
-          await first.t.destroy();
+          await close();
         }
       });
 
       it("saves nothing while its languages can't be read, and does not start", async () => {
-        const site = await siteIn(dialect, undefined);
+        const { adapter, close } = await ownDatabase(dialect);
         const quote = dialect === "mysql" ? "`" : '"';
         const column = (from: string, to: string) =>
           (
-            site.t.adapter as unknown as {
+            adapter as unknown as {
               executeQuery(sql: string): Promise<unknown>;
             }
           ).executeQuery(
             `ALTER TABLE ${quote}nextly_languages${quote} RENAME COLUMN ${quote}${from}${quote} TO ${quote}${to}${quote}`
           );
         try {
+          const site = await siteIn(dialect, undefined, {
+            adapter,
+            startedBefore: false,
+          });
           const id = await entryOf(site, LIVE);
           await column("revision", "revision_away");
           // Past the interval a list already read is trusted for.
@@ -1091,17 +1133,17 @@ describe.each(getConfiguredTestDialects())(
               _overwrite: true,
             })
           ).rejects.toThrow("nextly_languages");
-          const [row] = await site.t.adapter.select<Doc>(`dc_${LIVE}`, {
+          const [row] = await adapter.select<Doc>(`dc_${LIVE}`, {
             where: { and: [{ column: "id", op: "=", value: id }] },
           });
           expect(Number(row?.price)).toBe(10);
 
           clearServices();
           await expect(
-            siteIn(dialect, undefined, site.t.adapter)
+            siteIn(dialect, undefined, { adapter, startedBefore: true })
           ).rejects.toThrow("nextly_languages");
         } finally {
-          await site.t.destroy();
+          await close();
         }
       });
     });
