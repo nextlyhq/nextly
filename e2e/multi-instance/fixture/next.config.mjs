@@ -29,15 +29,7 @@ export default withNextly({
     ? {
         cacheHandler: require.resolve("nextly/cache-handler"),
         cacheMaxMemorySize: 0,
-        // `remote` as well as `default`, so the `"use cache: remote"` reads
-        // the stale mark checks make are Nextly's. Left out, under `next
-        // start` Next.js keeps `remote` on its built-in handler, which caches
-        // nothing at all with `cacheMaxMemorySize: 0`, so every such read
-        // would render afresh.
-        cacheHandlers: {
-          default: require.resolve("nextly/cache-handlers"),
-          remote: require.resolve("nextly/cache-handlers"),
-        },
+        cacheHandlers: { default: require.resolve("nextly/cache-handlers") },
       }
     : {}),
 });

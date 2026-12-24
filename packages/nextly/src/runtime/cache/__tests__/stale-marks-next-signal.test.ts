@@ -10,9 +10,9 @@
  * - a cached fetch with a revalidate time is stale; one with none
  *   (`unstable_cache` with `revalidate: false`) is a miss, rendered afresh;
  * - `"use cache: remote"` reaches nextly's handler, and is served stale like
- *   `"use cache"`, when `cacheHandlers.remote` names it; with only
- *   `cacheHandlers.default` it does not, since `next start` keeps the remote
- *   kind on Next.js's built-in handler.
+ *   `"use cache"`, when `cacheHandlers.remote` names it. (With only
+ *   `cacheHandlers.default`, nextly's incremental handler takes the remote kind
+ *   as Next.js constructs it: `remote-kind.test.ts`.)
  *
  * Real timers: Next.js judges ages on `performance`'s clock.
  */
@@ -229,21 +229,5 @@ describe('"use cache: remote" under next start', () => {
     const entry = await remote.get("remote-key", []);
     expect(entry?.revalidate).toBe(-1);
     await entry?.value.cancel();
-  });
-
-  it("stays on Next.js's built-in handler, which keeps nothing, with only cacheHandlers.default", async () => {
-    // Why the multi-instance fixture names both kinds: with only `default`,
-    // a `"use cache: remote"` read is never cached under `next start`.
-    registerAsNextStart(["default"]);
-    const remote = getCacheHandler("remote");
-    expect(remote).toBeDefined();
-    expect(remote).not.toBe(useCacheHandler);
-    if (remote === undefined) return;
-
-    await remote.set(
-      "remote-key",
-      Promise.resolve(useCacheFill("old", ["posts"]))
-    );
-    expect(await remote.get("remote-key", [])).toBeUndefined();
   });
 });

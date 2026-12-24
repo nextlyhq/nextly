@@ -24,8 +24,9 @@ export async function readSwrNote(): Promise<string | null> {
 }
 
 /**
- * The note through `"use cache: remote"`, which the fixture's `next.config`
- * hands to Nextly's handler too (`cacheHandlers.remote`).
+ * The note through `"use cache: remote"`, which Nextly's handler serves under
+ * `next start`: the fixture's `next.config` names only `cacheHandlers.default`,
+ * as the guide does, and nothing else serves the remote kind.
  */
 export async function readSwrRemoteNote(): Promise<string | null> {
   "use cache: remote";
