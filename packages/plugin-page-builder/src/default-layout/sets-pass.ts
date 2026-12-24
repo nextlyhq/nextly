@@ -7,9 +7,12 @@
  * The upkeep (the default set's repair and seed, and the move of pages off the
  * empty seed) runs only while the carry-over has never started. Once it has,
  * a set is no longer the site's default, and repairing a "missing" default
- * would make a new set the carry-over then removes. A fresh site still gets
- * its starter header and footer: the first start seeds them as the default set,
- * and the carry-over makes them the site's default header and footer.
+ * would make a new set the carry-over then removes.
+ *
+ * A site where the carry-over never started and nothing names a set (a fresh
+ * site, or the plugin installed on a site that already has content) skips
+ * both: it starts with its own header and footer, its starter made the
+ * site's default header and footer directly (`fresh-start`).
  *
  * @module default-layout/sets-pass
  */
@@ -19,8 +22,10 @@ import { settleLayoutRemovals } from "../layout-removal/settle";
 
 import {
   carryOverSets,
+  namesAnySet,
   setsCarryOverHeld,
   type CarryOverOutcome,
+  type CarryOverParts,
 } from "./carry-over";
 import type { CarryOverProblem } from "./carry-over-notice-contract";
 import {
@@ -33,6 +38,7 @@ import {
   ensureDefaultLayout,
   type EnsureDefaultDeps,
 } from "./ensure-default";
+import { startWithOwnParts } from "./fresh-start";
 
 /** The words a pass that stopped part way leaves in the log. */
 export const CARRY_OVER_UNFINISHED =
@@ -69,6 +75,10 @@ async function passOnce(
   const started = carry === undefined ? null : await carry.mark.read();
   // A Remove Layout someone started is finished either way.
   await settleLayoutRemovals({ ...deps, store: deps.removals });
+  if (carry !== undefined && (await startsFresh(deps, carry, started))) {
+    await startWithOwnParts({ ...deps, carryOver: carry });
+    return { kind: "fresh" };
+  }
   if (started === null) {
     await ensureDefaultLayout(deps);
     const { emptySeed } = deps;
@@ -119,6 +129,29 @@ async function passOnce(
     );
   }
   return outcome;
+}
+
+/**
+ * Whether the site starts with its own header and footer: the fact that
+ * decides is that no carry-over ever started and nothing names a set, so
+ * there is nothing to carry (`fresh-start`).
+ *
+ * Held back by this package's integration harness only (`setsCarryOverHeld`),
+ * whose suites boot a site as it stood before the upgrade: for them alone the
+ * seed in {@link passOnce} still makes a default set, a fixture path no site
+ * reaches.
+ */
+async function startsFresh(
+  deps: EnsureDefaultDeps,
+  carry: CarryOverParts,
+  started: string | null
+): Promise<boolean> {
+  if (started !== null || setsCarryOverHeld()) return false;
+  return !(await namesAnySet({
+    nextly: deps.nextly,
+    slugs: { ...deps.slugs, components: carry.components },
+    pagesSlug: deps.pagesSlug,
+  }));
 }
 
 /**

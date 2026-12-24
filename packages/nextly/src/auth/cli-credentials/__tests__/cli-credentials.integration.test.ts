@@ -280,6 +280,8 @@ describeEachDialect("CLI credentials", dialect => {
       const query = {
         sessionEpoch: standing.sessionEpoch,
         now: Date.now(),
+        // The command line's own list, as the service asks for it.
+        door: "command" as const,
       };
 
       const first = await store.findStandingFor(PERSON.id, {

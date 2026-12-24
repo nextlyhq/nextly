@@ -1,0 +1,24 @@
+---
+title: AI_SETUP_ANSWER_NEEDED
+description: "`nextly ai setup` ran with no terminal to ask at, or with `--non-interactive`, and an answer it needs had no flag, so it stopped before anything was changed."
+---
+
+## Cause
+
+`nextly ai setup` ran with no terminal to ask at, or with `--non-interactive`, and an answer it needs had no flag, so it stopped before anything was changed.
+
+With no terminal, with `--non-interactive`, with `--json`, or under a coding agent, `nextly ai setup` asks nothing: each answer needs its flag. One was missing, so it stopped before anything was changed.
+
+## Fix
+
+- Give the flag the message names: `--provider <kind>`, `--yes` to apply the add's plan and take the proposed models, or `--role <role>=<model>` for each role.
+- See what it would do first with `--dry-run`.
+
+## Example
+
+```text
+✗ `nextly ai setup` needs to know which AI provider to use, and there is no terminal to ask at, so nothing was changed.
+  Why:  With no terminal, with --non-interactive, or under a coding agent, the command asks nothing and needs a flag for each answer.
+  Next: Give --provider <openai|anthropic|google|mistral|gateway>, then run it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-answer-needed  (AI_SETUP_ANSWER_NEEDED)
+```

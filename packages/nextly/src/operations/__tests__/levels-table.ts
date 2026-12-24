@@ -99,6 +99,16 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: true,
   },
+  // An agent's request for a new API key: making a key hands control over, so it is critical, and
+  // each approved run makes another. Only a site makes keys, under the sign-in its door resolved.
+  "api-keys.request": {
+    level: "critical",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false },
+    doors: ["site"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Read the caller's own approval requests on a site: the list, and one request. Only a site
   // keeps them, under the sign-in its door resolved.
   "approvals.list": {
@@ -168,6 +178,24 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
   // catalogue, the project's configuration and the database setting, and reaches no network. Not
   // for chat apps: it answers about the project on this machine.
   "plugins.search": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // The plugins the project's configuration registers, and one plugin's details: read from their
+  // declarations and the configuration only, with no database opened.
+  "plugins.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "plugins.info": {
     level: "read",
     raises: [],
     effects: PLAIN,
@@ -250,6 +278,8 @@ export const PROJECT_ROWS: readonly string[] = [
   "info",
   "migrations.create",
   "plugins.add",
+  "plugins.info",
+  "plugins.list",
   "plugins.search",
   "schema.pull",
   "sites.add",

@@ -96,12 +96,18 @@ async function boot(dialect: TestDialect, languages?: string[]) {
 }
 
 /**
- * Wait until the page builder's own start-up seed has recorded the site's
- * default Layout. It runs once the boot hands out the instance, and a page
- * saved while it still writes its starter takes turns with it at the page
- * builder's composition lock: on MySQL a save whose reads are older than
- * the seed's last write is refused as a race, so each case starts once the
- * seed is done.
+ * Wait until the page builder's own start-up seed has made its starter header
+ * and footer the site's default header and footer. It runs once the boot
+ * hands out the instance, and a page saved while it still writes its starter
+ * takes turns with it at the page builder's composition lock: on MySQL a save
+ * whose reads are older than the seed's last write is refused as a race, so
+ * each case starts once the seed is done.
+ *
+ * A site that never had header & footer sets starts with its own header and
+ * footer: no set is made, so `seededLayout` stays empty, and the seed's last
+ * write to the settings names the starter's two components. What follows it
+ * is the record that the carry-over is done, a row of the plugin's own
+ * options table that takes no composition lock.
  */
 async function seedSettled(t: TestNextly): Promise<void> {
   for (let tries = 0; tries < 150; tries++) {
@@ -109,8 +115,13 @@ async function seedSettled(t: TestNextly): Promise<void> {
       slug: "page-builder-settings",
       createIfMissing: false,
       overrideAccess: true,
-    } as never)) as { seededLayout?: unknown } | null;
-    if (settings?.seededLayout != null) return;
+    } as never)) as {
+      defaultHeader?: unknown;
+      defaultFooter?: unknown;
+    } | null;
+    if (settings?.defaultHeader != null && settings?.defaultFooter != null) {
+      return;
+    }
     await new Promise(resolve => setTimeout(resolve, 100));
   }
   throw new Error("the page builder's start-up seed never settled");

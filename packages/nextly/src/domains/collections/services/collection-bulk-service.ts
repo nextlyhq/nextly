@@ -361,6 +361,8 @@ type LegacyBatchVerdict =
       id: string;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      /** What a delete took with the item; see `LegacyBatchState.takenAlong`. */
+      takenAlong?: readonly TakenDocument[];
     }
   | {
       ok: false;
@@ -373,7 +375,11 @@ type LegacyBatchVerdict =
       envelope: ServiceErrorEnvelope;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      takenAlong?: readonly TakenDocument[];
     };
+
+/** An entry a delete took with an item, in its own collection. */
+type TakenDocument = { collection: string; entryId: string };
 
 /** One failed item in a legacy batch's accounting; every one carries a code. */
 type LegacyBatchError = BatchOperationResult["errors"][number] & {
@@ -397,6 +403,12 @@ interface LegacyBatchState {
   eventRecorded: boolean | undefined;
   /** Every committed item's intent, including committed-then-failed ones. */
   intents: RevalidationIntent[];
+  /**
+   * Every entry a committed item's delete took with it through a relation,
+   * gathered as the intents are: the releases holding them are rechecked
+   * once the batch commits, with those holding the items themselves.
+   */
+  takenAlong: TakenDocument[];
   /** Set when the operation's abort policy fired on a thrown error. */
   integrityAbort: boolean;
   /**
@@ -414,6 +426,7 @@ function newLegacyBatchState(): LegacyBatchState {
     errors: [],
     eventRecorded: undefined,
     intents: [],
+    takenAlong: [],
     integrityAbort: false,
   };
 }
@@ -527,6 +540,7 @@ async function runLegacyBatchItem<TItem>(
   if (verdict.revalidationIntent) {
     state.intents.push(verdict.revalidationIntent);
   }
+  if (verdict.takenAlong) state.takenAlong.push(...verdict.takenAlong);
   if (verdict.eventRecorded) state.eventRecorded = true;
 
   if (verdict.ok) {
@@ -2468,6 +2482,8 @@ export class CollectionBulkService extends BaseService {
       // their intents go with them — an undone delete busts no tags.
       state.eventRecorded = false;
       state.intents.length = 0;
+      // Nor does it take anything with it.
+      state.takenAlong.length = 0;
       // When the transaction callback itself threw (stopOnError or worker throw),
       // the aborting failure is the highest-index error recorded by the loop.
       // If the callback completed normally and the transaction failed on COMMIT,
@@ -2501,11 +2517,13 @@ export class CollectionBulkService extends BaseService {
     const result = toBatchResult(state);
     // The documents this batch was asked to delete, handed to the early stop
     // once, after the batch's own transaction, as the bulk update hands over
-    // its own and for the same reason every one asked.
+    // its own and for the same reason every one asked; with them, every entry
+    // a relation deleted with one of them.
     if (committed) {
       await this.mutationService.recheckReleasesHolding(
         params.collectionName,
-        ids
+        ids,
+        state.takenAlong
       );
     }
 
@@ -2889,6 +2907,7 @@ export class CollectionBulkService extends BaseService {
               id: entryId,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             }
           : {
               ok: false,
@@ -2896,6 +2915,7 @@ export class CollectionBulkService extends BaseService {
               envelope: deleteResult,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             };
       },
       () => true

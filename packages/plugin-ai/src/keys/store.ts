@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import {
   NextlyError,
   type PluginAuditApi,
@@ -9,6 +11,10 @@ import { z } from "zod";
 
 import type { ResolvedOptions, ResolvedProvider } from "../options";
 import { keys } from "../schema/tables";
+import {
+  recordSettingsChange,
+  type SettingsChangeBy,
+} from "../settings/activity";
 
 import { KEY_AUDIT_KINDS } from "./audit";
 import { keyPath, type SealedValues } from "./sealing";
@@ -54,6 +60,13 @@ export interface ProviderKeyView {
     readonly lastFour: string;
     readonly setBy: string | null;
     readonly setAt: string;
+    /**
+     * Which save this is: a digest of the sealed row, which a fresh random
+     * nonce makes new at every save. It tells one save from the next, so a
+     * change planned against one goes out of date when the key is replaced,
+     * and says nothing of the key: it is no digest of the key itself.
+     */
+    readonly revision: string;
     /** Null while the config turns saved keys off: the key isn't opened. */
     readonly readable: boolean | null;
   } | null;
@@ -65,17 +78,9 @@ export interface ProviderKeyView {
   readonly savingAllowed: boolean;
 }
 
-/** Who changed a key, and through which door, for the activity log. */
-export interface KeyChange {
+/** Which provider's key changed, who changed it and through which door. */
+export interface KeyChange extends SettingsChangeBy {
   readonly provider: string;
-  readonly actorUserId: string | null;
-  /**
-   * `settings` for the admin, `api` for an API key. `cli` is for a command
-   * that saves through this service, which the package doesn't have yet.
-   */
-  readonly via: "settings" | "api" | "cli";
-  /** The request it came with, when it came over HTTP. */
-  readonly request?: Request;
 }
 
 /** What the store reaches: the plugin's database, sealing, audit and log. */
@@ -215,6 +220,10 @@ function savedView(
     lastFour: row.lastFour,
     setBy: row.setBy,
     setAt: row.setAt.toISOString(),
+    revision: createHash("sha256")
+      .update(row.sealedKey)
+      .digest("hex")
+      .slice(0, 16),
     readable,
   };
 }
@@ -334,12 +343,10 @@ export function createKeyStore(
     viewOf(provider, (await storedRow(provider.id)) ?? undefined);
 
   const record = async (kind: string, change: KeyChange): Promise<void> => {
-    // Never the key, nor any part of it: which provider, and the door.
-    await deps.audit()?.write({
-      kind,
-      actorUserId: change.actorUserId,
-      ...(change.request === undefined ? {} : { request: change.request }),
-      metadata: { provider: change.provider, via: change.via },
+    // Never the key, nor any part of it: which provider; the door is added
+    // by the recorder.
+    await recordSettingsChange(deps.audit(), kind, change, {
+      provider: change.provider,
     });
   };
 

@@ -78,7 +78,16 @@ export const BUDGETS = {
   // moving the editors to its extension composer and history signals is about 1.6 KB of it. All of
   // it is in the lazily loaded rich-text routes, whose pins moved with it; the shell is unchanged.
   // 1,650 is the 1% rule.
-  totalGzipKB: 1650,
+  // Measured again at 1,677.1 KB on 2026-12-23, 49.4 KB above 2026-12-14. The last build inside
+  // 1,650 was 1,649.8 KB on 2026-12-19, and counting a quick Publish press right after a save
+  // (#6305) took it over by 1.1 KB. Built before and after each commit since 2026-12-18, the
+  // largest additions are the approval page (#6362, 7.5 KB, a route of its own), showing the
+  // builders and translations only to people who may use them (#6347, 3.6 KB), one trail model for
+  // the header and the rail (#6350, 3.3 KB), the system alert emails switch (#6484, 2.0 KB), the
+  // rich-text toolbar kept in reach while writing (#6384, 2.0 KB), plugins' own pages in Settings
+  // (#6396, 1.5 KB) and recent entries in the content panel and palette (#6199, 1.3 KB); the rest
+  // are smaller steps. 1,700 is the 1% rule.
+  totalGzipKB: 1700,
   // The shared shell, measured at 140.3 KB gzipped on 2026-11-13 once the
   // root entry exported only what an application mounts (it was 331 KB), the
   // form library and zod's classic API left it, and the packages
@@ -98,7 +107,19 @@ export const BUDGETS = {
   // then that the shell draws or reaches: the editor's phone action bar, the address of the
   // notification settings, the toast clearance hook, translation addresses and the translation
   // units service; the rest is growth of modules already in it. 165 is held close to it, as before.
-  shellGzipKB: 165,
+  // Measured again at 175.2 KB on 2026-12-23, 12.3 KB above 2026-12-09. The last build inside 165
+  // was 164.6 KB on 2026-12-18, once content became one panel (#6139, 1.8 KB), and one icon per
+  // sidebar item (#6184: four icons and their lookup) took it over by 0.5 KB. Built before and
+  // after each commit since, the largest additions, each drawn or reached by the first screen: one
+  // trail model for the header and the rail, with the phone drawer's columns (#6350, 2.7 KB); the
+  // builders and translations shown only to people who may use them, which grew the sidebar's
+  // modules rather than adding any (#6347, 2.4 KB); plugins' own pages in the settings navigation
+  // and routing (#6396, 2.0 KB); recent entries in the content panel and palette (#6199, 1.2 KB);
+  // the palette's search for entries by title (#6198, 1.0 KB); and the upload size limit (#6375,
+  // 0.9 KB), whose accepted types and drop-area wording leave it again here (0.6 KB). Loading the
+  // palette's entry results or the missing plugin page lazily would move about 2 KB more, each
+  // with a wait a person would see, so both stay. 177 is held close to it, as before.
+  shellGzipKB: 177,
   // Spec R-3: each route's own code may grow this share above its pin...
   routeHeadroom: 0.1,
   // ...or this many KB, whichever is more, so a route that adds almost
@@ -379,6 +400,11 @@ export const KEPT_OUT_OF_SHELL = [
   // question (`useHeldSite.ts`) and the fetch (`HeldBanner.tsx`).
   "src/components/features/environments/held-words",
   "src/components/features/environments/held-banner-model",
+  // What the drop areas accept and how they word a refused file: the media
+  // library's drop-anywhere and the picker's drop area load it. The media API
+  // in the shell says only the too-large sentence (`too-large-text.ts`), which
+  // imports neither the accepted types nor `nextly/config`.
+  "src/components/features/media-library/MediaUploadDropzone/upload-limits",
 ];
 
 /**

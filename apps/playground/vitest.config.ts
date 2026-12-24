@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 // Vitest config for playground-internal tooling. Discovers unit tests under
 // scripts/__tests__/ for the dev-experience helpers (doctor, seed, reset).
 //
@@ -10,6 +13,7 @@ import { defineConfig } from "vitest/config";
 // default for every other one.
 export default defineConfig({
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

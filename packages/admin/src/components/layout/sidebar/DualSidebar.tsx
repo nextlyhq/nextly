@@ -26,6 +26,7 @@ import {
 } from "@admin/hooks/queries/useSingles";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
+import { useHostedSettings, useSettingsNav } from "@admin/hooks/useSettingsNav";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 import { contentAddressFrom } from "@admin/lib/content-address";
 import {
@@ -35,10 +36,7 @@ import {
   translationsFor,
 } from "@admin/lib/permissions/authorization";
 import { resolveCollectionPlacement } from "@admin/lib/plugins/collection-placement";
-import {
-  firstMenuLink,
-  resolveVisibleMenuItems,
-} from "@admin/lib/plugins/menu";
+import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
 import { hasMainMenuPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSettingsLinks } from "@admin/lib/plugins/plugin-settings-permission";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
@@ -58,9 +56,8 @@ import {
 import { hasCollectionsSection as hasCollectionsSectionHelper } from "./lib/has-collections-section";
 import { hasPluginsSection } from "./lib/has-plugins-section";
 import {
-  canAccessApiKeys,
-  canAccessWebhooks,
   hasSettingsSection as hasSettingsSectionHelper,
+  settingsNavAccess,
 } from "./lib/has-settings-section";
 import { isPanelReleased, isSubSidebarCategory } from "./lib/has-sub-sidebar";
 import {
@@ -70,7 +67,7 @@ import {
 import { KeepSidebarMenu } from "./lib/remembered-menu";
 import { resolveItemHref as resolveItemHrefHelper } from "./lib/resolve-item-href";
 import { resolveActiveSection } from "./lib/resolve-section";
-import { resolveSettingsLanding } from "./lib/resolve-settings-landing";
+import { resolveSettingsEntry } from "./lib/resolve-settings-landing";
 import { resolveStandaloneLabel } from "./lib/resolve-standalone-label";
 import {
   railAnswersIn,
@@ -243,11 +240,14 @@ export function DualSidebar({
     capabilities,
     permissions,
     hasPermission,
+    isSuperAdmin,
     isLoading: isPermissionsLoading,
     error: permissionsError,
     content,
   } = useCurrentUserPermissions();
   const branding = useBranding();
+  const hostedSettings = useHostedSettings();
+  const settingsNav = useSettingsNav();
   const { isPending: isWorkspacePending } = useBrandingStatus();
   const showBuilder = branding?.showBuilder ?? true;
   // The Builders entry for this reader: whether it shows, and where it leads.
@@ -366,8 +366,9 @@ export function DualSidebar({
   const hasMediaSection = hasPermissionDataPending
     ? true
     : capabilities.canViewMedia;
-  const apiKeysReachable = canAccessApiKeys(hasPermission);
-  const webhooksReachable = canAccessWebhooks(hasPermission);
+  // The answers every Settings gate is asked, built once for the rail's
+  // entry and the panel alike.
+  const navAccess = settingsNavAccess(hasPermission, isSuperAdmin);
   // The plugin menu items placed inside Settings or Users that this reader
   // may open, which the Settings panel alone lists: without the entry, an
   // item a plugin placed there for them would have no way to it.
@@ -379,10 +380,19 @@ export function DualSidebar({
     isPending: hasPermissionDataPending,
     hasPermission,
   });
+  // Where the Settings entry leads, and whether a plugin's item or a page a
+  // plugin hosts in Settings is a way in through it for this reader.
+  const settingsEntry = resolveSettingsEntry({
+    access: navAccess,
+    nav: settingsNav,
+    hosted: hostedSettings,
+    coreReachable: coreSettingsReachable,
+    pluginItems: settingsPluginItems,
+  });
   const hasSettingsSection = hasSettingsSectionHelper(capabilities, {
     isPending: hasPermissionDataPending,
     hasPermission,
-    hasPluginItem: settingsPluginItems.length > 0,
+    hasPluginItem: settingsEntry.pluginReachable,
   });
   const hasBuildersSection = builders.shown;
 
@@ -561,27 +571,11 @@ export function DualSidebar({
   // phone's drawer.
   const panelReleased = isPanelReleased(suppressedChrome, mobile);
 
-  // The Settings icon lands on the first subpage the user can actually OPEN.
-  // Read off the panel's own table rather than listed here: this chain named
-  // seven destinations in an order of its own, and a destination added to the
-  // table and not to the chain became unreachable from the rail. Background
-  // Jobs was exactly that — the entry appeared, the link fell through every
-  // arm, and a jobs-only operator landed on General Settings, which answers to
-  // manage-settings and returns 403. The Settings crumb of the pages inside
-  // the panel asks the same function (`useSettingsLanding`), so the two
-  // cannot disagree.
-  // A reader who reaches nothing of the panel's own but may open a plugin
-  // item placed in it lands on that item, rather than on a page that refuses.
-  const settingsHref =
-    !coreSettingsReachable && settingsPluginItems[0] !== undefined
-      ? // The first item's link as the panel draws it: a branch opens its
-        // children, so it lands on its first child, not its own page.
-        (firstMenuLink(settingsPluginItems) ?? settingsPluginItems[0].to)
-      : resolveSettingsLanding({
-          hasPermission,
-          canAccessApiKeys: apiKeysReachable,
-          canAccessWebhooks: webhooksReachable,
-        });
+  // The Settings icon lands on the first subpage the user can actually OPEN,
+  // read off the panel's own table (`resolveSettingsEntry`); the Settings
+  // crumb of the pages inside the panel asks the same table
+  // (`useSettingsLanding`), so the two cannot disagree.
+  const settingsHref = settingsEntry.href;
 
   // The panel's title, on a Single's page, names that Single as the one being
   // left: Content may otherwise open that same Single, its reader's last list.
@@ -707,8 +701,7 @@ export function DualSidebar({
             onPluginSearchChange: setPluginSearch,
             isActive,
             hasPermission,
-            canAccessApiKeys: apiKeysReachable,
-            canAccessWebhooks: webhooksReachable,
+            navAccess,
             pluginCollectionsForSection,
             showBuilder,
           }}

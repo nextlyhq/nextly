@@ -18,6 +18,9 @@ const USAGE_QUERY = z.strictObject({
   month: z.string().regex(MONTH).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(500).default(100),
+  // One grouping's lines alone, paged and counted alone; every grouping, one
+  // after another, when left out.
+  by: z.enum(["task", "person", "model", "provider"]).optional(),
 });
 
 /** The note every usage answer carries: its amounts are estimates. */
@@ -32,7 +35,7 @@ function usageQuery(req: Request): z.infer<typeof USAGE_QUERY> {
   if (!parsed.success) {
     throw NextlyError.invalidInput({
       message:
-        "Ask for a month as ?month=YYYY-MM (the current month when left out), with ?page= and ?limit= (at most 500) to page through the totals.",
+        "Ask for a month as ?month=YYYY-MM (the current month when left out), with ?by=task, person, model or provider for one grouping, and ?page= and ?limit= (at most 500) to page through the totals.",
       logContext: { reason: "ai-usage-query-invalid" },
     });
   }
@@ -70,7 +73,7 @@ export function usageRoutes(): PluginRoute[] {
         const current = monthOf(new Date());
         const month = query.month ?? current;
         const totals = await monthTotals(ctx.db, month);
-        const lines: UsageLine[] = [
+        const every: UsageLine[] = [
           ...totals.byTask.map(line => ({ by: "task" as const, ...line })),
           ...totals.byPerson.map(line => ({ by: "person" as const, ...line })),
           ...totals.byModel.map(line => ({ by: "model" as const, ...line })),
@@ -79,6 +82,10 @@ export function usageRoutes(): PluginRoute[] {
             ...line,
           })),
         ];
+        const lines =
+          query.by === undefined
+            ? every
+            : every.filter(line => line.by === query.by);
         // Budgets are this month's: a limit set today says nothing of a
         // month that has ended.
         const statuses =

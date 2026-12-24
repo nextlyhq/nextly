@@ -12,6 +12,7 @@
  */
 import type { OperationDefinition } from "../definition";
 
+import { API_KEYS_OPERATIONS } from "./api-keys";
 import { APPROVALS_OPERATIONS } from "./approvals";
 import { DISCOVER_OPERATIONS } from "./discover";
 import { JOBS_OPERATIONS } from "./jobs";
@@ -23,6 +24,7 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...DISCOVER_OPERATIONS,
   ...JOBS_OPERATIONS,
   ...APPROVALS_OPERATIONS,
+  ...API_KEYS_OPERATIONS,
   ...SITES_OPERATIONS,
   ...TELEMETRY_OPERATIONS,
   ...PLUGINS_OPERATIONS,

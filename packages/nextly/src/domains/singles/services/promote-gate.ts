@@ -64,6 +64,7 @@ import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
+import { shapeDefinitionsIn } from "../../versions/draft-save";
 import {
   type ComponentFieldResolver,
   resolveComponentFieldMap,
@@ -510,6 +511,11 @@ async function promotedDocument(
           update: ctx.callerData,
           stored: promoted,
           applyRules: promotionRules(ctx, live),
+          // A field's one instance the caller sends without its id is the one held, as the save
+          // stores it, at any depth: never kept beside it, nor refused for its id.
+          definitions: shapeDefinitionsIn(ctx.fields, slug =>
+            ctx.componentFields?.(slug)
+          ),
         })
       ).kept
     );
@@ -569,6 +575,10 @@ async function resolveForLocale(
     // rather than skipped as metadata.
     authoredFieldNames: declaredFieldNames(ctx.fields, field =>
       referencedFieldGroupFields(field, slug => ctx.componentFields?.(slug))
+    ),
+    // Lined up only where the definitions say the field offers several field groups.
+    definitions: shapeDefinitionsIn(ctx.fields, slug =>
+      ctx.componentFields?.(slug)
     ),
     slug: ctx.slug,
     locale,

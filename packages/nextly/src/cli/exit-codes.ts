@@ -32,6 +32,11 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
   "ai test": [
     "2 a check failed: a key, a model or a budget, each named with what to do",
   ],
+  // `aiSetupExitStatus`: Test my key's failure, and each refusal before anything is changed.
+  "ai setup": [
+    "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
+    "5 with --site: a change waits for a person's approval on the site",
+  ],
   // `migrateExitCode`: an edited applied file is told apart from any other
   // failure.
   migrate: ["2 an applied migration file was edited since it ran"],
@@ -69,6 +74,11 @@ const OWN_EXIT_CODES: Readonly<Record<string, readonly string[]>> = {
       ],
     ])
   ),
+  // `runMcp`'s refusals before anything is served; a missing package, or one at another version,
+  // ends with 1, the server ending as the coding tool closes its end with 0.
+  mcp: [
+    "2 refused before serving: AI turned off, a database not on this machine, or a saved site that can't be reached as an agent (AI access Off, or not signed in)",
+  ],
   // `runWhoami`'s refusals.
   whoami: [
     "2 acts as no one: no administrator yet, the chosen person can no longer act, or the database is not on this machine",

@@ -54,6 +54,7 @@ import { recordDeclaredClosedMarks } from "../../../init/record-declared-closed-
 import { getNextlyLogger } from "../../../observability/logger";
 import { runWithRequestCaller } from "../../../auth/caller-scope";
 import { createPluginAudit } from "../../../plugins/plugin-audit-provider";
+import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -78,6 +79,7 @@ import { container } from "../../../di/container";
 import { defineJob, type JobRegistry } from "../../jobs/job-registry";
 import { JobsRepository } from "../../jobs/jobs-repository";
 import { recordAddressSearch } from "../../email/address-search-activity";
+import { defineSuperAdminEmail } from "../../email/plugin-super-admin-email";
 import { recordProviderActivity } from "../../email/provider-activity";
 import { recordQueuedEmailActivity } from "../../email/queued-email-activity";
 import { recordTemplateActivity } from "../../email/template-activity";
@@ -155,11 +157,29 @@ const FILES = "contracts";
 /** A collection translated into Spanish, whose translations are reviewed. */
 const NOTES = "notes";
 
+/** A plugin declaring one email to the site's owners. */
+const OWNER_MAIL_PLUGIN = definePlugin({
+  name: "@test/owner-mail",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    superAdminEmails: [
+      defineSuperAdminEmail({
+        event: "providers-changed",
+        label: "Providers changed",
+        why: "Content may go somewhere new.",
+      }),
+    ],
+  },
+});
+
 async function boot(dialect: TestDialect): Promise<Install> {
   const storage = new MemoryPrivateStorage();
   const t = await createTestNextly({
     dialect,
     storagePlugins: [storage.plugin([FILES])],
+    // A plugin that may email the owners, so its event can be turned off.
+    plugins: [OWNER_MAIL_PLUGIN],
     localization: { locales: ["en", "es"], defaultLocale: "en" },
     collections: [
       defineCollection({
@@ -983,6 +1003,20 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
     ]) {
       await expectStatus(
         await adminCall(i, "PATCH", ["ai-access"], change),
+        200
+      );
+    }
+  },
+  // An owner turning a plugin's email off and on again, through its route:
+  // each row keeps the plugin, the event and the choice, never a value.
+  "plugin-super-admin-emails": async i => {
+    for (const enabled of [false, true]) {
+      await expectStatus(
+        await adminCall(i, "PATCH", ["plugin-super-admin-emails"], {
+          plugin: "@test/owner-mail",
+          event: "providers-changed",
+          enabled,
+        }),
         200
       );
     }

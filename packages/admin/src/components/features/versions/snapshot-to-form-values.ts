@@ -18,6 +18,8 @@
 
 import type { FieldConfig } from "nextly/config";
 
+import { heldInside } from "@admin/lib/form/held-instances";
+
 import { normalizeStoredValue } from "./value-display/normalize-stored-value";
 
 /** A field with a name of its own, under which it stores its value. */
@@ -104,7 +106,11 @@ export function snapshotToFormValues(
   // read against the same object.
   for (const field of formFieldsOf(fields)) {
     const normalized = normalizeStoredValue(field, stored[field.name]);
-    if (normalized !== null) values[field.name] = normalized;
+    // A version holds a field group inside another as a read gives it, where
+    // its input takes the one instance itself, as for a document opened.
+    if (normalized !== null) {
+      values[field.name] = heldInside(field, normalized);
+    }
   }
   return values;
 }

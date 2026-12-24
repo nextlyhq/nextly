@@ -37,6 +37,7 @@ import {
   CHANGE_SETTINGS,
   READ_SETTINGS,
 } from "../lib/permissions/system-policy";
+import { USER_FIELDS_ROUTE_REQUIREMENT } from "../lib/permissions/user-fields-route";
 import type { PageProps } from "../lib/routing";
 import type { RouteSection } from "../types/route-section";
 
@@ -99,6 +100,7 @@ const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
 const CliSignInPage = lazyRoute(() => import("./cli-sign-in/index"));
 const CliSignInCodePage = lazyRoute(() => import("./cli-sign-in/code"));
+const ApprovalPage = lazyRoute(() => import("./approvals/[id]"));
 const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
 // Media's first page is asked for beside its code, rather than after it
 // arrives and the screen mounts.
@@ -178,6 +180,9 @@ const LanguagesPage = lazyRoute(
 const EnvironmentsPage = lazyRoute(
   () => import("./dashboard/settings/environments/index")
 );
+const PluginEmailsPage = lazyRoute(
+  () => import("./dashboard/settings/plugin-emails/index")
+);
 const SingleAPIPlaygroundPage = lazyRoute(
   () => import("./dashboard/singles/[slug]/api")
 );
@@ -247,6 +252,12 @@ interface RouteConfigBase {
    */
   requiredPermission?: string | string[];
   /**
+   * The route opens for the site's owners (super admins) alone, whatever
+   * grants anyone else holds: for a page whose server routes refuse every
+   * other caller. The Settings panel offers it with the `superAdmin` gate.
+   */
+  superAdminOnly?: true;
+  /**
    * Route belongs to the schema builder, so it is only reachable where the
    * server says the builder is on (never in production; elsewhere unless
    * `admin.branding.showBuilder` is false). Its links are already hidden
@@ -268,7 +279,17 @@ interface RouteConfigBase {
  */
 export type RouteConfig =
   | (RouteConfigBase & { type: "public" })
-  | (RouteConfigBase & { type: "private"; section: RouteSection });
+  | (RouteConfigBase & {
+      type: "private";
+      section: RouteSection;
+      /**
+       * `solo` draws the screen on its own, signed in but outside the
+       * admin's frame: no sidebars and no top bar, the screen drawing its
+       * own. For a page a person reaches from a link to answer one thing,
+       * such as the approval page, which must read well on a phone.
+       */
+      frame?: "solo";
+    });
 
 /**
  * The page that answers each public route.
@@ -377,6 +398,18 @@ export const routeConfig: Record<string, RouteConfig> = {
     screenName: "Sign in a command line",
     type: "private",
     section: NO_RAIL_SECTION,
+  },
+  // Approving or refusing what an agent asked (experimental). Signed in, so a
+  // signed-out visitor signs in and returns here; no permission of its own,
+  // since the server shows a request only to the person it is for, and
+  // refuses an approval they may no longer give. Drawn on its own, as a page
+  // opened from a link on a phone; on no rail item.
+  [ROUTES.APPROVAL]: {
+    component: ApprovalPage,
+    screenName: "Approve a request",
+    type: "private",
+    section: NO_RAIL_SECTION,
+    frame: "solo",
   },
   // Every admin user's own Inbox, so no permission gates it: the server
   // answers only with the person's own items, of kinds they may see. No rail
@@ -926,6 +959,15 @@ export const routeConfig: Record<string, RouteConfig> = {
     requiredPermission: READ_SETTINGS,
     section: overridableBy("settings"),
   },
+  // The emails plugins may send the owners: owners alone choose, as the
+  // server's routes behind the page admit owners alone.
+  [ROUTES.SETTINGS_PLUGIN_EMAILS]: {
+    component: PluginEmailsPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_PLUGIN_EMAILS),
+    type: "private",
+    superAdminOnly: true,
+    section: overridableBy("settings"),
+  },
   // Read by whoever may read settings, as the languages route is; changing
   // them is decided on the page.
   [ROUTES.SETTINGS_LANGUAGES]: {
@@ -1020,8 +1062,9 @@ export const routeConfig: Record<string, RouteConfig> = {
     component: UserFieldsPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
-    requiresBuilder: true,
-    requiredPermission: READ_SETTINGS,
+    // Declared once, beside the permissions, so the rail's check reads it
+    // without this table (`userFieldsOpenTo`).
+    ...USER_FIELDS_ROUTE_REQUIREMENT,
     section: builderSection("settings"),
   },
   // The pages a field was once created and edited on, and where the user

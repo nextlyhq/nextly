@@ -1,6 +1,7 @@
 import {
   blockPartClassName,
   blockTypeClassName,
+  COMPONENT_INSTANCE_TYPE,
   renderedCssClassNames,
   type BlockNode,
   type ComponentUnresolvedReason,
@@ -29,7 +30,7 @@ import {
   waitingAs,
 } from "./block-boundary-output";
 import type { BlockHostPolicy, PageContext } from "./context";
-import { BlockPlaceholder } from "./placeholder";
+import { BlockPlaceholder, type EditorMarkers } from "./placeholder";
 // The SAME predicate the pipeline uses. Asking the question twice is how the
 // renderer came to hide a node the exported reader returns: the pipeline kept
 // a block carrying a stored `unresolvedComponent` key and this boundary drew a
@@ -89,6 +90,71 @@ const UNRESOLVED_DETAIL: Readonly<Record<ComponentUnresolvedReason, string>> = {
 const DETAIL_BY_REASON: ReadonlyMap<string, string> = new Map(
   Object.entries(UNRESOLVED_DETAIL)
 );
+
+/**
+ * What an author is told about an instance composition never reached: none
+ * of the reasons above, which are the resolver's own answers, but a fault in
+ * the reading that drew the page.
+ */
+const UNCOMPOSED_DETAIL =
+  "This component was not composed where it stands, so it cannot be drawn here";
+
+/** The instances already reported, by id, so a page read again says it once. */
+const REPORTED_UNCOMPOSED = new Set<string>();
+
+/**
+ * Bounds the set: a process serving many pages must not grow it without end.
+ * Past it, the set starts again, so an id may be reported a second time,
+ * which costs a log line and loses nothing.
+ */
+const REPORTED_UNCOMPOSED_CAP = 1000;
+
+/**
+ * What a component instance reaching the boundary draws: composition replaces
+ * every instance it reaches, so one here is either marked with the reason it
+ * could not be composed, or was never reached at all — reported, since on a
+ * published page the placeholder is hidden.
+ */
+function instancePlaceholder(
+  node: ResolvedBlockNode,
+  editor: EditorMarkers | undefined
+): ReactNode {
+  const marked = isUnresolvedInstance(node);
+  if (!marked) reportUncomposedInstance(node.id);
+  return (
+    <BlockPlaceholder
+      reason="unresolved-component"
+      type={node.type}
+      id={node.id}
+      editor={editor}
+      detail={
+        marked ? unresolvedDetail(node.unresolvedComponent) : UNCOMPOSED_DETAIL
+      }
+    />
+  );
+}
+
+/**
+ * Report an instance that reached the page uncomposed, once per block id.
+ *
+ * In every mode, the production render included: there the placeholder is a
+ * hidden marker, and this line is the only place the missing content shows.
+ * A diagnostic must never fail the page, so nothing here throws.
+ */
+function reportUncomposedInstance(id: string): void {
+  try {
+    if (REPORTED_UNCOMPOSED.has(id)) return;
+    if (REPORTED_UNCOMPOSED.size >= REPORTED_UNCOMPOSED_CAP) {
+      REPORTED_UNCOMPOSED.clear();
+    }
+    REPORTED_UNCOMPOSED.add(id);
+    console.error(
+      `[nextly] Component instance "${id}" reached the page without being composed, so it is not drawn. Its component's blocks belong here; this is a fault in how the page was read, not in the component.`
+    );
+  } catch {
+    // The console itself is the only thing left that can throw here.
+  }
+}
 
 /**
  * Whether a definition declares any slot.
@@ -282,15 +348,17 @@ export function BlockBoundary({
   // no registered block: falling through would draw "no block is registered
   // for this type", which is true, tells an author nothing, and hides the one
   // fact they can act on — that a component they placed did not load.
-  if (isUnresolvedInstance(node)) {
-    return (
-      <BlockPlaceholder
-        reason="unresolved-component"
-        type={node.type}
-        id={node.id}
-        editor={placeholderEditor(nodeAttribute, identity)}
-        detail={unresolvedDetail(node.unresolvedComponent)}
-      />
+  //
+  // Asked of the TYPE, not only of the marker: an instance that reaches here
+  // unmarked is one composition never reached, and before this it fell
+  // through to "no block is registered for this type" — a hidden marker on a
+  // published page and nothing anywhere else, so a component vanished from
+  // live pages without a word. It is named as the component it is, the editor
+  // says why, and the render reports it once with the block's id.
+  if (node.type === COMPONENT_INSTANCE_TYPE) {
+    return instancePlaceholder(
+      node,
+      placeholderEditor(nodeAttribute, identity)
     );
   }
 

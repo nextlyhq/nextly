@@ -247,7 +247,8 @@ for (const dialect of getConfiguredTestDialects()) {
       const made = await rest(ADA, "POST", ["api-keys"], {
         name: "agent key",
         tokenType: "full-access",
-        expiresIn: "unlimited",
+        // An agent's key always ends.
+        expiresIn: "30d",
         forAgent: true,
       });
       expect(made.status, JSON.stringify(made.json)).toBe(201);
