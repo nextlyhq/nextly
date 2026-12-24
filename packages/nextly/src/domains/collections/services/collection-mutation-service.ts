@@ -19662,6 +19662,13 @@ export class CollectionMutationService extends BaseService {
           // The adapter owns the dialect specifics and no-ops where row locking
           // does not exist.
           await tx.lockRow(tableName, params.entryId);
+          // The row this write is decided by (its status: held or live, and
+          // the rest read below) is read as committed now (`lockingReads`): on
+          // MySQL a plain read answers from the snapshot the transaction's
+          // first read took, which may predate another writer's publish, and
+          // inside a caller's transaction that first read can come well
+          // before this lock. Elsewhere the view is the transaction itself.
+          const current = lockingReads(tx, this.dialect);
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
           // overwrite, whose history names whom it replaced from this read.
@@ -19687,7 +19694,7 @@ export class CollectionMutationService extends BaseService {
           // `this.db`: on Postgres and MySQL those are different connections, so
           // a pooled read could observe a concurrent commit that this
           // transaction will not, and report prior state the write never saw.
-          const [preUpdateRow] = await tx
+          const [preUpdateRow] = await current
             .getDrizzle<typeof this.db>()
             .select()
             .from(schema)

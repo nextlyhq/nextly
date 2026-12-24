@@ -29,6 +29,7 @@ import {
 } from "../test-nextly";
 
 const NOTES = "ptr_notes";
+const HELD = "ptr_held";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -56,6 +57,14 @@ async function boot(
     collections: [
       defineCollection({
         slug: NOTES,
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [text({ name: "title" })],
+      }),
+      // Drafts beside a published copy: a published entry's save is held.
+      defineCollection({
+        slug: HELD,
+        status: true,
+        versions: { drafts: true },
         access: { create: () => true, read: () => true, update: () => true },
         fields: [text({ name: "title" })],
       }),
@@ -130,6 +139,70 @@ describe.each(getConfiguredTestDialects())(
       expect(outcome).toBe(givesUp);
       expect(await storedTitle(t, id)).toBe("before");
     }, 60_000);
+
+    // A second connection, as below. The status a save is held or made live
+    // by is read under its row lock as committed now: on MySQL a plain read
+    // there would answer from the snapshot the transaction's first read took,
+    // from before another writer's publish.
+    it.skipIf(dialect === "sqlite")(
+      "holds a save as a draft when another writer published the entry after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const made = (await t.nextly.create({
+          collection: HELD,
+          overrideAccess: true,
+          data: { title: "draft", status: "draft" },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        let opened!: () => void;
+        const isOpen = new Promise<void>(resolve => (opened = resolve));
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => (release = resolve));
+
+        // The plugin reads the entry, still a draft, and saves it once
+        // another writer has published it, naming no status.
+        const saving = ctx.db.transaction(async () => {
+          await ctx.services.collections.findEntryById(HELD, id, {
+            as: "system",
+          });
+          opened();
+          await gate;
+          await ctx.services.collections.updateEntry(
+            HELD,
+            id,
+            { title: "the plugin's", _overwrite: true },
+            { as: "system" }
+          );
+        });
+        await isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await t.nextly.update({
+          collection: HELD,
+          id,
+          overrideAccess: true,
+          data: { title: "published", status: "published", _overwrite: true },
+        } as never);
+        release();
+        await saving;
+
+        // Published content stays as published; the plugin's save is held.
+        const live = (await t.nextly.findByID({
+          collection: HELD,
+          id,
+          overrideAccess: true,
+        } as never)) as unknown as Record<string, unknown>;
+        expect(live["title"]).toBe("published");
+        expect(live["status"]).toBe("published");
+        const draft = (await t.nextly.findByID({
+          collection: HELD,
+          id,
+          overrideAccess: true,
+          draft: true,
+        } as never)) as unknown as Record<string, unknown>;
+        expect(draft["title"]).toBe("the plugin's");
+      },
+      60_000
+    );
 
     // SQLite has one connection, which the plugin's transaction holds: the
     // other writer would wait for it, so the case needs a second connection.
