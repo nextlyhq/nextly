@@ -202,15 +202,19 @@ export default defineConfig({
 });
 ```
 
-That covers the adapter Nextly builds from `DB_DIALECT` and `DATABASE_URL`, at start and in every CLI command. An adapter you build yourself takes the same option, `createMySqlAdapter({ url, transactionIsolation: "repeatable read" })`. See [`db.mysql.transactionIsolation`](/docs/configuration/nextly-config#dbmysqltransactionisolation).
+That covers the adapter Nextly builds from `DB_DIALECT` and `DATABASE_URL` at start and in every CLI command. `initDatabase()` and the service dispatcher's fallback for a process Nextly has not started have no config to read, so the adapter each builds runs at the default. An adapter you build yourself takes the same option, `createMySqlAdapter({ url, transactionIsolation: "repeatable read" })`, and refuses a value that is neither level. See [`db.mysql.transactionIsolation`](/docs/configuration/nextly-config#dbmysqltransactionisolation).
 
-Under REPEATABLE READ, however it applies (this setting, the binary-log fallback below, or a level a transaction names), Nextly's own reads that decide what a save does, such as whether it is held or goes live and an entry's publish state, still read current data. A plugin's own plain reads inside its `ctx.db.transaction` keep MySQL's snapshot semantics: they answer from the snapshot taken at the transaction's first read. Under REPEATABLE READ, a write rule's filter that refers to a translated field or to a related entry reads those through the transaction's snapshot.
+Under REPEATABLE READ, however it applies (this setting, the server fallbacks below, or a level a transaction names), Nextly's own reads that decide what a save does, such as whether it is held or goes live and an entry's publish state, still read current data. A plugin's own plain reads inside its `ctx.db.transaction` keep MySQL's snapshot semantics: they answer from the snapshot taken at the transaction's first read. Under REPEATABLE READ, a write rule's filter that refers to a translated field or to a related entry reads those through the transaction's snapshot.
 
 ### The binary log
 
-READ COMMITTED needs row-based binary logging. With the binary log on and `binlog_format=STATEMENT`, InnoDB refuses every write made at READ COMMITTED (error 1665). So the adapter reads `log_bin` and `binlog_format` when it connects, and on such a server it opens its transactions at REPEATABLE READ instead, and Nextly's start logs a warning naming the fix. Set `binlog_format=ROW` (MySQL's default since 5.7.7) or `MIXED`, which switches to row logging for these writes by itself, and restart the app. A server with the binary log off needs nothing.
+READ COMMITTED needs row-based binary logging. With the binary log on and `binlog_format=STATEMENT`, InnoDB refuses every write made at READ COMMITTED (error 1665). So the adapter reads `log_bin` and `binlog_format` when it connects, and on such a server it opens its transactions at REPEATABLE READ instead, with a warning naming the fix. The saves Nextly runs at READ COMMITTED by name, such as bulk updates and publishes, media locks and restores, still fail there with error 1665, as they did before. Set `binlog_format=ROW` (MySQL's default since 5.7.7) or `MIXED`, which switches to row logging for these writes by itself, and restart the app. A server with the binary log off needs nothing.
 
-The adapter reports the level it chose as the experimental `transactionIsolation` capability, with the warning when it fell back.
+### Sessions that start with autocommit off
+
+The level is set just before each transaction begins, which MySQL refuses while a transaction is open on the connection (error 1568). Where the server's sessions start with `autocommit=0`, a statement run outside a transaction leaves one open on its pooled connection. So the adapter reads `autocommit` when it connects too, and where sessions start with it off it sets no level: its transactions stay at REPEATABLE READ, the session's own, with a warning naming the fix. Set `autocommit=1` on the server and restart the app.
+
+The adapter reports the level it chose as the experimental `transactionIsolation` capability, with the warning when it fell back. Nextly prints that warning once for each adapter it uses, at start and in each CLI command; the adapter does not log it itself, so an application using the adapter on its own reads it from `getCapabilities().transactionIsolation`.
 
 ## Differences from PostgreSQL
 

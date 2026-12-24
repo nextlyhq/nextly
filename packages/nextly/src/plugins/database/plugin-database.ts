@@ -693,10 +693,12 @@ export interface PluginDatabase {
    *
    * Without options it reads committed data on PostgreSQL and MySQL alike:
    * each read sees what other transactions have committed by the time it
-   * runs (READ COMMITTED; on MySQL the level the adapter opens transactions
-   * at, unless the site keeps InnoDB's REPEATABLE READ with
-   * `db.mysql.transactionIsolation`). On SQLite transactions run one at a
-   * time.
+   * runs (READ COMMITTED: PostgreSQL's default, and on MySQL the level the
+   * adapter opens transactions at). The exceptions run at REPEATABLE READ: a
+   * PostgreSQL database or role that defaults to it, and a MySQL site that
+   * keeps it, by `db.mysql.transactionIsolation`, a statement-based binary
+   * log, or sessions that start with autocommit off. On SQLite transactions
+   * run one at a time.
    *
    * With `{ isolation: "snapshot" }` the transaction is read-only, and every
    * read inside it sees the database as it was at its first read, whatever
@@ -820,9 +822,11 @@ export interface PluginTransactionBounds {
 export interface PluginTransactionOptions {
   /**
    * `"snapshot"`: read-only, every read from one snapshot (see
-   * `PluginDatabase.transaction`). Absent, READ COMMITTED on PostgreSQL and on
-   * MySQL, as Nextly opens its MySQL transactions (a site may keep InnoDB's
-   * REPEATABLE READ with `db.mysql.transactionIsolation`).
+   * `PluginDatabase.transaction`). Absent, READ COMMITTED: PostgreSQL's
+   * default, and the level Nextly opens its MySQL transactions at. REPEATABLE
+   * READ where a PostgreSQL database or role defaults to it, or a MySQL site
+   * keeps it (`db.mysql.transactionIsolation`, a statement-based binary log,
+   * or sessions that start with autocommit off).
    */
   isolation?: "snapshot";
 }

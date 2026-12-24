@@ -13,7 +13,10 @@ import { resolve } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { publishedMysqlTransactionIsolation } from "../../database/mysql-transaction-isolation";
+import {
+  publishedMysqlTransactionIsolation,
+  transactionIsolationWarnings,
+} from "../../database/mysql-transaction-isolation";
 import {
   activePostgresSchema,
   assertInstallationInConfiguredSchema,
@@ -23,7 +26,11 @@ import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { dialectFromUrl } from "../../shared/lib/env";
 import { DIALECTS } from "../../shared/lib/stated-dialect";
 import { reportDryRun } from "../dry-run";
-import { announceMode, runSettingsRefusal } from "../environment";
+import {
+  announceMode,
+  announceStart,
+  runSettingsRefusal,
+} from "../environment";
 import { connectionFailure, databaseEnvError } from "../errors/areas/database";
 import type { CliError } from "../errors/cli-error";
 import { runToHold } from "../local-owner/setup-only";
@@ -384,6 +391,8 @@ async function createForTarget(
   } catch (error) {
     return failed(error);
   }
+  // Once connected, when the adapter knows the level its transactions open at.
+  warnOfTransactionIsolation(adapter, transactionIsolation, options.logger);
   await installTables(adapter);
   // Past the tables' code, which every command that connects loads, and before the command's own
   // queries. Outside the handling above and below, which reports what it catches as a failed
@@ -407,6 +416,28 @@ async function createForTarget(
     await holdToLocalPerson(adapter);
   }
   return adapter;
+}
+
+/**
+ * Prints what `adapter` reports it could not keep about its transactions' level, and where the
+ * configured level could not apply (`transactionIsolationWarnings`), once for a command's adapter,
+ * as a start prints them for its own (`resolveAdapter`): the adapter logs none of it itself.
+ * Through the command's logger, else on the run's line (standard error, kept back by `--quiet`),
+ * so a command's `--json` output stays one document.
+ */
+function warnOfTransactionIsolation(
+  adapter: DrizzleAdapter,
+  configured: ReturnType<typeof publishedMysqlTransactionIsolation>,
+  logger: Logger | undefined
+): void {
+  for (const warning of transactionIsolationWarnings(
+    adapter,
+    configured,
+    false
+  )) {
+    if (logger) logger.warn(warning);
+    else announceStart(warning);
+  }
 }
 
 /** The failures that came after a database had opened, while its tables were loaded. */

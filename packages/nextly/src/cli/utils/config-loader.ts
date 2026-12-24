@@ -372,6 +372,11 @@ function applyFoldedToBase(
     // beside it, through the same function the DI root uses. Carrying both
     // independently is what let them disagree in the first place.
     email: transformed.email ?? base.email,
+    // The MySQL options as the boot reads them: from the transformed config,
+    // which a plugin's setup() may change. Left at the base, a CLI command's
+    // MySQL transactions would open at another level than the running
+    // server's. Only `mysql`: the rest of the db block stays the base's.
+    db: { ...base.db, mysql: transformed.db?.mysql },
     emailRetention:
       emailRetentionAfterTransform(transformed.email, base.emailRetention) ??
       base.emailRetention,
@@ -1381,6 +1386,12 @@ export async function loadConfig(
   // otherwise interleave with it and put its own set back over this one's.
   const result = await withRegistryLock(async () => {
     const loaded = await loadConfigInternal(options);
+    // Its `db.mysql.transactionIsolation` checked before the config is cached
+    // or installed: a load refused for a value that is neither level must
+    // leave nothing a later call could return without the check.
+    const transactionIsolation = mysqlTransactionIsolationFrom(
+      loaded.config.db?.mysql?.transactionIsolation
+    );
 
     cachedConfig = loaded;
     cachedBuilderPolicy = builderPolicyOf(options);
@@ -1394,13 +1405,10 @@ export async function loadConfig(
     // DDL to `public` while the application it is migrating runs in `cms`.
     publishConfiguredPostgresSchema(loaded.config);
     // Likewise its `db.mysql.transactionIsolation`, for the MySQL adapter each
-    // command opens (`createForTarget`): checked, and published on every load,
-    // an unset one included, so a later load without it keeps no earlier value.
-    publishMysqlTransactionIsolation(
-      mysqlTransactionIsolationFrom(
-        loaded.config.db?.mysql?.transactionIsolation
-      )
-    );
+    // command opens (`createForTarget`): checked above, and published on every
+    // load, an unset one included, so a later load without it keeps no earlier
+    // value.
+    publishMysqlTransactionIsolation(transactionIsolation);
     return loaded;
   });
 

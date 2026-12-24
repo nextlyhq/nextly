@@ -27,17 +27,24 @@ function mysqlLockWaitTimeout(): Error {
 /**
  * A MySQL stand-in whose transactions record every statement sent (`sent`, without the try's
  * session settings); `failStatement` and `failRead` throw for a statement or a checkpoint read
- * they want to wait, by how often each was asked before.
+ * they want to wait, by how often each was asked before; `isolation`, the level it reports opening
+ * its transactions at, where it reports one.
  */
 function mysqlAdapter(options: {
   failStatement?: (statement: string, sentBefore: number) => Error | undefined;
   /** For the checkpoint's reads of the catalog's tables. */
   failRead?: (readsBefore: number) => Error | undefined;
+  isolation?: { level: "read committed" | "repeatable read" };
 }) {
   const sent: string[] = [];
   let reads = 0;
   const adapter = {
-    getCapabilities: () => ({ dialect: "mysql" as const }),
+    getCapabilities: () => ({
+      dialect: "mysql" as const,
+      ...(options.isolation === undefined
+        ? {}
+        : { transactionIsolation: options.isolation }),
+    }),
     transactionOpenInFlow: () => false,
     // The grant check finds TRIGGER on the database; the trigger list, the watch's polls and the
     // holder's read find nothing.
@@ -114,6 +121,23 @@ describe("runMigrationStatements on MySQL after a schema statement's implicit co
     // A kill decided while the CREATE waited lands before START TRANSACTION, never on it.
     const after = events.slice(events.indexOf(create) + 1);
     expect(after.slice(0, 3)).toEqual(["at 1", "settled", "START TRANSACTION"]);
+  });
+
+  it("opens the transaction again at the level the adapter reports, not the session's own", async () => {
+    // The adapter opened the unit's transaction at READ COMMITTED; a bare START TRANSACTION after
+    // the CREATE's implicit commit would run the row change at the session's REPEATABLE READ.
+    const create = "CREATE TABLE helper (id int)";
+    const count = "UPDATE counters SET n = n + 1";
+    const { adapter, sent } = mysqlAdapter({
+      isolation: { level: "read committed" },
+    });
+
+    await runMigrationStatements(adapter, [create, count], unit);
+
+    expect(sent.slice(sent.indexOf(create) + 1, sent.indexOf(count))).toEqual([
+      "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+      "START TRANSACTION",
+    ]);
   });
 
   /** The statements a unit sends, with `ledger` where its ledger write starts. */

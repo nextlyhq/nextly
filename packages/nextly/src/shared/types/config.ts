@@ -198,11 +198,14 @@ export interface DatabaseConfig {
      *
      * READ COMMITTED needs row-based binary logging. On a server whose binary
      * log is on with `binlog_format=STATEMENT`, the adapter keeps REPEATABLE
-     * READ whatever this says, and the start warns, naming
-     * `binlog_format=ROW` (or `MIXED`) as the fix.
+     * READ whatever this says, naming `binlog_format=ROW` (or `MIXED`) as the
+     * fix. Where the server's sessions start with autocommit off, it keeps
+     * REPEATABLE READ too, setting no level, naming `autocommit=1`. Nextly
+     * prints either warning at start and in each CLI command.
      *
      * Applies to the adapter Nextly builds from the environment, at start and
-     * in every CLI command. An adapter the application builds and passes in
+     * in every CLI command; `initDatabase()` and the service dispatcher's
+     * fallback, which have no config, build theirs at the default. An adapter the application builds and passes in
      * keeps its own `transactionIsolation` option. PostgreSQL and SQLite
      * ignore it with a warning, so a config shared across dialects does not
      * have to branch; a value that is neither level is refused at start.

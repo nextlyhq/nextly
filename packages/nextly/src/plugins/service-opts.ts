@@ -1425,10 +1425,11 @@ export type OwnCollectionReadOpts = Pick<
  * another writer may be updating: a locking read waits for that writer, and
  * when the writer is itself waiting for the caller's lock the two wait on
  * each other until the database refuses one of them. Under READ COMMITTED,
- * the level Nextly's transactions run at on PostgreSQL and MySQL, the plain
- * read sees the latest committed rows. Under REPEATABLE READ, where a MySQL
- * site keeps InnoDB's default (`db.mysql.transactionIsolation`) or the
- * server's binary log is statement-based, it answers from the transaction's
+ * PostgreSQL's default and the level Nextly opens its MySQL transactions at,
+ * the plain read sees the latest committed rows. Under REPEATABLE READ, where
+ * a PostgreSQL database or role defaults to it, or a MySQL site keeps it
+ * (`db.mysql.transactionIsolation`, a statement-based binary log, or sessions
+ * that start with autocommit off), it answers from the transaction's
  * snapshot, which may predate a commit the caller's lock was meant to order
  * it after, and the caller must guard against that itself. SQLite has one
  * connection and takes no row locks, so there the three read alike.

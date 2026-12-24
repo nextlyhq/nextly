@@ -809,7 +809,9 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
       },
       false,
       // The hold a migration run makes for the unit, so this case reads what the run reads.
-      tableHold(project.adapter, dialect)
+      tableHold(project.adapter, dialect),
+      // And the level the run opens the unit's transactions at.
+      project.adapter.getCapabilities().transactionIsolation?.level
     );
     const db = project.adapter.getDrizzle();
 

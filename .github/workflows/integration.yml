@@ -315,10 +315,12 @@ jobs:
       - name: Setup
         uses: ./.github/actions/integration-setup
 
-      # The adapter suites read TEST_POSTGRES_URL / TEST_MYSQL_URL and fail
-      # (rather than skip) when their database is unreachable, so each leg
-      # runs only the packages its dialect covers. `test:integration`
-      # declares `dependsOn: ^build`, so turbo builds prerequisites itself.
+      # The adapter suites read TEST_POSTGRES_URL / TEST_MYSQL_URL and skip
+      # (rather than fail) when their database is unset or unreachable, so a
+      # leg running another dialect's adapter suite would pass it having run
+      # nothing: each leg runs only the packages its dialect covers.
+      # `test:integration` declares `dependsOn: ^build`, so turbo builds
+      # prerequisites itself.
       #
       # The core `nextly` integration suite is gated on every leg. Its
       # in-memory-SQLite suites (createTestNextly) run on all legs; its

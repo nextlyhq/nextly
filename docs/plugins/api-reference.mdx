@@ -228,8 +228,10 @@ is still frozen and still typed readonly.
 ctx.db.transaction(work: (tx: PluginTransaction) => Promise<T>, options?: { isolation?: "snapshot" }): Promise<T>;
 // PluginTransaction = PluginDatabase without `transaction`; calling one rejects (INVALID_INPUT, nested-plugin-transaction)
 // insert / insertReturning take PluginInsert<T>: InferInsert<T> with the col.id() key optional; ctx.db fills a UUIDv7
-// no options: READ COMMITTED on PostgreSQL and MySQL, so each read sees what other connections committed before it
-// (a MySQL site may keep REPEATABLE READ with db.mysql.transactionIsolation); SQLite runs transactions one at a time
+// no options: READ COMMITTED (PostgreSQL's default; on MySQL the level Nextly opens at), so each read sees what other
+// connections committed before it; REPEATABLE READ where a PostgreSQL database or role defaults to it, or a MySQL site
+// keeps it (db.mysql.transactionIsolation, a statement-based binary log, sessions starting with autocommit off);
+// SQLite runs transactions one at a time
 // options.isolation "snapshot": read-only, every read sees one moment (REPEATABLE READ on PostgreSQL and MySQL;
 // SQLite's transactions are serial already); a write through tx rejects (INVALID_INPUT, write-in-snapshot-transaction)
 

@@ -356,9 +356,11 @@ function announceBuiltAdapter(adapter: DrizzleAdapter, logger: Logger): void {
  * Prints, as warnings, what the adapter reports it could not keep about the
  * level its transactions open at, as the adapter wrote it, and where
  * `db.mysql.transactionIsolation` was given but could not apply
- * (`transactionIsolationWarnings`). Printed here because an adapter built
- * from the environment has no logger of its own, so its own warning would
- * otherwise reach nobody.
+ * (`transactionIsolationWarnings`). Printed here, once for each adapter a
+ * start uses, provided or built: the adapter reports its warning and logs
+ * none of it itself, so it is shown once, and an adapter built from the
+ * environment, which has no logger, still has it shown. A CLI command prints
+ * the same for its own adapter (`createForTarget`).
  */
 function warnOfTransactionIsolation(
   adapter: DrizzleAdapter,

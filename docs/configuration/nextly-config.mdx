@@ -345,10 +345,10 @@ export default defineConfig({
 });
 ```
 
-- It applies to the adapter Nextly builds from `DB_DIALECT` and `DATABASE_URL`, at start and in every CLI command. An adapter you build with `createMySqlAdapter()` and pass in keeps its own `transactionIsolation` option, and the start warns when the two differ.
+- It applies to the adapter Nextly builds from `DB_DIALECT` and `DATABASE_URL` at start and in every CLI command. `initDatabase()` and the service dispatcher's fallback for a process Nextly has not started have no config to read, so the adapter each builds runs at the default. An adapter you build with `createMySqlAdapter()` and pass in keeps its own `transactionIsolation` option, and the start warns when the two differ.
 - A transaction that names its own level keeps it, as does a plugin's `ctx.db.transaction(fn, { isolation: "snapshot" })`.
 - PostgreSQL and SQLite ignore it, with a warning at start, so a config shared across dialects does not have to branch. Any value other than the two levels fails the start with a configuration error.
-- READ COMMITTED needs row-based binary logging. With the binary log on and `binlog_format=STATEMENT`, Nextly keeps REPEATABLE READ whatever this says, and the start warns. See [Transaction isolation](/docs/database/mysql#transaction-isolation).
+- READ COMMITTED needs row-based binary logging. With the binary log on and `binlog_format=STATEMENT`, Nextly keeps REPEATABLE READ whatever this says. Where the server's sessions start with `autocommit=0`, it keeps REPEATABLE READ too, setting no level, since MySQL refuses one inside the transaction a statement left open. Either way Nextly warns, at start and in each CLI command, naming the fix. See [Transaction isolation](/docs/database/mysql#transaction-isolation).
 
 ---
 

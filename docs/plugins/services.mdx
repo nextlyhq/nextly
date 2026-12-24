@@ -705,12 +705,13 @@ updates first, and reads rows another writer may be updating, pass `{ lock: "non
 a plain read on your transaction's connection: no `FOR SHARE` or `FOR UPDATE`, so it waits
 for no other writer and holds nothing it read. A locking read would wait for that writer
 while the writer waits for your lock, and the database would end the wait by refusing one
-of you as a deadlock. Under READ COMMITTED, the level Nextly's transactions run at on
-PostgreSQL and MySQL, the plain read sees the latest committed rows. Under REPEATABLE READ,
-where a MySQL site keeps InnoDB's default (`db.mysql.transactionIsolation`) or the server's
-binary log is statement-based, it answers from your transaction's snapshot, which can be
-older than a commit your lock was meant to wait for: guard against that yourself there. On
-SQLite the three read alike.
+of you as a deadlock. Under READ COMMITTED, PostgreSQL's default and the level Nextly opens
+its MySQL transactions at, the plain read sees the latest committed rows. Under REPEATABLE
+READ, where a PostgreSQL database or role defaults to it, or a MySQL site keeps it (by
+`db.mysql.transactionIsolation`, a statement-based binary log, or sessions that start with
+autocommit off), it answers from your transaction's snapshot, which can be older than a
+commit your lock was meant to wait for: guard against that yourself there. On SQLite the
+three read alike.
 
 #### Reading host content that holds your field type
 
