@@ -262,10 +262,10 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
         vi.fn<(tag: string, profile?: string | { expire?: number }) => void>(),
       revalidatePath: vi.fn<(path: string, type?: "page" | "layout") => void>(),
     } satisfies NextCacheModule;
-    container.registerSingleton<CacheRevalidator>(
-      "cacheRevalidator",
-      () => new NextCacheRevalidator(() => next)
-    );
+    // `register`, not `registerSingleton`: the boot already made and cached the hand-off
+    // revalidator under this name, and a new singleton factory would hand that one back.
+    const nextAdapter = new NextCacheRevalidator(() => next);
+    container.register<CacheRevalidator>("cacheRevalidator", () => nextAdapter);
 
     const purged = await run(
       site.list,
