@@ -305,9 +305,19 @@ function refusalForDocument(
   if (allowed === undefined) return undefined;
   const kinds = pageEditKinds(next, [page], {
     definitions,
+    // What this edit places from the library vouches as the remembered
+    // placements do, by the documents the server finds: a component detached
+    // before the page was first saved has no instance in the stored form, so
+    // its design counts, as it does on the save.
     vouched: [
-      libraryPlaced(page, next),
-      { ...next, nodes: stillVouched(placements, next, stored) },
+      {
+        ...next,
+        nodes: stillVouched(
+          [...libraryPlaced(page, next).nodes, ...placements],
+          next,
+          stored
+        ),
+      },
       ...(stored === undefined ? [] : [stored]),
     ],
   });

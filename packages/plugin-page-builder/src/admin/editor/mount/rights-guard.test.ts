@@ -264,14 +264,33 @@ describe("what the guard refuses", () => {
     expect(judged(saved("c2"))).toBe(ROLE_RIGHT_WORDS.layout);
   });
 
-  it("lets a detached component leave its design, as the server vouches", () => {
+  it("lets a detached component leave its design only where the saved page places it, as the server vouches", () => {
     const left = text("d", {
       origin: { from: "component", id: "c1" },
       styles: { default: { base: { gap: "inherit" } } },
     } as Partial<BlockNode>);
     const op = { kind: "insert", node: left, at } as unknown as BuilderOp;
     const builds: ReadonlySet<PageEditKind> = new Set(["content", "structure"]);
-    expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBeUndefined();
+    const placing: BlockDocument = {
+      ...PAGE,
+      nodes: [
+        {
+          id: "inst",
+          type: COMPONENT_INSTANCE_TYPE,
+          props: { componentId: "c1" },
+        } as unknown as BlockNode,
+      ],
+    };
+    // The saved page places c1: the server reads its library document.
+    expect(
+      refusalForEdit(PAGE, [op], builds, DEFINITIONS, undefined, placing)
+    ).toBeUndefined();
+    // Placed and detached before the first save, no saved page places it, so
+    // the server has nothing to vouch for its design with and refuses the
+    // save: the editor refuses the edit now rather than leave one it can't save.
+    expect(refusalForEdit(PAGE, [op], builds, DEFINITIONS)).toBe(
+      ROLE_RIGHT_WORDS.layout
+    );
   });
 
   it("lets a block cut from the saved page be pasted back, as the server vouches", () => {
