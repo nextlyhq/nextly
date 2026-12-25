@@ -316,6 +316,7 @@ export const CORE_HELD_DRAFTS_SOURCE = defineReleaseCheckSource({
     )) {
       const asked = members.filter(
         member =>
+          member.scopeKind === "page" ||
           !leavesChangesWaiting(
             member.scopeKind,
             member.scopeSlug,
