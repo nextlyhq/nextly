@@ -68,6 +68,10 @@ import {
   readLiveIndexTables,
   readLiveTables,
 } from "../../../domains/schema/ownership/drop-guard";
+import {
+  isGeneratedText,
+  runFileHistories,
+} from "../../../domains/schema/ownership/going-indexes";
 import { withoutRecordedPluginElements } from "../../../domains/schema/ownership/recorded-drift";
 import {
   readingOthersElements,
@@ -374,7 +378,7 @@ export async function runFileMigrations(args: {
   /**
    * Every plugin the configuration lists, whatever it declares (`MigrateCoreDeps.declaredPlugins`):
    * a plugin among them removes its own parts with a file, one not among them is gone and removes
-   * nothing. None given, no plugin is read as configured.
+   * nothing. None given, no plugin is read as configured, and none as gone.
    */
   configuredPlugins?: ReadonlySet<string>;
   /** As `MigrateCoreDeps.defaultLanguage`. */
@@ -477,12 +481,20 @@ export async function runFileMigrations(args: {
   // index, foreign key or check on a column one drops, anything on a table one drops
   // (`removed-elements.ts`). Every file is judged before the first runs, each as the files before
   // it leave the database, so a refused file leaves none of them applied.
+  // On SQLite, what the history says of each file decides whether it drops a going index first.
+  const histories =
+    dialect === "sqlite"
+      ? await runFileHistories(all, plan.runs, name =>
+          loadTargetSnapshot(metaDir, name)
+        )
+      : undefined;
   await refuseRunRemovingOthersElements({
     files: all
       .filter(m => plan.runs.has(m))
       .map(m => ({
         name: m.name,
         statements: splitSqlStatements(m.upSql, dialect, m),
+        history: histories?.get(m),
       })),
     db,
     dialect,
@@ -490,7 +502,7 @@ export async function runFileMigrations(args: {
       db,
       dialect,
       extensions: args.extensionSchema ?? null,
-      configuredPlugins: args.configuredPlugins ?? new Set(),
+      configuredPlugins: args.configuredPlugins,
       rows: fileOwnerRows,
     }),
   });
@@ -668,6 +680,7 @@ export async function runFileMigrations(args: {
             before,
             target,
             statements: upStatements,
+            generated: isGeneratedText(m.content, targetFile?.migrationHash),
             dialect,
           }),
           contributions: mergeContributions(

@@ -4,7 +4,6 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { ExtensionSchema } from "../../extension/build-extension-schema";
 import type {
   NextlySchemaSnapshot,
   Operation,
@@ -15,9 +14,11 @@ import {
   configuredOwners,
   contributedElements,
   keptElements,
+  keptThroughRenames,
   ownerRowsToRecord,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
+  withGoingIndexDrops,
   withKeptElements,
   type KeptElement,
 } from "../kept-elements";
@@ -71,33 +72,6 @@ const live: NextlySchemaSnapshot = { tables: [liveTable] };
 const desired: NextlySchemaSnapshot = {
   tables: [{ name: POSTS, columns: [headline], indexes: [ownIndex] }],
 };
-
-/** A compiled schema in which only `ids` add an element to the posts table. */
-function schemaFrom(
-  ids: readonly string[]
-): Pick<
-  ExtensionSchema,
-  "owners" | "elementOwners" | "entityColumns" | "entityIndexes"
-> {
-  return {
-    owners: new Map(),
-    elementOwners: new Map(),
-    entityColumns: new Map([
-      [
-        POSTS,
-        ids.map(id => ({
-          key: `${id}Col`,
-          name: `${id}_col`,
-          kind: "shortText" as const,
-          nullable: true,
-          hidden: true,
-          contributedBy: { kind: "plugin" as const, id },
-        })),
-      ],
-    ]),
-    entityIndexes: new Map(),
-  };
-}
 
 describe("contributedElements", () => {
   it("reads both records: element owners and an entity table's hidden columns, enum checks and indexes", () => {
@@ -580,5 +554,246 @@ describe("refuseChangesToKeptElements, by operation", () => {
         live,
       })
     ).not.toThrow();
+  });
+});
+
+describe("withGoingIndexDrops", () => {
+  // A removed plugin's index on the app's `code` alone, under a name of the plugin's own, which the
+  // diff never drops itself; the push drops `code`.
+  const code = { name: "code", type: "integer", nullable: true };
+  const lookup = {
+    name: "plugin_code_lookup",
+    columns: ["code"],
+    unique: false,
+  };
+  const liveWithLookup: NextlySchemaSnapshot = {
+    tables: [{ name: POSTS, columns: [headline, code], indexes: [lookup] }],
+  };
+  const dropCode = {
+    type: "drop_column",
+    tableName: POSTS,
+    columnName: "code",
+  } as Operation;
+  const addColumn = {
+    type: "add_column",
+    tableName: POSTS,
+    column: { name: "extra", type: "text", nullable: true },
+  } as Operation;
+  const gone = {
+    rows: [row("@t/gone", "index", lookup.name)],
+    declaring: new Set(["app"]),
+  };
+
+  it("drops the index just before its table's first column drop, where the diff planned none", () => {
+    const operations = withGoingIndexDrops({
+      operations: [addColumn, dropCode],
+      owners: gone,
+      live: liveWithLookup,
+    });
+
+    expect(operations).toEqual([
+      addColumn,
+      { type: "drop_index", tableName: POSTS, index: lookup },
+      dropCode,
+    ]);
+  });
+
+  it("adds nothing where the diff drops it already, the column stays, the plugin is still configured, or no record was read", () => {
+    const planned = [
+      { type: "drop_index", tableName: POSTS, index: lookup } as Operation,
+      dropCode,
+    ];
+    expect(
+      withGoingIndexDrops({
+        operations: planned,
+        owners: gone,
+        live: liveWithLookup,
+      })
+    ).toEqual(planned);
+    expect(
+      withGoingIndexDrops({
+        operations: [addColumn],
+        owners: gone,
+        live: liveWithLookup,
+      })
+    ).toEqual([addColumn]);
+    expect(
+      withGoingIndexDrops({
+        operations: [dropCode],
+        owners: { ...gone, declaring: new Set(["app", "@t/gone"]) },
+        live: liveWithLookup,
+      })
+    ).toEqual([dropCode]);
+    expect(
+      withGoingIndexDrops({
+        operations: [dropCode],
+        owners: undefined,
+        live: liveWithLookup,
+      })
+    ).toEqual([dropCode]);
+  });
+
+  it("adds nothing for an index that also stands on a column the push keeps", () => {
+    const wide = { ...lookup, columns: ["code", "headline"] };
+    expect(
+      withGoingIndexDrops({
+        operations: [dropCode],
+        owners: gone,
+        live: {
+          tables: [{ name: POSTS, columns: [headline, code], indexes: [wide] }],
+        },
+      })
+    ).toEqual([dropCode]);
+  });
+});
+
+describe("keptThroughRenames", () => {
+  // A removed plugin's index on the app's `code`, which the change takes out of the configuration.
+  const code = { name: "code", type: "integer", nullable: true };
+  const codeIndex = { name: "idx_code", columns: ["code"], unique: true };
+  const liveWithCode: NextlySchemaSnapshot = {
+    tables: [{ name: POSTS, columns: [headline, code], indexes: [codeIndex] }],
+  };
+  const renamedTo: NextlySchemaSnapshot = {
+    tables: [
+      {
+        name: POSTS,
+        columns: [headline, { ...code, name: "renamed" }],
+        indexes: [],
+      },
+    ],
+  };
+  const rows = [row("@t/gone", "index", "idx_code")];
+  const dropIndex: Operation = {
+    type: "drop_index",
+    tableName: POSTS,
+    index: codeIndex,
+  };
+  /** The answer that `code` was renamed to `renamed`, from one type to another. */
+  const renameCode = (fromType: string, toType: string): Operation => ({
+    type: "rename_column",
+    tableName: POSTS,
+    fromColumn: "code",
+    toColumn: "renamed",
+    fromType,
+    toType,
+  });
+  /** The refusal `work` throws, or none. */
+  const refusalOf = (work: () => unknown): string | undefined => {
+    try {
+      work();
+    } catch (error) {
+      return (
+        (
+          error as {
+            publicData?: { errors?: { message: string }[] };
+          }
+        ).publicData?.errors?.[0]?.message ?? String(error)
+      );
+    }
+    return undefined;
+  };
+
+  it("keeps the index, on the column's new name, where the answers renamed its column", () => {
+    const renamed = keptThroughRenames({
+      operations: [dropIndex, renameCode("integer", "integer")],
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app"]) },
+      live: liveWithCode,
+    });
+
+    expect(renamed.operations.map(op => op.type)).toEqual(["rename_column"]);
+    expect(renamed.desired.tables[0].indexes).toEqual([
+      { ...codeIndex, columns: ["renamed"] },
+    ]);
+  });
+
+  it("lets the index go where the answered plan still drops its column", () => {
+    const operations: Operation[] = [
+      dropIndex,
+      {
+        type: "drop_column",
+        tableName: POSTS,
+        columnName: "code",
+      } as Operation,
+    ];
+
+    const kept = keptThroughRenames({
+      operations,
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app"]) },
+      live: liveWithCode,
+    });
+
+    expect(kept.operations).toEqual(operations);
+    expect(kept.desired).toBe(renamedTo);
+  });
+
+  it("refuses a rename that also changes the column's type, as a type change of a column the index stands on", () => {
+    const said = refusalOf(() =>
+      keptThroughRenames({
+        operations: [dropIndex, renameCode("text", "jsonb")],
+        desired: renamedTo,
+        owners: { rows, declaring: new Set(["app"]) },
+        live: liveWithCode,
+      })
+    );
+
+    expect(said).toContain(
+      `change the index "idx_code" that the plugin "@t/gone" added to the table "${POSTS}" by changing the type of the column "code"`
+    );
+    expect(said).toContain('renames to "renamed"');
+  });
+
+  it("does not take a spelling of the same type for a type change", () => {
+    const renamed = keptThroughRenames({
+      operations: [dropIndex, renameCode("varchar(255)", "VARCHAR(100)")],
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app"]) },
+      live: liveWithCode,
+    });
+
+    expect(renamed.desired.tables[0].indexes).toEqual([
+      { ...codeIndex, columns: ["renamed"] },
+    ]);
+  });
+
+  it("refuses carrying a partial index through the rename of the column its condition names, rather than keep the old name in it", () => {
+    const partial = { ...codeIndex, where: '"code" IS NOT NULL' };
+    const said = refusalOf(() =>
+      keptThroughRenames({
+        operations: [
+          { ...dropIndex, index: partial } as Operation,
+          renameCode("integer", "integer"),
+        ],
+        desired: renamedTo,
+        owners: { rows, declaring: new Set(["app"]) },
+        live: {
+          tables: [
+            { name: POSTS, columns: [headline, code], indexes: [partial] },
+          ],
+        },
+      })
+    );
+
+    expect(said).toContain(
+      'by renaming the column "code" its condition names, which Nextly does not rewrite'
+    );
+    expect(said).toContain(
+      'Drop the index by hand first, or answer that "code" was dropped and "renamed" added'
+    );
+  });
+
+  it("leaves a still-configured plugin's drop as planned", () => {
+    const operations: Operation[] = [dropIndex];
+
+    const kept = keptThroughRenames({
+      operations,
+      desired: renamedTo,
+      owners: { rows, declaring: new Set(["app", "@t/gone"]) },
+      live: liveWithCode,
+    });
+
+    expect(kept.operations).toEqual(operations);
   });
 });

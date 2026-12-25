@@ -88,9 +88,10 @@ describe("judgedDeletions", () => {
         kind: "column",
         table: "dc_posts",
         column: "summary",
+        dropped: true,
         reason: "rename to excerpt or teaser declined",
       },
-      { kind: "column", table: "dc_posts", column: "title" },
+      { kind: "column", table: "dc_posts", column: "title", dropped: true },
     ]);
   });
 

@@ -60,6 +60,11 @@ describe("laneTurboFlags", () => {
     expect(laneTurboFlags(script)).toEqual(["--concurrency=50%"]);
   });
 
+  it("leaves out --continue, which the calls running several packages add and turbo refuses twice", () => {
+    expect(laneTurboFlags("turbo run test --continue --concurrency=50% --filter='./packages/*'")).toEqual(["--concurrency=50%"]);
+    expect(laneTurboFlags("turbo run test --continue=dependencies-successful --concurrency=50%")).toEqual(["--concurrency=50%"]);
+  });
+
   it("is empty for a lane that passes none", () => {
     expect(laneTurboFlags("turbo run test --filter=nextly")).toEqual([]);
   });

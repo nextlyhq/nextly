@@ -605,6 +605,43 @@ migrate` from the configuration: on a database migrated before this release, run
 the upgraded `nextly migrate` once with the plugin still in the config before
 you take it out, or no record names the column as the plugin's.
 
+An index a plugin added to a collection's, Single's or field group's table
+stays with the column it stands on. Removing an app field whose column it
+stands on is refused, naming the plugin and the index
+([`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed)): its
+owner removes it first. Once the plugin is out of the config it cannot, so an
+index of its, unique or not, that stands on that column alone goes with the
+column. The development push, `nextly migrate:create` and `nextly migrate`
+name it, with its plugin, in the data-loss consent; a Schema Builder save's
+review asks about the field. The way down brings the column back without the
+index. A departed plugin's index that also stands on another column, and a
+foreign key from the plugin's own table into the column, are still refused.
+
+PostgreSQL and MySQL drop such an index with its column, so the file names it
+nowhere. SQLite cannot drop a column an index stands on: where the history
+does not record the index (a development push made it), the file
+`nextly migrate:create` writes on SQLite drops it before the column, only where
+an index of that name stands, and its snapshot records the table and column it
+stood on. SQLite names an index once for the whole database, so where an
+index of that name stands on another table or column, `nextly migrate` refuses
+the run before its first file
+([`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed)): give
+that index another name on that database, then run `nextly migrate` again.
+
+On SQLite, `nextly migrate` also runs the removal only from a file
+`nextly migrate:create` (or a Schema Builder save) wrote and that
+nobody has edited since, as its snapshot's hash shows, and only where the
+history before it records the index or the file drops it as the generator
+writes the drop. Any other file removing such a column, a correct hand-written
+one included, is refused before the run's first file
+([`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed)): write
+it again with `nextly migrate:create` where it can read a database that holds
+the index, or restore it to the text `nextly migrate:create` wrote. An earlier
+file of the same run that drops the index counts where `nextly migrate:create`
+wrote it, unedited, to drop that index, as when turning translation on writes
+the column's drop in a file of its own; any other counts once it has been
+applied (`nextly migrate --step 1`).
+
 It reaches the row's id and the columns the CALLER contributed, and nothing
 else: naming the table's own columns, or a column another plugin contributed,
 is refused before anything runs. On `audit_log` and `activity_log` it reads
