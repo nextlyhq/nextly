@@ -364,6 +364,10 @@ describe.each(getConfiguredTestDialects())(
         "Café   CLI",
         "Ca\u200bfé CLI",
         " café cli ",
+        // A variation selector after the accent, and a zero-width space
+        // between a letter and its accent.
+        "Café\uFE0F CLI",
+        "Cafe\u200b\u0301 CLI",
       ]) {
         const again = await add(handlers, owner, {
           name,
@@ -378,6 +382,23 @@ describe.each(getConfiguredTestDialects())(
         expect(other.status, JSON.stringify(name)).toBe(409);
       }
       expect(await ctx.db.select(apps).all()).toHaveLength(1);
+    });
+
+    it("counts an emoji shown as an emoji or as text as one name, and keeps it as given", async () => {
+      const { handlers, owner } = await boot();
+      const first = await add(handlers, owner, {
+        name: "❤️ Notes",
+        redirectUris: ["http://localhost:7777/oauth/callback"],
+      });
+      expect(first.status).toBe(201);
+      expect((first.json.item as { name: string }).name).toBe("❤️ Notes");
+      // The heart without its variation selector, which some systems draw
+      // the same.
+      const other = await add(handlers, owner, {
+        name: "\u2764 notes",
+        redirectUris: ["http://localhost:9999/elsewhere"],
+      });
+      expect(other.status, JSON.stringify(other.json)).toBe(409);
     });
 
     it("answers two adds of one name at the same moment with one app, never an error", async () => {

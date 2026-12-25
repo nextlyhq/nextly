@@ -23,10 +23,27 @@ describe("an app's name", () => {
     ["Café 🤖", "Café 🤖"],
     // Put in composed form: a decomposed accent is one letter, not two.
     ["Cafe\u0301", "Caf\u00e9"],
-    // A script that stacks marks keeps them.
+    // Scripts that stack marks keep them: Hindi, Burmese ("school", and
+    // "because") and Tibetan, which put three or four on one letter.
     ["नमस्ते", "नमस्ते"],
-    // A tower of marks keeps two of them.
-    ["Z\u0334\u0322\u031b\u0316\u034d\u0347ap", "Z\u0334\u0322ap"],
+    ["ကျောင်း", "ကျောင်း"],
+    ["ကြောင်း", "ကြောင်း"],
+    ["བསྒྲུབས", "བསྒྲུབས"],
+    // A tower of marks keeps four of them.
+    ["Z\u0334\u0322\u031b\u0316\u034d\u0347ap", "Z\u0334\u0322\u031b\u0316ap"],
+    // A variation selector or another invisible character after a letter
+    // goes, and what is left is put in composed form again.
+    ["Café\uFE0F", "Café"],
+    ["Cafe\u200b\u0301", "Caf\u00e9"],
+    ["Real\u180BApp", "RealApp"],
+    ["Real\u2065\uFFF0App", "RealApp"],
+    // A whole emoji keeps what it needs to look as meant: its variation
+    // selector, its joiners, its keycap or its tag characters.
+    ["❤️ Notes", "❤️ Notes"],
+    ["👩🏽‍💻 Dev", "👩🏽‍💻 Dev"],
+    ["🏳️‍🌈 Pride", "🏳️‍🌈 Pride"],
+    ["1️⃣ First", "1️⃣ First"],
+    ["🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scot", "🏴󠁧󠁢󠁳󠁣󠁴󠁿 Scot"],
     // Fillers that draw nothing.
     ["Real\u3164App", "RealApp"],
     ["Real\u115F\u1160App", "RealApp"],
@@ -44,6 +61,20 @@ describe("an app's name", () => {
     expect(cleanDisplayName(" \u200b\u202e ", 100)).toBeNull();
     // A name made only of fillers looks blank, and is.
     expect(cleanDisplayName("\u3164\u2800\u115F", 100)).toBeNull();
+    // So is one made only of characters that draw nothing, or only of marks
+    // or punctuation, with no letter, number or symbol.
+    for (const blank of [
+      "\uFE0F",
+      "\u{E0100}",
+      "\u180B",
+      "\u2065",
+      "\uFFF0",
+      "\u{E0080}",
+      "\u0301\u0301",
+      "...",
+    ]) {
+      expect(cleanDisplayName(blank, 100), JSON.stringify(blank)).toBeNull();
+    }
     expect(cleanDisplayName("a".repeat(11), 10)).toBeNull();
     // Counted after cleaning, and by code points: ten emoji are ten.
     expect(cleanDisplayName(`${"🤖".repeat(10)}\u200b\u200b`, 10)).toBe(

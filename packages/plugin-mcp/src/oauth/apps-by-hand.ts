@@ -45,7 +45,7 @@ import { apps } from "../schema/tables";
 
 import { APP_AUDIT_KEYS, appAuditFacts } from "./audit-facts";
 import { newByHandClientId } from "./client-id";
-import { cleanDisplayName } from "./display-name";
+import { cleanDisplayName, comparableName } from "./display-name";
 import { MAX_BY_HAND_NAME_LENGTH, MAX_REDIRECT_URIS } from "./limits";
 import { readRedirectUri, REDIRECT_URI_REFUSALS } from "./redirect-uri";
 import { allOf, clientKeyOf, storedRedirectUris } from "./registry";
@@ -138,12 +138,15 @@ const NEW_ID_TRIES = 3;
 
 /**
  * The key a live app added by hand holds its name under: the SHA-256 of the
- * name in lower case. Its unique index lets one live app hold a name, so a
- * request repeated after its answer was lost finds the app it made rather
- * than making a second.
+ * cleaned name in the form names are compared in (`comparableName`: lower
+ * case, nothing that draws nothing). Its unique index lets one live app hold
+ * a name, so a request repeated after its answer was lost finds the app it
+ * made rather than making a second.
  */
 function nameKeyOf(name: string): string {
-  return createHash("sha256").update(name.toLowerCase(), "utf8").digest("hex");
+  return createHash("sha256")
+    .update(comparableName(name), "utf8")
+    .digest("hex");
 }
 
 /** Whether two lists hold the same addresses, in any order. */
