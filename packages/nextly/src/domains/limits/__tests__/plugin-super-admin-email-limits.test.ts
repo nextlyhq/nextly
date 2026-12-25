@@ -23,7 +23,7 @@ function setup(options: { transactionOpen?: () => boolean } = {}) {
   let now = 1_700_000_000_000;
   const memory = createMemoryLimitStore({ clock: () => now });
   // A store the test can make stop answering, as a database can.
-  const answering = { yes: true };
+  const answering = { yes: true, nextRead: true };
   // What happens elsewhere once, between a read's answer and the caller's
   // next step.
   const meanwhile: { run?: () => Promise<void> } = {};
@@ -34,7 +34,9 @@ function setup(options: { transactionOpen?: () => boolean } = {}) {
       return memory.update(keys, apply);
     },
     read: async keys => {
-      if (!answering.yes) throw limitStoreUnavailable("unreachable");
+      const answers = answering.yes && answering.nextRead;
+      answering.nextRead = true;
+      if (!answers) throw limitStoreUnavailable("unreachable");
       const read = await memory.read(keys);
       const run = meanwhile.run;
       delete meanwhile.run;
@@ -278,6 +280,22 @@ describe("how often a plugin may email the owners", () => {
         status
       );
     }
+  });
+
+  it("gives its key and count back where it cannot ask again whether the key was sent", async () => {
+    const { limits, answering, meanwhile } = setup();
+    // The first read answers, the one made under the hold does not.
+    meanwhile.run = () => {
+      answering.nextRead = false;
+      return Promise.resolve();
+    };
+    expect(
+      await limits.reserve("@acme/ai", "changed", 1, "generation-7")
+    ).toEqual({ status: "unavailable" });
+    // One a day, and the same key: admitted only where both were given back.
+    expect(
+      (await limits.reserve("@acme/ai", "changed", 1, "generation-7")).status
+    ).toBe("admitted");
   });
 
   it("answers unavailable where it cannot read whether the key was sent", async () => {
