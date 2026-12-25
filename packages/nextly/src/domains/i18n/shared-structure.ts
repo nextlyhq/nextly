@@ -943,12 +943,14 @@ function heldLevelOf(held: unknown, shape: SharedStructureShape): unknown {
  * group's than `kind`, the row's, and kept back there by a read rule: each name such a rule guards
  * in any other registered one, and each whose value holds one at any depth, a rich text document
  * being one value. A field inside holding instances is judged by them in turn. None for one instance
- * kept by field name in a field offering one field group, whose text was only ever that one's.
+ * kept by field name in a field offering one field group, whose text was only ever that one's, nor
+ * for a cleared text (`holdsNothing`) kept under an instance's own key: it keeps nothing back, and
+ * left out, the text it cleared would be read in its place.
  */
 function doubtedIn(
   entry: OverlayLevel,
   kind: string | undefined,
-  { shape, levelShape, byKey }: RowRead
+  { shape, levelShape, byKey, ofInstance = byKey }: RowRead
 ): OverlayLevel {
   if (!holdsInstances(shape) || readFieldGroupType(entry) !== undefined) {
     return {};
@@ -981,7 +983,9 @@ function doubtedIn(
   return Object.fromEntries(
     Object.entries(textAlone(entry)).filter(
       ([name, value]) =>
-        guarded.has(name) || (!judgedInTurn(name, value) && holdsGuarded(value))
+        (guarded.has(name) ||
+          (!judgedInTurn(name, value) && holdsGuarded(value))) &&
+        !(ofInstance && holdsNothing(value))
     )
   );
 }
@@ -1047,11 +1051,46 @@ export function holdsTextApart(snapshot: unknown): boolean {
   );
 }
 
-/** How a row's held text is read: its field's shape, its own, and whether it is kept under a key. */
+/** The nodes of a rich text that only lay out the text inside them. */
+const TEXT_LAYOUT = new Set<unknown>([
+  ...["root", "paragraph", "heading", "quote", "code"],
+  ...["list", "listitem", "link", "autolink"],
+]);
+
+/**
+ * Whether a rich text's node holds nothing: only text that is blank and line breaks. Emptied, an
+ * editor can leave the block the text was in, a heading or a list's item, so those are as empty as
+ * a paragraph here. A node of any other kind, a picture say, is something, whatever it holds.
+ */
+const nodeHoldsNothing = (node: unknown): boolean => {
+  if (!isPlainRecord(node)) return false;
+  if (node.type === "text") return isBlank(node.text);
+  if (!TEXT_LAYOUT.has(node.type)) return node.type === "linebreak";
+  return Array.isArray(node.children) && node.children.every(nodeHoldsNothing);
+};
+
+/**
+ * Whether a held text is cleared: blank (`isBlank`), or a container, held as JSON text too, or a
+ * rich text document that holds nothing else.
+ */
+const holdsNothing = (held: unknown): boolean => {
+  const value = containerOf(held);
+  if (Array.isArray(value)) return value.every(holdsNothing);
+  if (!isPlainRecord(value)) return isBlank(value);
+  return isRichTextAlone(value)
+    ? nodeHoldsNothing(value.root)
+    : Object.values(value).every(holdsNothing);
+};
+
+/**
+ * How a row's held text is read: its field's shape, its own, whether it is kept under a key, and
+ * whether that key is an instance's own, so a cleared text in it is that instance's.
+ */
 interface RowRead {
   shape: SharedStructureShape;
   levelShape: SharedStructureShape;
   byKey: boolean;
+  ofInstance?: boolean;
 }
 
 /** `entry` without the names of `left`. */
@@ -1181,6 +1220,7 @@ export function heldOverlayWhole(
           shape,
           levelShape,
           byKey: true,
+          ofInstance: !alone,
         });
     const unplaced = { ...left, ...asLevel(entry[UNPLACED]) };
     return {

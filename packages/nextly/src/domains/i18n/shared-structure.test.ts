@@ -1424,6 +1424,90 @@ describe("a language's held text of a row, naming the row's field group", () => 
     expect(laid(JSON.stringify({ note: "n" }))).toEqual({ [X]: {} });
   });
 
+  describe("cleared, under a guarded name", () => {
+    const paragraph = (...children: object[]) => ({
+      type: "paragraph",
+      children,
+    });
+    const doc = (...children: object[]) => ({
+      root: { type: "root", children },
+    });
+    const words = (text: string) => ({ type: "text", text });
+    const values: [string, unknown, boolean][] = [
+      ["no text", "", true],
+      ["null", null, true],
+      ["a space", " ", false],
+      ["zero", 0, false],
+      ["false", false, false],
+      ["an empty list", [], true],
+      ["an empty record", {}, true],
+      ["a record of blanks", { a: "", b: null }, true],
+      ["a record of a blank and a text", { a: "", b: "x" }, false],
+      ["rows by id of blanks", { [Y]: { a: "" } }, true],
+      ["a rich text of no block", doc(), true],
+      ["one of an empty paragraph", doc(paragraph()), true],
+      ["one of an empty heading", doc({ type: "heading", children: [] }), true],
+      [
+        "one of an empty list item",
+        doc({ type: "list", children: [{ type: "listitem", children: [] }] }),
+        true,
+      ],
+      [
+        "one of a line break and no text",
+        doc(paragraph({ type: "linebreak" }, words(""))),
+        true,
+      ],
+      ["one of a space", doc(paragraph(words(" "))), false],
+      ["one of a picture", doc(paragraph({ type: "image", src: "/a" })), false],
+      ["one of a button", doc({ type: "button-link", text: "" }), false],
+      [
+        "one of a node of another kind",
+        doc({ type: "x", children: [] }),
+        false,
+      ],
+    ];
+    const cases = values.flatMap(([what, value, cleared]) => [
+      { what, value, cleared },
+      ...(typeof value === "object" && value !== null
+        ? [
+            {
+              what: `${what}, as JSON text`,
+              value: JSON.stringify(value),
+              cleared,
+            },
+          ]
+        : []),
+    ]);
+
+    it.each(cases)(
+      "is laid where it is held by its row's id, and any text isn't: $what",
+      ({ value, cleared }) => {
+        const shape = shapeOf(["quote", "plain"]);
+        const held = { [X]: { words: "w", note: value } };
+        const laid = { words: "w", ...(cleared ? { note: value } : {}) };
+        expect(heldOverlayOn(held, [row("plain")], shape)).toEqual({
+          [X]: laid,
+        });
+        const one = shapeOf(["quote", "plain"], false);
+        expect(heldOverlayOn(held, row("plain"), one)).toEqual(laid);
+        // By field name it may be an earlier block's, whose clearing isn't this one's.
+        expect(
+          heldOverlayOn({ words: "w", note: value }, row("plain"), one)
+        ).toEqual({ words: "w" });
+      }
+    );
+
+    it("is told apart in a whole copy of one block, which says nothing later of whose it was", () => {
+      const held = { [X]: { words: "w", note: "" } };
+      expect(
+        heldOverlayWhole(held, row("plain"), shapeOf(["quote", "plain"], false))
+      ).toEqual({ words: "w", [UNPLACED]: { note: "" } });
+      expect(
+        heldOverlayWhole(held, [row("plain")], shapeOf(["quote", "plain"]))
+      ).toEqual(held);
+    });
+  });
+
   it("kept as a list of rows, or as JSON text, is read as the text it holds", () => {
     const shape = shapeOf(["quote", "plain"]);
     const rows = [row("quote", { words: "w", note: "n" })];
