@@ -105,6 +105,7 @@ describe("matching a requested return address", () => {
     ["http://127.0.0.1:51234/x", "another path"],
     ["http://localhost:3000/callback?y=2", "a query added"],
     ["http://[::1]:9/cb", "the query dropped"],
+    ["http://localhost:3000/callback?", "an empty query added"],
     ["https://127.0.0.1:33418/", "https in place of http"],
   ])("refuses %s: %s", requested => {
     expect(redirectMatches(listed, requested)).toBe(false);

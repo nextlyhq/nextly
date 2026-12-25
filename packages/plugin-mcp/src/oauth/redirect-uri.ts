@@ -169,16 +169,16 @@ export function redirectMatches(
 }
 
 /**
- * Whether two loopback http addresses differ at most in their port. Both are
- * written as parsed, so their parts are the text's own.
+ * Whether two loopback http addresses differ at most in their port: each
+ * written out again without its port, they are the same text. Both are
+ * written as parsed, so that text is their own, an empty query (`?`)
+ * included, which the parsed `search` would drop.
  */
 function sameButPort(left: string, right: string): boolean {
-  const a = new URL(left);
-  const b = new URL(right);
-  return (
-    a.protocol === b.protocol &&
-    a.hostname === b.hostname &&
-    a.pathname === b.pathname &&
-    a.search === b.search
-  );
+  const withoutPort = (uri: string): string => {
+    const url = new URL(uri);
+    url.port = "";
+    return url.href;
+  };
+  return withoutPort(left) === withoutPort(right);
 }

@@ -6,10 +6,11 @@
  * secrets (`ctx.security.secrets.mintToken`), whose `data` is stored in clear
  * and refused above 1 KB of JSON. So the client ID and the redirect address
  * this plugin accepts, together with what an authorize request adds beside
- * them, must fit in that 1 KB with room to spare, whatever the app sends. A
- * cap chosen for each value on its own adds up to more than the whole, and
- * the request would then be refused at the mint, after the person had signed
- * in, instead of at the first check.
+ * them, must fit in that 1 KB, whatever the app sends: at their longest they
+ * come to 1,021 bytes of the 1,024 (`limits.test.ts`). A cap chosen for each
+ * value on its own adds up to more than the whole, and the request would then
+ * be refused at the mint, after the person had signed in, instead of at the
+ * first check.
  *
  * {@link SIGN_IN_REQUEST_BUDGET} is that sum, kept in one place. The client
  * ID and redirect validators read their caps from it, so a cap cannot grow
@@ -27,9 +28,12 @@ export const SECRET_DATA_MAX_BYTES = 1024;
 
 /**
  * The longest value each part of a sign-in request may have, in characters.
- * Every value here is printable ASCII by the time it is carried (the
- * validators refuse anything else), so a character is a byte, and none needs
- * escaping in JSON: a quote and a backslash are refused too.
+ * Every value here must be printable ASCII by the time it is carried, so a
+ * character is a byte, and none needs escaping in JSON: a quote and a
+ * backslash are refused too. The client ID and return address validators here
+ * refuse anything else; `state`, `scope` and the rest have no validator in
+ * this plugin yet, and the step that carries them must check them the same
+ * way against these caps.
  *
  * - `clientId`: an app's client ID, a document address or an ID added by hand.
  * - `redirectUri`: the address the app asked to return to.
