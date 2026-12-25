@@ -29,4 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A production start of the AI plugin compares the providers in `nextly.config.ts` with those the site last recorded, on every database: a change is recorded once, and where a provider was added or its address changed, the site's owners get one email that names everything that changed since. If that email can't be handed over for sending, a later production start tries again, and a plugin's `dedupeKey` for an owners' email counts as sent only once its emails are queued.
+A production start of the AI plugin compares the providers in `nextly.config.ts` with those the site last recorded, on every database: a change is recorded once, and where a provider was added or its address changed, the site's owners get one email that names everything that changed since, tried again at a later start where it couldn't be handed over for sending.
+
+For plugin authors: `ctx.notify.superAdmins` answers `unavailable`, not `skipped` as a `duplicate`, while another call with the same `dedupeKey` is still sending; ask again later with the same key.

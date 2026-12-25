@@ -38,16 +38,16 @@ const START = Date.parse("2026-12-25T00:00:00Z");
 
 /** Has a start claim `generation`, whose change the owners are owed a notice of. */
 async function claimed(db: PluginContext["db"], generation: number) {
-  const { change, now, triedAt } = owedFor(generation);
+  const { change, now, dueAt } = owedFor(generation);
   expect(
-    await seenSetStore(db).claim(generation, now, { change, at: triedAt })
+    await seenSetStore(db).claim(generation, now, { change, at: dueAt })
   ).toBe(true);
 }
 
 const owedFor = (generation: number): OwedNotice => ({
   generation,
   tries: 0,
-  triedAt: START,
+  dueAt: START,
   change: {
     added: [{ id: "mistral", kind: "mistral" }],
     readdressed: [{ id: "ollama", kind: "openai-compatible" }],
@@ -153,7 +153,7 @@ describe.each(getConfiguredTestDialects())(
         Array.from({ length: 6 }, () => store.take(owedFor(2), START + 1_000))
       );
 
-      const once = { ...owedFor(2), tries: 1, triedAt: START + 1_000 };
+      const once = { ...owedFor(2), tries: 1, dueAt: START + 1_000 };
       expect(taken.filter(each => each !== null)).toEqual([once]);
       expect(await store.all()).toEqual([once]);
       await seenSetStore(ctx.db).release(2);

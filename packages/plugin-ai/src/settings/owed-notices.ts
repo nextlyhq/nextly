@@ -11,9 +11,10 @@ import type { ProviderChange, SeenSet } from "./provider-changes";
  * outlives the process that owes it. Its key names the change's
  * generation and how often it was tried, `provider-notice:000000000002:01`:
  * taking a try moves the row to the next key in one update, so of several
- * starts at once exactly one takes it. Any answer but "unavailable" settles
- * it. That one keeps it for a later start, as does a process that ends while
- * sending, each wait twice the one before, {@link MOST_TRIES} tries in all.
+ * starts at once exactly one takes it. Two answers keep it for a later start:
+ * "unavailable", as where a process ends while sending, each wait twice the
+ * one before; and "refused", by the daily limit, until that has room. Any
+ * other settles it. {@link MOST_TRIES} tries in all.
  *
  * One email a change: only one start takes a try, and core sends nothing for
  * a change it already emailed about (the send's dedupe key).
@@ -21,7 +22,7 @@ import type { ProviderChange, SeenSet } from "./provider-changes";
  * @module settings/owed-notices
  */
 
-/** How often a notice is tried before it is given up: about eight hours of waits in all. */
+/** How often a notice is tried before it is given up: about eight hours of waits in all, where no limit refused it. */
 export const MOST_TRIES = 10;
 
 /** The wait after the first try; each later one is twice the wait before it. */
@@ -33,8 +34,8 @@ export interface OwedNotice {
   readonly generation: number;
   /** How often a start has taken it to send. */
   readonly tries: number;
-  /** When it was last taken, or, untried, when it was first owed: milliseconds since 1970. */
-  readonly triedAt: number;
+  /** When a start may next take it: milliseconds since 1970. */
+  readonly dueAt: number;
   readonly change: ProviderChange;
   /** The set the change led to, whose address hashes name the change. */
   readonly now: SeenSet;
@@ -44,8 +45,13 @@ export interface OwedNotice {
 export interface OwedNoticeStore {
   /** Every notice still owed, oldest change first. */
   all(): Promise<OwedNotice[]>;
-  /** Takes one more try of `notice` at `at`: the notice as taken, or null where another start took it. */
-  take(notice: OwedNotice, at: number): Promise<OwedNotice | null>;
+  /**
+   * Takes one more try of `notice`, due again at `dueAt`: the notice as taken,
+   * or null where another start took it.
+   */
+  take(notice: OwedNotice, dueAt: number): Promise<OwedNotice | null>;
+  /** Has `notice`, as it stands, due at `dueAt` instead. */
+  postpone(notice: OwedNotice, dueAt: number): Promise<void>;
   /** Removes `notice` as it stands: true for the one start that removed it. */
   settle(notice: OwedNotice): Promise<boolean>;
 }
@@ -65,9 +71,9 @@ export function noticeOfKey(
     : { generation: Number(match[1]), tries: Number(match[2]) };
 }
 
-/** When `notice` may be taken: at once while untried, then after a wait that doubles. */
-function dueAt({ tries, triedAt }: OwedNotice): number {
-  return tries === 0 ? triedAt : triedAt + FIRST_WAIT_MS * 2 ** (tries - 1);
+/** The wait after try `tries`: a minute after the first, then twice the one before. */
+function waitAfter(tries: number): number {
+  return FIRST_WAIT_MS * 2 ** (tries - 1);
 }
 
 /** What a start does with the notices it takes. */
@@ -97,17 +103,26 @@ async function sendOne(
 ): Promise<void> {
   // Its last try never finished: the process ended before core answered.
   if (notice.tries >= MOST_TRIES) return giveUp(store, notice, deps);
-  const taken = await store.take(notice, deps.clock());
+  // Due again as it is taken, so one whose process ends now is tried again.
+  const taken = await store.take(
+    notice,
+    deps.clock() + waitAfter(notice.tries + 1)
+  );
   if (taken === null) return;
   // Core's send never throws; a throw on the way to it says as little.
-  const { status } = await deps
+  const result = await deps
     .send(taken)
     .catch(() => ({ status: "unavailable" }) as const);
-  if (status !== "unavailable") {
+  if (result.status !== "unavailable" && result.status !== "refused") {
     await store.settle(taken);
     return;
   }
-  if (taken.tries >= MOST_TRIES) await giveUp(store, taken, deps);
+  if (taken.tries >= MOST_TRIES) return giveUp(store, taken, deps);
+  // The daily limit's own word on when it has room. A send that never
+  // finished counts against it too, so this can be the notice's own.
+  if (result.status === "refused") {
+    await store.postpone(taken, deps.clock() + result.retryAfterMs);
+  }
 }
 
 /**
@@ -119,7 +134,7 @@ export async function sendOwedNotices(
   deps: OwedNoticeDeps
 ): Promise<void> {
   for (const notice of await store.all()) {
-    if (deps.clock() < dueAt(notice)) continue;
+    if (deps.clock() < notice.dueAt) continue;
     await sendOne(store, notice, deps);
   }
 }

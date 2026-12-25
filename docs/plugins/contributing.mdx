@@ -100,7 +100,9 @@ Core sends it, and enforces each of these rules itself:
   another instance finds every count. A `dedupeKey` already sent for the event is skipped and costs
   nothing; a sent key is held for at least 30 days. Of two calls with one key at once, one sends and
   the other is `skipped`, or `unavailable` while the first has not sent yet. A call that ends before
-  it sends anything, as when its process stops, frees its key after 10 minutes.
+  it sends anything, as when its process stops, frees its key after 10 minutes; it still counts
+  towards `perDay` and the 5 for 24 hours, so a call made meanwhile can be `refused` with when to
+  try again.
 - **Recorded.** Each email writes one row to the Activity log that only owners can read. It names
   your plugin, the event and how many owners, never the subject or the body.
 - **Plain text, prefixed.** The subject reads `[Your plugin's label] Your subject`, one line of at

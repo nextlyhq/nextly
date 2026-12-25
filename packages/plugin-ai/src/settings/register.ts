@@ -38,14 +38,17 @@ export const registerSettings: FolderRegister = (builder, runtime) => {
 
 /**
  * Compares the providers and sends what the owners are owed, on a production
- * start that is not held. Any other start, a preview or a copy on
- * production's database among them, reads and writes nothing here: the change
- * it saw would be taken as seen, and production's own start would find none.
+ * start that serves and is not held. Any other start reads and writes nothing
+ * here: a preview or a copy on production's database, a `next build` or a
+ * `nextly migrate` before the deploy is live, or a dry run. The change it saw
+ * would be taken as seen, and the start that puts it live would find none.
  */
 async function noticeAtStart(
   ctx: PluginContext,
   options: ResolvedOptions
 ): Promise<void> {
+  if (ctx.startMode === "plan-only") return;
+  if ((ctx.startPurpose ?? "serve") !== "serve") return;
   let production = false;
   try {
     const { environment, held } = await ctx.site.read();

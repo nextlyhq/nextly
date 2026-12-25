@@ -133,7 +133,14 @@ export type SuperAdminEmailProblem =
   | "plugin-name-misleading"
   | "in-transaction";
 
-/** @experimental What `ctx.notify.superAdmins` came to. It never throws. */
+/**
+ * @experimental What `ctx.notify.superAdmins` came to. It never throws.
+ *
+ * `unavailable` means the emails were not sent, or not known to be: the
+ * database did not answer, or another call with the same `dedupeKey` is
+ * sending it and has not finished. Ask again later with the same key: a key
+ * whose emails were sent is `skipped` as a `duplicate`, so none goes twice.
+ */
 export type SuperAdminEmailResult =
   | { status: "queued"; recipients: number }
   | { status: "skipped"; reason: SuperAdminEmailSkipReason }

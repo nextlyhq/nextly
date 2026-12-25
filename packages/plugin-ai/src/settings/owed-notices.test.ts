@@ -1,7 +1,8 @@
 /**
  * A notice to the owners that a provider changed is owed from the start that
- * recorded the change until core has answered it: queued, skipped, refused or
- * invalid. Only "unavailable" keeps it, for a later start to try again.
+ * recorded the change until core has answered it: queued, skipped or invalid.
+ * "Unavailable" keeps it for a later start to try again, and "refused" until
+ * the daily limit has room.
  *
  * What separates it from a plausible broken one: a notice dropped whatever
  * core answered (the owners never hear of the change), one kept after it was
@@ -45,10 +46,15 @@ function memoryStore(): OwedNoticeStore & {
     owe: notice => {
       rows.set(keyOf(notice), notice);
     },
-    take: async (notice, at) => {
+    postpone: (notice, dueAt) => {
+      if (rows.has(keyOf(notice)))
+        rows.set(keyOf(notice), { ...notice, dueAt });
+      return Promise.resolve();
+    },
+    take: async (notice, dueAt) => {
       await Promise.resolve();
       if (!rows.delete(keyOf(notice))) return null;
-      const taken = { ...notice, tries: notice.tries + 1, triedAt: at };
+      const taken = { ...notice, tries: notice.tries + 1, dueAt };
       rows.set(keyOf(taken), taken);
       return taken;
     },
@@ -61,7 +67,7 @@ function owing(generation = 2) {
   store.owe({
     generation,
     tries: 0,
-    triedAt: START,
+    dueAt: START,
     change: CHANGE,
     now: NOW,
   });
@@ -92,7 +98,6 @@ describe("a notice owed to the owners", () => {
     [QUEUED],
     [{ status: "skipped", reason: "not-production" }],
     [{ status: "skipped", reason: "duplicate" }],
-    [{ status: "refused", reason: "rate-limited", retryAfterMs: 1000 }],
     [{ status: "invalid", problem: "body-has-link" }],
   ] as const)("is settled by %o: no later start sends it", async result => {
     const store = owing();
@@ -117,6 +122,22 @@ describe("a notice owed to the owners", () => {
     expect(store.keys()).toEqual([]);
   });
 
+  it("waits for the daily limit that refused it to have room, and is sent then", async () => {
+    const store = owing();
+    const hours = 23;
+    await startAt(store, 0, {
+      status: "refused",
+      reason: "rate-limited",
+      retryAfterMs: hours * 60 * MINUTE,
+    });
+    // Not after its own short wait: the limit would only refuse it again.
+    expect((await startAt(store, 60, QUEUED)).send).not.toHaveBeenCalled();
+    expect(
+      (await startAt(store, hours * 60, QUEUED)).send
+    ).toHaveBeenCalledTimes(1);
+    expect(store.keys()).toEqual([]);
+  });
+
   it("is sent by one start alone when several start at once", async () => {
     const store = owing();
     const starts = await Promise.all(
@@ -131,7 +152,7 @@ describe("a notice owed to the owners", () => {
     const store = owing();
     // A start took it and its process ended before the answer came.
     const [notice] = await store.all();
-    await store.take(notice, START);
+    await store.take(notice, START + MINUTE);
     expect((await startAt(store, 0.5, QUEUED)).send).not.toHaveBeenCalled();
     expect((await startAt(store, 1, QUEUED)).send).toHaveBeenCalledTimes(1);
   });
@@ -141,7 +162,7 @@ describe("a notice owed to the owners", () => {
     store.owe({
       generation: 3,
       tries: 0,
-      triedAt: START,
+      dueAt: START,
       change: CHANGE,
       now: NOW,
     });
@@ -179,7 +200,7 @@ describe("a notice owed to the owners", () => {
     store.owe({
       generation: 2,
       tries: MOST_TRIES,
-      triedAt: START,
+      dueAt: START,
       change: CHANGE,
       now: NOW,
     });

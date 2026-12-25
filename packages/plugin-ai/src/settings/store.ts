@@ -76,7 +76,7 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
           const { change, at } = owed;
           await tx.insert(settings, {
             key: noticeKey(generation, 0),
-            value: { triedAt: at, change, now: set } satisfies NoticeValue,
+            value: { dueAt: at, change, now: set } satisfies NoticeValue,
             updatedBy: null,
           });
           return true;
@@ -119,10 +119,10 @@ type NoticeValue = Omit<OwedNotice, "generation" | "tries">;
 /** Whether a stored value is an owed notice's. */
 function isNoticeValue(value: unknown): value is NoticeValue {
   if (typeof value !== "object" || value === null) return false;
-  const { triedAt, change, now } = value as Record<string, unknown>;
+  const { dueAt, change, now } = value as Record<string, unknown>;
   const lists = change as Record<string, unknown> | null | undefined;
   return (
-    typeof triedAt === "number" &&
+    typeof dueAt === "number" &&
     typeof lists === "object" &&
     lists !== null &&
     [lists.added, lists.readdressed, lists.removed].every(Array.isArray) &&
@@ -142,6 +142,14 @@ export function owedNoticeStore(db: PluginContext["db"]): OwedNoticeStore {
     tries,
   }: Pick<OwedNotice, "generation" | "tries">) =>
     eq(table.key, noticeKey(generation, tries));
+  const valueDue = (
+    { change, now }: OwedNotice,
+    dueAt: number
+  ): NoticeValue => ({
+    dueAt,
+    change,
+    now,
+  });
   return {
     all: async () => {
       const rows = await db
@@ -156,19 +164,20 @@ export function owedNoticeStore(db: PluginContext["db"]): OwedNoticeStore {
           : [{ ...named, ...row.value }];
       });
     },
-    take: async (notice, triedAt) => {
-      const taken = { ...notice, tries: notice.tries + 1, triedAt };
+    take: async (notice, dueAt) => {
+      const taken = { ...notice, tries: notice.tries + 1, dueAt };
       const moved = await db
         .update(settings, {
           key: noticeKey(taken.generation, taken.tries),
-          value: {
-            triedAt,
-            change: notice.change,
-            now: notice.now,
-          } satisfies NoticeValue,
+          value: valueDue(notice, dueAt),
         })
         .where(at(notice));
       return moved > 0 ? taken : null;
+    },
+    postpone: async (notice, dueAt) => {
+      await db
+        .update(settings, { value: valueDue(notice, dueAt) })
+        .where(at(notice));
     },
     settle: async notice => (await db.delete(settings).where(at(notice))) > 0,
   };

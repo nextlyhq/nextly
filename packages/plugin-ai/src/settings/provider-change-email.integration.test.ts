@@ -11,8 +11,8 @@
  *   with no email.
  * - Where core could not queue the emails, a later start sends them, once.
  * - On a local or staging start, and on production while the site is held
- *   (a copy started under another project), nothing is compared, recorded or
- *   sent, and production's own next start still tells the owner.
+ *   (a copy started under another project), or building, nothing is compared,
+ *   recorded or sent, and production's own next start still tells the owner.
  *
  * What is watched is core's answer to each call, read by wrapping the
  * context's `notify` around core's own, and the emails the provider got.
@@ -59,6 +59,7 @@ const ENVIRONMENT = [
   "VERCEL_ENV",
   "VERCEL_TARGET_ENV",
   "VERCEL_PROJECT_ID",
+  "NEXT_PHASE",
 ] as const;
 type Environment = Partial<Record<(typeof ENVIRONMENT)[number], string>>;
 
@@ -211,12 +212,12 @@ async function start(
   return answers;
 }
 
-/** Runs `statement` on the site's database file, on a connection of its own. */
-async function onDatabase(url: string, statement: string): Promise<void> {
+/** Runs `statements` on the site's database file, on a connection of its own. */
+async function onDatabase(url: string, ...statements: string[]): Promise<void> {
   const adapter = createSqliteAdapter({ url });
   await adapter.connect();
   try {
-    await adapter.executeQuery(statement);
+    for (const statement of statements) await adapter.executeQuery(statement);
   } finally {
     await adapter.disconnect();
   }
@@ -289,24 +290,40 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
   "the owners' email when the config's AI providers change, on a real start",
   () => {
     it(
-      "emails the owner at a later start where the emails could not be queued, once",
+      "emails the owner at a later start, once, where a start ended before its email was queued",
       async () => {
         const url = await newSite();
-        // Core counts the email and holds its key, then its transaction
-        // fails: the row written with the emails is refused.
+        // Core counts the email and holds its key, then its transaction fails,
+        // and neither the count nor the key can be given back: what a process
+        // that ended there leaves behind.
         await onDatabase(
           url,
-          "CREATE TRIGGER no_rows BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT, 'down'); END"
+          "CREATE TRIGGER no_rows BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT, 'down'); END",
+          "CREATE TRIGGER no_change BEFORE UPDATE ON nextly_limit_store BEGIN SELECT RAISE(ABORT, 'down'); END",
+          "CREATE TRIGGER no_removal BEFORE DELETE ON nextly_limit_store BEGIN SELECT RAISE(ABORT, 'down'); END"
         );
         expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
           { status: "unavailable" },
         ]);
-        expect(sent).toEqual([]);
-        await onDatabase(url, "DROP TRIGGER no_rows");
+        await onDatabase(
+          url,
+          "DROP TRIGGER no_rows",
+          "DROP TRIGGER no_change",
+          "DROP TRIGGER no_removal"
+        );
 
-        // A later start with the same providers: nothing changed since, and
-        // the owner is still owed the email.
-        vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2 * 60_000 });
+        // The key is still held, with nothing sent under it: owed, not told.
+        const began = Date.now();
+        vi.useFakeTimers({ toFake: ["Date"], now: began + 2 * 60_000 });
+        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
+          { status: "unavailable" },
+        ]);
+        expect(sent).toEqual([]);
+
+        // The held key's 10 minutes over, a later start with the same
+        // providers sends it.
+        await onDatabase(url, "DELETE FROM nextly_limit_store");
+        vi.setSystemTime(began + 15 * 60_000);
         expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
           { status: "queued", recipients: 1 },
         ]);
@@ -378,6 +395,10 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
       [
         "a held start: a copy started as production under another project",
         { ...LIVE, VERCEL_PROJECT_ID: "prj_copy" },
+      ],
+      [
+        "a production build, before what it builds is live",
+        { ...LIVE, NEXT_PHASE: "phase-production-build" },
       ],
     ] as const)(
       "compares, records and sends nothing on %s, and production's next start tells the owner",
