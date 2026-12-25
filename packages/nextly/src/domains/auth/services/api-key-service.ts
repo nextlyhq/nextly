@@ -650,6 +650,18 @@ function dedupeGrants(rows: GrantedPermission[]): GrantedPermission[] {
 }
 
 /**
+ * Whether a read-only key holds this permission of its creator's: one whose
+ * action reads, `read` or a site's own `read-…`, and whose slug says so, since
+ * the slug is what the key's summary shows a person.
+ */
+function readsOnly({ action, slug }: GrantedPermission): boolean {
+  return (
+    (action === "read" || action.startsWith("read-")) &&
+    slug.startsWith("read-")
+  );
+}
+
+/**
  * Evict a single API key's resolved permissions from the shared in-memory cache.
  *
  * Call this when:
@@ -1497,7 +1509,7 @@ export class ApiKeyService extends BaseService {
    *
    * A role-based key grants its role's rows, and one whose role is gone
    * grants nothing. A read-only or full-access key grants its creator's live
-   * permissions, read-only keeping only the `read-*` ones; `validUntil` is
+   * permissions, read-only keeping only the reads ({@link readsOnly}); `validUntil` is
    * when one of the creator's roles lapses, after which the answer must be
    * read again.
    */
@@ -1553,15 +1565,7 @@ export class ApiKeyService extends BaseService {
     const all = (await isSuperAdmin(userId))
       ? await this.resolveCataloguePermissionRows()
       : await this.resolveUserPermissionRows(userId);
-    // Still filtered on the STORED slug rather than on `action === "read"`.
-    // A deliberately custom slug is supported, so the two disagree — a row
-    // named `view-dashboard` on action `read` is excluded by the slug test
-    // and included by the action test, and widening what a read-only key
-    // holds is not this change's business.
-    const rows =
-      tokenType === "read-only"
-        ? all.filter(row => row.slug.startsWith("read-"))
-        : all;
+    const rows = tokenType === "read-only" ? all.filter(readsOnly) : all;
     return { rows, validUntil };
   }
 
