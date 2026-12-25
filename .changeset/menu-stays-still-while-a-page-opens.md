@@ -35,3 +35,4 @@
 - The history of an entry whose plugin has its own menu entry, such as a form, keeps its side panel while the page loads.
 - On a phone, the account menu, Help and the Inbox open inside the screen.
 - The environment label's button names the details it opens, for screen readers.
+- On a very short window, the account button's focus ring shows whole when the keyboard reaches it.

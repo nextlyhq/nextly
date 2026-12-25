@@ -85,8 +85,10 @@ export function RailColumn({
         // window and pushing its foot out of sight. On a window too short
         // even for the list's least height (two entries) beside the logo,
         // Search and the foot, the column itself scrolls, so the foot stays
-        // within reach rather than squeezing the entries out.
-        "flex min-h-0 flex-col overflow-y-auto py-4 bg-sidebar  border-r border-border z-50",
+        // within reach rather than squeezing the entries out. `scroll-py-1`, as
+        // the list has: an item the keyboard scrolls into view stops a ring's
+        // width inside the edge, so its focus ring is not cut off.
+        "flex min-h-0 flex-col overflow-y-auto scroll-py-1 py-4 bg-sidebar  border-r border-border z-50",
         named ? "w-64 items-stretch" : "w-[72px] items-center",
         "shrink-0"
       )}
