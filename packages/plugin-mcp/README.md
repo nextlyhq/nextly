@@ -85,6 +85,10 @@ The answer names the server and says it offers tools.
 - **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
   arguments may hold up to 10,000 array elements and object members, counted together at every
   depth.
+- **A table of AI apps.** Turned on, the plugin keeps `mcp__apps`, the AI apps the site knows,
+  for the OAuth sign-in to come. Run `nextly plugins install @nextlyhq/plugin-mcp` when you turn
+  it on, or `nextly migrate` if it was already on before you upgraded. Someone holding
+  **Manage AI access** can add an app by hand under `<path>/apps`; an API key is refused there.
 
 ## Documentation
 

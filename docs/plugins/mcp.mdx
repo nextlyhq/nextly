@@ -43,6 +43,29 @@ on the hostnames in `NEXTLY_ALLOWED_ORIGINS` and Vercel's own addresses, else on
 only, never on every host. The package README covers the
 address checks and the protocol revisions it serves.
 
+Turned on, the plugin also keeps a table of the AI apps the site knows, `mcp__apps`. When you
+turn it on, run `nextly plugins install @nextlyhq/plugin-mcp`, which creates it. If the endpoint
+was already on before you upgraded to a release with the table, run `nextly migrate`.
+
+## Apps added by hand (`@experimental`)
+
+AI apps will sign in to the endpoint with OAuth. An app that publishes a client metadata document
+uses its address as its client ID. An app that can't publish one is added by hand by someone
+who holds **Manage AI access**, and the site gives it a client ID to paste into the app:
+
+| Method   | Address                   | Does                                                    |
+| -------- | ------------------------- | ------------------------------------------------------- |
+| `GET`    | `/admin/api/mcp/apps`     | Lists the apps added by hand, newest first.             |
+| `POST`   | `/admin/api/mcp/apps`     | Adds one from `{ name, redirectUris }`.                 |
+| `DELETE` | `/admin/api/mcp/apps/:id` | Removes one. Its client ID never signs anyone in again. |
+
+Only a signed-in person can use them. An API key is refused, whatever it holds, so an agent can't
+add the app it signs in with. Each app gets a client ID like `nextly-app-` followed by 22 letters
+and digits, a name of up to 80 characters and from 1 to 10 return addresses. Every return address
+must be https, or http to this computer (`127.0.0.1`, `[::1]` or `localhost`, which match on any
+port). App links such as `cursor://` aren't accepted yet. Adding and removing an app are both
+recorded in the audit log.
+
 ## The tools
 
 Five tools. Four read, and exactly one writes: `submit_for_review`.

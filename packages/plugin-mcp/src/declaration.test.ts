@@ -19,8 +19,8 @@ const manifest = JSON.parse(
 
 describe("the package's declaration", () => {
   it("agrees with the plugin's definition and the entry it is placed from", () => {
-    // The plugin keeps no tables of its own and its suites run on each
-    // configured database, so the declaration names all three.
+    // The plugin's table is created on each of the three, and its suites run
+    // on each configured database, so the declaration names all three.
     expect(
       checkPluginPackageDeclaration(manifest, mcpPlugin(), {
         databases: ["postgresql", "mysql", "sqlite"],

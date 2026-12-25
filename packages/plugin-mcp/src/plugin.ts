@@ -9,6 +9,11 @@
  * submits for review. No resource and no prompt is registered, and no tool
  * approves, requests changes, publishes or changes a workflow.
  *
+ * Beside the endpoint is the start of AI apps signing in with OAuth: the
+ * table of apps the site knows (`mcp__apps`), the rules a client ID and a
+ * return address are held to, and apps a person who manages AI access adds by
+ * hand (`oauth/`). No sign-in endpoint is served yet.
+ *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
  * contributes no route at all, which `__tests__/plugin.test.ts` asserts rather
@@ -20,24 +25,24 @@
  *
  * @module plugin
  */
-import { createRequire } from "node:module";
-
 import {
   definePlugin,
   routePathIsLiteral,
   type PluginDefinition,
 } from "@nextlyhq/plugin-sdk";
 
+import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
+import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
+import { mcpSchema, mcpSchemaPlugin } from "./schema/definition";
 import { resolveAllowedHosts } from "./transport/allowed-hosts";
 import { mcpEndpointRoutes } from "./transport/endpoint";
 
 // Read from the manifest so the declared version cannot drift from what ships.
 // A hand-copied string agrees on the day it is written; this is the same reason
-// the other first-party plugins read theirs.
-const require = createRequire(import.meta.url);
-const { version: PLUGIN_VERSION } = require("../package.json") as {
-  version: string;
-};
+// the other first-party plugins read theirs. The schema's definition reads it
+// from `package.json` once, with a static import, which resolves the same way
+// whether the plugin is loaded built or from source; this takes it from there.
+const PLUGIN_VERSION: string = mcpSchemaPlugin.version;
 
 /** The endpoint's address within the host application's Nextly handler mount. */
 const DEFAULT_ENDPOINT_PATH = "/mcp";
@@ -174,14 +179,27 @@ export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
     // disabled plugin's routes, so the two agree rather than one relying on the
     // other: this is the half testable from inside the package, and core's is
     // the half that holds for a definition built any other way.
+    //
+    // The table of known AI apps comes with the endpoint, so a site that never
+    // turns it on gains no table and runs no migration for it. Turning it on
+    // is followed by `nextly plugins install`, which applies the migration.
     ...(enabled
       ? {
+          schemaVersion: mcpSchemaPlugin.schemaVersion,
           contributes: {
-            routes: mcpEndpointRoutes({
-              allowedHosts: resolveAllowedHosts(options.allowedHosts),
-              path,
-              version: PLUGIN_VERSION,
-            }),
+            routes: [
+              ...mcpEndpointRoutes({
+                allowedHosts: resolveAllowedHosts(options.allowedHosts),
+                path,
+                version: PLUGIN_VERSION,
+              }),
+              // Apps added by hand, under the endpoint's own address.
+              ...appsByHandRoutes(path),
+            ],
+            schema: mcpSchema,
+            // What a client metadata document fetch reserves on.
+            limits: CLIENT_DOCUMENT_LIMIT_RULES,
+            audit: APPS_AUDIT,
           },
         }
       : {}),
