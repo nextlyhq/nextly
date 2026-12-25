@@ -29,10 +29,12 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Unpublishing an entry or a Single takes it offline and leaves the changes that were waiting on it whole, in every language. The editor shows them, later saves are added to them, and the next publish puts them live, the text of rows they added included.
+Where no workflow is attached, unpublishing an entry or a Single with a request that sends the status alone, as **Unpublish** does, takes it offline and leaves the changes that were waiting on it whole, in every language. The editor shows them, later saves are added to them, and the next publish puts them live, the text of rows they added included.
 
-- Where no workflow is attached, a waiting change never stops a page from going offline, whatever it holds and whichever language it waits in. That holds for the editor, the API, bulk actions, releases and `locale: "*"`.
+To take a document offline and change it, unpublish first, then save. A save that sends other values together with `status: "draft"` can lose part of the waiting change, or leave the values it sent hidden behind it.
+
+- A waiting change never stops such an unpublish, whatever it holds and whichever language it waits in. That holds for the editor, the API, bulk actions, releases and `locale: "*"`.
 - Publishing a whole page with a release, or with `locale: "*"`, while a change waits in another language is refused. That is also so after the language was unpublished: publish or discard its change first. The release's check names the language (`detail.locales`). A request for every language answers "The resource has changed since you last loaded it. Please refresh and try again."
 - **Discard draft** on a page that isn't published says that the page goes back to what was saved without the change.
 - For code: a save to such a page goes into the waiting change, so a read needs `draft: true` to see it. A publish made inside a transaction, or with the server's `updateEntries`, leaves the change waiting and puts the last live values live. Publish with `nextly.update` to include it.
-- Where a workflow is attached, unpublishing an entry saves its waiting change into the entry, and a waiting change can still stop an entry or a Single from going offline.
+- Where a workflow is attached, publish or discard a waiting change before you unpublish an entry. The unpublish saves its waiting texts into the entry, a changed number goes on waiting, and text in a row or group that only the change had isn't kept. A Single's change stays waiting whole. A waiting change can still stop an entry or a Single from going offline.

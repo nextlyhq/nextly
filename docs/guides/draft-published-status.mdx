@@ -183,11 +183,19 @@ What saving a live document does depends on whether it keeps
   whether or not it sends `status: "published"`. Only putting a draft live needs
   `publish`.
 
-Unpublishing takes the page offline and nothing else. Changes that were waiting
-stay waiting: the editor shows them, later saves are added to them, and the next
-publish puts them live. **Discard draft** deletes them and goes back to what was
-saved without them. Where a workflow is attached, unpublishing an entry saves
-its waiting change into the entry instead.
+Where no workflow is attached, unpublishing takes the page offline and nothing
+else. Changes that were waiting stay waiting: the editor shows them, later saves
+are added to them, and the next publish puts them live. **Discard draft** deletes
+them and goes back to what was saved without them. To take a document offline and
+change it, unpublish first, then save. A save that sends other values together
+with `status: "draft"` can lose part of the waiting change, or leave the values it
+sent hidden behind it.
+
+Where a workflow is attached, publish or discard a waiting change before you
+unpublish an entry. The unpublish saves its waiting texts into the entry, a
+changed number goes on waiting, and text in a row or group that only the change
+had isn't kept. A Single's change stays waiting whole. A waiting change can still
+stop an entry or a Single from going offline.
 
 On a site with several languages, a field that isn't translated (a number, a
 date, a relationship, a field group's rows) shows in every language. Without
