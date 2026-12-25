@@ -52,15 +52,26 @@ export interface ProviderChange {
 export interface SeenSetStore {
   /** The newest generation and its set, or null before the first. */
   latest(): Promise<{ generation: number; set: SeenSet } | null>;
-  /** Adds `generation` if no start has: true for the start that added it. */
-  claim(generation: number, set: SeenSet): Promise<boolean>;
+  /**
+   * Adds `generation` if no start has: the claim's id for the start that
+   * added it, null for any other. With `owed`, the notice the owners are owed
+   * of its change is kept in the same transaction, so no change is claimed
+   * whose notice could be lost.
+   */
+  claim(
+    generation: number,
+    set: SeenSet,
+    owed?: { change: ProviderChange; at: number }
+  ): Promise<string | null>;
   /** Removes generations older than `generation`, best-effort. */
   prune(generation: number): Promise<void>;
   /**
-   * Removes `generation` itself: the claim given back by a start that
-   * couldn't record its change, so the next start claims it again.
+   * Removes `generation` itself, and the notice `claim` owes of its change:
+   * the claim given back by the start that made it and couldn't record it, so
+   * the next start claims it again. A notice another claim of the same
+   * generation owes stays.
    */
-  release(generation: number): Promise<void>;
+  release(generation: number, claim: string): Promise<void>;
 }
 
 /** What a start found. */
@@ -130,20 +141,16 @@ function sameSet(a: SeenSet, b: SeenSet): boolean {
 export interface ProviderChangeDeps {
   /** Writes the change's activity row. */
   record(change: ProviderChange): Promise<void>;
-  /**
-   * Tells the site's owners, called only where the change adds a provider or
-   * changes an address, with the set the change led to (its address hashes
-   * name the change). Who is told, and on which sites, is the step's own
-   * decision: core's, through `ctx.notify`.
-   */
-  notify(change: ProviderChange, now: SeenSet): Promise<void>;
+  /** The time now, in milliseconds since 1970. */
+  clock(): number;
 }
 
 /**
  * Notices a change of the config's providers since the last start, and has
- * the one start that claims it record it: an activity row always, and
- * `notify` called where content may now go somewhere new. The first start of
- * all only keeps what it saw.
+ * the one start that claims it record it: an activity row always, and a
+ * notice owed to the owners where content may now go somewhere new, which is
+ * sent apart from this (`sendOwedNotices`). The first start of all only keeps
+ * what it saw.
  */
 export async function noticeProviderChanges(
   store: SeenSetStore,
@@ -158,26 +165,30 @@ export async function noticeProviderChanges(
   }
   if (sameSet(latest.set, now)) return "unchanged";
   const generation = latest.generation + 1;
-  if (!(await store.claim(generation, now))) return "recorded-elsewhere";
+  const change = changeBetween(latest.set, now);
+  // Only where content may now go somewhere it did not before.
+  const tells = change.added.length > 0 || change.readdressed.length > 0;
+  const claim = await store.claim(
+    generation,
+    now,
+    tells ? { change, at: deps.clock() } : undefined
+  );
+  if (claim === null) return "recorded-elsewhere";
   // Claimed after others had moved past it and pruned it (a slow start): the
   // change it would record is theirs, already recorded. Given back.
   const newest = await store.latest();
   if (newest !== null && newest.generation > generation) {
-    await store.release(generation);
+    await store.release(generation, claim);
     return "recorded-elsewhere";
   }
-  const change = changeBetween(latest.set, now);
   try {
     await deps.record(change);
   } catch (error) {
     // Claimed but not recorded: give the claim back, or every later start
     // would find this set already seen and the change would never be
     // recorded. The failure itself is the caller's to report.
-    await store.release(generation);
+    await store.release(generation, claim);
     throw error;
-  }
-  if (change.added.length > 0 || change.readdressed.length > 0) {
-    await deps.notify(change, now);
   }
   await store.prune(generation);
   return "recorded";

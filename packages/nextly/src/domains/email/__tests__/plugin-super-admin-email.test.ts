@@ -80,6 +80,7 @@ function site(overrides: Partial<PluginSuperAdminEmailDeps> = {}) {
     alreadySent: vi.fn(async () => false),
     reserve: vi.fn(async () => ADMITTED),
     release: vi.fn(async () => ({ status: "done" })),
+    sent: vi.fn(async () => ({ status: "done" })),
     storeShared: () => true,
     transaction: vi.fn(async work => work(TX)),
     recordActivity: vi.fn(async (_tx, activity) => {
@@ -343,15 +344,86 @@ describe("a plugin's email to the site's owners", () => {
       );
     });
 
-    it("is skipped, spending nothing, when another call claimed the key first", async () => {
+    /** A reservation refused by the rules named. */
+    const refusedBy = (...rules: string[]) =>
+      vi.fn(async () => ({
+        status: "refused" as const,
+        retryAfterMs: 1000,
+        refusedBy: rules,
+        entries: [],
+      }));
+
+    it.each([[["sending"]], [["sending", "event-1"]]])(
+      "is unavailable, never a duplicate, while another call holds the key and has sent nothing: %o",
+      async rules => {
+        // That call may still fail, or its process may have ended: whoever
+        // asked must try again, not take the owners as told.
+        const { deps } = site({ reserve: refusedBy(...rules) });
+        expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+          status: "unavailable",
+        });
+        expect(deps.transaction).not.toHaveBeenCalled();
+        expect(deps.queue).not.toHaveBeenCalled();
+      }
+    );
+
+    it("is a duplicate where the call that held the key has sent it since", async () => {
       const { deps } = site({
-        reserve: vi.fn(async () => ({
-          status: "refused" as const,
-          retryAfterMs: 1000,
-          refusedBy: ["dedupe"],
-          entries: [],
-        })),
+        reserve: refusedBy("sending"),
+        alreadySent: vi
+          .fn<PluginSuperAdminEmailDeps["alreadySent"]>()
+          .mockResolvedValueOnce(false)
+          .mockResolvedValue(true),
       });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "skipped",
+        reason: "duplicate",
+      });
+    });
+
+    it("holds the key as sent once the emails are queued, and not where they were not", async () => {
+      const order: string[] = [];
+      const { deps } = site({
+        transaction: vi.fn(async work => {
+          const done = await work(TX);
+          order.push("commit");
+          return done;
+        }),
+        sent: vi.fn(async () => {
+          order.push("sent");
+        }),
+      });
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(order).toEqual(["commit", "sent"]);
+      expect(deps.sent).toHaveBeenCalledWith(
+        "@acme/ai",
+        "providers-changed",
+        "provider-set:000000000007"
+      );
+
+      const failed = site({
+        transaction: vi.fn(async () => {
+          throw new Error("down");
+        }),
+      });
+      await sendPluginSuperAdminEmail(failed.deps, SENDER, INPUT);
+      expect(failed.deps.sent).not.toHaveBeenCalled();
+    });
+
+    it("answers queued where the key could not be held after: the row says it was sent", async () => {
+      const { deps } = site({
+        sent: vi.fn(async () => {
+          throw new Error("down");
+        }),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "queued",
+        recipients: 2,
+      });
+    });
+
+    it("is skipped, spending nothing, when an earlier call sent the key", async () => {
+      const { deps } = site({ reserve: refusedBy("dedupe") });
       expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
         status: "skipped",
         reason: "duplicate",

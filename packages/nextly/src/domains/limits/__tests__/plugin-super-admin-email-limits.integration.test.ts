@@ -109,4 +109,28 @@ describeEachDialect("owner-email limits on the database store", dialect => {
       "refused",
     ]);
   });
+
+  it("tells every instance a key being sent from one that was sent", async () => {
+    const plugin = `@acme/sent-${dialect}`;
+    const refusal = async () => {
+      const again = await instance(other).reserve(
+        plugin,
+        "changed",
+        3,
+        "generation-1"
+      );
+      return again.status === "refused" ? again.refusedBy : again.status;
+    };
+    await instance(current.adapter).reserve(
+      plugin,
+      "changed",
+      3,
+      "generation-1"
+    );
+    // The process that held it may have ended: nothing was sent yet.
+    expect(await refusal()).toEqual(["sending"]);
+
+    await instance(current.adapter).sent(plugin, "changed", "generation-1");
+    expect(await refusal()).toEqual(["dedupe"]);
+  });
 });
