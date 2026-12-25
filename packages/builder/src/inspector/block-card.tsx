@@ -4,9 +4,12 @@
  * The top of the inspector: which block this is, before anything it holds.
  *
  * Its icon, its type and the author's own label for it, a one-line description
- * from its definition, and a line for each lock that holds it. Rename, Lock or
- * Unlock and the block verbs sit in one "⋯" menu, so housekeeping never takes
- * the place at the top of the panel that says what is selected.
+ * from its definition (on a line under the name, or behind an ⓘ beside it
+ * where the panel's head is kept to one line), and a line for each lock that
+ * holds it. The panel's own tools end the head (its search, handed in), and
+ * one "⋯" menu holds Rename, Lock or Unlock, the block verbs and the panel's
+ * own items (handed in), so housekeeping never takes the place at the top of
+ * the panel that says what is selected.
  *
  * **Rename** is in the menu and on a double-click of the title. The label is
  * stored on the node as `name` and shown in Layers and here; visitors never
@@ -37,7 +40,8 @@ import * as React from "react";
 import { useLightTextWarning } from "../canvas/hovered-block";
 import { useAskedSharedVerbs } from "../canvas/selection-offer";
 import type { ToolbarActionId } from "../canvas/toolbar-actions";
-import { LIGHT_TEXT_WORDS } from "../glossary/editor-words";
+import { LIGHT_TEXT_WORDS, PANEL_TOP_WORDS } from "../glossary/editor-words";
+import { PanelInfo } from "../panels/panel-help";
 import { BlockIconMark } from "../shared/block-icon";
 import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
@@ -97,6 +101,15 @@ export interface BlockCardProps {
    * Site header", so the author always sees which document they are editing.
    */
   readonly inRegion?: string | undefined;
+  /**
+   * Set to keep the description behind an ⓘ beside the name ("About this
+   * block") rather than on a line under it, so the head is one line.
+   */
+  readonly descriptionAsHelp?: boolean;
+  /** The panel's tools at the end of the head, before "⋯": its search. */
+  readonly tools?: React.ReactNode;
+  /** The panel's own items, after the block's in its "⋯" menu. */
+  readonly panelItems?: React.ReactNode;
 }
 
 /** A block named by where it sits, and the way back to what it sits in. */
@@ -122,11 +135,17 @@ export function BlockCard({
   verbs,
   reasonId,
   placedIn,
+  descriptionAsHelp,
+  tools,
+  panelItems,
   // Where it is while a region is edited in place, which only the title reads.
   ...where
 }: BlockCardProps): React.JSX.Element {
   const [renaming, setRenaming] = React.useState(false);
   const reading = readingOf(name, type, placedIn, where.inRegion);
+  // Rename, from the title's double-click and from the menu alike.
+  const startRename =
+    onRename === undefined ? undefined : () => setRenaming(true);
   return (
     <div className="nx-block-card" data-block-card="">
       <div className="nx-block-card__head">
@@ -135,7 +154,7 @@ export function BlockCard({
         <span className="nx-block-card__icon">
           <BlockIconMark icon={icon} size={16} />
         </span>
-        <div className="nx-block-card__text">
+        <div className={cardTextClass(descriptionAsHelp)}>
           {renaming && onRename !== undefined ? (
             <RenameField
               name={name}
@@ -145,32 +164,19 @@ export function BlockCard({
               }}
             />
           ) : (
-            <CardTitle
-              reading={reading}
-              type={type}
-              onRename={
-                onRename === undefined ? undefined : () => setRenaming(true)
-              }
-            />
+            <CardTitle reading={reading} type={type} onRename={startRename} />
           )}
-          {/* One line under the name. Cut short on screen, so the whole
-              sentence stays in the element, where a screen reader reads it,
-              and in its title, for a pointer. */}
-          {description === "" ? null : (
-            <p className="nx-block-card__description" title={description}>
-              {description}
-            </p>
-          )}
+          <CardDescription text={description} asHelp={descriptionAsHelp} />
         </div>
+        {tools}
         <CardMenu
           title={reading.own === "" ? type : reading.own}
           locked={lock.layers}
-          onRename={
-            onRename === undefined ? undefined : () => setRenaming(true)
-          }
+          onRename={startRename}
           onLock={onLock}
           lockHeld={lockHeld}
           verbs={verbs}
+          panelItems={panelItems}
         />
       </div>
       {/* Under the head, so the title still says first what is selected. */}
@@ -237,8 +243,8 @@ function CardTitle({
   return (
     <h2
       className="nx-block-card__title"
-      // Cut short on screen like the description below, so the whole
-      // name is in its tooltip for a pointer.
+      // Cut short on screen like the description, so the whole name is in
+      // its tooltip for a pointer.
       title={wholeTitle(own, type, after)}
       onDoubleClick={onRename}
     >
@@ -317,7 +323,10 @@ function RenameField({
   );
 }
 
-/** The card's "⋯" menu: Rename, Lock or Unlock, then the shared block verbs. */
+/**
+ * The card's "⋯" menu: Rename, Lock or Unlock, then the shared block verbs,
+ * then the panel's own items after a separator.
+ */
 function CardMenu({
   title,
   locked,
@@ -325,6 +334,7 @@ function CardMenu({
   onLock,
   lockHeld,
   verbs,
+  panelItems,
 }: {
   title: string;
   locked: boolean;
@@ -332,15 +342,19 @@ function CardMenu({
   onLock: ((locked: boolean) => void) | undefined;
   lockHeld: string | undefined;
   verbs: CardVerbs | undefined;
+  panelItems: React.ReactNode;
 }): React.JSX.Element | null {
   const offered = (verbs?.actions ?? []).filter(action =>
     CARD_VERBS.includes(action.id)
   );
   /* Set when Rename is chosen, and acted on once the menu has closed. */
   const renameNext = React.useRef(false);
-  if (onRename === undefined && onLock === undefined && offered.length === 0) {
-    return null;
-  }
+  const ownItems = hasOwnItems(onRename, onLock, offered);
+  if (!ownItems && panelItems === undefined) return null;
+  // With the panel's items below, every item takes the column "Show CSS
+  // names" keeps for its check mark, so all the menu's words start at one
+  // edge.
+  const inset = panelItems !== undefined;
   return (
     // Not modal: a modal menu marks the editor around it aria-hidden while
     // its controls stay focusable (axe: aria-hidden-focus).
@@ -368,6 +382,7 @@ function CardMenu({
       >
         {onRename === undefined ? null : (
           <DropdownMenuItem
+            inset={inset}
             onSelect={() => {
               renameNext.current = true;
             }}
@@ -379,12 +394,40 @@ function CardMenu({
           <MenuItem
             label={locked ? "Unlock" : "Lock"}
             reason={lockHeld}
+            inset={inset}
             onSelect={() => onLock(!locked)}
           />
         )}
-        <VerbItems offered={offered} verbs={verbs} />
+        <VerbItems offered={offered} verbs={verbs} inset={inset} />
+        <PanelItems items={panelItems} separated={ownItems} />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** Whether the card's menu has items of the block's own. */
+function hasOwnItems(
+  onRename: (() => void) | undefined,
+  onLock: ((locked: boolean) => void) | undefined,
+  offered: CardVerbs["actions"]
+): boolean {
+  return onRename !== undefined || onLock !== undefined || offered.length > 0;
+}
+
+/** The panel's items, closing the menu after a separator from the block's. */
+function PanelItems({
+  items,
+  separated,
+}: {
+  items: React.ReactNode;
+  separated: boolean;
+}): React.JSX.Element | null {
+  if (items === undefined) return null;
+  return (
+    <>
+      {separated ? <DropdownMenuSeparator /> : null}
+      {items}
+    </>
   );
 }
 
@@ -396,9 +439,11 @@ function CardMenu({
 function VerbItems({
   offered,
   verbs,
+  inset,
 }: {
   offered: CardVerbs["actions"];
   verbs: CardVerbs | undefined;
+  inset: boolean;
 }): React.JSX.Element | null {
   const all = useAskedSharedVerbs(verbs);
   if (offered.length === 0 || verbs === undefined) return null;
@@ -413,6 +458,7 @@ function VerbItems({
           key={action.id}
           label={action.label}
           reason={action.enabled ? undefined : (action.reason ?? "")}
+          inset={inset}
           onSelect={() => verbs?.run(action.id)}
         />
       ))}
@@ -430,20 +476,60 @@ function VerbItems({
 function MenuItem({
   label,
   reason,
+  inset = false,
   onSelect,
 }: {
   label: string;
   /** Why it is held, or `undefined` while it may run. */
   reason: string | undefined;
+  /** Set to start its words at the check-mark column of a checkbox item. */
+  inset?: boolean;
   onSelect: () => void;
 }): React.JSX.Element {
   return (
-    <DropdownMenuItem disabled={reason !== undefined} onSelect={onSelect}>
+    <DropdownMenuItem
+      disabled={reason !== undefined}
+      inset={inset}
+      onSelect={onSelect}
+    >
       {label}
       {reason === undefined || reason === "" ? null : (
         <span className="nx-block-card__reason"> — {reason}</span>
       )}
     </DropdownMenuItem>
+  );
+}
+
+/** The name's box: a column over a description line, or one line with the ⓘ. */
+function cardTextClass(descriptionAsHelp: boolean | undefined): string {
+  return descriptionAsHelp === true
+    ? "nx-block-card__text nx-block-card__text--one-line"
+    : "nx-block-card__text";
+}
+
+/**
+ * The block's one-line description: on a line under the name, cut short on
+ * screen with the whole sentence in the element (where a screen reader reads
+ * it) and in its title (for a pointer); or, as help rather than a line of
+ * the head, behind the ⓘ beside the name, as every panel's background is.
+ */
+function CardDescription({
+  text,
+  asHelp,
+}: {
+  text: string;
+  asHelp: boolean | undefined;
+}): React.JSX.Element | null {
+  if (text === "") return null;
+  if (asHelp === true) {
+    return (
+      <PanelInfo help={{ about: PANEL_TOP_WORDS.aboutBlock, info: text }} />
+    );
+  }
+  return (
+    <p className="nx-block-card__description" title={text}>
+      {text}
+    </p>
   );
 }
 

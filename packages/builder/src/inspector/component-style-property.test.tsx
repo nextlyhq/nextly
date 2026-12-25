@@ -48,6 +48,7 @@ import type { SharedBlockVerbs } from "../shell/keyboard-actions";
 
 import { InspectorPanel } from "./inspector-panel";
 import { styleChoiceOf } from "./instance-inspector";
+import { blockStyleCards } from "./style-inspector/applied-style.fixture";
 
 beforeAll(() => {
   const element = window.Element.prototype as unknown as Record<
@@ -366,8 +367,8 @@ describe("inside the component", () => {
 
   it("lets each page change the block's Style, from its block style tiles", () => {
     const editor = mountOwnView({ ...CHIP, exposed: [] });
-    const section = screen.getByRole("tabpanel", { name: "Style" });
-    const toggle = within(section).getByRole("button", {
+    // With the block style cards, which the "Applied style" row opens.
+    const toggle = within(blockStyleCards()).getByRole("button", {
       name: "Let each page change Style",
     });
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
@@ -381,7 +382,7 @@ describe("inside the component", () => {
       }),
     ]);
     expect(
-      within(section)
+      within(blockStyleCards())
         .getByRole("button", { name: "Let each page change Style" })
         .getAttribute("aria-pressed")
     ).toBe("true");

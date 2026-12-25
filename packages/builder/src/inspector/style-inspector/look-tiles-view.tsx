@@ -1,10 +1,11 @@
 /**
- * The Style tab's "Block style" section, first in the tab and above the
- * editing bar: one tile per block style the selected block's type has, each
- * drawn as the block would be, its own style first and marked the default.
- * Choosing a tile swaps the block style the block wears; its shared style, if
- * any, stays. Under the tiles, one line says what a block style is and, where
- * the host can open Design, offers "Edit block styles" at the block's type.
+ * The Style tab's block style cards, opened from the "Applied style: <name> ·
+ * Change" row under the editing bar (`applied-style-row`): one tile per block
+ * style the selected block's type has, each drawn as the block would be, its
+ * own style first and marked the default. Choosing a tile swaps the block
+ * style the block wears; its shared style, if any, stays. Under the tiles,
+ * one line says what a block style is and, where the host can open Design,
+ * offers "Edit block styles" at the block's type.
  *
  * @module look-tiles-view
  */
@@ -21,18 +22,22 @@ import {
 import { ArrowUpRight, Check, Image as ImageIcon } from "lucide-react";
 import * as React from "react";
 
+import { PANEL_TOP_WORDS } from "../../glossary/editor-words";
 import { CHOICE_WORDS, styleChangedTo } from "../../glossary/words";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
+import { BlockPopupSteps } from "../../popups/block-popover";
 import { radioGroupStep } from "../../shared/roving-radios";
 import { useNoticeSink } from "../../shell/builder-notices";
 import type { EditorState } from "../../store/editor-state";
+import type { StepsMark } from "../../store/joined-steps";
 import {
   ComponentFieldsContext,
   StyleExposeControl,
 } from "../component-fields-panel";
-import { PanelSections } from "../panel-section";
+import { SettingSlot, useSettingShown } from "../settings-filter";
 import { sectionEntries, type SettingEntry } from "../settings-index";
 
+import { AppliedStyleRow } from "./applied-style-row";
 import {
   boundLooksOf,
   lookChoice,
@@ -62,7 +67,7 @@ export interface LookTilesProps {
   readonly onEditBlockStyles?: ((blockType: string) => void) | undefined;
 }
 
-/** The section's name, which its fold is remembered by. */
+/** The cards' name, which their radio group and the filter's section read. */
 const BLOCK_STYLE_SECTION = "Block style";
 
 /**
@@ -279,11 +284,10 @@ function lookOp(nodeId: string, next: readonly string[]) {
 
 /**
  * The selected block, the block style it wears and the tiles its type offers,
- * or nothing where no Block style section is drawn: no block, no library yet,
- * or a type without block styles. One reading for the section and for the
- * Style tab, which tells the sections under the bar that one came first.
+ * or nothing where no "Applied style" row is drawn: no block, no library yet,
+ * or a type without block styles. One reading for the row and its cards.
  */
-export function blockStyleTilesOf(
+function blockStyleTilesOf(
   editor: EditorState,
   library: readonly NamedClass[] | undefined
 ):
@@ -316,6 +320,70 @@ interface KeyRun {
 function endRun(keyRun: React.MutableRefObject<KeyRun | null>): void {
   keyRun.current?.ends.abort();
   keyRun.current = null;
+}
+
+/**
+ * Where the history stood before the cards' first write of a group and after
+ * their last, while nothing else has written since.
+ */
+interface OwnSteps {
+  readonly start: StepsMark;
+  readonly after: StepsMark;
+}
+
+/** Whether two marks are one place in the history. */
+function sameSpot(a: StepsMark, b: StepsMark): boolean {
+  return (
+    a.newest === b.newest &&
+    a.depth === b.depth &&
+    a.forgotten === b.forgotten &&
+    a.epoch === b.epoch
+  );
+}
+
+/**
+ * The cards' own choices as one undo, joined as each is made. Only their
+ * own: a step anything else records meanwhile (a duplicate from its key, a
+ * command, an undo) ends the group, and `onForeign` hears of it, so no Undo
+ * ever takes back the cards' choice with another action. The popup itself
+ * joins nothing (`applied-style-row`), since it would join every step since
+ * it opened, whatever wrote it.
+ */
+function useOwnSteps(onForeign: () => void): {
+  /** The history as a write begins, to hand to `wrote` once it is made. */
+  readonly before: () => StepsMark | undefined;
+  /** The cards wrote: joined with their writes since the group began. */
+  readonly wrote: (before: StepsMark | undefined) => void;
+  /** A new group, as the cards open. */
+  readonly reset: () => void;
+} {
+  const steps = React.useContext(BlockPopupSteps);
+  const own = React.useRef<OwnSteps | null>(null);
+  // After each drawing: a history moved on since the cards' last write was
+  // moved by something else.
+  React.useEffect(() => {
+    const last = own.current;
+    if (last === null || steps === undefined) return;
+    if (sameSpot(last.after, steps.mark())) return;
+    own.current = null;
+    onForeign();
+  });
+  return {
+    before: () => steps?.mark(),
+    wrote: before => {
+      if (steps === undefined || before === undefined) return;
+      const last = own.current;
+      if (last !== null && sameSpot(last.after, before)) {
+        steps.joinSince(last.start);
+        own.current = { start: last.start, after: steps.mark() };
+        return;
+      }
+      own.current = { start: before, after: steps.mark() };
+    },
+    reset: () => {
+      own.current = null;
+    },
+  };
 }
 
 /**
@@ -354,8 +422,11 @@ const BLOCK_STYLE_NOTICE = "block-style-changed";
 /** The section's key in the Style tab, which the panel's filter keeps it by. */
 const BLOCK_STYLE_KEY = "block-style";
 
+/** The setting's id, which the panel's filter finds the row by. */
+const BLOCK_STYLE_ID = "blockStyle";
+
 /**
- * The Block style section as "Find a setting" and "Set here" read it:
+ * The "Applied style" row as "Find a setting" and "Set here" read it:
  * one setting, found by its name and by each style's, and changed while the
  * block wears a style other than its own. None where the section isn't drawn.
  */
@@ -370,8 +441,8 @@ export function blockStyleEntries(
     { key: BLOCK_STYLE_KEY, label: BLOCK_STYLE_SECTION },
     [
       {
-        id: "blockStyle",
-        label: BLOCK_STYLE_SECTION,
+        id: BLOCK_STYLE_ID,
+        label: PANEL_TOP_WORDS.appliedStyle,
         options: offered.tiles.map(tile => tile.name),
         set: offered.worn !== null,
       },
@@ -401,10 +472,39 @@ export function LookTiles({
   // The style a block wore before a run of keyboard changes to it, which
   // Undo goes back to: holding an arrow steps through several styles.
   const keyRun = React.useRef<KeyRun | null>(null);
-  // The run ends when the tiles go (another tab, another block): the
-  // notice's Undo reads the block through them, so it goes with them rather
-  // than acting on what they last saw.
-  React.useEffect(() => () => endRun(keyRun), []);
+  // The cards' own writes, one undo; another's write ends the run too.
+  const own = useOwnSteps(() => endRun(keyRun));
+  // The block "Change" opened the cards for, while they are open. Kept by
+  // the block's id, so the cards close as another block is selected and
+  // never act on it, nor open again by themselves on coming back: a click on
+  // the canvas, in its own frame, is never heard as a press outside them.
+  const [openFor, setOpenFor] = React.useState<string | undefined>(undefined);
+  const selectedId = editor.selectedId ?? undefined;
+  if (openFor !== undefined && openFor !== selectedId) setOpenFor(undefined);
+  const open = openFor !== undefined && openFor === selectedId;
+  // The run ends when the tiles go (another tab) or another block is
+  // selected: the notice's Undo reads the block through them, so it goes
+  // with them rather than acting on what they last saw.
+  React.useEffect(() => () => endRun(keyRun), [selectedId]);
+  const setOpen = (next: boolean): void =>
+    setOpenFor(next ? selectedId : undefined);
+  // The cards close when the filter hides their row ("Set here" on and the
+  // default style chosen from the keyboard), so they are never left open
+  // with their "Change" gone. They are drawn outside the row, so hiding it
+  // does not hide them.
+  const shown = useSettingShown([BLOCK_STYLE_ID], "style");
+  if (open && !shown) setOpen(false);
+  // Each opening of the cards is a run of its own: what is chosen while they
+  // are open is what one Undo takes back, so a run from an earlier opening
+  // ends as they open again. Not as they close, so its notice's Undo stays
+  // usable until then.
+  const openCards = (next: boolean): void => {
+    if (next) {
+      endRun(keyRun);
+      own.reset();
+    }
+    setOpen(next);
+  };
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
@@ -416,8 +516,12 @@ export function LookTiles({
     const choice = lookChoice(node.classes, removable, tile.id);
     if (choice.kind === "unchanged") {
       // A click on the tile already worn is a deliberate choice too: it
-      // ends the run, so the next key starts one from this style.
-      if (from === "pointer") endRun(keyRun);
+      // ends the run, so the next key starts one from this style, and it
+      // closes the cards as a click on any tile does. A key leaves them open.
+      if (from === "pointer") {
+        endRun(keyRun);
+        setOpen(false);
+      }
       return;
     }
     // A refused choice leaves the radio where it was: said, so the click does
@@ -428,19 +532,23 @@ export function LookTiles({
       );
       return;
     }
+    const before = own.before();
     if (editor.applyAll([lookOp(node.id, choice.classes)]) === null) {
       onRefused(
         `${tile.name} could not be applied to this block: the page could not take the change.`
       );
       return;
     }
+    own.wrote(before);
     // A click on a tile is meant. A key may not be: Space or an arrow on a
     // tile that had focus while the author typed elsewhere changes the
     // block's style, so the change is said, with the way back.
     // A deliberate choice ends the run: its notice goes, so its Undo can
-    // never overwrite the newer choice.
+    // never overwrite the newer choice. The cards close on it: the row now
+    // names what was chosen.
     if (from === "pointer") {
       endRun(keyRun);
+      setOpen(false);
       return;
     }
     if (keyRun.current?.nodeId !== node.id) {
@@ -467,52 +575,57 @@ export function LookTiles({
       },
     });
   };
+  // The style the block wears, by its name: its own style where it wears
+  // none of the library's.
+  const wornTile = tiles.find(tile => tile.id === worn) ?? tiles[0];
+  const wornName = wornTile?.name ?? "";
+  // Its ground as its tile draws it, over the type's base for the site, and
+  // the page's where the style sets none (the block's own style, mostly).
+  const swatch =
+    lookTileStyle(
+      siteBaseOf(library, node.type),
+      wornTile?.styles,
+      tokens,
+      mode
+    ).backgroundColor ?? lookStageStyle(tokens, mode).backgroundColor;
   return (
-    // A panel section as every other in the tab, so it folds and is
-    // remembered as they are, and opens first as the tab's first section.
-    // Its own list of one: the editing bar sits between it and the rest.
-    <div className="nx-block-style">
-      <PanelSections
-        tab="style"
-        sections={[
-          {
-            key: BLOCK_STYLE_KEY,
-            label: BLOCK_STYLE_SECTION,
-            // A style other than the block's own is a choice the block holds.
-            holdsValue: worn !== null,
-            body: (
-              <div
-                className="nx-look-tiles"
-                data-held={held === undefined ? undefined : ""}
-              >
-                <TileGrid
-                  tiles={tiles}
-                  worn={worn}
-                  held={held}
-                  blockType={node.type}
-                  base={siteBaseOf(library, node.type)}
-                  sample={sampleOfNode(node.props, rendered)}
-                  tokens={tokens}
-                  mode={mode}
-                  onChoose={choose}
-                />
-                {held === undefined ? null : (
-                  <p className="nx-look-tiles__held">{held}</p>
-                )}
-                {/* In a component's own view: "Let each page change Style". */}
-                {fields === undefined ? null : (
-                  <StyleExposeControl binding={fields} nodeId={node.id} />
-                )}
-                <BlockStyleLine
-                  blockType={node.type}
-                  onEditBlockStyles={onEditBlockStyles}
-                />
-              </div>
-            ),
-          },
-        ]}
-      />
-    </div>
+    // Found by "Find a setting" and kept by "Set here" as one setting.
+    <SettingSlot ids={[BLOCK_STYLE_ID]} tab="style">
+      <AppliedStyleRow
+        name={wornName}
+        swatch={swatch}
+        open={open}
+        onOpenChange={openCards}
+      >
+        <div
+          className="nx-look-tiles"
+          data-held={held === undefined ? undefined : ""}
+        >
+          <TileGrid
+            tiles={tiles}
+            worn={worn}
+            held={held}
+            blockType={node.type}
+            base={siteBaseOf(library, node.type)}
+            sample={sampleOfNode(node.props, rendered)}
+            tokens={tokens}
+            mode={mode}
+            onChoose={choose}
+          />
+          {held === undefined ? null : (
+            <p className="nx-look-tiles__held">{held}</p>
+          )}
+          {/* In a component's own view: "Let each page change Style". */}
+          {fields === undefined ? null : (
+            <StyleExposeControl binding={fields} nodeId={node.id} />
+          )}
+          <BlockStyleLine
+            blockType={node.type}
+            onEditBlockStyles={onEditBlockStyles}
+          />
+        </div>
+      </AppliedStyleRow>
+    </SettingSlot>
   );
 }
 

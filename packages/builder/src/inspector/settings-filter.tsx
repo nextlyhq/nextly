@@ -6,7 +6,10 @@
  * of them to draw only the settings that match.
  *
  * The query and the toggle are panel state, kept while the author selects one
- * block after another, until cleared. What they keep is read from the
+ * block after another, until cleared. So is whether the row is open: the
+ * search button in the block's header (and "/") opens it with the field
+ * focused, and it stays open while it holds a query or "Set here" is on, so
+ * a filter in force is always in view. What they keep is read from the
  * settings index (`settings-index`) once per selection; each tab then hides
  * the rows and sections with no match, and opens the ones with one, without
  * touching the folds the author left.
@@ -17,7 +20,7 @@ import { Search, X } from "lucide-react";
 import * as React from "react";
 
 import { isElement } from "../canvas/dom-kind";
-import { SET_HERE_WORDS } from "../glossary/editor-words";
+import { PANEL_TOP_WORDS, SET_HERE_WORDS } from "../glossary/editor-words";
 import type { ParentArrangement } from "../styles/plain-layout";
 
 import type { BlockFamily } from "./inspector-sections";
@@ -39,6 +42,13 @@ import type { StyleSection } from "./style-inspector/style-inspector";
 interface FilterState extends SettingsFilter {
   readonly setQuery: (query: string) => void;
   readonly setOnlyChanged: (on: boolean) => void;
+  /** Whether the author opened the search row. */
+  readonly searchOpen: boolean;
+  readonly setSearchOpen: (open: boolean) => void;
+  /** Counts each ask to open the row and focus its field. */
+  readonly searchAsked: number;
+  /** Open the row and focus its field. */
+  readonly askSearch: () => void;
 }
 
 const NO_FILTER: FilterState = {
@@ -46,6 +56,10 @@ const NO_FILTER: FilterState = {
   onlyChanged: false,
   setQuery: () => {},
   setOnlyChanged: () => {},
+  searchOpen: false,
+  setSearchOpen: () => {},
+  searchAsked: 0,
+  askSearch: () => {},
 };
 
 const FilterStateContext = React.createContext<FilterState>(NO_FILTER);
@@ -66,9 +80,24 @@ export function SettingsFilterProvider({
   const [onlyChanged, setOnlyChanged] = React.useState(
     initial?.onlyChanged ?? false
   );
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  const [searchAsked, setSearchAsked] = React.useState(0);
+  const askSearch = React.useCallback(() => {
+    setSearchOpen(true);
+    setSearchAsked(count => count + 1);
+  }, []);
   const value = React.useMemo(
-    () => ({ query, onlyChanged, setQuery, setOnlyChanged }),
-    [query, onlyChanged]
+    () => ({
+      query,
+      onlyChanged,
+      setQuery,
+      setOnlyChanged,
+      searchOpen,
+      setSearchOpen,
+      searchAsked,
+      askSearch,
+    }),
+    [query, onlyChanged, searchOpen, searchAsked, askSearch]
   );
   return (
     <FilterStateContext.Provider value={value}>
@@ -147,7 +176,10 @@ export const SettingTabContext: React.Context<SettingTab | undefined> =
   React.createContext<SettingTab | undefined>(undefined);
 
 /** Whether any of a row's settings is kept on its tab. */
-function useSettingShown(ids: readonly string[], tab?: SettingTab): boolean {
+export function useSettingShown(
+  ids: readonly string[],
+  tab?: SettingTab
+): boolean {
   const match = useSettingsMatch();
   const drawnOn = React.useContext(SettingTabContext);
   const on = tab ?? drawnOn;
@@ -202,21 +234,59 @@ function typedIntoField(target: EventTarget | null): boolean {
 
 /**
  * The panel's "/" shortcut: from anywhere in the panel outside a text field,
- * to "Find a setting".
+ * to "Find a setting", opening its row first where it is closed. With the
+ * field, and the header's search button the row's Escape hands focus back to.
  */
 export function useFindShortcut(): {
   readonly field: React.RefObject<HTMLInputElement | null>;
+  readonly opener: React.RefObject<HTMLButtonElement | null>;
   readonly onKeyDown: (event: React.KeyboardEvent) => void;
 } {
   const field = React.useRef<HTMLInputElement | null>(null);
+  const opener = React.useRef<HTMLButtonElement | null>(null);
+  const { askSearch } = useFilterState();
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (event.key !== "/" || event.defaultPrevented) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (typedIntoField(event.target)) return;
     event.preventDefault();
-    field.current?.focus();
+    askSearch();
   };
-  return { field, onKeyDown };
+  return { field, opener, onKeyDown };
+}
+
+/** Whether the search row is drawn: opened, or holding a filter in force. */
+function searchShown(state: FilterState): boolean {
+  return state.searchOpen || filtering(state);
+}
+
+/**
+ * The search button in the block's header: opens the search row with its
+ * field focused, and closes it again while it holds no filter. A row holding
+ * a query or "Set here" stays, so the button then only focuses its field.
+ */
+export function SettingsSearchButton({
+  opener,
+}: {
+  opener: React.RefObject<HTMLButtonElement | null>;
+}): React.JSX.Element {
+  const state = useFilterState();
+  const shown = searchShown(state);
+  return (
+    <button
+      ref={opener}
+      type="button"
+      className="nx-settings-search__open"
+      aria-label={PANEL_TOP_WORDS.findSetting}
+      aria-expanded={shown}
+      onClick={() => {
+        if (shown && !filtering(state)) state.setSearchOpen(false);
+        else state.askSearch();
+      }}
+    >
+      <Search size={14} aria-hidden="true" />
+    </button>
+  );
 }
 
 /** How long typing pauses before the result is announced. */
@@ -235,22 +305,34 @@ function useAnnouncement(match: SettingsMatch): string {
 
 /**
  * The search row: "Find a setting", its clear button, and "Set here", which
- * keeps only the values set on the block where it is edited. Under the tabs,
- * on every tab.
+ * keeps only the values set on the block where it is edited. Under the
+ * block's header, on every tab, while it is open or holds a filter.
  */
 export function SettingsSearchRow({
   field,
-  end,
+  opener,
 }: {
   field: React.RefObject<HTMLInputElement | null>;
-  /** What ends the row, after "Set here": the panel's options menu. */
-  end?: React.ReactNode;
-}): React.JSX.Element {
-  const { query, onlyChanged, setQuery, setOnlyChanged } = useFilterState();
+  /** The header's search button, which Escape hands focus back to. */
+  opener: React.RefObject<HTMLButtonElement | null>;
+}): React.JSX.Element | null {
+  const state = useFilterState();
+  const { query, onlyChanged, setQuery, setOnlyChanged, setSearchOpen } = state;
   const match = useSettingsMatch();
   const announcement = useAnnouncement(match);
   // Where "Show all settings" leaves focus once it is gone with the filter.
   const toggle = React.useRef<HTMLButtonElement>(null);
+  // Each new ask to open the row focuses its field, once it is drawn. Asks
+  // made before this row was drawn are not answered again: a panel drawn anew
+  // for another block must not take the focus from the canvas.
+  const { searchAsked } = state;
+  const answered = React.useRef(searchAsked);
+  React.useEffect(() => {
+    if (searchAsked === answered.current) return;
+    answered.current = searchAsked;
+    field.current?.focus();
+  }, [searchAsked, field]);
+  if (!searchShown(state)) return null;
   return (
     <>
       <div className="nx-settings-search" role="search">
@@ -264,19 +346,25 @@ export function SettingsSearchRow({
             ref={field}
             type="search"
             className="nx-settings-search__input"
-            aria-label="Find a setting"
+            aria-label={PANEL_TOP_WORDS.findSetting}
             placeholder="Find a setting"
             autoComplete="off"
             spellCheck={false}
             value={query}
             onChange={event => setQuery(event.target.value)}
             onKeyDown={event => {
-              if (event.key !== "Escape" || query === "") return;
-              // Cleared here, and kept from the canvas, which would take
-              // Escape as leaving the block.
+              if (event.key !== "Escape") return;
+              // Kept from the canvas, which would take Escape as leaving the
+              // block: a query is cleared, and an empty row closes, its
+              // button taking the focus back.
               event.preventDefault();
               event.stopPropagation();
-              setQuery("");
+              if (query !== "") {
+                setQuery("");
+                return;
+              }
+              setSearchOpen(false);
+              opener.current?.focus();
             }}
           />
           {query === "" ? null : (
@@ -298,11 +386,16 @@ export function SettingsSearchRow({
           type="button"
           className="nx-settings-search__toggle"
           aria-pressed={onlyChanged}
-          onClick={() => setOnlyChanged(!onlyChanged)}
+          onClick={() => {
+            // Turned off, it may be the last filter keeping the row drawn
+            // (Escape closed it in name): the row stays open, so the
+            // focused toggle is not taken away under the author.
+            if (onlyChanged) setSearchOpen(true);
+            setOnlyChanged(!onlyChanged);
+          }}
         >
           {SET_HERE_WORDS.setHere}
         </button>
-        {end}
         {/* Polite, and a live region of its own rather than a status: the
           panel's other status lines say what one control is doing. */}
         <p className="nx-sr-only" aria-live="polite" aria-atomic="true">
@@ -319,14 +412,15 @@ export function SettingsSearchRow({
  * row on every tab: the filter hides every setting the block does not set,
  * and an author who forgets it is on reads a panel with settings missing.
  * Turns the filter off, and focus goes to "Set here", since the line goes
- * with it; a typed search stays, since it has its own clear.
+ * with it; the row stays open for it, though the filter was all that kept
+ * it drawn. A typed search stays, since it has its own clear.
  */
 function ShowAllSettings({
   toggle,
 }: {
   toggle: React.RefObject<HTMLButtonElement | null>;
 }): React.JSX.Element | null {
-  const { onlyChanged, setOnlyChanged } = useFilterState();
+  const { onlyChanged, setOnlyChanged, setSearchOpen } = useFilterState();
   if (!onlyChanged) return null;
   return (
     <p className="nx-settings-note" data-show-all="">
@@ -334,6 +428,7 @@ function ShowAllSettings({
         type="button"
         className="nx-settings-note__link"
         onClick={() => {
+          setSearchOpen(true);
           setOnlyChanged(false);
           toggle.current?.focus();
         }}

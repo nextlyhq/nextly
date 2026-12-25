@@ -112,7 +112,7 @@ import { InstanceInspectorPanel } from "./instance-inspector-panel";
 import { LookInspector, sharedLookRow } from "./look-inspector";
 import { ManyBlocksPanel } from "./many-blocks-panel";
 import { PanelFoldsProvider } from "./panel-folds-context";
-import { PanelOptions } from "./panel-options";
+import { PanelOptionItems } from "./panel-options";
 import {
   advancedEntries,
   arrangeEntries,
@@ -124,6 +124,7 @@ import {
   FilterNote,
   SettingsFilterProvider,
   SettingsMatchProvider,
+  SettingsSearchButton,
   SettingsSearchRow,
   settingsMatch,
   TabCount,
@@ -496,6 +497,37 @@ function useInspectorTab(
 }
 
 /**
+ * Keep the panel's top's height on the panel as `--nx-inspector-head-size`,
+ * so the editing bar sticks right under it whatever the top holds (a lock
+ * line, the search row while open). Measured, since what the top holds
+ * changes with the block and the author's search; nothing where the browser
+ * cannot observe a size.
+ */
+function useHeadSize(
+  root: React.RefObject<HTMLDivElement | null>
+): (top: HTMLDivElement | null) => void {
+  const observer = React.useRef<ResizeObserver | null>(null);
+  return React.useCallback(
+    (top: HTMLDivElement | null) => {
+      observer.current?.disconnect();
+      observer.current = null;
+      if (top === null || typeof ResizeObserver === "undefined") return;
+      const watch = new ResizeObserver(() => {
+        // Its layout height: the panel is never transformed, so this is
+        // the room it takes at the top.
+        root.current?.style.setProperty(
+          "--nx-inspector-head-size",
+          `${String(top.offsetHeight)}px`
+        );
+      });
+      watch.observe(top);
+      observer.current = watch;
+    },
+    [root]
+  );
+}
+
+/**
  * Answer each new count once; a count already answered moves nothing, so a
  * re-render, or a new setter, is no new ask. Held per count rather than per
  * event, so each host only has to count. `fromMount` takes the count the
@@ -527,11 +559,11 @@ function InspectorTabList({
 }: {
   tabs: readonly InspectorTab[];
 }): React.JSX.Element {
-  // One segmented bar across the start of the panel, drawn unlike the value
-  // choices below it; the classes carry the inspector's own tab rules over
-  // the shared tabs'. The options menu is at
-  // the end of the search row below, after "Set here", so the keyboard
-  // meets the panel's head in the order it reads.
+  // One segmented bar across the panel under the block's header, drawn unlike
+  // the value choices below it; the classes carry the inspector's own tab
+  // rules over the shared tabs'. The search and the panel's options are in
+  // the header above, so the keyboard meets the panel's top in the order it
+  // reads.
   return (
     <div className="nx-inspector__tabrow">
       <InspectorTabs tabs={tabs} />
@@ -604,7 +636,7 @@ function ContentTabPanel({
 
 /**
  * The selected block's card: its icon, type, name and lock, and the verbs
- * its menu offers.
+ * its menu offers, with the panel's search and its own menu items.
  */
 function SelectedBlockCard({
   block,
@@ -612,6 +644,8 @@ function SelectedBlockCard({
   verbs,
   reasonId,
   editingIn,
+  tools,
+  panelItems,
 }: {
   block: BlockInspection;
   editor: InspectorPanelProps["editor"];
@@ -619,6 +653,10 @@ function SelectedBlockCard({
   reasonId: string;
   /** The region edited in place, which the card's title names. */
   editingIn: string | undefined;
+  /** The panel's search button, at the end of the head. */
+  tools: React.ReactNode;
+  /** The panel's own items, in the card's menu. */
+  panelItems: React.ReactNode;
 }): React.JSX.Element {
   const lock = lockStatusOf(editor.document, block.nodeId, lockViewOf(editor));
   // A picture in a gallery reads by its place there, with a way back to it.
@@ -640,6 +678,10 @@ function SelectedBlockCard({
       type={block.label}
       name={block.identity.name}
       description={block.description}
+      // The head is kept to one line: the description waits behind the ⓘ.
+      // A placed component's card keeps its line on view instead, because
+      // "used on N pages" tells the author how far an edit reaches.
+      descriptionAsHelp={true}
       lock={lock}
       // Withheld while a Layers lock holds the block, its own or one around
       // it: renaming is a change like any other, and the op layer refuses it.
@@ -661,6 +703,8 @@ function SelectedBlockCard({
       }
       verbs={verbs}
       reasonId={reasonId}
+      tools={tools}
+      panelItems={panelItems}
     />
   );
 }
@@ -770,6 +814,8 @@ function SelectionInspector({
   };
   // The panel's root, where a setting asked for from a page check is found.
   const root = React.useRef<HTMLDivElement>(null);
+  // The panel's top, whose height the Style tab's editing bar sticks under.
+  const head = useHeadSize(root);
   useAskedSetting({
     asked: editor.settingAsked,
     nodeId: inspection?.nodeId,
@@ -818,17 +864,6 @@ function SelectionInspector({
   return (
     // The "/" shortcut is the panel's: from anywhere in it but a text field.
     <div className="nx-inspector" onKeyDown={find.onKeyDown} ref={root}>
-      <SelectedBlockCard
-        // Keyed by node, so a rename half-typed for one block does not carry
-        // to the next.
-        key={`${block.nodeId}:card`}
-        block={block}
-        editor={editor}
-        verbs={verbs}
-        reasonId={reasonId}
-        editingIn={styleOnly.editingIn}
-      />
-
       {/*
         Held HERE, so the chosen tab survives a change of selection — an author
         styling one block after another means to stay on Style. This element's
@@ -844,13 +879,30 @@ function SelectionInspector({
             onValueChange={choose}
             className="nx-inspector__tabs"
           >
-            <InspectorTabList tabs={tabs} />
-            {/* Under the tabs, on every tab; before the panels in the page's
-            order, so a sticky header can hold the two together. */}
-            <SettingsSearchRow
-              field={find.field}
-              end={<PanelOptions tab={shown} />}
-            />
+            {/* The panel's top, in reading order and held together at the
+                top while a tab scrolls: the block's name with the panel's
+                search and its "⋯", the search row while it is open, then the
+                tabs. */}
+            <div
+              className="nx-inspector__head"
+              data-inspector-head=""
+              ref={head}
+            >
+              <SelectedBlockCard
+                // Keyed by node, so a rename half-typed for one block does
+                // not carry to the next.
+                key={`${block.nodeId}:card`}
+                block={block}
+                editor={editor}
+                verbs={verbs}
+                reasonId={reasonId}
+                editingIn={styleOnly.editingIn}
+                tools={<SettingsSearchButton opener={find.opener} />}
+                panelItems={<PanelOptionItems tab={shown} />}
+              />
+              <SettingsSearchRow field={find.field} opener={find.opener} />
+              <InspectorTabList tabs={tabs} />
+            </div>
 
             {/*
           FORCE-MOUNTED, Content and Advanced both: a field commits on blur
@@ -1084,7 +1136,7 @@ function blockEntries(
       shared
     ),
     ...advancedEntries(block, node, at.offersCustomCss),
-    // The Block style section, drawn above the Style tab's bar.
+    // The "Applied style" row, drawn under the Style tab's bar.
     ...blockStyleEntries(at.editor, at.library),
   ];
 }

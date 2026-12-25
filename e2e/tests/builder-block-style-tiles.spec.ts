@@ -1,12 +1,14 @@
 /**
- * The Style tab's "Block style" section, in the real editor.
+ * The Style tab's block style cards, in the real editor, opened from the
+ * "Applied style: <name> · Change" row under the editing bar.
  *
- * - "Edit block styles", under a Section's tiles, opens the Design panel on
- *   its Styles tab with Block styles' Section group opened, even folded, and
- *   brought into view with focus on its heading.
+ * - "Edit block styles", under a Section's tiles in the cards, opens the
+ *   Design panel on its Styles tab with Block styles' Section group opened,
+ *   even folded, and brought into view with focus on its heading.
  * - A value changed on a Section wearing Hero lands on that Section alone:
- *   another Section wearing Hero keeps Hero's look. The tiles and the
- *   editing bar keep their size through the choice and the change.
+ *   another Section wearing Hero keeps Hero's look. The row, the tiles and
+ *   the editing bar keep their size through the choice and the change; a
+ *   click on a tile closes the cards, and the row names the choice.
  *
  * Safe to write against: the suite owns its database, and the homepage is
  * emptied after each test.
@@ -23,6 +25,12 @@ import {
   openEditorWith,
   selection,
 } from "./canvas/editor-driver";
+import {
+  appliedStyleRow,
+  blockStyleCards,
+  blockStyleTiles,
+  openPanelMenu,
+} from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -55,11 +63,6 @@ function section(id: string, words: string, classes?: readonly string[]) {
 }
 
 const inspector = (page: Page) => page.getByTestId("inspector");
-// Exact: a control whose value comes from a block style names its group
-// after that source ("Text align Comes from Hero block style"), which a part
-// match would find as well.
-const tiles = (page: Page) =>
-  inspector(page).getByRole("radiogroup", { name: "Block style", exact: true });
 const bar = (page: Page) =>
   inspector(page).getByRole("region", { name: "What you're editing" });
 const designPanel = (page: Page) =>
@@ -73,7 +76,7 @@ async function styleTabOf(page: Page, id: string): Promise<void> {
   await inspector(page)
     .getByRole("tab", { name: "Style", exact: true })
     .click();
-  await expect(tiles(page)).toBeVisible();
+  await expect(appliedStyleRow(page)).toBeVisible();
 }
 
 /**
@@ -96,7 +99,7 @@ async function drawn(page: Page, id: string, property: string) {
   );
 }
 
-test.describe("the Block style section", () => {
+test.describe("the block style cards", () => {
   test.describe.configure({ timeout: 180_000 });
 
   test.beforeEach(async ({ page }) => {
@@ -131,7 +134,9 @@ test.describe("the Block style section", () => {
     await expect(group).toHaveCount(0);
 
     await styleTabOf(page, FIRST);
-    const line = inspector(page).locator(".nx-block-style__line");
+    // The line under the tiles, in the cards "Change" opens.
+    await blockStyleTiles(page);
+    const line = blockStyleCards(page).locator(".nx-block-style__line");
     await expect(line).toHaveText(
       "A block style for every Section. Edit block styles"
     );
@@ -157,24 +162,33 @@ test.describe("the Block style section", () => {
       FIRST
     );
     await styleTabOf(page, FIRST);
-    await inspector(page)
-      .getByRole("button", { name: "Panel options" })
-      .click();
+    await openPanelMenu(page);
     await page.getByRole("menuitem", { name: "Expand all" }).click();
     const start = {
-      tiles: await size(tiles(page)),
+      row: await size(appliedStyleRow(page)),
+      tiles: await size(await blockStyleTiles(page)),
       bar: await size(bar(page)),
     };
 
-    // Hero worn by this Section too.
-    await tiles(page).getByRole("radio", { name: /^Hero/ }).click();
-    await expect(
-      tiles(page).getByRole("radio", { name: /^Hero/ })
-    ).toHaveAttribute("aria-checked", "true");
-    expect(await size(tiles(page)), "the tiles after Hero").toEqual(
-      start.tiles
+    // Hero worn by this Section too. The click closes the cards, and the row
+    // names the choice.
+    await (await blockStyleTiles(page))
+      .getByRole("radio", { name: /^Hero/ })
+      .click();
+    await expect(blockStyleCards(page)).toHaveCount(0);
+    await expect(appliedStyleRow(page)).toContainText("Hero");
+    expect(await size(appliedStyleRow(page)), "the row after Hero").toEqual(
+      start.row
     );
     expect(await size(bar(page)), "the bar after Hero").toEqual(start.bar);
+    const afterHero = await blockStyleTiles(page);
+    await expect(
+      afterHero.getByRole("radio", { name: /^Hero/ })
+    ).toHaveAttribute("aria-checked", "true");
+    expect(await size(afterHero), "the tiles after Hero").toEqual(start.tiles);
+    // The cards closed again before the next edit.
+    await page.keyboard.press("Escape");
+    await expect(blockStyleCards(page)).toHaveCount(0);
     // The bar still says the edit goes to this block, on one line.
     await expect(
       bar(page).getByRole("button", { name: /^Editing: / })
@@ -191,14 +205,19 @@ test.describe("the Block style section", () => {
     expect(await drawn(page, FIRST, "min-height")).toBe(
       await drawn(page, SECOND, "min-height")
     );
-    expect(await size(tiles(page)), "the tiles after the change").toEqual(
-      start.tiles
-    );
+    expect(
+      await size(appliedStyleRow(page)),
+      "the row after the change"
+    ).toEqual(start.row);
     expect(await size(bar(page)), "the bar after the change").toEqual(
       start.bar
     );
+    const afterChange = await blockStyleTiles(page);
+    expect(await size(afterChange), "the tiles after the change").toEqual(
+      start.tiles
+    );
     await expect(
-      tiles(page).getByRole("radio", { name: /^Hero/ })
+      afterChange.getByRole("radio", { name: /^Hero/ })
     ).toHaveAttribute("aria-checked", "true");
   });
 });

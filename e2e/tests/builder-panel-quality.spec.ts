@@ -1,9 +1,10 @@
 /**
  * The block panel (the inspector) holds still, works by keyboard and fits.
  *
- * - **Keyboard order:** from the block card, Tab reaches the tab list once,
- *   then "Find a setting", "Set here" and "Panel options", then the tab's
- *   own controls. The tab panel is no stop of its own: its first control is.
+ * - **Keyboard order:** from "Find a setting" beside the block's name, Tab
+ *   reaches the block's ⋯ menu, then the tab list once, then the tab's own
+ *   controls; with the search row open, its field and "Set here" come
+ *   between the menu and the tab list. The tab panel is no stop of its own: its first control is.
  *   Shift+Tab walks the same stops back.
  * - **Nothing above moves:** setting a value marks it changed (its dot), and
  *   no control above or beside it moves.
@@ -129,9 +130,9 @@ async function focusedStop(page: Page): Promise<string> {
   return match === null ? first : `${match[1]} ${match[2] ?? ""}`.trim();
 }
 
-/** The first `count` stops Tab reaches from the block card's menu. */
+/** The first `count` stops Tab reaches from the panel's "Find a setting". */
 async function walkFromCard(page: Page, inspector: Locator, count: number) {
-  await inspector.getByRole("button", { name: /^Actions for / }).focus();
+  await inspector.getByRole("button", { name: "Find a setting" }).focus();
   const stops = [await focusedStop(page)];
   for (let step = 1; step < count; step++) {
     await page.keyboard.press("Tab");
@@ -315,24 +316,22 @@ test.describe("the block panel", () => {
 
   test.describe("keyboard order", () => {
     ownSeat(1);
-    test("walks card, tabs, find, only changed, panel options, then the tab's controls", async ({
+    test("walks find, the block's menu, tabs, then the tab's controls", async ({
       page,
     }) => {
       const inspector = await openHeading(page);
       for (const tab of TABS) {
         await chooseTab(inspector, tab);
-        const stops = await walkFromCard(page, inspector, 6);
-        expect(stops.slice(0, 5), `${tab}: the panel's head`).toEqual([
+        const stops = await walkFromCard(page, inspector, 4);
+        expect(stops.slice(0, 3), `${tab}: the panel's head`).toEqual([
+          "button Find a setting",
           "button Actions for Heading",
           `tab ${tab}`,
-          "searchbox Find a setting",
-          "button Set here",
-          "button Panel options",
         ]);
-        // The sixth stop is a control inside the tab shown: never the tab
+        // The fourth stop is a control inside the tab shown: never the tab
         // panel itself, and never a control outside the inspector, which a
         // walk skipping the tab's controls would reach instead.
-        expect(stops[5], `${tab}: the first control`).not.toMatch(/^tabpanel/);
+        expect(stops[3], `${tab}: the first control`).not.toMatch(/^tabpanel/);
         expect(
           await page.evaluate(() => {
             const focused = document.activeElement;
@@ -344,16 +343,27 @@ test.describe("the block panel", () => {
               panel.getAttribute("data-state") === "active"
             );
           }),
-          `${tab}: the sixth stop is inside the tab shown`
+          `${tab}: the fourth stop is inside the tab shown`
         ).toBe(true);
         // Shift+Tab walks the same stops back.
         const back = [await focusedStop(page)];
-        for (let step = 0; step < 5; step++) {
+        for (let step = 0; step < 3; step++) {
           await page.keyboard.press("Shift+Tab");
           back.push(await focusedStop(page));
         }
         expect(back.reverse(), `${tab}: Shift+Tab`).toEqual(stops);
       }
+      // With the search row open, its field and "Set here" sit between the
+      // menu and the tab list.
+      await inspector.getByRole("button", { name: "Find a setting" }).click();
+      const open = await walkFromCard(page, inspector, 5);
+      expect(open, "the head with the search row open").toEqual([
+        "button Find a setting",
+        "button Actions for Heading",
+        "searchbox Find a setting",
+        "button Set here",
+        `tab ${TABS[TABS.length - 1]}`,
+      ]);
     });
   });
 
@@ -364,7 +374,12 @@ test.describe("the block panel", () => {
     }) => {
       const inspector = await openHeading(page);
       await chooseTab(inspector, "Style");
-      for (const name of [/^Panel options$/, /^Editing: /, /^State: /]) {
+      for (const name of [
+        /^Actions for /,
+        /^Find a setting$/,
+        /^Editing: /,
+        /^State: /,
+      ]) {
         const opener = inspector.getByRole("button", { name });
         await opener.focus();
         await page.keyboard.press("Enter");

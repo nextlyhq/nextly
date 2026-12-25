@@ -30,11 +30,9 @@ import type {
   StyleStateBinding,
 } from "./inspector-panel-types";
 import { editedStyleState } from "./inspector-style-state";
-import { FirstSectionAbove } from "./panel-folds-context";
 import { stateLookLine } from "./style-inspector/editing-bar";
 import { FocalFrame } from "./style-inspector/focal-frame";
 import {
-  blockStyleTilesOf,
   RenderedSample,
   type BlockSample,
 } from "./style-inspector/look-tiles-view";
@@ -219,52 +217,47 @@ export function StyleTab({
         state={state}
         stateControl={stateControl}
       />
-      {/* The Block style section above the bar is the tab's first where it
-        is drawn, so the first section under the bar does not also open for
-        being first. */}
-      <FirstSectionAbove.Provider
-        value={blockStyleTilesOf(editor, shared.classLibrary) !== undefined}
-      >
-        <StateTinted state={state}>
-          {/* The picture the canvas draws, for the focal point aimed over it. */}
-          <FocalFrame.Provider
-            value={{
-              picture: rendered.picture,
-              position: rendered.picturePosition,
-            }}
-          >
-            {/* The sizes the block is drawn at, for a size field a variable
-                reaches (Site text's): shown as that size, never as its CSS. */}
-            <RenderedLengths.Provider value={rendered.lengths ?? NO_LENGTHS}>
-              {/* The site's class write, for "Create text style from this
-                  block" in the Text section's picker. */}
-              <TextStyleWrites.Provider value={shared.sharedStyles}>
-                <StyleInspectorPanel
-                  editor={editor}
-                  tokenMode={tokenMode}
-                  // The block card above says why a held block can't be changed.
-                  showReadOnlyReason={false}
-                  renderedTag={renderedTag}
-                  sideOrientation={sideOrientation}
-                  policy={policy}
-                  state={state}
-                  breakpoint={breakpoint}
-                  cascade={cascade}
-                  breakpoints={breakpoints}
-                  previewContainer={previewContainer}
-                  liveBreakpoints={liveBreakpoints}
-                  onJumpToBreakpoint={onJumpToBreakpoint}
-                  tokens={tokens}
-                  target={target}
-                  fonts={fonts}
-                  // The Text section's "Text style" picker lists from it.
-                  classLibrary={shared.classLibrary}
-                />
-              </TextStyleWrites.Provider>
-            </RenderedLengths.Provider>
-          </FocalFrame.Provider>
-        </StateTinted>
-      </FirstSectionAbove.Provider>
+      {/* The "Applied style" row the bar holds is a row, not a section, so
+        the first section under it opens first, as on a block with no row. */}
+      <StateTinted state={state}>
+        {/* The picture the canvas draws, for the focal point aimed over it. */}
+        <FocalFrame.Provider
+          value={{
+            picture: rendered.picture,
+            position: rendered.picturePosition,
+          }}
+        >
+          {/* The sizes the block is drawn at, for a size field a variable
+              reaches (Site text's): shown as that size, never as its CSS. */}
+          <RenderedLengths.Provider value={rendered.lengths ?? NO_LENGTHS}>
+            {/* The site's class write, for "Create text style from this
+                block" in the Text section's picker. */}
+            <TextStyleWrites.Provider value={shared.sharedStyles}>
+              <StyleInspectorPanel
+                editor={editor}
+                tokenMode={tokenMode}
+                // The block card above says why a held block can't be changed.
+                showReadOnlyReason={false}
+                renderedTag={renderedTag}
+                sideOrientation={sideOrientation}
+                policy={policy}
+                state={state}
+                breakpoint={breakpoint}
+                cascade={cascade}
+                breakpoints={breakpoints}
+                previewContainer={previewContainer}
+                liveBreakpoints={liveBreakpoints}
+                onJumpToBreakpoint={onJumpToBreakpoint}
+                tokens={tokens}
+                target={target}
+                fonts={fonts}
+                // The Text section's "Text style" picker lists from it.
+                classLibrary={shared.classLibrary}
+              />
+            </TextStyleWrites.Provider>
+          </RenderedLengths.Provider>
+        </FocalFrame.Provider>
+      </StateTinted>
     </>
   );
 }

@@ -249,7 +249,7 @@ describe("the tooltip on keyboard focus", () => {
 
 describe("Show CSS names", () => {
   function toggleCssNames(): void {
-    const options = screen.getByRole("button", { name: "Panel options" });
+    const options = screen.getByRole("button", { name: /^Actions for / });
     fireEvent.keyDown(options, { key: "Enter" });
     fireEvent.click(
       screen.getByRole("menuitemcheckbox", { name: "Show CSS names" })
@@ -286,7 +286,7 @@ describe("Show CSS names", () => {
 
   it("is off at first, and offered as an on and off item", () => {
     mount();
-    const options = screen.getByRole("button", { name: "Panel options" });
+    const options = screen.getByRole("button", { name: /^Actions for / });
     fireEvent.keyDown(options, { key: "Enter" });
     expect(
       screen
@@ -297,7 +297,7 @@ describe("Show CSS names", () => {
 
   it("is the menu's one switch for code: there is no For developers switch", () => {
     mount();
-    const options = screen.getByRole("button", { name: "Panel options" });
+    const options = screen.getByRole("button", { name: /^Actions for / });
     fireEvent.keyDown(options, { key: "Enter" });
     const menu = screen.getByRole("menu");
     expect(

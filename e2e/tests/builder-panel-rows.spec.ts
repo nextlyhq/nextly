@@ -483,9 +483,13 @@ test.describe("the block panel's rows", () => {
     for (const field of html) htmlEdges.add(await rightEdge(field));
     expect([...htmlEdges]).toHaveLength(1);
 
-    await inspector.getByRole("button", { name: "Panel options" }).click();
+    // The block's ⋯ menu: its own items, then the panel's three, every
+    // word starting at one edge.
+    await inspector.getByRole("button", { name: /^Actions for / }).click();
     const menu = page.getByRole("menu");
-    const starts = await menu.evaluate(element =>
+    // Each item's words and where they start, so the measure is known to
+    // hold the panel's three and not only the block's own items.
+    const items = await menu.evaluate(element =>
       [
         ...element.querySelectorAll(
           '[role="menuitem"], [role="menuitemcheckbox"]'
@@ -496,13 +500,22 @@ test.describe("the block panel's rows", () => {
             node.nodeType === Node.TEXT_NODE &&
             (node.textContent ?? "").trim() !== ""
         );
-        if (text === undefined) return Number.NaN;
+        if (text === undefined) return { words: "", start: Number.NaN };
         const range = document.createRange();
         range.selectNodeContents(text);
-        return Math.round(range.getBoundingClientRect().left);
+        return {
+          words: (text.textContent ?? "").trim(),
+          start: Math.round(range.getBoundingClientRect().left),
+        };
       })
     );
-    expect(starts).toHaveLength(3);
+    const words = items.map(item => item.words);
+    for (const panelItem of ["Expand all", "Collapse all", "Show CSS names"]) {
+      expect(words, `the menu measures ${panelItem}`).toContain(panelItem);
+    }
+    const starts = items.map(item => item.start);
+    expect(starts.length).toBeGreaterThan(3);
+    expect(starts.some(Number.isNaN)).toBe(false);
     expect(new Set(starts).size).toBe(1);
   });
 });

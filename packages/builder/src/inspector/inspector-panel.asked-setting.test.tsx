@@ -25,6 +25,7 @@ import {
 
 import type { SettingAsked } from "../store/editor-asks";
 import type { EditorState } from "../store/editor-state";
+import { findSettingField } from "./find-a-setting.fixture";
 import { InspectorPanel } from "./inspector-panel";
 
 beforeAll(() => {
@@ -144,7 +145,7 @@ describe("a setting asked for from a page check", () => {
 
   it("clears a search that would hide it", async () => {
     const { ask } = mount();
-    fireEvent.change(screen.getByRole("searchbox"), {
+    fireEvent.change(findSettingField(), {
       target: { value: "caption" },
     });
     ask({ id: "a", tab: "content", setting: "alt", seq: 1 });

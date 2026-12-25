@@ -11,6 +11,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { canvasBlock } from "./support/canvas-frame";
+import { openPanelMenu } from "./support/inspector-top";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -168,7 +169,7 @@ test("Show CSS names prints them under each label, and is kept across a reload",
   const field = minHeightField(page);
   await expect(field.locator(".nx-css-names")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Panel options" }).click();
+  await openPanelMenu(page);
   await page.getByRole("menuitemcheckbox", { name: "Show CSS names" }).click();
   await expect(field.locator(".nx-css-names")).toHaveText("min-height");
 

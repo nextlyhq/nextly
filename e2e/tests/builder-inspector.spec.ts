@@ -1,7 +1,7 @@
 /**
  * The inspector's anatomy, in the real editor.
  *
- * - Selecting a heading shows its card (icon, type, description, menu), three
+ * - Selecting a heading shows its card (icon, type, ⓘ with its description, menu), three
  *   tabs, and on Style a bar naming the target, the device and the state; the
  *   bar follows a change of device and of state.
  * - The Style tab orders its sections Layout to Effects and places each
@@ -25,6 +25,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { pressSave } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { openPanelSection } from "./support/builder-chrome";
+import { openPanelMenu } from "./support/inspector-top";
 import { LOCK } from "./support/locks";
 import { storedPageNodes } from "./support/stored-page";
 import { test } from "./support/test";
@@ -308,7 +309,7 @@ async function openSections(page: Page): Promise<string[]> {
 
 /**
  * The Style tab on the section block, settled, with every section collapsed
- * from the panel's options menu, since the tab's first section can start
+ * from the block's ⋯ menu, since the tab's first section can start
  * open: the headers then sit together in view, where a click can be aimed at
  * one.
  */
@@ -317,7 +318,7 @@ async function sectionStyleTab(page: Page): Promise<void> {
   await openBuilder(page, id);
   await select(page, SECTION, "corner");
   await page.getByRole("tab", { name: "Style" }).click();
-  await page.getByRole("button", { name: "Panel options" }).click();
+  await openPanelMenu(page);
   await page.getByRole("menuitem", { name: "Collapse all" }).click();
   await expect.poll(async () => (await openSections(page)).length).toBe(0);
   // The tab's own opening motion done, so the first click starts the only one.
@@ -357,7 +358,13 @@ test.describe("the inspector", () => {
 
     const card = page.locator("[data-block-card]");
     await expect(card.getByRole("heading", { level: 2 })).toHaveText("Heading");
-    await expect(card).toContainText("A title for a page or section.");
+    // The description sits behind the card's ⓘ, not on a line of its own.
+    await expect(card).not.toContainText("A title for a page or section.");
+    await card.getByRole("button", { name: "About this block" }).click();
+    const about = page.getByRole("dialog", { name: "About this block" });
+    await expect(about).toHaveText("A title for a page or section.");
+    await page.keyboard.press("Escape");
+    await expect(about).toHaveCount(0);
     await expect(card.locator(".nx-block-icon")).toBeVisible();
     await expect(
       card.getByRole("button", { name: "Actions for Heading" })

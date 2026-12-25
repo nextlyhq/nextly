@@ -263,7 +263,7 @@ describe("the panel's sections inside the shell", () => {
   it("opens and closes every section of the tab from the panel's options menu", () => {
     render(shellWith("section", memoryStore()));
     openTab("Style");
-    const options = screen.getByRole("button", { name: "Panel options" });
+    const options = screen.getByRole("button", { name: /^Actions for / });
 
     fireEvent.keyDown(options, { key: "Enter" });
     fireEvent.click(screen.getByRole("menuitem", { name: "Collapse all" }));
@@ -283,7 +283,7 @@ describe("the panel's sections inside the shell", () => {
     const view = render(shellWith("section", store));
     openTab("Style");
     // From every section closed, so each open below is the author's own.
-    fireEvent.keyDown(screen.getByRole("button", { name: "Panel options" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Actions for / }), {
       key: "Enter",
     });
     fireEvent.click(screen.getByRole("menuitem", { name: "Collapse all" }));
@@ -337,7 +337,7 @@ describe("the panel's sections inside the shell", () => {
     openTab("Advanced");
     // HTML starts closed on a Button, so its CSS id is hidden already.
     expect(screen.queryByRole("textbox", { name: "Anchor (ID)" })).toBe(null);
-    const options = screen.getByRole("button", { name: "Panel options" });
+    const options = screen.getByRole("button", { name: /^Actions for / });
     fireEvent.keyDown(options, { key: "Enter" });
     fireEvent.click(screen.getByRole("menuitem", { name: "Expand all" }));
     expect(screen.getByRole("textbox", { name: "Anchor (ID)" })).toBeDefined();

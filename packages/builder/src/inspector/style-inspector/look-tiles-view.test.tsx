@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 
 /**
- * The Style tab's "Block style" section, drawn for core blocks with the looks
- * they ship: first in the tab, one picture tile per style, the block's own
- * style marked as the default, the worn one chosen, and the line under the
- * tiles that says what a block style is and opens Design's Block styles at
- * the block's type.
+ * The Style tab's block style cards, drawn for core blocks with the looks
+ * they ship: one row under the editing bar naming the worn style, whose
+ * "Change" opens one picture tile per style, the block's own style marked as
+ * the default, the worn one chosen, and the line under the tiles that says
+ * what a block style is and opens Design's Block styles at the block's type.
  *
  * @module look-tiles-view.test
  */
@@ -18,9 +18,11 @@ import {
   type BlockDocument,
   type BlockNode,
   type NamedClass,
+  type PageEditKind,
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -38,14 +40,23 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../store/editor-state";
-import { CHOICE_WORDS } from "../../glossary/words";
+import { selectionDuplication } from "../../canvas/selection-ops";
+import { useEditorState, type EditorState } from "../../store/editor-state";
+import { CHOICE_WORDS, ROLE_RIGHT_WORDS } from "../../glossary/words";
+import { EditorAllowedEditsContext } from "../../rights/editor-rights";
+import { findSettingField, setHereButton } from "../find-a-setting.fixture";
 import { InspectorPanel } from "../inspector-panel";
 import {
   BuilderNoticeRegion,
   NoticeSinkProvider,
   useNoticeQueue,
 } from "../../shell/builder-notices";
+
+import {
+  blockStyleCards,
+  blockStyleTiles,
+  changeAppliedStyle,
+} from "./applied-style.fixture";
 
 beforeAll(() => {
   // Radix measures and scrolls; jsdom provides neither.
@@ -141,11 +152,13 @@ function mountStyle(
   return screen.getByRole("tabpanel", { name: "Style" });
 }
 
-const tiles = () => screen.getByRole("radiogroup", { name: "Block style" });
+/** The "Applied style" row of the Style tab, or null where none is drawn. */
+const appliedRow = (tab: HTMLElement): HTMLElement | null =>
+  tab.querySelector<HTMLElement>("[data-applied-style]");
 
 /** Each tile's name and tag, as the tile reads them. */
 const tileNames = (): string[] =>
-  within(tiles())
+  within(blockStyleTiles())
     .getAllByRole("radio")
     .map(
       radio => radio.querySelector(".nx-look-tile__name")?.textContent ?? ""
@@ -171,7 +184,9 @@ describe("a block style no longer offered", () => {
       </NoticeSinkProvider>
     );
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
-    const chosen = within(tiles()).getByRole("radio", { checked: true });
+    const chosen = within(blockStyleTiles()).getByRole("radio", {
+      checked: true,
+    });
     expect(chosen.querySelector(".nx-look-tile__tag")?.textContent).toBe(
       "Not offered"
     );
@@ -179,34 +194,119 @@ describe("a block style no longer offered", () => {
 });
 
 describe("the Block style section", () => {
-  it("is the Style tab's first section on a Section: Plain, marked the default, Hero and Dark", () => {
+  it("names the worn style in one row under the editing bar, whose Change opens Plain, marked the default, Hero and Dark", () => {
     const tab = mountStyle(nodeOf("core/section"));
-    expect(headings(tab)[0]).toBe("Block style");
-    // The tiles sit in the section, and the section is above the editing
-    // bar, which is above every other section.
-    const section = tab.querySelector('[data-section="block-style"]');
-    expect(section?.contains(tiles())).toBe(true);
+    const row = appliedRow(tab);
+    if (row === null) throw new Error("no Applied style row");
+    // Wearing no style is wearing the default, which the row names.
+    expect(row.textContent).toBe("Applied stylePlainChange");
+    // Under the bar, which applies to everything below it, and above every
+    // section; it is a row, not a section of its own.
     const bar = within(tab).getByRole("region", {
       name: "What you're editing",
     });
     expect(
-      section !== null &&
-        (section.compareDocumentPosition(bar) &
+      (bar.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !==
+        0
+    ).toBe(true);
+    const firstSection = tab.querySelector("[data-section]");
+    expect(
+      firstSection !== null &&
+        (row.compareDocumentPosition(firstSection) &
           Node.DOCUMENT_POSITION_FOLLOWING) !==
           0
     ).toBe(true);
+    expect(headings(tab)).not.toContain("Block style");
+    // The cards wait for Change.
+    expect(
+      screen.queryByRole("radiogroup", { name: "Block style" })
+    ).toBeNull();
+    // "Change" is named with the row's label and the style worn, its word
+    // first, and opens the cards as a dialog named for the row.
+    expect(
+      screen.getByRole("button", { name: "Change applied style: Plain" })
+    ).toBe(changeAppliedStyle());
+    expect(changeAppliedStyle().getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(changeAppliedStyle());
+    expect(changeAppliedStyle().getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("dialog", { name: "Applied style" })).toBe(
+      blockStyleCards()
+    );
     // A Section's looks: its own Plain, the Hero band, and the Dark band in
     // the site's own colors.
     expect(tileNames()).toEqual(["PlainDefault", "Hero", "Dark"]);
-    // Wearing no style is wearing the default.
     expect(
-      within(tiles()).getByRole("radio", { checked: true }).textContent
+      within(blockStyleTiles()).getByRole("radio", { checked: true })
+        .textContent
     ).toContain("Plain");
   });
 
+  it("draws a swatch of the worn style's ground before its name", () => {
+    const swatchOf = (classes?: string[]): string => {
+      const tab = mountStyle(nodeOf("core/section", classes));
+      const swatch = appliedRow(tab)?.querySelector<HTMLElement>(
+        ".nx-applied-style__swatch"
+      );
+      if (swatch === null || swatch === undefined) throw new Error("no swatch");
+      // A mark beside the words, not a word to read; before the name.
+      expect(swatch.getAttribute("aria-hidden")).toBe("true");
+      expect(swatch.nextElementSibling?.textContent).toBe(
+        classes === undefined ? "Plain" : "Dark"
+      );
+      const ground = swatch.style.backgroundColor;
+      cleanup();
+      return ground;
+    };
+    const plain = swatchOf();
+    const dark = swatchOf([lookId("core/section", "dark")]);
+    // Plain sets no ground of its own: the page's. Dark's is the site's text.
+    expect(plain).not.toBe("");
+    expect(dark).not.toBe("");
+    expect(dark).not.toBe(plain);
+  });
+
+  it("closes the cards on a click on a tile, and keeps them open for the keyboard", () => {
+    mountStyle(nodeOf("core/section"));
+    fireEvent.click(
+      within(blockStyleTiles()).getByRole("radio", { name: /^Hero/ }),
+      {
+        detail: 1,
+      }
+    );
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+    // An arrow key steps through the styles with the cards still open, so
+    // each can be seen on the canvas before the next.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(
+      screen.queryByRole("dialog", { name: "Applied style" })
+    ).not.toBeNull();
+  });
+
+  it("closes the cards on a click on the tile already chosen, and keeps them for its key", () => {
+    mountStyle(nodeOf("core/section"));
+    const plain = () =>
+      within(blockStyleTiles()).getByRole("radio", { name: /^Plain/ });
+    // Space on the worn tile changes nothing and keeps the cards open.
+    fireEvent.click(plain(), { detail: 0 });
+    expect(
+      screen.queryByRole("dialog", { name: "Applied style" })
+    ).not.toBeNull();
+    // A click on it confirms the style, and the cards close as on any tile.
+    fireEvent.click(plain(), { detail: 1 });
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+  });
+
   it("chooses the style a Section wears", () => {
-    mountStyle(nodeOf("core/section", [lookId("core/section", "hero")]));
-    const chosen = within(tiles()).getByRole("radio", { checked: true });
+    const tab = mountStyle(
+      nodeOf("core/section", [lookId("core/section", "hero")])
+    );
+    expect(appliedRow(tab)?.textContent).toBe("Applied styleHeroChange");
+    expect(changeAppliedStyle().getAttribute("aria-label")).toBe(
+      "Change applied style: Hero"
+    );
+    const chosen = within(blockStyleTiles()).getByRole("radio", {
+      checked: true,
+    });
     expect(chosen.querySelector(".nx-look-tile__name")?.textContent).toBe(
       "Hero"
     );
@@ -222,21 +322,21 @@ describe("the Block style section", () => {
       "Link style",
     ]);
     expect(
-      within(tiles())
+      within(blockStyleTiles())
         .getByRole("radio", { checked: true })
         .querySelector(".nx-look-tile__name")?.textContent
     ).toBe("Outline");
   });
 
   it("says what a block style is, under the tiles, by the block's own name", () => {
-    const tab = mountStyle(nodeOf("core/section"), () => {});
-    const line = tab.querySelector(".nx-block-style__line");
+    mountStyle(nodeOf("core/section"), () => {});
+    const line = blockStyleCards().querySelector(".nx-block-style__line");
     expect(line?.textContent).toBe(
       "A block style for every Section. Edit block styles"
     );
     // After the tiles, in the same section.
     expect(
-      (tiles().compareDocumentPosition(line as Node) &
+      (blockStyleTiles().compareDocumentPosition(line as Node) &
         Node.DOCUMENT_POSITION_FOLLOWING) !==
         0
     ).toBe(true);
@@ -244,27 +344,31 @@ describe("the Block style section", () => {
 
   it("opens the block's type in Design's Block styles from Edit block styles", () => {
     const onEdit = vi.fn();
-    const tab = mountStyle(nodeOf("core/button"), onEdit);
+    mountStyle(nodeOf("core/button"), onEdit);
     fireEvent.click(
-      within(tab).getByRole("button", { name: "Edit block styles" })
+      within(blockStyleCards()).getByRole("button", {
+        name: "Edit block styles",
+      })
     );
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(onEdit).toHaveBeenCalledWith("core/button");
   });
 
   it("offers no way to edit block styles where the host has none", () => {
-    const tab = mountStyle(nodeOf("core/section"));
+    mountStyle(nodeOf("core/section"));
     expect(
-      within(tab).queryByRole("button", { name: "Edit block styles" })
+      within(blockStyleCards()).queryByRole("button", {
+        name: "Edit block styles",
+      })
     ).toBeNull();
-    expect(tab.querySelector(".nx-block-style__line")?.textContent).toBe(
-      "A block style for every Section."
-    );
+    expect(
+      blockStyleCards().querySelector(".nx-block-style__line")?.textContent
+    ).toBe("A block style for every Section.");
   });
 
-  it("draws no section for a block whose type has no block styles", () => {
+  it("draws no row for a block whose type has no block styles", () => {
     const tab = mountStyle(nodeOf("core/spacer"));
-    expect(headings(tab)).not.toContain("Block style");
+    expect(appliedRow(tab)).toBeNull();
     expect(
       screen.queryByRole("radiogroup", { name: "Block style" })
     ).toBeNull();
@@ -283,44 +387,310 @@ function sectionOpen(tab: HTMLElement, label: string): boolean {
   return section.getAttribute("data-state") === "open";
 }
 
-describe("which section opens first", () => {
-  // With nothing remembered, only the tab's first section opens for being
-  // first: Block style, where it is drawn, and not the first under the bar.
-  it("opens Block style and leaves Layout closed on a Section", () => {
-    const tab = mountStyle(nodeOf("core/section"));
-    expect(headings(tab).slice(0, 2)).toEqual(["Block style", "Layout"]);
-    expect(sectionOpen(tab, "Block style")).toBe(true);
-    expect(sectionOpen(tab, "Layout")).toBe(false);
+describe("the cards and the selection", () => {
+  // Two Sections and a Spacer between them, which wears no block style, so
+  // its Style tab draws no row; one selected at a time, as a click on the
+  // canvas selects it, which the cards (outside the canvas's frame) never
+  // hear as a press outside them.
+  const twoSections = (selectedId: string, firstHero = false): EditorState => {
+    const of = (id: string, type: string, classes?: string[]): BlockNode => ({
+      ...nodeOf(type, classes),
+      id,
+    });
+    const editor = editorFor(of("first", "core/section"));
+    const nodes = [
+      of(
+        "first",
+        "core/section",
+        firstHero ? [lookId("core/section", "hero")] : undefined
+      ),
+      of("between", "core/spacer"),
+      of("second", "core/section"),
+    ];
+    const document = { ...editor.document, nodes } as BlockDocument;
+    return {
+      ...editor,
+      document,
+      selectedId,
+      selection: { ids: [selectedId], primary: selectedId },
+      applyAll: vi.fn(() => document),
+    } as unknown as EditorState;
+  };
+  const panel = (selectedId: string, firstHero = false): React.JSX.Element => (
+    <NoticeSinkProvider raise={() => {}}>
+      <InspectorPanel
+        editor={twoSections(selectedId, firstHero)}
+        classLibrary={LIBRARY}
+      />
+    </NoticeSinkProvider>
+  );
+  // A frame standing for the canvas, with a control in it.
+  const canvasFrame = (): {
+    frame: HTMLIFrameElement;
+    canvas: HTMLButtonElement;
+  } => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const canvas = frame.contentDocument?.createElement("button");
+    if (canvas === undefined) throw new Error("no frame");
+    frame.contentDocument?.body.append(canvas);
+    return { frame, canvas };
+  };
+  const cardsOpen = (): boolean =>
+    screen.queryByRole("dialog", { name: "Applied style" }) !== null;
+  // The popup hands focus back a task after it closes.
+  const settled = (): Promise<void> =>
+    act(async () => {
+      await new Promise(done => setTimeout(done, 0));
+    });
+
+  it("closes the cards when another block is selected, and keeps them closed on coming back", () => {
+    const { rerender } = render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    blockStyleCards();
+    expect(cardsOpen()).toBe(true);
+    rerender(panel("between"));
+    expect(cardsOpen()).toBe(false);
+    rerender(panel("first"));
+    expect(cardsOpen()).toBe(false);
   });
 
-  it("opens the first section under the bar where no Block style is drawn", () => {
+  it("leaves focus on the canvas when another block's selection closes the cards", async () => {
+    // The canvas is a frame of its own: focus going into it is never heard
+    // in the panel's document, so the cards stay open until the selection
+    // moves, and focus must stay where the click put it.
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    const canvas = frame.contentDocument?.createElement("button");
+    if (canvas === undefined) throw new Error("no frame");
+    frame.contentDocument?.body.append(canvas);
+    const { rerender } = render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    blockStyleCards();
+    act(() => canvas.focus());
+    // Focus is on the canvas: its frame in the panel's document, and the
+    // canvas's own element in the frame's.
+    const onCanvas = (): void => {
+      expect(document.activeElement).toBe(frame);
+      expect(frame.contentDocument?.activeElement).toBe(canvas);
+    };
+    onCanvas();
+    expect(cardsOpen()).toBe(true);
+    rerender(panel("second"));
+    await settled();
+    expect(cardsOpen()).toBe(false);
+    // Still there: not on Change, another control of the panel, or the page.
+    onCanvas();
+    frame.remove();
+  });
+
+  it("leaves focus on the canvas when a Section the filter hides is selected there", async () => {
+    // Set here on: the first Section wears Hero, so its row is kept; the
+    // second wears its own style, so its row is hidden. Focus is on the
+    // canvas, where the click put it, and is left there.
+    const { frame, canvas } = canvasFrame();
+    const { rerender } = render(panel("first", true));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.click(setHereButton());
+    blockStyleCards();
+    act(() => canvas.focus());
+    const onCanvas = (): void => {
+      expect(document.activeElement).toBe(frame);
+      expect(frame.contentDocument?.activeElement).toBe(canvas);
+    };
+    onCanvas();
+    expect(cardsOpen()).toBe(true);
+    rerender(panel("second", true));
+    await settled();
+    expect(cardsOpen()).toBe(false);
+    onCanvas();
+    frame.remove();
+  });
+
+  it("gives focus back to Change when the person closes the cards", async () => {
+    render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    fireEvent.keyDown(blockStyleCards(), { key: "Escape" });
+    await settled();
+    expect(cardsOpen()).toBe(false);
+    expect(document.activeElement).toBe(changeAppliedStyle());
+  });
+
+  it("closes the cards when another Section is selected, so they never act on it", () => {
+    const { rerender } = render(panel("first"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    blockStyleCards();
+    rerender(panel("second"));
+    expect(cardsOpen()).toBe(false);
+  });
+});
+
+describe("one undo for the cards", () => {
+  // A real editor, its history included, as the shell holds it.
+  let live: EditorState | undefined;
+  const now = (): EditorState => {
+    if (live === undefined) throw new Error("the editor is not drawn");
+    return live;
+  };
+  function Live(): React.JSX.Element {
+    const state = useEditorState({
+      initialDocument: {
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "page",
+        nodes: [nodeOf("core/section")],
+      } as BlockDocument,
+    });
+    live = state;
+    return (
+      <NoticeSinkProvider raise={() => {}}>
+        <InspectorPanel editor={state} classLibrary={LIBRARY} />
+      </NoticeSinkProvider>
+    );
+  }
+  const original = (): BlockNode | undefined =>
+    now().document.nodes.find(node => node.id === "a");
+
+  it("gives focus to Change when the block is duplicated from a focused card", async () => {
+    // Its key, with a tile focused: the copy is selected and the cards close
+    // with the focus still in them, which must not fall to the page.
+    render(<Live />);
+    act(() => now().select("a", "replace"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const hero = within(blockStyleTiles()).getByRole("radio", {
+      name: /^Hero/,
+    });
+    act(() => hero.focus());
+    act(() => {
+      const editor = now();
+      const plan = selectionDuplication(editor.document, editor.selection.ids);
+      if (plan === null) throw new Error("nothing to duplicate");
+      editor.applyAll(plan.ops);
+      const [copy] = plan.newIds;
+      if (copy !== undefined) editor.select(copy, "replace");
+    });
+    await act(async () => {
+      await new Promise(done => setTimeout(done, 0));
+    });
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(changeAppliedStyle());
+  });
+
+  it("takes back every style chosen while the cards were open with one Undo", () => {
+    render(<Live />);
+    act(() => now().select("a", "replace"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    // Hero, then Dark, from the keyboard, the cards open throughout.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(original()?.classes).toEqual([lookId("core/section", "dark")]);
+    fireEvent.click(changeAppliedStyle());
+
+    act(() => now().undo());
+    expect(original()?.classes).toBeUndefined();
+  });
+
+  it("keeps a duplicate made with the cards open an undo of its own", () => {
+    render(<Live />);
+    act(() => now().select("a", "replace"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    // With the cards open, Hero chosen from the keyboard.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(original()?.classes).toEqual([lookId("core/section", "hero")]);
+    // Then the block duplicated, as its key does it: the copy is selected.
+    act(() => {
+      const editor = now();
+      const plan = selectionDuplication(editor.document, editor.selection.ids);
+      if (plan === null) throw new Error("nothing to duplicate");
+      editor.applyAll(plan.ops);
+      const [copy] = plan.newIds;
+      if (copy !== undefined) editor.select(copy, "replace");
+    });
+    expect(now().document.nodes).toHaveLength(2);
+    // Then the cards closed, where they are still open.
+    if (screen.queryByRole("dialog", { name: "Applied style" }) !== null) {
+      fireEvent.click(changeAppliedStyle());
+    }
+
+    // The first Undo takes back the duplicate alone.
+    act(() => now().undo());
+    expect(now().document.nodes).toHaveLength(1);
+    expect(original()?.classes).toEqual([lookId("core/section", "hero")]);
+    // The second, the style.
+    act(() => now().undo());
+    expect(original()?.classes).toBeUndefined();
+  });
+});
+
+describe("which section opens first", () => {
+  // With nothing remembered, the tab's first section opens for being first:
+  // the "Applied style" row above it is a row, not a section, so on a
+  // Section that is Layout.
+  it("opens Layout, the first section under the row, on a Section", () => {
+    const tab = mountStyle(nodeOf("core/section"));
+    expect(headings(tab)[0]).toBe("Layout");
+    expect(sectionOpen(tab, "Layout")).toBe(true);
+  });
+
+  it("keeps Layout held for a role that may not change it, opened first", () => {
+    // Words and images and layout both out of the role's reach: a block's
+    // own Layout is held, saying why, as it was before the row moved up.
+    render(
+      <EditorAllowedEditsContext.Provider
+        value={new Set<PageEditKind>(["structure", "customValues", "code"])}
+      >
+        <NoticeSinkProvider raise={() => {}}>
+          <InspectorPanel
+            editor={editorFor(nodeOf("core/section"))}
+            classLibrary={LIBRARY}
+          />
+        </NoticeSinkProvider>
+      </EditorAllowedEditsContext.Provider>
+    );
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    const tab = screen.getByRole("tabpanel", { name: "Style" });
+    expect(appliedRow(tab)).not.toBeNull();
+    expect(headings(tab)[0]).toBe("Layout");
+    expect(sectionOpen(tab, "Layout")).toBe(true);
+    const layout = tab.querySelector('[data-section="layout"]');
+    expect(
+      layout?.querySelector(".nx-inspector__held-reason")?.textContent
+    ).toBe(ROLE_RIGHT_WORDS.content);
+    const controls = [
+      ...(layout?.querySelectorAll<HTMLElement>(
+        'button[role="combobox"], [role="radio"], input'
+      ) ?? []),
+    ];
+    expect(controls.length).toBeGreaterThan(0);
+    for (const control of controls) {
+      expect(control.matches(":disabled")).toBe(true);
+    }
+  });
+
+  it("opens the first section under the bar where no row is drawn", () => {
     const tab = mountStyle(nodeOf("core/heading"));
+    expect(appliedRow(tab)).toBeNull();
     const first = headings(tab)[0];
-    expect(first).not.toBe("Block style");
     expect(sectionOpen(tab, first ?? "")).toBe(true);
   });
 });
 
-describe("the Block style section while the panel is filtered", () => {
-  /** The section, or null when the filter hides it. */
+describe("the Applied style row while the panel is filtered", () => {
+  /** The row, or null when the filter hides it. */
   const shownSection = (tab: HTMLElement): Element | null => {
-    const section = tab.querySelector('[data-section="block-style"]');
-    return section === null || section.closest("[hidden]") !== null
-      ? null
-      : section;
+    const row = appliedRow(tab);
+    return row === null || row.closest("[hidden]") !== null ? null : row;
+  };
+  const setHere = (): void => {
+    fireEvent.click(setHereButton());
   };
   const find = (words: string): void => {
-    fireEvent.change(
-      screen.getByRole("searchbox", { name: "Find a setting" }),
-      {
-        target: { value: words },
-      }
-    );
+    fireEvent.change(findSettingField(), { target: { value: words } });
   };
 
   it("is found by its name and by a style's name", () => {
     const tab = mountStyle(nodeOf("core/section"));
-    find("block style");
+    find("applied style");
     expect(shownSection(tab)).not.toBeNull();
     find("hero");
     expect(shownSection(tab)).not.toBeNull();
@@ -333,53 +703,37 @@ describe("the Block style section while the panel is filtered", () => {
     const tab = mountStyle(
       nodeOf("core/section", [lookId("core/section", "hero")])
     );
-    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+    setHere();
     expect(shownSection(tab)).not.toBeNull();
     expect(
-      within(tiles()).getByRole("radio", { checked: true }).textContent
+      within(blockStyleTiles()).getByRole("radio", { checked: true })
+        .textContent
     ).toContain("Hero");
   });
 
-  it("folds apart from the sections under the bar, after Collapse all", () => {
-    // Hero worn and an opacity of the block's own: Set here keeps Block
-    // style and Effects, the two lists the tab draws.
+  it("stays in view after Collapse all, which folds only the sections", () => {
+    // Hero worn and an opacity of the block's own: Set here keeps the row
+    // and Effects.
     const tab = mountStyle(
       nodeOf("core/section", [lookId("core/section", "hero")], {
         base: { base: { opacity: 0.5 } },
       })
     );
-    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+    setHere();
     const state = (key: string) =>
       tab.querySelector(`[data-section="${key}"]`)?.getAttribute("data-state");
-    expect(state("block-style")).toBe("open");
     expect(state("effects")).toBe("open");
-    fireEvent.keyDown(screen.getByRole("button", { name: "Panel options" }), {
+    fireEvent.keyDown(screen.getByRole("button", { name: /^Actions for / }), {
       key: "Enter",
     });
     fireEvent.click(screen.getByRole("menuitem", { name: "Collapse all" }));
-    expect(state("block-style")).toBe("closed");
     expect(state("effects")).toBe("closed");
-    // Opening Block style opens it alone; Effects stays as the menu left it.
-    const trigger = tab.querySelector<HTMLElement>(
-      '[data-section="block-style"] [data-slot="accordion-trigger"]'
-    );
-    if (trigger === null) throw new Error("no Block style heading");
-    fireEvent.click(trigger);
-    expect(state("block-style")).toBe("open");
-    expect(state("effects")).toBe("closed");
-    // And back: closing Effects' neighbour list leaves Block style open.
-    const effects = tab.querySelector<HTMLElement>(
-      '[data-section="effects"] [data-slot="accordion-trigger"]'
-    );
-    if (effects === null) throw new Error("no Effects heading");
-    fireEvent.click(effects);
-    expect(state("effects")).toBe("open");
-    expect(state("block-style")).toBe("open");
+    expect(shownSection(tab)?.textContent).toBe("Applied styleHeroChange");
   });
 
   it("goes under Set here while the block wears its own style", () => {
     const tab = mountStyle(nodeOf("core/section"));
-    fireEvent.click(screen.getByRole("button", { name: "Set here" }));
+    setHere();
     expect(shownSection(tab)).toBeNull();
   });
 });
@@ -393,7 +747,9 @@ describe("a block style the block can't take", () => {
       (_, index) => `c-${index}`
     );
     mountStyle(nodeOf("core/section", full), undefined, raise);
-    fireEvent.click(within(tiles()).getByRole("radio", { name: /^Hero/ }));
+    fireEvent.click(
+      within(blockStyleTiles()).getByRole("radio", { name: /^Hero/ })
+    );
     expect(raise).toHaveBeenCalledWith(
       "Hero could not be applied to this block: it already wears as many styles as a block can."
     );
@@ -434,7 +790,7 @@ function mountOverCanvas(
 /** Each tile's sample of its block, by the tile's style name. */
 function samples(): Map<string, HTMLElement> {
   return new Map(
-    within(tiles())
+    within(blockStyleTiles())
       .getAllByRole("radio")
       .map(radio => {
         const name =
@@ -457,19 +813,21 @@ function sampleOf(name: string): HTMLElement {
 }
 
 /**
- * The section as the inspector test per block reads it: first in the Style
+ * The cards as the inspector test per block reads them: the row in the Style
  * tab, one tile per block style in order, and "Edit block styles" under them.
  */
-function expectBlockStylesFirst(tab: HTMLElement, names: string[]): void {
-  expect(headings(tab)[0]).toBe("Block style");
+function expectBlockStyleCards(tab: HTMLElement, names: string[]): void {
+  expect(appliedRow(tab)).not.toBeNull();
   expect(tileNames()).toEqual(names);
   expect(
-    within(tab).getByRole("button", { name: "Edit block styles" })
+    within(blockStyleCards()).getByRole("button", { name: "Edit block styles" })
   ).toBeTruthy();
 }
 
 describe("an Image's block styles, drawn as that Image", () => {
   afterEach(() => {
+    // The panel first, whose open cards sit in a portal of the body.
+    cleanup();
     document.body.innerHTML = "";
   });
 
@@ -478,7 +836,7 @@ describe("an Image's block styles, drawn as that Image", () => {
       withProps(nodeOf("core/image"), { src: "/media/harbour.jpg" }),
       '<figure data-nx-node="a"><img src="/media/harbour.jpg" alt=""></figure>'
     );
-    expectBlockStylesFirst(tab, ["SquareDefault", "Rounded", "Circle"]);
+    expectBlockStyleCards(tab, ["SquareDefault", "Rounded", "Circle"]);
     // The picture the canvas shows, in every tile: not a swatch.
     for (const sample of samples().values()) {
       expect(sample.getAttribute("data-kind")).toBe("image");
@@ -533,7 +891,7 @@ describe("a Quote's block styles, drawn as that Quote", () => {
       withProps(nodeOf("core/quote"), { text: "Well begun is half done." }),
       () => {}
     );
-    expectBlockStylesFirst(tab, ["LineDefault", "Plain", "Large"]);
+    expectBlockStyleCards(tab, ["LineDefault", "Plain", "Large"]);
     for (const sample of samples().values()) {
       expect(sample.getAttribute("data-kind")).toBe("quote");
       expect(sample.textContent).toBe("Well begun is half done.");
@@ -572,7 +930,7 @@ describe("a Quote's block styles, drawn as that Quote", () => {
 describe("a Section's block styles, drawn as a section band", () => {
   it("shows Plain, Hero and Dark as a band of the page in each style", () => {
     const tab = mountStyle(nodeOf("core/section"), () => {});
-    expectBlockStylesFirst(tab, ["PlainDefault", "Hero", "Dark"]);
+    expectBlockStyleCards(tab, ["PlainDefault", "Hero", "Dark"]);
     for (const sample of samples().values()) {
       expect(sample.getAttribute("data-kind")).toBe("band");
       // A band holding a heading and its lines, not a word standing in.
@@ -611,12 +969,17 @@ describe("the Style tab's words", () => {
       for (const classes of [undefined, [lookId(type, worn)]]) {
         cleanup();
         const tab = mountStyle(nodeOf(type, classes), () => {});
-        const words = tab.textContent ?? "";
-        expect(words).toContain("Block style");
+        const open = blockStyleCards();
+        const words = `${tab.textContent ?? ""} ${open.textContent ?? ""}`;
+        expect(words).toContain("Applied style");
+        expect(words).toContain("A block style for every");
         expect(words).not.toMatch(/\bLooks?\b/i);
         expect(words).not.toMatch(/\bClasses\b/i);
         // Nor in what a reader hears for each control, or a tooltip says.
-        const names = [...tab.querySelectorAll("[aria-label], [title]")].map(
+        const names = [
+          ...tab.querySelectorAll("[aria-label], [title]"),
+          ...open.querySelectorAll("[aria-label], [title]"),
+        ].map(
           each =>
             `${each.getAttribute("aria-label") ?? ""} ${each.getAttribute("title") ?? ""}`
         );
@@ -685,7 +1048,7 @@ describe("a block style changed from the keyboard", () => {
   }
 
   const tile = (name: string) =>
-    within(tiles()).getByRole("radio", { name: new RegExp(name) });
+    within(blockStyleTiles()).getByRole("radio", { name: new RegExp(name) });
   // The shell's notices, apart from the panel's own spoken status line.
   const notice = (): HTMLElement => {
     const region = document.querySelector<HTMLElement>(".nx-notices");
@@ -721,8 +1084,8 @@ describe("a block style changed from the keyboard", () => {
 
   it("says so with an arrow key, and Undo goes back past every step held", () => {
     const onApply = mountWithNotices(nodeOf("core/button"));
-    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
-    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
     expect(notice().textContent).toContain("Style changed to Outline ·");
 
     undo();
@@ -731,6 +1094,57 @@ describe("a block style changed from the keyboard", () => {
       { kind: "update", id: "a", patch: {}, unset: ["classes"] },
     ]);
     expect(tile("Primary").getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("moves focus to the next control when Set here hides the row a key emptied", async () => {
+    mountWithNotices(nodeOf("core/section", [lookId("core/section", "hero")]));
+    fireEvent.click(setHereButton());
+    blockStyleCards();
+    const plain = tile("Plain");
+    act(() => plain.focus());
+    fireEvent.click(plain, { detail: 0 });
+    // The popup hands focus on a task after it closes.
+    await act(async () => {
+      await new Promise(done => setTimeout(done, 0));
+    });
+    const focused = document.activeElement as HTMLElement | null;
+    expect(focused).not.toBe(document.body);
+    expect(focused?.isConnected).toBe(true);
+    // A control still drawn in the panel, not the hidden row's Change.
+    expect(focused?.closest("[hidden]")).toBeNull();
+    expect(focused?.closest(".nx-inspector")).not.toBeNull();
+  });
+
+  it("starts a new run each time the cards open, so Undo goes back to the style they opened on", () => {
+    const onApply = mountWithNotices(nodeOf("core/button"));
+    // Primary to Secondary from the keyboard, then the cards closed.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    fireEvent.click(changeAppliedStyle());
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
+    // Opened again on Secondary, a key steps on to Outline.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(notice().textContent).toContain("Style changed to Outline ·");
+
+    undo();
+
+    expect(onApply).toHaveBeenLastCalledWith([
+      {
+        kind: "update",
+        id: "a",
+        patch: { classes: [lookId("core/button", "secondary")] },
+      },
+    ]);
+  });
+
+  it("closes the cards when a key chooses the default under Set here", () => {
+    // Hero worn, so Set here keeps the row; the default chosen from the
+    // keyboard leaves the block nothing of its own, so the row goes, and the
+    // cards, drawn outside it, go with it rather than stay open without it.
+    mountWithNotices(nodeOf("core/section", [lookId("core/section", "hero")]));
+    fireEvent.click(setHereButton());
+    blockStyleCards();
+    fireEvent.click(tile("Plain"), { detail: 0 });
+    expect(screen.queryByRole("dialog", { name: "Applied style" })).toBeNull();
   });
 
   it("goes when a click chooses after it, so its Undo can't overwrite that choice", () => {
@@ -751,7 +1165,7 @@ describe("a block style changed from the keyboard", () => {
     // A click on the tile already worn confirms it.
     fireEvent.click(tile("Secondary"), { detail: 1 });
     expect(notice().textContent).toBe("");
-    fireEvent.keyDown(tiles(), { key: "ArrowRight" });
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
     expect(notice().textContent).toContain("Style changed to Outline ·");
 
     undo();
