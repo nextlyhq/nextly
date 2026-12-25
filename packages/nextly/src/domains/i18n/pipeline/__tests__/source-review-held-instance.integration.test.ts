@@ -146,8 +146,14 @@ async function replacedWhileHeld(
       ? JSON.parse(held.snapshot)
       : held?.snapshot
   ) as { box: { card: Record<string, unknown> } };
-  expect(snapshot.box.card[b]).toEqual({ words: bText });
-  expect(Object.values(snapshot.box.card)).toContainEqual({ words: aText });
+  expect(snapshot.box.card[b]).toEqual({
+    _componentType: "card",
+    words: bText,
+  });
+  expect(Object.values(snapshot.box.card)).toContainEqual({
+    _componentType: "card",
+    words: aText,
+  });
   return { kind: "collection", slug: "review_pages", id: String(created.id) };
 }
 

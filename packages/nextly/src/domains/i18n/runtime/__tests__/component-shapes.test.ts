@@ -96,9 +96,16 @@ describe("the shapes of a document's top-level component fields", () => {
       kind: "repeater",
       texts: [],
       inner: {
-        seo: { kind: "group", texts: ["metaTitle"], inner: {}, inPlace: true },
+        seo: {
+          kind: "group",
+          texts: ["metaTitle"],
+          inner: {},
+          inPlace: true,
+          offers: ["seo"],
+        },
       },
       fieldGroup: true,
+      offers: ["card"],
     });
   });
 
@@ -113,9 +120,16 @@ describe("the shapes of a document's top-level component fields", () => {
       kind: "group",
       texts: [],
       inner: {
-        seo: { kind: "group", texts: ["metaTitle"], inner: {}, inPlace: true },
+        seo: {
+          kind: "group",
+          texts: ["metaTitle"],
+          inner: {},
+          inPlace: true,
+          offers: ["seo"],
+        },
       },
       inPlace: true,
+      offers: ["plain_card"],
     });
   });
 });

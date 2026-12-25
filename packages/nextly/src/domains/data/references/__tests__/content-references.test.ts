@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import type { FieldConfig } from "../../../../collections/fields/types";
 import { ALL_FIELD_TYPES } from "../../../../collections/fields/types";
 import { currentFieldGroupTypeKey } from "../../../field-groups/storage/field-group-type-key";
+import { UNPLACED } from "../../../i18n/shared-structure";
 import type { FieldGroupSchemas } from "../../../media/usage/media-references";
 import {
   listContentReferences,
@@ -1089,5 +1090,115 @@ describe("review cases, round six", () => {
         },
       },
     });
+  });
+});
+
+describe("text laid on nothing", () => {
+  const link = (name: string, relationTo: string) =>
+    f({ type: "relationship", name, relationTo });
+  const box = (...fields: FieldConfig[]) =>
+    f({ type: "group", name: "box", fields });
+  const body = f({ type: "richText", name: "body" });
+  const lead = f({ type: "component", name: "lead", components: ["group-0"] });
+  // The map moves what a value becomes on again, so a second move would show.
+  const onward = new Map([
+    [A, NEW_A],
+    [NEW_A, NEW_C],
+  ]);
+  const moves = {
+    ids: new Map([
+      ["pages", onward],
+      ["people", new Map([[A, NEW_B]])],
+      ["teams", onward],
+      ["files", new Map([[B, NEW_B]])],
+    ]),
+    addresses: new Map([
+      ["/uploads/a.png", "/uploads/b.png"],
+      ["/uploads/b.png", "/uploads/c.png"],
+    ]),
+  };
+  /** As a value under a name no field has is read: each string moved, wherever it is. */
+  const unnamedKeys = (value: unknown): unknown =>
+    JSON.parse(JSON.stringify(value), (_key, each: unknown) =>
+      typeof each === "string"
+        ? (moves.addresses.get(each) ?? onward.get(each) ?? each)
+        : each
+    );
+  /** `kept` once moved, read by a field group for each of `groups`, in turn. */
+  const moved = (groups: FieldConfig[][], kept: Record<string, unknown>) => {
+    const fieldGroupSchemas: FieldGroupSchemas = new Map(
+      groups.map((fields, index) => [`group-${index}`, { fields }])
+    );
+    const next = rewriteContentReferences(
+      [lead],
+      { lead: { [C]: { [UNPLACED]: kept } } },
+      moves,
+      { translationOverlay: true, fieldGroupSchemas, unnamedKeys }
+    ) as { lead: Record<string, Record<string, unknown>> };
+    return next.lead[C][UNPLACED];
+  };
+
+  it.each<[string, FieldConfig[], string]>([
+    [
+      "stays where two targets move it differently",
+      [link("at", "pages"), link("at", "people")],
+      A,
+    ],
+    [
+      "moves where two targets move it alike",
+      [link("at", "pages"), link("at", "teams")],
+      NEW_A,
+    ],
+    [
+      "moves where one target alone moves it",
+      [link("at", "files"), link("at", "pages")],
+      NEW_A,
+    ],
+    [
+      "moves by the target alone where the other has a plain text there",
+      [link("at", "pages"), f({ type: "text", name: "at" })],
+      NEW_A,
+    ],
+    [
+      "stays where no target moves it",
+      [link("at", "files"), link("at", "files")],
+      A,
+    ],
+  ])("%s, whichever field group is read first", (_what, fields, at) => {
+    for (const order of [fields, [...fields].reverse()]) {
+      const groups = order.map(field => [field]);
+      expect(moved(groups, { at: A })).toEqual({ at });
+      // Beside it, in a list or in a container's JSON text, each part is judged by itself.
+      const inside = order.map(field => [box(field, link("own", "files"))]);
+      expect(moved(inside, { box: JSON.stringify({ at: A, own: B }) })).toEqual(
+        {
+          box: JSON.stringify({ at, own: NEW_B }),
+        }
+      );
+    }
+  });
+
+  it("moves an address once, its query kept, whatever a target beside it does", () => {
+    const text = (src: string) => ({ root: { children: [{ src }] } });
+    const groups = ["pages", "people"].map(to => [box(link("at", to), body)]);
+    for (const query of ["", "?v=1", "#page=2"]) {
+      expect(
+        moved(groups, { box: { at: A, body: text(`/uploads/a.png${query}`) } })
+      ).toEqual({ box: { at: A, body: text(`/uploads/b.png${query}`) } });
+    }
+  });
+
+  it("moves once under a name no field group has a field for", () => {
+    const groups = [[link("at", "pages")], [body]];
+    expect(moved(groups, { gone: "/uploads/a.png", at: A })).toEqual({
+      gone: "/uploads/b.png",
+      at: NEW_A,
+    });
+  });
+
+  it("is kept as it is stored where nothing in it moves", () => {
+    const kept = { box: '{ "at" :  "' + A + '" }' };
+    const groups = ["pages", "people"].map(to => [box(link("at", to))]);
+    expect(moved(groups, kept)).toEqual(kept);
   });
 });

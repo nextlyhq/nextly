@@ -133,6 +133,8 @@ const CHANGES_GLOBAL_SINGLETONS = [
  * entry for it.
  */
 const KEEPS_MODULE_STATE = [
+  // Reads the configured plugins a process starts with, before any file published a configuration.
+  "src/domains/schema/extension/__tests__/active-configured-plugins.test.ts",
   // Registers a baseline in the module-local Map in `comparison-baselines.ts`.
   "src/domains/versions/__tests__/comparison-baselines.test.ts",
   // Failed with an internal error in place of CONFLICT after other files in
