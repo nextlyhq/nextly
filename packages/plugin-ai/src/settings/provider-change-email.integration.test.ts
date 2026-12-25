@@ -9,9 +9,10 @@
  *   a provider re-addressed emails again; the same change seen again (the
  *   provider taken out, then put back at the same address) is a duplicate,
  *   with no email.
+ * - Where core could not queue the emails, a later start sends them, once.
  * - On a local or staging start, and on production while the site is held
- *   (a copy started under another project), nothing is sent, where the same
- *   site on the live deploy just sent: the skips are the environment's.
+ *   (a copy started under another project), nothing is compared, recorded or
+ *   sent, and production's own next start still tells the owner.
  *
  * What is watched is core's answer to each call, read by wrapping the
  * context's `notify` around core's own, and the emails the provider got.
@@ -114,14 +115,11 @@ let started: PluginContext | undefined;
 
 /**
  * The AI package, its context's `notify` wrapped so each answer core gives
- * is kept: every other part of the context is the one core made. With
- * `failing`, core is never reached and the answer is the one it gives where it
- * could not send.
+ * is kept: every other part of the context is the one core made.
  */
 function watched(
   providers: AIProviderOptions[],
-  answers: SuperAdminEmailResult[],
-  failing: boolean
+  answers: SuperAdminEmailResult[]
 ): PluginDefinition {
   const plugin = aiPlugin({ providers });
   return {
@@ -134,9 +132,7 @@ function watched(
           ? undefined
           : {
               superAdmins: async input => {
-                const answer: SuperAdminEmailResult = failing
-                  ? { status: "unavailable" }
-                  : await core.superAdmins(input);
+                const answer = await core.superAdmins(input);
                 answers.push(answer);
                 return answer;
               },
@@ -172,14 +168,13 @@ async function changeRows(t: TestNextly): Promise<number> {
  * Start the site on its database file with `providers` under `environment`,
  * and wait for the start's comparison to finish: until `answers` has
  * `expectAnswers` answers, or, where none is expected, until the change's
- * row is written.
+ * row is written. With "nothing", neither may come.
  */
 async function start(
   url: string,
   providers: AIProviderOptions[],
   environment: Environment,
-  expectAnswers: number,
-  failing = false
+  expectAnswers: number | "nothing"
 ): Promise<SuperAdminEmailResult[]> {
   await site?.destroy();
   site = undefined;
@@ -195,11 +190,15 @@ async function start(
     .catch(() => 0);
   site = await createTestNextly({
     adapter: adapter as never,
-    plugins: [mailer, watched(providers, answers, failing)],
+    plugins: [mailer, watched(providers, answers)],
     seedPublic: true,
   });
   const t = site;
-  if (expectAnswers > 0) {
+  if (expectAnswers === "nothing") {
+    // Given time for a comparison that must not be made.
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+    expect(await changeRows(t)).toBe(rowsBefore);
+  } else if (expectAnswers > 0) {
     await vi.waitFor(() => expect(answers).toHaveLength(expectAnswers), {
       timeout: 20_000,
     });
@@ -210,6 +209,17 @@ async function start(
     );
   }
   return answers;
+}
+
+/** Runs `statement` on the site's database file, on a connection of its own. */
+async function onDatabase(url: string, statement: string): Promise<void> {
+  const adapter = createSqliteAdapter({ url });
+  await adapter.connect();
+  try {
+    await adapter.executeQuery(statement);
+  } finally {
+    await adapter.disconnect();
+  }
 }
 
 /**
@@ -239,7 +249,7 @@ async function newSite(): Promise<string> {
   await adapter.connect();
   site = await createTestNextly({
     adapter: adapter as never,
-    plugins: [mailer, watched([OPENAI], answers, false)],
+    plugins: [mailer, watched([OPENAI], answers)],
     seedPublic: true,
   });
   await site.nextly.users.create({
@@ -279,13 +289,20 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
   "the owners' email when the config's AI providers change, on a real start",
   () => {
     it(
-      "emails the owner at a later start where the email could not be sent, once, and says it is about an earlier one",
+      "emails the owner at a later start where the emails could not be queued, once",
       async () => {
         const url = await newSite();
-        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1, true)).toEqual([
+        // Core counts the email and holds its key, then its transaction
+        // fails: the row written with the emails is refused.
+        await onDatabase(
+          url,
+          "CREATE TRIGGER no_rows BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT, 'down'); END"
+        );
+        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
           { status: "unavailable" },
         ]);
         expect(sent).toEqual([]);
+        await onDatabase(url, "DROP TRIGGER no_rows");
 
         // A later start with the same providers: nothing changed since, and
         // the owner is still owed the email.
@@ -296,7 +313,6 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
         await vi.waitFor(() => expect(sent).toHaveLength(1));
         expect(recipients()).toEqual([OWNER]);
         expect(sent[0].text).toContain("Added: mistral (mistral)");
-        expect(sent[0].text).toContain("at an earlier start");
 
         // Settled: the next change is told on its own, once.
         expect(await start(url, [OPENAI, MISTRAL, GOOGLE], LIVE, 1)).toEqual([
@@ -357,16 +373,15 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
     );
 
     it.each([
-      ["a local start", { NEXTLY_ENV: "local" }, "not-production"],
-      ["a staging start", { NEXTLY_ENV: "staging" }, "not-production"],
+      ["a local start", { NEXTLY_ENV: "local" }],
+      ["a staging start", { NEXTLY_ENV: "staging" }],
       [
         "a held start: a copy started as production under another project",
         { ...LIVE, VERCEL_PROJECT_ID: "prj_copy" },
-        "held",
       ],
     ] as const)(
-      "sends nothing on %s, where production just sent",
-      async (_name, environment, reason) => {
+      "compares, records and sends nothing on %s, and production's next start tells the owner",
+      async (_name, environment) => {
         const url = await newSite();
         // The control: the same site on the live deploy sends for a change,
         // so the skip below is the environment's.
@@ -375,12 +390,18 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
         ]);
         await vi.waitFor(() => expect(sent).toHaveLength(1));
 
+        // Nothing asked of core, and no change recorded or taken as seen.
         expect(
-          await start(url, [OPENAI, MISTRAL, GOOGLE], environment, 1)
-        ).toEqual([{ status: "skipped", reason }]);
-        // Given time to arrive, nothing more did.
-        await new Promise(resolve => setTimeout(resolve, 500));
+          await start(url, [OPENAI, MISTRAL, GOOGLE], environment, "nothing")
+        ).toEqual([]);
         expect(sent).toHaveLength(1);
+
+        // So production's own start, with the same providers, still tells.
+        expect(await start(url, [OPENAI, MISTRAL, GOOGLE], LIVE, 1)).toEqual([
+          { status: "queued", recipients: 1 },
+        ]);
+        await vi.waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].text).toContain("Added: google (google)");
       },
       SLOW
     );

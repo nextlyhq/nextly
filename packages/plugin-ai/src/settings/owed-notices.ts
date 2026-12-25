@@ -7,7 +7,8 @@ import type { ProviderChange, SeenSet } from "./provider-changes";
  * the start that recorded the change until core has answered it.
  *
  * A notice is a row of the AI settings beside the providers the starts saw,
- * so it outlives the process that owes it. Its key names the change's
+ * kept in the transaction that claims its change (`seenSetStore`), so it
+ * outlives the process that owes it. Its key names the change's
  * generation and how often it was tried, `provider-notice:000000000002:01`:
  * taking a try moves the row to the next key in one update, so of several
  * starts at once exactly one takes it. Any answer but "unavailable" settles
@@ -43,14 +44,10 @@ export interface OwedNotice {
 export interface OwedNoticeStore {
   /** Every notice still owed, oldest change first. */
   all(): Promise<OwedNotice[]>;
-  /** Keeps a notice as owed. */
-  owe(notice: OwedNotice): Promise<void>;
   /** Takes one more try of `notice` at `at`: the notice as taken, or null where another start took it. */
   take(notice: OwedNotice, at: number): Promise<OwedNotice | null>;
   /** Removes `notice` as it stands: true for the one start that removed it. */
   settle(notice: OwedNotice): Promise<boolean>;
-  /** Removes the notice of a change that was not recorded. */
-  forget(generation: number): Promise<void>;
 }
 
 /** The settings key a notice is kept under: fixed widths, so they sort in order. */

@@ -59,17 +59,11 @@ function listed(providers: readonly NamedProvider[]): string {
 /**
  * The email's words: which providers were added, re-addressed and removed,
  * by id and kind, as the change's activity row names them. Provider ids are
- * lowercase letters, digits and dashes, so no name reads as a link. With
- * `earlier`, for an email an earlier start could not send, it says so.
+ * lowercase letters, digits and dashes, so no name reads as a link.
  */
-export function providerChangeEmailBody(
-  change: ProviderChange,
-  earlier = false
-): string {
+export function providerChangeEmailBody(change: ProviderChange): string {
   return [
-    earlier
-      ? "The AI providers named in nextly.config.ts changed at an earlier start. This email could not be sent then."
-      : "The AI providers named in nextly.config.ts changed at the latest start.",
+    "The AI providers named in nextly.config.ts changed since this site last recorded them.",
     "",
     `Added: ${listed(change.added)}`,
     `Address changed: ${listed(change.readdressed)}`,
@@ -112,21 +106,19 @@ function expected(result: SuperAdminEmailResult): boolean {
  * never does, and a result that means the email should have gone and didn't
  * (refused by the limit, invalid, or core unavailable) is logged as a
  * warning, by its status and reason or problem, never the email's words.
- * Unavailable is the one a later start tries again (`sendOwedNotices`), which
- * asks with `earlier`.
+ * Unavailable is the one a later start tries again (`sendOwedNotices`).
  */
 export async function sendProviderChangeEmail(
   ctx: PluginContext,
   change: ProviderChange,
-  now: SeenSet,
-  earlier = false
+  now: SeenSet
 ): Promise<SuperAdminEmailResult> {
   // Present whenever the plugin declares the email, as it always does; read
   // defensively, as a missing one is reported, not thrown.
   const result: SuperAdminEmailResult = (await ctx.notify?.superAdmins({
     event: PROVIDER_CHANGE_EMAIL,
     subject: SUBJECT,
-    body: providerChangeEmailBody(change, earlier),
+    body: providerChangeEmailBody(change),
     dedupeKey: providerChangeDedupeKey(change, now),
     adminPath: ADMIN_PATH,
   })) ?? { status: "unavailable" };

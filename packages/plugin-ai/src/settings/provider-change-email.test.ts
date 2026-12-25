@@ -108,21 +108,11 @@ describe("asking core to email the owners", () => {
     expect(asked[0].body).toContain("Added: mistral (mistral)");
     expect(asked[0].body).toContain("Address changed: none");
     expect(asked[0].body).toContain("Removed: none");
+    // True however long ago the site last recorded them, and at a later try.
+    expect(asked[0].body).toContain(
+      "changed since this site last recorded them"
+    );
     expect(warn).not.toHaveBeenCalled();
-  });
-
-  it("says so where an earlier start could not send it, with the same key, so the change is still emailed once", async () => {
-    const { change, now } = changed([OPENAI], [OPENAI, MISTRAL]);
-    const { ctx, asked } = contextAnswering({
-      status: "queued",
-      recipients: 1,
-    });
-    await sendProviderChangeEmail(ctx, change, now);
-    await sendProviderChangeEmail(ctx, change, now, true);
-    expect(asked[0].body).toContain("changed at the latest start");
-    expect(asked[1].body).toContain("changed at an earlier start");
-    expect(asked[1].body).toContain("Added: mistral (mistral)");
-    expect(asked[1].dedupeKey).toBe(asked[0].dedupeKey);
   });
 
   it("names a re-addressed provider, never its address, any part of it, or its hash", async () => {

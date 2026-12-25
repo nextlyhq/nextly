@@ -52,13 +52,22 @@ export interface ProviderChange {
 export interface SeenSetStore {
   /** The newest generation and its set, or null before the first. */
   latest(): Promise<{ generation: number; set: SeenSet } | null>;
-  /** Adds `generation` if no start has: true for the start that added it. */
-  claim(generation: number, set: SeenSet): Promise<boolean>;
+  /**
+   * Adds `generation` if no start has: true for the start that added it. With
+   * `owed`, the notice the owners are owed of its change is kept in the same
+   * transaction, so no change is claimed whose notice could be lost.
+   */
+  claim(
+    generation: number,
+    set: SeenSet,
+    owed?: { change: ProviderChange; at: number }
+  ): Promise<boolean>;
   /** Removes generations older than `generation`, best-effort. */
   prune(generation: number): Promise<void>;
   /**
-   * Removes `generation` itself: the claim given back by a start that
-   * couldn't record its change, so the next start claims it again.
+   * Removes `generation` itself, and the notice owed of its change: the claim
+   * given back by a start that couldn't record it, so the next start claims
+   * it again.
    */
   release(generation: number): Promise<void>;
 }
@@ -130,22 +139,16 @@ function sameSet(a: SeenSet, b: SeenSet): boolean {
 export interface ProviderChangeDeps {
   /** Writes the change's activity row. */
   record(change: ProviderChange): Promise<void>;
-  /**
-   * Keeps the change as one the site's owners are owed a notice of, before it
-   * is recorded, only where it adds a provider or changes an address; with
-   * the set the change led to (its address hashes name the change). It is
-   * sent apart from this (`sendOwedNotices`).
-   */
-  owe(generation: number, change: ProviderChange, now: SeenSet): Promise<void>;
-  /** Takes back what `owe` kept for a change that could not be recorded. */
-  forget(generation: number): Promise<void>;
+  /** The time now, in milliseconds since 1970. */
+  clock(): number;
 }
 
 /**
  * Notices a change of the config's providers since the last start, and has
  * the one start that claims it record it: an activity row always, and a
- * notice owed to the owners where content may now go somewhere new. The first
- * start of all only keeps what it saw.
+ * notice owed to the owners where content may now go somewhere new, which is
+ * sent apart from this (`sendOwedNotices`). The first start of all only keeps
+ * what it saw.
  */
 export async function noticeProviderChanges(
   store: SeenSetStore,
@@ -160,7 +163,15 @@ export async function noticeProviderChanges(
   }
   if (sameSet(latest.set, now)) return "unchanged";
   const generation = latest.generation + 1;
-  if (!(await store.claim(generation, now))) return "recorded-elsewhere";
+  const change = changeBetween(latest.set, now);
+  // Only where content may now go somewhere it did not before.
+  const tells = change.added.length > 0 || change.readdressed.length > 0;
+  const claimed = await store.claim(
+    generation,
+    now,
+    tells ? { change, at: deps.clock() } : undefined
+  );
+  if (!claimed) return "recorded-elsewhere";
   // Claimed after others had moved past it and pruned it (a slow start): the
   // change it would record is theirs, already recorded. Given back.
   const newest = await store.latest();
@@ -168,17 +179,12 @@ export async function noticeProviderChanges(
     await store.release(generation);
     return "recorded-elsewhere";
   }
-  const change = changeBetween(latest.set, now);
   try {
-    if (change.added.length > 0 || change.readdressed.length > 0) {
-      await deps.owe(generation, change, now);
-    }
     await deps.record(change);
   } catch (error) {
     // Claimed but not recorded: give the claim back, or every later start
     // would find this set already seen and the change would never be
     // recorded. The failure itself is the caller's to report.
-    await deps.forget(generation);
     await store.release(generation);
     throw error;
   }

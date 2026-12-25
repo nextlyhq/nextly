@@ -32,7 +32,10 @@ const START = Date.parse("2026-12-25T00:00:00Z");
 const MINUTE = 60_000;
 
 /** Notices kept in memory by key, each step taking a turn as a database's does. */
-function memoryStore(): OwedNoticeStore & { keys: () => string[] } {
+function memoryStore(): OwedNoticeStore & {
+  keys: () => string[];
+  owe: (notice: OwedNotice) => void;
+} {
   const rows = new Map<string, OwedNotice>();
   const keyOf = (notice: OwedNotice) =>
     noticeKey(notice.generation, notice.tries);
@@ -41,7 +44,6 @@ function memoryStore(): OwedNoticeStore & { keys: () => string[] } {
     all: () => Promise.resolve([...rows.values()]),
     owe: notice => {
       rows.set(keyOf(notice), notice);
-      return Promise.resolve();
     },
     take: async (notice, at) => {
       await Promise.resolve();
@@ -51,17 +53,12 @@ function memoryStore(): OwedNoticeStore & { keys: () => string[] } {
       return taken;
     },
     settle: notice => Promise.resolve(rows.delete(keyOf(notice))),
-    forget: generation => {
-      for (const [key, row] of rows)
-        if (row.generation === generation) rows.delete(key);
-      return Promise.resolve();
-    },
   };
 }
 
-async function owing(generation = 2) {
+function owing(generation = 2) {
   const store = memoryStore();
-  await store.owe({
+  store.owe({
     generation,
     tries: 0,
     triedAt: START,
@@ -98,14 +95,14 @@ describe("a notice owed to the owners", () => {
     [{ status: "refused", reason: "rate-limited", retryAfterMs: 1000 }],
     [{ status: "invalid", problem: "body-has-link" }],
   ] as const)("is settled by %o: no later start sends it", async result => {
-    const store = await owing();
+    const store = owing();
     expect((await startAt(store, 0, result)).send).toHaveBeenCalledTimes(1);
     expect(store.keys()).toEqual([]);
     expect((await startAt(store, 600, QUEUED)).send).not.toHaveBeenCalled();
   });
 
   it("stays owed while the answer is unavailable, and a later start sends it with the change it is about", async () => {
-    const store = await owing();
+    const store = owing();
     await startAt(store, 0, UNAVAILABLE);
     expect(store.keys()).toEqual([noticeKey(2, 1)]);
 
@@ -121,7 +118,7 @@ describe("a notice owed to the owners", () => {
   });
 
   it("is sent by one start alone when several start at once", async () => {
-    const store = await owing();
+    const store = owing();
     const starts = await Promise.all(
       [1, 2, 3, 4].map(() => startAt(store, 0, QUEUED))
     );
@@ -131,7 +128,7 @@ describe("a notice owed to the owners", () => {
   });
 
   it("is left alone while another start may still be sending it, and tried again when that one never finished", async () => {
-    const store = await owing();
+    const store = owing();
     // A start took it and its process ended before the answer came.
     const [notice] = await store.all();
     await store.take(notice, START);
@@ -140,8 +137,8 @@ describe("a notice owed to the owners", () => {
   });
 
   it("stays owed when the send throws, and the notices after it are still sent", async () => {
-    const store = await owing(2);
-    await store.owe({
+    const store = owing(2);
+    store.owe({
       generation: 3,
       tries: 0,
       triedAt: START,
@@ -162,7 +159,7 @@ describe("a notice owed to the owners", () => {
   });
 
   it("waits longer before each try, and is given up after the last, said once", async () => {
-    const store = await owing();
+    const store = owing();
     let minutes = 0;
     let tries = 0;
     let gaveUp = 0;
@@ -179,7 +176,7 @@ describe("a notice owed to the owners", () => {
 
   it("is given up, said once, where the process ended during the last try", async () => {
     const store = memoryStore();
-    await store.owe({
+    store.owe({
       generation: 2,
       tries: MOST_TRIES,
       triedAt: START,

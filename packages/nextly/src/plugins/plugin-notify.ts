@@ -152,6 +152,8 @@ function siteSuperAdminEmailDeps(
     },
     reserve: async (plugin, event, perDay, dedupeKey) =>
       (await limits()).reserve(plugin, event, perDay, dedupeKey),
+    sent: async (plugin, event, dedupeKey) =>
+      (await limits()).sent(plugin, event, dedupeKey),
     release: async reservation => (await limits()).release(reservation),
     storeShared,
     transaction: work => adapter().transaction(work),

@@ -1,5 +1,5 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { and, asc, desc, eq, like, lt } from "@nextlyhq/plugin-sdk/db";
+import { and, asc, desc, eq, like, lt, or } from "@nextlyhq/plugin-sdk/db";
 
 import { settings } from "../schema/tables";
 
@@ -55,14 +55,32 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
       if (generation === null || !isSeenSet(row.value)) return null;
       return { generation, set: row.value };
     },
-    claim: async (generation, set) => {
+    claim: async (generation, set, owed) => {
       try {
-        await db.insert(settings, {
-          key: generationKey(generation),
-          value: set,
-          updatedBy: null,
+        return await db.transaction(async tx => {
+          // Looked for first, so a start that finds it taken ends in a commit:
+          // on SQLite's one connection a rollback would also undo what
+          // another flow wrote meanwhile. Elsewhere two starts can both pass
+          // this, and the key's uniqueness decides.
+          const taken = await tx
+            .select(settings)
+            .where(eq(table.key, generationKey(generation)))
+            .first();
+          if (taken !== null) return false;
+          await tx.insert(settings, {
+            key: generationKey(generation),
+            value: set,
+            updatedBy: null,
+          });
+          if (owed === undefined) return true;
+          const { change, at } = owed;
+          await tx.insert(settings, {
+            key: noticeKey(generation, 0),
+            value: { triedAt: at, change, now: set } satisfies NoticeValue,
+            updatedBy: null,
+          });
+          return true;
         });
-        return true;
       } catch (error) {
         // Another start added it first, under the settings' unique key: told
         // apart from any other failure by reading the key back, which works
@@ -76,7 +94,12 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
       }
     },
     release: async generation => {
-      await db.delete(settings).where(eq(table.key, generationKey(generation)));
+      // Its notice's key whatever its tries: up to the tries' digits.
+      const notice = noticeKey(generation, 0).slice(0, -2);
+      const its = eq(table.key, generationKey(generation));
+      await db
+        .delete(settings)
+        .where(or(its, like(table.key, `${notice}%`)) ?? its);
     },
     prune: async generation => {
       const older = lt(table.key, generationKey(generation));
@@ -119,11 +142,6 @@ export function owedNoticeStore(db: PluginContext["db"]): OwedNoticeStore {
     tries,
   }: Pick<OwedNotice, "generation" | "tries">) =>
     eq(table.key, noticeKey(generation, tries));
-  const valueOf = ({ triedAt, change, now }: OwedNotice): NoticeValue => ({
-    triedAt,
-    change,
-    now,
-  });
   return {
     all: async () => {
       const rows = await db
@@ -138,28 +156,20 @@ export function owedNoticeStore(db: PluginContext["db"]): OwedNoticeStore {
           : [{ ...named, ...row.value }];
       });
     },
-    owe: async notice => {
-      await db.insert(settings, {
-        key: noticeKey(notice.generation, notice.tries),
-        value: valueOf(notice),
-        updatedBy: null,
-      });
-    },
     take: async (notice, triedAt) => {
       const taken = { ...notice, tries: notice.tries + 1, triedAt };
       const moved = await db
         .update(settings, {
           key: noticeKey(taken.generation, taken.tries),
-          value: valueOf(taken),
+          value: {
+            triedAt,
+            change: notice.change,
+            now: notice.now,
+          } satisfies NoticeValue,
         })
         .where(at(notice));
       return moved > 0 ? taken : null;
     },
     settle: async notice => (await db.delete(settings).where(at(notice))) > 0,
-    forget: async generation => {
-      // Its key whatever its tries: the generation's, up to the tries' digits.
-      const key = noticeKey(generation, 0).slice(0, -2);
-      await db.delete(settings).where(like(table.key, `${key}%`));
-    },
   };
 }

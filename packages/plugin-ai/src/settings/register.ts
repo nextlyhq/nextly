@@ -1,6 +1,7 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 
 import { AI_PLUGIN_NAME } from "../name";
+import type { ResolvedOptions } from "../options";
 import type { FolderRegister } from "../plugin-builder";
 
 import { PROVIDER_CHANGE_AUDIT, providerChangeMetadata } from "./audit";
@@ -13,12 +14,12 @@ import { noticeProviderChanges, type ProviderChange } from "./provider-changes";
 import { owedNoticeStore, seenSetStore } from "./store";
 
 /**
- * Changes the config makes to the AI settings between starts: at each start,
- * the providers are compared with those the last start saw, and the one start
- * that claims a change writes its activity row (which providers were added,
- * re-addressed or removed, by name and kind, never an address or a key), and
- * where a provider was added or re-addressed, owes the site's owners an email
- * about it, asked of core (`provider-change-email.ts`). A start sends every
+ * Changes the config makes to the AI settings between starts: at each
+ * production start, the providers are compared with those the last one saw,
+ * and the one start that claims a change writes its activity row (which
+ * providers were added, re-addressed or removed, by name and kind, never an
+ * address or a key), and where a provider was added or re-addressed, owes the
+ * site's owners an email about it, asked of core (`provider-change-email.ts`). A start sends every
  * email still owed, so one that could not be sent is tried again
  * (`owed-notices.ts`).
  *
@@ -31,45 +32,51 @@ export const registerSettings: FolderRegister = (builder, runtime) => {
     superAdminEmails: [PROVIDER_CHANGE_EMAIL],
   });
   builder.onInit(ctx => {
-    // Inside the promises, so even a store that can't be built is caught.
-    const notice = async () => {
-      const notices = owedNoticeStore(ctx.db);
-      await noticeProviderChanges(seenSetStore(ctx.db), runtime.options, {
-        record: change => recordChange(ctx, change),
-        owe: (generation, change, now) =>
-          notices.owe({
-            generation,
-            tries: 0,
-            triedAt: Date.now(),
-            change,
-            now,
-          }),
-        forget: generation => notices.forget(generation),
-      });
-    };
-    void notice()
-      .catch((error: unknown) => {
-        ctx.logger.warn(
-          `${AI_PLUGIN_NAME}: the providers in the config couldn't be compared with the last start's.`,
-          { reason: "ai-provider-changes-unread", error: String(error) }
-        );
-      })
-      // Whatever came of the comparison: what an earlier start owes is owed.
-      .then(() => sendOwed(ctx))
-      .catch((error: unknown) => {
-        ctx.logger.warn(
-          `${AI_PLUGIN_NAME}: the emails owed to the site's owners couldn't be read or kept.`,
-          { reason: "ai-provider-change-emails-unread", error: String(error) }
-        );
-      });
+    void noticeAtStart(ctx, runtime.options);
   });
 };
+
+/**
+ * Compares the providers and sends what the owners are owed, on a production
+ * start that is not held. Any other start, a preview or a copy on
+ * production's database among them, reads and writes nothing here: the change
+ * it saw would be taken as seen, and production's own start would find none.
+ */
+async function noticeAtStart(
+  ctx: PluginContext,
+  options: ResolvedOptions
+): Promise<void> {
+  let production = false;
+  try {
+    const { environment, held } = await ctx.site.read();
+    production = environment === "production" && !held;
+    if (!production) return;
+    await noticeProviderChanges(seenSetStore(ctx.db), options, {
+      record: change => recordChange(ctx, change),
+      clock: () => Date.now(),
+    });
+  } catch (error) {
+    ctx.logger.warn(
+      `${AI_PLUGIN_NAME}: the providers in the config couldn't be compared with the last start's.`,
+      { reason: "ai-provider-changes-unread", error: String(error) }
+    );
+  }
+  if (!production) return;
+  // Whatever came of the comparison: what an earlier start owes is owed.
+  try {
+    await sendOwed(ctx);
+  } catch (error) {
+    ctx.logger.warn(
+      `${AI_PLUGIN_NAME}: the emails owed to the site's owners couldn't be read or kept.`,
+      { reason: "ai-provider-change-emails-unread", error: String(error) }
+    );
+  }
+}
 
 /** Sends the owners' emails still owed, the one this start owes among them. */
 function sendOwed(ctx: PluginContext): Promise<void> {
   return sendOwedNotices(owedNoticeStore(ctx.db), {
-    send: ({ change, now, tries }) =>
-      sendProviderChangeEmail(ctx, change, now, tries > 1),
+    send: ({ change, now }) => sendProviderChangeEmail(ctx, change, now),
     gaveUp: ({ tries }) => {
       ctx.logger.error(
         `${AI_PLUGIN_NAME}: gave up emailing the site's owners that the AI providers changed. The change is in the Activity log.`,

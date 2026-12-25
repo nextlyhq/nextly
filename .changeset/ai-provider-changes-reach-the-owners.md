@@ -29,8 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The AI plugin compares the providers in `nextly.config.ts` with those the last start saw on every database, whatever order the database sorts text in: each change is recorded in the activity log once, and the site's owners are emailed once where a provider was added or its address changed.
-
-An email that could not be sent stays owed, and a later start sends it. It is tried up to 10 times, each wait twice the one before, starting at a minute, then given up with one line in the log.
-
-The first start on this version compares with the providers the site last recorded, so where the providers changed since, the owners get one email that names everything that changed.
+A production start of the AI plugin compares the providers in `nextly.config.ts` with those the site last recorded, on every database: a change is recorded once, and where a provider was added or its address changed, the site's owners get one email that names everything that changed since. If that email can't be handed over for sending, a later production start tries again, and a plugin's `dedupeKey` for an owners' email counts as sent only once its emails are queued.

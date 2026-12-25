@@ -409,19 +409,26 @@ for (const dialect of getConfiguredTestDialects()) {
       });
     });
 
-    it("admits one of two calls made at once with the same dedupe key, and the other spends nothing", async () => {
+    it("sends for one of two calls made at once with the same dedupe key, and the other spends nothing", async () => {
       sent.length = 0;
       const before = await rows();
       const results = await Promise.all([
         send("generation-3"),
         send("generation-3"),
       ]);
-      expect(results).toEqual(
-        expect.arrayContaining([
-          { status: "queued", recipients: 2 },
-          { status: "skipped", reason: "duplicate" },
-        ])
-      );
+      expect(results.filter(({ status }) => status === "queued")).toEqual([
+        { status: "queued", recipients: 2 },
+      ]);
+      // The other is told to ask again where the first had not sent it yet.
+      const other = results.find(({ status }) => status !== "queued");
+      expect([
+        { status: "unavailable" },
+        { status: "skipped", reason: "duplicate" },
+      ]).toContainEqual(other);
+      expect(await send("generation-3")).toEqual({
+        status: "skipped",
+        reason: "duplicate",
+      });
       expect(await addedSince(before)).toHaveLength(1);
       await vi.waitFor(() => expect(sent).toHaveLength(2));
     });

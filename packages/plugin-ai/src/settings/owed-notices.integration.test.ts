@@ -21,6 +21,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { resolveOptions, type AIProviderOptions } from "../options";
 import { aiPlugin } from "../plugin";
+import { settings } from "../schema/tables";
 
 import { PROVIDER_CHANGE_AUDIT } from "./audit";
 import { noticeKey, type OwedNotice } from "./owed-notices";
@@ -28,7 +29,20 @@ import { seenSetOf } from "./provider-changes";
 import { owedNoticeStore, seenSetStore } from "./store";
 
 const SLOW = 180_000;
+
+/** The site as a production start reads it. */
+const PRODUCTION = {
+  read: () => Promise.resolve({ environment: "production", held: false }),
+};
 const START = Date.parse("2026-12-25T00:00:00Z");
+
+/** Has a start claim `generation`, whose change the owners are owed a notice of. */
+async function claimed(db: PluginContext["db"], generation: number) {
+  const { change, now, triedAt } = owedFor(generation);
+  expect(
+    await seenSetStore(db).claim(generation, now, { change, at: triedAt })
+  ).toBe(true);
+}
 
 const owedFor = (generation: number): OwedNotice => ({
   generation,
@@ -58,8 +72,10 @@ describe.each(getConfiguredTestDialects())(
           {
             ...plugin,
             init: async (made: PluginContext) => {
-              ctx = made;
-              await plugin.init?.(made);
+              ctx = Object.create(made, {
+                site: { value: PRODUCTION },
+              }) as PluginContext;
+              await plugin.init?.(ctx);
             },
           },
         ],
@@ -101,21 +117,37 @@ describe.each(getConfiguredTestDialects())(
       await store.claim(own.generation, own.set);
     });
 
-    it("reads each back as it was kept, oldest change first, and settles one once", async () => {
+    it("reads each notice back as it was kept with its change, oldest first, and settles one once", async () => {
       const store = owedNoticeStore(ctx.db);
-      await store.owe(owedFor(12));
-      await store.owe(owedFor(3));
+      await claimed(ctx.db, 12);
+      await claimed(ctx.db, 3);
       expect(await store.all()).toEqual([owedFor(3), owedFor(12)]);
 
       expect(await store.settle(owedFor(3))).toBe(true);
       expect(await store.settle(owedFor(3))).toBe(false);
       expect(await store.settle(owedFor(12))).toBe(true);
       expect(await store.all()).toEqual([]);
+      for (const generation of [3, 12]) {
+        await seenSetStore(ctx.db).release(generation);
+      }
+    });
+
+    it("keeps a claim and its notice together, or neither", async () => {
+      const seen = seenSetStore(ctx.db);
+      const { change, now } = owedFor(2);
+      // A notice is there already, so keeping this claim's own fails: the
+      // claim made just before it, in the same transaction, must go too.
+      const kept = { key: noticeKey(2, 0), value: {}, updatedBy: null };
+      await ctx.db.insert(settings, kept);
+      await expect(seen.claim(2, now, { change, at: START })).rejects.toThrow();
+      await seen.release(2);
+      expect(await seen.claim(2, now, { change, at: START })).toBe(true);
+      await seen.release(2);
     });
 
     it("gives one try to one start alone, however many ask at once", async () => {
       const store = owedNoticeStore(ctx.db);
-      await store.owe(owedFor(2));
+      await claimed(ctx.db, 2);
 
       const taken = await Promise.all(
         Array.from({ length: 6 }, () => store.take(owedFor(2), START + 1_000))
@@ -124,23 +156,23 @@ describe.each(getConfiguredTestDialects())(
       const once = { ...owedFor(2), tries: 1, triedAt: START + 1_000 };
       expect(taken.filter(each => each !== null)).toEqual([once]);
       expect(await store.all()).toEqual([once]);
-      expect(await store.settle(once)).toBe(true);
+      await seenSetStore(ctx.db).release(2);
     });
 
-    it("forgets one change's notice, whatever its tries, and nothing beside it", async () => {
+    it("gives a change back with its notice, whatever its tries, and nothing beside it", async () => {
       const store = owedNoticeStore(ctx.db);
-      const seen = await seenSetStore(ctx.db).latest();
-      for (const generation of [4, 5, 6]) await store.owe(owedFor(generation));
+      const seen = seenSetStore(ctx.db);
+      for (const generation of [4, 5, 6]) await claimed(ctx.db, generation);
       await store.take(owedFor(5), START);
 
-      await store.forget(5);
+      await seen.release(5);
 
       expect(
         (await store.all()).map(each => noticeKey(each.generation, each.tries))
       ).toEqual([noticeKey(4, 0), noticeKey(6, 0)]);
-      expect(await seenSetStore(ctx.db).latest()).toEqual(seen);
-      await store.forget(4);
-      await store.forget(6);
+      expect(await seen.claim(4, { providers: [] })).toBe(false);
+      expect(await seen.claim(5, { providers: [] })).toBe(true);
+      for (const generation of [4, 5, 6]) await seen.release(generation);
     });
 
     /**
@@ -162,7 +194,10 @@ describe.each(getConfiguredTestDialects())(
       await Promise.all(
         Array.from({ length: servers }, () =>
           aiPlugin({ providers }).init?.(
-            Object.create(ctx, { notify: { value: notify } }) as PluginContext
+            Object.create(ctx, {
+              notify: { value: notify },
+              site: { value: PRODUCTION },
+            }) as PluginContext
           )
         )
       );
