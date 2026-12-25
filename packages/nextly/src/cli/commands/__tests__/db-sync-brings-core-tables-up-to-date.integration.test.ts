@@ -29,6 +29,7 @@ import {
   expectColumnsOfOthersKept,
   laterOnesMissing,
   limitedAccess,
+  quoted,
   setBack,
   writeColumnsOfOthers,
   writeEarlierRows,
@@ -224,6 +225,57 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
       expect((await earlierKey(beside)).row).toMatchObject({
         key_prefix: null,
       });
+    },
+    3 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "exits 1 with the reason alone where no table or column is left out",
+    async () => {
+      await sync();
+      // A unique index of the core schema gone, and two rows that share its key.
+      const keys = quoted(beside, "api_keys");
+      const index = quoted(beside, "api_keys_key_hash_unique");
+      await beside.executeQuery(
+        dialect === "mysql"
+          ? `DROP INDEX ${index} ON ${keys}`
+          : `DROP INDEX ${index}`
+      );
+      const now = dialect === "sqlite" ? "1" : "CURRENT_TIMESTAMP";
+      await beside.executeQuery(
+        `INSERT INTO ${keys} (id, name, key_hash, key_prefix, token_type, user_id, created_at, updated_at)
+         SELECT 'twin', name, key_hash, key_prefix, token_type, user_id, ${now}, ${now} FROM ${keys} WHERE id = 'earlier-key'`
+      );
+
+      const run = await sync();
+
+      expect(run.status, run.all).toBe(1);
+      expect(run.stderr).toMatch(
+        /✗[^]*(unique|duplicate)[^]*CORE_TABLES_NOT_RECONCILED/i
+      );
+      expect(run.stderr).not.toContain("Not up to date");
+      expect(run.stdout).not.toContain("completed");
+    },
+    3 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "puts a missing field-group registry back under its site's name, and settles",
+    async () => {
+      await beside.executeQuery(
+        `DROP TABLE ${quoted(beside, "dynamic_field_groups")}`
+      );
+
+      const run = await sync();
+      expect(run.status, run.all).toBe(0);
+      expect(run.stdout).toContain("dynamic_field_groups");
+      expect(await beside.tableExists("dynamic_field_groups")).toBe(true);
+      expect(await beside.tableExists("dynamic_components")).toBe(false);
+
+      const recorded = await coreChangesRecorded(beside);
+      const again = await sync();
+      expect(again.status, again.all).toBe(0);
+      expect(await coreChangesRecorded(beside)).toBe(recorded);
     },
     3 * NEXTLY_RUN_TIMEOUT
   );

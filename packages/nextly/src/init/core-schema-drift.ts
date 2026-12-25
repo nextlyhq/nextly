@@ -123,12 +123,12 @@ export function findCoreSchemaDrift(
 }
 
 /**
- * What adds the missing tables and columns to a development database, whose
- * start did not. `nextly migrate` refuses a project that has no migration
- * files, so the command that works for every project comes first.
+ * What adds the missing tables and columns. `nextly migrate` refuses a project
+ * that has no migration files; `nextly db:sync` is for a development database
+ * only, and a command run against a live one prints this too.
  */
 const HOW_TO_ADD_THEM =
-  "Run `nextly db:sync` to add them, or `nextly migrate` if this project has migration files.";
+  "Run `nextly migrate` to add them. On a development database without migration files, run `nextly db:sync` instead.";
 
 /**
  * The warning shown when the database is behind the code.

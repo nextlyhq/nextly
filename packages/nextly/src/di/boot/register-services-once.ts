@@ -447,9 +447,10 @@ export async function registerServicesOnce(
         {
           createMissingCompanions: !structure.productionStart,
           completeness,
-          // Under the same condition as the development schema apply, which
-          // brings the site's own tables up to date after this.
-          updateCoreTables: !structure.planOnly && bootApplyEnabled(),
+          // Only where the development schema apply follows: never for a
+          // command, which runs in development mode against a live database too.
+          updateCoreTables:
+            options.start === true && !structure.planOnly && bootApplyEnabled(),
           // The names the compile above read a new database's groups on.
           ...(newSiteFieldGroupNaming === undefined
             ? {}

@@ -55,7 +55,6 @@ import {
   planFreshPush,
   UnplannablePushError,
   type FreshPushDialect,
-  type FreshPushOptions,
 } from "../pipeline/fresh-push";
 import {
   assertSchemaLockHeld,
@@ -98,6 +97,11 @@ export interface ReconcileCoreDeps {
    * Ignored where `judgeDeletions` or `consent` is given.
    */
   allowDestructive?: boolean;
+  /**
+   * Told, with `allowDestructive`, of the columns whose type is about to change or that are about
+   * to become required. Default: `logger.warn`.
+   */
+  announce?: (line: string) => void;
   /**
    * Decides the core upgrade's deletions before any statement runs (each
    * retired column or table, each type change, each column made required):
@@ -252,19 +256,6 @@ export interface ReconcileCoreDeps {
   mainSecret?: string;
 }
 
-/** The push a reconcile applies the core schema with, unless its caller gives another. */
-export function pushCore(
-  dialect: FreshPushDialect,
-  db: unknown,
-  schema: Record<string, unknown>,
-  options: Pick<FreshPushOptions, "ignoreSiteTables"> = {}
-): Promise<{ statementsExecuted: string[] }> {
-  return freshPushSchema(dialect, db, schema, {
-    ...options,
-    refuseUnplannable: true,
-  });
-}
-
 /**
  * Bring the core tables to the current core schema, then fill in the core rows
  * a new column leaves without a value it can state (see `fillCoreData`), on
@@ -290,7 +281,13 @@ export async function reconcileCore(
 ): Promise<{ changed: boolean }> {
   const { db, dialect, logger } = deps;
   const { ops, bundle } = await diffCore(deps);
-  const applyCore = deps.applyCore ?? pushCore;
+  const applyCore =
+    deps.applyCore ??
+    ((
+      d: FreshPushDialect,
+      database: unknown,
+      schema: Record<string, unknown>
+    ) => freshPushSchema(d, database, schema, { refuseUnplannable: true }));
 
   if (ops.length === 0) {
     // Rows are not schema, so "up to date" says nothing about them either: a
@@ -520,7 +517,7 @@ async function decideDeletions(
   if (!deps.allowDestructive) throw coreDestructiveRefused(deletions);
   const changes = columnChanges(destructive, deletions);
   if (changes.length > 0) {
-    deps.logger?.warn?.(
+    (deps.announce ?? deps.logger?.warn)?.(
       `Changing Nextly's own tables: ${changes.join("; ")}. Your site's content tables are not touched by this step.`
     );
   }

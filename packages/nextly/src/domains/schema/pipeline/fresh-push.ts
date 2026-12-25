@@ -126,7 +126,10 @@ export async function freshPushSchema(
   // would otherwise leave its `__new_` table for the next run to trip on.
   const passes = async (open?: () => void): Promise<FreshPushResult> => {
     const first = await planForDialect(dialect, db, schema, options);
-    const firstPass = await applyPushResult(dialect, db, schema, first, open);
+    const { runStatements } = options;
+    const apply = (result: typeof first) =>
+      applyPushResult(dialect, db, schema, result, open, runStatements);
+    const firstPass = await apply(first);
     if (!isDegraded(first)) return firstPass;
 
     const second = await planForDialect(dialect, db, schema, options);
@@ -138,7 +141,7 @@ export async function freshPushSchema(
         "the push degraded twice to the additive-tables-only baseline"
       );
     }
-    const secondPass = await applyPushResult(dialect, db, schema, second, open);
+    const secondPass = await apply(second);
     return {
       hints: [...firstPass.hints, ...secondPass.hints],
       statementsExecuted: [
@@ -173,6 +176,15 @@ export interface FreshPushOptions {
    * unset, so its warnings stay, one for a leftover `dc_` table nobody registers included.
    */
   ignoreSiteTables?: boolean;
+  /**
+   * Runs the statements on PostgreSQL and MySQL in place of the push, for a caller that bounds
+   * their wait for a busy table. `passOver` says which failures the push lets go. SQLite's run in
+   * the push's own transaction either way, where the connection's busy timeout bounds each wait.
+   */
+  runStatements?: (
+    statements: string[],
+    passOver: (error: unknown) => boolean
+  ) => Promise<unknown>;
 }
 
 /**
@@ -315,7 +327,8 @@ async function applyPushResult(
   schema: Record<string, unknown>,
   result: { sqlStatements: string[]; hints: KitHint[] },
   /** SQLite's: opens the push's transaction before its first statement. */
-  open?: () => void
+  open?: () => void,
+  runStatements?: FreshPushOptions["runStatements"]
 ): Promise<FreshPushResult> {
   // The statements to run and the ones to strip, as `planFreshPush` reports
   // them; the stripped ones are surfaced via hints + warn below.
@@ -352,6 +365,15 @@ async function applyPushResult(
         `by drizzle-kit (core reconciles must never destroy data; route ` +
         `intentional drops through migrations): ${statement}`
     );
+  }
+
+  if (
+    runStatements !== undefined &&
+    dialect !== "sqlite" &&
+    runnable.length > 0
+  ) {
+    await runStatements(runnable, isIdempotencyError);
+    return { hints, statementsExecuted: runnable };
   }
 
   // A degraded pass cannot add a column, so an index over one it lacks is a

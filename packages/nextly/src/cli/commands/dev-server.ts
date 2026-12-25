@@ -121,7 +121,6 @@ import {
   schemaSyncInProduction,
 } from "../errors/areas/commands";
 import type { CliError } from "../errors/cli-error";
-import { deepestMessage } from "../errors/messages";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import { formatDuration } from "../utils/logger";
@@ -289,9 +288,9 @@ export async function applyCoreStatements(
 }
 
 /**
- * Says what bringing the core tables up to date added, and ends the run where the database refused
- * a table, a column or a change to one: every later step reads tables this version declares, and a sync that went on
- * would end "completed" over a database that cannot run a background job.
+ * Says what bringing the core tables up to date added, and ends the run where it stopped or left
+ * anything: every later step reads tables this version declares, and a sync that went on would end
+ * "completed" over a database that is behind.
  */
 function reportCoreUpdate(
   logger: CommandContext["logger"],
@@ -302,15 +301,10 @@ function reportCoreUpdate(
       `Brought Nextly's own tables up to date. Added: ${coreElementNames(added).join(", ")}`
     );
   }
-  const left = coreElementNames(missing);
-  if (failure !== undefined && left.length > 0) {
-    exitWithError(logger, coreTablesNotReconciled(left, failure));
-  }
-  if (failure !== undefined || left.length > 0) {
-    // Every table and column is there, so the sync can go on: what stopped is an index or a row,
-    // or the push saw no difference where the comparison sees one.
-    logger.warn(
-      `Nextly's own tables have every column, but are not fully up to date: ${deepestMessage(failure) ?? left.join("; ")}`
+  if (failure !== undefined || !coreIsComplete(missing)) {
+    exitWithError(
+      logger,
+      coreTablesNotReconciled(coreElementNames(missing), failure)
     );
   }
 }
@@ -339,11 +333,11 @@ export async function ensureCoreTables(
   // for and lacks the tables, columns and indexes declared since. So an existing database is
   // brought up to date rather than skipped, on every dialect (`updateCoreTables`).
   //
-  // Only the probe is guarded. Everything the branch below does, the exclusion
-  // included, must be able to fail the command: a `withMigrationExcluded`
-  // refusal means a migration owns the lock, and swallowing it here would fall
-  // through and push schema at a database whose registry is being renamed,
-  // which is the one thing the exclusion exists to prevent.
+  // Only the probe is guarded. Everything the branch below does must be able
+  // to fail the command: a `withMigrationExcluded` refusal means a migration owns the lock,
+  // and swallowing it here would fall through and push schema at a database
+  // whose registry is being renamed, which is the one thing the exclusion
+  // exists to prevent.
   let usersExists = false;
   try {
     usersExists = await drizzleAdapter.tableExists("users");
@@ -370,7 +364,7 @@ export async function ensureCoreTables(
         // the run stops naming its holder.
         whenHeld: "wait",
         mayCreateLock: true,
-        // What it adds is added again by the next run, and the documented way to stop a sync
+        // Idempotent table creation, and the documented way to stop a sync
         // is Ctrl+C — a claim stuck behind a dead process is the worse
         // outcome, which is the trade a sync already makes.
         releaseOnInterrupt: true,

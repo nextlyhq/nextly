@@ -11,10 +11,8 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { describeError } from "../../../errors/describe-error";
 import { NextlyError } from "../../../errors/nextly-error";
 import {
-  coreElementNames,
   coreIsComplete,
   findCoreSchemaDrift,
   findMissingCoreTables,
@@ -27,6 +25,8 @@ import {
   isFieldGroupRegistry,
   resolveRegistryNameFromCatalog,
 } from "../../field-groups/storage/resolve-storage-names";
+import { busyTableBounds } from "../busy-table/bounds";
+import { runUnitInTries } from "../busy-table/run-unit";
 import { ensureSchemaEventsTable } from "../events/schema-events-ddl";
 import {
   getActiveConfiguredPlugins,
@@ -35,25 +35,25 @@ import {
 import type { EntityContributionSource } from "../extension/entity-contributions";
 import { readKeptPluginElements } from "../ownership/recorded-plugins";
 import { introspectLiveColumns } from "../pipeline/diff/introspect-live";
+import { freshPushSchema } from "../pipeline/fresh-push";
 
-import {
-  columnChangesBetween,
-  pushCore,
-  reconcileCore,
-} from "./core-reconcile";
+import { columnChangesBetween, reconcileCore } from "./core-reconcile";
 
 /** What bringing the tables up to date did. */
 export interface CoreUpdate {
+  /** What was missing and is there now; nothing where anything is left. */
   added: MissingCore;
-  /** What is still missing afterwards, read from the database again. */
+  /** What is still missing or unchanged afterwards, read from the database again. */
   missing: MissingCore;
   /** Why it stopped, where it did; `missing` may be empty even so. */
   failure?: unknown;
 }
 
-interface UpdateLogger {
-  debug(message: string): void;
-  warn(message: string): void;
+interface UpdateArgs {
+  adapter: DrizzleAdapter;
+  logger: { debug(message: string): void; warn(message: string): void };
+  /** The compiled extension schema, where the caller holds it; otherwise the one published. */
+  contributions?: EntityContributionSource;
 }
 
 /**
@@ -85,57 +85,46 @@ export async function readMissingCore(
 }
 
 /**
- * Bring the core tables up to date, and answer what that added and what is still missing. Run
- * holding the schema lock. A failure is answered rather than thrown, since a start goes on serving
- * and a sync says what is missing.
- *
- * `contributions` is the compiled extension schema, where the caller holds it; otherwise the one
- * published. With the plugins the configuration lists, published beside it, it tells what hooks and
- * plugins added to the core tables, which is kept.
+ * Bring the core tables up to date, and answer what that added and what is left. Run holding the
+ * schema lock. A failure is answered rather than thrown, since a start goes on serving and a sync
+ * says what is left.
  */
-export async function updateCoreTables(args: {
-  adapter: DrizzleAdapter;
-  logger: UpdateLogger;
-  contributions?: EntityContributionSource;
-}): Promise<CoreUpdate> {
-  const { adapter, logger } = args;
+export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
+  const { adapter } = args;
   const before = await readMissingCore(adapter);
   let failure: unknown;
   try {
-    await reconcile(args, before);
+    if (before.tables.some(isFieldGroupRegistry)) await putRegistryBack(args);
+    await reconcile(args);
   } catch (error) {
     failure = error;
   }
   const missing = await readMissingCore(adapter);
-  if (failure !== undefined) {
-    logger.debug(`Core tables' update stopped: ${describeError(failure)}`);
+  if (!coreIsComplete(missing)) {
+    return { added: NOTHING, missing, failure };
   }
-  const added = withoutThose(before, missing);
-  // A registry that was missing is made under the name its site is on, which is not always the
-  // one the comparison asked for.
-  if (added.tables.some(isFieldGroupRegistry)) {
-    const made = await resolveRegistryNameFromCatalog(adapter);
-    added.tables = added.tables.map(table =>
-      isFieldGroupRegistry(table) ? made : table
-    );
-  }
-  return { added, missing, failure };
+  // A registry is made under the name its site is on, not always the one asked for.
+  const registry = await resolveRegistryNameFromCatalog(adapter);
+  const tables = before.tables.map(t =>
+    isFieldGroupRegistry(t) ? registry : t
+  );
+  return { added: { ...before, tables, changes: [] }, missing, failure };
 }
 
-async function reconcile(
-  args: Parameters<typeof updateCoreTables>[0],
-  before: MissingCore
-): Promise<void> {
+const NOTHING: MissingCore = { tables: [], columns: [], changes: [] };
+
+/**
+ * `reconcileCore` with the development setting, keeping what hooks and plugins added to the core
+ * tables, a plugin the configuration no longer lists included.
+ */
+async function reconcile(args: UpdateArgs): Promise<void> {
   const { adapter, logger } = args;
   const db = adapter.getDrizzle();
   const { dialect } = adapter;
-  if (before.tables.some(isFieldGroupRegistry)) await putRegistryBack(args);
+  const debug = (message: string) => logger.debug(message);
+  const warn = (message: string) => logger.warn(message);
   const configured = getActiveConfiguredPlugins();
-  const fieldGroupRegistryTable = await resolveRegistryNameFromCatalog(adapter);
-  const keptElements =
-    configured === undefined
-      ? []
-      : await readKeptPluginElements(db, dialect, configured);
+  const bounds = busyTableBounds({ env: process.env });
   // The push's own error, whose cause names what the database refused: the reconcile reports the
   // statement that failed.
   let refused: unknown;
@@ -143,22 +132,34 @@ async function reconcile(
     await reconcileCore({
       db,
       dialect,
-      fieldGroupRegistryTable,
+      fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(adapter),
       contributions:
         args.contributions ?? getActiveExtensionSchema(dialect) ?? undefined,
-      keptElements,
-      logger: {
-        info: message => logger.debug(message),
-        // What it keeps of an earlier or a newer version is said when it changes something, not
-        // at every sync of a database it leaves as it is.
-        warn: message =>
-          coreIsComplete(before) ? logger.debug(message) : logger.warn(message),
-      },
+      keptElements:
+        configured === undefined
+          ? []
+          : await readKeptPluginElements(db, dialect, configured),
+      // What it keeps of an earlier or a newer version, and the rows it fills in, are detail here;
+      // a change to a column is not.
+      logger: { info: debug, warn: debug },
+      announce: warn,
       allowDestructive: true,
       ensureLedger: () => ensureSchemaEventsTable(adapter),
       applyCore: async (...push) => {
         try {
-          return await pushCore(...push, { ignoreSiteTables: true });
+          return await freshPushSchema(...push, {
+            refuseUnplannable: true,
+            ignoreSiteTables: true,
+            // A table another session holds is waited for in tries, as a migration waits.
+            runStatements: (statements, passOver) =>
+              runUnitInTries(
+                adapter,
+                statements,
+                { source: "Nextly's own tables", transaction: true },
+                () => Promise.resolve(),
+                { bounds, notify: warn, appliedBefore: () => [], passOver }
+              ),
+          });
         } catch (error) {
           refused = error;
           throw error;
@@ -178,36 +179,19 @@ async function reconcile(
  * the reconcile cannot tell from a catalog holding neither: a legacy registry made beside storage
  * on the current names would be the one every reader takes.
  */
-async function putRegistryBack(
-  args: Pick<Parameters<typeof updateCoreTables>[0], "adapter" | "logger">
-): Promise<void> {
-  const debug = (message: string) => args.logger.debug(message);
-  const made = await new SystemTableService(args.adapter, {
+async function putRegistryBack({ adapter, logger }: UpdateArgs): Promise<void> {
+  const debug = (message: string) => logger.debug(message);
+  const made = await new SystemTableService(adapter, {
     debug,
     info: debug,
     warn: debug,
     error: debug,
   }).ensureSystemTables();
   // It remembers the name it resolved for the connection's life, from before the table was there.
-  forgetFieldGroupStorageNames(args.adapter);
+  forgetFieldGroupStorageNames(adapter);
   if (made.success) return;
   throw new NextlyError({
     code: "NEXTLY_MIGRATION_APPLY_FAILED",
     publicMessage: `The field-group registry could not be created: ${made.error ?? "no reason was given"}`,
   });
-}
-
-/** `all` without what `rest` still names. */
-function withoutThose(all: MissingCore, rest: MissingCore): MissingCore {
-  const still = new Set(coreElementNames(rest));
-  return {
-    tables: all.tables.filter(table => !still.has(table)),
-    columns: all.columns.flatMap(({ table, missingColumns }) => {
-      const gone = missingColumns.filter(
-        column => !still.has(`${table}.${column}`)
-      );
-      return gone.length === 0 ? [] : [{ table, missingColumns: gone }];
-    }),
-    changes: [],
-  };
 }

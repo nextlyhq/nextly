@@ -11,7 +11,7 @@
  * start that cannot repair says so once and serves; a start with nothing to do writes nothing; two
  * starts at once both come up; and a start outside development changes nothing.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -41,6 +41,7 @@ import {
 import { defineJob, JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { runJobs } from "../../domains/jobs/run-jobs";
+import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
 import { col } from "../../domains/schema/extension/dsl";
 import {
   LOCK_DIALECTS,
@@ -54,6 +55,7 @@ import {
 } from "../../plugins/plugin-context";
 import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
 import { _resetEnvCache } from "../../shared/lib/env";
+import { DEFAULT_MIGRATIONS_DIR } from "../../shared/types/migrations-dir-default";
 import { getImageProcessor } from "../../storage/image-processor";
 import { runBootTimeApplyIfDev } from "../boot-apply";
 import {
@@ -65,16 +67,36 @@ import {
 // Per-language storage, the layout every installation has.
 perLanguageStorageSuite();
 
-// A project with no migrations folder, as the start's own schema apply reads it.
-vi.mock("../../cli/utils/config-loader", () => ({
-  loadConfig: async () => ({
-    config: {
-      db: { migrationsDir: "no-migrations-directory-here" },
-      plugins: [],
-    },
-    deferredExtends: [],
-  }),
-}));
+// The project's configuration, as the start's own schema apply reads it.
+vi.mock("../../cli/utils/config-loader", async () => {
+  const { defineCollection, defineConfig, text } = await import("../../config");
+  return {
+    loadConfig: async () => ({
+      config: defineConfig({
+        collections: [
+          defineCollection({
+            slug: "posts",
+            fields: [text({ name: "title" })],
+          }),
+        ],
+      }),
+      deferredExtends: [],
+    }),
+    clearConfigCache: () => {},
+  };
+});
+
+// The harness registers as a command does; every registration here is a start, as `getNextly` and
+// the request path make one.
+vi.mock("../../di/register", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../di/register")>();
+  return {
+    ...actual,
+    registerServices: (
+      ...[config, options]: Parameters<typeof actual.registerServices>
+    ) => actual.registerServices(config, { start: true, ...options }),
+  };
+});
 
 const JOB = "dev-start.probe";
 const ran: string[] = [];
@@ -345,11 +367,14 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
   it("warns once and serves where the tables cannot be changed", async () => {
     // A server account that may read and write rows and nothing else; on SQLite, which has no
     // accounts, something in the way of one of the tables.
+    // Beside a column a newer version made, which is kept without a line of its own here.
+    await writeColumnsOfOthers(beside);
     const limited = await limitedAccess(world, beside);
     try {
       const t = await start({ url: limited.url });
 
       expect(coreWarnings()).toHaveLength(1);
+      expect(warnings.join("\n")).not.toContain("Left in place");
       const [warning] = coreWarnings();
       expect(warning).toContain("could not be brought up to date");
       expect(warning).toContain("nextly_recent_items");
@@ -373,6 +398,77 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     await start();
     expect(await laterOnesMissing(beside)).toEqual([]);
     expect(coreWarnings()).toEqual([]);
+  }, 240_000);
+
+  it("names the table another session holds once its tries run out, serves, and repairs later", async () => {
+    vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
+    vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "3");
+    let free = () => {};
+    let held = () => {};
+    const isHeld = new Promise<void>(resolve => (held = resolve));
+    const freed = new Promise<void>(resolve => (free = resolve));
+    // An open transaction that has read the table, which an ALTER waits for; on SQLite one that
+    // has written, which holds the whole database.
+    const holding = beside.transaction(async tx => {
+      await tx.execute(
+        dialect === "sqlite"
+          ? `UPDATE nextly_jobs SET slug = slug`
+          : `SELECT id FROM nextly_jobs`
+      );
+      held();
+      await freed;
+    });
+    await isHeld;
+    const refused = (lines: string[]) =>
+      lines.filter(line => line.includes("could not be brought up to date"));
+
+    if (dialect === "sqlite") {
+      // The whole start waits for the database there, before it reaches the tables.
+      const adapter = await world.connect();
+      const said = await firstRunOn(adapter);
+      await adapter.disconnect();
+      expect(refused(said.warnings)).toHaveLength(1);
+      expect(refused(said.warnings)[0]).toContain("NEXTLY_TABLE_BUSY");
+    } else {
+      const t = await start();
+      expect(refused(warnings)).toHaveLength(1);
+      expect(refused(warnings)[0]).toMatch(/NEXTLY_TABLE_BUSY[^]*nextly_jobs/);
+      const posts = (await t.nextly.find({
+        collection: "posts" as never,
+        overrideAccess: true,
+      })) as { items: unknown[] };
+      expect(posts.items).toEqual([]);
+      await stop();
+    }
+
+    free();
+    await holding;
+    await start();
+    expect(await laterOnesMissing(beside)).toEqual([]);
+  }, 240_000);
+
+  it("says what it added beside a refusal of the app's migration history", async () => {
+    // A migration the database records as applied, and whose file is gone.
+    mkdirSync(join(project, DEFAULT_MIGRATIONS_DIR), { recursive: true });
+    const events = new SchemaEventsRepository(beside.getDrizzle(), dialect);
+    await events.markApplied(
+      await events.recordStart({
+        eventType: "file_apply",
+        source: "cli-migrate",
+        filename: "20260101_000000_gone.sql",
+      }),
+      { statementsExecuted: 1 }
+    );
+
+    await start();
+
+    expect(updated()).toHaveLength(1);
+    expect(warnings).toContainEqual(
+      expect.stringMatching(
+        /Migration auto-apply skipped.*20260101_000000_gone/
+      )
+    );
+    expect(await laterOnesMissing(beside)).toEqual([]);
   }, 240_000);
 
   it("names a type change before it makes it, keeps the value, and says it once", async () => {

@@ -322,7 +322,11 @@ export function coreTablesNotReconciled(
     "CORE_TABLES_NOT_RECONCILED",
     {
       what: "Nextly's own tables could not be brought up to date, so nothing was synced.",
-      why: `${asSentence(deepestMessage(cause) ?? "The database gave no reason")} Not up to date: ${notDone.join("; ")}.`,
+      why:
+        asSentence(
+          deepestMessage(cause) ?? "The push made no change for them"
+        ) +
+        (notDone.length > 0 ? ` Not up to date: ${notDone.join("; ")}.` : ""),
       next: "Fix the cause, then run `nextly db:sync` again. The database user needs the right to create and alter tables.",
     },
     cause instanceof Error ? cause : undefined
