@@ -45,6 +45,17 @@ export function consentAnswerOf(
   return { agreed: agreedIn(value), text: field.agreementText };
 }
 
+/**
+ * The functions above that read nothing outside themselves and one another,
+ * carried as written into the plugin's page script (`condition-script`), so
+ * a page reads a consent's answer exactly as the server keeps it.
+ */
+export const CONSENT_RULES: readonly ((...args: never[]) => unknown)[] = [
+  isConsentAnswer,
+  agreedIn,
+  consentAnswerOf,
+];
+
 function sameConsent(before: unknown, after: unknown): boolean {
   if (before === undefined) return after === undefined;
   if (isConsentAnswer(before)) {
