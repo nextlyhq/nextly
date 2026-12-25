@@ -340,6 +340,32 @@ async function indexesOf(
   );
 }
 
+/**
+ * What a migration would change of `table` on the database: its columns, its indexes, and the
+ * record of the migration files that ran, each read as rows.
+ */
+async function standsAt(dialect: TestDialect, url: string, table: string) {
+  const columns = {
+    postgresql: `SELECT column_name AS name, data_type AS type, is_nullable AS nullable FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = '${table}' ORDER BY column_name`,
+    mysql: `SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '${table}' ORDER BY COLUMN_NAME`,
+    sqlite: `SELECT name, type, "notnull" AS nullable FROM pragma_table_info('${table}') ORDER BY name`,
+  }[dialect];
+  const stands = {
+    columns: await on(dialect, url, columns),
+    indexes: await indexesOf(dialect, url, table),
+    record: await on(
+      dialect,
+      url,
+      "SELECT filename, status, sha256 FROM nextly_schema_events WHERE filename IS NOT NULL ORDER BY filename, status"
+    ),
+  };
+  // The reads reach the table and the record: comparing two empty answers would say nothing.
+  expect(stands.columns.length).toBeGreaterThan(0);
+  expect(Object.keys(stands.indexes)).toContain(LEFTOVER);
+  expect(stands.record.length).toBeGreaterThan(0);
+  return stands;
+}
+
 const makes = (
   dialect: TestDialect,
   over: string,
@@ -807,7 +833,16 @@ describe.each(getConfiguredTestDialects())(
         [makes(dialect, code, { table })],
         { before: configWith(true, false, table), table }
       );
+      const stood = await standsAt(dialect, url, table);
       const ran = await migrate(after);
+      if (dialect === "postgresql") {
+        // The schema guard refuses ALTER TABLE on a table whose stored name has capitals on
+        // PostgreSQL.
+        expect(ran.refused, ran.said).toBe(true);
+        expect(ran.said).toContain("(MIGRATION_SQL_UNCHECKABLE)");
+        expect(await standsAt(dialect, url, table)).toEqual(stood);
+        return;
+      }
       expect(ran.refused, ran.said).toBe(false);
       expect(ran.said).toContain("will no longer have to be unique");
       expect(Object.keys(await indexesOf(dialect, url, table))).not.toContain(
