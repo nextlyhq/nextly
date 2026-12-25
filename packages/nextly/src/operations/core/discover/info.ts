@@ -17,14 +17,14 @@ import { dirname, join } from "node:path";
 
 import { z } from "zod";
 
+import { projectRecord, serverStateOf } from "../../../cli/agents-setup/drift";
+import { driftLine } from "../../../cli/agents-setup/record";
 import {
   CLI_MODES,
   modeLine,
   readMode,
   runDatabaseTarget,
 } from "../../../cli/environment";
-import { projectRecord, serverStateOf } from "../../../cli/agents-setup/drift";
-import { driftLine } from "../../../cli/agents-setup/record";
 import { getCoreVersion } from "../../../plugins/core-version";
 import { defineOperation } from "../../definition";
 

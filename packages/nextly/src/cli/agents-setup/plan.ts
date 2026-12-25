@@ -17,12 +17,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { PackageManager } from "../../shared/lib/project-package-manager";
 import { NEXTLY_SERVER, type EntryTarget } from "../agents/mcp-files/entry";
-import {
-  codexConfigNamesNextly,
-  editCodexConfig,
-  TOML_SERVERS_LIST,
-} from "../agents/mcp-files/toml-servers";
 import type {
   EditMode,
   FileEdit,
@@ -34,19 +30,23 @@ import {
   JSON_SERVERS_LIST,
   jsonServersNameNextly,
 } from "../agents/mcp-files/json-servers";
-import type { PackageManager } from "../../shared/lib/project-package-manager";
+import {
+  codexConfigNamesNextly,
+  editCodexConfig,
+  TOML_SERVERS_LIST,
+} from "../agents/mcp-files/toml-servers";
 import { MCP_PACKAGE } from "../errors/areas/mcp";
 
 import {
   claudeSettingsLookLikeNextly,
   editClaudeSettings,
 } from "./claude-settings";
-import { codexRulesHoldNextly, editCodexRules } from "./prefix-rules";
 import {
   CURSOR_ALLOWLIST_NOTES,
   cursorPermissionsLookLikeNextly,
   editCursorPermissions,
 } from "./cursor-permissions";
+import { codexRulesHoldNextly, editCodexRules } from "./prefix-rules";
 import {
   EMPTY_RECORD,
   readRecord,

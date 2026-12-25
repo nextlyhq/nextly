@@ -32,6 +32,7 @@ import {
   type Applied,
   type ApplyDeps,
 } from "../agents-setup/apply";
+import { driftLineFor } from "../agents-setup/drift";
 import {
   byHandLines,
   fileStatus,
@@ -52,7 +53,6 @@ import {
   type SetupPlan,
 } from "../agents-setup/plan";
 import { installedNextlyVersion } from "../agents-setup/project-nextly";
-import { driftLineFor } from "../agents-setup/drift";
 import { recordWith, type SetupRecord } from "../agents-setup/record";
 import { ruleSetsOf, type RuleSets } from "../agents-setup/rule-sets";
 import { ruleSpelling } from "../agents-setup/rule-spellings";

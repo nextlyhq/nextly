@@ -16,7 +16,6 @@ import {
 import type { EntryChange } from "../agents/mcp-files/file-edit";
 
 import { claudeRules } from "./claude-settings";
-import { codexRuleLines } from "./prefix-rules";
 import { cursorEntries } from "./cursor-permissions";
 import {
   recordChanges,
@@ -24,6 +23,7 @@ import {
   type PlannedTool,
   type SetupPlan,
 } from "./plan";
+import { codexRuleLines } from "./prefix-rules";
 import { RECORD_FILE } from "./record";
 import type { RuleSets } from "./rule-sets";
 import { ruleSpelling } from "./rule-spellings";
