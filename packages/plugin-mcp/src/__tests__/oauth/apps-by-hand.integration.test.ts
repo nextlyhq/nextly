@@ -23,7 +23,7 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ClientDocumentFetcher } from "../../oauth/document-fetch";
-import { resolveClient } from "../../oauth/registry";
+import { clientKeyOf, resolveClient } from "../../oauth/registry";
 import { mcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import {
@@ -103,18 +103,20 @@ describe.each(getConfiguredTestDialects())(
       };
     }
 
-    /** One call to the routes: its status and its JSON. */
+    /** One call to the routes, with an optional query string: its status and its JSON. */
     async function call(
       handlers: Handlers,
       method: "GET" | "POST" | "DELETE",
       segments: string[],
       credential: Credential,
-      body?: unknown
+      body?: unknown,
+      search = ""
     ): Promise<{ status: number; json: Record<string, unknown> }> {
       const headers: Record<string, string> = { host: ALLOWED, ...credential };
       if (body !== undefined) headers["content-type"] = "application/json";
+      const query = search === "" ? "" : `?${search}`;
       const response = await handlers[method](
-        new Request(`${ORIGIN}/api/${segments.join("/")}`, {
+        new Request(`${ORIGIN}/api/${segments.join("/")}${query}`, {
           method,
           headers,
           ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -128,8 +130,8 @@ describe.each(getConfiguredTestDialects())(
       };
     }
 
-    const list = (h: Handlers, c: Credential) =>
-      call(h, "GET", ["mcp", "apps"], c);
+    const list = (h: Handlers, c: Credential, search = "") =>
+      call(h, "GET", ["mcp", "apps"], c, undefined, search);
     const add = (h: Handlers, c: Credential, body: unknown) =>
       call(h, "POST", ["mcp", "apps"], c, body);
     const remove = (h: Handlers, c: Credential, id: string) =>
@@ -225,6 +227,42 @@ describe.each(getConfiguredTestDialects())(
       expect(metadataOf(addedRow?.metadata)).toEqual(recorded);
       expect(removedRow?.actorUserId).toBe(ownerId);
       expect(metadataOf(removedRow?.metadata)).toEqual(recorded);
+    });
+
+    it("lists apps added in one second newest id first, each once, in one order on every read", async () => {
+      const { ctx, handlers, owner } = await boot();
+      // Six apps with one created time, as apps added within one second are
+      // stored. Their ids are written out of order, so neither the order the
+      // rows went in nor its reverse is the order the list promises.
+      const idOf = (n: number) => `01a2b000-0000-7000-8000-00000000000${n}`;
+      const createdAt = new Date("2026-12-25T05:00:00.000Z");
+      for (const n of [3, 0, 5, 1, 4, 2]) {
+        const clientId = `nextly-app-${"A".repeat(21)}${n}`;
+        await ctx.db.insert(apps, {
+          id: idOf(n),
+          kind: "by-hand",
+          clientId,
+          clientKey: clientKeyOf(clientId),
+          nameKey: String(n).repeat(64),
+          name: `Tied App ${n}`,
+          host: null,
+          redirectUris: JSON.stringify(["http://localhost:7777/cb"]),
+          createdAt,
+        });
+      }
+
+      // Two pages of three, read three times over.
+      for (let read = 0; read < 3; read += 1) {
+        const ids: string[] = [];
+        for (const page of [1, 2]) {
+          const answer = await list(handlers, owner, `page=${page}&limit=3`);
+          expect(answer.status).toBe(200);
+          for (const item of answer.json.items as { id: string }[]) {
+            ids.push(item.id);
+          }
+        }
+        expect(ids).toEqual([5, 4, 3, 2, 1, 0].map(idOf));
+      }
     });
 
     it("answers a repeated add with the app already added, never a second one", async () => {

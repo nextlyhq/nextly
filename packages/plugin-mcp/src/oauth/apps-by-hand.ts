@@ -268,7 +268,17 @@ export async function addAppByHand(
   }
 }
 
-/** The apps added by hand and not removed, newest first, a page at a time. */
+/**
+ * The apps added by hand and not removed, newest first, a page at a time.
+ *
+ * The created time is kept to the second, so apps added within one second
+ * tie on it, and a database returns tied rows in whatever order it likes:
+ * from one read to the next, a page could repeat an app or miss one. The id
+ * breaks the tie. It is a UUIDv7, of one length, lower-case hex with hyphens
+ * in the same places, so every database sorts it the same way, and an id
+ * made in a later millisecond sorts after one made earlier, so newer apps
+ * still come first.
+ */
 async function listAppsByHand(
   db: PluginContext["db"],
   page: { page: number; limit: number }
@@ -279,7 +289,7 @@ async function listAppsByHand(
     db
       .select(apps)
       .where(live)
-      .orderBy(desc(table.createdAt))
+      .orderBy(desc(table.createdAt), desc(table.id))
       .limit(page.limit)
       .offset((page.page - 1) * page.limit)
       .all(),
