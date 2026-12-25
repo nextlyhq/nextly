@@ -27,6 +27,7 @@ import {
 } from "../field-level-registry";
 import {
   assertFilterableFields,
+  assertGroupableField,
   assertSortableField,
   filterSearchableFields,
 } from "../filterable-fields";
@@ -124,6 +125,36 @@ describe("a field transformed when it is read", () => {
     await expect(
       filterSearchableFields("collection", SLUG, ["card"])
     ).resolves.toEqual([]);
+  });
+});
+
+describe("a name in another spelling", () => {
+  const refuse = { access: { read: () => false } };
+
+  it("reaches the rule of the field kept in the column it names", async () => {
+    registerFieldFunctions("collection", SLUG, [
+      { name: "secretAnswer", ...refuse },
+      { name: "Fee", ...refuse },
+    ]);
+    for (const key of ["SecretAnswer", "secret_answer", "fee", "Fee"]) {
+      const where = { [key]: { equals: "a" } };
+      expect(
+        await refusalOf(assertFilterableFields("collection", SLUG, where)),
+        key
+      ).toContain("FIELD_NOT_FILTERABLE");
+      expect(
+        await refusalOf(assertSortableField("collection", SLUG, key)),
+        key
+      ).toContain("FIELD_NOT_SORTABLE");
+      expect(
+        await refusalOf(assertGroupableField("collection", SLUG, key)),
+        key
+      ).toContain("FIELD_NOT_GROUPABLE");
+      expect(
+        await filterSearchableFields("collection", SLUG, ["title", key]),
+        key
+      ).toEqual(["title"]);
+    }
   });
 });
 

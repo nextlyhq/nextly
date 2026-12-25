@@ -155,11 +155,12 @@ export function useViewVersionRestore(
       });
       const { form, versionFor, takeOwnChange } = latest.current;
       let restored: string | undefined;
+      let left: readonly string[];
       try {
         const version = await versionFor?.(locale);
-        restored = (await versionApi.restore(scope, versionNo, version))[
-          DOCUMENT_VERSION_KEY
-        ];
+        const answer = await versionApi.restore(scope, versionNo, version);
+        restored = answer[DOCUMENT_VERSION_KEY];
+        left = answer.droppedFields;
       } catch (error) {
         drawAgain();
         return {
@@ -171,7 +172,7 @@ export function useViewVersionRestore(
       if (choice === "discard") form.reset();
       setAwaiting({ before: form.formState.defaultValues, version: restored });
       await takeOwnChange?.(restored);
-      return { ok: true };
+      return { ok: true, left };
     },
     [drawAgain]
   );

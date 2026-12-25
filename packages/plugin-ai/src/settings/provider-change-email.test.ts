@@ -108,6 +108,10 @@ describe("asking core to email the owners", () => {
     expect(asked[0].body).toContain("Added: mistral (mistral)");
     expect(asked[0].body).toContain("Address changed: none");
     expect(asked[0].body).toContain("Removed: none");
+    // True however long ago the site last recorded them, and at a later try.
+    expect(asked[0].body).toContain(
+      "changed since this site last recorded them"
+    );
     expect(warn).not.toHaveBeenCalled();
   });
 
