@@ -59,9 +59,14 @@ const notSpanish = ({ locale }: { locale?: string }) => locale !== "es";
 const ownEntries = ({ user }: { user: { id: string } | null }) =>
   ({ owner: { equals: user?.id ?? "" } }) as unknown as boolean;
 
-async function boot(dialect: TestDialect): Promise<TestNextly> {
+/** `asInstalled` keeps each language's text as every installation does, not in the earlier layout. */
+async function boot(
+  dialect: TestDialect,
+  { asInstalled = false } = {}
+): Promise<TestNextly> {
   t = await createTestNextly({
     dialect,
+    ...(asInstalled ? { perLanguageStorage: true } : {}),
     localization: { locales: ["en", "es", "fr"], defaultLocale: "en" },
     collections: [
       defineCollection({
@@ -1676,6 +1681,94 @@ describe.each(getConfiguredTestDialects())(
         valueFingerprint("two")
       );
     });
+
+    // Broken by judging a text the language lacks by its field's record.
+    it("is asked of no text that was never translated", async () => {
+      await boot(dialect, { asInstalled: true });
+      const page = await entry("pages", {
+        title: "Hi",
+        sections: [{ caption: "one" }, { caption: "two" }],
+      });
+      const [first, second] = (await rowsOf(page)).map(row => row.id);
+      await save(page, "es", {
+        sections: [
+          { id: first, caption: "uno" },
+          { id: second, caption: "" },
+        ],
+      });
+      await save(page, "en", {
+        sections: [
+          { id: first, caption: "ONE" },
+          { id: second, caption: "TWO" },
+        ],
+      });
+
+      const ages = await agesOf(page);
+      expect(ages).toMatchObject({ [captionOf(first)]: true });
+      // Offered as a unit all the same, with no age: it is missing.
+      expect(ages).toHaveProperty([captionOf(second)], undefined);
+    });
+
+    // What the languages menu and the entry list's chip read, beside what the page shows.
+    it.each([
+      [
+        "the text it lacks alone changed",
+        { records: true, english: ["one", "TWO"] },
+        undefined,
+      ],
+      [
+        "its own text changed",
+        { records: true, english: ["ONE", "two"] },
+        true,
+      ],
+      [
+        "its texts have no records of their own",
+        { records: false, english: ["one", "TWO"] },
+        true,
+      ],
+    ] as const)(
+      "is what the language is called out of date by: %s",
+      async (_, { records, english }, stale) => {
+        await boot(dialect, { asInstalled: true });
+        const page = await entry("pages", {
+          title: "Hi",
+          sections: [{ caption: "one" }, { caption: "two" }],
+        });
+        const [first, second] = (await rowsOf(page)).map(row => row.id);
+        await save(page, "es", {
+          title: "Hola",
+          sections: [
+            { id: first, caption: "uno" },
+            { id: second, caption: "" },
+          ],
+        });
+        if (!records) {
+          await t!.adapter.delete("nextly_translation_provenance", {
+            and: [{ column: "fieldPath", op: "LIKE", value: "sections#%" }],
+          });
+        }
+        await save(page, "en", {
+          sections: [
+            { id: first, caption: english[0] },
+            { id: second, caption: english[1] },
+          ],
+        });
+
+        const read = await handler().getEntry({
+          collectionName: page.slug,
+          entryId: page.id,
+          locale: "en",
+          overrideAccess: true,
+          translationStatus: true,
+        });
+        const { _translations: overview } = read.data as {
+          _translations: Record<string, { stale?: boolean }>;
+        };
+        const ages = Object.values(await agesOf(page));
+        expect(overview.es?.stale).toBe(stale);
+        expect(ages.includes(true)).toBe(stale === true);
+      }
+    );
 
     it("is reviewed and kept in a group", async () => {
       await boot(dialect);
