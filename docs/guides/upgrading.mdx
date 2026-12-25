@@ -255,6 +255,22 @@ Several of the SEO plugin's keys are required and unique: `claim_key`, `source_k
 can take the setting before it moves anything. On a site with one language they always can.
 Otherwise it refuses, names the field and how many entries are in the way, and changes nothing.
 
+### Nextly's own tables
+
+A new version can add tables and columns to the ones Nextly keeps for itself, such as
+`nextly_jobs`. How a database gets them depends on where it is:
+
+- **On a development database they are added for you.** The next start of `next dev` adds what is
+  missing and says so in one line, and so does `npx nextly db:sync`, whether or not your project
+  has migration files. Your rows stay as they are, and no column is removed. Where the database
+  user may not change tables, the start warns once and goes on, and `db:sync` stops with
+  [`CORE_TABLES_NOT_RECONCILED`](/docs/cli/errors/core-tables-not-reconciled).
+- **On a production database, run `nextly migrate`**, as step 4 does. A production start adds
+  nothing itself, unless your configuration runs migrations at start (`db.runMigrationsOnBoot`).
+
+A development start leaves them alone when you turn its schema changes off with
+`NEXTLY_DISABLE_BOOT_APPLY=1`. It then names what is missing, and `npx nextly db:sync` adds it.
+
 ## 1. Back up the database
 
 Take a backup of the production database before you start, and check that you can restore it.
