@@ -368,11 +368,11 @@ export async function ensureCoreTables(
           `Brought Nextly's own tables up to date. Added: ${names.join(", ")}`
         );
       }
-      // Every later step reads the tables this version declares. Ended here, once the lock is let
-      // go: inside its hold the claim would stay until it lapses.
+      // Every later step reads the tables this version declares. Thrown, so the caller records
+      // the sync as failed.
       const left = coreElementNames(missing);
       if (failure !== undefined || left.length > 0) {
-        exitWithError(logger, coreTablesNotReconciled(left, failure));
+        throw coreTablesNotReconciled(left, failure);
       }
       logger.debug("Core tables reconciled");
     } else {

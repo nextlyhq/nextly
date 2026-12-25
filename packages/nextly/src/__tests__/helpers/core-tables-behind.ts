@@ -295,9 +295,11 @@ export async function coreChangesRecorded(
 }
 
 /**
- * A way into the database that may read and write its rows and not change its tables, and how to
- * take it away again. SQLite has no accounts, so there something is put in the way of one of the
- * missing tables instead: an index of its name, which the database refuses a table beside.
+ * A way into the database that may not change the tables already there, and how to take it away
+ * again. It may create tables, which the schema lock needs before anything is changed: on
+ * PostgreSQL it owns none of the others, which altering one takes, and on MySQL it has no right to
+ * alter. SQLite has no accounts, so there something is put in the way of one of the missing tables
+ * instead: an index of its name, which the database refuses a table beside.
  */
 export async function limitedAccess(
   world: { url: string },
@@ -315,7 +317,7 @@ export async function limitedAccess(
     const url = await createMysqlUser(run, world.url, {
       name,
       password,
-      grants: [`SELECT, INSERT, UPDATE, DELETE ON \`${database}\`.*`],
+      grants: [`SELECT, INSERT, UPDATE, DELETE, CREATE ON \`${database}\`.*`],
     });
     return {
       url,
@@ -326,8 +328,8 @@ export async function limitedAccess(
   }
   await run(`CREATE ROLE "${name}" LOGIN PASSWORD '${password}'`);
   for (const grant of [
-    "USAGE ON SCHEMA public",
-    "SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public",
+    "USAGE, CREATE ON SCHEMA public",
+    "SELECT, INSERT, UPDATE, DELETE, REFERENCES ON ALL TABLES IN SCHEMA public",
     "USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public",
   ]) {
     await run(`GRANT ${grant} TO "${name}"`);

@@ -328,9 +328,11 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
           .flatMap(start => start.warnings)
           .filter(line => !line.includes("is busy"))
       ).toEqual([]);
-      expect(said.flatMap(start => start.infos)).toEqual([
-        expect.stringContaining("nextly_jobs.stuck_since"),
-      ]);
+      expect(
+        said
+          .flatMap(start => start.infos)
+          .filter(line => !line.includes("Waiting up to"))
+      ).toEqual([expect.stringContaining("nextly_jobs.stuck_since")]);
       expect(await laterOnesMissing(beside)).toEqual([]);
       expect(await coreChangesRecorded(beside)).toBe(1);
     } finally {
@@ -384,7 +386,10 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       expect(warnings.join("\n")).not.toContain("Left in place");
       const [warning] = coreWarnings();
       expect(warning).toContain("could not be brought up to date");
-      expect(warning).toContain("nextly_recent_items");
+      // MySQL keeps the tables made before the refusal; the others undo them with the rest.
+      expect(warning).toContain(
+        dialect === "mysql" ? "api_keys.for_agent" : "nextly_recent_items"
+      );
       expect(warning).toContain("nextly db:sync");
       expect(warning).not.toContain("[redacted]");
       expect(updated()).toEqual([]);

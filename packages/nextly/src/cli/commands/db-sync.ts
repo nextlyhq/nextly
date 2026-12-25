@@ -406,6 +406,10 @@ export async function runDbSync(
       ? await liveSchemaOf(adapter)
       : undefined;
 
+    // Opened before the step below where the database is set up already, so a
+    // sync refused or stopped in it is on file as every other is.
+    sync = await openSchemaSyncIfSetUp(adapter);
+
     // Step 3.5: Ensure core tables exist.
     // For fresh databases, the system tables (users, roles, permissions,
     // dynamic_collections, etc.) must exist before any sync or query.
@@ -426,7 +430,7 @@ export async function runDbSync(
     // The sync's one activity row, written as it ends, finished or failed.
     // Opened once the core tables exist, so its marker has somewhere to be
     // kept; a watched re-sync after it is a development push, and gets none.
-    sync = await openSchemaSync(adapter);
+    sync ??= await openSchemaSync(adapter);
 
     // Step 3.55: Refuse while a field group storage migration is in flight.
     //
@@ -612,6 +616,16 @@ async function openSchemaSync(
     { kind: "schema-sync", title: "Schema sync", actor: { kind: "system" } },
     target
   );
+}
+
+/** {@link openSchemaSync} on a database that has its core tables; `undefined` on any other. */
+async function openSchemaSyncIfSetUp(
+  adapter: CLIDatabaseAdapter
+): Promise<SystemRun | undefined> {
+  const setUp = await (adapter as unknown as DrizzleAdapter)
+    .tableExists("users")
+    .catch(() => false);
+  return setUp ? openSchemaSync(adapter) : undefined;
 }
 
 /** Run `work` inside the schema sync's run, where one was opened; as it is otherwise. */

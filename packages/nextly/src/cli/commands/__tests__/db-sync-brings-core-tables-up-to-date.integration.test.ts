@@ -401,8 +401,20 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
 
         expect(run.status, run.all).toBe(1);
         expect(run.stderr).toContain("CORE_TABLES_NOT_RECONCILED");
-        expect(run.stderr).toContain("nextly_recent_items");
+        // MySQL keeps the tables made before the refusal; the others undo them with the rest.
+        expect(run.stderr).toContain(
+          dialect === "mysql" ? "api_keys.for_agent" : "nextly_recent_items"
+        );
         expect(run.stdout).not.toContain("completed");
+        // The sync is on file as failed, as every sync that ends early is.
+        const runs = await beside.executeQuery<Record<string, unknown>>(
+          "SELECT metadata FROM activity_log WHERE collection = 'system-runs'"
+        );
+        expect(
+          runs.filter(row =>
+            JSON.stringify(row).includes("CORE_TABLES_NOT_RECONCILED")
+          )
+        ).toHaveLength(1);
         // Nothing holds the lock it took: the next run is not kept waiting.
         expect(run.stderr).not.toContain("NEXTLY_MIGRATE_LOCK_BUSY");
       } finally {
