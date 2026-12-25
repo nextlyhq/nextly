@@ -295,11 +295,12 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
         const url = await newSite();
         // Core counts the email and holds its key, then its transaction fails,
         // and neither the count nor the key can be given back: what a process
-        // that ended there leaves behind.
+        // that ended there leaves behind. Holding a key writes a row of its
+        // own and then its value, so only a row that has one is kept as it is.
         await onDatabase(
           url,
           "CREATE TRIGGER no_rows BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT, 'down'); END",
-          "CREATE TRIGGER no_change BEFORE UPDATE ON nextly_limit_store BEGIN SELECT RAISE(ABORT, 'down'); END",
+          "CREATE TRIGGER no_change BEFORE UPDATE ON nextly_limit_store WHEN OLD.value IS NOT NULL AND OLD.id NOT LIKE 'capacity:%' BEGIN SELECT RAISE(ABORT, 'down'); END",
           "CREATE TRIGGER no_removal BEFORE DELETE ON nextly_limit_store BEGIN SELECT RAISE(ABORT, 'down'); END"
         );
         expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
