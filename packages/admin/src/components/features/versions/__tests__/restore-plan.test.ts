@@ -205,7 +205,7 @@ describe("restorePlan", () => {
     expect(title).toMatchObject({
       chosen: false,
       disabled: "hidden",
-      reason: "Hidden: you can't read this field",
+      reason: "Hidden: you can't see this field in this version",
     });
     expect(title).not.toHaveProperty("value");
   });
