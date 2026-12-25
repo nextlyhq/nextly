@@ -135,6 +135,7 @@ import {
 } from "../../../shared/lib/filterable-fields";
 import {
   type FieldGroupReach,
+  type NamedField,
   fieldsQueriedBy,
   hiddenColumnMatcher,
   queriesPassword,
@@ -836,12 +837,8 @@ export class CollectionQueryService extends BaseService {
     );
     // The field groups the named fields place, at any depth. None is looked up
     // for a query naming fields that place none.
-    const fieldGroups = await resolveComponentFieldMap(
-      [...filtered, ...sorted].flatMap(key =>
-        fieldsQueriedBy(fields, key)
-      ) as unknown as FieldConfig[],
-      async slug =>
-        (await this.fieldGroupDataService?.getComponentFields(slug)) ?? null
+    const fieldGroups = await this.fieldGroupsIn(
+      [...filtered, ...sorted].flatMap(key => fieldsQueriedBy(fields, key))
     );
     const asksForPassword = (key: string) =>
       queriesPassword(fields, key, slug => fieldGroups.get(slug));
@@ -953,11 +950,7 @@ export class CollectionQueryService extends BaseService {
       params.where,
       opts
     );
-    await this.assertFieldGroupFilterable(
-      params.collectionName,
-      params.where,
-      opts
-    );
+    await this.assertFieldGroupsReadable(params, opts);
     // The keys the ORDER BY sorts by, from the parser it reads them with, so
     // a refused field cannot ride in any position the guard did not judge.
     const sortFields = parseSortKeys(params.sort).map(key => key.field);
@@ -1006,25 +999,78 @@ export class CollectionQueryService extends BaseService {
   }
 
   /**
-   * Refuse a filter on a field-group field the caller may not read, judged by
-   * the field group's own rules: a dotted key whose head is a field-group
-   * field addresses that field group's table, whose rules the collection's
-   * registration does not carry. Only a dotted key can, so a filter with none
-   * reads nothing.
+   * Refuse a filter or a sort over a field-group field the caller may not
+   * read, judged by the field group's own rules, which the collection's
+   * registration does not carry: named by a dotted key into the field group's
+   * table, or held in the group or repeater a key names. Asked by a write by
+   * query too, as {@link assertNoPasswordQueried} is.
    */
-  private async assertFieldGroupFilterable(
-    collectionName: string,
-    where: WhereFilter | undefined,
+  async assertFieldGroupsReadable(
+    params: {
+      collectionName: string;
+      where?: WhereFilter;
+      sort?: string | readonly string[];
+    },
     opts: NonNullable<Parameters<typeof assertFieldGroupPathsFilterable>[1]>
   ): Promise<void> {
-    if (opts.overrideAccess || opts.frameworkFilter || !where) return;
-    const keys = [...filterKeys(where)].filter(key => key.includes("."));
-    if (keys.length === 0) return;
-    const collection =
-      await this.collectionService.getCollection(collectionName);
+    if (opts.overrideAccess || opts.frameworkFilter) return;
+    const filtered = [...filterKeys(params.where)];
+    const sorted = parseSortKeys(params.sort).map(({ field }) => field);
+    if (filtered.length === 0 && sorted.length === 0) return;
+    const fields = collectionFieldsFor(
+      await this.collectionService.getCollection(params.collectionName)
+    );
+    const reachedBy = async (keys: string[]) =>
+      (
+        await Promise.all(keys.map(key => this.fieldGroupTargets(fields, key)))
+      ).flat();
+    await assertFieldGroupPathsFilterable(await reachedBy(filtered), opts);
     await assertFieldGroupPathsFilterable(
-      componentFilterTargets(keys, collectionFieldsFor(collection)),
-      opts
+      await reachedBy(sorted),
+      opts,
+      "sort"
+    );
+  }
+
+  /**
+   * Each field group a query key reaches: the one a dotted key names a field
+   * of, with that path, and each one held, at any depth, inside the group or
+   * repeater the key ends on or passes over, whose every field its stored JSON
+   * holds.
+   */
+  private async fieldGroupTargets(
+    fields: readonly NamedField[],
+    key: string,
+    /** What is left of the key at this level. */
+    at = key
+  ): Promise<Parameters<typeof assertFieldGroupPathsFilterable>[0][number][]> {
+    const path = at.split(".").slice(1).join(".");
+    const named = fieldsQueriedBy(fields, at);
+    const placed = await this.fieldGroupsIn(named);
+    if (path === "" || named.some(field => field.fields)) {
+      return [{ key, componentSlugs: [...placed.keys()] }];
+    }
+    const componentSlugs = named.flatMap(field => {
+      const { single, many } = extractFieldGroupReferences(field);
+      return single !== undefined ? [single] : (many ?? []);
+    });
+    const inside = await Promise.all(
+      componentSlugs.map(slug =>
+        this.fieldGroupTargets(placed.get(slug) ?? [], key, path)
+      )
+    );
+    return [
+      { key, componentSlugs, componentFieldPath: path },
+      ...inside.flat(),
+    ];
+  }
+
+  /** The fields of each field group `fields` place, at any depth, by its slug. */
+  private fieldGroupsIn(fields: readonly NamedField[]) {
+    return resolveComponentFieldMap(
+      fields as unknown as FieldConfig[],
+      async slug =>
+        (await this.fieldGroupDataService?.getComponentFields(slug)) ?? null
     );
   }
 
