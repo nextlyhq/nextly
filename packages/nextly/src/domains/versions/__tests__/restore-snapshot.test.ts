@@ -231,6 +231,7 @@ describe("buildRestorePayload", () => {
     expect(buildRestorePayload("corrupt", fields)).toEqual({
       payload: {},
       droppedFields: [],
+      withoutTexts: [],
     });
   });
 });
@@ -1122,11 +1123,15 @@ describe("buildRestorePayload — shared content under an unknown locale", () =>
       );
 
     it.each(WITHOUT_TEXTS)(
-      "leaves $name out and reports it, held as $value",
+      "names $name as held without its texts, held as $value",
       ({ name, value }) => {
+        const held: unknown =
+          typeof value === "string" ? JSON.parse(value) : value;
+
         expect(restored(name, value)).toEqual({
-          payload: {},
-          droppedFields: [name],
+          payload: { [name]: held },
+          droppedFields: [],
+          withoutTexts: [name],
         });
       }
     );
@@ -1138,6 +1143,7 @@ describe("buildRestorePayload — shared content under an unknown locale", () =>
       expect(restored(name, value)).toEqual({
         payload: { [name]: held },
         droppedFields: [],
+        withoutTexts: [],
       });
     });
   });

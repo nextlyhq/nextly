@@ -125,7 +125,7 @@ export interface RestoreSchemaContext {
   localeUnknown?: boolean;
   /**
    * Whether the version records no language. A group or repeater it holds without any of the texts
-   * translated inside (`namesNoneOfItsTexts`) is then left as the document has it, and reported.
+   * translated inside (`namesNoneOfItsTexts`) is then named in `withoutTexts`.
    */
   recordsNoLanguage?: boolean;
 }
@@ -140,6 +140,12 @@ export interface RestorePayloadResult {
    * back instead of appearing to restore the document exactly.
    */
   droppedFields: string[];
+  /**
+   * The fields of `payload` the version holds without their texts: written, each would replace the
+   * texts the document has there with none, so the restore takes them out. They are in `payload`,
+   * as recorded, only until the caller's read rules have judged the version by them.
+   */
+  withoutTexts: string[];
 }
 
 /** A field's declared children, when it carries them inline. */
@@ -676,7 +682,7 @@ export function buildRestorePayload(
   }
 ): RestorePayloadResult {
   if (typeof snapshot !== "object" || snapshot === null) {
-    return { payload: {}, droppedFields: [] };
+    return { payload: {}, droppedFields: [], withoutTexts: [] };
   }
 
   const known = topLevelFields(fields);
@@ -691,6 +697,7 @@ export function buildRestorePayload(
 
   const payload: Record<string, unknown> = {};
   const droppedFields: string[] = [];
+  const withoutTexts: string[] = [];
 
   for (const [key, recorded] of Object.entries(snapshot)) {
     if (IMMUTABLE_FIELDS.has(key)) continue;
@@ -762,12 +769,12 @@ export function buildRestorePayload(
       continue;
     }
 
-    // Written, it would replace the texts the document has there with none.
     const shape =
       context.recordsNoLanguage &&
       sharedStructureShape(field, slug => componentSchemas?.get(slug)?.fields);
     if (shape && namesNoneOfItsTexts(value, shape)) {
-      droppedFields.push(key);
+      payload[key] = value;
+      withoutTexts.push(key);
       continue;
     }
 
@@ -883,7 +890,7 @@ export function buildRestorePayload(
     payload[key] = restoredValue(field, value);
   }
 
-  return { payload, droppedFields };
+  return { payload, droppedFields, withoutTexts };
 }
 
 /**

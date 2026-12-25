@@ -592,22 +592,22 @@ export async function restoreVersion(
   const localeUnknown = restoreLocaleIsUnknown(perLocaleContent, storedLocale);
   const declared = new Set(fields.map(f => f.name));
 
-  const { payload: built, droppedFields } = buildRestorePayload(
-    version.snapshot,
-    fields,
-    {
-      hasStatus,
-      // Synthesized for ordinary entities, but a plugin collection has these
-      // columns only when it declares them as fields — the same distinction the
-      // update path makes before it touches a slug.
-      hasSlug: isPlugin ? declared.has("slug") : true,
-      hasTitle: isPlugin ? declared.has("title") : true,
-      componentSchemas,
-      documentLocalized: localized,
-      localeUnknown,
-      recordsNoLanguage: version.locale === null,
-    }
-  );
+  const {
+    payload: built,
+    droppedFields,
+    withoutTexts,
+  } = buildRestorePayload(version.snapshot, fields, {
+    hasStatus,
+    // Synthesized for ordinary entities, but a plugin collection has these
+    // columns only when it declares them as fields — the same distinction the
+    // update path makes before it touches a slug.
+    hasSlug: isPlugin ? declared.has("slug") : true,
+    hasTitle: isPlugin ? declared.has("title") : true,
+    componentSchemas,
+    documentLocalized: localized,
+    localeUnknown,
+    recordsNoLanguage: version.locale === null,
+  });
   // A version an entry's create captured holds its decimal columns as the database handed the
   // inserted row back: as text on PostgreSQL and MySQL ("5.000"). Restored as the number it names,
   // where that is exact, as any save of it is judged and held.
@@ -636,6 +636,14 @@ export async function restoreVersion(
       componentSchemas,
       droppedFields
     );
+  }
+
+  // Taken out only now: the read rules above judged each field against these too, as a version read
+  // does. One they withheld is reported already.
+  for (const name of withoutTexts) {
+    if (!Object.hasOwn(payload, name)) continue;
+    delete payload[name];
+    droppedFields.push(name);
   }
 
   // Status is never restored: the restore is an edit held as a draft, and

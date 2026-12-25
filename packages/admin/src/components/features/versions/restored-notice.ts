@@ -18,7 +18,7 @@ const isHidden = (field: unknown): boolean =>
 
 /**
  * The notice: each field the restore left as the draft has it, by the name the editor shows, and
- * where the draft before it is kept. A field the form hides, or one hidden from the person, is
+ * where the draft before it is kept. A field marked hidden, or one hidden from the person, is
  * never named.
  */
 export function restoredNotice(
