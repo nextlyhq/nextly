@@ -82,6 +82,11 @@ export type ReviewStateChange = Partial<
   >
 >;
 
+/** Runs `work` in a transaction of its own and answers what it does: how a follow makes each of its. */
+export type FollowTransaction = <T>(
+  work: (tx: TransactionContext) => Promise<T>
+) => Promise<T>;
+
 /** The database surface these need: the adapter, or a transaction's context, which has the same. */
 export interface ReviewStatesDb {
   select<T = unknown>(
@@ -499,7 +504,9 @@ export async function createReviewState(
 
 /**
  * Applies `change` to a part's review state if its revision is still `expectedRevision`, raising
- * it by one. False, changing nothing, when someone wrote the row since or it is gone.
+ * it by one. False, changing nothing, when someone wrote the row since or it is gone. Where `from`
+ * is given, the part must still be in that stage: a state it has begun since, at the same revision,
+ * is not the one read.
  */
 export async function updateReviewState(
   db: ReviewStatesDb,
@@ -507,7 +514,8 @@ export async function updateReviewState(
   expectedRevision: number,
   change: ReviewStateChange,
   /** The slug of the workflow the change is written under, as the caller judged it. */
-  workflow: string | null
+  workflow: string | null,
+  from?: string
 ): Promise<boolean> {
   const affected = await db.updateCount(
     REVIEW_STATES_TABLE,
@@ -523,6 +531,9 @@ export async function updateReviewState(
       and: [
         { column: "partKey", op: "=", value: reviewStateKey(part) },
         { column: "revision", op: "=", value: expectedRevision },
+        ...(from === undefined
+          ? []
+          : [{ column: "stage", op: "=" as const, value: from }]),
       ],
     }
   );
@@ -693,6 +704,46 @@ export async function deletePartReviewStateAt(
     ],
   });
   return removed > 0;
+}
+
+/**
+ * Removes `state` as it was read, by its part, its revision and the workflow it was written under.
+ * False, removing nothing, when it was written since, or is gone: a state its part has begun since
+ * under another workflow is not it, though each begins at the same revision.
+ */
+export async function deleteReviewStateAsRead(
+  db: ReviewStatesDb,
+  state: ReviewState
+): Promise<boolean> {
+  const workflow = state.workflow ?? null;
+  const removed = await db.delete(REVIEW_STATES_TABLE, {
+    and: [
+      { column: "partKey", op: "=", value: reviewStateKey(state) },
+      { column: "revision", op: "=", value: state.revision },
+      {
+        column: "workflow",
+        op: workflow === null ? "IS NULL" : "=",
+        value: workflow,
+      },
+    ],
+  });
+  return removed > 0;
+}
+
+/**
+ * Whether any part of `document` has a review state, on `tx`: a locking read, which sees the latest
+ * committed on every dialect, where a plain one on MySQL may answer from an older snapshot.
+ */
+export async function documentHasReviewState(
+  tx: TransactionContext,
+  document: ReviewDocument
+): Promise<boolean> {
+  const row = await tx.selectOne<{ id: string }>(REVIEW_STATES_TABLE, {
+    columns: ["id"],
+    where: documentWhere(document),
+    forUpdate: true,
+  });
+  return row !== null;
 }
 
 /** Removes the review state of every part of a document. */

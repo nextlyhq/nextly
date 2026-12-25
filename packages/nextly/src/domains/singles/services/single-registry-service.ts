@@ -56,6 +56,7 @@ import {
   type RecordedWriteOptions,
 } from "../../collections/services/collection-registry-service";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import { judgedByRun } from "../../dynamic-collections/services/judged-by-run";
 import {
   moveWebhookRecording,
   renameEntity,
@@ -942,22 +943,16 @@ export class SingleRegistryService extends BaseRegistryService<
     try {
       // A slug different from the stored one is a rename, written with
       // everything keyed by the old slug in one transaction. Either moves the
-      // stored schema version's count with it (`writeRegistry`, and
+      // stored schema version's count with it (`writeSingleRow`, and
       // `renameEntity`'s own).
       const results =
         targetSlug === slug
-          ? await this.writeRegistry(() =>
-              this.adapter.update<DynamicSingleRecord>(
-                this.registryTableName,
-                updateData,
-                this.whereEq("slug", slug),
-                { returning: "*" }
-              )
-            )
+          ? await this.writeSingleRow({ ...existing, slug }, updateData, data)
           : await this.renameSingleRow(
               { id: existing.id, slug, tableName: existing.tableName },
               targetSlug,
-              updateData
+              updateData,
+              data
             );
       // The cached registry row is now out of date.
       clearRegistryRowCache();
@@ -1018,6 +1013,71 @@ export class SingleRegistryService extends BaseRegistryService<
   }
 
   /**
+   * Write `updateData` to the row of the Single `stored` describes, under the slug it keeps, with
+   * the stored schema version's count (`writeRegistry`), so that a change to the workflow it names,
+   * or to the drafts, fields or localized flag of a Single the judgement records a fallback for,
+   * takes effect in this process, as a rename's does: the workflows are judged again once it
+   * commits, only where the update (`sent`) bears on them. An update that would take another
+   * entity's workflow is refused before the row is written (`workflowsFollowRowWrite`). `sent` is
+   * the update itself, which `isJudgedByRun` knows one of Nextly's own start or upgrade by. Loaded
+   * when an update is made, as a rename loads the refresh, so this module pulls no workflow
+   * machinery into the boot graph.
+   */
+  private async writeSingleRow(
+    stored: {
+      id: string;
+      slug: string;
+      workflow?: string | null;
+      status?: boolean;
+      versions?: unknown;
+      localized?: boolean;
+      fields?: unknown;
+    },
+    updateData: Record<string, unknown>,
+    sent: Partial<DynamicSingleInsert>
+  ): Promise<DynamicSingleRecord[]> {
+    const write = () =>
+      this.writeRegistry(() =>
+        this.adapter.update<DynamicSingleRecord>(
+          this.registryTableName,
+          updateData,
+          // By the id read before as well: a Single deleted and another registered under the slug
+          // since then is not the one asked for, and is left alone, as a row that is gone is.
+          {
+            and: [
+              { column: "slug", op: "=", value: stored.slug },
+              { column: "id", op: "=", value: stored.id },
+            ],
+          },
+          { returning: "*" }
+        )
+      );
+    const { workflowsFollowRowWrite } = await import(
+      "../../dynamic-collections/services/builder-workflow-refresh"
+    );
+    return workflowsFollowRowWrite(
+      this.adapter,
+      this.logger,
+      {
+        kind: "single",
+        slug: stored.slug,
+        stored,
+        sent,
+        readStored: async tx => {
+          if (tx === undefined) return this.findRecordForWrite(stored.slug);
+          // The latest committed row, held until the transaction ends.
+          const row = await tx.selectOne<DynamicSingleRecord>(
+            this.registryTableName,
+            { where: this.whereEq("slug", stored.slug), forUpdate: true }
+          );
+          return row === null ? null : this.deserializeRecord(row);
+        },
+      },
+      write
+    );
+  }
+
+  /**
    * Write a Single's row under its new slug and move what is keyed by the old
    * one (history, markers, events, release members), in one transaction, so
    * the registry and those tables commit together or neither does. Its
@@ -1038,7 +1098,8 @@ export class SingleRegistryService extends BaseRegistryService<
   private async renameSingleRow(
     fetched: { id: string; slug: string; tableName: string },
     to: string,
-    updateData: Record<string, unknown>
+    updateData: Record<string, unknown>,
+    sent: Partial<DynamicSingleInsert>
   ): Promise<DynamicSingleRecord[]> {
     const from = fetched.slug;
     // Asked before the transaction: on PostgreSQL a statement against a
@@ -1050,15 +1111,26 @@ export class SingleRegistryService extends BaseRegistryService<
     // The new address is judged again inside the schema lock `renameEntity` holds for the rename.
     // `updateSingle` judged it before, which refuses early without work but cannot see a collection
     // or Single that takes the same snake_case form in between; judged here, it does, and one that
-    // tries while the rename holds the lock is refused.
+    // tries while the rename holds the lock is refused. So is what the new address, and anything else
+    // the update sends, does to the other entities' workflows (`assertRowWriteTakesNoWorkflow`).
     const row = await renameEntity(this.adapter, {
       dialect: this.dialect,
       move: { kind: "single", from, to },
-      judgeTarget: () =>
-        assertGlobalResourceSlugAvailable(this.adapter, to, {
+      judgeTarget: async () => {
+        await assertGlobalResourceSlugAvailable(this.adapter, to, {
           currentResourceType: "single",
           currentResourceId: fetched.id,
-        }),
+        });
+        const { assertRowWriteTakesNoWorkflow } = await import(
+          "../../dynamic-collections/services/builder-workflow-refresh"
+        );
+        await assertRowWriteTakesNoWorkflow(this.adapter, {
+          kind: "single",
+          slug: from,
+          renamedTo: to,
+          sent,
+        });
+      },
       writeRegistry: async tx => {
         const written = await tx.updateCount(
           this.registryTableName,
@@ -1413,9 +1485,12 @@ export class SingleRegistryService extends BaseRegistryService<
     }
     await this.updateSingle(
       config.slug,
-      decision.step === "update"
-        ? declaredSingleRow(config, schemaHash)
-        : declaredSingleMetadata(config),
+      // The run this write belongs to settles the workflows, or leaves them to the next start.
+      judgedByRun(
+        decision.step === "update"
+          ? declaredSingleRow(config, schemaHash)
+          : declaredSingleMetadata(config)
+      ),
       // The row's own source, so a row defined in code is written as the
       // pipeline writes it, past its lock, and its source is left as it is.
       { source: decision.existing.source }
@@ -1482,13 +1557,14 @@ export class SingleRegistryService extends BaseRegistryService<
           // Either fields changed or the status toggle flipped — both warrant
           // a write so dynamic_singles.status stays in sync with the
           // code-first config.
+          // The start judges the workflows itself, beside this sync.
           await this.updateSingle(
             config.slug,
-            {
+            judgedByRun({
               ...declaredSingleRow(config, schemaHash),
               configPath: config.configPath,
               locked: true,
-            },
+            }),
             { source: config.source }
           );
           result.updated.push(config.slug);
@@ -1515,7 +1591,7 @@ export class SingleRegistryService extends BaseRegistryService<
            */
           await this.updateSingle(
             config.slug,
-            { ...declaredSingleMetadata(config), locked: true },
+            judgedByRun({ ...declaredSingleMetadata(config), locked: true }),
             { source: config.source }
           );
           result.updated.push(config.slug);

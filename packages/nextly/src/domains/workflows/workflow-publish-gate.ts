@@ -16,7 +16,7 @@
  * refused it, and so is a request with no reason.
  *
  * Where the judgement in force attaches no workflow to a Schema Builder collection or Single whose
- * own registry row names one, and has not judged the entity under the slug it has now
+ * own registry row names one, and has not judged the entity as that row stands
  * (`unjudgedBuilderWorkflow`), the gate fails closed: every part is held back until the workflow
  * takes effect, a publish without review included, since there is no workflow in force to record
  * it against.
@@ -356,7 +356,7 @@ const documentOf = (question: PublishGateQuestion): ReviewDocument => ({
  * The workflow attached to the question's collection or Single, or, where the judgement in force
  * attaches none, the refusals of a publish it has not judged: the one answer the early ask and the
  * verdict under the lock start from. Every part is held back where the entity's own Builder row
- * names a workflow the judgement has not judged under the slug it has now
+ * names a workflow the judgement has not judged the row by
  * (`unjudgedBuilderWorkflow`): its attaching nothing is no answer, and letting the publish through
  * would put a draft live that the workflow the entity names never approved. The row is read on
  * `executor` when given (the move's transaction).
@@ -379,7 +379,7 @@ async function attachedOrUnjudged(
     executor
   );
   if (workflow === null) return { registered: null, refusals: [] };
-  const message = `Publishing is held back until the review workflow "${workflow}" this ${kind === "collection" ? "collection" : "Single"} names takes effect, at the next start or Schema Builder save.`;
+  const message = `Publishing is held back until the review workflow "${workflow}" this ${kind === "collection" ? "collection" : "Single"} names takes effect on this server, at its next start or Schema Builder save.`;
   return {
     registered: null,
     refusals: question.parts.map(part => ({

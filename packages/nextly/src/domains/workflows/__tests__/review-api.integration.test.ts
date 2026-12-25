@@ -1312,6 +1312,8 @@ describe.each(getConfiguredTestDialects())(
         await seedState(app(), partOf(PAGES, sent, null), "legal", {
           definitionHash: HASH,
         });
+        const before = await stateOf(app(), partOf(PAGES, sent, null));
+        expect(before).toMatchObject({ stage: "legal", revision: 1 });
         const documents = [];
         for (const [id, revision] of [
           [first, 0],
@@ -1328,6 +1330,13 @@ describe.each(getConfiguredTestDialects())(
         expect(answer.refused).toEqual([
           expect.objectContaining({ id: sent, code: "CONFLICT" }),
         ]);
+        for (const id of [first, second]) {
+          expect(await stateOf(app(), partOf(PAGES, id, null))).toMatchObject({
+            stage: "legal",
+            revision: 1,
+          });
+        }
+        expect(await stateOf(app(), partOf(PAGES, sent, null))).toEqual(before);
       });
 
       it("refuses an approval over several documents before anything moves", async () => {

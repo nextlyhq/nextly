@@ -10,6 +10,7 @@ import type {
 } from "@nextly/types/rbac-operations";
 
 import { NEW_ENTITY_PERMISSION_ROLE } from "../../../auth/new-entity-access-policy";
+import { describeError } from "../../../errors/describe-error";
 import type { CollectedPermission } from "../../../plugins/permissions/collect-permissions";
 import { ADOPTED_LIFECYCLE_ACTIONS } from "../../../plugins/permissions/collect-permissions";
 import { SYSTEM_RESOURCES, permissionSlug } from "../../../schemas/_zod/rbac";
@@ -23,6 +24,7 @@ import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { isMissingTable } from "../../field-groups/migration/session";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
 import { isTrashSeededRow, TRASH_ACTIONS } from "../../trash/trash-actions";
+import { BUILT_IN_ACTIONS } from "../../workflows/permissions";
 
 import {
   builtInEntityPermissions,
@@ -915,10 +917,77 @@ export class PermissionSeedService extends BaseService {
         slugs.length === 1 ? slugs : undefined
       ));
     const declared = await this.entityDeclarations(kind, slugs, stored, result);
-    tallyEnsured(
-      result,
-      await this.permissionService.ensurePermissions(declared, stored)
+    const outcomes = await this.permissionService.ensurePermissions(
+      declared,
+      stored
     );
+    tallyEnsured(result, outcomes);
+    const held = new Set(stored.map(rowKey));
+    await this.reportNotMade(
+      declared.flatMap((permission, at) => {
+        const outcome = outcomes[at];
+        return outcome !== undefined && "error" in outcome
+          ? [
+              {
+                permission,
+                error: outcome.error,
+                stored: held.has(rowKey(permission)),
+              },
+            ]
+          : [];
+      })
+    );
+  }
+
+  /**
+   * Say in the log which permissions could not be made, and, where another permission has the slug
+   * one needs, what frees it: a slug is an action and a resource joined, so `approve-legal` on
+   * `posts` and `approve` on `legal-posts` have the same. The one that has it keeps it and its
+   * grants, which answer for its own action and resource alone. One another process has made
+   * meanwhile is there, and nothing is said of it. Never throws: what was made is still to be told.
+   */
+  private async reportNotMade(
+    failed: ReadonlyArray<{
+      permission: PermissionDeclaration;
+      error: unknown;
+      /** Whether its row was there before, so that bringing it into line is what failed. */
+      stored: boolean;
+    }>
+  ): Promise<void> {
+    if (failed.length === 0) return;
+    const rows = await this.permissionService.permissionRows().catch(() => []);
+    for (const { permission, error, stored } of failed) {
+      const { action, resource, slug } = permission;
+      const own = rowKey(permission);
+      if (!stored && rows.some(row => rowKey(row) === own)) continue;
+      const what = `The permission \`${action}\` on \`${resource}\` was not ${stored ? "brought up to date" : "made"}`;
+      const holder = rows.find(
+        row =>
+          String(row.slug).toLowerCase() === slug.toLowerCase() &&
+          rowKey(row) !== own
+      );
+      if (holder === undefined) {
+        this.logger.error(`${what}: ${describeError(error)}`);
+        continue;
+      }
+      const held = {
+        action: String(holder.action),
+        resource: String(holder.resource),
+      };
+      // A built-in action is every collection's, so only one of the site's own can be renamed.
+      const actions = [action, held.action]
+        .filter(each => !BUILT_IN_ACTIONS.has(each))
+        .map(each => `the action \`${each}\``);
+      this.logger.error(
+        `${what}: its slug, \`${slug}\`, is that of \`${held.action}\` on \`${held.resource}\`. ` +
+          `Rename ${[...actions, `\`${resource}\``, `\`${held.resource}\``].join(" or ")} so the two differ. ` +
+          `Or, as a super admin, give the one that has it another with \`PATCH /admin/api/permissions/${String(holder.id)}\` and a new \`slug\` in the body: roles keep it. ` +
+          `Then save \`${resource}\` in the Schema Builder, or run \`nextly migrate\`.` +
+          (stored
+            ? ""
+            : ` That makes the missing one, which no role but the super admin's holds until it is granted. Until then only a super admin can do what \`${resource}\` asks it for.`)
+      );
+    }
   }
 
   /**
@@ -1861,6 +1930,10 @@ export class PermissionSeedService extends BaseService {
     };
   }
 }
+
+/** A permission's identity, its action and its resource, as one key. */
+const rowKey = (row: { action: unknown; resource: unknown }): string =>
+  permissionKey(String(row.action), String(row.resource));
 
 /** Into `result`, what each ensuring of one declaration came to. */
 function tallyEnsured(

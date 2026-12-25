@@ -276,8 +276,8 @@ describeEachDialect("a collection's Builder save", dialect => {
   }
 
   const LOCK_HELD =
-    "A migration is running on this database, so this change was not saved. " +
-    "Save it again once the migration ends.";
+    "A migration or another schema change is running on this database, so this change was " +
+    "not saved. Save it again once that ends.";
 
   it("is refused at once, writing nothing, while a migration holds the schema lock", async () => {
     await seeded();
