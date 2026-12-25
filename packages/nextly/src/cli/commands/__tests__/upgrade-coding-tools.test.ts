@@ -397,10 +397,11 @@ describe("the coding tools' refresh after an upgrade", () => {
         `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(late)}, "late"), 1500);\n`
       );
       const before = process.listeners("SIGTERM");
-      let interrupted = 0;
-      const running = nodeRunner(undefined, async () => {
-        interrupted += 1;
-      })([script], project);
+      // Each end as interrupted, with what the refresh followed, for the line it ends on.
+      const interrupted: string[] = [];
+      const running = nodeRunner(undefined, async after => {
+        interrupted.push(after);
+      })([script], project, "upgrade");
       // The command is told to stop: the listener the watch added, called as the signal would.
       const added = process
         .listeners("SIGTERM")
@@ -409,7 +410,7 @@ describe("the coding tools' refresh after an upgrade", () => {
       (added[0] as (signal: string) => void)("SIGTERM");
       const ran = await running;
       expect(ran.code).not.toBe(0);
-      expect(interrupted).toBe(1);
+      expect(interrupted).toEqual(["upgrade"]);
       // It ended with the command: nothing is written after.
       await new Promise(resolve => setTimeout(resolve, 2000));
       expect(existsSync(late)).toBe(false);
@@ -427,10 +428,16 @@ describe("the coding tools' refresh after an upgrade", () => {
       'process.stdout.write("the document"); process.stdin.on("end", () => process.exit(7)); process.stdin.resume(); setTimeout(() => process.exit(9), 5000);\n'
     );
     expect(
-      (await nodeRunner(["ignore", "ignore", "ignore"])([script], project)).code
+      (
+        await nodeRunner(["ignore", "ignore", "ignore"])(
+          [script],
+          project,
+          "upgrade"
+        )
+      ).code
     ).toBe(7);
     // The runner's own default closes it too, and reads what the child wrote.
-    expect(await nodeRunner()([script], project)).toEqual({
+    expect(await nodeRunner()([script], project, "upgrade")).toEqual({
       code: 7,
       stdout: "the document",
     });

@@ -37,6 +37,7 @@ import {
   CODING_TOOLS_REFRESH,
   type CodingToolsRefresh,
 } from "./coding-tools-refresh";
+import { UPGRADE_NEXT_STEP } from "./next-step";
 
 /** Why the upgrade needs no permission: it changes only the project's own files. */
 const PROJECT = {
@@ -140,9 +141,11 @@ async function commandLine(): Promise<UpgradeCommandLine> {
 /** What a run that found the project's report empty answers: nothing could be read to move. */
 const NOTHING_READ: DryRunPlan = { changes: [] };
 
-/** What a run that moved the packages says last: what to run next. */
-const NEXT_LINE =
-  "Next: run `nextly migrate:create`, which captures a migration if this release changes your schema and says so if it does not, then `nextly migrate`.";
+/**
+ * What a run that moved the packages says last: what to run next, in the words a stopped refresh of
+ * the coding tools says too (`next-step.ts`).
+ */
+const NEXT_LINE = `Next: ${UPGRADE_NEXT_STEP}.`;
 
 /**
  * The plan's step for the coding tools' refresh, after the packages' moves, as the dry run words

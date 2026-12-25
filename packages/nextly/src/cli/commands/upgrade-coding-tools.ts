@@ -30,6 +30,7 @@ import {
   LEFT_ALONE_FILE,
   REFRESHED_FILE,
 } from "../../operations/core/upgrade/coding-tools-refresh";
+import { UPGRADE_NEXT_STEP } from "../../operations/core/upgrade/next-step";
 import { setUpBefore } from "../agents-setup/plan";
 import { projectNextlyBin } from "../agents-setup/project-nextly";
 import { exitStopped, stopWithCommand } from "../utils/stop-with-command";
@@ -66,8 +67,15 @@ export interface RefreshRun {
 
 /** What the step needs from outside, replaceable in a test. */
 export interface CodingToolsRefreshDeps {
-  /** Runs `args` with Node in `cwd`, answering its exit code and standard output. */
-  runNode(args: readonly string[], cwd: string): Promise<RefreshRun>;
+  /**
+   * Runs `args` with Node in `cwd`, answering its exit code and standard output. `after` is what the
+   * refresh follows, for what a stopped one says as the command ends.
+   */
+  runNode(
+    args: readonly string[],
+    cwd: string,
+    after: RefreshAfter
+  ): Promise<RefreshRun>;
   log(line: string): void;
   warn(line: string): void;
 }
@@ -296,7 +304,8 @@ export async function refreshCodingTools(
           ? []
           : ["--config", resolve(input.projectDir, input.configPath)]),
       ],
-      input.projectDir
+      input.projectDir,
+      input.after
     );
     return ranOutcome(ran, input.after, deps);
   } catch (error) {
@@ -313,26 +322,37 @@ export async function refreshCodingTools(
 /** Standard input closed, standard output read for the document, errors on this terminal. */
 const REFRESH_STDIO: StdioOptions = ["ignore", "pipe", "inherit"];
 
-/** What an interrupted run says as it ends: the coding tools' files may be part way. */
-const STOPPED =
-  "the coding tools' refresh was stopped, and may have changed some of their files and not others. Run `npx --no nextly agents setup --refresh` to bring them up to date.";
+/**
+ * What an interrupted run says as it ends, its last line: the coding tools' files may be part way,
+ * what is done already, and each command still to run. After an upgrade that includes the database
+ * step, which the upgrade's closing line names only once the refresh has finished, so a run stopped
+ * during the refresh would otherwise never say it. A plugin's own next steps were said before its
+ * refresh began.
+ */
+function stoppedLine(after: RefreshAfter): string {
+  const refresh = `the coding tools' refresh was stopped, and may have changed some of their files and not others; ${DONE[after]}. Run \`${REFRESH_COMMAND}\` to bring them up to date.`;
+  return after === "upgrade"
+    ? `${refresh} Then ${UPGRADE_NEXT_STEP}.`
+    : refresh;
+}
 
 /** Ends this command as interrupted once the refresh it waited for has stopped (exit 130). */
-async function endStopped(): Promise<void> {
-  await exitStopped(() => STOPPED);
+async function endStopped(after: RefreshAfter): Promise<void> {
+  await exitStopped(() => stoppedLine(after));
 }
 
 /**
  * A runner that starts Node itself with `stdio`, standard output read where it is a pipe. The
  * refresh is stopped with this command: a request to end it (Ctrl+C, SIGTERM, a closed terminal)
  * is passed to the refresh, its end is waited for, and the command then ends as interrupted
- * (`whenStopped`), so no refresh goes on writing the coding tools' files after the command ended.
+ * (`whenStopped`, told what the refresh followed), so no refresh goes on writing the coding tools'
+ * files after the command ended.
  */
 export function nodeRunner(
   stdio: StdioOptions = REFRESH_STDIO,
-  whenStopped: () => Promise<void> = endStopped
+  whenStopped: (after: RefreshAfter) => Promise<void> = endStopped
 ): CodingToolsRefreshDeps["runNode"] {
-  return (args, cwd) =>
+  return (args, cwd, after) =>
     new Promise(done => {
       const child = spawn(process.execPath, [...args], { cwd, stdio });
       // It shares this process's group, so a signal is passed to it alone.
@@ -347,7 +367,7 @@ export function nodeRunner(
       const ended = async (code: number) => {
         if (finished) return;
         finished = true;
-        if (await watched.ended()) await whenStopped();
+        if (await watched.ended()) await whenStopped(after);
         done({ code, stdout: Buffer.concat(chunks).toString("utf8") });
       };
       child.on("error", () => void ended(1));
