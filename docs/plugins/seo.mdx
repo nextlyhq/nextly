@@ -1964,9 +1964,10 @@ with `wholeDocumentFallback: true`. Where a field read rule is set, a preview of
 A page that links to such entries, and whose type or any field group has a field read rule, asks again
 after at most 5 minutes whom it may name. The visit that asks can still get the earlier page, and the
 next one gets the new one: until then it can name someone through a field whose rule you changed or
-that you hid. For a rule that depends on the time, set a shorter `revalidate` on the route. Where no
-read rule is set, a field you hide is left out from the page's next refresh, like the page's own
-content.
+that you hid. For a rule that depends on the time, set a shorter `revalidate` on the route. If the
+page itself was read while the rule refused the field, a name the rule allows again comes back once
+the page's entry is written, or after the route's own `revalidate`. Where no read rule is set, a
+field you hide is left out from the page's next refresh, like the page's own content.
 
 ```ts
 seoPlugin({
