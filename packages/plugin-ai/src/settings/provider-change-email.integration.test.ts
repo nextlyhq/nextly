@@ -218,6 +218,13 @@ async function newSite(): Promise<string> {
   vi.stubEnv("DB_DIALECT", "sqlite");
   vi.stubEnv("DATABASE_URL", url);
   vi.stubEnv("NEXT_PUBLIC_APP_URL", "http://localhost:3000");
+  // One secret for every start, as a deployment keeps its own: a start handed
+  // none is given a random one of its own, and what an earlier start sealed
+  // under its secret could not be read by the next.
+  vi.stubEnv(
+    "NEXTLY_SECRET",
+    "ai-provider-email-test-secret-at-least-32-chars"
+  );
   for (const name of ENVIRONMENT)
     vi.stubEnv(name, LIVE[name as keyof typeof LIVE]);
   const answers: SuperAdminEmailResult[] = [];

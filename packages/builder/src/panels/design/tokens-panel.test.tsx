@@ -140,6 +140,7 @@ describe("the rows", () => {
     // Site text leads the type groups, in a view of every group.
     expect(headings).toEqual([
       "Default text",
+      "Word styles",
       "Fluid text range",
       "Colors",
       "Type scale",
@@ -1726,13 +1727,13 @@ describe("a Design tab's view of the variables", () => {
     expect(head?.lastElementChild).toBe(link);
   });
 
-  it("lists the Text tab's sections in order: Default text, the screen sizes, then the type sizes", () => {
+  it("lists the Text tab's sections in order: Default text, word styles, the screen sizes, then the type sizes", () => {
     render(<Folding groups={DESIGN_TAB_GROUPS.type} />);
     expect(
       [...document.querySelectorAll("section[data-group]")].map(section =>
         section.getAttribute("data-group")
       )
-    ).toEqual(["site-text", "fluid-range", "type"]);
+    ).toEqual(["site-text", "word-styles", "fluid-range", "type"]);
   });
 
   it("folds Default text and the screen sizes, which say what they hold while folded", () => {

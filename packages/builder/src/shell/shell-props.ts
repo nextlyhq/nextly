@@ -7,6 +7,7 @@
 import * as React from "react";
 
 import type { CanvasZoom } from "../canvas/canvas-zoom";
+import type { EditorAllowedEdits } from "../rights/editor-rights";
 import type { LeftPanel, PreferenceStore } from "../shell-state";
 
 import type { NoticeQueue } from "./builder-notices";
@@ -297,6 +298,16 @@ export interface BuilderShellProps {
    * @experimental
    */
   readOnly?: boolean;
+  /**
+   * The kinds of change the person may make (`pageEditKinds`' kinds), where
+   * their role narrows what they may change: every control making a kind
+   * outside it is held with the reason. The host answers it once, from the
+   * same switches its server judges a save by, and enforces it there; the
+   * shell only draws what the answer allows. Absent, every kind is allowed.
+   *
+   * @experimental
+   */
+  allowedEdits?: EditorAllowedEdits;
   /**
    * Another way to the document where the shell is given less width than the
    * editor needs, offered in the notice beside the exit, ahead of it: the

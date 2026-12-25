@@ -19,6 +19,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type {
   DropIndexOp,
+  IndexSpec,
   Operation,
   RenameColumnOp,
   TableSpec,
@@ -98,17 +99,36 @@ function dropOf({ table, column, index }: LeftoverUniqueIndex): DropIndexOp {
   };
 }
 
+/**
+ * The statements that drop `index` from `table` only where an index of that name stands when the
+ * file runs: for an index the snapshot does not record, which one database may hold and another
+ * not. MySQL's is built from its catalog (`guardedIndexDrop`). PostgreSQL's and SQLite's drops
+ * already say IF EXISTS; PostgreSQL's of a unique index drops it as a constraint, which
+ * `UNIQUE (code)` makes, and as an index, which `CREATE UNIQUE INDEX` does.
+ */
+export function guardedIndexDropStatements(
+  dialect: SupportedDialect,
+  table: string,
+  index: IndexSpec
+): string[] {
+  if (dialect === "mysql") return guardedIndexDrop(table, index.name);
+  return generateStatements(
+    [{ type: "drop_index", tableName: table, index }],
+    dialect,
+    []
+  );
+}
+
 /** The statements that drop `leftover` only where it stands. */
 function guardedDrop(
   dialect: SupportedDialect,
   leftover: LeftoverUniqueIndex
 ): string[] {
-  if (dialect === "mysql") {
-    return guardedIndexDrop(leftover.table, leftover.index);
-  }
-  // PostgreSQL's and SQLite's drops of a unique index already say IF EXISTS; PostgreSQL's drops it
-  // as a constraint, which `UNIQUE (code)` makes, and as an index, which `CREATE UNIQUE INDEX` does.
-  return generateStatements([dropOf(leftover)], dialect, []);
+  return guardedIndexDropStatements(
+    dialect,
+    leftover.table,
+    dropOf(leftover).index
+  );
 }
 
 /**

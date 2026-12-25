@@ -117,6 +117,7 @@ import {
   DETACHED_EXIT_CODE,
   interruptibleWait,
   progressLine,
+  startedLines,
 } from "../../cli/render/wait";
 import {
   askBeforeRun,
@@ -1083,19 +1084,6 @@ async function bootedFor<T>(
     () => getEventBus().runCaused(cause, ask)
   );
   return value;
-}
-
-/**
- * What a person reads of a background run started and not waited for: its ID, and how to follow
- * it, on the saved site `site` where it was started there.
- */
-function startedLines(id: string, site: string | undefined): string[] {
-  const where = site === undefined ? "" : ` --site ${site}`;
-  return [
-    `Runs in the background as ${id}.`,
-    `  Check it:  nextly jobs get ${id}${where}`,
-    `  Cancel it: nextly jobs cancel ${id}${where}`,
-  ];
 }
 
 /** The lines a plan shows as text: its ID and level, what it would do and what it sets off. */

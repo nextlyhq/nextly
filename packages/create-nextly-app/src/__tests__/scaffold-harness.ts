@@ -60,7 +60,7 @@ export type Manager = keyof typeof FAKE_VERSIONS;
 
 const FAKE_PM = `
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const [manager, ...args] = process.argv.slice(2);
 appendFileSync(process.env.FAKE_PM_LOG, JSON.stringify({ manager, args, cwd: process.cwd() }) + "\\n");
@@ -98,6 +98,10 @@ if (args[0] === "--version" || args[0] === "-v") {
   // The packages a test links in place of an install, by name.
   for (const [name, target] of Object.entries(JSON.parse(process.env.FAKE_PM_LINKS ?? "{}"))) {
     const link = path.join(process.cwd(), "node_modules", name);
+    // Linked once: an app adding Nextly gets several installs (Nextly's
+    // packages, then its tooling as dev dependencies), and linking again over
+    // the first link would fail the second.
+    if (existsSync(link)) continue;
     mkdirSync(path.dirname(link), { recursive: true });
     symlinkSync(target, link, "junction");
   }

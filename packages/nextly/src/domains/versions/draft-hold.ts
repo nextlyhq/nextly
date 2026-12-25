@@ -42,6 +42,11 @@ export interface DraftHoldInput {
    * caller does not say.
    */
   keepsContentPerLanguage?: boolean;
+  /**
+   * Whether the site has one language alone (`hasOneLanguage`), so no other language shows a
+   * shared value. Read as no where a caller does not say.
+   */
+  oneLanguage?: boolean;
   fields: FieldConfig[];
   componentSchemas: ComponentSchemas | null;
   /** The entity's kind, for the eligibility rule only a Single applies. */
@@ -95,6 +100,13 @@ export interface DraftHoldDecision {
    * Refused rather than written live, wherever a publish could take the change instead.
    */
   refusesSharedEdit: boolean;
+  /**
+   * Whether a shared value this write changes is the written language's alone to judge: the site
+   * has one language, and the document can keep no pending change. Such a save is live at once, as
+   * a save of its text is, and `update` allows it: it is neither refused nor asked as a publish of
+   * the shared part. A document that can hold a draft is never answered so.
+   */
+  sharedEditIsItsOwn: boolean;
 }
 
 /**
@@ -329,12 +341,14 @@ export function resolveDraftHold(input: DraftHoldInput): DraftHoldDecision {
     !(input.documentLocalized && draftLocale === null);
   // Only where the document has a lifecycle: without one no publish could take the change, and
   // every save is the document as it stands.
+  const sharedEditIsItsOwn = input.oneLanguage === true && !eligible;
   const refusesSharedEdit =
     holdsShared &&
     !eligible &&
+    !sharedEditIsItsOwn &&
     input.collectionHasStatus &&
     (input.keepsContentPerLanguage ?? input.documentLocalized);
-  return { hold, draftLocale, eligible, refusesSharedEdit };
+  return { hold, draftLocale, eligible, refusesSharedEdit, sharedEditIsItsOwn };
 }
 
 /**

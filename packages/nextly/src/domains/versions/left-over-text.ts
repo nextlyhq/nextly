@@ -20,6 +20,7 @@ import { readFieldGroupType } from "../field-groups/storage/field-group-type-key
 import { isBlank } from "../i18n/blank-value";
 import { configuredLocales } from "../i18n/configured-locales";
 import {
+  holdsInstances,
   rowKeys,
   sameShare,
   shapeOfRow,
@@ -110,7 +111,8 @@ function atEachPlace(
   if (shape.kind === "group") {
     const held = instanceHeld(read);
     if (!isPlainObject(held)) return value;
-    const kind = readFieldGroupType(held) ?? around;
+    const kind =
+      (holdsInstances(shape) ? readFieldGroupType(held) : undefined) ?? around;
     // An instance sent under no id, an empty one included, is placed by its path.
     const id =
       typeof held.id === "string" && !namesNoInstance(held)

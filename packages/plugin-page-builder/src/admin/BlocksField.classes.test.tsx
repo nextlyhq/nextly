@@ -66,7 +66,11 @@ const recorded: Array<{
 // The editor asks the session's grants for shared styles; this file is not
 // about them, so the author holds the right to change the site's design.
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
-  useCan: (permission: string) => permission === "update-site-style",
+  // And the page editor's switches, which every role that edits pages holds.
+  useCan: (permission: string) =>
+    permission === "update-site-style" ||
+    permission.startsWith("edit-page-builder-") ||
+    permission === "use-page-builder-custom-values",
 }));
 
 vi.mock("@nextlyhq/builder/shell", async importOriginal => {

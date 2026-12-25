@@ -666,7 +666,8 @@ export async function restoreVersion(
     await dropFieldsTheWriterMayNotWrite(
       { ...args, user: args.user },
       payload,
-      droppedFields
+      droppedFields,
+      storedLocale ?? undefined
     );
   }
 
@@ -801,9 +802,12 @@ export async function restoreVersion(
 async function dropFieldsTheWriterMayNotWrite(
   args: RestoreVersionArgs & { user: UserContext },
   payload: Record<string, unknown>,
-  droppedFields: string[]
+  droppedFields: string[],
+  /** The language the restore writes, whose stored document the update reads it over. */
+  locale: string | undefined
 ): Promise<void> {
   const accessProbe: Record<string, unknown> = structuredClone(payload);
+  const entry = await storedForProbe(args, locale);
   try {
     await applyFieldWriteAccess({
       kind: args.scopeKind === "single" ? "single" : "collection",
@@ -818,6 +822,7 @@ async function dropFieldsTheWriterMayNotWrite(
       overrideAccess: false,
       // The id as stored, as the read probe is told.
       id: args.entryId,
+      ...(entry === null ? {} : { entry }),
     });
     dropFieldsTheProbeRejected(payload, accessProbe, droppedFields);
   } catch (error) {
@@ -827,6 +832,32 @@ async function dropFieldsTheWriterMayNotWrite(
     // A failure here must not block a restore the update path would allow; the
     // update evaluates the same rules again and remains the authority.
   }
+}
+
+/**
+ * The document as stored in the language the restore writes, which the update
+ * reads the restored values over, so a rule reading a field the restore leaves
+ * out reads its stored value in the probe as it will in the update. A read
+ * that fails ends the restore: the probe never judges the restored values
+ * without the document they are laid over.
+ *
+ * Loaded when asked: the translation pipeline's document access reaches back
+ * into this module through the Single services, so a static import would
+ * close a cycle.
+ */
+async function storedForProbe(
+  args: RestoreVersionArgs,
+  locale: string | undefined
+): Promise<Record<string, unknown> | null> {
+  const { storedForWriteRules } = await import(
+    "../i18n/pipeline/document-access"
+  );
+  return storedForWriteRules(
+    args.scopeKind === "single"
+      ? { kind: "single", slug: args.slug }
+      : { kind: "collection", slug: args.slug, id: args.entryId },
+    locale
+  );
 }
 
 /**
