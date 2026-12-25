@@ -31,9 +31,9 @@
     "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1189.0",
-    "@aws-sdk/lib-storage": "^3.1189.0",
-    "@aws-sdk/s3-request-presigner": "^3.1189.0"
+    "@aws-sdk/client-s3": "^3.1195.0",
+    "@aws-sdk/lib-storage": "^3.1195.0",
+    "@aws-sdk/s3-request-presigner": "^3.1195.0"
   },
   "devDependencies": {
     "@nextlyhq/tsconfig": "workspace:*",
@@ -41,8 +41,8 @@
     "@vitest/coverage-v8": "^5.1.2",
     "@vitest/ui": "^5.1.2",
     "nextly": "workspace:*",
-    "tsdown": "^0.23.1",
-    "typescript": "7.0.2",
+    "tsdown": "^0.23.11",
+    "typescript": "7.1.2",
     "vitest": "^5.1.2"
   },
   "keywords": [
