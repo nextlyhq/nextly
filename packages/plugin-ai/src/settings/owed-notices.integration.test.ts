@@ -8,7 +8,7 @@
  * end only some databases sort after them, so nothing is found on the others;
  * a take that reads first and writes after, which two starts at once both
  * pass; a dialect whose update answers no count, so nothing is ever taken;
- * and a match that reaches into another change's notice.
+ * and a match that reaches into another change's notice, or another claim's.
  */
 import type { PluginContext, SuperAdminEmailInput } from "@nextlyhq/plugin-sdk";
 import {
@@ -21,11 +21,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { resolveOptions, type AIProviderOptions } from "../options";
 import { aiPlugin } from "../plugin";
-import { settings } from "../schema/tables";
 
 import { PROVIDER_CHANGE_AUDIT } from "./audit";
-import { noticeKey, type OwedNotice } from "./owed-notices";
-import { seenSetOf } from "./provider-changes";
+import type { OwedNotice } from "./owed-notices";
+import { noticeProviderChanges, seenSetOf } from "./provider-changes";
 import { owedNoticeStore, seenSetStore } from "./store";
 
 const SLOW = 180_000;
@@ -36,16 +35,27 @@ const PRODUCTION = {
 };
 const START = Date.parse("2026-12-25T00:00:00Z");
 
-/** Has a start claim `generation`, whose change the owners are owed a notice of. */
-async function claimed(db: PluginContext["db"], generation: number) {
-  const { change, now, dueAt } = owedFor(generation);
-  expect(
-    await seenSetStore(db).claim(generation, now, { change, at: dueAt })
-  ).toBe(true);
+/** Has a start claim `generation`: the notice its owners are owed of the change. */
+async function claimed(
+  db: PluginContext["db"],
+  generation: number
+): Promise<OwedNotice> {
+  const notice = owedFor(generation);
+  const { change, now, dueAt } = notice;
+  const claim = await seenSetStore(db).claim(generation, now, {
+    change,
+    at: dueAt,
+  });
+  if (claim === null) throw new Error(`${generation} was claimed already`);
+  return { ...notice, claim };
 }
+
+/** The claim of a generation whose change nobody is told of. */
+const UNTOLD = "000000000000";
 
 const owedFor = (generation: number): OwedNotice => ({
   generation,
+  claim: UNTOLD,
   tries: 0,
   dueAt: START,
   change: {
@@ -111,68 +121,121 @@ describe.each(getConfiguredTestDialects())(
         set: setOf("last"),
       });
       // Pruned: each can be claimed again, which a kept one refuses.
-      expect(await store.claim(99, setOf("again"))).toBe(true);
-      expect(await store.claim(100, setOf("again"))).toBe(false);
-      for (const generation of [99, 100]) await store.release(generation);
+      expect(await store.claim(99, setOf("again"))).not.toBeNull();
+      expect(await store.claim(100, setOf("again"))).toBeNull();
+      for (const generation of [99, 100]) {
+        await store.release(generation, UNTOLD);
+      }
       await store.claim(own.generation, own.set);
     });
 
     it("reads each notice back as it was kept with its change, oldest first, and settles one once", async () => {
       const store = owedNoticeStore(ctx.db);
-      await claimed(ctx.db, 12);
-      await claimed(ctx.db, 3);
-      expect(await store.all()).toEqual([owedFor(3), owedFor(12)]);
+      const later = await claimed(ctx.db, 12);
+      const earlier = await claimed(ctx.db, 3);
+      expect(await store.all()).toEqual([earlier, later]);
 
-      expect(await store.settle(owedFor(3))).toBe(true);
-      expect(await store.settle(owedFor(3))).toBe(false);
-      expect(await store.settle(owedFor(12))).toBe(true);
+      expect(await store.settle(earlier)).toBe(true);
+      expect(await store.settle(earlier)).toBe(false);
+      expect(await store.settle(later)).toBe(true);
       expect(await store.all()).toEqual([]);
-      for (const generation of [3, 12]) {
-        await seenSetStore(ctx.db).release(generation);
+      for (const { generation, claim } of [earlier, later]) {
+        await seenSetStore(ctx.db).release(generation, claim);
       }
     });
 
     it("keeps a claim and its notice together, or neither", async () => {
       const seen = seenSetStore(ctx.db);
       const { change, now } = owedFor(2);
-      // A notice is there already, so keeping this claim's own fails: the
-      // claim made just before it, in the same transaction, must go too.
-      const kept = { key: noticeKey(2, 0), value: {}, updatedBy: null };
-      await ctx.db.insert(settings, kept);
-      await expect(seen.claim(2, now, { change, at: START })).rejects.toThrow();
-      await seen.release(2);
-      expect(await seen.claim(2, now, { change, at: START })).toBe(true);
-      await seen.release(2);
+      // A change that can't be written, so keeping the notice fails: the claim
+      // made just before it, in the same transaction, must go too.
+      let attempts = 0;
+      const unwritable = {
+        ...change,
+        toJSON: () => {
+          attempts += 1;
+          throw new Error("The notice can't be written.");
+        },
+      };
+      await expect(
+        seen.claim(2, now, { change: unwritable, at: START })
+      ).rejects.toThrow();
+      // The notice's own write, whose failure each driver words its own way.
+      expect(attempts).toBeGreaterThan(0);
+      expect(await owedNoticeStore(ctx.db).all()).toEqual([]);
+
+      const claim = await seen.claim(2, now, { change, at: START });
+      if (claim === null) throw new Error("the failed claim was kept");
+      await seen.release(2, claim);
+      expect(await owedNoticeStore(ctx.db).all()).toEqual([]);
     });
 
     it("gives one try to one start alone, however many ask at once", async () => {
       const store = owedNoticeStore(ctx.db);
-      await claimed(ctx.db, 2);
+      const notice = await claimed(ctx.db, 2);
 
       const taken = await Promise.all(
-        Array.from({ length: 6 }, () => store.take(owedFor(2), START + 1_000))
+        Array.from({ length: 6 }, () => store.take(notice, START + 1_000))
       );
 
-      const once = { ...owedFor(2), tries: 1, dueAt: START + 1_000 };
+      const once = { ...notice, tries: 1, dueAt: START + 1_000 };
       expect(taken.filter(each => each !== null)).toEqual([once]);
       expect(await store.all()).toEqual([once]);
-      await seenSetStore(ctx.db).release(2);
+      await seenSetStore(ctx.db).release(2, notice.claim);
     });
 
     it("gives a change back with its notice, whatever its tries, and nothing beside it", async () => {
       const store = owedNoticeStore(ctx.db);
       const seen = seenSetStore(ctx.db);
-      for (const generation of [4, 5, 6]) await claimed(ctx.db, generation);
-      await store.take(owedFor(5), START);
+      const before = await claimed(ctx.db, 4);
+      const given = await claimed(ctx.db, 5);
+      const after = await claimed(ctx.db, 6);
+      expect(await store.take(given, START)).not.toBeNull();
 
-      await seen.release(5);
+      await seen.release(5, given.claim);
 
-      expect(
-        (await store.all()).map(each => noticeKey(each.generation, each.tries))
-      ).toEqual([noticeKey(4, 0), noticeKey(6, 0)]);
-      expect(await seen.claim(4, { providers: [] })).toBe(false);
-      expect(await seen.claim(5, { providers: [] })).toBe(true);
-      for (const generation of [4, 5, 6]) await seen.release(generation);
+      expect(await store.all()).toEqual([before, after]);
+      expect(await seen.claim(4, { providers: [] })).toBeNull();
+      expect(await seen.claim(5, { providers: [] })).not.toBeNull();
+      for (const { generation, claim } of [before, given, after]) {
+        await seen.release(generation, claim);
+      }
+    });
+
+    it("keeps the notice an earlier start still owes when a slow start gives the same change back", async () => {
+      const seen = seenSetStore(ctx.db);
+      const store = owedNoticeStore(ctx.db);
+      const own = await seen.latest();
+      // A start recorded change 41 and took its notice once, unanswered;
+      // another recorded 42 and pruned 41, so 41 can be claimed again.
+      const owed = await store.take(await claimed(ctx.db, 41), START + 1_000);
+      await seen.claim(42, { providers: [] });
+      await seen.prune(42);
+
+      // The slow start read 40 as the last seen, before any of that.
+      let reads = 0;
+      const record = vi.fn(() => Promise.resolve());
+      const outcome = await noticeProviderChanges(
+        {
+          ...seen,
+          latest: () =>
+            reads++ === 0
+              ? Promise.resolve({ generation: 40, set: { providers: [] } })
+              : seen.latest(),
+        },
+        resolveOptions({ providers: [{ kind: "mistral" }] }),
+        { record, clock: () => START }
+      );
+
+      // It claimed 41 and gave it back: read twice, and nothing recorded.
+      expect(outcome).toBe("recorded-elsewhere");
+      expect(reads).toBe(2);
+      expect(record).not.toHaveBeenCalled();
+      expect(await store.all()).toEqual([owed]);
+
+      if (owed !== null) await store.settle(owed);
+      await seen.release(42, UNTOLD);
+      if (own !== null) await seen.claim(own.generation, own.set);
     });
 
     /**

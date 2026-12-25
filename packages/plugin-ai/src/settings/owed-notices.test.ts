@@ -29,6 +29,8 @@ const CHANGE: ProviderChange = {
   removed: [],
 };
 const NOW = { providers: [] };
+/** A claim's id, as the store makes one. */
+const CLAIM = "9f2c4e6a8b0d";
 const START = Date.parse("2026-12-25T00:00:00Z");
 const MINUTE = 60_000;
 
@@ -38,8 +40,7 @@ function memoryStore(): OwedNoticeStore & {
   owe: (notice: OwedNotice) => void;
 } {
   const rows = new Map<string, OwedNotice>();
-  const keyOf = (notice: OwedNotice) =>
-    noticeKey(notice.generation, notice.tries);
+  const keyOf = (notice: OwedNotice) => noticeKey(notice);
   return {
     keys: () => [...rows.keys()].sort(),
     all: () => Promise.resolve([...rows.values()]),
@@ -66,6 +67,7 @@ function owing(generation = 2) {
   const store = memoryStore();
   store.owe({
     generation,
+    claim: CLAIM,
     tries: 0,
     dueAt: START,
     change: CHANGE,
@@ -109,7 +111,9 @@ describe("a notice owed to the owners", () => {
   it("stays owed while the answer is unavailable, and a later start sends it with the change it is about", async () => {
     const store = owing();
     await startAt(store, 0, UNAVAILABLE);
-    expect(store.keys()).toEqual([noticeKey(2, 1)]);
+    expect(store.keys()).toEqual([
+      noticeKey({ generation: 2, claim: CLAIM, tries: 1 }),
+    ]);
 
     const { send, gaveUp } = await startAt(store, 1, QUEUED);
     expect(send).toHaveBeenCalledTimes(1);
@@ -161,6 +165,7 @@ describe("a notice owed to the owners", () => {
     const store = owing(2);
     store.owe({
       generation: 3,
+      claim: CLAIM,
       tries: 0,
       dueAt: START,
       change: CHANGE,
@@ -176,7 +181,9 @@ describe("a notice owed to the owners", () => {
       clock: () => START,
     });
     expect(send).toHaveBeenCalledTimes(2);
-    expect(store.keys()).toEqual([noticeKey(2, 1)]);
+    expect(store.keys()).toEqual([
+      noticeKey({ generation: 2, claim: CLAIM, tries: 1 }),
+    ]);
   });
 
   it("waits longer before each try, and is given up after the last, said once", async () => {
@@ -199,6 +206,7 @@ describe("a notice owed to the owners", () => {
     const store = memoryStore();
     store.owe({
       generation: 2,
+      claim: CLAIM,
       tries: MOST_TRIES,
       dueAt: START,
       change: CHANGE,
@@ -215,9 +223,10 @@ describe("a notice owed to the owners", () => {
 });
 
 describe("a notice's key", () => {
-  it("names its change's generation and its tries, and reads back only its own shape", () => {
-    expect(noticeOfKey(noticeKey(42, 3))).toEqual({ generation: 42, tries: 3 });
+  it("names its change's generation, its claim and its tries, and reads back only its own shape", () => {
+    const name = { generation: 42, claim: CLAIM, tries: 3 };
+    expect(noticeOfKey(noticeKey(name))).toEqual(name);
     expect(noticeOfKey("provider-set:000000000042")).toBeNull();
-    expect(noticeOfKey("provider-notice:42:3")).toBeNull();
+    expect(noticeOfKey(`provider-notice:42:${CLAIM}:3`)).toBeNull();
   });
 });

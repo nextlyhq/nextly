@@ -27,9 +27,11 @@ function memoryStore(): SeenSetStore & {
   owed: () => Array<[number, ProviderChange]>;
 } {
   const rows = new Map<string, SeenSet>();
-  const owed = new Map<number, ProviderChange>();
+  // Each notice by the claim that owes it.
+  const owed = new Map<string, [number, ProviderChange]>();
+  let claims = 0;
   return {
-    owed: () => [...owed],
+    owed: () => [...owed.values()],
     keys: () => [...rows.keys()].sort(),
     latest: () => {
       const last = [...rows.keys()].sort().at(-1);
@@ -44,10 +46,11 @@ function memoryStore(): SeenSetStore & {
       // database's round trip has, so two starts can both read first.
       await Promise.resolve();
       const key = generationKey(generation);
-      if (rows.has(key)) return false;
+      if (rows.has(key)) return null;
       rows.set(key, set);
-      if (notice !== undefined) owed.set(generation, notice.change);
-      return true;
+      const claim = `claim-${++claims}`;
+      if (notice !== undefined) owed.set(claim, [generation, notice.change]);
+      return claim;
     },
     prune: generation => {
       for (const key of rows.keys()) {
@@ -55,9 +58,9 @@ function memoryStore(): SeenSetStore & {
       }
       return Promise.resolve();
     },
-    release: generation => {
+    release: (generation, claim) => {
       rows.delete(generationKey(generation));
-      owed.delete(generation);
+      owed.delete(claim);
       return Promise.resolve();
     },
   };
@@ -198,7 +201,7 @@ describe("noticing the config's providers at start", () => {
             ? { generation: 1, set: first }
             : { generation: 3, set: third }
         ),
-      claim: () => Promise.resolve(true),
+      claim: () => Promise.resolve("slow-claim"),
       prune: () => Promise.resolve(),
       release,
     };
@@ -207,7 +210,7 @@ describe("noticing the config's providers at start", () => {
       await noticeProviderChanges(store, options(OPENAI, MISTRAL), slow)
     ).toBe("recorded-elsewhere");
     expect(slow.record).not.toHaveBeenCalled();
-    expect(release).toHaveBeenCalledWith(2);
+    expect(release).toHaveBeenCalledWith(2, "slow-claim");
   });
 
   it("records a change once when several instances start with it at once", async () => {

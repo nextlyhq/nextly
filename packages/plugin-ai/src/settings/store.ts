@@ -4,8 +4,11 @@ import { and, asc, desc, eq, like, lt, or } from "@nextlyhq/plugin-sdk/db";
 import { settings } from "../schema/tables";
 
 import {
+  newClaimId,
   noticeKey,
+  noticeKeyPrefix,
   noticeOfKey,
+  type NoticeName,
   type OwedNotice,
   type OwedNoticeStore,
 } from "./owed-notices";
@@ -56,6 +59,7 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
       return { generation, set: row.value };
     },
     claim: async (generation, set, owed) => {
+      const claim = newClaimId();
       try {
         return await db.transaction(async tx => {
           // Looked for first, so a start that finds it taken ends in a commit:
@@ -66,20 +70,20 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
             .select(settings)
             .where(eq(table.key, generationKey(generation)))
             .first();
-          if (taken !== null) return false;
+          if (taken !== null) return null;
           await tx.insert(settings, {
             key: generationKey(generation),
             value: set,
             updatedBy: null,
           });
-          if (owed === undefined) return true;
+          if (owed === undefined) return claim;
           const { change, at } = owed;
           await tx.insert(settings, {
-            key: noticeKey(generation, 0),
+            key: noticeKey({ generation, claim, tries: 0 }),
             value: { dueAt: at, change, now: set } satisfies NoticeValue,
             updatedBy: null,
           });
-          return true;
+          return claim;
         });
       } catch (error) {
         // Another start added it first, under the settings' unique key: told
@@ -89,13 +93,14 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
           .select(settings)
           .where(eq(table.key, generationKey(generation)))
           .first();
-        if (there !== null) return false;
+        if (there !== null) return null;
         throw error;
       }
     },
-    release: async generation => {
-      // Its notice's key whatever its tries: up to the tries' digits.
-      const notice = noticeKey(generation, 0).slice(0, -2);
+    release: async (generation, claim) => {
+      // This claim's notice alone, whatever its tries: a start that claimed
+      // the generation before it was pruned may still owe one of its own.
+      const notice = noticeKeyPrefix({ generation, claim });
       const its = eq(table.key, generationKey(generation));
       await db
         .delete(settings)
@@ -113,8 +118,8 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
 /** What every owed notice's key starts with, matched as `GENERATIONS` is. */
 const NOTICES = "provider-notice:%";
 
-/** What an owed notice's row holds; its generation and tries are its key's. */
-type NoticeValue = Omit<OwedNotice, "generation" | "tries">;
+/** What an owed notice's row holds; the rest of it is its key's. */
+type NoticeValue = Omit<OwedNotice, keyof NoticeName>;
 
 /** Whether a stored value is an owed notice's. */
 function isNoticeValue(value: unknown): value is NoticeValue {
@@ -137,11 +142,7 @@ function isNoticeValue(value: unknown): value is NoticeValue {
  */
 export function owedNoticeStore(db: PluginContext["db"]): OwedNoticeStore {
   const table = db.table(settings);
-  const at = ({
-    generation,
-    tries,
-  }: Pick<OwedNotice, "generation" | "tries">) =>
-    eq(table.key, noticeKey(generation, tries));
+  const at = (notice: NoticeName) => eq(table.key, noticeKey(notice));
   const valueDue = (
     { change, now }: OwedNotice,
     dueAt: number
@@ -168,7 +169,7 @@ export function owedNoticeStore(db: PluginContext["db"]): OwedNoticeStore {
       const taken = { ...notice, tries: notice.tries + 1, dueAt };
       const moved = await db
         .update(settings, {
-          key: noticeKey(taken.generation, taken.tries),
+          key: noticeKey(taken),
           value: valueDue(notice, dueAt),
         })
         .where(at(notice));

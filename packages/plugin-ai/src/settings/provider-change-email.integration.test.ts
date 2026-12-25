@@ -323,9 +323,14 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
         ]);
         expect(sent).toEqual([]);
 
-        // The held key's 10 minutes over, a later start with the same
-        // providers sends it.
-        await onDatabase(url, "DELETE FROM nextly_limit_store");
+        // Fifteen minutes on, a later start with the same providers sends it.
+        // The limits are timed by the database's own clock, so what they hold
+        // is made that much older rather than removed: the key's 10 minutes
+        // are over, and the day's count of the unfinished send still stands.
+        await onDatabase(
+          url,
+          "UPDATE nextly_limit_store SET expires_at = expires_at - 900000 WHERE id NOT LIKE 'capacity:%'"
+        );
         vi.setSystemTime(began + 15 * 60_000);
         expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
           { status: "queued", recipients: 1 },

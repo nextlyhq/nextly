@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import type { SuperAdminEmailResult } from "@nextlyhq/plugin-sdk";
 
 import type { ProviderChange, SeenSet } from "./provider-changes";
@@ -8,10 +10,12 @@ import type { ProviderChange, SeenSet } from "./provider-changes";
  *
  * A notice is a row of the AI settings beside the providers the starts saw,
  * kept in the transaction that claims its change (`seenSetStore`), so it
- * outlives the process that owes it. Its key names the change's
- * generation and how often it was tried, `provider-notice:000000000002:01`:
- * taking a try moves the row to the next key in one update, so of several
- * starts at once exactly one takes it. Two answers keep it for a later start:
+ * outlives the process that owes it. Its key names the change's generation,
+ * the claim that owes it and how often it was tried,
+ * `provider-notice:000000000002:9f2c4e6a8b0d:01`: taking a try moves the row
+ * to the next key in one update, so of several starts at once exactly one
+ * takes it; and a claim given back takes its own notice alone, never one an
+ * earlier claim of the same generation still owes. Two answers keep it for a later start:
  * "unavailable", as where a process ends while sending, each wait twice the
  * one before; and "refused", by the daily limit, until that has room. Any
  * other settles it. {@link MOST_TRIES} tries in all.
@@ -32,6 +36,8 @@ const FIRST_WAIT_MS = 60_000;
 export interface OwedNotice {
   /** The generation of the change it is about. */
   readonly generation: number;
+  /** The claim of that generation that owes it, by its id. */
+  readonly claim: string;
   /** How often a start has taken it to send. */
   readonly tries: number;
   /** When a start may next take it: milliseconds since 1970. */
@@ -56,19 +62,33 @@ export interface OwedNoticeStore {
   settle(notice: OwedNotice): Promise<boolean>;
 }
 
-/** The settings key a notice is kept under: fixed widths, so they sort in order. */
-export function noticeKey(generation: number, tries: number): string {
-  return `provider-notice:${String(generation).padStart(12, "0")}:${String(tries).padStart(2, "0")}`;
+/** What a notice's key names. */
+export type NoticeName = Pick<OwedNotice, "generation" | "claim" | "tries">;
+
+/** An id for a new claim: 12 hex digits, no two claims' alike. */
+export function newClaimId(): string {
+  return randomBytes(6).toString("hex");
 }
 
-/** The generation and tries a key names, or null for any other key. */
-export function noticeOfKey(
-  key: string
-): Pick<OwedNotice, "generation" | "tries"> | null {
-  const match = /^provider-notice:(\d{12}):(\d{2})$/.exec(key);
-  return match === null
-    ? null
-    : { generation: Number(match[1]), tries: Number(match[2]) };
+/** What the key of the notice `claim` owes starts with, whatever its tries. */
+export function noticeKeyPrefix({
+  generation,
+  claim,
+}: Omit<NoticeName, "tries">): string {
+  return `provider-notice:${String(generation).padStart(12, "0")}:${claim}:`;
+}
+
+/** The settings key a notice is kept under: fixed widths, so they sort by generation. */
+export function noticeKey(name: NoticeName): string {
+  return `${noticeKeyPrefix(name)}${String(name.tries).padStart(2, "0")}`;
+}
+
+/** The generation, claim and tries a key names, or null for any other key. */
+export function noticeOfKey(key: string): NoticeName | null {
+  const match = /^provider-notice:(\d{12}):([0-9a-f]{12}):(\d{2})$/.exec(key);
+  if (match === null) return null;
+  const [, generation, claim = "", tries] = match;
+  return { generation: Number(generation), claim, tries: Number(tries) };
 }
 
 /** The wait after try `tries`: a minute after the first, then twice the one before. */
