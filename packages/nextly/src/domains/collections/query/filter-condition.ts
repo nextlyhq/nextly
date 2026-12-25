@@ -119,6 +119,11 @@ export async function prepareFilterCondition(
     filter: WhereFilter | undefined;
     resolvedComponentTables?: Map<string, string>;
     resolvedComponentTypeColumns?: Map<string, string>;
+    /**
+     * The filter is a rule's, which may name no field inside a component. One that does is prepared
+     * with `namesComponentFields` set, whether or not a component holds the field, and never built.
+     */
+    ofRule?: boolean;
   },
   sources: FilterConditionSources
 ): Promise<PreparedFilterCondition> {
@@ -147,11 +152,9 @@ export async function prepareFilterCondition(
       componentTables.values(),
       sources.adapter
     ));
-  const reachingFilters = await overComponentsHolding(
-    componentFilters,
-    componentTables,
-    sources
-  );
+  const reachingFilters = params.ofRule
+    ? componentFilters
+    : await overComponentsHolding(componentFilters, componentTables, sources);
   // Components record their parent under the physical table the write
   // resolved, so the filter must name the same one for a `dbName` collection
   // or it matches no component row.
@@ -242,7 +245,7 @@ export async function prepareRuleFilter(
   let prepared: PreparedFilterCondition;
   try {
     prepared = await prepareFilterCondition(
-      { collectionName, filter: params.filter },
+      { collectionName, filter: params.filter, ofRule: true },
       sources
     );
   } catch (error) {
