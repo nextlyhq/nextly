@@ -118,6 +118,23 @@ function sources(scope: ScopeChip, pendingOnly = false) {
   );
 }
 
+/** The picker opened on every scope, over a cache the test can refresh or open it on again. */
+function opened(client = createTestQueryClient()) {
+  const picker = renderHook(
+    () =>
+      useAddDocumentsSources(
+        { search: "", scope: ALL_SCOPES, pendingOnly: false },
+        true
+      ),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    }
+  );
+  return { ...picker, client };
+}
+
 /** The collections a read of rows went to, each once, leaving out the changes check. */
 const listedFrom = () => [
   ...new Set(
@@ -206,19 +223,7 @@ describe("a collection or Single that could not be read", () => {
   });
 
   it("is not named while its documents are still listed, as after a failed refresh", async () => {
-    const client = createTestQueryClient();
-    const { result } = renderHook(
-      () =>
-        useAddDocumentsSources(
-          { search: "", scope: ALL_SCOPES, pendingOnly: false },
-          true
-        ),
-      {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        ),
-      }
-    );
+    const { result, client } = opened();
     await waitFor(() => expect(result.current.isPending).toBe(false));
     const titles = result.current.documents.map(doc => doc.title);
     expect(titles).toContain("About");
@@ -239,6 +244,26 @@ describe("a collection or Single that could not be read", () => {
     expect(result.current.documents.map(doc => doc.title)).toEqual(titles);
     expect(result.current.unread).toEqual([]);
     expect(result.current.isError).toBe(false);
+  });
+
+  it("is named and lists nothing once a refresh is refused, whatever was read before", async () => {
+    const { result, client } = opened();
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(result.current.documents.map(doc => doc.title)).toContain("About");
+
+    failing(forbidden, "pages", "home");
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["release-picker"] });
+      // The answers reach the picker on the next turn, not with the promise.
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(result.current.documents.map(doc => doc.title)).toEqual([
+      "Live and quiet",
+      "Live with edits",
+      "Not yet out",
+    ]);
+    expect(result.current.unread).toEqual(["Pages", "Homepage"]);
+    expect(result.current.changesUnknown).toBe(false);
   });
 
   it.each([
@@ -326,6 +351,35 @@ describe("a collection the site lists and does not serve", () => {
         "Homepage",
       ])
     );
+  });
+
+  it("is asked again the next time the picker opens, even where it had answered before", async () => {
+    const first = opened();
+    await waitFor(() => expect(first.result.current.isPending).toBe(false));
+    const listed = find.getMockImplementation()!;
+    find.mockImplementation((slug: string, params: unknown) =>
+      slug === "pages" ? Promise.reject(notFound) : listed(slug, params)
+    );
+    await act(async () => {
+      await first.client.refetchQueries({ queryKey: ["release-picker"] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(first.result.current.scopes.map(scope => scope.slug)).toEqual([
+      "posts",
+      "home",
+    ]);
+    first.unmount();
+
+    find.mockImplementation(listed);
+    const { result } = opened(first.client);
+    await waitFor(() =>
+      expect(result.current.documents.map(doc => doc.title)).toContain("About")
+    );
+    expect(result.current.scopes.map(scope => scope.slug)).toEqual([
+      "posts",
+      "pages",
+      "home",
+    ]);
   });
 });
 

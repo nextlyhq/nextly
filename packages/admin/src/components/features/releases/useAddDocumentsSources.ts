@@ -133,6 +133,32 @@ function isNotThere(error: unknown): boolean {
   return isApiError(error) && error.status === 404;
 }
 
+/** Whether a read failed because the reader may not make it. */
+function isRefused(error: unknown): boolean {
+  return isApiError(error) && error.status === 403;
+}
+
+/**
+ * What a read may still list. A refresh that merely failed leaves what was read before; one refused,
+ * or that found nothing there, takes it off the list, since the reader may no longer see it.
+ */
+function listable<T>(read: {
+  data: T | undefined;
+  error: unknown;
+}): T | undefined {
+  return isRefused(read.error) || isNotThere(read.error)
+    ? undefined
+    : read.data;
+}
+
+/**
+ * A read that failed is made again whenever the picker opens, however recently it had answered: a
+ * collection put back, or a permission given back, is then listed again.
+ */
+function refetchOnOpen(query: { state: { status: string } }): true | "always" {
+  return query.state.status === "error" ? "always" : true;
+}
+
 /** Tells a collection from a Single of the same slug. */
 const scopeId = (scope: PickerScope): string => `${scope.kind}:${scope.slug}`;
 
@@ -146,14 +172,17 @@ function useScopesThere(scopes: readonly PickerScope[]): {
   /** Leaves out those of `asked` whose read, at the same place in `reads`, says so. */
   leaveOutMissing: (
     asked: readonly PickerScope[],
-    reads: readonly { error: unknown }[]
+    reads: readonly { error: unknown; isFetching: boolean }[]
   ) => void;
 } {
   const [missing, setMissing] = useState<readonly string[]>([]);
   return {
     there: scopes.filter(scope => !missing.includes(scopeId(scope))),
     leaveOutMissing: (asked, reads) => {
-      const found = asked.filter((_, i) => isNotThere(reads[i]?.error));
+      // An error still being read again is the last answer, not this one.
+      const found = asked.filter(
+        (_, i) => !reads[i]?.isFetching && isNotThere(reads[i]?.error)
+      );
       // Set while rendering, so the picker never draws one it is about to leave out. The next
       // render asks nothing of those found, and finds none.
       if (found.length > 0) setMissing([...missing, ...found.map(scopeId)]);
@@ -174,7 +203,7 @@ export function useAddDocumentsSources(
   truncated: string[];
   /**
    * Labels of the collections and Singles that could not be read, whose documents are missing. Not
-   * one whose refresh failed: the documents read before are still listed.
+   * one whose refresh failed, whose documents read before are still listed, unless it was refused.
    */
   unread: string[];
   /**
@@ -218,14 +247,16 @@ export function useAddDocumentsSources(
           depth: 0,
         }),
       enabled,
+      refetchOnMount: refetchOnOpen,
     })),
   });
+  const collectionPages = collectionReads.map(read => listable(read));
   // The listed rows of each collection that hold unpublished changes. Not
   // asked with "Has unpublished changes" on, where every row listed holds
   // some, nor of a collection that listed nothing.
   const listedIds = collections.map(
     (_, i) =>
-      collectionReads[i]?.data?.items.map(entry =>
+      collectionPages[i]?.items.map(entry =>
         String((entry as Record<string, unknown>).id)
       ) ?? []
   );
@@ -255,13 +286,14 @@ export function useAddDocumentsSources(
       queryKey: ["release-picker", "single", scope.slug],
       queryFn: () => singleApi.getDocument(scope.slug, { depth: 0 }),
       enabled,
+      refetchOnMount: refetchOnOpen,
     })),
   });
 
   const documents: PickerDocument[] = [];
   const truncated: string[] = [];
   collections.forEach((scope, i) => {
-    const read = collectionReads[i]?.data;
+    const read = collectionPages[i];
     if (!read) return;
     const pending = pendingIds(
       filters.pendingOnly,
@@ -283,8 +315,9 @@ export function useAddDocumentsSources(
     }
     if (read.meta.hasNext) truncated.push(scope.label);
   });
+  const singleDocuments = singleReads.map(read => listable(read));
   singles.forEach((scope, i) => {
-    const read = singleReads[i]?.data;
+    const read = singleDocuments[i];
     // A Single is named by its label, and a search matches that label.
     if (!read || !scope.label.toLowerCase().includes(search.toLowerCase())) {
       return;
@@ -303,7 +336,7 @@ export function useAddDocumentsSources(
   const reads = [...collectionReads, ...singleReads];
   leaveOutMissing(asked, reads);
   const unread = asked
-    .filter((_, i) => reads[i]?.isLoadingError)
+    .filter((_, i) => reads[i]?.isLoadingError || isRefused(reads[i]?.error))
     .map(scope => scope.label);
   return {
     scopes,
