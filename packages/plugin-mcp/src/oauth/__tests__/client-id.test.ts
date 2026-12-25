@@ -15,7 +15,6 @@ describe("a client ID", () => {
   it.each([
     "https://chat.example.com/oauth/cli-client-metadata",
     "https://assistant.example.com/oauth/agent/client.json",
-    "https://app.example.com:8443/client.json",
     "https://xn--exmple-cua.com/client.json",
     // A host that merely ends in the site's letters is not under it.
     "https://notcms.example.com/client.json",
@@ -85,6 +84,9 @@ describe("a client ID", () => {
     ["https://login.example.org.a+b.example.net/client.json", "no-domain"],
     ["https://App.example.com/client.json", "not-as-written"],
     ["https://app.example.com:443/client.json", "not-as-written"],
+    // Any port but https's own: the site fetches a document from 443 only.
+    ["https://app.example.com:8443/client.json", "port"],
+    ["https://app.example.com:8080/client.json", "port"],
     ["https://app.example.com/a{b}", "not-as-written"],
     ["https://cms.example.com/uploads/client.json", "this-site"],
     ["https://cdn.cms.example.com/client.json", "this-site"],

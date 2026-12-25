@@ -4,12 +4,14 @@
  * neither, refused with the reason.
  *
  * A document address follows the client ID metadata document draft, with
- * every SHOULD NOT it lists refused outright: https, a path other than `/`,
- * no fragment, user name, query, or `.` or `..` segment, and nothing a parse
+ * every SHOULD NOT it lists refused outright: https, on https's own port (the
+ * site fetches a document from 443 and no other), a path other than `/`, no
+ * fragment, user name, query, or `.` or `..` segment, and nothing a parse
  * would rewrite (`url-text.ts`). Its host must be a public name: no IP
- * address, no single-label name such as `localhost`, no trailing dot, and
+ * address, no single-label name such as `localhost`, no trailing dot,
  * nothing under a name kept for local networks or testing (`.local`,
- * `.internal`, `.home.arpa` and the rest). The fetcher refuses private
+ * `.internal`, `.home.arpa` and the rest), and a registrable domain that can
+ * be worked out (`registrable-domain.ts`). The fetcher refuses private
  * addresses whatever the name; refusing the names too keeps a split-horizon
  * name, one that resolves only inside a network, from being asked at all.
  * And it must not be on this site: a client ID on the site's own host, or a host
@@ -71,6 +73,7 @@ export type ClientIdRefusal =
   | "characters"
   | "unrecognised"
   | "not-https"
+  | "port"
   | "user-name"
   | "fragment"
   | "query"
@@ -95,6 +98,7 @@ export const CLIENT_ID_REFUSALS: Readonly<Record<ClientIdRefusal, string>> = {
   unrecognised:
     "The app's client ID is neither an https address nor an ID this site gave an app added by hand.",
   "not-https": "The app's client ID must be an https address.",
+  port: "The app's client ID names a port. Its document must be on https's own port, 443.",
   "user-name": "The app's client ID names a user before its host.",
   fragment: "The app's client ID has a fragment (#).",
   query: "The app's client ID has a query (?).",
@@ -162,6 +166,9 @@ function documentAddressProblem(
   siteHosts: ReadonlySet<string>
 ): ClientIdRefusal | null {
   if (url.protocol !== "https:") return "not-https";
+  // The parser leaves the port empty for 443 itself, which `not-as-written`
+  // then refuses as written out.
+  if (url.port !== "") return "port";
   if (namesAUser(clientId) || url.username !== "" || url.password !== "") {
     return "user-name";
   }
