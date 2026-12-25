@@ -7,6 +7,7 @@ import {
   isDependencyBumpEntry,
   MAX_BODY_LENGTH,
   parseChangelogSection,
+  upgradeStepOf,
 } from "./release-notes.mjs";
 
 const VERSION = "0.0.2-alpha.43";
@@ -445,5 +446,247 @@ describe("buildReleaseNotes", () => {
 
     expect(notes).toContain("No changelog entries were recorded");
     expect(notes).toContain("- `nextly`");
+  });
+});
+
+/** A changeset entry whose later paragraph is an upgrade step, as the changelog indents it. */
+function stepEntry(pr, summary, step, rest = "") {
+  return [
+    `- [#${pr}](${REPO_URL}/pull/${pr}) Thanks [@author](https://github.com/author)! - ${summary}`,
+    "",
+    `  **Compatibility:** ${step}`,
+    ...(rest ? ["", `  ${rest}`] : []),
+  ].join("\n");
+}
+
+const PLUGINS_STEP_ENTRY = stepEntry(
+  401,
+  "A production boot refuses a configured plugin that was never installed.",
+  "run `nextly plugins install <name>` once for each configured plugin before the new version boots in production.",
+  "Installing again on each build is safe."
+);
+
+/** An ordinary entry of a given size, so a test can push the notes over a limit. */
+function bulkyEntry(index, size = 2000) {
+  return `- [#${index}](${REPO_URL}/pull/${index}) Thanks [@author](https://github.com/author)! - ${"x".repeat(size)}`;
+}
+
+describe("upgradeStepOf", () => {
+  it("reads a paragraph starting **Compatibility:** as the entry's upgrade step", () => {
+    expect(upgradeStepOf(PLUGINS_STEP_ENTRY)).toBe(
+      "**Compatibility:** run `nextly plugins install <name>` once for each configured plugin before the new version boots in production."
+    );
+  });
+
+  it("keeps a step paragraph's every line, up to the blank line that ends it", () => {
+    const entry = [
+      "- [#402](https://example.test/402) Thanks [@a](https://example.test)! - Records are kept.",
+      "",
+      "  **Compatibility:** run `nextly plugins install <name>`",
+      "  once for each configured plugin.",
+      "",
+      "  Not part of the step.",
+    ].join("\n");
+
+    expect(upgradeStepOf(entry)).toBe(
+      "**Compatibility:** run `nextly plugins install <name>`\nonce for each configured plugin."
+    );
+  });
+
+  it("reads none from an entry without the paragraph", () => {
+    expect(upgradeStepOf(MIGRATE_ENTRY)).toBeNull();
+    expect(upgradeStepOf(THEMING_ENTRY)).toBeNull();
+  });
+
+  it("does not read the word compatibility elsewhere in the text as a step", () => {
+    const entry = [
+      "- [#403](https://example.test/403) Thanks [@a](https://example.test)! - Compatibility with older builds is kept.",
+      "",
+      "  This keeps **Compatibility:** with the earlier releases, in the middle of a paragraph.",
+      "",
+      "  Compatibility: written without the bold marker.",
+    ].join("\n");
+
+    expect(upgradeStepOf(entry)).toBeNull();
+  });
+});
+
+describe("buildReleaseNotes and upgrade steps", () => {
+  const nextlyPackage = entries => ({
+    name: "nextly",
+    dir: "packages/nextly",
+    changelog: changelogFor("nextly", entries),
+  });
+
+  it('puts an entry with an upgrade step first, under "Before you upgrade", wherever it sat', () => {
+    const notes = buildReleaseNotes({
+      version: VERSION,
+      packages: [
+        nextlyPackage([THEMING_ENTRY, MIGRATE_ENTRY, PLUGINS_STEP_ENTRY]),
+      ],
+      repoUrl: REPO_URL,
+    });
+
+    const before = notes.indexOf("## Before you upgrade");
+    expect(before).toBeGreaterThan(-1);
+    expect(before).toBeLessThan(notes.indexOf("## What's changed"));
+    expect(notes.indexOf("plugins install")).toBeGreaterThan(before);
+    expect(notes.indexOf("plugins install")).toBeLessThan(
+      notes.indexOf("## What's changed")
+    );
+    // The entry moves whole, and is not printed a second time in its group.
+    expect(notes).toContain("Installing again on each build is safe.");
+    expect(notes.split("plugins install")).toHaveLength(2);
+    expect(notes.indexOf("design tokens")).toBeGreaterThan(
+      notes.indexOf("## What's changed")
+    );
+  });
+
+  it("puts the steps ahead of every group, whatever change type they sit under", () => {
+    const packages = [
+      {
+        name: "nextly",
+        dir: "packages/nextly",
+        changelog: changelog(
+          "nextly",
+          [
+            `## ${VERSION}`,
+            "",
+            "### Major Changes",
+            "",
+            THEMING_ENTRY,
+            "",
+            "### Patch Changes",
+            "",
+            MIGRATE_ENTRY,
+            "",
+            PLUGINS_STEP_ENTRY,
+          ].join("\n")
+        ),
+      },
+    ];
+
+    const notes = buildReleaseNotes({
+      version: VERSION,
+      packages,
+      repoUrl: REPO_URL,
+    });
+
+    expect(notes.indexOf("plugins install")).toBeLessThan(
+      notes.indexOf("### Major Changes")
+    );
+  });
+
+  it('leaves out the "Before you upgrade" heading when no entry has a step', () => {
+    const notes = buildReleaseNotes({
+      version: VERSION,
+      packages: [nextlyPackage([THEMING_ENTRY, MIGRATE_ENTRY])],
+      repoUrl: REPO_URL,
+    });
+
+    expect(notes).not.toContain("Before you upgrade");
+  });
+
+  it("cuts only ordinary entries when the notes are over the limit, keeping a step entry whole", () => {
+    const bulky = Array.from({ length: 100 }, (_, index) => bulkyEntry(index));
+    const notes = buildReleaseNotes({
+      version: VERSION,
+      packages: [nextlyPackage([...bulky, PLUGINS_STEP_ENTRY])],
+      repoUrl: REPO_URL,
+      maxLength: 20000,
+    });
+
+    expect(notes.length).toBeLessThanOrEqual(20000);
+    expect(notes).toContain("Notes truncated");
+    expect(notes).toContain(PLUGINS_STEP_ENTRY);
+    expect(notes.indexOf(PLUGINS_STEP_ENTRY)).toBeLessThan(
+      notes.indexOf("## What's changed")
+    );
+    expect(notes).toContain("- [#0]");
+    expect(notes).not.toContain("- [#99]");
+    expect(notes).toContain("## Packages");
+    expect(notes).toContain("- `nextly`");
+  });
+
+  it("keeps every step's paragraph in full and links to the changelog when the step entries alone are over the limit", () => {
+    const steps = Array.from({ length: 6 }, (_, index) =>
+      stepEntry(
+        500 + index,
+        `Summary ${index} ${"s".repeat(1500)}`,
+        `step ${index} must be taken before the upgrade.`,
+        `Detail ${index} ${"d".repeat(1500)}`
+      )
+    );
+    const notes = buildReleaseNotes({
+      version: VERSION,
+      packages: [nextlyPackage([THEMING_ENTRY, ...steps])],
+      repoUrl: REPO_URL,
+      maxLength: 6000,
+    });
+
+    expect(notes.length).toBeLessThanOrEqual(6000);
+    for (let index = 0; index < 6; index += 1) {
+      expect(notes).toContain(
+        `**Compatibility:** step ${index} must be taken before the upgrade.`
+      );
+      expect(notes).not.toContain(`Summary ${index} `);
+      expect(notes).not.toContain(`Detail ${index} `);
+    }
+    expect(notes).toContain(`(${REPO_URL}/tree/v${VERSION})`);
+    expect(notes).not.toContain("design tokens");
+    expect(notes).toContain("- `nextly`");
+  });
+
+  it("keeps whole step paragraphs while they fit, then names the rest with a link to each, and says so first", () => {
+    const steps = Array.from({ length: 8 }, (_, index) =>
+      stepEntry(
+        600 + index,
+        `Summary ${index}.`,
+        `Step ${index} needs action. ${"y".repeat(400)}`
+      )
+    );
+    const packages = [
+      nextlyPackage(steps),
+      {
+        name: "@nextlyhq/ui",
+        dir: "packages/ui",
+        changelog: changelogFor("@nextlyhq/ui", steps),
+      },
+    ];
+    const notes = buildReleaseNotes({
+      version: VERSION,
+      packages,
+      repoUrl: REPO_URL,
+      maxLength: 2500,
+    });
+
+    expect(notes.length).toBeLessThanOrEqual(2500);
+    expect(notes.split("\n")[0]).toMatch(
+      /upgrade steps are only in the changelog/i
+    );
+
+    const whole = steps.map((_, index) =>
+      notes.includes(
+        `**Compatibility:** Step ${index} needs action. ${"y".repeat(400)}`
+      )
+    );
+    // Some fit whole, some do not, and the whole ones are the first ones.
+    expect(whole).toContain(true);
+    expect(whole).toContain(false);
+    expect(whole.indexOf(false)).toBe(whole.lastIndexOf(true) + 1);
+
+    // No step is cut part-way: each one is either whole or only named.
+    const link = `${REPO_URL}/blob/v${VERSION}/packages/nextly/CHANGELOG.md#002-alpha43`;
+    for (let index = 0; index < steps.length; index += 1) {
+      if (whole[index]) continue;
+      const named = notes
+        .split("\n")
+        .find(line => line.includes(`Step ${index} needs action.`));
+      expect(named).toBeDefined();
+      expect(named).toContain("`nextly`");
+      expect(named).toContain(link);
+      expect(named).not.toContain("yyyy");
+    }
+    expect(notes).toContain("- `@nextlyhq/ui`");
   });
 });

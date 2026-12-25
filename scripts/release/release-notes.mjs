@@ -12,11 +12,19 @@
 // each changeset appears once, dependency bumps are dropped, and the result is
 // capped below the API limit so long notes are truncated rather than fatal.
 //
+// An entry holding a paragraph that starts `**Compatibility:**` carries a step
+// someone upgrading must take. Those entries open the notes, under "Before you
+// upgrade", and the cap never cuts one: it drops ordinary entries first, then
+// the rest of each step's entry, and when even the steps cannot all fit it
+// names the ones left over and links each to its place in the changelog. A cut
+// that took a step with it once left a release page without the command a
+// production upgrade needed.
+//
 // Usage: node scripts/release/release-notes.mjs [--version <semver>]
 //                                               [--max-length <chars>]
 
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { getReleaseManifest, REPO_ROOT } from "./lib.mjs";
@@ -109,6 +117,85 @@ export function isDependencyBumpEntry(text) {
   return /^-\s+Updated dependencies\b/.test(text);
 }
 
+/**
+ * What opens an upgrade step. A paragraph starting with it, once indentation
+ * is set aside, is the step; the word anywhere else is ordinary text.
+ */
+export const UPGRADE_STEP_MARKER = "**Compatibility:**";
+
+/**
+ * The paragraphs of a text, split at blank lines. Each loses the indentation
+ * its first line has, from every line, so a changelog entry's continuation
+ * paragraph (indented under its bullet) reads as written in the changeset and
+ * a list nested inside it keeps its own nesting.
+ */
+function paragraphsOf(text) {
+  return text
+    .split(/\n[ \t]*\n/)
+    .map(paragraph => {
+      const lines = paragraph.split("\n");
+      const indent = /^[ \t]*/.exec(lines[0])[0].length;
+      return lines
+        .map(line =>
+          line.slice(Math.min(indent, /^[ \t]*/.exec(line)[0].length))
+        )
+        .join("\n")
+        .trimEnd();
+    })
+    .filter(paragraph => paragraph.length > 0);
+}
+
+/**
+ * The upgrade step a changelog entry or a changeset carries: every paragraph
+ * that starts with {@link UPGRADE_STEP_MARKER}, in order, or `null` when it
+ * carries none.
+ */
+export function upgradeStepOf(text) {
+  const steps = paragraphsOf(text).filter(paragraph =>
+    paragraph.startsWith(UPGRADE_STEP_MARKER)
+  );
+  return steps.length === 0 ? null : steps.join("\n\n");
+}
+
+/** The most characters of a misspelt lead a refusal quotes. */
+const QUOTED_LEAD_LENGTH = 60;
+
+/**
+ * The places a text marks an upgrade step in a spelling {@link upgradeStepOf}
+ * does not read, each quoted from its first line; empty when there are none.
+ *
+ * Three spellings count: a heading naming compatibility (which the changelog
+ * would also read as a heading of its own, splitting the entry); a paragraph
+ * opening in bold that names it some other way than the marker, such as
+ * `**Compatibility.**`, `**Compatibility: the whole sentence**` or
+ * `**For plugin authors (compatibility):**`; and a paragraph opening with the
+ * word as a plain label, `Compatibility:`, the marker without its bold. Each
+ * would print the step as an ordinary entry, one the cap may drop. The word
+ * anywhere else is prose.
+ */
+export function otherUpgradeStepSpellings(text) {
+  const leads = [];
+  for (const line of text.split("\n")) {
+    const trimmed = line.trim();
+    if (/^#{1,6}\s/.test(trimmed) && /compatib/i.test(trimmed)) {
+      leads.push(trimmed);
+    }
+  }
+  for (const paragraph of paragraphsOf(text)) {
+    if (paragraph.startsWith(UPGRADE_STEP_MARKER)) continue;
+    const bold = /^(\*\*|__)([\s\S]+?)\1/.exec(paragraph);
+    const plain = /^compatib\w*\s*[:.—–-]/i.test(paragraph);
+    if ((bold && /compatib/i.test(bold[2])) || plain) {
+      leads.push(paragraph.split("\n")[0]);
+    }
+  }
+  return leads.map(lead =>
+    lead.length <= QUOTED_LEAD_LENGTH
+      ? lead
+      : `${lead.slice(0, QUOTED_LEAD_LENGTH)}…`
+  );
+}
+
 /** Comparison key that ignores whitespace differences between changelog copies. */
 function dedupeKey(heading, text) {
   return `${heading ?? ""}\n${text.replace(/\s+/g, " ").trim()}`;
@@ -117,7 +204,9 @@ function dedupeKey(heading, text) {
 /**
  * The distinct authored entries across every package in the train, in
  * first-seen order. Packages sharing a changeset produce byte-identical
- * entries, so the first copy encountered stands for all of them.
+ * entries, so the first copy encountered stands for all of them, and the
+ * package it was found in (`packageName`, `packageDir`) is where a link to it
+ * points.
  */
 export function collectUniqueEntries(packages, version) {
   const seen = new Set();
@@ -133,7 +222,7 @@ export function collectUniqueEntries(packages, version) {
       const key = dedupeKey(entry.heading, entry.text);
       if (seen.has(key)) continue;
       seen.add(key);
-      entries.push(entry);
+      entries.push({ ...entry, packageName: pkg.name, packageDir: pkg.dir });
     }
   }
 
@@ -160,57 +249,98 @@ function groupByHeading(entries) {
   });
 }
 
+/** What joins two blocks of the body. */
+const SEPARATOR = "\n\n";
+
 /**
  * Trims a body to `maxLength` at a block boundary, appending `marker` so the
  * reader knows detail is missing.
  *
- * `tail` is the part of the body that must outlive truncation, so its rendered
- * size and the separator that attaches it are reserved out of the budget before
- * a single `block` is measured. Dropping blocks from the end without that
- * reservation would take the tail with them, since it sits after every block
- * that can be dropped.
+ * `head` and `tail` are the parts of the body that must outlive truncation, so
+ * their rendered size and the separators that attach them are reserved out of
+ * the budget before a single `block` is measured. Dropping blocks from the end
+ * without that reservation would take the tail with them, since it sits after
+ * every block that can be dropped. With an empty `head`, every block, the
+ * intro included, may go.
  *
  * The final hard slice is a backstop for the degenerate case where the marker
- * and the tail together already exceed the whole budget: the step must never
- * hand GitHub a body it will reject, and a bounded slice terminates where
- * shedding more blocks cannot.
+ * and the reserved parts together already exceed the whole budget: the step
+ * must never hand GitHub a body it will reject, and a bounded slice terminates
+ * where shedding more blocks cannot.
  */
-function fitWithinLimit(blocks, tail, marker, maxLength) {
-  const separator = "\n\n";
-  const joined = [...blocks, ...tail].join(separator);
+function fitWithinLimit(head, blocks, tail, marker, maxLength) {
+  const joined = [...head, ...blocks, ...tail].join(SEPARATOR);
   if (joined.length <= maxLength) return joined;
 
-  const tailText = tail.join(separator);
-  const reserved =
-    tailText.length === 0 ? 0 : tailText.length + separator.length;
-  const budget = maxLength - reserved - marker.length - separator.length;
+  const fixed = [...head, marker, ...tail].join(SEPARATOR).length;
   const kept = [];
-  let used = 0;
+  let used = fixed;
 
   for (const block of blocks) {
-    const cost =
-      kept.length === 0 ? block.length : block.length + separator.length;
-    if (used + cost > budget) break;
+    const cost = block.length + SEPARATOR.length;
+    if (used + cost > maxLength) break;
     kept.push(block);
     used += cost;
   }
 
-  const truncated = [
-    ...kept,
-    marker,
-    ...(tailText.length === 0 ? [] : [tailText]),
-  ].join(separator);
+  const truncated = [...head, ...kept, marker, ...tail].join(SEPARATOR);
   return truncated.length <= maxLength
     ? truncated
     : truncated.slice(0, maxLength);
 }
 
+/** The heading the upgrade steps sit under, ahead of every other change. */
+const BEFORE_YOU_UPGRADE = "## Before you upgrade";
+
+/** The most characters of a step's first sentence its name in the notes keeps. */
+const STEP_NAME_LENGTH = 160;
+
+/**
+ * The anchor GitHub gives a changelog's `## <version>` heading: lower case,
+ * with every character but letters, digits, spaces, `-` and `_` dropped and
+ * spaces turned to `-`, so `0.0.2-alpha.43` is `002-alpha43`.
+ */
+function headingAnchor(text) {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N} _-]/gu, "")
+    .replace(/ /g, "-");
+}
+
+/**
+ * The first sentence of an upgrade step, without its marker, to name the step
+ * by when it does not fit. A sentence longer than {@link STEP_NAME_LENGTH}
+ * stops at the last whole word before it. A name is a pointer to the step,
+ * never a cut copy of it: the step itself is either in the notes whole or
+ * reached through the link beside its name.
+ */
+function stepName(step) {
+  const firstLine = step
+    .slice(UPGRADE_STEP_MARKER.length)
+    .trim()
+    .split("\n")[0];
+  const sentence = /^.*?[.!?](?=\s|$)/.exec(firstLine)?.[0] ?? firstLine;
+  if (sentence.length <= STEP_NAME_LENGTH) return sentence;
+  const cut = sentence.slice(0, STEP_NAME_LENGTH);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${lastSpace > 0 ? cut.slice(0, lastSpace) : cut}…`;
+}
+
 /**
  * The release body for one lockstep version.
  *
- * `packages` are `{ name, changelog }` pairs taken from the release manifest,
+ * `packages` are `{ name, dir, changelog }` taken from the release manifest,
  * not from the publish step's output: a recovery run publishes only the
  * stragglers, and notes built from that would describe a three-package release.
+ * `dir` is the package's folder from the repository root, where a link to an
+ * entry in its changelog points; without it the link goes to the tag.
+ *
+ * Entries with an upgrade step come first, under "Before you upgrade". To fit
+ * the limit the body gives up, in order: ordinary entries from the end; then
+ * the rest of each step's entry, keeping its step paragraphs and linking to
+ * the changelogs for the whole; then, when the step paragraphs alone do not
+ * fit, the paragraphs from the last one, each named with a link in its place
+ * and the body opening with a line that says so. A step is never cut part-way.
  */
 export function buildReleaseNotes({
   version,
@@ -220,23 +350,29 @@ export function buildReleaseNotes({
 }) {
   const tag = `v${version}`;
   const tagUrl = `${repoUrl}/tree/${tag}`;
-  const entries = collectUniqueEntries(packages, version);
+  const entries = collectUniqueEntries(packages, version).map(entry => ({
+    ...entry,
+    step: upgradeStepOf(entry.text),
+  }));
+  const steps = entries.filter(entry => entry.step !== null);
+  const ordinary = entries.filter(entry => entry.step === null);
 
-  const blocks = [
+  const intro =
     `Released ${packages.length} packages at \`${version}\` in lockstep. ` +
-      `Every package below ships at this version.`,
-    "## What's changed",
-  ];
+    `Every package below ships at this version.`;
 
+  const changes = [];
   if (entries.length === 0) {
-    blocks.push(
+    changes.push(
+      "## What's changed",
       `No changelog entries were recorded for \`${version}\`. ` +
         `See the \`CHANGELOG.md\` files at [${tag}](${tagUrl}).`
     );
-  } else {
-    for (const [heading, texts] of groupByHeading(entries)) {
-      blocks.push(`### ${heading}`);
-      blocks.push(...texts);
+  } else if (ordinary.length > 0) {
+    changes.push("## What's changed");
+    for (const [heading, texts] of groupByHeading(ordinary)) {
+      changes.push(`### ${heading}`);
+      changes.push(...texts);
     }
   }
 
@@ -253,7 +389,61 @@ export function buildReleaseNotes({
     `The complete changelog for every package is in its \`CHANGELOG.md\` at ` +
     `[${tag}](${tagUrl}).`;
 
-  return fitWithinLimit(blocks, tail, marker, maxLength);
+  if (steps.length === 0) {
+    return fitWithinLimit([], [intro, ...changes], tail, marker, maxLength);
+  }
+
+  // Every step entry whole, with as many ordinary entries as fit after them.
+  const head = [intro, BEFORE_YOU_UPGRADE, ...steps.map(entry => entry.text)];
+  const everything = [...head, ...changes, ...tail].join(SEPARATOR);
+  if (
+    everything.length <= maxLength ||
+    [...head, marker, ...tail].join(SEPARATOR).length <= maxLength
+  ) {
+    return fitWithinLimit(head, changes, tail, marker, maxLength);
+  }
+
+  // Every step's paragraphs whole, and the rest of each entry left to the
+  // changelogs.
+  const stepsOnly = [
+    intro,
+    BEFORE_YOU_UPGRADE,
+    `> Only the upgrade steps fit within GitHub's release body limit. Each ` +
+      `change in full, and every other change, is in the \`CHANGELOG.md\` ` +
+      `files at [${tag}](${tagUrl}).`,
+    ...steps.map(entry => entry.step),
+    ...tail,
+  ].join(SEPARATOR);
+  if (stepsOnly.length <= maxLength) return stepsOnly;
+
+  // As many whole step paragraphs as fit, in order, and a name and a link for
+  // each of the rest.
+  const anchor = headingAnchor(version);
+  const named = entry => {
+    const link = entry.packageDir
+      ? `${repoUrl}/blob/${tag}/${entry.packageDir}/CHANGELOG.md#${anchor}`
+      : tagUrl;
+    return `- \`${entry.packageName}\`: ${stepName(entry.step)} ([changelog](${link}))`;
+  };
+  const opening =
+    `> Some upgrade steps are only in the changelog: the ones that did not ` +
+    `fit are named at the end of "Before you upgrade", each with a link to ` +
+    `it. Every change is in the \`CHANGELOG.md\` files at [${tag}](${tagUrl}).`;
+  let body = "";
+  for (let whole = steps.length - 1; whole >= 0; whole -= 1) {
+    body = [
+      opening,
+      intro,
+      BEFORE_YOU_UPGRADE,
+      ...steps.slice(0, whole).map(entry => entry.step),
+      steps.slice(whole).map(named).join("\n"),
+      ...tail,
+    ].join(SEPARATOR);
+    if (body.length <= maxLength) return body;
+  }
+  // Even every step named does not fit: the bounded slice keeps the body
+  // within the limit, as for any other degenerate cap.
+  return body.slice(0, maxLength);
 }
 
 /**
@@ -313,6 +503,7 @@ function main() {
     const changelogPath = join(entry.dir, "CHANGELOG.md");
     return {
       name: entry.name,
+      dir: relative(REPO_ROOT, entry.dir).split(sep).join("/"),
       changelog: existsSync(changelogPath)
         ? readFileSync(changelogPath, "utf8")
         : "",
