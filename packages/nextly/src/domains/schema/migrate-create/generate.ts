@@ -2056,6 +2056,7 @@ export async function generateMigration(
       )
     ),
     deletions: judged.main,
+    leftoverUniqueDrops: leftoverUnique.dropped,
     // A junction table the caller adds is a table this file changes.
     changesNoTable:
       operations.length === 0 &&
@@ -2083,6 +2084,7 @@ export async function generateMigration(
     permissions: permissionRecord,
     fieldGroupNaming,
     goingIndexDrops,
+    leftoverUniqueDrops: leftoverUnique.dropped,
   });
 
   const writtenCompanions = companionFiles.map(({ spec, opts }) => ({
@@ -2635,6 +2637,8 @@ interface MigrationPair {
   fieldGroupNaming: FieldGroupNaming;
   /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
   goingIndexDrops?: readonly GoingIndexDrop[];
+  /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
+  leftoverUniqueDrops?: Parameters<typeof prepareSnapshot>[11];
 }
 
 /**
@@ -2706,7 +2710,8 @@ async function writeMigrationPair(
               await lineFrom(args.migrationsDir, pair.startedFrom),
               pair.fieldGroupNaming,
               pair.owners,
-              pair.goingIndexDrops
+              pair.goingIndexDrops,
+              pair.leftoverUniqueDrops
             ),
           ...(pair.companions ?? []),
         ]);
