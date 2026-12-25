@@ -190,6 +190,7 @@ async function onSqlite(db: unknown, name: string): Promise<StandingObject[]> {
   const column = index.columns[0] ?? "";
   // A referenced column must stay unique: held by the table's own definition (its primary key, an
   // inline UNIQUE), the key still stands. Another unique index on it is not counted, as on MySQL.
+  // A key to more columns than this one needs an index over all of them, never this one.
   const held = indexes.some(
     each =>
       !each.droppableByName &&
@@ -204,7 +205,9 @@ async function onSqlite(db: unknown, name: string): Promise<StandingObject[]> {
           sql`SELECT DISTINCT m.name AS child FROM sqlite_master AS m
               JOIN pragma_foreign_key_list(m.name) AS fk
               WHERE m.type = 'table' AND lower(fk."table") = lower(${found.tbl})
-                AND lower(fk."to") = lower(${column})`
+                AND lower(fk."to") = lower(${column})
+                AND (SELECT count(*) FROM pragma_foreign_key_list(m.name) AS part
+                     WHERE part.id = fk.id) = 1`
         );
   return [
     standing(

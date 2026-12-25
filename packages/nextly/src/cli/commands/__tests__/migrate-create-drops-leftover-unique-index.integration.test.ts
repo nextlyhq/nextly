@@ -649,6 +649,33 @@ describe.each(getConfiguredTestDialects())(
       expect(await indexesOf(dialect, url)).toEqual(stood);
     }, 120_000);
 
+    it("stands beside a foreign key over that column and another: dropped, as an index on both serves the key", async () => {
+      const pair = `${code}, ${other}`;
+      const { url, after } = await pendingOn(
+        dialect,
+        makes(dialect, pair, { name: "lu_pair" }),
+        makes(dialect, code),
+        `CREATE TABLE ${q(dialect, NOTES)} (${code} varchar(64), ${other} varchar(64), CONSTRAINT lu_notes_fk FOREIGN KEY (${pair}) REFERENCES ${q(dialect, TABLE)} (${pair}))`
+      );
+      const ran = await migrate(after);
+      expect(ran.refused, ran.said).toBe(false);
+      const left = Object.keys(await indexesOf(dialect, url));
+      expect(left).not.toContain(LEFTOVER);
+      expect(left).toContain("lu_pair");
+      // The key still works: a row it allows goes in, one it does not is refused.
+      expect(await takesARepeat(dialect, url)).toBe(true);
+      const note = (by: string) =>
+        on(
+          dialect,
+          url,
+          ...(dialect === "sqlite" ? ["PRAGMA foreign_keys = ON"] : []),
+          `UPDATE ${q(dialect, TABLE)} SET ${other} = 'ann' WHERE ${q(dialect, "id")} = 'r1'`,
+          `INSERT INTO ${q(dialect, NOTES)} (${pair}) SELECT ${code}, '${by}' FROM ${q(dialect, TABLE)} WHERE ${q(dialect, "id")} = 'r1'`
+        );
+      await expect(note("ann")).resolves.toBeDefined();
+      await expect(note("bob")).rejects.toThrow();
+    }, 120_000);
+
     // SQLite adds no foreign key to a table that stands, and asks for no index on that side of one.
     if (dialect !== "sqlite") {
       it("stands on a column that is itself a foreign key: dropped, but on MySQL only where another index serves the key", async () => {

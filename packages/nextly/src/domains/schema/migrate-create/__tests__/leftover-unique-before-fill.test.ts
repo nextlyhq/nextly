@@ -15,6 +15,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { defineCollection } from "../../../../collections/config/define-collection";
 import { text } from "../../../../collections/fields/helpers";
+import { parseSqlSections } from "../../migrate/sql-sections";
+import { splitSqlStatements } from "../../migrate/split-sql";
 import { resolveCollectionTableName } from "../../utils/resolve-table-name";
 import { toMinimalEntities } from "../config-entities";
 import { generateMigration } from "../generate";
@@ -73,12 +75,29 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
         ],
         liveUniqueIndexes: async () => new Map([["code", [LEGACY]]]),
       });
-      const sql = result!.sqlContent;
-      const drop = sql.indexOf(LEGACY);
-      const fill = sql.search(/UPDATE [`"]dc_lbf_posts[`"] SET [`"]code[`"]/);
-      expect(drop, sql).toBeGreaterThan(-1);
-      expect(fill, sql).toBeGreaterThan(-1);
-      expect(drop, sql).toBeLessThan(fill);
+      // What runs, in order: the file's header names the index too, and must not pass for its drop.
+      const up = splitSqlStatements(
+        parseSqlSections(result!.sqlContent).upSql,
+        dialect
+      ).map(statement => statement.replace(/^\s*--.*$/gm, ""));
+      // The last one: PostgreSQL drops it as a constraint, then as an index.
+      const named = up
+        .map(
+          statement =>
+            statement.includes(LEGACY) &&
+            /\bDROP (?:INDEX|CONSTRAINT)\b/.test(statement)
+        )
+        .lastIndexOf(true);
+      // MySQL's drop is prepared by the statement that names it, and runs with the EXECUTE after it.
+      const drop =
+        dialect === "mysql" ? up.indexOf("EXECUTE nextly_ddl", named) : named;
+      const fill = up.findIndex(statement =>
+        /^UPDATE [`"]dc_lbf_posts[`"] SET [`"]code[`"]/.test(statement)
+      );
+      expect(named, up.join(";\n")).toBeGreaterThan(-1);
+      expect(drop, up.join(";\n")).toBeGreaterThan(-1);
+      expect(fill, up.join(";\n")).toBeGreaterThan(-1);
+      expect(drop, up.join(";\n")).toBeLessThan(fill);
     });
 
     it("records what the file drops wherever a column stops being held unique, an empty list where it drops none, and nothing in any other file", async () => {
