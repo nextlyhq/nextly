@@ -249,6 +249,46 @@ describeEachDialect("a held text kept by its row's id", dialect => {
     60_000
   );
 
+  const { open, byShared, staff } = TEXT;
+  const INSIDE = { open, byShared, staff };
+  it.each<[string, unknown]>([
+    ["a list", [{ id: randomUUID(), ...INSIDE }]],
+    ["a row in JSON text, by its id", byId(JSON.stringify(INSIDE) as never)],
+    ["JSON text in JSON text", { more: JSON.stringify({ deep: INSIDE }) }],
+  ])(
+    "is judged as what it holds where it is JSON text: %s",
+    async (_what, value) => {
+      const words = JSON.stringify(value);
+      const version = await versionHolding({ items: byId({ words }) });
+      for (const who of ["maker", "editor", "writer"] as const) {
+        const answer = await by[who].ok(by[who].send("GET", version));
+        const items = (answer.snapshot as Doc).items as Doc;
+        const read = (Object.values(items)[0] as Doc).words;
+        // It stays text, with what anyone may read in it.
+        expect(typeof read, who).toBe("string");
+        expect(read, who).toContain(open);
+        expect(read, who).not.toContain("kept back");
+        expect(String(read).includes(staff), who).toBe(who !== "writer");
+      }
+    },
+    60_000
+  );
+
+  it("is shown as it is stored where nothing in its JSON text is withheld", async () => {
+    const texts = [
+      '{ "open" :  "open to all",  "count":12345678901234567890 }',
+      "{ no JSON",
+      '["a",  1]',
+    ];
+    for (const words of texts) {
+      const version = await versionHolding({ items: byId({ words }) });
+      const { snapshot } = await by.writer.ok(by.writer.send("GET", version));
+      expect(Object.values((snapshot as Doc).items as Doc)).toEqual([
+        { words },
+      ]);
+    }
+  }, 60_000);
+
   it.each(FIELDS)(
     "holds no password in a version shown, compared or put in an archive: %s",
     async field => {

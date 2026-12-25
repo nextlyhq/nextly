@@ -31,6 +31,8 @@
  * @module domains/data/references/content-references
  */
 
+import { isDeepStrictEqual } from "node:util";
+
 import type { FieldConfig } from "../../../collections/fields/types";
 import { asRowBackedRelationFields } from "../../field-groups/services/field-group-utils";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
@@ -140,11 +142,11 @@ function joinPath(prefix: string, name: string): string {
 /** `items` with each mapped, or `items` itself when none changed. */
 function mapItems(
   items: readonly unknown[],
-  each: (item: unknown) => unknown
+  each: (item: unknown, index: number) => unknown
 ): unknown[] {
   let out: unknown[] | undefined;
   items.forEach((item, index) => {
-    const next = each(item);
+    const next = each(item, index);
     if (next !== item) {
       out ??= [...items];
       out[index] = next;
@@ -733,7 +735,7 @@ function instanceFields(
  * translation overlay, a repeatable one's instances keyed by instance id, as
  * a repeater's rows are, and one instance's where its text is
  * (`shared-structure`). What an instance's text keeps that is laid on nothing (`UNPLACED`) may be
- * any field group's, so it is read by every one's fields.
+ * any field group's, so each one's fields read it as it is stored, and it moves as they agree.
  */
 function walkFieldGroup(
   field: FieldConfig,
@@ -749,10 +751,13 @@ function walkFieldGroup(
     const read = fields
       ? walkFields(fields, instance, fieldPath, walk)
       : instance;
-    const kept = read[UNPLACED];
+    const kept = instance[UNPLACED];
     if (!isRecord(kept)) return read;
-    const every = [...walk.schemas.values()].flatMap(each => [...each.fields]);
-    return withKey(read, UNPLACED, walkFields(every, kept, fieldPath, walk));
+    const every = [...walk.schemas.values()].map(({ fields: own }) => own);
+    const reads = every.map(own => walkNamedFields(own, kept, fieldPath, walk));
+    const agreed = agreedOn(kept, reads) as Record<string, unknown>;
+    const moved = walkFields(every.flat(), kept, fieldPath, walk, agreed);
+    return withKey(read, UNPLACED, moved);
   };
   if (Array.isArray(value)) return mapItems(value, one);
   const repeatable = (field as { repeatable?: unknown }).repeatable === true;
@@ -761,6 +766,28 @@ function walkFieldGroup(
     (repeatable || isTextByInstance(value))
     ? mapValues(value, one)
     : one(value);
+}
+
+/**
+ * `value` as `reads` of it have it, by the rule of an id no field names the collection of
+ * (`mappedIdInAnyCollection`): each part as all that change it agree on, and kept where two differ.
+ */
+function agreedOn(value: unknown, reads: readonly unknown[]): unknown {
+  const moved = reads.filter(read => !isDeepStrictEqual(read, value));
+  if (moved.every(read => isDeepStrictEqual(read, moved[0]))) {
+    return moved[0] ?? value;
+  }
+  const inside = (key: string | number, inner: unknown) =>
+    agreedOn(
+      inner,
+      moved.map(read => (read as Record<string | number, unknown>)[key])
+    );
+  if (Array.isArray(value)) return mapItems(value, (v, i) => inside(i, v));
+  if (isRecord(value)) return mapEntries(value, inside);
+  const opened = parseStoredJson(value);
+  if (opened === value) return value;
+  const next = agreedOn(opened, moved.map(parseStoredJson));
+  return next === opened ? value : JSON.stringify(next);
 }
 
 /**
@@ -937,9 +964,9 @@ function walkFields(
   fields: readonly FieldConfig[],
   holder: Record<string, unknown>,
   prefix: string,
-  walk: Walk
+  walk: Walk,
+  out = walkNamedFields(fields, holder, prefix, walk)
 ): Record<string, unknown> {
-  const out = walkNamedFields(fields, holder, prefix, walk);
   const unnamed = walk.unnamed;
   if (unnamed === undefined) return out;
   const named = namedFieldKeys(fields);

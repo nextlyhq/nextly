@@ -17,7 +17,11 @@ import {
   fieldGroupsWithReadRules,
   openNestedContainer,
 } from "../../shared/lib/field-level-registry";
-import { isTextByInstance, recordsIn } from "../i18n/shared-structure";
+import {
+  isTextByInstance,
+  recordsIn,
+  withTextsRead,
+} from "../i18n/shared-structure";
 
 import { COMPONENT_META_KEYS } from "./services/field-group-utils";
 import {
@@ -431,8 +435,8 @@ export async function forEachFieldGroupInstance(
 
   /**
    * A copy of `text`, a language's held text, for each registered field group with a read rule,
-   * judged by it at every depth and without its row: whose text it is is not known, and that one's
-   * field may offer it no longer.
+   * judged by it at every depth, in JSON text too, and without its row: whose text it is is not
+   * known, and that one's field may offer it no longer.
    */
   async function judgedByRegistered(
     text: Record<string, unknown>,
@@ -440,7 +444,7 @@ export async function forEachFieldGroupInstance(
   ): Promise<Record<string, unknown>[]> {
     const copies: Record<string, unknown>[] = [];
     for (const slug of fieldGroupsWithReadRules().keys()) {
-      const copy = structuredClone(text);
+      const copy = withTextsRead(text) as Record<string, unknown>;
       for (const held of recordsIn(copy)) await ask(slug, held, true);
       copies.push(copy);
     }

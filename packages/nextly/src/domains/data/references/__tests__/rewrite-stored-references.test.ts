@@ -18,6 +18,8 @@ import type { ReferenceMap } from "../reference-map";
 const A = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a01";
 const NEW_A = "9a9a9a9a-0000-4000-8000-00000000000a";
 const ENTRY = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0b01";
+const B = "0b6f4f3e-58a5-4c3e-9a51-0d6c1c1e0a02";
+const NEW_B = "9a9a9a9a-0000-4000-8000-00000000000b";
 
 /** A condition of a read, as the rewrite writes one. */
 interface Condition {
@@ -805,6 +807,99 @@ describe("rewriteStoredReferences", () => {
       lead: block(NEW_A, "https://cdn.example/a.png"),
     });
   });
+
+  const src = (address: string) => ({ root: { children: [{ src: address }] } });
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
+    ["an address", { body: src("/a.png") }, { body: src("/b.png") }],
+    [
+      "an address with a query",
+      { body: src("/a.png?v=1") },
+      { body: src("/b.png?v=1") },
+    ],
+    ["an id", { photo: A }, { photo: NEW_A }],
+    [
+      "what no field group has a field for",
+      { gone: "/a.png" },
+      { gone: "/b.png" },
+    ],
+    [
+      "an id and an address beside it",
+      { photo: B, body: src("/x.png") },
+      { photo: NEW_B, body: src("/y.png") },
+    ],
+    ["not a value two targets move differently", { at: A }, { at: A }],
+    ["not an address in a plain text", { note: "/a.png" }, { note: "/a.png" }],
+  ])(
+    "moves what is laid on nothing in a held text as its field groups read it: %s",
+    async (_what, kept, moved) => {
+      const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+      const held = (text: Record<string, unknown>) =>
+        JSON.stringify({ lead: { [X]: { [UNPLACED]: text } } });
+      const version = {
+        ...{ id: "v2", scopeKind: "collection", scopeSlug: "posts" },
+        ...{ entryId: ENTRY, locale: "fr", draftKey: "draft-fr" },
+      };
+      const { db, updates } = servingDb({
+        [VERSIONS_TABLE]: [{ ...version, snapshot: held(kept) }],
+      });
+      const at = (relationTo: string) => ({
+        type: "relationship",
+        name: "at",
+        relationTo,
+      });
+      const groups = {
+        card: [
+          { type: "upload", name: "photo", relationTo: "media" },
+          { type: "richText", name: "body" },
+          { type: "text", name: "note" },
+          at("posts"),
+        ],
+        tile: [at("people")],
+      };
+      const lead = { type: "component", name: "lead", components: ["card"] };
+      const collection = (slug: string, fields: unknown[] = []) => ({
+        slug,
+        table: `dc_${slug}`,
+        fields: fields as FieldConfig[],
+      });
+      await rewriteStoredReferences(
+        {
+          db,
+          site: {
+            collections: [collection("posts", [lead]), collection("people")],
+            singles: [],
+            fieldGroups: Object.entries(groups).map(([slug, fields]) => ({
+              slug,
+              table: `comp_${slug}`,
+              fields: fields as unknown as FieldConfig[],
+            })),
+          },
+          maxParamsPerQuery: 100,
+        },
+        {
+          ids: new Map([
+            [
+              "media",
+              new Map([
+                [A, NEW_A],
+                [B, NEW_B],
+              ]),
+            ],
+            ["posts", new Map([[A, NEW_A]])],
+            ["people", new Map([[A, NEW_B]])],
+          ]),
+          addresses: new Map([
+            ["/a.png", "/b.png"],
+            ["/x.png", "/y.png"],
+            // What a value read without its field would become.
+            ...(kept.at === undefined ? [] : [[A, "/z.png"] as const]),
+          ]),
+        }
+      );
+      const written = updates.find(({ table }) => table === VERSIONS_TABLE);
+      expect(written?.changes.snapshot ?? held(kept)).toBe(held(moved));
+    }
+  );
 
   // An autosave is found by its document and its author, so the author moves
   // with the user the import moves.

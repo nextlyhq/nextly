@@ -106,30 +106,23 @@ const PLACES: { place: string; of: (value: string) => Doc; limit: Shown }[] = [
 ];
 
 /**
- * The only places shown to fewer than their limit, each by name, with the forms it is so in, who
+ * The only places shown to fewer than their limit, each by name, in both forms alike, with who
  * isn't shown it, and why. Any other place shown to fewer fails.
  */
-const FEWER: Record<
-  string,
-  { forms: readonly string[]; hiddenFrom: readonly Reader[]; why: string }
-> = {
+const FEWER: Record<string, { hiddenFrom: readonly Reader[]; why: string }> = {
   "a name": {
-    forms: FORMS,
     hiddenFrom: ["writer"],
     why: "a field group the field doesn't offer guards the name",
   },
   "a name in a list": {
-    forms: ["object"],
     hiddenFrom: ["writer"],
     why: "a field group the field doesn't offer guards the name",
   },
   "a name whose rule reads the row": {
-    forms: FORMS,
     hiddenFrom: READERS,
     why: "the row isn't there to be read, by an administrator either",
   },
   "a name in a list of a block": {
-    forms: ["object"],
     hiddenFrom: ["writer"],
     why: "a field group the field doesn't offer guards the name",
   },
@@ -147,8 +140,7 @@ const CELLS = (["items", "bare"] as const).flatMap(field =>
       FORMS.map(form => {
         // No field group `bare` offers has any of the names.
         const limit = field === "bare" ? "---" : most;
-        const fewer = FEWER[place];
-        const hidden = fewer?.forms.includes(form) ? fewer.hiddenFrom : [];
+        const hidden = FEWER[place]?.hiddenFrom ?? [];
         const shown = READERS.map((reader, index) =>
           hidden.includes(reader) ? "-" : limit[index]
         ).join("");
