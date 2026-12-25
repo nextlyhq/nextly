@@ -23,14 +23,18 @@ describe("an app's name", () => {
     ["Café 🤖", "Café 🤖"],
     // Put in composed form: a decomposed accent is one letter, not two.
     ["Cafe\u0301", "Caf\u00e9"],
-    // Scripts that stack marks keep them: Hindi, Burmese ("school", and
-    // "because") and Tibetan, which put three or four on one letter.
+    // Scripts that stack marks keep them: Hindi, Burmese ("school",
+    // "because", and "reduce" with five marks on one letter) and Tibetan.
     ["नमस्ते", "नमस्ते"],
     ["ကျောင်း", "ကျောင်း"],
     ["ကြောင်း", "ကြောင်း"],
+    ["လျှော့", "လျှော့"],
     ["བསྒྲུབས", "བསྒྲུབས"],
-    // A tower of marks keeps four of them.
-    ["Z\u0334\u0322\u031b\u0316\u034d\u0347ap", "Z\u0334\u0322\u031b\u0316ap"],
+    // A tower of marks keeps six of them.
+    [
+      "Z\u0334\u0322\u031b\u0316\u034d\u0347\u0353\u0354ap",
+      "Z\u0334\u0322\u031b\u0316\u034d\u0347ap",
+    ],
     // A variation selector or another invisible character after a letter
     // goes, and what is left is put in composed form again.
     ["Café\uFE0F", "Café"],

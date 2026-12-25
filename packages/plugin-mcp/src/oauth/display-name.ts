@@ -17,9 +17,10 @@
  *   keycap and tag characters it is made of stay, so 👩🏽‍💻, ❤️ and a
  *   subdivision flag look as meant; anywhere else they go;
  * - long runs of combining marks, which stack above and below the line over
- *   whatever is next to the name. Each run keeps its first four marks, as
- *   many as a written language puts on one letter: Burmese and Tibetan put
- *   three or four.
+ *   whatever is next to the name. Each run keeps its first six marks.
+ *   Written languages put several on one letter: Burmese words put up to
+ *   five (`လျှော့`), Tibetan stacks three or four, and a tower made to spill
+ *   over the line has many more.
  *
  * The name is put in composed form once what draws nothing is gone, so a
  * letter and its accent are one character however they were sent, then runs
@@ -44,8 +45,8 @@ const EMOJI = /(\p{RGI_Emoji})/v;
 const HIDDEN_CHARACTERS =
   /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
-/** A run of more than four combining marks; the first four are kept. */
-const MARK_RUN = /(\p{M}{4})\p{M}+/gu;
+/** A run of more than six combining marks; the first six are kept. */
+const MARK_RUN = /(\p{M}{6})\p{M}+/gu;
 
 /** What a name must hold to be seen: a letter, a number or a symbol (an emoji is one). */
 const VISIBLE = /[\p{L}\p{N}\p{S}]/u;
