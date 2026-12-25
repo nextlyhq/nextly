@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { verifyPassword } from "../../../auth/password";
 import {
+  type NamedField,
   queriesPassword,
   carryStoredPasswords,
   hashPasswordFieldValues,
@@ -628,21 +629,77 @@ describe("queriesPassword", () => {
     { name: "profile", type: "group", fields: [{ name: "bio", type: "text" }] },
     // An unnamed container: its children are columns of the table itself.
     { type: "row", fields: [{ name: "recoveryCode", type: "password" }] },
+    // Field groups: two in containers, one with rows of its own, and one offering two.
+    {
+      name: "panel",
+      type: "group",
+      fields: [{ name: "card", type: "component", component: "card" }],
+    },
+    {
+      name: "quotes",
+      type: "repeater",
+      fields: [{ name: "quote", type: "component", component: "quote" }],
+    },
+    { name: "seal", type: "component", component: "card" },
+    { name: "parts", type: "component", components: ["quote", "card"] },
+    { name: "lost", type: "component", component: "nowhere" },
   ];
+  const fieldGroups: Record<string, (NamedField & { component?: string })[]> = {
+    quote: [
+      { name: "words", type: "text" },
+      // Holding itself, which the walk ends at.
+      { name: "reply", type: "component", component: "quote" },
+    ],
+    card: [
+      { name: "label", type: "text" },
+      { name: "accessPin", type: "password" },
+      {
+        name: "keys",
+        type: "group",
+        fields: [{ name: "spare", type: "password" }],
+      },
+    ],
+  };
+  const queries = (key: string) =>
+    queriesPassword(fields, key, slug => fieldGroups[slug]);
 
   it("finds a password, and a container holding one, in any spelling", () => {
-    expect(queriesPassword(fields, "pin")).toBe(true);
-    expect(queriesPassword(fields, "account")).toBe(true);
-    expect(queriesPassword(fields, "account.code")).toBe(true);
-    expect(queriesPassword(fields, "recovery_code")).toBe(true);
+    expect(queries("pin")).toBe(true);
+    expect(queries("account")).toBe(true);
+    expect(queries("account.code")).toBe(true);
+    expect(queries("recovery_code")).toBe(true);
   });
 
   it("finds a password inside an unnamed container by its own name", () => {
-    expect(queriesPassword(fields, "recoveryCode")).toBe(true);
+    expect(queries("recoveryCode")).toBe(true);
+  });
+
+  it("follows the field groups a container holds, and a key into one with rows of its own", () => {
+    expect(queries("panel")).toBe(true);
+    expect(queries("panel.card.label")).toBe(true);
+    expect(queries("seal")).toBe(true);
+    expect(queries("seal.keys")).toBe(true);
+    for (const key of ["accessPin", "access_pin", "AccessPin"]) {
+      expect(queries(`seal.${key}`), key).toBe(true);
+      expect(queries(`parts.${key}`), key).toBe(true);
+    }
+  });
+
+  it("counts a field group that isn't known as holding one", () => {
+    expect(queries("lost")).toBe(true);
+    expect(queries("lost.label")).toBe(true);
+    // Which kind it is holds no value of its fields.
+    expect(queries("lost._componentType")).toBe(false);
+  });
+
+  it("leaves a field group's other fields alone, and one that holds none", () => {
+    expect(queries("seal.label")).toBe(false);
+    expect(queries("parts.words")).toBe(false);
+    expect(queries("quotes")).toBe(false);
   });
 
   it("leaves fields that hold no password alone", () => {
-    expect(queriesPassword(fields, "title")).toBe(false);
-    expect(queriesPassword(fields, "profile.bio")).toBe(false);
+    expect(queries("title")).toBe(false);
+    expect(queries("profile.bio")).toBe(false);
   });
 });

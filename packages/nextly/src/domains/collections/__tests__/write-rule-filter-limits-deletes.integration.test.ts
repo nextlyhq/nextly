@@ -55,6 +55,8 @@ const GONE_POSTS = "writefilter_gone_posts";
 // A delete rule whose filter names a field inside a field group, which a
 // rule's filter may not do yet.
 const GROUPED_POSTS = "writefilter_grouped_posts";
+// The same over a field the field group does not have.
+const GONE_GROUPED_POSTS = "writefilter_gone_grouped_posts";
 const SEO = "writefilter_seo";
 
 const AUTHOR = "writefilter-author";
@@ -96,6 +98,19 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         ],
       }),
       defineCollection({
+        slug: GONE_GROUPED_POSTS,
+        access: {
+          read: () => true,
+          delete: () =>
+            ({ "seo.gone": { equals: "mine" } }) as unknown as boolean,
+        },
+        fields: [
+          text({ name: "title" }),
+          text({ name: "owner" }),
+          fieldGroup({ name: "seo", component: SEO }),
+        ],
+      }),
+      defineCollection({
         slug: POSTS,
         access: { read: ownEntries, delete: ownEntries },
         fields: [text({ name: "title" }), text({ name: "owner" })],
@@ -125,7 +140,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
     ],
   });
   // A code rule only narrows a permission, so the author holds both.
-  const all = [POSTS, OPEN_POSTS, TEAM_POSTS, GONE_POSTS, GROUPED_POSTS];
+  const all = [
+    POSTS,
+    OPEN_POSTS,
+    TEAM_POSTS,
+    GONE_POSTS,
+    GROUPED_POSTS,
+    GONE_GROUPED_POSTS,
+  ];
   await userWhoMay(current, AUTHOR, "read", all);
   await grantTo(current, AUTHOR, "delete", all);
   return current;
@@ -311,33 +333,68 @@ describe.each(dialects)("a delete rule that answers a filter (%s)", dialect => {
     }
   );
 
-  onSqliteOnly(
-    "refuses a filter on a field inside a field group, reporting it, and deletes nothing",
-    async () => {
+  onSqliteOnly.each([
+    ["a field", GROUPED_POSTS],
+    ["a field that isn't there", GONE_GROUPED_POSTS],
+  ])(
+    "refuses a filter on %s inside a field group, reporting it, and deletes nothing",
+    async (_name, slug) => {
       const t = await boot(dialect);
       const report = vi
         .spyOn(consoleLogger, "error")
         .mockImplementation(() => {});
       const made = await t.nextly.create({
-        collection: GROUPED_POSTS,
+        collection: slug,
         data: { title: "mine", owner: AUTHOR, seo: { metaTitle: "mine" } },
       });
       const id = String(made.item.id);
 
       const refused = await errorOf(() =>
-        t.nextly.delete({ collection: GROUPED_POSTS, id, ...asAuthor })
+        t.nextly.delete({ collection: slug, id, ...asAuthor })
       );
 
       // Matches nothing, though the entry's own value would match: such a
       // filter is refused, not built. The caller may read the entry, so it is
       // told in words.
       expect(refused.statusCode).toBe(403);
-      expect(await stillThere(t, GROUPED_POSTS, id)).toBe(true);
+      expect(await stillThere(t, slug, id)).toBe(true);
       const reports = report.mock.calls.map(call => String(call[0]));
       expect(
         reports.filter(
           line =>
-            line.includes(`delete rule of "${GROUPED_POSTS}"`) &&
+            line.includes(`delete rule of "${slug}"`) &&
+            line.includes("FILTER_COMPONENT_IN_RULE")
+        )
+      ).toHaveLength(1);
+      report.mockRestore();
+    }
+  );
+
+  onSqliteOnly(
+    "deletes nothing by query under a filter on a field its field group doesn't have, and reports it",
+    async () => {
+      const t = await boot(dialect);
+      const report = vi
+        .spyOn(consoleLogger, "error")
+        .mockImplementation(() => {});
+      const { own } = await seed(t, GONE_GROUPED_POSTS);
+      const entries = t
+        .getService("collectionsHandler")
+        .getEntryService() as CollectionEntryService;
+
+      const result = await entries.bulkDeleteByQuery({
+        collectionName: GONE_GROUPED_POSTS,
+        where: { title: { equals: "mine" } },
+        ...asAuthor,
+      } as never);
+
+      expect(result).toMatchObject({ successCount: 0 });
+      expect(await stillThere(t, GONE_GROUPED_POSTS, own)).toBe(true);
+      const reports = report.mock.calls.map(call => String(call[0]));
+      expect(
+        reports.filter(
+          line =>
+            line.includes(GONE_GROUPED_POSTS) &&
             line.includes("FILTER_COMPONENT_IN_RULE")
         )
       ).toHaveLength(1);

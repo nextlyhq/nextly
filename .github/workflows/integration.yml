@@ -56,17 +56,18 @@ permissions:
 # unsharded MySQL leg (about 38 minutes of suite on the fast runner) ran out of
 # this budget with 65 files still to go.
 #
-# 75 minutes since 2026-12-24. On aef4eef559 that evening four shards were
-# stopped at 55 (MySQL's 4th of 14, PostgreSQL's 5th and 9th of 9, SQLite's 1st
-# of 4), the first three with 20, 1 and 15 of their nextly files never run, and
-# the shards that finished took up to 52 minutes. The matrices are due another
-# split; until then this lets a slow shard finish.
+# 120 minutes since 2026-12-25. At 75, SQLite's 4th shard of 4 finished in 68
+# and 71 minutes on two runs that day and was stopped on a third, with about
+# 37 minutes of it in two access-matrix files. At 55, a day earlier, four
+# shards were stopped (MySQL's 4th of 14, PostgreSQL's 5th and 9th of 9,
+# SQLite's 1st of 4). The matrices are due another split; until then this lets
+# a slow shard finish.
 #
 # ONE knob for all three legs on purpose. Per-leg budgets would have to be
 # re-tuned as each suite grows, and a budget nobody re-tunes is a budget that
 # drifts back into firing on variance.
 env:
-  INTEGRATION_SUITE_BUDGET: 75m
+  INTEGRATION_SUITE_BUDGET: 120m
   # Turborepo's shared remote cache, written only by pushes to `main` and
   # `dev`, and read everywhere else, the merge queue included: the reasons are
   # beside the same block in ci.yml.
@@ -260,9 +261,9 @@ jobs:
     # So the real bound moved into the STEP, where overrunning exits non-zero
     # and the job FAILS (INTEGRATION_SUITE_BUDGET, above). This value only has
     # to stay far enough above it that the step's bound always fires first —
-    # 75 for the suite plus checkout, install and build — leaving this to catch
+    # 120 for the suite plus checkout, install and build — leaving this to catch
     # a hang somewhere else in the job, which nothing else would end.
-    timeout-minutes: 95
+    timeout-minutes: 140
 
     services:
       postgres:
@@ -462,7 +463,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     # The same backstop as the postgres leg, for the same reasons.
-    timeout-minutes: 95
+    timeout-minutes: 140
 
     services:
       mysql:
@@ -698,7 +699,7 @@ jobs:
     # that should ever fire is INTEGRATION_SUITE_BUDGET on the step, which
     # reports as a failure. It moves with its siblings so there is one rule to
     # reason about rather than a per-leg ceiling nobody re-derives.
-    timeout-minutes: 95
+    timeout-minutes: 140
 
     steps:
       - name: Checkout
