@@ -32,6 +32,10 @@ describe("an app's name", () => {
     ["Real\u115F\u1160App", "RealApp"],
     ["Real\u2800App", "RealApp"],
     ["Real\uFFA0App", "RealApp"],
+    // Marks that draw nothing: the combining grapheme joiner and Khmer's
+    // inherent vowels.
+    ["Real\u034FApp", "RealApp"],
+    ["Real\u17B4\u17B5App", "RealApp"],
   ])("shows %j as %j", (raw, shown) => {
     expect(cleanDisplayName(raw, 100)).toBe(shown);
   });

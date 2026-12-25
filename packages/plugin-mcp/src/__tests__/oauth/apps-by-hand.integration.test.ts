@@ -272,6 +272,79 @@ describe.each(getConfiguredTestDialects())(
       );
     });
 
+    it("counts names that read the same as one name: letter case, a decomposed accent, runs of spaces and invisible characters", async () => {
+      const { ctx, handlers, owner } = await boot();
+      const addresses = ["http://localhost:7777/oauth/callback"];
+      const first = await add(handlers, owner, {
+        name: "Café CLI",
+        redirectUris: addresses,
+      });
+      expect(first.status).toBe(201);
+      const firstId = (first.json.item as { id: string }).id;
+      // The key is made from the name by this plugin and stored as 64 hex
+      // digits, so every database compares the same string, whatever its
+      // collation would make of the name.
+      const [row] = await ctx.db.select(apps).all();
+      expect(row?.nameKey).toMatch(/^[0-9a-f]{64}$/);
+
+      for (const name of [
+        "CAFÉ cli",
+        "Cafe\u0301 CLI",
+        "Café   CLI",
+        "Ca\u200bfé CLI",
+        " café cli ",
+      ]) {
+        const again = await add(handlers, owner, {
+          name,
+          redirectUris: addresses,
+        });
+        expect(again.status, JSON.stringify(name)).toBe(200);
+        expect((again.json.item as { id: string }).id).toBe(firstId);
+        const other = await add(handlers, owner, {
+          name,
+          redirectUris: ["http://localhost:9999/elsewhere"],
+        });
+        expect(other.status, JSON.stringify(name)).toBe(409);
+      }
+      expect(await ctx.db.select(apps).all()).toHaveLength(1);
+    });
+
+    it("answers two adds of one name at the same moment with one app, never an error", async () => {
+      const { handle, ctx, handlers, owner } = await boot();
+      const statuses = (answers: { status: number }[]) =>
+        answers.map(answer => answer.status).sort((a, b) => a - b);
+
+      // The same request twice at once, as a double click sends it: one adds
+      // the app, the other answers with it. No read comes before the insert,
+      // so the loser always meets the unique name key, at any timing.
+      const same = await Promise.all([
+        add(handlers, owner, GEMINI),
+        add(handlers, owner, GEMINI),
+      ]);
+      expect(statuses(same), JSON.stringify(same)).toEqual([200, 201]);
+      const [a, b] = same.map(
+        answer => (answer.json.item as { id: string }).id
+      );
+      expect(a).toBe(b);
+
+      // One name with other addresses at once: the second is told it is taken.
+      const other = await Promise.all([
+        add(handlers, owner, {
+          name: "Other CLI",
+          redirectUris: ["http://localhost:7001/cb"],
+        }),
+        add(handlers, owner, {
+          name: "other cli",
+          redirectUris: ["http://localhost:7002/cb"],
+        }),
+      ]);
+      expect(statuses(other), JSON.stringify(other)).toEqual([201, 409]);
+      expect(await ctx.db.select(apps).all()).toHaveLength(2);
+      expect(
+        await auditRows(handle, "nextlyhq-plugin-mcp.ai-app.added-by-hand")
+      ).toHaveLength(2);
+    });
+
     it("refuses an app link, naming the address and why", async () => {
       const { ctx, handlers, owner } = await boot();
       const refused = await add(handlers, owner, {

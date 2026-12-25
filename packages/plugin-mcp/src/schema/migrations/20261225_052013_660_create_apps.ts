@@ -5,25 +5,25 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 export default {
-  name: "20261223_144807_739_create_apps",
+  name: "20261225_052013_660_create_apps",
   schemaVersion: 1,
-  checksum: "738ab1cff52c76a27888011b169e1fc382efb462773407483a5e68a3ebd12e83",
+  checksum: "2d952dd246f2851bd01fb85cef3fcf280ed3b820a61260385cd919af93901fe3",
   dialects: {
     postgresql: {
       up: [
-        'CREATE TABLE "mcp__apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "kind" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "redirect_uris" text NOT NULL,\n  "metadata_hash" bpchar(64),\n  "metadata_fetched_at" timestamp,\n  "metadata_expires_at" timestamp,\n  "created_by" text,\n  "created_at" timestamp NOT NULL,\n  "removed_at" timestamp\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_client_key" ON "mcp__apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__apps_kind_created_at_1tb7lnh" ON "mcp__apps" ("kind", "created_at")',
+        'CREATE TABLE "mcp__apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "kind" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "name_key" bpchar(64),\n  "name" text NOT NULL,\n  "host" text,\n  "redirect_uris" text NOT NULL,\n  "metadata_hash" bpchar(64),\n  "metadata_fetched_at" timestamp,\n  "metadata_expires_at" timestamp,\n  "created_by" text,\n  "created_at" timestamp NOT NULL,\n  "removed_at" timestamp\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_client_key" ON "mcp__apps" ("client_key");\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_name_key" ON "mcp__apps" ("name_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__apps_kind_created_at_1tb7lnh" ON "mcp__apps" ("kind", "created_at")',
       ],
       down: ['DROP TABLE "mcp__apps" CASCADE'],
     },
     mysql: {
       up: [
-        "CREATE TABLE `mcp__apps` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `kind` varchar(32) NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `name` varchar(200) NOT NULL,\n  `host` varchar(255),\n  `redirect_uris` text NOT NULL,\n  `metadata_hash` char(64),\n  `metadata_fetched_at` timestamp,\n  `metadata_expires_at` timestamp,\n  `created_by` varchar(36),\n  `created_at` timestamp NOT NULL,\n  `removed_at` timestamp\n);\nCREATE UNIQUE INDEX `uq_mcp__apps_client_key` ON `mcp__apps` (`client_key`);\nCREATE INDEX `idx_mcp__apps_kind_created_at_1tb7lnh` ON `mcp__apps` (`kind`, `created_at`)",
+        "CREATE TABLE `mcp__apps` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `kind` varchar(32) NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `name_key` char(64),\n  `name` varchar(200) NOT NULL,\n  `host` varchar(255),\n  `redirect_uris` text NOT NULL,\n  `metadata_hash` char(64),\n  `metadata_fetched_at` timestamp,\n  `metadata_expires_at` timestamp,\n  `created_by` varchar(36),\n  `created_at` timestamp NOT NULL,\n  `removed_at` timestamp\n);\nCREATE UNIQUE INDEX `uq_mcp__apps_client_key` ON `mcp__apps` (`client_key`);\nCREATE UNIQUE INDEX `uq_mcp__apps_name_key` ON `mcp__apps` (`name_key`);\nCREATE INDEX `idx_mcp__apps_kind_created_at_1tb7lnh` ON `mcp__apps` (`kind`, `created_at`)",
       ],
       down: ["DROP TABLE `mcp__apps`"],
     },
     sqlite: {
       up: [
-        'CREATE TABLE "mcp__apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "kind" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "redirect_uris" text NOT NULL,\n  "metadata_hash" text,\n  "metadata_fetched_at" integer,\n  "metadata_expires_at" integer,\n  "created_by" text,\n  "created_at" integer NOT NULL,\n  "removed_at" integer\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_client_key" ON "mcp__apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__apps_kind_created_at_1tb7lnh" ON "mcp__apps" ("kind", "created_at")',
+        'CREATE TABLE "mcp__apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "kind" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "name_key" text,\n  "name" text NOT NULL,\n  "host" text,\n  "redirect_uris" text NOT NULL,\n  "metadata_hash" text,\n  "metadata_fetched_at" integer,\n  "metadata_expires_at" integer,\n  "created_by" text,\n  "created_at" integer NOT NULL,\n  "removed_at" integer\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_client_key" ON "mcp__apps" ("client_key");\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_name_key" ON "mcp__apps" ("name_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__apps_kind_created_at_1tb7lnh" ON "mcp__apps" ("kind", "created_at")',
       ],
       down: ['DROP TABLE "mcp__apps"'],
     },
@@ -55,6 +55,12 @@ export default {
               type: "bpchar",
               typeModifier: "64",
               nullable: false,
+            },
+            {
+              name: "name_key",
+              type: "bpchar",
+              typeModifier: "64",
+              nullable: true,
             },
             {
               name: "name",
@@ -110,6 +116,11 @@ export default {
               unique: true,
             },
             {
+              name: "uq_mcp__apps_name_key",
+              columns: ["name_key"],
+              unique: true,
+            },
+            {
               name: "idx_mcp__apps_kind_created_at_1tb7lnh",
               columns: ["kind", "created_at"],
               unique: false,
@@ -145,6 +156,11 @@ export default {
               name: "client_key",
               type: "char(64)",
               nullable: false,
+            },
+            {
+              name: "name_key",
+              type: "char(64)",
+              nullable: true,
             },
             {
               name: "name",
@@ -199,6 +215,11 @@ export default {
               unique: true,
             },
             {
+              name: "uq_mcp__apps_name_key",
+              columns: ["name_key"],
+              unique: true,
+            },
+            {
               name: "idx_mcp__apps_kind_created_at_1tb7lnh",
               columns: ["kind", "created_at"],
               unique: false,
@@ -234,6 +255,11 @@ export default {
               name: "client_key",
               type: "text",
               nullable: false,
+            },
+            {
+              name: "name_key",
+              type: "text",
+              nullable: true,
             },
             {
               name: "name",
@@ -285,6 +311,11 @@ export default {
             {
               name: "uq_mcp__apps_client_key",
               columns: ["client_key"],
+              unique: true,
+            },
+            {
+              name: "uq_mcp__apps_name_key",
+              columns: ["name_key"],
               unique: true,
             },
             {

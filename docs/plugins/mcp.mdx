@@ -63,8 +63,10 @@ Only a signed-in person can use them. An API key is refused, whatever it holds, 
 add the app it signs in with. Each app gets a client ID like `nextly-app-` followed by 22 letters
 and digits, a name of up to 80 characters and from 1 to 10 return addresses. Every return address
 must be https, or http to this computer (`127.0.0.1`, `[::1]` or `localhost`, which match on any
-port). App links such as `cursor://` aren't accepted yet. Adding and removing an app are both
-recorded in the audit log.
+port). App links such as `cursor://` aren't accepted yet. One app holds a name, in any letter
+case: adding the same name and return addresses again gives back the app already added, so a
+request sent twice never makes two apps, and the same name with other addresses is refused until
+that app is removed. Adding and removing an app are both recorded in the audit log.
 
 ## The tools
 

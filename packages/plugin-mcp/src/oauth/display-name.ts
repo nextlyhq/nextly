@@ -30,9 +30,12 @@ const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
  * Characters that draw nothing yet are letters or marks: U+115F and U+1160
  * (Hangul choseong and jungseong fillers), U+3164 and U+FFA0 (Hangul fillers),
  * U+2800 (Braille blank), U+034F (combining grapheme joiner), U+17B4 and
- * U+17B5 (Khmer inherent vowels).
+ * U+17B5 (Khmer inherent vowels). The last three are combining marks, so each
+ * is its own alternative rather than a member of the class: in a class a mark
+ * reads as joined to the character before it.
  */
-const BLANK_CHARACTERS = /[\u115F\u1160\u3164\uFFA0\u2800\u034F\u17B4\u17B5]/gu;
+const BLANK_CHARACTERS =
+  /[\u115F\u1160\u3164\uFFA0\u2800]|\u034F|\u17B4|\u17B5/gu;
 
 /** A run of more than two combining marks; the first two are kept. */
 const MARK_RUN = /(\p{M}{2})\p{M}+/gu;

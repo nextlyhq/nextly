@@ -5,6 +5,6 @@
  */
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
-import migration0 from "./20261223_144807_739_create_apps";
+import migration0 from "./20261225_052013_660_create_apps";
 
 export const migrations: PluginMigration[] = [migration0];
