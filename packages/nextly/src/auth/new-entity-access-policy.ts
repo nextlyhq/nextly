@@ -23,9 +23,9 @@
  */
 
 import { isCreatableCollectionSlug } from "../domains/collections/creatable-slug";
-import { parsePermissionSlug } from "../plugins/routes/permission-slug";
 import { listRoleSlugsForUser } from "../services/lib/permissions";
 
+import type { GrantedPermission } from "./authenticated-scope";
 import { presetsGrantingReadOf } from "./role-presets";
 
 /**
@@ -57,8 +57,8 @@ export interface NewEntityAccessCaller {
   userId: string;
   /** An API key is judged on the scope stamped into it, never on its owner's roles. */
   isApiKey: boolean;
-  /** The key's own stamped permission slugs. Empty for a session caller. */
-  permissions: readonly string[];
+  /** The permissions the key holds, as rows. Empty for a session caller. */
+  grants: readonly GrantedPermission[];
   /**
    * Whether the key carries its maker's super-admin authority, as its scope
    * holds it. Such a key reads every collection, one it creates included.
@@ -90,7 +90,7 @@ export function rolesThatWouldReadNewCollection(
 /**
  * Whether a key's stamped grant names a collection it could create.
  *
- * `canReadEntity` admits an API key on an EXACT `read-<slug>` match, so a grant
+ * `canReadEntity` admits an API key that holds `read` on the entity, so a grant
  * only makes the step finishable if the caller can go on to create a collection
  * under that exact name. A key stamped `read-settings` cannot: `settings` is a
  * system resource, refused on every create path, so that key would create
@@ -107,8 +107,10 @@ export function rolesThatWouldReadNewCollection(
  * the caller can read any collection -- so a key holding `read-reports` where
  * `reports` already exists has finished the step rather than reached this.
  */
-function namesACreatableCollection(grant: string): boolean {
-  const { action, resource } = parsePermissionSlug(grant);
+function namesACreatableCollection({
+  action,
+  resource,
+}: GrantedPermission): boolean {
   return action === "read" && isCreatableCollectionSlug(resource);
 }
 
@@ -127,7 +129,7 @@ function namesACreatableCollection(grant: string): boolean {
  * An API KEY reaches it a different way and must not be refused outright. A
  * key never GAINS a grant -- it is judged on the scope stamped into it when it
  * was minted -- but a permission may be pre-seeded, and `canReadEntity` accepts
- * a key's exact `read-<slug>` grant once that collection exists. So a key
+ * a key's `read` on it once that collection exists. So a key
  * stamped `read-reports` can finish the step by creating `reports`, and the
  * step is finishable exactly when it carries a read grant naming a collection
  * it could create.
@@ -138,7 +140,7 @@ export async function wouldReadOwnNewCollection(
   if (caller.isApiKey) {
     return (
       caller.keyHoldsSuperAdmin === true ||
-      caller.permissions.some(namesACreatableCollection)
+      caller.grants.some(namesACreatableCollection)
     );
   }
   const roles = await listRoleSlugsForUser(caller.userId);

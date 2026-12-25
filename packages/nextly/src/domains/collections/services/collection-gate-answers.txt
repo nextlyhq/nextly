@@ -76,12 +76,12 @@ service none key-partial
   publish:A
   unpublish:A
 service none key-slugs-only
-  create:A
-  read:A
-  update:A
-  delete:A
-  publish:A
-  unpublish:A
+  create:403 You can't create posts.
+  read:403 You can't see posts.
+  update:403 You can't edit posts.
+  delete:403 You can't delete posts.
+  publish:403 You can't publish posts.
+  unpublish:403 You can't unpublish posts.
 service none key-made-by-super-admin
   create:403 You can't create posts.
   read:A
@@ -92,9 +92,9 @@ service none key-made-by-super-admin
 service none key-custom-slugs
   create:403 You can't create posts.
   read:A
-  update:403 You can't edit posts.
+  update:A
   delete:403 You can't delete posts.
-  publish:403 You can't publish posts.
+  publish:A
   unpublish:403 You can't unpublish posts.
 service none key-own-roles
   create:A
@@ -188,12 +188,12 @@ service true key-partial
   publish:A
   unpublish:A
 service true key-slugs-only
-  create:A
-  read:A
-  update:A
-  delete:A
-  publish:A
-  unpublish:A
+  create:403 You can't create posts.
+  read:403 You can't see posts.
+  update:403 You can't edit posts.
+  delete:403 You can't delete posts.
+  publish:403 You can't publish posts.
+  unpublish:403 You can't unpublish posts.
 service true key-made-by-super-admin
   create:403 You can't create posts.
   read:A
@@ -204,9 +204,9 @@ service true key-made-by-super-admin
 service true key-custom-slugs
   create:403 You can't create posts.
   read:A
-  update:403 You can't edit posts.
+  update:A
   delete:403 You can't delete posts.
-  publish:403 You can't publish posts.
+  publish:A
   unpublish:403 You can't unpublish posts.
 service true key-own-roles
   create:A
@@ -412,12 +412,12 @@ service returns-true key-partial
   publish:A
   unpublish:A
 service returns-true key-slugs-only
-  create:A
-  read:A
-  update:A
-  delete:A
-  publish:A
-  unpublish:A
+  create:403 You can't create posts.
+  read:403 You can't see posts.
+  update:403 You can't edit posts.
+  delete:403 You can't delete posts.
+  publish:403 You can't publish posts.
+  unpublish:403 You can't unpublish posts.
 service returns-true key-made-by-super-admin
   create:403 You can't create posts.
   read:A
@@ -428,9 +428,9 @@ service returns-true key-made-by-super-admin
 service returns-true key-custom-slugs
   create:403 You can't create posts.
   read:A
-  update:403 You can't edit posts.
+  update:A
   delete:403 You can't delete posts.
-  publish:403 You can't publish posts.
+  publish:A
   unpublish:403 You can't unpublish posts.
 service returns-true key-own-roles
   create:A
@@ -1084,12 +1084,12 @@ service async-true key-partial
   publish:A
   unpublish:A
 service async-true key-slugs-only
-  create:A
-  read:A
-  update:A
-  delete:A
-  publish:A
-  unpublish:A
+  create:403 You can't create posts.
+  read:403 You can't see posts.
+  update:403 You can't edit posts.
+  delete:403 You can't delete posts.
+  publish:403 You can't publish posts.
+  unpublish:403 You can't unpublish posts.
 service async-true key-made-by-super-admin
   create:403 You can't create posts.
   read:A
@@ -1100,9 +1100,9 @@ service async-true key-made-by-super-admin
 service async-true key-custom-slugs
   create:403 You can't create posts.
   read:A
-  update:403 You can't edit posts.
+  update:A
   delete:403 You can't delete posts.
-  publish:403 You can't publish posts.
+  publish:A
   unpublish:403 You can't unpublish posts.
 service async-true key-own-roles
   create:A
@@ -1196,12 +1196,12 @@ service role-name key-partial
   publish:A
   unpublish:A
 service role-name key-slugs-only
-  create:A
-  read:A
-  update:A
-  delete:A
-  publish:A
-  unpublish:A
+  create:403 You can't create posts.
+  read:403 You can't see posts.
+  update:403 You can't edit posts.
+  delete:403 You can't delete posts.
+  publish:403 You can't publish posts.
+  unpublish:403 You can't unpublish posts.
 service role-name key-made-by-super-admin
   create:403 You can't create posts.
   read:403 You can't see posts.
@@ -1212,9 +1212,9 @@ service role-name key-made-by-super-admin
 service role-name key-custom-slugs
   create:403 You can't create posts.
   read:A
-  update:403 You can't edit posts.
+  update:A
   delete:403 You can't delete posts.
-  publish:403 You can't publish posts.
+  publish:A
   unpublish:403 You can't unpublish posts.
 service role-name key-own-roles
   create:403 You can't create posts.
@@ -1420,12 +1420,12 @@ service signed-in key-partial
   publish:A
   unpublish:A
 service signed-in key-slugs-only
-  create:A
-  read:A
-  update:A
-  delete:A
-  publish:A
-  unpublish:A
+  create:403 You can't create posts.
+  read:403 You can't see posts.
+  update:403 You can't edit posts.
+  delete:403 You can't delete posts.
+  publish:403 You can't publish posts.
+  unpublish:403 You can't unpublish posts.
 service signed-in key-made-by-super-admin
   create:403 You can't create posts.
   read:A
@@ -1436,9 +1436,9 @@ service signed-in key-made-by-super-admin
 service signed-in key-custom-slugs
   create:403 You can't create posts.
   read:A
-  update:403 You can't edit posts.
+  update:A
   delete:403 You can't delete posts.
-  publish:403 You can't publish posts.
+  publish:A
   unpublish:403 You can't unpublish posts.
 service signed-in key-own-roles
   create:A
@@ -1532,12 +1532,12 @@ no-service none key-partial
   publish:A
   unpublish:A
 no-service none key-slugs-only
-  create:A
-  read:A
-  update:A
-  delete:A
-  publish:A
-  unpublish:A
+  create:403 You can't create posts.
+  read:403 You can't see posts.
+  update:403 You can't edit posts.
+  delete:403 You can't delete posts.
+  publish:403 You can't publish posts.
+  unpublish:403 You can't unpublish posts.
 no-service none key-made-by-super-admin
   create:403 You can't create posts.
   read:A
@@ -1548,9 +1548,9 @@ no-service none key-made-by-super-admin
 no-service none key-custom-slugs
   create:403 You can't create posts.
   read:A
-  update:403 You can't edit posts.
+  update:A
   delete:403 You can't delete posts.
-  publish:403 You can't publish posts.
+  publish:A
   unpublish:403 You can't unpublish posts.
 no-service none key-own-roles
   create:A

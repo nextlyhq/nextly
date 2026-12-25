@@ -17,21 +17,12 @@
  */
 import type { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
 import type { Principal } from "../../plugins/principals/types";
-import {
-  apiKeyScopeAllows,
-  scopeHoldsSuperAdmin,
-  scopeRowsAgree,
-  slugGrants,
-  type AuthenticatedScope,
-} from "../authenticated-scope";
-import { codeAccessAllows } from "../code-access";
-import { readAccessCaller } from "../entity-read-access";
+import type { AuthenticatedScope } from "../authenticated-scope";
 
 import {
   holdsPermission,
   isSuperAdmin,
   visitorActor,
-  type Actor,
   type VisitorActor,
 } from "./actor";
 import { superAdminRefusedOn } from "./closed-to-super-admin-refusal";
@@ -40,7 +31,6 @@ import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
 import { decidedRead as decided, filteredRead } from "./read-decision";
 import {
-  actorForKey,
   actorForPrincipal,
   actorForScope,
   actorForUserFailingClosed,
@@ -63,25 +53,6 @@ export interface RelatedRowCaller {
    * absent, the process's.
    */
   readonly visitorWithoutService?: () => Promise<VisitorActor>;
-}
-
-/**
- * A key's actor: from its scope's rows, or, for a scope whose slugs carry no
- * rows, from the grants those slugs name, which is what the decision would
- * judge if it could read them.
- */
-function keyActorOf(
-  scope: AuthenticatedScope,
-  user: { id: string; roles?: string[] }
-): Actor {
-  if (scopeRowsAgree(scope)) return actorForScope(scope, user);
-  return actorForKey({
-    keyId: "",
-    userId: user.id,
-    grants: slugGrants(scope.permissions),
-    roles: scope.roles ?? user.roles ?? [],
-    superAdmin: scopeHoldsSuperAdmin(scope),
-  });
 }
 
 /** Population's answer for a visitor. */
@@ -109,35 +80,17 @@ async function keyReads(
   user: { id: string; roles?: string[] },
   rbac: RBACAccessControlService | undefined
 ): Promise<FilteredRead> {
-  const actor = keyActorOf(scope, user);
+  const actor = actorForScope(scope, user);
   // A key carrying its maker's super-admin authority reads every related row
   // a super-admin's session does.
   if (isSuperAdmin(actor)) return readOf(true);
-  // The key's own stored slug is asked first, today as before.
-  const slugAllows = apiKeyScopeAllows(scope, "read", target.slug) !== false;
   if (!rbac) {
     // Without the service no rule is read: the grant is the whole answer.
     return readOf(
-      await deviate("no-service", slugAllows, () => decided(actor, target))
-    );
-  }
-  if (
-    !scopeRowsAgree(scope) ||
-    slugAllows !== holdsPermission(actor, "read", target.slug)
-  ) {
-    // The stored slug and the rows answer differently: a scope without rows,
-    // or a grant stored under a slug of its own.
-    const today =
-      slugAllows &&
-      (!declaresRule(target, "read") ||
-        (await codeAccessAllows(
-          target,
-          "read",
-          readAccessCaller({ user, authenticatedScope: scope })
-        )));
-    return readOf(
-      await deviate("key-slug-string-match", today, () =>
-        decided(actor, target)
+      await deviate(
+        "no-service",
+        holdsPermission(actor, "read", target.slug),
+        () => decided(actor, target)
       )
     );
   }

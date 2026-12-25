@@ -2,7 +2,7 @@
  * What population shows a key or a signed-in user, through the one decision.
  *
  * The properties that separate the reader from a plausible broken one: a key
- * is judged on its stored slug wherever that and its rows answer differently,
+ * is judged on the permission rows it carries, by action and resource,
  * the answer reads the rules the access-control service holds now rather than
  * ones an earlier registration declared, a declared read rule is answered
  * by the service without resolving the user's grants, and a visitor is
@@ -70,7 +70,7 @@ afterEach(() => {
 });
 
 describe("an API key", () => {
-  it("is shown the rows its stored slug reads", async () => {
+  it("is shown the rows its permission reads", async () => {
     const scope = apiKeyScope(
       [{ slug: "read-posts", action: "read", resource: "posts" }],
       ["editor"]
@@ -85,11 +85,24 @@ describe("an API key", () => {
     ).resolves.toEqual({ allowed: true });
   });
 
-  it("is refused where its row holds the read under a slug of its own", async () => {
-    // Judged on its stored slug as before: `read-posts` is not in the scope,
-    // though the row's action and resource name the read.
+  it("is allowed where its row holds the read under a slug of its own", async () => {
     const scope = apiKeyScope(
       [{ slug: "view-posts", action: "read", resource: "posts" }],
+      ["editor"]
+    );
+
+    await expect(
+      relatedRowReads(
+        "posts",
+        { user: owner, scope, principal: null },
+        service()
+      )
+    ).resolves.toEqual({ allowed: true });
+  });
+
+  it("is refused where it holds another permission", async () => {
+    const scope = apiKeyScope(
+      [{ slug: "read-posts", action: "export", resource: "reports" }],
       ["editor"]
     );
 

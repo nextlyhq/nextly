@@ -12,16 +12,9 @@
  * and the gate words it.
  */
 import type { Principal } from "../../plugins/principals/types";
-import { permissionSlug } from "../../schemas/_zod/rbac";
 import type { AccessOperation } from "../../services/access/types";
 import { canonicalJson } from "../../shared/lib/canonical-json";
-import {
-  apiKeyWriteAllowed,
-  scopeHoldsSuperAdmin,
-  scopeRowsAgree,
-  slugGrants,
-  type AuthenticatedScope,
-} from "../authenticated-scope";
+import type { AuthenticatedScope } from "../authenticated-scope";
 import { effectiveCallerScope } from "../caller-scope";
 
 import {
@@ -53,7 +46,6 @@ import {
   routeVerdictFor,
 } from "./request-memo";
 import {
-  actorForKey,
   actorForPrincipal,
   actorForScope,
   actorForUser,
@@ -623,76 +615,29 @@ async function keyVerdict(
   scope: AuthenticatedScope,
   user: { id: string; roles?: string[] }
 ): Promise<GateVerdict> {
-  const rows = scopeRowsAgree(scope);
-  const actor = keyActorOf(scope, user);
+  const actor = actorForScope(scope, user);
   // A key carrying its maker's super-admin authority passes every collection
   // and Single rule, as the decision gives a super-admin.
   if (isSuperAdmin(actor)) return ALLOWED;
-  // A key holds an action by its stored slug, `<action>-<target>`. The
-  // decision reads the grant's action and target, which agree with the slug
-  // unless the grant was stored under a slug of its own.
-  const slugHolds = scope.permissions.includes(
-    permissionSlug(q.action, q.slug)
-  );
-  if (!rows || slugHolds !== holdsPermission(actor, q.action, q.slug)) {
-    return slugJudgedVerdict(q, target, scope, user, actor);
-  }
-  return grantJudgedVerdict(q, target, actor, slugHolds);
-}
-
-/** The key a scope stands for, from its grant rows or, without them, its slugs. */
-function keyActorOf(
-  scope: AuthenticatedScope,
-  user: { id: string; roles?: string[] }
-): KeyActor {
-  return scopeRowsAgree(scope)
-    ? actorForScope(scope, user)
-    : actorForKey({
-        keyId: "",
-        userId: user.id,
-        grants: slugGrants(scope.permissions),
-        roles: scope.roles ?? user.roles ?? [],
-        superAdmin: scopeHoldsSuperAdmin(scope),
-      });
-}
-
-/**
- * Judged on the stored slugs, as before: a scope without the rows its slugs
- * came from, one whose slugs were narrowed apart from its rows, or a grant
- * stored under a slug of its own.
- */
-async function slugJudgedVerdict(
-  q: GateQuestion,
-  target: AccessTarget,
-  scope: AuthenticatedScope,
-  user: { id: string; roles?: string[] },
-  actor: KeyActor
-): Promise<GateVerdict> {
-  const today = await apiKeyWriteAllowed(
-    scope,
-    q.action,
-    q.slug,
-    user,
-    q.rules
-  );
-  return verdictOf(
-    await deviate("key-slug-string-match", today === true, () =>
-      decided(actor, q.action, target)
-    )
+  return grantJudgedVerdict(
+    q,
+    target,
+    actor,
+    holdsPermission(actor, q.action, q.slug)
   );
 }
 
-/** A key whose slugs and grant rows agree on the action. */
+/** A key's answer, `holds` saying whether it holds the permission. */
 async function grantJudgedVerdict(
   q: GateQuestion,
   target: AccessTarget,
   actor: KeyActor,
-  slugHolds: boolean
+  holds: boolean
 ): Promise<GateVerdict> {
   if (isLifecycle(q.action)) {
     // A key without the grant is refused before its rule is read, as today
     // and as the decision does: it lacks the permission either way.
-    if (!slugHolds) return INSUFFICIENT;
+    if (!holds) return INSUFFICIENT;
     const outcome = await askRule(actor, q.action, target);
     const filter = appliedFilterOf(target, q.action, outcome);
     if (filter) return onlyMatching(q, filter, true);
@@ -923,15 +868,11 @@ export async function holdsGrant(params: {
   if (!userId) return false;
   const scope = params.authenticatedScope;
   if (scope?.actorType === "apiKey") {
-    try {
-      return holdsPermission(
-        actorForScope(scope, { id: userId, roles: params.user?.roles }),
-        params.action,
-        params.slug
-      );
-    } catch {
-      return true;
-    }
+    return holdsPermission(
+      actorForScope(scope, { id: userId, roles: params.user?.roles }),
+      params.action,
+      params.slug
+    );
   }
   if (scope !== undefined && scope.actorType !== "user") return true;
   return userHoldsPermission(userId, params.action, params.slug);

@@ -328,9 +328,8 @@ export class RolePermissionService extends BaseService {
     if (canonical === reversed) return;
 
     try {
-      // The stored slug is what a coarse grant check and an API key's copied
-      // grants compare against, so a repaired one makes every copy of the old
-      // spelling wrong.
+      // An API key's copied grants carry the stored slug, which its rules are
+      // handed, so a repaired one makes every copy of the old spelling wrong.
       await writingPermissions(this.tables.permissions, table =>
         (this.db as RBACDatabaseInstance)
           .update(table)

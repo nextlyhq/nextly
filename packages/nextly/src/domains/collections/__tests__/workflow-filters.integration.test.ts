@@ -520,6 +520,7 @@ describe.each(getConfiguredTestDialects())(
         authenticatedScope: {
           ...writer,
           permissions: [...writer.permissions, "read-content-releases"],
+          grants: [...writer.grants, ...grantsNamed(["read-content-releases"])],
         },
       });
       expect(updated.successCount).toBe(2);
