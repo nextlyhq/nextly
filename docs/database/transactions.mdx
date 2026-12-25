@@ -62,12 +62,16 @@ Wrap the one call whose transaction is meant to stay open:
 ```ts
 import { getNextly, withTransactionBounds } from "nextly";
 
-const nextly = await getNextly();
+import config from "../../nextly.config";
 
-// This order's in-transaction hook waits on the payment service.
-await withTransactionBounds({ idleMs: 0 }, () =>
-  nextly.update({ collection: "orders", id, data: { status: "paid" } })
-);
+export async function markPaid(id: string) {
+  const nextly = await getNextly({ config });
+
+  // This order's in-transaction hook waits on the payment service.
+  await withTransactionBounds({ idleMs: 0 }, () =>
+    nextly.update({ collection: "orders", id, data: { status: "paid" } })
+  );
+}
 ```
 
 ### Per entry
@@ -77,11 +81,13 @@ Wrap the body of a job handler, a script or a start-up task, and every transacti
 ```ts title="src/jobs/import-catalogue.ts"
 import { defineJob, getNextly, withTransactionBounds } from "nextly";
 
+import config from "../../nextly.config";
+
 export const importCatalogue = defineJob({
   slug: "import-catalogue",
   handler: () =>
     withTransactionBounds({ idleMs: 0, lockWaitMs: 120_000 }, async () => {
-      const nextly = await getNextly();
+      const nextly = await getNextly({ config });
       // Every save here may sit idle between statements, and may wait up to
       // two minutes for a lock.
       // ...

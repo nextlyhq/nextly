@@ -4,11 +4,44 @@
 
 import type { ParsedRoute } from "./parsed-route";
 
+/** The "Email system alerts" setting's segment under `/api/jobs`. */
+const ALERT_EMAILS = "alert-emails";
+
+/**
+ * GET or PATCH /api/jobs/alert-emails: GET reads the setting, PATCH changes
+ * it, and nothing may follow its name.
+ */
+function parseAlertEmailsRoute(
+  subresource: string | undefined,
+  httpMethod: string,
+  routeParams: Record<string, string>
+): ParsedRoute | null {
+  if (subresource !== undefined) return null;
+  if (httpMethod === "GET") {
+    return {
+      service: "jobs",
+      operation: "single",
+      method: "readAlertEmails",
+      routeParams,
+    };
+  }
+  if (httpMethod === "PATCH") {
+    return {
+      service: "jobs",
+      operation: "update",
+      method: "changeAlertEmails",
+      routeParams,
+    };
+  }
+  return null;
+}
+
 /**
  * GET /api/jobs → list the most recently touched jobs.
  * GET or POST /api/jobs/run → run one background job pass.
  * POST /api/jobs/{id}/retry → queue a failed job again.
  * POST /api/jobs/{id}/cancel → cancel a job that hasn't finished.
+ * GET or PATCH /api/jobs/alert-emails → read or change "Email system alerts".
  *
  * `run` is an operation rather than an id, and a job's id is a UUID, so the
  * two cannot collide: `run` with nothing after it is the trigger, and a
@@ -34,6 +67,12 @@ export function parseJobRoutes(
       method: "listJobs",
       routeParams,
     };
+  }
+
+  // The "Email system alerts" setting. Its name is no job's id: those are
+  // UUIDs.
+  if (id === ALERT_EMAILS) {
+    return parseAlertEmailsRoute(subresource, httpMethod, routeParams);
   }
 
   // A person's Retry or Cancel: POST only, as a write, and nothing after its

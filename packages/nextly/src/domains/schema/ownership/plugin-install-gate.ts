@@ -5,9 +5,14 @@
  * A plugin is installed once `nextly plugins install` has recorded it
  * (`plugin-lifecycle-state.ts`). Production refuses one that is not, whatever
  * the migration mode: its `onInstall` has not run, and with migrations at
- * boot its modules would otherwise apply without it. Development warns
- * instead, because there a plugin is added to the config and tried before
- * anyone installs it.
+ * boot its modules would otherwise apply without it. Development does not
+ * refuse, because there a plugin is added to the config and tried before
+ * anyone installs it. A development start that applies the schema itself
+ * (its schema apply on, `bootApplyEnabled`) says nothing either: it creates
+ * the plugin's tables and applies its modules, so there is nothing for a
+ * person to run, and a deploy installs the plugin through its build script.
+ * One that applies no schema still warns, naming the install, since nothing
+ * else will bring the plugin's schema in.
  *
  * A DISABLED plugin is not required to be installed. `enabled: false`
  * withholds its behaviour, hooks included, so no install can run its
@@ -88,6 +93,12 @@ export function assertPluginsInstalled(args: {
   plugins: readonly { name: string; enabled?: boolean }[];
   states: ReadonlyMap<string, PluginLifecycleRecord>;
   production: boolean;
+  /**
+   * Whether this start applies the plugins' schema itself, as a development
+   * start with its schema apply on does: then a plugin not installed is not
+   * warned about outside production. Absent, it is, as before.
+   */
+  schemaAppliedAtStart?: boolean;
   warn: (message: string) => void;
 }): void {
   const notInstalled: string[] = [];
@@ -102,6 +113,9 @@ export function assertPluginsInstalled(args: {
     refuseUninstallState(name, record);
   }
   if (notInstalled.length === 0) return;
+  // Development that applies the plugins' schema itself has nothing for a
+  // person to run: see the module note. Production still refuses below.
+  if (!args.production && args.schemaAppliedAtStart === true) return;
 
   const commands = notInstalled.map(name => `nextly plugins install ${name}`);
   const message = `${notInstalled.length === 1 ? "A configured plugin has" : "Configured plugins have"} not been installed on this database: ${notInstalled.join(", ")}. Run ${commands.map(command => `"${command}"`).join(", then ")}.`;
@@ -134,6 +148,8 @@ export async function assertBootPluginsInstalled(args: {
   /** Whether the owner registry exists, asked only when reading it fails. */
   registryExists: () => Promise<boolean>;
   production: boolean;
+  /** See {@link assertPluginsInstalled}. */
+  schemaAppliedAtStart?: boolean;
   warn: (message: string) => void;
 }): Promise<void> {
   if (args.plugins.length === 0) return;
@@ -156,6 +172,9 @@ export async function assertBootPluginsInstalled(args: {
       owners
     ),
     production: args.production,
+    ...(args.schemaAppliedAtStart === undefined
+      ? {}
+      : { schemaAppliedAtStart: args.schemaAppliedAtStart }),
     warn: args.warn,
   });
 }

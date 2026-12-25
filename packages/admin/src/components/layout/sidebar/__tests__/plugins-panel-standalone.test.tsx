@@ -108,6 +108,14 @@ import { SidebarProvider } from "@admin/components/layout/sidebar";
 
 import { SubSidebarContent } from "../SubSidebarContent";
 
+/** Every Settings gate passed: these tests are about other panels. */
+const EVERY_SETTINGS_GATE = {
+  hasPermission: () => true,
+  canAccessApiKeys: true,
+  canAccessWebhooks: true,
+  isSuperAdmin: true,
+};
+
 afterEach(cleanup);
 
 function renderPluginsPanel(plugins: PluginMetadata[]) {
@@ -123,8 +131,7 @@ function renderPluginsPanel(plugins: PluginMetadata[]) {
         onPluginSearchChange={() => undefined}
         isActive={() => false}
         hasPermission={() => true}
-        canAccessApiKeys
-        canAccessWebhooks
+        navAccess={EVERY_SETTINGS_GATE}
         pluginCollectionsForSection={[]}
         showBuilder
       />

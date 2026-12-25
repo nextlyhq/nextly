@@ -23,8 +23,8 @@ import { systemColumnNames } from "../../lib/system-columns";
 import { addressableFields } from "../addressable-fields";
 
 import { toCamelCase, toSnakeCase } from "./case-conversion";
-import { rowId, rowPairing } from "./denied-change";
 import { parsedValue } from "./json-column-value";
+import { pairRowsById, rowId, storedIndexOf } from "./row-pairing";
 import { sameApartFromIds, type InstanceFieldsOf } from "./same-apart-from-ids";
 
 /**
@@ -561,7 +561,7 @@ export function storedPasswordValues(
  * `stored` is the row as stored, hashes included, never a read shape: those
  * withhold passwords. Repeater rows, and the instances of a list of field
  * groups, pair with stored ones as the field-rule carry-forward pairs them
- * (`rowPairing`): by id where rows carry one, so a reordered row keeps its
+ * (`passwordCandidates`): by id where rows carry one, so a reordered row keeps its
  * own, and a new row, or one repeating an id, takes none.
  */
 export function carryStoredPasswords(
@@ -774,7 +774,28 @@ function carryInstances(
 }
 
 /**
- * Each row of `value` with the stored row `rowPairing` pairs it with.
+ * The stored row whose password each sent row may keep: the row it names by id (`pairRowsById`),
+ * or, for a row sent without an id, the stored row at its place that no sent row names. That one
+ * is a candidate only, never a pairing: the walk keeps its password where the row comes back
+ * unchanged, which makes it that row, and refuses the save where it changed
+ * (`refuseAmbiguousCarry`), so no password moves to another row.
+ */
+function passwordCandidates(
+  value: readonly unknown[],
+  previous: readonly unknown[]
+): (index: number) => number | undefined {
+  const pairs = pairRowsById(previous, value);
+  const named = storedIndexOf(pairs);
+  const unnamed = new Set(pairs.deleted);
+  return index => {
+    const at = named(index);
+    if (at !== undefined || rowId(value[index]) !== undefined) return at;
+    return unnamed.has(index) ? index : undefined;
+  };
+}
+
+/**
+ * Each row of `value` with the stored row `passwordCandidates` gives it.
  * `identifiedBy` says whose ids make the list one paired by id: "both"
  * sides', or, for a repeater's rows, the "sent" rows' alone.
  */
@@ -785,7 +806,7 @@ function forEachPairedRow(
   visit: (row: Record<string, unknown>, stored: Record<string, unknown>) => void
 ): void {
   if (!Array.isArray(value) || !Array.isArray(previous)) return;
-  const pairOf = rowPairing(value, previous);
+  const pairOf = passwordCandidates(value, previous);
   // Whether the list is paired by id. A repeater's is asked of the sent
   // rows alone: every write stores its rows with ids (`assignRepeaterRowIds`),
   // so asking the stored side too would leave a writer that never sends ids
@@ -797,7 +818,7 @@ function forEachPairedRow(
     const sentId = hasRowId(row);
     // A field-group instance without an id, among ones with, is new. A
     // repeater row without one takes the stored row at its place that no
-    // sent row names (`rowPairing`), so an unchanged row keeps its password
+    // sent row names (`passwordCandidates`), so an unchanged row keeps its password
     // and a changed one is refused (`refuseAmbiguousCarry`), never dropped.
     if (identified && !sentId && identifiedBy === "both") return;
     const at = pairOf(index);

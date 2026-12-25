@@ -20,7 +20,7 @@
 // The handlers sign with `env.NEXTLY_SECRET`; set before any module reads env.
 process.env.NEXTLY_SECRET = "test-secret-must-be-at-least-32-characters-long!!";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { generateSqliteCoreTableStatements } from "../../../database/sqlite-core-tables";
 import { NextlyError } from "../../../errors/nextly-error";
@@ -36,6 +36,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { CLI_CREDENTIALS_TABLE } from "../../../schemas/cli-credentials";
 import { ServiceContainer } from "../../../services/index";
+import { _resetEnvCache } from "../../../shared/lib/env";
 import { COOKIE_NAMES } from "../../cookies/cookie-config";
 import { handleCsrf } from "../../handlers/csrf";
 import { buildAuthRouterDeps } from "../../handlers/deps-bridge";
@@ -60,13 +61,20 @@ const door: PluginDefinition = {
   nextly: ">=0.0.1",
   capabilities: { auth: { aiAppPasses: true } },
   init: ctx => {
-    ctx.auth.aiAppPasses?.registerAudience(AUDIENCE);
+    ctx.auth.aiAppPasses?.registerAudience("/admin/api/mcp");
     captured = ctx;
   },
 };
 
 let current: TestNextly | undefined;
+// The site's configured address, which the door's path is joined to at boot.
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", ORIGIN);
+  _resetEnvCache();
+});
 afterEach(async () => {
+  vi.unstubAllEnvs();
+  _resetEnvCache();
   resetSessionStandingForTests();
   await current?.destroy();
   current = undefined;
@@ -271,9 +279,9 @@ describe.each(getConfiguredTestDialects())(
 
     it("throws for an audience registered after every init has run", async () => {
       await signedIn();
-      expect(() =>
-        passes().registerAudience(`${ORIGIN}/admin/api/late-door`)
-      ).toThrow(NextlyError);
+      expect(() => passes().registerAudience("/admin/api/late-door")).toThrow(
+        NextlyError
+      );
     });
   }
 );

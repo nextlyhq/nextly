@@ -23,6 +23,12 @@ interface PermissionGuardProps {
    * satisfying read/create/delete) without duplicating a route per slug.
    */
   requiredPermission: RequiredPermission;
+  /**
+   * The route opens for the site's owners (super admins) alone: decided by
+   * whether the reader is one, whatever grants they hold. An owner holds
+   * every grant, so `requiredPermission` adds nothing beside it.
+   */
+  superAdminOnly?: boolean;
   /** What the route opens, so a refusal can name it; absent for other pages. */
   subject?: AccessSubject;
   /**
@@ -66,6 +72,7 @@ function routeAllows(
 
 export function PermissionGuard({
   requiredPermission,
+  superAdminOnly = false,
   subject,
   entity,
   children,
@@ -80,12 +87,14 @@ export function PermissionGuard({
   // failure of either leaves the pages the other decides open.
   const decidedBy = entity ? content : access;
   const { hasAnswer, error } = decidedBy;
-  const hasAccess = routeAllows(
-    entity,
-    requiredPermission,
-    canAccessCollection,
-    hasPermission
-  );
+  const hasAccess = superAdminOnly
+    ? access.isSuperAdmin
+    : routeAllows(
+        entity,
+        requiredPermission,
+        canAccessCollection,
+        hasPermission
+      );
 
   useEffect(() => {
     if (typeof window !== "undefined") {

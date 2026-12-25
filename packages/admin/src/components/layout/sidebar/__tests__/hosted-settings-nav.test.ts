@@ -26,12 +26,14 @@ const holding = (...permissions: string[]): SettingsNavAccess => ({
   hasPermission: p => permissions.includes(p),
   canAccessApiKeys: false,
   canAccessWebhooks: false,
+  isSuperAdmin: false,
 });
 
 const everyone: SettingsNavAccess = {
   hasPermission: () => true,
   canAccessApiKeys: true,
   canAccessWebhooks: true,
+  isSuperAdmin: true,
 };
 
 function hosted(
@@ -253,9 +255,9 @@ describe("where a reader who may open only a hosted page is sent", () => {
   });
 
   it("is offered by the command palette's Settings rows", () => {
-    expect(
-      openableSettingsHrefs(holding("manage-ai").hasPermission, nav)
-    ).toEqual(new Set(["/admin/settings/ai/models"]));
+    expect(openableSettingsHrefs(holding("manage-ai"), nav)).toEqual(
+      new Set(["/admin/settings/ai/models"])
+    );
   });
 });
 

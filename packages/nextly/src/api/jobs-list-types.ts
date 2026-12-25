@@ -23,9 +23,11 @@ import type { JobPersonAction } from "../domains/jobs/job-person-action-record";
 import type { JobState } from "../schemas/jobs";
 
 export {
+  ATTENTION_INCLUDES_STUCK,
   ATTENTION_STATES,
   JOB_DISPLAY_STATUSES,
   jobNeedsAttention,
+  storedNarrowingFor,
   storedStatesFor,
   type JobDisplayStatus,
 } from "../domains/jobs/job-display-status";
@@ -95,6 +97,12 @@ export interface JobListRow {
    * Each `at` is an ISO-8601 instant; `by` is `null` for the site's own code.
    */
   personActions: JobPersonAction[];
+  /**
+   * When this job ran out of attempts and became Stuck, or `null`. A Stuck
+   * job is still queued and tried on a slow schedule (`nextAttemptAt` says
+   * when next) until it works.
+   */
+  stuckSince: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }

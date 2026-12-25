@@ -375,7 +375,9 @@ describe("the allowlist", () => {
   // describes the code; its entry remains.
   // 403 -> 396: the seven entries that went with the second write of
   // `ui-schema.json` each recorded one offence.
-  const EXPECTED_TOTAL = 396;
+  // 396 -> 395: one of the four recorded offences in
+  // `migrate-create/generate.ts` is gone from the file; its entry remains.
+  const EXPECTED_TOTAL = 395;
 
   it("matches its pinned size exactly", () => {
     expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);

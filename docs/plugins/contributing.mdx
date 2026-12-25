@@ -123,9 +123,10 @@ Core sends it, and enforces each of these rules itself:
 It never throws: the result is `queued`, `skipped` (with why), `refused` (rate-limited, with when
 to try again), `invalid` (your mistake, by code) or `unavailable`. Call it outside any
 transaction. Your plugin learns how many owners an email went to, and why one was skipped, by
-design: never who they are. Owners can turn each of your emails off: `GET
-/api/plugin-super-admin-emails` lists them and `PATCH` turns one off or on. The Settings screen
-for it follows in a later release.
+design: never who they are. Owners can turn each of your emails off in **Settings › Plugin
+emails** (`/admin/settings/plugin-emails`), which lists every plugin's emails with the `label`
+and `why` you declared; `GET /api/plugin-super-admin-emails` lists them and `PATCH` turns one
+off or on.
 
 Two limits to know:
 

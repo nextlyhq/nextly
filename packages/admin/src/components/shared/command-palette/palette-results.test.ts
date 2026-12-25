@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 
 import { Settings } from "@admin/components/icons";
+import { settingsNavAccess } from "@admin/components/layout/sidebar/lib/has-settings-section";
 import type { SettingsNavGroup } from "@admin/components/layout/sidebar/lib/settings-nav";
 import type { PluginMetadata } from "@admin/types/branding";
 import type { ApiCollection, ApiSingle } from "@admin/types/entities";
@@ -52,6 +53,7 @@ function sources(over: Partial<PaletteSources>): PaletteSources {
     singleHref: s => `/admin/singles/${s.slug}`,
     creatable: [],
     hasPermission: () => false,
+    isSuperAdmin: false,
     plugins: [],
     showBuilder: true,
     ...over,
@@ -294,17 +296,19 @@ describe("plugin menu items that lead away from the admin", () => {
 
 describe("the go-to sequences' destinations", () => {
   it("are the Settings pages the reader may open, by the palette's own rule", () => {
-    const none = openableSettingsHrefs(() => false);
+    const none = openableSettingsHrefs(settingsNavAccess(() => false, false));
     expect(none.has("/admin/users")).toBe(false);
     expect(none.has("/admin/security/roles")).toBe(false);
     expect(none.has("/admin/settings")).toBe(false);
-    const all = openableSettingsHrefs(() => true);
+    const all = openableSettingsHrefs(settingsNavAccess(() => true, true));
     expect(all.has("/admin/users")).toBe(true);
     expect(all.has("/admin/security/roles")).toBe(true);
     expect(all.has("/admin/settings")).toBe(true);
     // The same rule as the palette's rows, not a second one.
     const reader = (slug: string) => slug === "read-users";
-    expect([...openableSettingsHrefs(reader)].sort()).toEqual(
+    expect(
+      [...openableSettingsHrefs(settingsNavAccess(reader, false))].sort()
+    ).toEqual(
       paletteResults(sources({ hasPermission: reader }))
         .pages.filter(page => page.id.startsWith("page:settings:"))
         .map(page => page.href)
@@ -398,5 +402,25 @@ describe("plugins' person's-menu items past the menu's two", () => {
   it("finds a moved item by its plugin's name too", () => {
     const [action] = movedRows([support, status, backup]);
     expect(action.keywords).toContain("@acme/backup");
+  });
+});
+
+describe("an owners-only Settings page in the palette", () => {
+  const settingsHrefs = (over: Partial<PaletteSources>) =>
+    paletteResults(sources(over))
+      .pages.filter(page => page.id.startsWith("page:settings:"))
+      .map(page => page.href);
+
+  it("is offered to an owner, and not to a reader holding every grant who is not one", () => {
+    expect(
+      settingsHrefs({ hasPermission: () => true, isSuperAdmin: true })
+    ).toContain("/admin/settings/plugin-emails");
+    const notOwner = settingsHrefs({
+      hasPermission: () => true,
+      isSuperAdmin: false,
+    });
+    expect(notOwner).not.toContain("/admin/settings/plugin-emails");
+    // The control: that reader is offered the rest of Settings.
+    expect(notOwner).toContain("/admin/settings/environments");
   });
 });

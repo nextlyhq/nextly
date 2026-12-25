@@ -54,11 +54,7 @@ import {
 } from "./installers/first-files";
 import { recordLaunchingPackageManager } from "./installers/package-manager-field";
 import { DATABASES, connectionMismatch } from "./lib/choices";
-import {
-  holdsCredentials,
-  redactConnection,
-  scrubbed,
-} from "./lib/connection-string";
+import { holdsCredentials, scrubbed } from "./lib/connection-string";
 // The Next.js / React check an existing app passes before anything is written.
 import {
   frameworkVersionMessage,
@@ -661,13 +657,11 @@ export async function createNextly(
       // it read as the host or the database's name.
       p.cancel(
         scrubbed(
-          redactConnection(
-            tested.cause === "database-missing" && tested.database
-              ? `${tested.message} Create it, then run again.`
-              : tested.message,
-            databaseUrl
-          ),
-          commandArguments
+          tested.cause === "database-missing" && tested.database
+            ? `${tested.message} Create it, then run again.`
+            : tested.message,
+          commandArguments,
+          databaseUrl
         )
       );
       return stopInstall(1, {
@@ -676,12 +670,14 @@ export async function createNextly(
       });
     }
     p.log.success(
-      scrubbed(
-        redactConnection(connectedLine(tested), databaseUrl),
-        commandArguments
-      )
+      scrubbed(connectedLine(tested), commandArguments, databaseUrl)
     );
-    if (tested.variantWarning) p.log.warn(tested.variantWarning);
+    // The server's own words: through the same masking as every line here.
+    if (tested.variantWarning) {
+      p.log.warn(
+        scrubbed(tested.variantWarning, commandArguments, databaseUrl)
+      );
+    }
     if (tested.existingTables) {
       findings.existingTables = tested.existingTables;
       p.log.warn(
@@ -725,10 +721,7 @@ export async function createNextly(
         agentSkillsVersion = bundledSkillsVersion(agentSkills);
       } catch (error) {
         p.cancel(
-          scrubbed(
-            redactConnection((error as Error).message, databaseUrl),
-            commandArguments
-          )
+          scrubbed((error as Error).message, commandArguments, databaseUrl)
         );
         return stopInstall(1, { step: "review", error_code: "unknown" });
       }
@@ -870,10 +863,7 @@ export async function createNextly(
         }
       }
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       // No message leaves the machine: the error's fixed code only.
       return stopInstall(1, {
@@ -905,10 +895,7 @@ export async function createNextly(
     } catch (error) {
       s.stop("Detection failed");
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       return stopInstall(1, {
         step: "create_files",
@@ -1009,10 +996,7 @@ export async function createNextly(
     } catch (error) {
       s.stop("Failed to install dependencies");
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       return stopInstall(1, {
         step: "install_dependencies",
@@ -1100,7 +1084,7 @@ export async function createNextly(
       reportGeneratedFiles(
         envResult ? [...reported, envResult.files] : reported,
         [...(envResult?.warnings ?? []), ...warnings].map(warning =>
-          scrubbed(redactConnection(warning, databaseUrl), commandArguments)
+          scrubbed(warning, commandArguments, databaseUrl)
         )
       );
     } catch (error) {
@@ -1180,15 +1164,13 @@ export async function createNextly(
           .map(feature => featureCommand(feature, projectInfo.packageManager));
         p.cancel(
           scrubbed(
-            redactConnection(
-              stepFailedMessage(error.message, cwd, [
-                error.command,
-                ...after,
-                ...stepsAfterFeatures(),
-              ]),
-              databaseUrl
-            ),
-            commandArguments
+            stepFailedMessage(error.message, cwd, [
+              error.command,
+              ...after,
+              ...stepsAfterFeatures(),
+            ]),
+            commandArguments,
+            databaseUrl
           )
         );
         return stopInstall(1, {
@@ -1215,14 +1197,12 @@ export async function createNextly(
       // of a project that has both.
       p.cancel(
         scrubbed(
-          redactConnection(
-            stepFailedMessage(error.message, cwd, [
-              ...error.commands,
-              ...(makesRepository ? firstCommitCommands() : []),
-            ]),
-            databaseUrl
-          ),
-          commandArguments
+          stepFailedMessage(error.message, cwd, [
+            ...error.commands,
+            ...(makesRepository ? firstCommitCommands() : []),
+          ]),
+          commandArguments,
+          databaseUrl
         )
       );
       return stopInstall(1, {
@@ -1245,14 +1225,12 @@ export async function createNextly(
       s.stop("No git repository was made");
       p.log.warn(
         scrubbed(
-          redactConnection(
-            [
-              `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
-              ...firstCommitCommands().map(command => `  ${command}`),
-            ].join("\n"),
-            databaseUrl
-          ),
-          commandArguments
+          [
+            `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
+            ...firstCommitCommands().map(command => `  ${command}`),
+          ].join("\n"),
+          commandArguments,
+          databaseUrl
         )
       );
     }

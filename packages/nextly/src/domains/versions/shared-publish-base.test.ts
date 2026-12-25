@@ -11,7 +11,11 @@ import {
   registerFieldFunctions,
 } from "../../shared/lib/field-level-registry";
 
-import { takenLiveValues, wholeWritableFields } from "./shared-publish-base";
+import {
+  takenLiveValues,
+  wholeWritableFields,
+  writableOnEvery,
+} from "./shared-publish-base";
 
 afterEach(() => clearFieldFunctions());
 
@@ -164,5 +168,33 @@ describe("wholeWritableFields", () => {
     const judged = structuredClone(left);
     await rulesOf(rules)(judged);
     for (const name of result) expect(judged).toHaveProperty(name);
+  });
+});
+
+describe("writableOnEvery", () => {
+  const allowEverything = () => Promise.resolve();
+
+  // Broken by passing every field when there is nothing to judge them on.
+  it("passes no field where there is no document to judge it on", async () => {
+    expect(await writableOnEvery(["a", "b"], () => [])).toEqual([]);
+  });
+
+  it("passes a field only where every document's rules leave it", async () => {
+    const refuseB = (data: Record<string, unknown>) => {
+      delete data.b;
+      return Promise.resolve();
+    };
+    expect(
+      await writableOnEvery(["a", "b"], fields => [
+        {
+          data: Object.fromEntries(fields.map(name => [name, 1])),
+          applyWriteRules: allowEverything,
+        },
+        {
+          data: Object.fromEntries(fields.map(name => [name, 1])),
+          applyWriteRules: refuseB,
+        },
+      ])
+    ).toEqual(["a"]);
   });
 });

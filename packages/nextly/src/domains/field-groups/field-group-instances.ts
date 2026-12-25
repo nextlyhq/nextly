@@ -13,6 +13,7 @@
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
 import { openNestedContainer } from "../../shared/lib/field-level-registry";
+import { isTextByInstance } from "../i18n/shared-structure";
 
 import {
   extractFieldGroupReferences,
@@ -242,9 +243,14 @@ export async function forEachFieldGroupInstance(
   ): Promise<void> {
     // A field that isn't repeatable holds one instance, whichever field groups it offers.
     const alone = (field as { repeatable?: unknown }).repeatable !== true;
+    // A language's held draft keeps such a field's text by the id of the instance it was written
+    // for (`heldOverlayOf`): each entry is an instance's text, judged as that instance.
+    const instances = alone
+      ? rows.flatMap(row => heldTextByInstance(row) ?? [row])
+      : rows;
     for (const { slug, instance } of componentInstances(
       field,
-      rows,
+      instances,
       options.declaredComponentDecides
     )) {
       if (slug === null) {
@@ -273,6 +279,20 @@ export async function forEachFieldGroupInstance(
         );
       }
     }
+  }
+
+  /**
+   * The entries of `row` where it is a language's held text kept by instance id rather than an
+   * instance: told by the one test its writer's keys meet (`isTextByInstance`), and naming no field
+   * group of its own. Undefined otherwise, so the value is judged as it is.
+   */
+  function heldTextByInstance(
+    row: Record<string, unknown>
+  ): Record<string, unknown>[] | undefined {
+    if (readFieldGroupType(row) !== undefined || !isTextByInstance(row)) {
+      return undefined;
+    }
+    return Object.values(row).filter(isRecord);
   }
 }
 

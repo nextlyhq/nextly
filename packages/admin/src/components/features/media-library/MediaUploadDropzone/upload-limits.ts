@@ -16,6 +16,11 @@ import type { Accept, FileError } from "react-dropzone";
 
 import { formatFileSize } from "@admin/lib/media-utils";
 
+// What a file too large to upload is told lives in its own module, so the
+// media API in every page's first load can say it without this one; the
+// dropzone's own refusal below says the same sentence.
+import { tooLargeText } from "./too-large-text";
+
 /**
  * The families the DEFAULT map offers by wildcard.
  *
@@ -81,17 +86,6 @@ export const DEFAULT_ACCEPTED_FILE_TYPES: Accept = Object.fromEntries(
     ).map(format => format.mimeType),
   ].flatMap(type => Object.entries(acceptEntriesFor(type)))
 );
-
-/**
- * What a file too large to upload is told, with the limit where it is known:
- * the dropzone's own refusal and a refusal from the server or its host read
- * alike.
- */
-export function tooLargeText(maxSize: number | undefined): string {
-  return maxSize === undefined
-    ? "File is too large"
-    : `File is too large (max ${formatFileSize(maxSize)})`;
-}
 
 /**
  * The suffixes one exact type admits, or none for a type nothing here knows —

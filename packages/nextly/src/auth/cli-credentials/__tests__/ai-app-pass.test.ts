@@ -42,7 +42,9 @@ const MINUTE = 60 * 1000;
 const START = new Date("2026-11-27T09:00:00.000Z");
 // The resource the passes are consented for, and another door's.
 const AUDIENCE = "https://site.example/admin/api/mcp";
-const OTHER_AUDIENCE = "https://other.example/admin/api/mcp";
+const OTHER_AUDIENCE = "https://site.example/admin/api/other-door";
+/** The site's configured address, as `NEXT_PUBLIC_APP_URL` gives it. */
+const SITE = "https://site.example";
 
 const PLUGIN = "@acme/ai-door";
 
@@ -73,8 +75,9 @@ function setup(
         : { id: signedInAs, sessionEpoch: options.sessionEpoch ?? 0 },
     verifyCsrf: async () => ({ valid: options.csrfValid !== false }),
     audiences: () => audiences,
+    siteOrigin: () => SITE,
   });
-  passes.registerAudience(AUDIENCE);
+  passes.registerAudience("/admin/api/mcp");
   return { store, service, passes, audiences };
 }
 
@@ -89,8 +92,9 @@ function otherPlugin(setUp: ReturnType<typeof setup>) {
     currentSession: async () => ({ id: "u1", sessionEpoch: 0 }),
     verifyCsrf: async () => ({ valid: true }),
     audiences: () => setUp.audiences,
+    siteOrigin: () => SITE,
   });
-  passes.registerAudience(OTHER_AUDIENCE);
+  passes.registerAudience("/admin/api/other-door");
   return passes;
 }
 
@@ -743,5 +747,61 @@ describe("an audience registry", () => {
     expect(() =>
       audiences.register(PLUGIN, "http://localhost:3000/mcp")
     ).not.toThrow();
+  });
+});
+
+describe("registering a door's address", () => {
+  /** A plugin's calls over a fresh registry, on a site served at `origin`. */
+  function door(origin: string | null) {
+    const store = memoryCliCredentialStore();
+    const service = createCliCredentialService({ store, secret: SECRET });
+    const audiences = aiAppAudiences();
+    return createAiAppPasses({
+      plugin: PLUGIN,
+      credentials: () => service,
+      currentSession: async () => ({ id: "u1", sessionEpoch: 0 }),
+      verifyCsrf: async () => ({ valid: true }),
+      audiences: () => audiences,
+      siteOrigin: () => origin,
+    });
+  }
+
+  it("takes the door's path, joins the site's configured address, and answers the address it registered", () => {
+    // The plugin cannot know where the site is served; core does, so the
+    // plugin hands its path and reads back the one string to use everywhere.
+    expect(door(SITE).registerAudience("/admin/api/mcp")).toBe(AUDIENCE);
+  });
+
+  it("answers the canonical address: scheme and host in lower case, no default port", () => {
+    expect(
+      door("HTTPS://Site.Example:443").registerAudience("/admin/api/mcp")
+    ).toBe(AUDIENCE);
+  });
+
+  it("refuses a path that is not the canonical one, naming none of it as registered", () => {
+    const passes = door(SITE);
+    for (const path of [
+      "admin/api/mcp",
+      "/admin/api/mcp/",
+      "/admin/api/mcp?door=1",
+      "/admin/api/mcp#top",
+      "/admin//api/mcp",
+      "/admin/./api/mcp",
+      "/admin/x/../api/mcp",
+      "/admin/api/m%63p",
+      "https://site.example/admin/api/mcp",
+      "",
+    ]) {
+      expect(() => passes.registerAudience(path)).toThrow();
+    }
+  });
+
+  it("registers nothing on a site with no configured address, answering null, and lets the site start", () => {
+    // A pass is for one fixed resource (RFC 8707, RFC 9728), and a request's
+    // own Host is never trusted as it: with no address the door takes no
+    // pass, but nothing throws, so the site still starts.
+    expect(door(null).registerAudience("/admin/api/mcp")).toBeNull();
+    // A bad path is still refused before the site has an address.
+    expect(() => door(null).registerAudience("/admin/api/mcp/")).toThrow();
   });
 });

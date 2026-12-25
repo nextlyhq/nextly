@@ -79,10 +79,13 @@ import {
   type PublishPart,
 } from "../../collections/services/publish-gate";
 import {
+  languageWithChange,
   type PartsField,
+  type PartsLanguageState,
   type PartsReads,
   type PartsState,
   publishValueIssues,
+  sharedEditsPendingIssues,
 } from "../../collections/services/publish-parts";
 import { refusePublishEarly } from "../../collections/services/save-door-gate";
 import { entryWriteContext } from "../../collections/services/stored-field-read";
@@ -116,6 +119,9 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import {
+  keepsContentPerLanguage,
+  keepsOneStatusForEveryLanguageIn,
+  keepsStatusPerLanguageIn,
   perLanguageFieldNames,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
@@ -137,7 +143,11 @@ import {
   isCompanionReady,
   resolveCompanionColumn,
 } from "../../i18n/runtime/companion-readiness";
-import { withComponentShapesOf } from "../../i18n/runtime/component-shapes";
+import {
+  withComponentShapes,
+  withComponentShapesOf,
+} from "../../i18n/runtime/component-shapes";
+import { translatedAsStored } from "../../i18n/translated-as-stored";
 import { captureInTx } from "../../versions/capture-in-tx";
 import { partsTogether, type ChangedParts } from "../../versions/changed-parts";
 import {
@@ -154,6 +164,7 @@ import {
   withDocumentVersion,
 } from "../../versions/document-revision";
 import { draftComponentValues } from "../../versions/draft-components";
+import { wholeChangeSharedEdits } from "../../versions/draft-hold";
 import { schemaDraftSplit } from "../../versions/draft-split-eligibility";
 import { leftOverAnswered } from "../../versions/left-over-refusal";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
@@ -185,8 +196,8 @@ import {
   storedLanguageOutcomes,
   withVerdictState,
 } from "../../versions/publish-all-plan";
+import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
-  differingFields,
   type FieldNameReader,
   readableFieldNames,
   releaseAllSharedBases,
@@ -242,6 +253,7 @@ import {
   promoteCallerFor,
   readsSingleInEveryLanguage,
 } from "./promote-gate";
+import type { PromoteGateContext } from "./promote-gate";
 import { runSingleAfterUpdateHooks } from "./single-after-update";
 import {
   runSingleStatusMoveBeforeHooks,
@@ -334,13 +346,6 @@ export interface UnpublishSinglePartsResult {
   id: string;
   /** Every language's version once the unpublish has committed. */
   _rev?: string;
-}
-
-/** One stored language as a publish of chosen parts judges it; see `PartsState`. */
-interface PartsLanguage {
-  live: boolean;
-  values: Readonly<Record<string, unknown>>;
-  pendingSharedEdits?: readonly string[];
 }
 
 /** Whether a move of `parts` moves the part kept under `locale`: the shared part for none. */
@@ -1547,8 +1552,10 @@ export class SinglePublishAllService extends BaseService {
 
   /**
    * Refuse a publish of chosen parts, by throwing, where the value rules refuse the languages it
-   * puts live as this transaction locked the Single: judged before the transaction too, and again
-   * here since a change saved since is what goes live. Only for a move of chosen parts.
+   * puts live as this transaction locked the Single, or where a change it puts live, leaving the
+   * shared part as it is, also edits shared fields (`sharedEditsPendingIssues`): judged before the
+   * transaction too, and again here since a change saved since is what goes live. Only for a move
+   * of chosen parts.
    */
   private async refuseValueRulesUnderLock(
     tx: TransactionContext,
@@ -1557,13 +1564,27 @@ export class SinglePublishAllService extends BaseService {
     lockedRow: Record<string, unknown>,
     refused: { denied?: SingleResult<PublishAllSingleResult> }
   ): Promise<void> {
-    if (options.partsMove === undefined || !this.valueRulesCanRefuse(plan)) {
-      return;
-    }
-    const issues = publishValueIssues(
-      await this.partsStateOn(tx, plan, lockedRow),
-      plan.parts === undefined ? "all" : [...plan.parts.locales]
-    );
+    if (options.partsMove === undefined) return;
+    const judgesValues = this.valueRulesCanRefuse(plan);
+    // Kept whole, a language's change holds the shared values too.
+    const sharedLeft =
+      plan.parts !== undefined && !movesShared(plan.parts)
+        ? [...plan.parts.locales]
+        : undefined;
+    const judgesSharedEdits = sharedLeft !== undefined && !draftsKeptByPart();
+    if (!judgesValues && !judgesSharedEdits) return;
+    const state = await this.partsStateOn(tx, plan, lockedRow);
+    const issues = [
+      ...(judgesValues
+        ? publishValueIssues(
+            state,
+            plan.parts === undefined ? "all" : [...plan.parts.locales]
+          )
+        : []),
+      ...(judgesSharedEdits && sharedLeft !== undefined
+        ? sharedEditsPendingIssues(state, sharedLeft)
+        : []),
+    ];
     if (issues.length === 0) return;
     throw this.refuseWith(NextlyError.validation({ errors: issues }), refused);
   }
@@ -1626,7 +1647,7 @@ export class SinglePublishAllService extends BaseService {
           ]
         : [];
     });
-    const languages = new Map<string, PartsLanguage>(
+    const languages = new Map<string, PartsLanguageState>(
       [...statuses].map(([locale, status]) => [
         locale,
         { live: status === "published", values: values.get(locale) ?? {} },
@@ -1645,29 +1666,40 @@ export class SinglePublishAllService extends BaseService {
     for (const draft of drafts) {
       if (draft.locale === null) continue;
       const snapshot = snapshotRecord(draft.snapshot);
-      const stored = languages.get(draft.locale);
-      const pending = Object.fromEntries(
-        Object.entries(snapshot).filter(([name]) => translated.has(name))
+      languages.set(
+        draft.locale,
+        languageWithChange(
+          languages.get(draft.locale),
+          snapshot,
+          translated,
+          live === null
+            ? undefined
+            : wholeChangeSharedEdits({
+                comparison: live,
+                fields: plan.fieldConfigs,
+                entity: plan.singleMeta,
+                // Each container's shape read with the components it places, as the write
+                // splits it.
+                refs: await withComponentShapes(
+                  companion?.localizedFields ?? [],
+                  tx.getDrizzle()
+                ),
+                change: snapshot,
+              })
+        )
       );
-      languages.set(draft.locale, {
-        live: stored?.live ?? false,
-        values: { ...stored?.values, ...pending },
-        ...(live === null
-          ? {}
-          : {
-              pendingSharedEdits: differingFields(
-                live.shared.filter(name => name in snapshot),
-                snapshot,
-                live.live,
-                live.views
-              ),
-            }),
-      });
     }
     return {
       configured: this.localization?.locales.map(locale => locale.code) ?? [],
+      // Languages are published one at a time only where each keeps a status of its own
+      // (`keepsStatusPerLanguageIn`): with one status for every language, as with no translations
+      // table, the Single is published whole.
       translated:
-        plan.singleMeta.localized === true && this.localization !== undefined,
+        keepsStatusPerLanguageIn(plan.singleMeta) &&
+        this.localization !== undefined,
+      sharedMovesEveryLanguage:
+        keepsOneStatusForEveryLanguageIn(plan.singleMeta) &&
+        this.localization !== undefined,
       defaultLocale: this.localization?.defaultLocale ?? "",
       sharedLive: row.status === "published",
       languages,
@@ -2308,17 +2340,15 @@ export class SinglePublishAllService extends BaseService {
       options,
       promoteGrants
     );
-    const judged = [...pending, ...alsoGoingLive];
-
-    await this.assertPendingChangesMayBePromoted(
-      tx,
-      plan,
+    await this.assertPublishMayGoAhead(tx, plan, {
       lockedRow,
-      judged,
+      pending,
+      alsoGoingLive,
+      prior: priorCompanionStatuses,
       options,
       promoteGrants,
-      promoteReads
-    );
+      promoteReads,
+    });
 
     // What the publish does to each language, judged before it writes, as a
     // preview of it judges it. Nothing pending is out of date by now: the
@@ -2674,6 +2704,167 @@ export class SinglePublishAllService extends BaseService {
   }
 
   /**
+   * Refuses a publish whose shared change a field rule forbids in a language that shows the
+   * shared part once it is done, as an entry's publish refuses it: the shared part's values show
+   * in every language it is live in, so each such language's field rules are asked of the change,
+   * laid over that language's own live document with its own text on any structure the change
+   * holds (`sharedChangeIn`), through the one promotion gate (`assertPendingChangesMayBePromoted`).
+   * Nothing to ask of a trusted caller, or of a Single with no translations.
+   */
+  private async assertSharedChangeAllowedWhereShown(
+    tx: TransactionContext,
+    plan: PublishPlan,
+    args: {
+      /** The main row as this transaction locked it. */
+      lockedRow: Record<string, unknown>;
+      /** The pending changes, carrying the shared values the publish writes. */
+      pending: readonly PendingChange[];
+      /** Each stored translation's status before the publish. */
+      prior: ReadonlyMap<string, string | null>;
+      options: PublishAllSingleLocalesOptions;
+      promoteGrants?: () => Promise<CallerGrants>;
+      promoteReads?: boolean;
+    }
+  ): Promise<void> {
+    const { companion } = plan;
+    // Asked wherever the Single keeps content per language, through a translations table or
+    // through field groups alone: there its shared values are every language's.
+    if (args.options.overrideAccess === true) return;
+    if (!(await this.keepsContentPerLanguageOn(tx, plan))) return;
+    const change = await this.sharedChangeOfPublish(tx, plan, args.pending);
+    if (change === undefined) return;
+    const keys = await partKeysOf(plan.fieldConfigs, {
+      executor: tx.getDrizzle(),
+    });
+    // Every language that shows the shared part once this publish is done: each one it puts
+    // live, and each one already live. Where no language keeps a status of its own, the Single's
+    // one status is every language's, so a publish moving the shared part shows it in every
+    // language.
+    const everyLanguageShows =
+      movesShared(plan.parts) && !keepsStatusPerLanguageIn(plan.singleMeta);
+    const showing = (this.localization?.locales ?? [])
+      .map(language => language.code)
+      .filter(
+        locale =>
+          everyLanguageShows ||
+          movesLanguage(plan.parts, locale) ||
+          args.prior.get(locale) === "published"
+      );
+    // The values a language keeps per language, which a language going live takes from its own
+    // pending change.
+    const perLanguage = await this.perLanguageFieldNames(
+      tx,
+      plan.fieldConfigs,
+      new Set((companion?.localizedFields ?? []).map(field => field.name))
+    );
+    // Through the one promotion gate, asked in each language with the change as it is shown it,
+    // the field rules alone.
+    await sharedChangeRefusalsWhereShown({
+      change,
+      locales: showing,
+      keys,
+      liveIn: locale =>
+        liveStoredDocument({
+          tx,
+          row: args.lockedRow,
+          locale,
+          companion,
+          companionExists: companion !== null,
+          fieldGroupDataService: this.fieldGroupDataService,
+          parentTable: plan.singleMeta.tableName,
+          fieldConfigs: plan.fieldConfigs,
+          slug: plan.slug,
+        }),
+      // A language this publish puts live reads its own pending values too.
+      settledIn: locale => {
+        const own = args.pending.find(pending => pending.locale === locale);
+        if (own === undefined || !movesLanguage(plan.parts, locale)) {
+          return Promise.resolve(undefined);
+        }
+        return Promise.resolve(
+          Object.fromEntries(
+            Object.entries(snapshotRecord(own.snapshot)).filter(([name]) =>
+              perLanguage.has(name)
+            )
+          )
+        );
+      },
+      ask: async (locale, shown, standing) => {
+        await withRuleLanguage({ locale, locales: [locale] }, () =>
+          this.assertPendingChangesMayBePromoted(
+            tx,
+            plan,
+            args.lockedRow,
+            [{ locale, snapshot: shown }],
+            args.options,
+            args.promoteGrants,
+            args.promoteReads,
+            // The language's document as it stands, the change laid over it; its own values are
+            // its own promotion's to validate.
+            {
+              fieldRulesOnly: true,
+              liveStoredFor: () => Promise.resolve(standing),
+            }
+          )
+        );
+        return [];
+      },
+    });
+  }
+
+  /**
+   * Whether the Single keeps any of its content per language (`keepsContentPerLanguage`), its field
+   * groups read on `tx`: the one answer its rules' language reads.
+   */
+  private keepsContentPerLanguageOn(
+    tx: TransactionContext,
+    plan: PublishPlan
+  ): Promise<boolean> {
+    const service = this.fieldGroupDataService;
+    return keepsContentPerLanguage(plan.singleMeta, slug =>
+      service
+        ? service.getComponentDefinition(slug, tx.getDrizzle())
+        : Promise.resolve(null)
+    );
+  }
+
+  /**
+   * The shared change a publish writes: kept by part, the shared draft; kept whole, the shared
+   * edits each language's change carries (`wholeChangeSharedEdits`), judged on the live document
+   * as a publish of that language alone judges them. None where it changes nothing shared.
+   */
+  private async sharedChangeOfPublish(
+    tx: TransactionContext,
+    plan: PublishPlan,
+    pending: readonly PendingChange[]
+  ): Promise<Record<string, unknown> | undefined> {
+    const slot = pending.find(change => change.locale === SHARED_DRAFT_SLOT);
+    if (slot !== undefined) return snapshotRecord(slot.snapshot);
+    if (draftsKeptByPart()) return undefined;
+    const live = await this.liveSharedDocument(tx, plan);
+    if (!live) return undefined;
+    const refs = await withComponentShapes(
+      plan.companion?.localizedFields ?? [],
+      tx.getDrizzle()
+    );
+    const edited: Record<string, unknown> = {};
+    for (const change of pending) {
+      if (change.locale === null) continue;
+      const snapshot = snapshotRecord(change.snapshot);
+      for (const name of wholeChangeSharedEdits({
+        comparison: live,
+        fields: plan.fieldConfigs,
+        entity: plan.singleMeta,
+        refs,
+        change: snapshot,
+      })) {
+        edited[name] = snapshot[name];
+      }
+    }
+    return Object.keys(edited).length > 0 ? edited : undefined;
+  }
+
+  /**
    * Judge every pending change this publish would promote, and refuse the
    * whole publish if any of them may not be.
    *
@@ -2699,7 +2890,9 @@ export class SinglePublishAllService extends BaseService {
     pending: ReadonlyArray<{ locale: string | null; snapshot: unknown }>,
     options: PublishAllSingleLocalesOptions,
     promoteGrants?: () => Promise<CallerGrants>,
-    promoteReads?: boolean
+    promoteReads?: boolean,
+    /** How a shared change in a language that shows it is asked (`sharedChangeRefusalsWhereShown`). */
+    asked?: Pick<PromoteGateContext, "fieldRulesOnly" | "liveStoredFor">
   ): Promise<void> {
     // Nothing goes live that was not live already: nothing to judge.
     if (pending.length === 0) return;
@@ -2780,6 +2973,7 @@ export class SinglePublishAllService extends BaseService {
       // Every language goes live here, so none of them is falling back to
       // another and each one's required values are enforced.
       enforceLocalizedRequired: true,
+      ...asked,
     });
   }
 
@@ -2880,6 +3074,10 @@ export class SinglePublishAllService extends BaseService {
 
     // The languages whose pending text this publish has written so far.
     const promotedLocales: string[] = [];
+    // The ids the pending changes gave new instances and the ones they were
+    // stored under, for this publish's writes alone, so every language's text
+    // lands on the one instance (`givenIds`).
+    const givenIds = new Map<string, string>();
     // Whether a language's change goes live with the shared part's, giving the instances it lays
     // down their text.
     const languageGoesWith = pending.some(change => change.locale !== null);
@@ -2995,6 +3193,7 @@ export class SinglePublishAllService extends BaseService {
         components,
         { locale: draft.locale, languageGoesWith },
         access,
+        givenIds,
         // The whole pending change, published: what the instances' validators
         // are handed as the write, without the markers only a snapshot
         // carries, nested ones included.
@@ -3076,6 +3275,8 @@ export class SinglePublishAllService extends BaseService {
       languageGoesWith: boolean;
     },
     access: FieldGroupWriteAccess,
+    /** See `SaveComponentDataParams.givenIds`: this publish's writes alone. */
+    givenIds: Map<string, string>,
     payload: Record<string, unknown>
   ): Promise<void> {
     const { locale } = part;
@@ -3091,6 +3292,7 @@ export class SinglePublishAllService extends BaseService {
       // Kept by part, the change of no language is the shared part's own: it
       // holds no text, and writes none.
       sharedPartAlone: draftsKeptByPart() && locale === SHARED_DRAFT_SLOT,
+      givenIds,
       languageGoesWith: part.languageGoesWith,
       req: access.user ? { user: access.user } : {},
       access,
@@ -3320,7 +3522,11 @@ export class SinglePublishAllService extends BaseService {
         singleMeta,
         entryId: existingDoc.id,
         locale: null,
-        translated: new Set(companion.localizedFields.map(f => f.name)),
+        // Translated or shared as the storage keeps each field (`translatedAsStored`).
+        translated: translatedAsStored(
+          companion.localizedFields,
+          singleMeta.fields
+        ).names,
       }
     );
   }
@@ -3467,14 +3673,15 @@ export class SinglePublishAllService extends BaseService {
           tx,
           plan,
           mainRow,
-          [
-            ...(verdict ? withVerdictState(stored, verdict) : stored),
+          {
+            pending: verdict ? withVerdictState(stored, verdict) : stored,
             // Of the parts the publish moves, as it judges them.
-            ...this.goingLiveAsStored(plan, stored, {
+            alsoGoingLive: this.goingLiveAsStored(plan, stored, {
               mainStatus: mainRow.status,
               companion: prior,
             }),
-          ],
+            prior,
+          },
           caller,
           nameIn(document?.live ?? mainRow)
         ))
@@ -3497,30 +3704,80 @@ export class SinglePublishAllService extends BaseService {
   }
 
   /**
-   * What the promotion's gate would refuse, asked as the publish asks it, as
-   * blockers rather than a refusal. A refusal that names no field is not one
-   * the preview can report, so it is thrown as the publish would throw it.
+   * Refuse the publish unless everything it puts live may go: every pending change, and each
+   * language it puts live as stored, through the promotion's gate; and a shared change in each
+   * language that shows it (`assertSharedChangeAllowedWhereShown`). The one judgement the publish
+   * makes and its preview reports.
+   */
+  private async assertPublishMayGoAhead(
+    tx: TransactionContext,
+    plan: PublishPlan,
+    args: {
+      /** The main row as this transaction read it. */
+      lockedRow: Record<string, unknown>;
+      /** The pending changes, carrying the shared values the publish writes. */
+      pending: readonly PendingChange[];
+      /** Each language the publish puts live as it is stored. */
+      alsoGoingLive: ReadonlyArray<{
+        locale: string | null;
+        snapshot: unknown;
+      }>;
+      /** Each stored translation's status before the publish. */
+      prior: ReadonlyMap<string, string | null>;
+      options: PublishAllSingleLocalesOptions;
+      promoteGrants?: () => Promise<CallerGrants>;
+      promoteReads?: boolean;
+    }
+  ): Promise<void> {
+    await this.assertPendingChangesMayBePromoted(
+      tx,
+      plan,
+      args.lockedRow,
+      [...args.pending, ...args.alsoGoingLive],
+      args.options,
+      args.promoteGrants,
+      args.promoteReads
+    );
+    await this.assertSharedChangeAllowedWhereShown(tx, plan, {
+      lockedRow: args.lockedRow,
+      pending: args.pending,
+      prior: args.prior,
+      options: args.options,
+      promoteGrants: args.promoteGrants,
+      promoteReads: args.promoteReads,
+    });
+  }
+
+  /**
+   * What the publish's judgement would refuse (`assertPublishMayGoAhead`), asked as the publish
+   * asks it, as blockers rather than a refusal. A refusal that names no field is not one the
+   * preview can report, so it is thrown as the publish would throw it.
    */
   private async promotionBlockersOf(
     tx: TransactionContext,
     plan: PublishPlan,
     mainRow: Record<string, unknown>,
-    judged: ReadonlyArray<{ locale: string | null; snapshot: unknown }>,
+    judged: {
+      pending: readonly PendingChange[];
+      alsoGoingLive: ReadonlyArray<{
+        locale: string | null;
+        snapshot: unknown;
+      }>;
+      prior: ReadonlyMap<string, string | null>;
+    },
     caller: SharedFieldsCaller,
     name: (
       fields: readonly string[]
     ) => Promise<{ named: string[]; hidden: number }>
   ): Promise<PublishAllBlocker[]> {
     try {
-      await this.assertPendingChangesMayBePromoted(
-        tx,
-        plan,
-        mainRow,
-        judged,
-        caller.options,
-        caller.promoteGrants,
-        caller.promoteReads
-      );
+      await this.assertPublishMayGoAhead(tx, plan, {
+        lockedRow: mainRow,
+        ...judged,
+        options: caller.options,
+        promoteGrants: caller.promoteGrants,
+        promoteReads: caller.promoteReads,
+      });
       return [];
     } catch (error) {
       const issues = promotionIssuesOf(error);

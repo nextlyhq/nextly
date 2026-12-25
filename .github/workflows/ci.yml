@@ -991,6 +991,16 @@ jobs:
         env:
           TURBO_CACHE_DIR: .turbo
 
+      # nextly's root and nextly/config load in a process where `next` cannot
+      # be resolved, so a script, worker or test can read the config without
+      # an app; `next` is a peer for the Next.js subpaths alone. Imports the
+      # BUILT entries by name from a folder outside the repository, with a
+      # resolver that refuses `next` to every importer, and names the module
+      # that asked.
+      - name: nextly root loads without Next.js
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
+        run: node scripts/check-root-without-next.mjs
+
       # Only a job that finished its work publishes what it learned. A cancelled or
       # failed run leaves the cache as it found it. Splitting restore from save is the
       # supported way to make saving conditional (`save-always` was deprecated for

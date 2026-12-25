@@ -914,10 +914,13 @@ A plugin that computes the `next` destination from something a caller sent reduc
 
 ```ts
 const passes = ctx.auth.aiAppPasses!;
-const audience = "https://example.com/admin/api/mcp"; // the door's address
-// In init: the audiences this plugin's door serves. One audience belongs to
-// one plugin; another registering it fails its boot.
-passes.registerAudience(audience);
+// In init: the door's path from the site's root. Core joins the site's
+// configured NEXT_PUBLIC_APP_URL and answers the audience, the one string to
+// use for the door's metadata, consent and challenge. One audience belongs to
+// one plugin; another registering it fails its boot. With no configured
+// address it answers null, and the door takes no pass.
+const audience = passes.registerAudience("/admin/api/mcp");
+if (audience === null) return;
 
 // On the consent page's "Allow" (its POST, with the admin's CSRF token), as
 // the signed-in person:
@@ -946,7 +949,7 @@ await passes.revoke(token);
 await passes.end({ connectionId });
 ```
 
-`beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is the door's own http(s) address, at most 512 characters; `registerAudience` throws for anything else, for an audience another plugin registered, and once every plugin's `init` has run. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a session signed before the person's sessions were last ended, even in the few seconds another instance's change takes to reach this one. It refuses a connection id that already has a pass, a second consent racing the first included. A plugin exchanges, checks, renews, ends and revokes only passes for audiences it registered: another plugin's code or token is refused by `issue`, `check` and `rotate` as an unknown one, ending nothing, and changes nothing at `end` or `revoke`. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
+`beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is made by core from the door's canonical path (a leading slash; no trailing slash, query, fragment, percent-encoding, empty, `.` or `..` segment) joined to `NEXT_PUBLIC_APP_URL`, at most 512 UTF-8 bytes; `registerAudience` throws for a path that is not canonical, for an audience another plugin registered, and once every plugin's `init` has run. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a session signed before the person's sessions were last ended, even in the few seconds another instance's change takes to reach this one. It refuses a connection id that already has a pass, a second consent racing the first included. A plugin exchanges, checks, renews, ends and revokes only passes for audiences it registered: another plugin's code or token is refused by `issue`, `check` and `rotate` as an unknown one, ending nothing, and changes nothing at `end` or `revoke`. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
 
 The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
 

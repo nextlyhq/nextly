@@ -23,6 +23,7 @@ import {
   rowKeys,
   sameShare,
   shapeOfRow,
+  heldOverlayOn,
   splitSharedStructure,
   type SharedStructureShape,
 } from "../i18n/shared-structure";
@@ -219,18 +220,27 @@ function shareAt(share: unknown, { path }: Pick<TextPlace, "path">): unknown {
   );
 }
 
-/** The languages of `parts` the site has whose pending change holds nothing at `place`. */
+/**
+ * The languages of `parts` the site has whose pending change holds nothing at `place`. A language's
+ * share keeps a field group instance's text by the instance's id (`heldOverlayOf`): it is read as
+ * the text of the instances `structure`, the shared part's value of the field, holds.
+ */
 function languagesWithout(
   field: string,
   place: TextPlace,
-  parts: readonly StoredPart[]
+  parts: readonly StoredPart[],
+  shape: SharedStructureShape,
+  structure: unknown
 ): string[] {
   const configured = configuredLocales();
   return parts.flatMap(({ locale, snapshot }) =>
     locale !== null &&
     // A language the site no longer has can be neither saved nor discarded: it holds no one up.
     configured?.has(locale) !== false &&
-    shareAt(valuesOf(snapshot)[field], place) === undefined
+    shareAt(
+      heldOverlayOn(valuesOf(snapshot)[field], structure, shape),
+      place
+    ) === undefined
       ? [locale]
       : []
   );
@@ -266,7 +276,7 @@ export async function leftOverText(
   for (const field of fields) {
     const shape = structured.get(field)!;
     for (const place of textPlaces(held[field], shape)) {
-      const waiting = languagesWithout(field, place, parts);
+      const waiting = languagesWithout(field, place, parts, shape, held[field]);
       if (waiting.length === 0) continue;
       if (await isLive(field, shape, place, waiting, source.liveIn)) continue;
       for (const locale of waiting) {
@@ -323,7 +333,9 @@ export function keepingLeftOver(
         if (!Object.hasOwn(next, name)) return [];
         const shape = structured.get(name)!;
         const kept = textPlaces(shared[name], shape).filter(
-          place => languagesWithout(name, place, others).length > 0
+          place =>
+            languagesWithout(name, place, others, shape, shared[name]).length >
+            0
         );
         const value = atEachPlace(next[name], shape, (values, at) => {
           const left = kept.find(place => samePlace(place, at));

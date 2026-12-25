@@ -39,6 +39,7 @@ describe("the removed Image Sizes screen", () => {
       hasPermission: () => true,
       canAccessApiKeys: true,
       canAccessWebhooks: true,
+      isSuperAdmin: true,
     }).flatMap(group => group.items);
 
     expect(shown.map(item => item.id)).not.toContain("image-sizes");

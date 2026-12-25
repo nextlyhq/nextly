@@ -175,6 +175,26 @@ export function isStatusOnlyWrite(
 }
 
 /**
+ * The keys of a write's body that name values it writes: every key but `status`, the system
+ * columns a write never stores from a body ({@link immutableSystemFieldsFor}) and the publish
+ * without review a save names beside its values. What the publish gate is told a save writes
+ * beside its status, so a save that publishes new values is judged as putting them live.
+ *
+ * Judged by the keys the body names, never their values, as {@link isStatusOnlyWrite} judges an
+ * edit: a key sent at its stored value still names a value the write stores.
+ */
+export function valueKeysOf(
+  body: Record<string, unknown>,
+  entity: WritableEntityKind
+): string[] {
+  const neverStored = immutableSystemFieldsFor(entity);
+  return Object.keys(body).filter(
+    key =>
+      key !== "status" && key !== WITHOUT_REVIEW_KEY && !neverStored.has(key)
+  );
+}
+
+/**
  * The payload keys that name a declared field with no column on the entity's own row.
  *
  * Asked of `fieldProducesColumn`, the descriptor's answer to which fields become columns, so the

@@ -39,6 +39,7 @@ import {
 } from "./cache-components";
 import type { SanitizedNextlyConfig } from "./collections/config/define-config";
 import { checkConsumerDrizzleVersion } from "./database/drizzle-version";
+import { outsideTransactionBounds } from "./database/transaction-bounds";
 import { recordRegisteredLocalization } from "./di/registered-localization";
 import {
   getService,
@@ -448,7 +449,17 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
 
   // Begin first-time initialisation and store the Promise so concurrent calls
   // above return it rather than spawning duplicate DB connections.
-  const initPromise = (async (): Promise<Nextly> => {
+  //
+  // Begun outside the transaction bounds of whoever's call began it: a
+  // request (whose transactions are held to the request bounds), a handler
+  // under `withErrorHandler`, or a script inside `withTransactionBounds`. The
+  // start belongs to no one caller, so every transaction it opens, and every
+  // one the work it leaves running opens, takes the start's own bounds
+  // (none, or those a plugin's pass names) however it was begun. Entered
+  // synchronously, so nothing awaits between the check above and publishing
+  // the start below. The caller's own flow keeps its bounds: only the start's
+  // flow leaves them.
+  const initPromise = outsideTransactionBounds(async (): Promise<Nextly> => {
     // Released once this boot has seeded, or by the `finally` on any other way
     // out, so a boot waiting on the gate is never left waiting.
     let releaseSeeding: (() => void) | undefined;
@@ -697,7 +708,7 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
         clearStart();
       }
     }
-  })();
+  });
 
   // Publish the Promise before we await it so any concurrent getNextly()
   // calls that arrive while we are still in registerServices() will join

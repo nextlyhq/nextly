@@ -21,6 +21,7 @@
  *
  * @module workflow-run-blocks.test
  */
+import yaml from "js-yaml";
 import { describe, expect, it } from "vitest";
 
 import { jobIds, jobTimeouts, workflowSteps } from "./workflow-run-blocks.mjs";
@@ -106,7 +107,10 @@ describe("workflowSteps", () => {
     );
 
     expect(blockOf(steps, "Guarded")).toBe("          wrapped-thing");
-    expect(steps).toContainEqual({ name: null, block: "          unbounded-thing" });
+    expect(steps).toContainEqual({
+      name: null,
+      block: "          unbounded-thing",
+    });
   });
 
   it("keeps a blank line inside a script from truncating it", () => {
@@ -176,6 +180,170 @@ describe("workflowSteps", () => {
   it("returns nothing for a file with no steps, rather than throwing", () => {
     expect(workflowSteps("name: Nothing\non: push\n")).toEqual([]);
   });
+});
+
+/**
+ * A one-step workflow whose step's `run:` is the given lines, as text, and the
+ * value a real YAML parser gives that `run:`.
+ *
+ * The parser is the reference for what a block scalar MEANS. A second reader
+ * written here would agree with the first however both fold, so the folded
+ * cases compare against `js-yaml`, a root dependency, instead. Trailing line
+ * breaks are dropped from its value because the reader returns a script's
+ * commands, with none at the end, in every form.
+ */
+function oneStep(runLines) {
+  const text = [
+    "jobs:",
+    "  build:",
+    "    steps:",
+    "      - name: Step",
+    ...runLines,
+    "        env:",
+    "          AFTER: x",
+    "",
+  ].join("\n");
+  const parsed = yaml.load(text).jobs.build.steps[0].run;
+  return { text, parsed: parsed.replace(/\n+$/, "") };
+}
+
+describe("workflowSteps reads every form a step's command takes", () => {
+  it.each(["|", "|-", "|+"])(
+    "reads a literal block marked %s line by line, as it reads `|`",
+    mark => {
+      // Chomping marks change only the line breaks at the END of the value,
+      // which the reader never returns, so every mark reads as `|` does.
+      const { text } = oneStep([
+        `        run: ${mark}`,
+        "          pnpm build",
+        "          pnpm test",
+      ]);
+
+      expect(blockOf(workflowSteps(text), "Step")).toBe(
+        "          pnpm build\n          pnpm test"
+      );
+    }
+  );
+
+  it.each([">", ">-", ">+"])(
+    "folds a block marked %s the way YAML does",
+    mark => {
+      // Before, a folded block was read as the one-character command `>` and
+      // its body was lost, so a gate saw a step running nothing at all.
+      const { text, parsed } = oneStep([
+        `        run: ${mark}`,
+        "          pnpm build",
+        "          --filter playground",
+      ]);
+      const block = blockOf(workflowSteps(text), "Step");
+
+      expect(block).toBe("pnpm build --filter playground");
+      expect(block).toBe(parsed);
+    }
+  );
+
+  it("keeps a blank line inside a folded block as a line break", () => {
+    const { text, parsed } = oneStep([
+      "        run: >",
+      "          first",
+      "          part",
+      "",
+      "          second",
+    ]);
+    const block = blockOf(workflowSteps(text), "Step");
+
+    expect(block).toBe("first part\nsecond");
+    expect(block).toBe(parsed);
+  });
+
+  it("keeps the line breaks around a MORE-indented line in a folded block", () => {
+    // YAML folds only between lines at the block's own indentation; a deeper
+    // line keeps its breaks and its extra spaces.
+    const { text, parsed } = oneStep([
+      "        run: >",
+      "          echo start",
+      "            indented detail",
+      "          echo end",
+    ]);
+
+    expect(blockOf(workflowSteps(text), "Step")).toBe(parsed);
+  });
+
+  it("reads a folded block with an indentation number", () => {
+    const { text, parsed } = oneStep([
+      "        run: >2",
+      "            leading spaces kept",
+      "          folded",
+    ]);
+
+    expect(blockOf(workflowSteps(text), "Step")).toBe(parsed);
+  });
+
+  it("reads a step written as a list item with an inline command", () => {
+    // `- run: cmd` opens a step AND carries its command on the same line. A
+    // pattern anchored at `run:` never matched it, so the step had no command
+    // and disappeared from the answer.
+    const steps = workflowSteps(
+      [
+        "    steps:",
+        "      - run: pnpm lint",
+        "      - name: After",
+        "        run: pnpm test",
+      ].join("\n")
+    );
+
+    expect(steps).toEqual([
+      { name: null, block: "pnpm lint" },
+      { name: "After", block: "pnpm test" },
+    ]);
+  });
+
+  it("reads a step written as a list item with a literal block", () => {
+    const steps = workflowSteps(
+      [
+        "    steps:",
+        "      - run: |",
+        "          pnpm build",
+        "        env:",
+        "          X: y",
+      ].join("\n")
+    );
+
+    expect(steps).toEqual([{ name: null, block: "          pnpm build" }]);
+  });
+
+  it("reads a step written as a list item with a folded block", () => {
+    const steps = workflowSteps(
+      [
+        "    steps:",
+        "      - run: >-",
+        "          pnpm build",
+        "          --filter x",
+      ].join("\n")
+    );
+
+    expect(steps).toEqual([{ name: null, block: "pnpm build --filter x" }]);
+  });
+});
+
+describe("workflowSteps fails loudly on a form it cannot read", () => {
+  it.each(["|0", ">x", "|-+", ">2 trailing"])(
+    "refuses `run: %s`, naming the file, the line and the form",
+    header => {
+      // A header the reader cannot place would otherwise be read as an inline
+      // command or as nothing, and a gate would pass over the step it hides.
+      const text = [
+        "    steps:",
+        "      - name: Odd",
+        `        run: ${header}`,
+        "          body",
+      ].join("\n");
+
+      expect(() => workflowSteps(text, ".github/workflows/odd.yml")).toThrow(
+        `.github/workflows/odd.yml:3: \`run: ${header}\``
+      );
+    }
+  );
 });
 
 describe("jobIds and jobTimeouts", () => {

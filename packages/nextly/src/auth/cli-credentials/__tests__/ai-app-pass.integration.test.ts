@@ -126,17 +126,22 @@ describeEachDialect("AI-app passes", dialect => {
         CLI_CREDENTIALS_TABLE,
         {}
       )
-    ).map(row => ({
-      ...row,
-      connectionId:
-        row.connectionId instanceof Uint8Array
-          ? new TextDecoder().decode(row.connectionId)
-          : row.connectionId,
-      audience:
-        row.audience instanceof Uint8Array
-          ? new TextDecoder().decode(row.audience)
-          : row.audience,
-    }));
+    ).map(
+      // Typed as the row it came from: spreading a record into a literal
+      // would keep only the two keys written here, and every other column
+      // would read as missing.
+      (row): Record<string, unknown> => ({
+        ...row,
+        connectionId:
+          row.connectionId instanceof Uint8Array
+            ? new TextDecoder().decode(row.connectionId)
+            : row.connectionId,
+        audience:
+          row.audience instanceof Uint8Array
+            ? new TextDecoder().decode(row.audience)
+            : row.audience,
+      })
+    );
   const storedRow = async (id: string) =>
     (await storedRows()).find(row => row.id === id);
 
@@ -220,8 +225,9 @@ describeEachDialect("AI-app passes", dialect => {
       }),
       verifyCsrf: async () => ({ valid: true }),
       audiences: () => audiences,
+      siteOrigin: () => "https://site.example",
     });
-    passes.registerAudience(AUDIENCE);
+    expect(passes.registerAudience("/admin/api/mcp")).toBe(AUDIENCE);
     otherPasses = createAiAppPasses({
       plugin: "@other/ai-door",
       credentials: () => service,
@@ -231,8 +237,11 @@ describeEachDialect("AI-app passes", dialect => {
       }),
       verifyCsrf: async () => ({ valid: true }),
       audiences: () => audiences,
+      siteOrigin: () => "https://site.example",
     });
-    otherPasses.registerAudience(OTHER_AUDIENCE);
+    expect(otherPasses.registerAudience("/admin/api/other-door")).toBe(
+      OTHER_AUDIENCE
+    );
   });
   afterAll(async () => {
     await current?.destroy();

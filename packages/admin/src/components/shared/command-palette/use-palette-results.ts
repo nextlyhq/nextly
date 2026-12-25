@@ -41,7 +41,7 @@ export interface PaletteListState {
 export function usePaletteResults(): PaletteResults & {
   lists: PaletteListState;
 } {
-  const { hasPermission } = useCurrentUserPermissions();
+  const { hasPermission, isSuperAdmin } = useCurrentUserPermissions();
   const branding = useBranding();
   const settingsNav = useSettingsNav();
   // The Content panel's own lists: every collection it lists, past its first
@@ -67,6 +67,7 @@ export function usePaletteResults(): PaletteResults & {
       addressOf({ kind: "single", slug: single.slug }, { collection: single }),
     creatable: creatable.collections,
     hasPermission,
+    isSuperAdmin,
     plugins: branding.plugins,
     // The Builders pages open only on the site's explicit yes (the builder
     // guard's rule): while the answer is in flight or failed, a pick would

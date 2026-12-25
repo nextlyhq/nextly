@@ -66,6 +66,29 @@ export interface OwnChange {
 export type ResetDecision = "keep-unsaved" | "own-change" | "full";
 
 /**
+ * Whether `version` is this author's own save coming back: while a save is on
+ * its way, or the version their last save stored.
+ */
+function isOwnEcho(version: string | null, ownSave: OwnWrites): boolean {
+  return (
+    ownSave.inFlight || (version !== null && version === ownSave.storedVersion)
+  );
+}
+
+/**
+ * Whether `version` is, or may be, this author's own write: their save coming
+ * back (`isOwnEcho`), or a change they made outside the form. What the lock asks
+ * before telling the author of someone else's change, so their own save is
+ * never told as one.
+ */
+export function isOwnWrite(version: string, ownSave: OwnWrites): boolean {
+  return (
+    isOwnEcho(version, ownSave) ||
+    isVersionMade(ownSave.ownChange?.made, version)
+  );
+}
+
+/**
  * How far an arriving entry resets the form. A different entry, language, read
  * or working-draft overlay starts it again; so does a new version, unless it is
  * this author's own save coming back (while the save is in flight, or matching
@@ -92,10 +115,7 @@ export function resetDecision(
   // the version before the change.
   if (isCopyMade(next, ownSave.ownChange)) return "own-change";
   if (last.version === next.version) return "keep-unsaved";
-  const ownEcho =
-    ownSave.inFlight ||
-    (next.version !== null && next.version === ownSave.storedVersion);
-  if (ownEcho) return "keep-unsaved";
+  if (isOwnEcho(next.version, ownSave)) return "keep-unsaved";
   // A version newer than the one on screen when the author's own plugin
   // surface changed the entry: unsaved edits stay over it, as over their own
   // save, and the copy starts from it. A read that started before the change

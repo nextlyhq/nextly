@@ -31,6 +31,8 @@ function only(...grants: string[]): SettingsNavAccess {
       hasPermission("read-webhooks") ||
       hasPermission("update-webhooks") ||
       hasPermission("create-webhooks"),
+    // Grants alone: never one of the site's owners.
+    isSuperAdmin: false,
   };
 }
 

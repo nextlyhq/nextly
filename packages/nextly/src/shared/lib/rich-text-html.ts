@@ -12,6 +12,7 @@ import {
   codeTokenClass,
   isFollowedLink,
   isRichTextValue,
+  isVideoId,
   formatsDrawnByStyle,
   TEXT_FORMAT,
 } from "@nextlyhq/blocks-engine";
@@ -604,17 +605,18 @@ function serializeVideoNode(
   node: LexicalSerializedNode,
   ctx: RenderContext
 ): string {
-  const provider = node.provider || "unknown";
-  const videoId = node.videoId || "";
+  const { provider, videoId } = node;
 
-  let embedUrl = "";
-  if (provider === "youtube") {
-    embedUrl = `https://www.youtube-nocookie.com/embed/${escapeHtml(videoId)}`;
-  } else if (provider === "vimeo") {
-    embedUrl = `https://player.vimeo.com/video/${escapeHtml(videoId)}`;
-  }
-
-  if (!embedUrl) return "";
+  // The id must be one its provider plays, by the engine's rule the page
+  // renderer asks too, before it is placed in the player address: escaping it
+  // keeps it inside the attribute but not inside the path, so a crafted id
+  // could otherwise carry a `../`, a query or a redirect to the provider. A
+  // video whose id is not one draws nothing, as it does on the page.
+  if (!isVideoId(provider, videoId)) return "";
+  const embedUrl =
+    provider === "youtube"
+      ? `https://www.youtube-nocookie.com/embed/${escapeHtml(videoId)}`
+      : `https://player.vimeo.com/video/${escapeHtml(videoId)}`;
 
   // Nextly's look holds the frame at 16:9; in class-only output the site's
   // stylesheet sizes `.nextly-rich-text-video` itself.

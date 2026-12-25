@@ -7,10 +7,12 @@ import { providerOrigin } from "./catalog";
  * @experimental What an owner should know about a provider before content is
  * sent to it, each shown beside the provider in the AI settings:
  *
- * - `free-tier-may-train`: on a free-tier key the provider may use what it is
- *   sent to train its models (Google, Mistral).
+ * - `free-tier-may-train`: the provider may train its models on what it is
+ *   sent: Google on a free-tier key; Mistral on its free plan, with an
+ *   opt-out switch and nothing said of paid plans.
  * - `gateway-falls-back-to-vercel-keys`: Vercel AI Gateway, given the owner's
- *   own key, falls back to Vercel's keys unless that is turned off there.
+ *   own keys, falls back to Vercel's keys unless "No Fallback to Vercel Keys"
+ *   is turned on there.
  * - `local-model-best-effort`: a model run on this machine (`localhost`)
  *   follows a structured answer on a best-effort basis.
  * - `unencrypted-address`: an OpenAI-compatible service at a plain `http`
