@@ -17,6 +17,7 @@ import { defineWorkflow } from "../define-workflow";
 import { reviewWorkflow } from "../preset";
 import {
   assertBuilderWorkflowNamed,
+  assertNoWorkflowTaken,
   builderWorkflowTargetsOfDefinition,
   currentWorkflowJudgement,
   judgeWorkflowAttachments,
@@ -319,7 +320,7 @@ describe("a Builder entity's workflow, judged by the registry", () => {
     const judgement = await judgeWorkflowAttachments({}, null, NO_REGISTRY, {
       collections: [
         builderTarget("news", "review", {
-          // As a development start judges it: a plugin's password field merged in before the
+          // As a start judges it: a plugin's password field merged in before the
           // start writes it to the row.
           fields: [TITLE, { name: "secret", type: "password" } as FieldConfig],
           storedFields: [TITLE],
@@ -724,6 +725,50 @@ describe("a Builder save that names a workflow", () => {
       )
     ).toEqual([
       "slug: Saving `without-review-posts` would leave `posts` without its workflow `review`: `publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
+    ]);
+  });
+
+  it("judges a change by what it brings, on a site whose code attaches a workflow that cannot be used", async () => {
+    // `pages` holds a password field, so its own attachment is refused where the configuration is
+    // judged: `notes` moving to `jottings` neither brings that nor is stopped by it.
+    const context = {
+      config: {
+        collections: [
+          {
+            ...codeTarget("pages", legal),
+            fields: [TITLE, { name: "pin", type: "password" } as FieldConfig],
+          },
+        ],
+      },
+      builder: {
+        collections: [builderTarget("notes"), builderTarget("posts", "review")],
+      },
+      source: NO_REGISTRY,
+    };
+    await expect(
+      judgeWorkflowAttachments(context.config, null, NO_REGISTRY)
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+    await expect(
+      assertNoWorkflowTaken(builderTarget("jottings"), "collection", context, {
+        renamedFrom: "notes",
+      })
+    ).resolves.toBeUndefined();
+
+    // What the change does bring is refused on that site as on any other.
+    expect(
+      await refusalOf(() =>
+        assertNoWorkflowTaken(
+          builderTarget("without-review-posts"),
+          "collection",
+          context,
+          { renamedFrom: "notes" }
+        )
+      )
+    ).toEqual([
+      expect.stringContaining(
+        "slug: Saving `without-review-posts` would leave `posts` without its workflow `review`: "
+      ),
     ]);
   });
 

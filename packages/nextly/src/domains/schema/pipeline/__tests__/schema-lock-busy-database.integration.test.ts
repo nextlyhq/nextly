@@ -408,7 +408,7 @@ describe("taking the schema lock on a busy database (sqlite)", () => {
 
       expect(NextlyError.is(error)).toBe(true);
       expect((error as NextlyError).publicMessage).toContain(
-        "A migration is running on this database"
+        "A migration or another schema change is running on this database"
       );
       // No wait: the connection's own busy timeout was not sat through.
       expect(Date.now() - startedAt).toBeLessThan(ownBusyTimeout - 1_000);

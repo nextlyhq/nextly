@@ -415,6 +415,8 @@ async function reviewEntitiesWithZones(): Promise<void> {
     workflow: "review",
     versions: WITH_DRAFTS,
   });
+  // Written as a deploy writes it, so a later deploy's row differs from it in its zone alone.
+  await deployNames(PAGE, "review", zoneOf([HERO, LOGIN]));
 }
 
 /** The Single registry, as `getService` hands it to an application. */
@@ -550,7 +552,7 @@ function recordedInstead(
       ? {}
       : {
           fieldsReadings: new Map([
-            ...(judged.fieldsReadings ?? new Map()),
+            ...judged.fieldsReadings,
             [`${fallback.kind}:${slug}`, readings],
           ]),
         }),
@@ -956,12 +958,15 @@ describe.each(getConfiguredTestDialects())(
       expect(draft.status).not.toBe("published");
     });
 
-    it("control: answers by the recorded fallback where the row keeps drafts and the fallback records the attachment rule, or the fields rule with no reading", async () => {
+    it("answers a row that keeps drafts by a fallback that records the attachment rule, and by none that records the fields rule with no reading", async () => {
       await boot(dialect, { draftsOff: true });
       await deployNames(DESK, "review");
       expect(await storesHistory("dynamic_collections", DESK)).toBe(true);
 
-      for (const rule of ["attachment", "fields"] as const) {
+      for (const [rule, publish] of [
+        ["attachment", "published"],
+        ["fields", expect.objectContaining(NOT_APPROVED)],
+      ] as const) {
         recordedInstead(DESK, {
           kind: "collection",
           slug: DESK,
@@ -973,7 +978,7 @@ describe.each(getConfiguredTestDialects())(
         const id = await draftOf(DESK);
         expect({ rule, publish: await publishing(DESK, id) }).toEqual({
           rule,
-          publish: "published",
+          publish,
         });
       }
     });

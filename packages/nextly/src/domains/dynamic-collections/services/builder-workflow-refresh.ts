@@ -15,6 +15,7 @@
  * @module domains/dynamic-collections/services/builder-workflow-refresh
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type {
   LoadedBuilderEntities,
@@ -220,11 +221,21 @@ export interface WorkflowRowSettings {
 }
 
 /**
+ * Reads the settings the row stores now, or null where there is no such row, as the registry's own
+ * service reads it. Given the transaction the row is written in, it reads the latest committed row
+ * and holds it until that transaction ends.
+ */
+export type ReadStoredSettings = (
+  tx?: TransactionContext
+) => Promise<WorkflowRowSettings | null>;
+
+/**
  * Write a collection's or Single's registry row with `write`. Where the write changes what its
  * workflow's judgement reads (`rowWriteOutcome`), it holds the schema lock, so it serializes with
- * saves and an older refresh never publishes over a newer save's. While a migration holds that lock
- * the write is refused at once with nothing written (`SERVICE_UNAVAILABLE`), for the caller to send
- * again once the migration ends. Under the lock:
+ * saves and an older refresh never publishes over a newer save's. While a migration or another
+ * schema change holds that lock the write is refused at once with nothing written
+ * (`SERVICE_UNAVAILABLE`), for the caller to send again once that ends. Under the lock, with the
+ * row read again:
  * - it is refused before anything is written where it would take another entity's workflow
  *   (`assertRowWriteTakesNoWorkflow`);
  * - where it bears on the entity's own workflow, it takes effect in this process as a rename does
@@ -236,11 +247,15 @@ export interface WorkflowRowSettings {
  * The rows of the exported collections service (`updateCollectionMetadata`) and the Single registry
  * (`updateSingle`) are written so. `sent` is the update as the caller sent it, the object itself.
  *
- * A write that changes none of these settings runs as it is and leaves the judgement in force as
- * it stands. So does one Nextly's own start or upgrade makes (`isJudgedByRun`), and one made inside
- * a Schema Builder change (`inSchemaBuilderChange`): every Builder save and schema route writes its
- * row inside one, judges it before it writes, and judges the workflows again once its whole save is
- * made (`workflowsFollowSave`), so it is judged once. A rename is judged and followed inside
+ * A write that sends what the row holds takes no schema lock and leaves the judgement in force as
+ * it stands: the row, read again under its own lock in the write's transaction, still holds what
+ * the caller read (`writeWhereUnchanged`), or the write goes the way of one that changes it.
+ *
+ * A write that sends none of these settings runs as it is. So does one Nextly's own start or
+ * upgrade makes (`isJudgedByRun`), and one made inside a Schema Builder change
+ * (`inSchemaBuilderChange`): every Builder save and schema route writes its row inside one, judges
+ * it before it writes, and judges the workflows again once its whole save is made
+ * (`workflowsFollowSave`), so it is judged once. A rename is judged and followed inside
  * `renameEntity`.
  */
 export async function workflowsFollowRowWrite<T>(
@@ -251,17 +266,23 @@ export async function workflowsFollowRowWrite<T>(
     slug: string;
     stored: WorkflowRowSettings;
     sent: WorkflowRowSettings;
+    readStored: ReadStoredSettings;
   },
   write: () => Promise<T>
 ): Promise<T> {
-  if (isJudgedByRun(row.sent)) return write();
-  const { bearsOnOwn, mayTake } = await rowWriteOutcome(row);
-  if (!bearsOnOwn && !mayTake) return write();
+  if (isJudgedByRun(row.sent) || !sendsWorkflowSettings(row.sent)) {
+    return write();
+  }
   // Loaded with the writer scope it asks, as the schema lock loads it.
   const { inSchemaBuilderChange } = await import(
     "../../schema/migrate-create/writer-hold"
   );
   if (inSchemaBuilderChange()) return write();
+  const asRead = await rowWriteOutcome(row);
+  if (!asRead.bearsOnOwn && !asRead.mayTake) {
+    const written = await writeWhereUnchanged(adapter, row, write);
+    if (written !== CHANGED_SINCE_READ) return written;
+  }
   const entity = { kind: row.kind, slug: row.slug };
   return withSchemaChangeExcluded(
     {
@@ -272,7 +293,14 @@ export async function workflowsFollowRowWrite<T>(
       issuesDdl: false,
     },
     async () => {
-      if (mayTake) {
+      // The row may have changed since the caller read it: no other write of these settings can
+      // change it now.
+      const asHeld = await rowWriteOutcome({
+        ...row,
+        stored: (await row.readStored()) ?? row.stored,
+      });
+      const bearsOnOwn = asRead.bearsOnOwn || asHeld.bearsOnOwn;
+      if (asRead.mayTake || asHeld.mayTake) {
         await assertRowWriteTakesNoWorkflow(adapter, {
           ...entity,
           sent: row.sent,
@@ -293,6 +321,53 @@ export async function workflowsFollowRowWrite<T>(
   );
 }
 
+/** Whether an update sends any setting a workflow's judgement reads. */
+function sendsWorkflowSettings(sent: WorkflowRowSettings): boolean {
+  return [
+    sent.workflow,
+    sent.status,
+    sent.versions,
+    sent.fields,
+    sent.localized,
+  ].some(value => value !== undefined);
+}
+
+/** What `writeWhereUnchanged` answers where the row holds other settings than the caller read. */
+const CHANGED_SINCE_READ = Symbol("changed since read");
+
+/**
+ * Make a write that, by the row as the caller read it, changes nothing a workflow's judgement
+ * reads, where that is still so: the row is read again under its own lock, in the transaction the
+ * write is made in, so no other write comes between the two. Where the row has changed and the
+ * write would change it back, nothing is written.
+ */
+async function writeWhereUnchanged<T>(
+  adapter: DrizzleAdapter,
+  row: {
+    kind: "collection" | "single";
+    slug: string;
+    stored: WorkflowRowSettings;
+    sent: WorkflowRowSettings;
+    readStored: ReadStoredSettings;
+  },
+  write: () => Promise<T>
+): Promise<T | typeof CHANGED_SINCE_READ> {
+  // Loaded when an update is made, as the services load this module.
+  const { writeRegistryRows } = await import("../../schema/schema-version");
+  return writeRegistryRows(
+    adapter,
+    async tx => {
+      const stored = await row.readStored(tx);
+      if (stored !== null) {
+        const now = await rowWriteOutcome({ ...row, stored });
+        if (now.bearsOnOwn || now.mayTake) return CHANGED_SINCE_READ;
+      }
+      return write();
+    },
+    { wrote: written => written !== CHANGED_SINCE_READ }
+  );
+}
+
 /**
  * Refuse a write of a Builder collection's or Single's registry row that would take another
  * entity's workflow, with the refusal a Schema Builder save gets (`assertNoWorkflowTaken`): the
@@ -301,7 +376,10 @@ export async function workflowsFollowRowWrite<T>(
  * and every row is read here, the entity's own among them. A rename (`renamedTo`) is judged under
  * the new slug, the entity under its earlier one left out.
  *
- * The entity's own workflow is not refused where it cannot be used: it falls back, as at a start.
+ * A rename is refused too where the entity's own workflow is in use under the earlier slug and
+ * cannot be under the new one. Any other write of a workflow the entity cannot use is written, and
+ * the entity falls back, as at a start.
+ *
  * Nothing is judged for a row the code owns, for one Nextly's own start or upgrade writes
  * (`isJudgedByRun`), or where a registry cannot be read (`storedWorkflowSides`).
  */

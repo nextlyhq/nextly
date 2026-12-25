@@ -296,8 +296,8 @@ describe.each(getConfiguredTestDialects())(
         await expect(rename("notes", "journal")).rejects.toMatchObject({
           code: "SERVICE_UNAVAILABLE",
           publicMessage:
-            "A migration is running on this database, so this change was not saved. " +
-            "Save it again once the migration ends.",
+            "A migration or another schema change is running on this database, so this change was " +
+            "not saved. Save it again once that ends.",
         });
       } finally {
         await releaseLock();

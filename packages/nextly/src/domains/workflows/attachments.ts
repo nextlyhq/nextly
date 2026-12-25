@@ -300,6 +300,21 @@ export function definedWorkflowsOf(config: {
   singles?: readonly WorkflowTarget[];
   workflows?: readonly Workflow[];
 }): { attached: WorkflowAttachments[]; defined: Workflow[] } {
+  const { problems, ...found } = findWorkflowsOf(config);
+  if (problems.length > 0) {
+    throw NextlyError.validation({ errors: problems });
+  }
+  return found;
+}
+
+/** What `definedWorkflowsOf` answers, with the problems it refuses the configuration for. */
+export function findWorkflowsOf(
+  config: Parameters<typeof definedWorkflowsOf>[0]
+): {
+  attached: WorkflowAttachments[];
+  defined: Workflow[];
+  problems: ReturnType<typeof workflowAttachmentProblems>;
+} {
   const problems = workflowAttachmentProblems(config);
   const attached = collect(
     config.collections ?? [],
@@ -307,12 +322,10 @@ export function definedWorkflowsOf(config: {
     problems
   );
   const listed = definedWorkflows(config.workflows ?? [], attached, problems);
-  if (problems.length > 0) {
-    throw NextlyError.validation({ errors: problems });
-  }
   return {
     attached,
     defined: [...attached.map(entry => entry.workflow), ...listed],
+    problems,
   };
 }
 

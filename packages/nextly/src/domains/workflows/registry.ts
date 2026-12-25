@@ -26,6 +26,7 @@ import { resolveVersionsConfig } from "../versions/resolve-config";
 
 import {
   definedWorkflowsOf,
+  findWorkflowsOf,
   workflowAttachmentProblems,
   type WorkflowAttachments,
   type WorkflowTarget,
@@ -69,8 +70,8 @@ export interface BuilderWorkflowTarget
   extends Omit<WorkflowTarget, "workflow"> {
   workflow?: string;
   /**
-   * The fields its registry row stores, where they are not the fields judged: a development start
-   * judges the fields it reconciled (plugin fields merged in) before it writes them to the row. A
+   * The fields its registry row stores, where they are not the fields judged: a start
+   * judges plugin fields merged in, which only a development start then writes to the row. A
    * fallback refused by the `fields` rule records the reading of both
    * (`WorkflowJudgement.fieldsReadings`).
    */
@@ -148,9 +149,10 @@ export interface WorkflowJudgement {
    * For each Builder entity this judgement records as fallen back by the `fields` rule, by
    * `kind:slug`, what that rule read of it (`draftSplitFieldsReading`): of the fields judged, and
    * of the fields its row stored then where those differ. The question asked of the entity
-   * compares its row as it stands with them (`unjudgedBuilderWorkflow`).
+   * compares its row as it stands with them (`unjudgedBuilderWorkflow`), and such a fallback
+   * with none here answers no row.
    */
-  fieldsReadings?: ReadonlyMap<string, readonly DraftSplitFieldsReading[]>;
+  fieldsReadings: ReadonlyMap<string, readonly DraftSplitFieldsReading[]>;
 }
 
 /** What each draft-split refusal means for an attachment. */
@@ -420,8 +422,8 @@ async function resolveBuilderTarget(
 
 /**
  * The readings the `fields` rule made of `entity` (`draftSplitFieldsReading`): of the fields
- * judged, and, where the row stores others (a development start's merged plugin fields, judged
- * before they are written), of the fields as stored then. A row matching either is the row that
+ * judged, and, where the row stores others (a start judges plugin fields merged in, which only a
+ * development start then writes), of the fields as stored then. A row matching either is the row that
  * rule judged.
  */
 async function fieldsReadingsOf(
@@ -706,11 +708,21 @@ async function judgedAttachments(
 ) {
   // The configuration's own checks first: plugins' collections never passed
   // through `defineConfig`.
-  const { attached, defined } = definedWorkflowsOf(config);
+  const found = definedWorkflowsOf(config);
   const problems = await serverProblems(config, source);
   if (problems.length > 0) {
     throw NextlyError.validation({ errors: problems });
   }
+  return attachmentsBeside(config, found, source, builder);
+}
+
+/** The Builder's targets judged beside the code's, whose workflows `found` holds. */
+async function attachmentsBeside(
+  config: Parameters<typeof judgeWorkflowAttachments>[0],
+  { attached, defined }: ReturnType<typeof definedWorkflowsOf>,
+  source: WorkflowComponentSource,
+  builder: NonNullable<Parameters<typeof judgeWorkflowAttachments>[3]>
+) {
   const offered = workflowCandidatesOf(defined);
   const candidates = new Map(
     offered.map(candidate => [candidate.workflow.slug, candidate])
@@ -765,6 +777,9 @@ export function workflowFallbackWarning(
 /** No fallbacks: one value, so a reset leaves the process global as it started. */
 const NO_FALLBACKS: readonly WorkflowFallback[] = Object.freeze([]);
 
+/** No readings: one value, for the same reason. */
+const NO_READINGS: WorkflowJudgement["fieldsReadings"] = new Map();
+
 const published = processGlobal("workflows", () => ({
   registered: new Map() as ReadonlyMap<string, RegisteredWorkflow>,
   fallbacks: NO_FALLBACKS,
@@ -774,11 +789,8 @@ const published = processGlobal("workflows", () => ({
   builderRowsUnread: null as readonly string[] | null,
   /** The configuration file the last judgement came from; null where none was published. */
   configPath: null as string | null,
-  /** What the last judgement's `fields` rule read of each entity it refused; null where none. */
-  fieldsReadings: null as ReadonlyMap<
-    string,
-    readonly DraftSplitFieldsReading[]
-  > | null,
+  /** What the last judgement's `fields` rule read of each entity it refused. */
+  fieldsReadings: NO_READINGS,
 }));
 
 /**
@@ -797,7 +809,7 @@ export function publishWorkflows(
   // Nor a read of the Builder's registries, nor a configuration file: each entry carries its own.
   published.builderRowsUnread = null;
   published.configPath = null;
-  published.fieldsReadings = null;
+  published.fieldsReadings = NO_READINGS;
   return previous;
 }
 
@@ -898,9 +910,7 @@ export function currentWorkflowJudgement(): WorkflowJudgement {
     ...(published.configPath === null
       ? {}
       : { configPath: published.configPath }),
-    ...(published.fieldsReadings === null
-      ? {}
-      : { fieldsReadings: published.fieldsReadings }),
+    fieldsReadings: published.fieldsReadings,
   };
 }
 
@@ -918,7 +928,7 @@ export function publishWorkflowJudgement(
   published.candidates = judgement.candidates;
   published.builderRowsUnread = judgement.builderRowsUnread ?? null;
   published.configPath = judgement.configPath ?? null;
-  published.fieldsReadings = judgement.fieldsReadings ?? null;
+  published.fieldsReadings = judgement.fieldsReadings;
   return previous;
 }
 
@@ -931,7 +941,7 @@ export function workflowFieldsReadingsOf(
   slug: string,
   judgement: Pick<WorkflowJudgement, "fieldsReadings">
 ): readonly DraftSplitFieldsReading[] {
-  return judgement.fieldsReadings?.get(fieldsReadingKey(kind, slug)) ?? [];
+  return judgement.fieldsReadings.get(fieldsReadingKey(kind, slug)) ?? [];
 }
 
 /**
@@ -1091,7 +1101,11 @@ export async function assertBuilderWorkflowNamed(
  * the entity stands as `target`. The one comparison a Schema Builder save
  * (`assertBuilderWorkflowNamed`) and a write of the entity's registry row
  * (`assertRowWriteTakesNoWorkflow`) are judged by. An attachment already refused as the entities
- * stand does not stop the change: only what it brings is refused.
+ * stand does not stop the change, and neither does a problem of the configuration's own, which no
+ * Builder entity's change brings or takes away: only what the change brings is refused.
+ *
+ * A rename is refused too where it would cost the entity its own workflow: one in use as the
+ * entity stands, which the attachment rules refuse under the new slug.
  */
 export async function assertNoWorkflowTaken(
   /** The entity as the change leaves it. */
@@ -1103,7 +1117,8 @@ export async function assertNoWorkflowTaken(
     renamedFrom?: string;
     /**
      * Told the refusal of the entity's own attachment before any other entity's is looked at: a
-     * caller that refuses it throws here. Without it, the entity falls back as at a start.
+     * caller that refuses it throws here. Without it, the entity falls back as at a start, but
+     * for a rename that costs it a workflow in use.
      */
     refuseOwn?: (own: WorkflowFallback) => void;
   } = {}
@@ -1114,18 +1129,42 @@ export async function assertNoWorkflowTaken(
   const others = (context.builder[list] ?? []).filter(
     each => each.slug !== target.slug && each.slug !== options.renamedFrom
   );
-  const source = context.source ?? {};
-  const after = refusedAttachments(
-    await judgedAttachments(context.config, source, {
-      ...context.builder,
-      [list]: [...others, target],
-    })
-  );
+  const found = findWorkflowsOf(context.config);
+  const refusedAmong = async (builder: WorkflowChangeContext["builder"]) =>
+    refusedAttachments(
+      await attachmentsBeside(
+        context.config,
+        found,
+        context.source ?? {},
+        builder
+      )
+    );
+  const after = await refusedAmong({
+    ...context.builder,
+    [list]: [...others, target],
+  });
   const own = after.get(`${kind}:${target.slug}`);
   if (own !== undefined) options.refuseOwn?.(own);
-  const before = refusedAttachments(
-    await judgedAttachments(context.config, source, context.builder)
+  const before = await refusedAmong(context.builder);
+  const renamed = context.builder[list]?.find(
+    each => each.slug === options.renamedFrom
   );
+  if (
+    own?.reason === "cannot-attach" &&
+    own.rule === "attachment" &&
+    renamed?.workflow !== undefined &&
+    !before.has(`${kind}:${renamed.slug}`)
+  ) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "slug",
+          code: "workflow_cannot_attach",
+          message: `Renaming \`${renamed.slug}\` to \`${target.slug}\` would leave it without its workflow \`${own.workflow}\`: ${own.why}`,
+        },
+      ],
+    });
+  }
   const brought = [...after].find(
     ([key]) => key !== `${kind}:${target.slug}` && !before.has(key)
   )?.[1];

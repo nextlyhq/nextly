@@ -379,7 +379,7 @@ async function attachedOrUnjudged(
     executor
   );
   if (workflow === null) return { registered: null, refusals: [] };
-  const message = `Publishing is held back until the review workflow "${workflow}" this ${kind === "collection" ? "collection" : "Single"} names takes effect, at the next start or Schema Builder save.`;
+  const message = `Publishing is held back until the review workflow "${workflow}" this ${kind === "collection" ? "collection" : "Single"} names takes effect on this server, at its next start or Schema Builder save.`;
   return {
     registered: null,
     refusals: question.parts.map(part => ({

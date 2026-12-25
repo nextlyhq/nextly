@@ -15,9 +15,14 @@
  * - an update that names such a workflow, or that gives an entity naming one the drafts or the
  *   fields it needs;
  * - a rename to such a slug;
- * - each judged from the rows as the schema lock holds them;
+ * - a rename that would leave the renamed entity without the workflow it has;
+ * - each judged from the rows as the schema lock holds them, an update that sends what it read
+ *   among them where the row has changed since;
  * - any of these changes, whoever's workflow it bears on, while a migration holds that lock: the
  *   caller is told to save it again, and the same update is written once the migration ends.
+ *
+ * Two updates of one row at once: one is written, and the other is told to save again, whichever
+ * holds the row and whichever the schema lock.
  *
  * Written, each a control on the comparison or on its scope:
  * - on a site where two entities already refuse each other, an update that is not about workflows,
@@ -38,6 +43,10 @@ process.env.NEXTLY_SECRET =
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  recordTransactionEscapes,
+  takeTransactionEscapes,
+} from "../../../__tests__/transaction-escapes";
 import { clearServices } from "../../../di/register";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
 import { dispatchSingles } from "../../../dispatcher/handlers/single-dispatcher";
@@ -56,6 +65,7 @@ import {
   assertRowWriteTakesNoWorkflow,
   refreshAfterBuilderSave,
 } from "../../dynamic-collections/services/builder-workflow-refresh";
+import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import { DynamicCollectionService } from "../../dynamic-collections/services/dynamic-collection-service";
 import { judgedByRun } from "../../dynamic-collections/services/judged-by-run";
 import { withSchemaLock } from "../../schema/pipeline/schema-lock";
@@ -72,7 +82,12 @@ import { takeWorkflowStep } from "../steps";
 import { partOf, stateOf, versionOf } from "./helpers/step-harness";
 
 /** What each schema lock taken in this process was taken for, in order. */
-const locked = vi.hoisted(() => ({ labels: [] as string[] }));
+const locked = vi.hoisted(() => ({
+  labels: [] as string[],
+  /** Run by a holder of the schema lock, before and after its work, where a test sets it. */
+  taken: undefined as (() => void) | undefined,
+  worked: undefined as (() => Promise<void>) | undefined,
+}));
 vi.mock(
   "../../schema/services/schema-change-exclusion",
   async importOriginal => {
@@ -85,7 +100,12 @@ vi.mock(
       work
     ) => {
       locked.labels.push(args.label);
-      return actual.withSchemaChangeExcluded(args, work);
+      return actual.withSchemaChangeExcluded(args, async settled => {
+        locked.taken?.();
+        const done = await work(settled);
+        await locked.worked?.();
+        return done;
+      });
     };
     return { ...actual, withSchemaChangeExcluded };
   }
@@ -137,6 +157,8 @@ const UNREVIEWED_POSTS = `without-review-${POSTS}`;
 /** An entity that shares no permission with another. */
 const NOTES = "rwk-notes";
 const NOTES_RENAMED = "rwk-jottings";
+/** Another that shares none, and never names a workflow. */
+const MEMOS = "rwk-memos";
 
 const FIELDS = [{ name: "title", type: "text" }];
 /** Fields that cannot keep a draft beside the live version. */
@@ -169,6 +191,8 @@ let current: TestNextly | undefined;
 
 afterEach(async () => {
   vi.unstubAllEnvs();
+  locked.taken = undefined;
+  locked.worked = undefined;
   await current?.destroy();
   current = undefined;
 });
@@ -282,9 +306,38 @@ const takesPosts = (slug: string) => [
 const SAVE_AGAIN = {
   code: "SERVICE_UNAVAILABLE",
   publicMessage:
-    "A migration is running on this database, so this change was not saved. " +
-    "Save it again once the migration ends.",
+    "A migration or another schema change is running on this database, so this change was " +
+    "not saved. Save it again once that ends.",
 };
+
+/**
+ * What ran outside this test's own transaction asks for the schema lock and nothing else: the lock
+ * is asked for on a connection of its own, where a rollback of the transaction leaves it alone.
+ */
+function expectOnlyLockStatementsOutside(): void {
+  const escapes = takeTransactionEscapes();
+  recordTransactionEscapes(escapes, expect.getState().testPath);
+  const unexpected = escapes.filter(
+    escape => escape.accepted === undefined && !LOCK_STATEMENT.test(escape.key)
+  );
+  expect(unexpected.map(escape => escape.key)).toEqual([]);
+}
+
+/**
+ * A statement on one of the rows the schema lock is held by, or, on MySQL, the connection its named
+ * lock is held on.
+ */
+const LOCK_STATEMENT =
+  /(?: · \w+ nextly_(?:schema|migrate|field_group)_lock|\/schema-lock\.ts#pinMysqlConnection · checkout)$/;
+
+/** A moment one update reaches and another waits for. */
+function moment(): { reached: Promise<void>; reach: () => void } {
+  let reach = () => {};
+  const reached = new Promise<void>(resolve => {
+    reach = resolve;
+  });
+  return { reached, reach };
+}
 
 /** Runs `work` while `nextly migrate` holds the schema lock, in a claim `work` has no part in. */
 async function whileMigrating<T>(work: () => Promise<T>): Promise<T> {
@@ -386,6 +439,41 @@ async function expectRefusedWhole(
   expect(currentWorkflowJudgement().fallbacks).toBe(judged.fallbacks);
   expectPostsOnLegal();
   expect(await stateOf(app(), partOf(POSTS, id, null))).toEqual(state);
+}
+
+/**
+ * Runs `update`, an update of a `kind`, with `change` made once the update has read the row and
+ * before it writes anything.
+ */
+async function withChangeAfterRead<T>(
+  kind: Kind,
+  update: () => Promise<T>,
+  change: () => Promise<void>
+): Promise<T> {
+  type Step = (...args: unknown[]) => Promise<unknown>;
+  // The Single registry's read of the row, and the collections service's first step after its own.
+  const [service, step] = (kind === "single"
+    ? [SingleRegistryService.prototype, "getRecordForWrite"]
+    : [
+        DynamicCollectionRegistryService.prototype,
+        "ensureGlobalSlugUniqueness",
+      ]) as unknown as [Record<string, Step>, string];
+  const original = service[step];
+  const spy = vi.spyOn(service, step).mockImplementationOnce(async function (
+    this: unknown,
+    ...args
+  ) {
+    const answer = await original.apply(this, args);
+    await change();
+    return answer;
+  });
+  try {
+    const answer = await update();
+    return answer;
+  } finally {
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  }
 }
 
 /** The workflows judged again with the rows as they stand, as a start judges them. */
@@ -526,41 +614,83 @@ describe.each(getConfiguredTestDialects())(
       }
     );
 
-    it("judges the row the schema lock holds, not the one the update read before it", async () => {
-      await bootWithPosts(dialect);
-      await make("single", LEGAL_POSTS);
-      await deployed(
-        "single",
-        LEGAL_POSTS,
-        "workflow = 'review', versions = NULL"
-      );
-      // The update's own read answers the row on Review; the row then names `signoff`.
-      const registry = SingleRegistryService.prototype as unknown as {
-        getRecordForWrite: (slug: string) => Promise<unknown>;
-      };
-      const read = registry.getRecordForWrite;
-      const spy = vi
-        .spyOn(registry, "getRecordForWrite")
-        .mockImplementationOnce(async function (
-          this: SingleRegistryService,
-          slug: string
-        ) {
-          const before = await read.call(this, slug);
-          await deployed("single", slug, `workflow = '${signoff.slug}'`);
-          return before;
-        });
-      try {
+    it.each(KINDS)(
+      "judges the row of a %s the schema lock holds, not the one the update read before it",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, LEGAL_POSTS);
+        await deployed(
+          kind,
+          LEGAL_POSTS,
+          "workflow = 'review', versions = NULL"
+        );
+
+        // The update reads the row on Review; the row then names `signoff`.
         expect(
           await outcomeOf(
-            write("single", LEGAL_POSTS, { versions: WITH_DRAFTS })
+            withChangeAfterRead(
+              kind,
+              () => write(kind, LEGAL_POSTS, { versions: WITH_DRAFTS }),
+              () => deployed(kind, LEGAL_POSTS, `workflow = '${signoff.slug}'`)
+            )
           )
         ).toEqual(takesPosts(LEGAL_POSTS));
-        expect(spy).toHaveBeenCalled();
-      } finally {
-        spy.mockRestore();
+        expect((await rowOf(kind, LEGAL_POSTS))?.versions).toBeNull();
       }
-      expect((await rowOf("single", LEGAL_POSTS))?.versions).toBeNull();
-    });
+    );
+
+    it.each(KINDS)(
+      "refuses an update of a %s that sends what it read, where the row has changed since and the update would take a workflow by changing it back",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, LEGAL_POSTS);
+        await deployed(kind, LEGAL_POSTS, DEPLOYED_ON_SIGNOFF);
+
+        expect(
+          await outcomeOf(
+            withChangeAfterRead(
+              kind,
+              () => write(kind, LEGAL_POSTS, { workflow: signoff.slug }),
+              () => deployed(kind, LEGAL_POSTS, "workflow = NULL")
+            )
+          )
+        ).toEqual(takesPosts(LEGAL_POSTS));
+        expect((await rowOf(kind, LEGAL_POSTS))?.workflow).toBeNull();
+      }
+    );
+
+    it.each(KINDS)(
+      "refuses renaming a %s to a slug that would leave it without the workflow it has, and nothing of the rename is written",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, NOTES, { workflow: "review" });
+        // Its publish permission is the one Review would seed on the new slug.
+        await make("collection", `without-review-${NOTES_RENAMED}`);
+
+        await expectRefusedWhole(
+          kind,
+          NOTES,
+          () => write(kind, NOTES, { slug: NOTES_RENAMED }),
+          [
+            {
+              path: "slug",
+              code: "workflow_cannot_attach",
+              message: expect.stringContaining(
+                `Renaming \`${NOTES}\` to \`${NOTES_RENAMED}\` would leave it without its workflow \`review\`: `
+              ),
+            },
+          ]
+        );
+        expect(await rowOf(kind, NOTES_RENAMED)).toBeUndefined();
+        expect(workflowAttachedTo(kind, NOTES)?.workflow.slug).toBe("review");
+
+        // The control: with no workflow to lose, a rename to that slug is written. Of an entity that
+        // never named one, since a workflow taken off notes leaves the permissions it seeded.
+        await make(kind, MEMOS);
+        await write(kind, MEMOS, { slug: NOTES_RENAMED });
+        expect(await rowOf(kind, NOTES_RENAMED)).toBeDefined();
+      }
+    );
 
     it.each(KINDS)(
       "judges an update of a %s that carries a mark of the caller's own, or copies a marked one",
@@ -592,8 +722,104 @@ describe.each(getConfiguredTestDialects())(
 );
 
 describe.each(getConfiguredTestDialects())(
+  "two updates of one registry row at once end in one written and one refused (%s)",
+  dialect => {
+    it.each(KINDS)(
+      "refuses the update of a %s that finds the row changed while the other still holds the schema lock",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, NOTES, { workflow: "review" });
+        const written = moment();
+        const release = moment();
+        locked.worked = async () => {
+          written.reach();
+          await release.reached;
+        };
+
+        let other: Promise<unknown> = Promise.resolve();
+        const refused = await outcomeOf(
+          withChangeAfterRead(
+            kind,
+            () => write(kind, NOTES, { workflow: "review" }),
+            async () => {
+              other = outcomeOf(write(kind, NOTES, { workflow: signoff.slug }));
+              await Promise.race([written.reached, other]);
+            }
+          )
+        );
+        release.reach();
+
+        expect(refused).toEqual(SAVE_AGAIN);
+        expect(await other).toBe("written");
+        expect((await rowOf(kind, NOTES))?.workflow).toBe(signoff.slug);
+        expect(workflowAttachedTo(kind, NOTES)?.workflow.slug).toBe(
+          signoff.slug
+        );
+      }
+    );
+
+    // SQLite runs one writing transaction at a time, so no other update can hold the schema lock
+    // while this one's transaction is open.
+    it.skipIf(dialect === "sqlite").each(KINDS)(
+      "refuses the update of a %s whose transaction holds the row the other waits for with the schema lock",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, NOTES, { workflow: "review" });
+        const rowHeld = moment();
+        const lockHeld = moment();
+        const other = rowHeld.reached.then(() => {
+          locked.taken = lockHeld.reach;
+          return outcomeOf(write(kind, NOTES, { workflow: signoff.slug }));
+        });
+
+        const refused = await outcomeOf(
+          app().adapter.transaction(async () => {
+            // Sends what the row holds: the row stays locked until this transaction ends.
+            await write(kind, NOTES, { workflow: "review" });
+            rowHeld.reach();
+            await lockHeld.reached;
+            await write(kind, NOTES, { workflow: legal.slug });
+          })
+        );
+        const otherEnded = await other;
+
+        expect(refused).toEqual(SAVE_AGAIN);
+        expect(otherEnded).toBe("written");
+        expectOnlyLockStatementsOutside();
+        expect((await rowOf(kind, NOTES))?.workflow).toBe(signoff.slug);
+        expect(workflowAttachedTo(kind, NOTES)?.workflow.slug).toBe(
+          signoff.slug
+        );
+      }
+    );
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
   "an update of a registry row that takes no workflow is written (%s)",
   dialect => {
+    it.each(KINDS)(
+      "puts in force the workflow an update of a %s leaves on the row, where another update changed it after this one read it",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, NOTES, { workflow: "review" });
+
+        await withChangeAfterRead(
+          kind,
+          () => write(kind, NOTES, { workflow: "review" }),
+          async () => {
+            await write(kind, NOTES, { workflow: signoff.slug });
+            expect(workflowAttachedTo(kind, NOTES)?.workflow.slug).toBe(
+              signoff.slug
+            );
+          }
+        );
+
+        expect((await rowOf(kind, NOTES))?.workflow).toBe("review");
+        expect(workflowAttachedTo(kind, NOTES)?.workflow.slug).toBe("review");
+      }
+    );
+
     it.each(KINDS)(
       "control: on a site where a %s and a collection refuse each other's workflow, updates and a rename are written, and the one that frees them attaches the workflow again",
       async kind => {
@@ -619,6 +845,32 @@ describe.each(getConfiguredTestDialects())(
         expectPostsOnLegal();
       }
     );
+
+    // The Single registry reads and writes its rows through the registered tables alone.
+    it("writes an update through the exported collections service on a connection no table is registered on", async () => {
+      await bootWithPosts(dialect);
+      await make("collection", NOTES, { workflow: "review" });
+      const adapter = app().adapter as unknown as DrizzleAdapter;
+      const registered = vi
+        .spyOn(
+          adapter as unknown as { getTableObject(table: string): unknown },
+          "getTableObject"
+        )
+        .mockReturnValue(null);
+      try {
+        await write("collection", NOTES, {
+          workflow: "review",
+          fields: [...FIELDS, { name: "summary", type: "text" }],
+          description: "Changed",
+        });
+        await expect(adapter.selectOne("dynamic_collections")).rejects.toThrow(
+          "not found in schema registry"
+        );
+      } finally {
+        registered.mockRestore();
+      }
+      expect((await rowOf("collection", NOTES))?.description).toBe("Changed");
+    });
 
     it("control: writes an entity's own workflow that only it cannot use, which falls back", async () => {
       await bootWithPosts(dialect);

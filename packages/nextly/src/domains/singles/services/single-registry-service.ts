@@ -1050,7 +1050,21 @@ export class SingleRegistryService extends BaseRegistryService<
     return workflowsFollowRowWrite(
       this.adapter,
       this.logger,
-      { kind: "single", slug: stored.slug, stored, sent },
+      {
+        kind: "single",
+        slug: stored.slug,
+        stored,
+        sent,
+        readStored: async tx => {
+          if (tx === undefined) return this.findRecordForWrite(stored.slug);
+          // The latest committed row, held until the transaction ends.
+          const row = await tx.selectOne<DynamicSingleRecord>(
+            this.registryTableName,
+            { where: this.whereEq("slug", stored.slug), forUpdate: true }
+          );
+          return row === null ? null : this.deserializeRecord(row);
+        },
+      },
       write
     );
   }

@@ -16,7 +16,7 @@ import type { Collection } from "@admin/types/collection";
 import CollectionBuilderEditPage from "../[slug]";
 
 const MIGRATION_RUNNING =
-  "A migration is running on this database, so this change was not saved. Save it again once the migration ends.";
+  "A migration or another schema change is running on this database, so this change was not saved. Save it again once that ends.";
 
 const COLLECTION: Collection = {
   id: "col_posts",

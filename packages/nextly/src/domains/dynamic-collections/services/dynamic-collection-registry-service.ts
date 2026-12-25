@@ -366,11 +366,16 @@ export class DynamicCollectionRegistryService extends BaseService {
     return metadata;
   }
 
-  async updateCollectionMetadata(
+  /**
+   * What an update reads of the collection's row before it writes it: none or one. With `held`,
+   * inside the transaction the row is written in, the latest committed row, locked until that
+   * transaction ends; SQLite runs one writing transaction at a time and takes no lock.
+   */
+  private storedRow(
     collectionSlug: string,
-    updates: Partial<CollectionMetadata>
-  ): Promise<unknown> {
-    const existing = await this.db
+    { held = false }: { held?: boolean } = {}
+  ) {
+    const query = this.db
       .select({
         id: this.dynamicCollections.id,
         slug: this.dynamicCollections.slug,
@@ -394,6 +399,14 @@ export class DynamicCollectionRegistryService extends BaseService {
       .from(this.dynamicCollections)
       .where(eq(this.dynamicCollections.slug, collectionSlug))
       .limit(1);
+    return held && this.dialect !== "sqlite" ? query.for("update") : query;
+  }
+
+  async updateCollectionMetadata(
+    collectionSlug: string,
+    updates: Partial<CollectionMetadata>
+  ): Promise<unknown> {
+    const existing = await this.storedRow(collectionSlug);
 
     if (existing.length === 0) {
       /*
@@ -475,6 +488,10 @@ export class DynamicCollectionRegistryService extends BaseService {
             // The object itself, which `isJudgedByRun` knows an update of
             // Nextly's own start by.
             sent: updates,
+            readStored: async tx =>
+              (
+                await this.storedRow(collectionSlug, { held: tx !== undefined })
+              )[0] ?? null,
           },
           () => writeRegistryRows(this.adapter, () => writeRow(this.db))
         );

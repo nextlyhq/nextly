@@ -741,9 +741,9 @@ export function workflowSidesOf<
           !codeOwns.has(row.slug)
       )
       .map(row => {
-        // The fields judged: those `fieldsOf` gives (a development start's, plugin fields merged
-        // in, before it writes them), else as stored. Where they differ, the stored ones go with
-        // them, so a fallback the `fields` rule records reads both.
+        // The fields judged: those `fieldsOf` gives (a start's, plugin fields merged in, which
+        // only a development start then writes), else as stored. Where they differ, the stored
+        // ones go with them, so a fallback the `fields` rule records reads both.
         const judged = fields?.(row.slug);
         return builderWorkflowTarget({
           ...row,

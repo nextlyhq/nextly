@@ -117,7 +117,7 @@ async function fallbackAnswers(
 /**
  * Whether the row `target` reads as one the `fields` rule read when it recorded `fallback`: its
  * reading (`draftSplitFieldsReading`, of the fields the row holds and its localized flag) is one
- * of those the judgement recorded. A judgement that recorded none answers as recorded.
+ * of those the judgement recorded. A judgement that recorded none answers no row.
  */
 async function readsAsRecorded(
   fallback: WorkflowFallback,
@@ -129,7 +129,7 @@ async function readsAsRecorded(
     fallback.slug,
     judgement
   );
-  if (recorded.length === 0) return true;
+  if (recorded.length === 0) return false;
   // Loaded when a `fields` fallback is asked about, as the judgement loads the draft split.
   const { draftSplitFieldsReading, sameDraftSplitFieldsReading } = await import(
     "../versions/draft-split-eligibility"
