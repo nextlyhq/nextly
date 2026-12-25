@@ -13,6 +13,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { apiKeyScope } from "../../../auth/authenticated-scope";
 import { runWithCallerScope } from "../../../auth/caller-scope";
 import { runAsPrincipal } from "../../../auth/principal-scope";
 import {
@@ -41,10 +42,13 @@ import { consoleLogger } from "../../../shared/types";
 import { cachedRelatedEntries, readRelatedEntries } from "../related-entries";
 
 /** A key holding every read asked about here. */
-const KEY = {
-  actorType: "apiKey" as const,
-  permissions: ["read-people", "read-staff", "read-signed", "read-users"],
-};
+const KEY = apiKeyScope(
+  ["people", "staff", "signed", "users"].map(resource => ({
+    slug: `read-${resource}`,
+    action: "read",
+    resource,
+  }))
+);
 const PERSON = {
   plugin: "@acme/members",
   collection: "members",
@@ -490,17 +494,17 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it("can be read by that key itself, so the key is what was kept out", async () => {
-      const { collection, id } = linked["staff-only"]!;
-      const user = { id: "key-owner" };
-      const { items } = await runWithCallerScope(KEY, () =>
-        t.nextly.find({
-          collection,
-          where: { id: { equals: id } },
-          user,
-          overrideAccess: false,
-        })
-      );
-      expect(items).toHaveLength(1);
+      const asked = { user: { id: "key-owner" }, overrideAccess: false };
+      for (const name of ["public", "staff-only", "name withheld"]) {
+        const { collection, id } = linked[name]!;
+        const { items } = await runWithCallerScope(KEY, () =>
+          t.nextly.find({ collection, where: { id: { equals: id } }, ...asked })
+        );
+        expect(items, collection).toHaveLength(1);
+      }
+      // A read of accounts takes its key from the call.
+      const accounts = await t.nextly.users.find({ ...asked, actor: KEY });
+      expect(accounts.items.length).toBeGreaterThan(0);
     });
   }
 );
