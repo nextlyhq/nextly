@@ -245,7 +245,12 @@ describe.each(LOCK_DIALECTS)("the deletion facts read on %s", dialect => {
         dropColumn
       );
       expect(fileDeletions(dropColumn, dialect, ddlFacts)).toEqual([
-        { kind: "column", table: triggered, column: `${P}_gone` },
+        {
+          kind: "column",
+          table: triggered,
+          column: `${P}_gone`,
+          dropped: true,
+        },
       ]);
     }
     const rowFacts = await readDeletionFacts(
@@ -306,7 +311,9 @@ describe.each(LOCK_DIALECTS)("the deletion facts read on %s", dialect => {
             dialect,
             await readDeletionFacts(adapter.getDrizzle(), dialect, drop)
           )
-        ).toEqual([{ kind: "column", table: checked, column: "id" }]);
+        ).toEqual([
+          { kind: "column", table: checked, column: "id", dropped: true },
+        ]);
         // An extension's function is the database's own, never a user's.
         const calls = await readDeletionFacts(adapter.getDrizzle(), dialect, [
           "SELECT uuid_generate_v4()",
@@ -581,7 +588,7 @@ describe.each(LOCK_DIALECTS)("the deletion facts read on %s", dialect => {
       missingTriggers,
       ...(dialect === "postgresql" ? [{ kind: "rows", table: keeper }] : []),
       ...(dialect === "sqlite"
-        ? [{ kind: "column", table: posts, column: "body" }]
+        ? [{ kind: "column", table: posts, column: "body", dropped: true }]
         : []),
     ]);
   }, 120_000);

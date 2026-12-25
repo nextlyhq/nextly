@@ -154,7 +154,7 @@ describe("a held removal its guarded value refuses", () => {
         draft,
         replaces: { rows: [heldRow] },
         live: { rows: [a] },
-        putBack: new Set(["a"]),
+        putBack: { ids: new Set(["a"]), inline: new Map() },
         names: ["rows"],
         fields: listFields,
         fieldGroupFields: new Map([["quote", quoteFields]]),

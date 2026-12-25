@@ -8,6 +8,7 @@
 import { describe, it, expect } from "vitest";
 
 import type { FieldConfig } from "../../../collections/fields/types";
+import { UNPLACED } from "../../i18n/shared-structure";
 import {
   buildRestorePayload,
   restoreLocaleIsUnknown,
@@ -403,6 +404,27 @@ describe("buildRestorePayload — layered schemas", () => {
 
     expect(payload).toEqual({});
     expect(droppedFields).toEqual(["auth"]);
+  });
+
+  it("names a block whose text holds something told apart, never the key it is under", () => {
+    const { payload, droppedFields } = buildRestorePayload(
+      { lead: { words: "w", [UNPLACED]: { note: "n" } } },
+      [
+        { name: "lead", type: "component", component: "banner" },
+      ] as FieldConfig[],
+      {
+        ...ctx,
+        componentSchemas: componentSchemasOf({
+          banner: [
+            { name: "words", type: "text" },
+            { name: "note", type: "text" },
+          ] as FieldConfig[],
+        }),
+      }
+    );
+
+    expect(payload).toEqual({ lead: { words: "w" } });
+    expect(droppedFields).toEqual(["lead"]);
   });
 
   it("emits the RESOLVED type, not whichever discriminator the loop saw last", () => {

@@ -129,6 +129,7 @@ import { previewDesiredSchema } from "../../../domains/schema/pipeline/preview";
 import { translatePipelinePreviewToLegacy } from "../../../domains/schema/legacy-preview/translate";
 import { readRemovedFromCodeStates } from "../../../domains/dynamic-collections/services/removed-from-code-state";
 import { publishDeclaredEntities } from "../../../domains/dynamic-collections/services/removed-from-code-writes";
+import { COLLECTION_DELETE_LIMIT } from "../../../domains/collections/collection-delete-limit";
 import { dispatchCollections } from "../collection-dispatcher";
 // Not mocked: the i18n enable guard reads the app config off the real
 // container, so these tests register one rather than stubbing the guard.
@@ -568,6 +569,47 @@ describe("dispatchCollections, mutations (respondMutation)", () => {
       message: "Collection deleted successfully",
       item: fakeCollection,
     });
+  });
+
+  // The admin's collections list stops a selection at the same constant, so
+  // the two cannot disagree: this pins the server side of it.
+  it("deletes up to COLLECTION_DELETE_LIMIT collections together, and refuses one more", async () => {
+    const slugs = (count: number) =>
+      Array.from({ length: count }, (_, index) => `c${String(index)}`);
+    const deleteCollection = vi.fn().mockResolvedValue({
+      success: true,
+      statusCode: 200,
+      message: "Collections deleted.",
+      data: { slug: "posts" },
+    });
+    const container = makeContainer({ deleteCollection });
+
+    await dispatchCollections(
+      container,
+      "deleteCollection",
+      {
+        collectionName: "posts",
+        together: slugs(COLLECTION_DELETE_LIMIT).join(","),
+      },
+      undefined
+    );
+    expect(deleteCollection).toHaveBeenCalledTimes(1);
+    expect(deleteCollection.mock.calls[0]?.[0]).toMatchObject({
+      together: slugs(COLLECTION_DELETE_LIMIT),
+    });
+
+    await expect(
+      dispatchCollections(
+        container,
+        "deleteCollection",
+        {
+          collectionName: "posts",
+          together: slugs(COLLECTION_DELETE_LIMIT + 1).join(","),
+        },
+        undefined
+      )
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    expect(deleteCollection).toHaveBeenCalledTimes(1);
   });
 
   it("createEntry returns { message, item } body and 201 status", async () => {

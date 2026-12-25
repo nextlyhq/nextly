@@ -1499,9 +1499,11 @@ describe("draft/published split — promote on publish (integration)", () => {
     const issues = (
       res as { publicData?: { errors?: Array<{ path: string }> } }
     ).publicData?.errors;
-    // The caller owns `label`, so that one is theirs to lose. `tagline` is the
-    // pending change's and is what refuses the publish.
-    expect(issues?.map(i => i.path)).toEqual(["promo.tagline"]);
+    // A save over a held change is judged on that change, so the caller's own
+    // promo is refused against the pending change's `approved: "no"` and never
+    // stands in for the pending change's: both of the pending change's promo
+    // values refuse the publish.
+    expect(issues?.map(i => i.path)).toEqual(["promo.label", "promo.tagline"]);
 
     const pending = await handle.adapter.select<{
       entryId?: unknown;
@@ -1574,10 +1576,11 @@ describe("draft/published split — promote on publish (integration)", () => {
       { approved: "no", promo: { label: "draft" }, _overwrite: true }
     );
 
-    // A non-override editor publishes, carrying a new promo but NOT `approved`: the
-    // caller-payload gate allows promo (approved absent), but the merged document
-    // carries the draft's `approved: "no"`, so the extracted component must be
-    // re-denied against that final value and NOT promoted.
+    // A non-override editor publishes, carrying a new promo but NOT `approved`.
+    // The save is judged on the held change it publishes, whose `approved: "no"`
+    // denies promo: the caller's promo is refused there, and the pending change's
+    // own promo is then refused as the publish judges what it puts live. Nothing
+    // of either is promoted, and the pending change is kept.
     const res = await entries.updateEntry(
       {
         collectionName: COLLECTION,
@@ -1587,14 +1590,19 @@ describe("draft/published split — promote on publish (integration)", () => {
       },
       { status: "published", promo: { label: "caller" }, _overwrite: true }
     );
-    expect(res.success).toBe(true);
+    expect(res.success).toBe(false);
+    expect(
+      (
+        res as { publicData?: { errors?: Array<{ path: string }> } }
+      ).publicData?.errors?.map(i => i.path)
+    ).toEqual(["promo.label"]);
 
     const readBack = await entries.getEntry({
       collectionName: COLLECTION,
       entryId: id,
       overrideAccess: true,
     });
-    expect((readBack.data as { approved?: string }).approved).toBe("no");
+    expect((readBack.data as { approved?: string }).approved).toBe("yes");
     const promo = (readBack.data as { promo?: { label?: string } }).promo;
     expect(promo?.label).toBe("live");
   });

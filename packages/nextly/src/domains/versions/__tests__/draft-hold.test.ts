@@ -35,6 +35,7 @@ describe("resolveDraftHold", () => {
       draftLocale: null,
       eligible: true,
       refusesSharedEdit: false,
+      sharedEditIsItsOwn: false,
     });
   });
 
@@ -74,6 +75,7 @@ describe("resolveDraftHold", () => {
       draftLocale: "es",
       eligible: true,
       refusesSharedEdit: false,
+      sharedEditIsItsOwn: false,
     });
   });
 
@@ -91,6 +93,7 @@ describe("resolveDraftHold", () => {
       draftLocale: null,
       eligible: true,
       refusesSharedEdit: false,
+      sharedEditIsItsOwn: false,
     });
   });
 
@@ -103,6 +106,7 @@ describe("resolveDraftHold", () => {
       draftLocale: null,
       eligible: true,
       refusesSharedEdit: false,
+      sharedEditIsItsOwn: false,
     });
   });
 
@@ -253,6 +257,30 @@ describe("resolveDraftHold refusing a shared change that cannot wait", () => {
       eligible: true,
       refusesSharedEdit: false,
     });
+  });
+
+  it("refuses nothing on a site with one language, unless the document can hold a draft", () => {
+    const alone = { ...localized(), oneLanguage: true };
+    expect(
+      resolveDraftHold({ ...alone, draftsVersioningEnabled: false })
+    ).toMatchObject({
+      hold: false,
+      refusesSharedEdit: false,
+      sharedEditIsItsOwn: true,
+    });
+    // A document that can hold one is judged as it is with several languages.
+    expect(resolveDraftHold(alone)).toEqual(resolveDraftHold(localized()));
+    expect(resolveDraftHold(alone).sharedEditIsItsOwn).toBe(false);
+    // Several languages, or a caller that does not say how many: refused.
+    for (const oneLanguage of [false, undefined]) {
+      expect(
+        resolveDraftHold({
+          ...localized(),
+          oneLanguage,
+          draftsVersioningEnabled: false,
+        })
+      ).toMatchObject({ refusesSharedEdit: true, sharedEditIsItsOwn: false });
+    }
   });
 
   it("refuses nothing where no publish could take the change, or nothing shared changes", () => {

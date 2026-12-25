@@ -93,6 +93,7 @@ import {
   firstReadableWithin,
   REMOVAL_COUNT_MS,
   refuseStoredUses,
+  stoppedByIfGiven,
   storedUsesOf,
   type StillUsed,
   type StoredDocuments,
@@ -513,7 +514,10 @@ export async function refuseVariablesInUse(
   // asks it again under the lock.
   await refuseStoredUses(
     ids,
-    { ...sources.stillUsed, uses: () => sources.stillUsed.uses(asked.keys) },
+    {
+      ...sources.stillUsed,
+      uses: (_ids, signal) => sources.stillUsed.uses(asked.keys, signal),
+    },
     "variableIds"
   );
 }
@@ -1199,9 +1203,11 @@ export function variableRemovalChecks(
   const stillUsed: StillUsedVariables = {
     // Asked by usage key (`variablesAsked`), each document read for the keys
     // the index records it under, so the two cannot disagree.
-    uses: async keys =>
-      storedUsesOf(keys, await args.documents(), stored =>
-        usageKeysOf(tokenUsageOf(stored, args.limits))
+    uses: async (keys, signal) =>
+      storedUsesOf(
+        keys,
+        stoppedByIfGiven(await args.documents(), signal),
+        stored => usageKeysOf(tokenUsageOf(stored, args.limits))
       ),
     ...(args.firstReadable === undefined
       ? {}

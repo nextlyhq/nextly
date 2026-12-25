@@ -119,7 +119,7 @@ describe("fieldRestoreOf", () => {
       label: "Secret",
       chosen: false,
       disabled: "hidden",
-      reason: "Hidden: you can't read this field",
+      reason: "Hidden: you can't see this field in this version",
       replacesUnsaved: false,
       shared: false,
     };

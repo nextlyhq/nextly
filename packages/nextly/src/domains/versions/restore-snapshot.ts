@@ -29,6 +29,7 @@ import {
   readFieldGroupType,
 } from "../field-groups/storage/field-group-type-key";
 import { isFieldLocalized } from "../i18n/classify-fields";
+import { UNPLACED } from "../i18n/shared-structure";
 
 /**
  * Columns a restore must never carry back.
@@ -468,7 +469,8 @@ function pruneContainerValue(
 
     const field = known.get(key);
     if (!field) {
-      removed.push(`${path}.${key}`);
+      // What a block's text tells apart is named by the block, never by the key it is under.
+      removed.push(key === UNPLACED ? path : `${path}.${key}`);
       continue;
     }
 

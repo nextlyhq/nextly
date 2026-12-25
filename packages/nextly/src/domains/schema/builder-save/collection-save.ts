@@ -3562,6 +3562,9 @@ async function generateFor(
       Promise.resolve(renamesOf(candidates, args.save.renamedFields ?? [])),
     // Every file's deletions, in run order, judged before any is written: a column or table the
     // save removes takes with it no element another owner built there (`removed-elements.ts`).
+    // An index of a plugin no longer in the configuration that stands on a removed column alone goes
+    // with it (`removed-elements.ts`), dropped first where the history does not hold it
+    // (`going-index-drops.ts`); the save's own review asked about the column.
     judgeDeletions: deletions =>
       refuseRemovingOthersElements({
         deletions,
