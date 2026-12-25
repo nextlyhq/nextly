@@ -1308,7 +1308,19 @@ async function newestHistoryVersion(args: {
     }
   }
   const { getService } = await import("../../di");
-  const versions = await getService("versionsService").listPartVersions({
+  // Read where the caller's reads run: inside a transaction that routes them
+  // (a plugin's `ctx.db.transaction`), on its connection, as the pooled
+  // service would otherwise wait for the connection the transaction holds.
+  const { adapterForReads, readsOnTransaction } = await import(
+    "../../shared/lib/read-transaction-scope"
+  );
+  const routed = adapterForReads(getService("adapter"));
+  const { VersionsService } = await import("./versions-service");
+  const versions = await (
+    readsOnTransaction(routed)
+      ? new VersionsService(routed)
+      : getService("versionsService")
+  ).listPartVersions({
     scopeKind: args.scopeKind,
     scopeSlug: args.slug,
     entryId: args.id,

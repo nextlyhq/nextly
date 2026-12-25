@@ -781,3 +781,104 @@ describe("the RBAC epoch answers for the install", () => {
     expect(stampIsCurrent(":0")).toBe(false);
   });
 });
+
+/**
+ * A core transaction the calling flow holds, whose epoch bump fails: the transaction's statements
+ * write nothing to the shared row, as when its lock is held past the transaction's bound, while
+ * the pool, which another request reads through, holds the row as `shared` says. What the
+ * transaction holds for after its commit runs only when the case commits it.
+ */
+function coreTransactionWhoseBumpFails(shared: Row) {
+  const pool = countingAdapter(shared);
+  const flow = { open: false };
+  const held: (() => unknown)[] = [];
+  const adapter = {
+    ...pool,
+    transactionOpenInFlow: () => flow.open,
+    transaction: <T>(work: (tx: unknown) => Promise<T>) =>
+      work({
+        getDrizzle: () => ({
+          insert: () => {
+            throw new Error("Lock wait timeout exceeded");
+          },
+        }),
+      }),
+    afterCommit: (effect: () => unknown) => {
+      held.push(effect);
+      return Promise.resolve();
+    },
+  };
+  return {
+    adapter,
+    open() {
+      flow.open = true;
+    },
+    /** Another request's turn: its flow holds no transaction. */
+    elsewhere() {
+      flow.open = false;
+    },
+    async commit() {
+      flow.open = false;
+      for (const effect of held.splice(0)) await effect();
+    },
+    rollBack() {
+      flow.open = false;
+      held.length = 0;
+    },
+  };
+}
+
+/**
+ * A bump a core transaction could not write is owed to its commit, not to the process: published
+ * once the change commits, never by another request's refresh while the change is uncommitted
+ * (another instance would then cache the old grants under the moved epoch, and the commit would
+ * publish nothing more), and never at all when the change rolls back.
+ */
+describe("a bump a core transaction could not write", () => {
+  beforeEach(() => {
+    resetEpochForTests();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    resetEpochForTests();
+  });
+
+  it("is published once the transaction commits, and not by another request before it", async () => {
+    const shared = { revision: 0, generation: "g" };
+    const store = coreTransactionWhoseBumpFails(shared);
+    install(store.adapter);
+    await refreshEpoch();
+
+    store.open();
+    await bumpEpoch();
+    // The bump failed on the transaction: the row has not moved.
+    expect(shared.revision).toBe(0);
+    // Another request refreshes while the change is still uncommitted.
+    store.elsewhere();
+    vi.advanceTimersByTime(EPOCH_TTL_MS + 1);
+    await refreshEpoch();
+    expect(shared.revision).toBe(0);
+
+    await store.commit();
+    expect(shared.revision).toBe(1);
+    expect(epochIsTrustworthy()).toBe(true);
+  });
+
+  it("is never published when the transaction rolls back", async () => {
+    const shared = { revision: 0, generation: "g" };
+    const store = coreTransactionWhoseBumpFails(shared);
+    install(store.adapter);
+    await refreshEpoch();
+
+    store.open();
+    await bumpEpoch();
+    store.rollBack();
+    vi.advanceTimersByTime(EPOCH_TTL_MS + 1);
+    await refreshEpoch();
+
+    expect(shared.revision).toBe(0);
+    expect(epochIsTrustworthy()).toBe(true);
+  });
+});

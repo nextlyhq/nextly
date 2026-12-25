@@ -41,10 +41,16 @@ import { randomUUID } from "node:crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { eq, sql } from "drizzle-orm";
 
+import { onFlowTransactionPart } from "../../database/flow-transaction-part";
 import { container } from "../../di/container";
 import { getAuthLogger } from "../../lib/logger";
 import { RBAC_EPOCH_ROW_ID, rbacEpochTables } from "../../schemas/rbac-epoch";
 import { coalesce } from "../../shared/lib/coalesce";
+import {
+  readsRoutedOn,
+  transactionOpenOn,
+} from "../../shared/lib/read-transaction-scope";
+import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 
 /**
  * How long a read of the shared counter is reused.
@@ -243,6 +249,22 @@ function adapter(): DrizzleAdapter {
   return container.get<DrizzleAdapter>("adapter");
 }
 
+/**
+ * Whether the calling flow is inside a transaction on the adapter. An adapter
+ * that can't say (a stand-in with only the query surface) is taken as not.
+ */
+function inTransaction(): boolean {
+  return transactionOpenOn(adapter);
+}
+
+/**
+ * Whether the calling flow's reads are routed to a transaction it holds
+ * (`readsRoutedOn`, as a plugin's `ctx.db.transaction` routes them).
+ */
+function readsRouted(): boolean {
+  return readsRoutedOn(adapter);
+}
+
 function executor(): EpochExecutor {
   return adapter().getDrizzle();
 }
@@ -343,6 +365,10 @@ export function epochIsTrustworthy(): boolean {
  * own freshness window.
  */
 export function stampIsCurrent(stamp: string): boolean {
+  // Nothing is current while reads are routed to a transaction: what a cache
+  // tier would read there is that transaction's view, uncommitted or (on
+  // MySQL) an old snapshot, and must neither be served nor kept for anyone.
+  if (readsRouted()) return false;
   // Nothing is current while a retirement is running. The caches it is emptying
   // are not all empty yet and the epoch has not moved, so the comparison below
   // would compare two values that have not changed since the answer was
@@ -382,7 +408,26 @@ export async function refreshEpoch(options?: {
   force?: boolean;
 }): Promise<string> {
   const force = options?.force === true;
+  // While reads are routed to a transaction, the stamp answered is one no
+  // later comparison matches, so anything a cache tier keeps under it is
+  // never served (`stampIsCurrent` refuses meanwhile too). A forced read
+  // still waits for the commit, below.
+  if (readsRouted()) {
+    if (force) void afterCommit(adapter(), () => refreshEpoch({ force: true }));
+    return `routed:${randomUUID()}`;
+  }
   if (!force && Date.now() - state.readAt < EPOCH_TTL_MS) return currentEpoch();
+  // Inside a transaction the calling flow holds, the shared row is never read:
+  // it is a counter every instance reads, so it is read on the pool, never
+  // from one transaction's view, and a pool of one connection would make the
+  // read wait for the connection the transaction holds. An ordinary refresh
+  // answers from this process's copy (no older than the interval plus the
+  // transaction's length); a forced one is made once the transaction commits,
+  // and not at all if it rolls back.
+  if (inTransaction()) {
+    if (force) void afterCommit(adapter(), () => refreshEpoch({ force: true }));
+    return currentEpoch();
+  }
 
   // Joining a read already running is honest for an ordinary caller: it asked
   // for a value no older than the interval, and that read will supply one.
@@ -561,9 +606,12 @@ async function selectSharedRow(): Promise<EpochRow[]> {
  * statement rather than a second one — so seeding an empty store cannot drift
  * from bumping a live one.
  */
-async function raiseSharedRevision(by: number): Promise<void> {
+async function raiseSharedRevision(
+  by: number,
+  on: EpochExecutor = executor()
+): Promise<void> {
   const table = epochTable();
-  const insert = executor().insert(table).values({
+  const insert = on.insert(table).values({
     id: RBAC_EPOCH_ROW_ID,
     revision: by,
     // Only ever written when the row is CREATED; the conflict branch below
@@ -622,6 +670,46 @@ async function persistPendingBumps(): Promise<void> {
  * cache until the shared row accepts it.
  */
 export async function bumpEpoch(): Promise<string> {
+  if (inTransaction()) {
+    // Until this process reads the row back, it trusts no cached answer
+    // (`epochIsTrustworthy`), as after any write it hasn't read back.
+    state.observed = false;
+    // A plugin's transaction, whose reads run on it (`readsRoutedOn`): the
+    // bump is made once it commits, and not at all if it rolls back. The
+    // install-wide row is not written, nor its lock held, for the length of a
+    // transaction a plugin holds; on a pool of one the write would also need
+    // the connection it holds. So is a store whose row could not be written
+    // (`degraded`), where the write would fail the change it belongs to.
+    if (readsRouted() || state.degraded) {
+      void afterCommit(adapter(), () => bumpEpoch());
+      return refreshEpoch();
+    }
+    // A core transaction: the bump is written on it, with the change it
+    // invalidates for, so both commit or roll back together. Made after the
+    // commit instead, a process stopped between the two would lose it, and
+    // every instance would keep serving answers the change made stale. The
+    // row's lock is held to the end of the core transaction, which is short.
+    // Written as a part that can fail alone (`onFlowTransactionPart`): a bump
+    // that fails (the row's lock held past the bound, a store not yet known
+    // degraded) neither fails the change nor goes unmade. It is made once the
+    // transaction commits, as a plugin transaction's bump is, so other
+    // instances learn of the change right after the commit, and not at all if
+    // it rolls back. It is not owed to the process meanwhile: another
+    // request's read would then publish it (`persistPendingBumps`) before the
+    // change commits, and another instance could cache the old answers under
+    // the moved epoch, with nothing left to move it again once the change
+    // commits. The bump made after the commit is owed, as any bump outside a
+    // transaction is, only if it fails too. On MySQL a deadlock ends the whole
+    // transaction, the change with it, and is thrown.
+    const bumped = await onFlowTransactionPart(adapter(), tx =>
+      raiseSharedRevision(1, tx.getDrizzle<EpochExecutor>())
+    );
+    if (!bumped.ok) {
+      void afterCommit(adapter(), () => bumpEpoch());
+      return refreshEpoch();
+    }
+    return refreshEpoch({ force: true });
+  }
   state.pendingBumps += 1;
   return refreshEpoch({ force: true });
 }
