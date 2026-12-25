@@ -158,6 +158,29 @@ describe("what consent leads with", () => {
     });
   });
 
+  it.each([
+    "https://localhost:3000/cb",
+    "https://app.localhost/cb",
+    "https://127.0.0.1/cb",
+    "https://127.0.0.2:8443/cb",
+    "https://[::1]/cb",
+    "https://[::ffff:7f00:1]/cb",
+  ])("flags %s, https on this computer, as a return to this computer", uri => {
+    const app: KnownApp = { ...documentApp, redirectUris: [uri] };
+    expect(consentFacts(app, uri)).toMatchObject({
+      returnsToThisComputer: true,
+    });
+  });
+
+  it.each(["https://app.chat.example.co.uk/api/mcp/auth_callback"])(
+    "does not flag %s, a host elsewhere",
+    uri => {
+      expect(consentFacts(documentApp, uri)).toMatchObject({
+        returnsToThisComputer: false,
+      });
+    }
+  );
+
   it("builds nothing for an address the app may not return to", () => {
     expect(consentFacts(documentApp, "https://evil.example.com/cb")).toBeNull();
   });

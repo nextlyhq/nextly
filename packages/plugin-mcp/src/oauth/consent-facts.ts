@@ -91,6 +91,8 @@ export function consentFacts(
     returnsTo,
     domainsDiffer:
       publishedBy !== null && publishedBy.domain !== returnsTo.domain,
-    returnsToThisComputer: target.loopback,
+    // By the host, whatever the scheme: https to this computer goes to
+    // whatever listens there just as http does.
+    returnsToThisComputer: target.thisComputer,
   };
 }

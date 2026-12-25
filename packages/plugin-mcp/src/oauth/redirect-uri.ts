@@ -40,6 +40,22 @@ const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set([
   "localhost",
 ]);
 
+/**
+ * Whether `hostname`, as the URL standard writes it, is this computer, by any
+ * scheme: `localhost` or a name under it, an IPv4 address in 127.0.0.0/8,
+ * `[::1]`, or an IPv4 loopback address written as IPv6
+ * (`[::ffff:7f00:1]`, which is how the standard writes `::ffff:127.0.0.1`).
+ */
+function isThisComputer(hostname: string): boolean {
+  return (
+    hostname === "localhost" ||
+    hostname.endsWith(".localhost") ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
+    hostname === "[::1]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(hostname)
+  );
+}
+
 /** Why a redirect address was refused. */
 export type RedirectUriRefusal =
   | "missing"
@@ -79,8 +95,13 @@ export type RedirectUriReading =
       /** The host and port, as a person reads where the address goes. */
       readonly host: string;
       readonly hostname: string;
-      /** Whether it returns to this computer over http. */
+      /**
+       * Whether it returns to this computer over http, the one form whose
+       * port is not compared.
+       */
       readonly loopback: boolean;
+      /** Whether it returns to this computer, by http or https. */
+      readonly thisComputer: boolean;
     }
   | { readonly ok: false; readonly reason: RedirectUriRefusal };
 
@@ -115,6 +136,7 @@ export function readRedirectUri(uri: string): RedirectUriReading {
     host: url.host,
     hostname: url.hostname,
     loopback,
+    thisComputer: isThisComputer(url.hostname),
   };
 }
 
