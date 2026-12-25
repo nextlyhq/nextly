@@ -378,6 +378,33 @@ describe.each(getConfiguredTestDialects())(
       expect(fetcher).toHaveBeenCalledTimes(30);
     });
 
+    it("fetches nothing when no limiter is lent", async () => {
+      const ctx = await boot();
+      const fetcher = fetcherOfDocuments();
+      const withoutLimiter: PluginContext = { ...ctx, limits: undefined };
+      expect(
+        await resolveClient(deps(withoutLimiter, fetcher), CLIENT_ID, person)
+      ).toMatchObject({ ok: false, temporary: true, reason: "limited" });
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(await rows(ctx)).toEqual([]);
+    });
+
+    it("fetches nothing when the limit store does not answer", async () => {
+      const ctx = await boot();
+      const fetcher = fetcherOfDocuments();
+      const limits = ctx.limits;
+      if (limits === undefined) throw new Error("the plugin has no limiter");
+      const silentStore: PluginContext = {
+        ...ctx,
+        limits: { ...limits, reserve: async () => ({ status: "unavailable" }) },
+      };
+      expect(
+        await resolveClient(deps(silentStore, fetcher), CLIENT_ID, person)
+      ).toMatchObject({ ok: false, temporary: true, reason: "limited" });
+      expect(fetcher).not.toHaveBeenCalled();
+      expect(await rows(ctx)).toEqual([]);
+    });
+
     it("resolves an app added by hand without fetching, and refuses it once removed", async () => {
       const ctx = await boot();
       const { app } = await addAppByHand(ctx, {

@@ -464,16 +464,36 @@ describe.each(getConfiguredTestDialects())(
       expect(await ctx.db.select(apps).all()).toEqual([]);
     });
 
+    /** An app the owner adds, for a case that tries to remove it. */
+    async function anAppToRemove(handlers: Handlers, owner: Credential) {
+      const made = await add(handlers, owner, {
+        name: "App To Keep",
+        redirectUris: ["http://localhost:7001/cb"],
+      });
+      expect(made.status).toBe(201);
+      return (made.json.item as { id: string }).id;
+    }
+
+    /** Whether the app with `id` is still live: not removed. */
+    async function stillLive(ctx: PluginContext, id: string) {
+      const rows = await ctx.db.select(apps).all();
+      return rows.some(row => row.id === id && row.removedAt === null);
+    }
+
     it("refuses anyone not signed in", async () => {
-      const { handlers } = await boot();
+      const { ctx, handlers, owner } = await boot();
+      const id = await anAppToRemove(handlers, owner);
       expect((await list(handlers, {})).status).toBe(401);
       expect((await add(handlers, { origin: ORIGIN }, GEMINI)).status).toBe(
         401
       );
+      expect((await remove(handlers, { origin: ORIGIN }, id)).status).toBe(401);
+      expect(await stillLive(ctx, id)).toBe(true);
     });
 
     it("refuses a signed-in person without manage-ai-access", async () => {
-      const { handle, ctx, handlers } = await boot();
+      const { handle, ctx, handlers, owner } = await boot();
+      const id = await anAppToRemove(handlers, owner);
       const user = await handle.nextly.users.create({
         email: "editor@example.com",
         password: "Password123!",
@@ -490,7 +510,9 @@ describe.each(getConfiguredTestDialects())(
 
       expect((await list(handlers, editor)).status).toBe(403);
       expect((await add(handlers, editor, GEMINI)).status).toBe(403);
-      expect(await ctx.db.select(apps).all()).toEqual([]);
+      expect((await remove(handlers, editor, id)).status).toBe(403);
+      expect(await stillLive(ctx, id)).toBe(true);
+      expect(await ctx.db.select(apps).all()).toHaveLength(1);
     });
 
     it("refuses an API key, even one holding manage-ai-access", async () => {
@@ -509,6 +531,15 @@ describe.each(getConfiguredTestDialects())(
 
       // The control: the same request from a signed-in person is served.
       expect((await add(handlers, owner, GEMINI)).status).toBe(201);
+
+      // Nor may the key remove an app.
+      const id = await anAppToRemove(handlers, owner);
+      const removing = await remove(handlers, bearer(key), id);
+      expect(removing.status).toBe(403);
+      expect(removing.json).toMatchObject({
+        error: { message: "Only a signed-in person can manage AI apps." },
+      });
+      expect(await stillLive(ctx, id)).toBe(true);
     });
 
     it("refuses a write from a session that sent no CSRF token", async () => {
@@ -516,6 +547,12 @@ describe.each(getConfiguredTestDialects())(
       const withoutToken = { cookie: owner.cookie ?? "", origin: ORIGIN };
       expect((await add(handlers, withoutToken, GEMINI)).status).toBe(403);
       expect(await ctx.db.select(apps).all()).toEqual([]);
+
+      const id = await anAppToRemove(handlers, owner);
+      expect((await remove(handlers, withoutToken, id)).status).toBe(403);
+      expect(await stillLive(ctx, id)).toBe(true);
+      // The control: with the token, the same removal is served.
+      expect((await remove(handlers, owner, id)).status).toBe(200);
     });
   }
 );
