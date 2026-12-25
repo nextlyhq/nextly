@@ -9,12 +9,17 @@
  */
 
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { useState } from "react";
 
 import { waitingForWords } from "@admin/components/features/entries/review/review-words";
 import type { StagedPart } from "@admin/components/features/entries/review/StageShape";
-import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
-import { useEverySingle } from "@admin/hooks/queries/useSingles";
+import {
+  contentTypeKey,
+  useContentTypeLabels,
+} from "@admin/hooks/queries/useContentTypeLabels";
+import {
+  type PagedRows,
+  usePageCursors,
+} from "@admin/hooks/queries/usePageCursors";
 import {
   useWorkflowEntities,
   workflowMayHold,
@@ -94,7 +99,7 @@ function waitingRow(
   labels: ReadonlyMap<string, string>
 ): WaitingRow {
   const { scopeKind, scopeSlug, entryId } = item.document;
-  const label = labels.get(`${scopeKind}:${scopeSlug}`) ?? scopeSlug;
+  const label = labels.get(contentTypeKey(scopeKind, scopeSlug)) ?? scopeSlug;
   return {
     key: `${scopeKind}:${scopeSlug}:${entryId}:${item.part ?? "-"}`,
     title: item.title ?? "Untitled",
@@ -143,21 +148,13 @@ export function useWaitingForMe({
 }: {
   page: number;
   limit: number;
-}): {
-  rows: WaitingRow[];
+}): PagedRows<WaitingRow> & {
   total: number;
   totalCapped: boolean;
-  /** Whether a next or an earlier page exists, as the list read says. */
-  hasNext: boolean;
-  hasPrev: boolean;
-  isLoading: boolean;
-  /** Why the list could not be read, once its retries are spent; null while it is read or was. */
-  error: Error | null;
 } {
-  // Where each page starts, as the page before handed it back: page 2's from page 1's read, and
-  // on. A page whose start is not known yet (none walked to it) is read by its number.
-  const [cursors, setCursors] = useState<Readonly<Record<number, string>>>({});
-  const before = page > 1 ? cursors[page] : undefined;
+  // Where each page starts, as the page before handed it back. A page whose start is not known
+  // yet (none walked to it) is read by its number.
+  const { before, recordNext } = usePageCursors(page);
   const query = useQuery({
     queryKey: waitingKeys.page(page, limit, before ?? null),
     queryFn: () =>
@@ -168,10 +165,7 @@ export function useWaitingForMe({
   const meta = query.data?.meta;
   // Each page's read records where the next one starts, as it arrives (adjusted during render, so
   // the Next it enables already knows its cursor).
-  const nextBefore = meta?.nextBefore;
-  if (nextBefore !== undefined && cursors[page + 1] !== nextBefore) {
-    setCursors(known => ({ ...known, [page + 1]: nextBefore }));
-  }
+  recordNext(meta?.nextBefore);
   // The list's total, as its first page counts it: a read by cursor counts only its own window.
   // On a page read by cursor, the first page's own query (one cache entry with page 1's) is what
   // counts, so a refetch on focus or after a move refreshes the count with the rows.
@@ -181,21 +175,8 @@ export function useWaitingForMe({
     enabled: before !== undefined,
   });
   const counted = before === undefined ? meta : counting.data?.meta;
-  const collections = useEveryNavCollection();
-  const singles = useEverySingle();
-  const labels = new Map<string, string>([
-    // A collection by its name as the sidebar shows it: the plural label, which names the list.
-    ...(collections.data ?? []).map(
-      each =>
-        [
-          `collection:${each.name}`,
-          each.labels?.plural || each.label || each.name,
-        ] as [string, string]
-    ),
-    ...(singles.data ?? []).map(
-      each => [`single:${each.slug}`, each.label] as [string, string]
-    ),
-  ]);
+  // Each type by the name the sidebar shows for it.
+  const labels = useContentTypeLabels();
   return {
     rows: (query.data?.items ?? []).map(item => waitingRow(item, labels)),
     total: counted?.total ?? 0,
@@ -206,4 +187,32 @@ export function useWaitingForMe({
     isLoading: query.isLoading,
     error: query.error ?? null,
   };
+}
+
+/**
+ * How many parts wait for the reader now, for the Content panel's Waiting for my review row: the
+ * waiting list's own total, read from its first page of one row, so the number and the list are
+ * the same count. `atLeast` where the list counted only so far ("1000+"); `count` is null until it
+ * is known or where it could not be read, and no number is drawn then.
+ *
+ * Kept under the waiting list's root, so a move that refreshes the list refreshes it too. Many rows
+ * of the panel are drawn while it is read, so a read that failed is not asked again as each one
+ * mounts (`retryOnMount: false`) and is asked once more at most.
+ */
+export function useWaitingCount({ enabled }: { enabled: boolean }): {
+  count: number | null;
+  atLeast: boolean;
+} {
+  const query = useQuery({
+    queryKey: waitingKeys.page(1, 1, null),
+    queryFn: () => fetchWaitingForMe({ page: 1, limit: 1 }),
+    enabled,
+    staleTime: 60 * 1000,
+    retry: 1,
+    retryOnMount: false,
+  });
+  const meta = query.data?.meta;
+  return meta === undefined
+    ? { count: null, atLeast: false }
+    : { count: meta.total, atLeast: meta.totalCapped === true };
 }

@@ -225,6 +225,31 @@ export interface ReleasesTxApi
  * so a list, a count and the limit judged under the release lock cannot come
  * to count different sets.
  */
+/**
+ * Members added after `after` in added order: a later instant, or the same
+ * instant and a later id. Written with the port's own operators, which have
+ * no "greater than": at or after, and not the same.
+ */
+function addedAfter(after: { createdAt: Date; id: string }): ReleasesWhere {
+  return {
+    or: [
+      {
+        and: [
+          { column: "createdAt", op: ">=", value: after.createdAt },
+          { column: "createdAt", op: "!=", value: after.createdAt },
+        ],
+      },
+      {
+        and: [
+          { column: "createdAt", op: "=", value: after.createdAt },
+          { column: "id", op: ">=", value: after.id },
+          { column: "id", op: "!=", value: after.id },
+        ],
+      },
+    ],
+  };
+}
+
 function membersOf(releaseIds: readonly string[]) {
   // Inferred rather than annotated: it is read both through the port and
   // inside a transaction, whose where types differ only in name.
@@ -3377,6 +3402,67 @@ export class ReleasesRepository {
         { column: "createdAt", direction: "asc" },
         { column: "id", direction: "asc" },
       ],
+    });
+  }
+
+  /**
+   * At most `limit` of one release's members, in the order
+   * {@link listMembers} reads them: those added after `after` (an added
+   * instant and an id) when it is given, otherwise from the `offset`-th on.
+   * The bounded read of a release, for a reader that walks it a window at a
+   * time rather than loading every member it holds.
+   */
+  async listMembersWindow(
+    releaseId: string,
+    window: {
+      after?: { createdAt: Date; id: string };
+      offset?: number;
+      limit: number;
+    }
+  ): Promise<ReleaseMemberRow[]> {
+    return this.db.select<ReleaseMemberRow>(MEMBERS, {
+      columns: [...MEMBER_COLUMNS],
+      where: {
+        and: [
+          { column: "releaseId", op: "=", value: releaseId },
+          ...(window.after ? [addedAfter(window.after)] : []),
+        ],
+      },
+      orderBy: [
+        { column: "createdAt", direction: "asc" },
+        { column: "id", direction: "asc" },
+      ],
+      limit: window.limit,
+      ...(window.after === undefined && window.offset
+        ? { offset: window.offset }
+        : {}),
+    });
+  }
+
+  /**
+   * How many of a release's members come at or before `through` in the order
+   * {@link listMembers} reads them: that member's place, counted, without
+   * reading the members.
+   */
+  async countMembersThrough(
+    releaseId: string,
+    through: { createdAt: Date; id: string }
+  ): Promise<number> {
+    const upTo: ReleasesWhere = {
+      or: [
+        { column: "createdAt", op: "<", value: through.createdAt },
+        {
+          and: [
+            { column: "createdAt", op: "=", value: through.createdAt },
+            { column: "id", op: "<=", value: through.id },
+          ],
+        },
+      ],
+    };
+    return this.db.count(MEMBERS, {
+      where: {
+        and: [{ column: "releaseId", op: "=", value: releaseId }, upTo],
+      },
     });
   }
 

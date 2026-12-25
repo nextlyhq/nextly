@@ -78,6 +78,7 @@ export {
   FileAudio, // UploadPreview: audio file icon
   FileImage, // UploadPreview: image file icon
   FileJson, // APIPlayground: empty state icon
+  FilePenLine, // Content panel: the Drafts View
   FileQuestion,
   FileSpreadsheet,
   Feather, // Rail: the Content item

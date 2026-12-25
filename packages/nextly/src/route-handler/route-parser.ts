@@ -319,6 +319,23 @@ export function parseRestRoute(
     };
   }
 
+  // The Content panel's Views (`/content-views/counts` and one page of
+  // `/content-views/{drafts|scheduled|recent}`). Read-only; its handler signs
+  // the person in, and refuses a name that is no View.
+  if (
+    resource === "content-views" &&
+    id &&
+    !subresource &&
+    httpMethod === "GET"
+  ) {
+    return {
+      service: "contentViews",
+      operation: "single",
+      method: "readContentViews",
+      routeParams,
+    };
+  }
+
   // Deleted entries (`/trash`, `/trash/restore`, `/trash/empty`). Its handler
   // authenticates; the trash service decides access.
   if (resource === "trash" && !subresource) {

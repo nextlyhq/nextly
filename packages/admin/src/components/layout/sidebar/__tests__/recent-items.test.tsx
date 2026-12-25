@@ -116,7 +116,7 @@ describe("Recent in the Content panel", () => {
 
     const recent = screen.getByRole("navigation", { name: "Recent" });
     expect(
-      within(recent)
+      within(within(recent).getByRole("list"))
         .getAllByRole("link")
         .map(link => link.textContent)
     ).toEqual(["Spring launch", "Homepage", "About us"]);
@@ -125,11 +125,23 @@ describe("Recent in the Content panel", () => {
     expect(recent.textContent).not.toContain("e-77c1");
   });
 
+  it("ends with Show all, which opens the Recently edited View", () => {
+    render(<RecentItems items={items} isActive={() => false} />);
+
+    const showAll = within(
+      screen.getByRole("navigation", { name: "Recent" })
+    ).getByRole("link", { name: "Show all recently edited" });
+    expect(showAll).toHaveAttribute("href", "/admin/content/recent");
+    expect(showAll).toHaveTextContent("Show all");
+  });
+
   it("opens each item where every other link to it opens", () => {
     render(<RecentItems items={items} isActive={() => false} />);
 
     const links = within(
-      screen.getByRole("navigation", { name: "Recent" })
+      within(screen.getByRole("navigation", { name: "Recent" })).getByRole(
+        "list"
+      )
     ).getAllByRole("link");
     expect(links.map(link => link.getAttribute("href"))).toEqual([
       "/opens/collection/posts/e-3f9a",

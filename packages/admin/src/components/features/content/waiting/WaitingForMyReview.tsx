@@ -8,14 +8,17 @@
  * @module components/features/content/waiting/WaitingForMyReview
  */
 
-import { Button, PageHeader } from "@nextlyhq/ui";
+import { PageHeader } from "@nextlyhq/ui";
 import { useState, type JSX } from "react";
 
+import {
+  DocumentCells,
+  ListPager,
+} from "@admin/components/features/content/list/DocumentListParts";
 import {
   StageShape,
   stageShapeOf,
 } from "@admin/components/features/entries/review/StageShape";
-import { Link } from "@admin/components/ui/link";
 import {
   useWaitingForMe,
   type WaitingRow,
@@ -111,17 +114,11 @@ export function WaitingForMyReview(): JSX.Element {
               <tbody>
                 {rows.map(row => (
                   <tr key={row.key} className="border-t border-border">
-                    <td className="px-3 py-2">
-                      <Link
-                        href={row.href}
-                        className="font-medium text-foreground underline-offset-4 hover:underline"
-                      >
-                        {row.title}
-                      </Link>
-                    </td>
-                    <td className="px-3 py-2 text-muted-foreground">
-                      {row.where}
-                    </td>
+                    <DocumentCells
+                      title={row.title}
+                      href={row.href}
+                      where={row.where}
+                    />
                     <td className="px-3 py-2">
                       <WaitingStage row={row} />
                     </td>
@@ -134,32 +131,13 @@ export function WaitingForMyReview(): JSX.Element {
               </tbody>
             </table>
           </div>
-          {hasPrev || hasNext ? (
-            <nav
-              aria-label="Waiting pages"
-              className="flex items-center justify-between"
-            >
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!hasPrev}
-                onClick={() => setPage(current => Math.max(1, current - 1))}
-              >
-                Previous
-              </Button>
-              <span className="text-sm text-muted-foreground">Page {page}</span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!hasNext}
-                onClick={() => setPage(current => current + 1)}
-              >
-                Next
-              </Button>
-            </nav>
-          ) : null}
+          <ListPager
+            label="Waiting pages"
+            page={page}
+            hasPrev={hasPrev}
+            hasNext={hasNext}
+            onPage={setPage}
+          />
         </>
       )}
     </div>

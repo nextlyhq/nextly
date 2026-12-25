@@ -273,6 +273,7 @@ export function useContentLanding({
   const collectionPins = useSidebarCollectionPins();
   const {
     content,
+    capabilities,
     retry,
     hasPermission,
     hasAnswer: permissionsAnswered,
@@ -311,6 +312,8 @@ export function useContentLanding({
       // The lists are already narrowed to what the reader may read.
       available: { collections: true, singles: true },
       reviewsOffered: reviewsOfferedIn(waiting),
+      // The admin's one releases capability, as the panel offers Scheduled by it.
+      scheduledOffered: capabilities.canViewReleases,
       isPinned: pinnedIn(collectionPins, singles),
       leaving,
       singleHref: singleAddress(addressOf, singles),
