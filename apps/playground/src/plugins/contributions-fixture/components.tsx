@@ -47,19 +47,25 @@ export function FixtureGatedBlock(props: PlaceProps): JSX.Element {
   return <FixtureBlock {...props} gated />;
 }
 
-/** A list column's cell: the row's own title, so a cell drawn without its row shows nothing of it. */
+/**
+ * A list column's cell: the row's own title, so a cell drawn without its row shows nothing of it.
+ * On one line and cut short, as the list draws a title itself: wrapped in a narrow column, a long
+ * title would make every row of the list taller than the outline the list loads with.
+ */
 export function FixtureCell({
   row,
 }: {
   row?: { title?: unknown };
 }): JSX.Element {
+  const title = typeof row?.title === "string" ? row.title : "?";
   return (
     <span
       role="region"
       aria-label="Fixture cell"
-      className="text-sm text-foreground"
+      className="block max-w-[80ch] truncate text-sm text-foreground"
+      title={title}
     >
-      {typeof row?.title === "string" ? row.title : "?"}
+      {title}
     </span>
   );
 }
