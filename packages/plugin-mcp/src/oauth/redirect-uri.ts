@@ -44,16 +44,23 @@ const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set([
 /**
  * Whether `hostname`, as the URL standard writes it, is this computer, by any
  * scheme: `localhost` or a name under it, an IPv4 address in 127.0.0.0/8,
- * `[::1]`, or an IPv4 loopback address written as IPv6
- * (`[::ffff:7f00:1]`, which is how the standard writes `::ffff:127.0.0.1`).
+ * `[::1]`, an IPv4 loopback address written as IPv6 (`[::ffff:7f00:1]`,
+ * which is how the standard writes `::ffff:127.0.0.1`), or the any-address
+ * forms `0.0.0.0` and `[::]`, which common systems connect to this computer.
+ * A final dot names the same host, so one is set aside first; this reading
+ * alone does so, and the port rule and the registrable domain read the host
+ * as written.
  */
 function isThisComputer(hostname: string): boolean {
+  const host = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
   return (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname) ||
-    hostname === "[::1]" ||
-    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(hostname)
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+    host === "[::1]" ||
+    /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host) ||
+    host === "0.0.0.0" ||
+    host === "[::]"
   );
 }
 

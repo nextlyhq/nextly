@@ -24,6 +24,8 @@ describe("a return address", () => {
     // registered domain.
     ["https://127.0.0.1/cb", false],
     ["https://github.io/cb", false],
+    // A final dot on https leaves the address plain https.
+    ["https://app.localhost./cb", false],
   ])("accepts %s (on this computer: %s)", (uri, loopback) => {
     const read = readRedirectUri(uri);
     expect(read).toMatchObject({ ok: true, uri, loopback });
@@ -44,6 +46,8 @@ describe("a return address", () => {
     ["http://app.example/cb", "insecure"],
     ["http://127.0.0.2/cb", "insecure"],
     ["http://localhost.evil.example/cb", "insecure"],
+    // http to this computer is the three names exactly, with no final dot.
+    ["http://localhost./cb", "insecure"],
     ["https://app.example@evil.example/cb", "user-name"],
     ["http://user@127.0.0.1:5000/cb", "user-name"],
     ["https://app.example/cb#done", "fragment"],

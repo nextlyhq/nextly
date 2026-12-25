@@ -169,6 +169,11 @@ describe("what consent leads with", () => {
     "https://127.0.0.2:8443/cb",
     "https://[::1]/cb",
     "https://[::ffff:7f00:1]/cb",
+    // A final dot names the same host, and the any-address forms reach this
+    // computer on common systems.
+    "https://app.localhost./cb",
+    "https://0.0.0.0/cb",
+    "https://[::]/cb",
   ])("flags %s, https on this computer, as a return to this computer", uri => {
     const app: KnownApp = { ...documentApp, redirectUris: [uri] };
     expect(consentFacts(app, uri)).toMatchObject({
@@ -176,14 +181,17 @@ describe("what consent leads with", () => {
     });
   });
 
-  it.each(["https://app.chat.example.co.uk/api/mcp/auth_callback"])(
-    "does not flag %s, a host elsewhere",
-    uri => {
-      expect(consentFacts(documentApp, uri)).toMatchObject({
-        returnsToThisComputer: false,
-      });
-    }
-  );
+  it.each([
+    "https://app.chat.example.co.uk/api/mcp/auth_callback",
+    // Near misses: names that only begin like this computer.
+    "https://localhost.evil.example/cb",
+    "https://127.evil.com/cb",
+  ])("does not flag %s, a host elsewhere", uri => {
+    const app: KnownApp = { ...documentApp, redirectUris: [uri] };
+    expect(consentFacts(app, uri)).toMatchObject({
+      returnsToThisComputer: false,
+    });
+  });
 
   it("builds nothing for a place whose registered domain can't be worked out", () => {
     // A host the address rules refuse, given directly: consent never shows
