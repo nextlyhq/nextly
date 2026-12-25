@@ -9,11 +9,12 @@ The database's existing core tables could not be brought up to date before the s
 
 Core tables are the ones Nextly keeps for itself, and a new version can add tables and columns to them. Before it syncs your schema, `nextly db:sync` adds the ones an existing database lacks, on PostgreSQL, MySQL and SQLite. Where this version changes a column's type or makes it required, it makes that change too. The database refused some of it, so nothing of your schema was synced. The Why line gives the reason and names each table and column.
 
-The usual reason is a database user that may read and write rows but not change tables. Another is a column that becomes required while some of its rows have no value. Until the columns are there, features that use them fail. Background jobs may be one.
+The usual reason is a database user that may read and write rows but not change tables. Another is a column that becomes required while some of its rows have no value, or another table or index that already has the name Nextly needs. Until the columns are there, features that use them fail. Background jobs may be one.
 
 ## Fix
 
 - Run the command as a database user that may create and alter tables, or give the user in `DATABASE_URL` that right. Then run `nextly db:sync` again.
+- Where another table or index already has the name, rename or remove it if it is yours. Then run `nextly db:sync` again.
 - For any other reason, fix what the Why line names and run `nextly db:sync` again.
 
 A development start adds the same tables and columns, and warns with the same reason where it can't. A production database gets them from `nextly migrate`.

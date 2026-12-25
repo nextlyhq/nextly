@@ -341,6 +341,36 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
     3 * NEXTLY_RUN_TIMEOUT
   );
 
+  // PostgreSQL shares one set of names between a schema's tables and indexes, and runs the push in
+  // one transaction. MySQL names an index per table, so nothing is in the way there; SQLite passes
+  // over the index it cannot make.
+  it(
+    dialect === "postgresql"
+      ? "names an index of another table that is in the way, exits 1 and changes nothing"
+      : "goes on where another table has an index of a planned name",
+    async () => {
+      const name = "ncc_connection_id_unique";
+      await beside.executeQuery("CREATE TABLE inventory (door VARCHAR(20))");
+      await beside.executeQuery(`CREATE INDEX ${name} ON inventory (door)`);
+      const before = await settledState();
+
+      const run = await sync();
+
+      if (dialect === "postgresql") {
+        expect(run.status, run.all).toBe(1);
+        expect(run.stderr).toMatch(
+          new RegExp(`✗[^]*Why:[^]*${name}[^]*CORE_TABLES_NOT_RECONCILED`)
+        );
+        expect(run.stdout).not.toContain("completed");
+        expect(await settledState()).toEqual(before);
+      } else {
+        expect(run.status, run.all).toBe(0);
+        expect(await laterOnesMissing(beside)).toEqual([]);
+      }
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
   it(
     "puts a missing field-group registry back under its site's name, and settles",
     async () => {
