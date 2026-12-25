@@ -35,6 +35,7 @@ import type {
 } from "../../workflows/registry";
 
 import { isJudgedByRun } from "./judged-by-run";
+import { refreshInTurn, startReading } from "./refresh-turns";
 
 /**
  * Whether a Builder save bears on a workflow: it names one or removes one, the entity names one
@@ -91,7 +92,9 @@ async function saveTouchesWorkflow(
 /**
  * Judge the workflows again with the Builder's rows, publish the judgement, seed `slug`'s
  * permissions, bring review state into line, and, where the workflows changed, check the
- * scheduled releases they cover again. Warns of each Builder entity that falls back.
+ * scheduled releases they cover again. Warns of each Builder entity that falls back. Where a
+ * refresh that started to read later has published (`startReading`), that one does all of this
+ * with newer rows, and only `slug`'s permissions are left to seed here.
  * The configuration's own attachments were judged when it loaded, so they refuse nothing here.
  */
 async function refreshBuilderWorkflows(
@@ -113,6 +116,7 @@ async function refreshBuilderWorkflows(
     import("../../workflows/release-recheck-signal"),
   ]);
   if (!container.has("config")) return;
+  const reading = startReading();
   const config = container.get<
     Parameters<typeof judgeWorkflowsWithBuilderRows>[1] & {
       fieldGroups?: readonly ConfiguredComponent[];
@@ -143,32 +147,37 @@ async function refreshBuilderWorkflows(
     );
     return;
   }
-  for (const fallback of judgement.fallbacks) {
-    logger.warn(
-      registry.workflowFallbackWarning(
-        fallback,
-        config.db?.uiSchemaFile ?? "ui-schema.json"
-      )
-    );
+  if (reading.isNewest()) {
+    const previous = registry.publishWorkflowJudgement(judgement).registered;
+    reading.published(!registriesAlike(previous, judgement.registered));
+    for (const fallback of judgement.fallbacks) {
+      logger.warn(
+        registry.workflowFallbackWarning(
+          fallback,
+          config.db?.uiSchemaFile ?? "ui-schema.json"
+        )
+      );
+    }
   }
-  const previous = registry.currentWorkflowJudgement().registered;
-  registry.publishWorkflowJudgement(judgement);
   await seedEntityPermissions(container, entity);
+  if (!reading.isNewest()) return;
   await followRegisteredWorkflows(adapter, judgement.registered.values());
   // A workflow attached, changed or switched turns the publish gate on, or withdraws approvals,
   // for documents a scheduled release may already hold: those releases are checked again now, as
   // a start checks them, so one that would publish an unapproved draft stops before its moment
   // and its owner is told. Once the judgement is published and review state follows it, which is
   // what the checks read; nothing where the save left every workflow and attachment as it was.
-  if (!registriesAlike(previous, judgement.registered)) {
-    await recheckReleasesInWorkflowScopes();
-  }
+  if (reading.takesReleaseCheck()) await recheckReleasesInWorkflowScopes();
 }
 
 /**
  * After a Builder save of an entity that names a workflow, before the save or after it
  * (`saveTouchesWorkflow`), refresh the workflows with the services the save ran with. Nothing
- * where the services are not registered. A rename asks the same, with the slug it moved from.
+ * where the services are not registered. A rename asks the same, with the slug it moved from. The
+ * refreshes of one process take turns (`refreshInTurn`), one held for an enclosing transaction's
+ * commit among them, which runs with the schema lock already given back: each reads the rows once
+ * its turn comes, and one that read them before the refresh published last did publishes nothing. So
+ * of the refreshes of this process, the judgement published last is of the newest rows.
  */
 export async function refreshAfterBuilderSave(
   body: unknown,
@@ -191,11 +200,14 @@ export async function refreshAfterBuilderSave(
   try {
     // Inside the guard: a rename's question reads its registry row, and a read that fails after
     // the change has committed is the next start's to settle, never the change's answer.
-    if (!(await saveTouchesWorkflow(body, entity))) return;
-    await refreshBuilderWorkflows(
-      container.get<DrizzleAdapter>("adapter"),
-      entity,
-      { warn }
+    const adapter = container.get<DrizzleAdapter>("adapter");
+    await refreshInTurn(
+      adapter,
+      async () => {
+        if (!(await saveTouchesWorkflow(body, entity))) return;
+        await refreshBuilderWorkflows(adapter, entity, { warn });
+      },
+      warn
     );
   } catch (error) {
     // The save itself landed: saying it failed would be untrue. The workflows are judged again at

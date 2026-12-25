@@ -21,6 +21,11 @@
  * - any of these changes, whoever's workflow it bears on, while a migration holds that lock: the
  *   caller is told to save it again, and the same update is written once the migration ends.
  *
+ * Of changes whose refreshes overlap, the newest row's workflow is in force: an update or a rename in
+ * its caller's own transaction, overlapped by an update, by one in a transaction of its own, or by a
+ * Schema Builder save. A refresh that outlasts the wait of a later one, or that a refresh inside a
+ * transaction runs beside, publishes nothing.
+ *
  * Two updates of one row at once: one is written, and the other is told to save again, whichever
  * holds the row and whichever the schema lock.
  *
@@ -61,6 +66,7 @@ import {
 import type { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { Logger } from "../../../shared/types";
+import type { PermissionSeedService } from "../../auth/services/permission-seed-service";
 import {
   assertRowWriteTakesNoWorkflow,
   refreshAfterBuilderSave,
@@ -110,6 +116,79 @@ vi.mock(
     return { ...actual, withSchemaChangeExcluded };
   }
 );
+
+/** Run once a judgement of the workflows has read the rows, before it is published, where set. */
+const judging = vi.hoisted(() => ({
+  read: undefined as (() => Promise<void>) | undefined,
+}));
+vi.mock("../../../di/load-dynamic-tables", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../../di/load-dynamic-tables")>();
+  const judgeWorkflowsWithBuilderRows: typeof actual.judgeWorkflowsWithBuilderRows =
+    async (...args) => {
+      const judgement = await actual.judgeWorkflowsWithBuilderRows(...args);
+      await judging.read?.();
+      return judgement;
+    };
+  return { ...actual, judgeWorkflowsWithBuilderRows };
+});
+
+/** How long a refresh waits for its turn, where a test sets it, and what running out of it logs. */
+const turn = vi.hoisted(() => ({
+  waitMs: undefined as number | undefined,
+  warned: [] as string[],
+}));
+vi.mock(
+  "../../dynamic-collections/services/refresh-turns",
+  async importOriginal => {
+    const actual =
+      await importOriginal<
+        typeof import("../../dynamic-collections/services/refresh-turns")
+      >();
+    const refreshInTurn: typeof actual.refreshInTurn = (
+      adapter,
+      refresh,
+      warn,
+      waitMs
+    ) =>
+      actual.refreshInTurn(
+        adapter,
+        refresh,
+        message => {
+          turn.warned.push(message);
+          warn(message);
+        },
+        turn.waitMs ?? waitMs
+      );
+    return { ...actual, refreshInTurn };
+  }
+);
+
+/** How many times review state was brought into line with the workflows. */
+const follows = vi.hoisted(() => ({ made: 0 }));
+vi.mock("../follow-registered", async importOriginal => {
+  const actual = await importOriginal<typeof import("../follow-registered")>();
+  const followRegisteredWorkflows: typeof actual.followRegisteredWorkflows = (
+    ...args
+  ) => {
+    follows.made += 1;
+    return actual.followRegisteredWorkflows(...args);
+  };
+  return { ...actual, followRegisteredWorkflows };
+});
+
+/** How many times the scheduled releases the workflows cover were checked again. */
+const releaseChecks = vi.hoisted(() => ({ made: 0 }));
+vi.mock("../release-recheck-signal", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../release-recheck-signal")>();
+  const recheckReleasesInWorkflowScopes: typeof actual.recheckReleasesInWorkflowScopes =
+    () => {
+      releaseChecks.made += 1;
+      return actual.recheckReleasesInWorkflowScopes();
+    };
+  return { ...actual, recheckReleasesInWorkflowScopes };
+});
 
 /** A workflow whose steps after the first each lead to approved, asking for one of `permissions`. */
 const approvedBy = (slug: string, permissions: readonly string[]) =>
@@ -193,6 +272,9 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   locked.taken = undefined;
   locked.worked = undefined;
+  judging.read = undefined;
+  turn.waitMs = undefined;
+  turn.warned.length = 0;
   await current?.destroy();
   current = undefined;
 });
@@ -274,6 +356,57 @@ async function write(
   ).updateCollectionMetadata(slug, update as never);
 }
 
+/** The service that seeds an entity's permissions, the one a refresh asks. */
+const permissionSeeder = (): PermissionSeedService =>
+  app().getService("permissionSeedService") as unknown as PermissionSeedService;
+
+/** Saves `slug`'s settings through the Schema Builder's own route. */
+async function save(kind: Kind, slug: string, settings: Doc): Promise<void> {
+  await (kind === "collection"
+    ? dispatchCollections(
+        {} as ServiceContainer,
+        "updateCollection",
+        { collectionName: slug },
+        settings
+      )
+    : dispatchSingles("updateSingleSchema", { slug }, settings));
+}
+
+/**
+ * Puts `slug` on `workflow` in a transaction of the caller's own, so the refresh runs once that
+ * commits. On PostgreSQL and MySQL the row and the refresh held for the commit are made one by one:
+ * the update takes the schema lock on a connection of its own while the transaction is open, which
+ * the suite's guard on transactions counts (`transaction-escapes`).
+ */
+async function writeInTransaction(
+  kind: Kind,
+  slug: string,
+  workflow: string
+): Promise<void> {
+  const { adapter } = app();
+  if (adapter.dialect === "sqlite") {
+    await adapter.transaction(() => write(kind, slug, { workflow }));
+    return;
+  }
+  await deployed(kind, slug, `workflow = '${workflow}'`);
+  await adapter.transaction(() =>
+    adapter.afterCommit(() =>
+      refreshAfterBuilderSave({ workflow }, { kind, slug })
+    )
+  );
+}
+
+/** The later changes a refresh is overlapped by, each putting `slug` on `signoff`. */
+const LATER: Record<string, (kind: Kind, slug: string) => Promise<void>> = {
+  "a later update": (kind, slug) =>
+    write(kind, slug, { workflow: signoff.slug }),
+  "a later update in its own caller's transaction": (kind, slug) =>
+    writeInTransaction(kind, slug, signoff.slug),
+  // Holds the schema lock while it waits, which no refresh asks for.
+  "a later Schema Builder save": (kind, slug) =>
+    save(kind, slug, { workflow: signoff.slug }),
+};
+
 /** "written", or the errors the refusal names, or what a write met by a migration is answered. */
 async function outcomeOf(work: Promise<unknown>): Promise<unknown> {
   try {
@@ -337,6 +470,45 @@ function moment(): { reached: Promise<void>; reach: () => void } {
     reach = resolve;
   });
   return { reached, reach };
+}
+
+/** The next judgement of the workflows stops once it has read the rows, until released. */
+function pausedOnce(): { read: Promise<void>; release: () => void } {
+  const read = moment();
+  const go = moment();
+  judging.read = async () => {
+    judging.read = undefined;
+    read.reach();
+    await go.reached;
+  };
+  return { read: read.reached, release: go.reach };
+}
+
+/**
+ * `later` puts the entity on `signoff` while the refresh of `earlier` has read the rows and not
+ * published yet: once both have ended, `signoff` is the workflow in force, and no wait ran out.
+ */
+async function expectNewestInForce(
+  { kind, slug }: { kind: Kind; slug: string },
+  earlier: () => Promise<void>,
+  later: () => Promise<void>
+): Promise<void> {
+  const { read, release } = pausedOnce();
+  const first = earlier();
+  // An earlier change that fails has no refresh to wait for.
+  await Promise.race([read, first]);
+  const second = later();
+  await vi.waitFor(
+    async () => expect((await rowOf(kind, slug))?.workflow).toBe(signoff.slug),
+    { timeout: 10_000 }
+  );
+  // The later change ends here where nothing makes its refresh wait.
+  await Promise.race([second, new Promise(end => setTimeout(end, 1_000))]);
+  release();
+  await Promise.all([first, second]);
+
+  expect(workflowAttachedTo(kind, slug)?.workflow.slug).toBe(signoff.slug);
+  expect(turn.warned).toEqual([]);
 }
 
 /** Runs `work` while `nextly migrate` holds the schema lock, in a claim `work` has no part in. */
@@ -870,6 +1042,157 @@ describe.each(getConfiguredTestDialects())(
         registered.mockRestore();
       }
       expect((await rowOf("collection", NOTES))?.description).toBe("Changed");
+    });
+
+    // The earlier change is made in a transaction of the caller's own, so its refresh runs once that
+    // commits, with the schema lock given back; the later one overlaps it there.
+    it.each(
+      KINDS.flatMap(kind => Object.keys(LATER).map(by => ({ kind, by })))
+    )(
+      "puts in force the newest row of a $kind, where the refresh after an update is overlapped by $by and its refresh",
+      async ({ kind, by }) => {
+        await bootWithPosts(dialect);
+        await make(kind, NOTES, { workflow: legal.slug });
+        await expectNewestInForce(
+          { kind, slug: NOTES },
+          () => writeInTransaction(kind, NOTES, "review"),
+          () => LATER[by]!(kind, NOTES)
+        );
+      }
+    );
+
+    // A rename in a caller's own transaction, as an application makes it, where that transaction and
+    // the schema lock share the one connection.
+    it.skipIf(dialect !== "sqlite").each(KINDS)(
+      "puts in force the newest row of a %s, where the refresh after a rename is overlapped by a later update and its refresh",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, NOTES, { workflow: "review" });
+        await expectNewestInForce(
+          { kind, slug: MEMOS },
+          () =>
+            app().adapter.transaction(() =>
+              write(kind, NOTES, { slug: MEMOS })
+            ),
+          () => write(kind, MEMOS, { workflow: signoff.slug })
+        );
+      }
+    );
+
+    it.each(KINDS)(
+      "publishes nothing from the refresh of a %s that outlasts the wait of a later one, and seeds its permissions still",
+      async kind => {
+        await bootWithPosts(dialect);
+        await make(kind, NOTES, { workflow: legal.slug });
+        const { read, release } = pausedOnce();
+        const earlier = writeInTransaction(kind, NOTES, "review");
+        await read;
+
+        turn.waitMs = 50;
+        await write(kind, NOTES, { workflow: signoff.slug });
+        const inForce = () => workflowAttachedTo(kind, NOTES)?.workflow.slug;
+        expect(inForce()).toBe(signoff.slug);
+        expect(turn.warned).toEqual([
+          expect.stringContaining("waited 0.05 seconds"),
+        ]);
+
+        const seeded = vi.spyOn(
+          permissionSeeder(),
+          kind === "collection"
+            ? "seedCollectionPermissions"
+            : "seedSinglePermissions"
+        );
+        const madeBefore = follows.made;
+        release();
+        await earlier;
+
+        expect(inForce()).toBe(signoff.slug);
+        expect(follows.made).toBe(madeBefore);
+        expect(seeded).toHaveBeenCalledWith(NOTES);
+      }
+    );
+
+    it("checks the scheduled releases once for a workflow change whose refresh a later one, which changes nothing, overtook", async () => {
+      await bootWithPosts(dialect);
+      await make("collection", NOTES, { workflow: legal.slug });
+      const seeding = moment();
+      const go = moment();
+      const seeder = permissionSeeder();
+      const seed = seeder.seedCollectionPermissions.bind(seeder);
+      vi.spyOn(seeder, "seedCollectionPermissions").mockImplementationOnce(
+        async slug => {
+          seeding.reach();
+          await go.reached;
+          return seed(slug);
+        }
+      );
+      const madeBefore = releaseChecks.made;
+      const checks = () => releaseChecks.made - madeBefore;
+
+      // Stops once it has published the change, before it checks the releases.
+      const earlier = writeInTransaction("collection", NOTES, "review");
+      await seeding.reached;
+      expect(checks()).toBe(0);
+      turn.waitMs = 50;
+      await refreshAfterBuilderSave(
+        { workflow: "review" },
+        { kind: "collection", slug: NOTES }
+      );
+      expect(checks()).toBe(1);
+      go.reach();
+      await earlier;
+
+      expect(checks()).toBe(1);
+    });
+
+    // SQLite's one connection is the one the transaction holds, so a refresh that waited there for
+    // one that needs it would never run. The other dialects read it on another connection.
+    it.skipIf(dialect !== "sqlite")(
+      "runs a refresh asked for inside a transaction beside an earlier one, whose older rows are not published",
+      async () => {
+        await bootWithPosts(dialect);
+        await make("collection", NOTES);
+        const { read, release } = pausedOnce();
+        const earlier = app().adapter.transaction(() =>
+          write("collection", NOTES, {
+            workflow: "review",
+            versions: WITH_DRAFTS,
+          })
+        );
+        await read;
+        const inForce = () =>
+          workflowAttachedTo("collection", NOTES)?.workflow.slug;
+
+        await deployed("collection", NOTES, DEPLOYED_ON_SIGNOFF);
+        await app().adapter.transaction(() =>
+          refreshAfterBuilderSave(
+            { workflow: signoff.slug },
+            { kind: "collection", slug: NOTES }
+          )
+        );
+        expect(inForce()).toBe(signoff.slug);
+        release();
+        await earlier;
+
+        expect(inForce()).toBe(signoff.slug);
+      }
+    );
+
+    it("refreshes for a later update where the one before it failed", async () => {
+      await bootWithPosts(dialect);
+      await make("collection", NOTES);
+      judging.read = () => {
+        judging.read = undefined;
+        return Promise.reject(new Error("the rows could not be read"));
+      };
+
+      await write("collection", NOTES, ON_SIGNOFF);
+      expect(workflowAttachedTo("collection", NOTES)).toBeUndefined();
+      await write("collection", NOTES, { workflow: "review" });
+
+      expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
+        "review"
+      );
     });
 
     it("control: writes an entity's own workflow that only it cannot use, which falls back", async () => {
