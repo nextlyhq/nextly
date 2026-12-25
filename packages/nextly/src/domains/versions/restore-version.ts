@@ -117,9 +117,10 @@ export type RestoreVersionResult = {
    */
   _rev?: string;
   /**
-   * Snapshot keys the current schema no longer has. Surfaced so a caller can
-   * tell the editor what could not come back, rather than reporting a restore
-   * that silently left parts behind.
+   * What of the version was left out: keys the current schema no longer has,
+   * fields the caller may not read or change, and those the version doesn't
+   * hold whole. Surfaced so a caller can tell the editor what could not come
+   * back, rather than reporting a restore that silently left parts behind.
    */
   droppedFields: string[];
 };
@@ -591,21 +592,22 @@ export async function restoreVersion(
   const localeUnknown = restoreLocaleIsUnknown(perLocaleContent, storedLocale);
   const declared = new Set(fields.map(f => f.name));
 
-  const { payload: built, droppedFields } = buildRestorePayload(
-    version.snapshot,
-    fields,
-    {
-      hasStatus,
-      // Synthesized for ordinary entities, but a plugin collection has these
-      // columns only when it declares them as fields — the same distinction the
-      // update path makes before it touches a slug.
-      hasSlug: isPlugin ? declared.has("slug") : true,
-      hasTitle: isPlugin ? declared.has("title") : true,
-      componentSchemas,
-      documentLocalized: localized,
-      localeUnknown,
-    }
-  );
+  const {
+    payload: built,
+    droppedFields,
+    withoutTexts,
+  } = buildRestorePayload(version.snapshot, fields, {
+    hasStatus,
+    // Synthesized for ordinary entities, but a plugin collection has these
+    // columns only when it declares them as fields — the same distinction the
+    // update path makes before it touches a slug.
+    hasSlug: isPlugin ? declared.has("slug") : true,
+    hasTitle: isPlugin ? declared.has("title") : true,
+    componentSchemas,
+    documentLocalized: localized,
+    localeUnknown,
+    recordsNoLanguage: version.locale === null,
+  });
   // A version an entry's create captured holds its decimal columns as the database handed the
   // inserted row back: as text on PostgreSQL and MySQL ("5.000"). Restored as the number it names,
   // where that is exact, as any save of it is judged and held.
@@ -636,13 +638,10 @@ export async function restoreVersion(
     );
   }
 
-  // Status is never restored: the restore is an edit held as a draft, and
-  // carrying a version's status would publish or retract with it.
-  delete payload.status;
-  // Nor is it reported as left behind when a read rule withheld it.
-  if (droppedFields.includes("status")) {
-    droppedFields.splice(droppedFields.indexOf("status"), 1);
-  }
+  // Taken out only now: the read rules above judged each field against these too, as a version read
+  // does.
+  leaveOutWithoutTexts(payload, withoutTexts, droppedFields);
+  leaveOutStatus(payload, droppedFields);
   // The fields chosen, narrowed only now: the read rules above judged each
   // field against the whole version, as a version read does, since a rule
   // may consult values the restore does not bring back. What is reported as
@@ -858,6 +857,34 @@ async function storedForProbe(
       : { kind: "collection", slug: args.slug, id: args.entryId },
     locale
   );
+}
+
+/** Take the fields held without their texts out, and report each a read rule hasn't withheld already. */
+function leaveOutWithoutTexts(
+  payload: Record<string, unknown>,
+  withoutTexts: readonly string[],
+  droppedFields: string[]
+): void {
+  for (const name of withoutTexts) {
+    if (!Object.hasOwn(payload, name)) continue;
+    delete payload[name];
+    droppedFields.push(name);
+  }
+}
+
+/**
+ * Status is never restored: the restore is an edit held as a draft, and carrying a version's
+ * status would publish or retract with it. Nor is it reported as left behind when a read rule
+ * withheld it.
+ */
+function leaveOutStatus(
+  payload: Record<string, unknown>,
+  droppedFields: string[]
+): void {
+  delete payload.status;
+  if (droppedFields.includes("status")) {
+    droppedFields.splice(droppedFields.indexOf("status"), 1);
+  }
 }
 
 /**
