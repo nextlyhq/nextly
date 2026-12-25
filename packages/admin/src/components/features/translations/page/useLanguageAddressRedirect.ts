@@ -15,11 +15,15 @@ import { useEffect, useState } from "react";
 
 import { LOCALE_PARAM, TRANSLATE_PARAM } from "@admin/constants/search-params";
 import { useLocalization } from "@admin/hooks/useLocalization";
-import { useSearchParams } from "@admin/hooks/useSearchParams";
+import {
+  useLocationPathname,
+  useSearchParams,
+} from "@admin/hooks/useSearchParams";
 import { navigateWithinAdmin, setSearchParams } from "@admin/lib/navigation";
 import {
   languageAddressMove,
   translationAddress,
+  translationPath,
   type LanguageAddressMove,
   type TranslatedDocument,
 } from "@admin/lib/navigation/translation-address";
@@ -90,6 +94,15 @@ function makeMove(
 }
 
 /**
+ * Whether the address is already the document's translation page. The editor can
+ * still be drawn there, and the keys it would read are not its own.
+ */
+function useMovedAlready(document: TranslatedDocument | undefined): boolean {
+  const pathname = useLocationPathname();
+  return document !== undefined && pathname === translationPath(document);
+}
+
+/**
  * Move an address naming a language on, when the site has languages and the
  * document keeps its text in them. The languages are unknown until the admin's
  * startup answer arrives, and a document view at the same address is its own
@@ -102,6 +115,7 @@ export function useLanguageAddressRedirect({
   copyingFrom,
 }: LanguageAddressOf): void {
   const params = useSearchParams();
+  const moved = useMovedAlready(document);
   const { enabled, locales, defaultLocale } = useLocalization();
   const locale = getSearchParam(params, LOCALE_PARAM);
 
@@ -123,7 +137,7 @@ export function useLanguageAddressRedirect({
 
   const answers = enabled && localized && view === undefined;
   const move =
-    !answers || copyingIn !== null
+    !answers || moved || copyingIn !== null
       ? undefined
       : languageAddressMove(languageQuery(params), { locales, defaultLocale });
 

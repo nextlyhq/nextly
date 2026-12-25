@@ -29,6 +29,6 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-A text inside a repeater, group or component that a language has not been given yet is no longer
-shown as out of date because another text beside it is. It shows as not translated, and a text
-translated before each text's origin was recorded is still judged as before.
+The translation page no longer calls a text inside a repeater, group or component out of date when
+the language has never been given that text. A link that names the language to translate from as well
+as the one to write now keeps it, where it could be lost on the way to the page.
