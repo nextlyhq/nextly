@@ -16,7 +16,7 @@
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { NextlyError } from "../../errors/nextly-error";
 
-import { toCamelCase, toSnakeCase } from "./case-conversion";
+import { toSnakeCase } from "./case-conversion";
 import {
   callerAccessGrants,
   fieldRuleTarget,
@@ -82,23 +82,18 @@ function carriesReadRule(fn: FieldFunctions | undefined): boolean {
 }
 
 /**
- * Every spelling a query may reach one field by.
- *
- * The registry is keyed by field NAME, and the ORDER BY path resolves a sort
- * against either the name or its snake_case COLUMN (`f.name === sortField ||
- * f.column === sortFieldSnake`). So `sort=secret_answer` addresses the same
- * hidden column as `sort=secretAnswer` while looking like a different string,
- * and a guard keyed on the raw spelling refuses one and waves the other
- * through. Judging both closes the alias without needing the schema here.
+ * The registered fields a query's name reaches: the ones kept in the column it
+ * names. The registry is keyed by field name and a query finds a value by its
+ * column, so names are compared as columns, whatever spelling either is in.
  */
-function spellings(name: string): string[] {
-  // BOTH directions. Converting only to camel closed the snake-spelled probe
-  // against a camel-declared field and left its mirror open: a field declared
-  // `secret_answer` is missed by `groupBy=secretAnswer`, because the camel form
-  // of an already-camel string is itself and the registry key is the snake one.
-  // The resolvers downstream try both spellings when they look up a column, so
-  // a guard that tries one is a guard with an alias around it.
-  return [...new Set([name, toCamelCase(name), toSnakeCase(name)])];
+function fieldsReachedBy(
+  fns: Record<string, FieldFunctions> | undefined,
+  name: string
+): FieldFunctions[] {
+  const column = toSnakeCase(name);
+  return Object.entries(fns ?? {})
+    .filter(([declared]) => toSnakeCase(declared) === column)
+    .map(([, field]) => field);
 }
 
 /**
@@ -126,7 +121,7 @@ function transformedFields(
   const fns = getFieldFunctions(kind, slug);
   if (!fns) return [];
   return [...names]
-    .filter(name => spellings(name).some(n => transformsOnRead(fns[n])))
+    .filter(name => fieldsReachedBy(fns, name).some(transformsOnRead))
     .sort();
 }
 
@@ -179,9 +174,7 @@ async function unreadableFields(
   };
   const denied: string[] = [];
   for (const name of new Set(names)) {
-    for (const spelled of spellings(name)) {
-      const field = fns[spelled];
-      if (!field) continue;
+    for (const field of fieldsReachedBy(fns, name)) {
       // A rule-bearing field whose read value is not its stored value stays
       // out however the rule answers: every row shows the transformed value,
       // so a query on the stored one probes exactly what the rows hide.
@@ -322,23 +315,25 @@ export async function assertFilterableFields(
  * read, by that field group's own rule.
  *
  * A filter like `one.secret` reaches the field group's table, so its rule is
- * registered under the field group, not the collection the filter is made on:
- * judged by the collection's registration alone it is ruleless and passes,
- * and which rows match answers the hidden value one guess at a time. Each
- * target names every field group its field can hold; a path any of them hides
- * is refused, judged and named as `assertFilterableFields` does.
+ * registered under the field group, not the collection the filter is made on.
+ * Each target is judged by the rules of the field groups it reaches, every one
+ * its field can hold: by the field its path names, or by every field where it
+ * has no path, as a group or repeater holding the field group has none. A key
+ * any of them refuses is named as `assertFilterableFields` names it, a sort as
+ * `assertSortableField` does.
  */
 export async function assertFieldGroupPathsFilterable(
   targets: readonly {
     key: string;
     componentSlugs: readonly string[];
-    componentFieldPath: string;
+    componentFieldPath?: string;
   }[],
   opts: {
     overrideAccess?: boolean;
     frameworkFilter?: boolean;
     caller?: QueryCaller;
-  } = {}
+  } = {},
+  at: "where" | "sort" = "where"
 ): Promise<void> {
   // The same two exemptions, for the same reasons, as `assertFilterableFields`.
   if (opts.overrideAccess || opts.frameworkFilter) return;
@@ -351,23 +346,25 @@ export async function assertFieldGroupPathsFilterable(
     undefined,
     caller.visitor
   );
-  const refused: string[] = [];
+  const refused = new Set<string>();
   for (const target of targets) {
     for (const slug of target.componentSlugs) {
       const denied = await unreadableFields(
         "fieldGroup",
         slug,
-        [ownerOf(target.componentFieldPath)],
+        target.componentFieldPath === undefined
+          ? Object.keys(getFieldFunctions("fieldGroup", slug) ?? {})
+          : [ownerOf(target.componentFieldPath)],
         caller,
         grants
       );
       if (denied.length > 0) {
-        refused.push(target.key);
+        refused.add(target.key);
         break;
       }
     }
   }
-  if (refused.length > 0) refuse(refused.sort(), "where");
+  if (refused.size > 0) refuse([...refused].sort(), at);
 }
 
 /**
@@ -525,7 +522,7 @@ export function isGroupableFieldName(
 ): boolean {
   if (groupableFieldProblem(kind, slug, name) !== undefined) return false;
   const fns = getFieldFunctions(kind, slug);
-  return !spellings(ownerOf(name)).some(n => carriesReadRule(fns?.[n]));
+  return !fieldsReachedBy(fns, ownerOf(name)).some(carriesReadRule);
 }
 
 /**
@@ -605,21 +602,21 @@ function queriedPath(path: string): string {
 
 /**
  * Whether `key` names a hidden field, a field inside a hidden one, or a
- * container holding one: querying a container probes what it holds. Every
- * spelling the query resolver accepts for a name is tried, so a snake_case
- * alias of a camelCase field is refused with it.
+ * container holding one. Names are compared as columns, so every spelling the
+ * query resolver accepts for a name is refused with it.
  */
 function namesHidden(key: string, hidden: ReadonlySet<string>): boolean {
-  const asked = spellings(key);
-  for (const declared of hidden) {
-    for (const path of spellings(queriedPath(declared))) {
-      for (const name of asked) {
-        if (name === path || name.startsWith(`${path}.`)) return true;
-        if (path.startsWith(`${name}.`)) return true;
-      }
-    }
-  }
-  return false;
+  const asColumns = (path: string) =>
+    path.split(".").map(toSnakeCase).join(".");
+  const name = asColumns(key);
+  return [...hidden].some(declared => {
+    const path = asColumns(queriedPath(declared));
+    return (
+      name === path ||
+      name.startsWith(`${path}.`) ||
+      path.startsWith(`${name}.`)
+    );
+  });
 }
 
 /**
