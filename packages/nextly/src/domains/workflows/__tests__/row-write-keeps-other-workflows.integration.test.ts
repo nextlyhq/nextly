@@ -64,10 +64,12 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import type { ServiceContainer } from "../../../services";
+import { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { Logger } from "../../../shared/types";
+import { NextlyError } from "../../../errors";
 import type { PermissionSeedService } from "../../auth/services/permission-seed-service";
+import type { PermissionService } from "../../auth/services/permission-service";
 import {
   assertRowWriteTakesNoWorkflow,
   refreshAfterBuilderSave,
@@ -95,12 +97,15 @@ import {
   deletePartReviewState,
   type ReviewStatesDb,
 } from "../review-state-repository";
-import { takeWorkflowStep } from "../steps";
+import { takeWorkflowStep, type WorkflowCaller } from "../steps";
 import { workflowPins } from "../workflow-pins";
 
 import {
+  giveRole,
   partOf,
+  person,
   stateOf,
+  superAdminRole,
   versionOf,
   workflowEvents,
 } from "./helpers/step-harness";
@@ -305,6 +310,11 @@ const approvedBy = (slug: string, permissions: readonly string[]) =>
 const legal = approvedBy("rwk-legal", ["approve", "approve-legal"]);
 /** Its step asks for `approve`. */
 const signoff = approvedBy("rwk-signoff", ["approve"]);
+/** Its steps ask for `approve` and `countersign`. */
+const countersigned = approvedBy("rwk-countersigned", [
+  "approve",
+  "countersign",
+]);
 /** Its first stage took the place of one named `noted`. */
 const renaming = defineWorkflow({
   slug: "rwk-renaming",
@@ -357,6 +367,14 @@ const SILENT = {
   error: () => {},
 } as unknown as Logger;
 
+/** The warnings and errors logged since a test last emptied it. */
+const logged: string[] = [];
+const LOGGING = {
+  ...SILENT,
+  warn: (message: string) => void logged.push(message),
+  error: (message: string) => void logged.push(message),
+} as unknown as Logger;
+
 type Kind = "collection" | "single";
 type Doc = Record<string, unknown>;
 const KINDS: Kind[] = ["collection", "single"];
@@ -379,6 +397,7 @@ afterEach(async () => {
   stamping.starts = undefined;
   listing.starts = undefined;
   listing.read = undefined;
+  logged.length = 0;
   await current?.destroy();
   current = undefined;
 });
@@ -418,7 +437,8 @@ async function boot(
 ): Promise<void> {
   current = await createTestNextly({
     dialect,
-    workflows: [legal, signoff, renaming],
+    workflows: [legal, signoff, renaming, countersigned],
+    logger: LOGGING,
     ...options,
   });
   expect(current.adapter.dialect).toBe(dialect);
@@ -693,6 +713,28 @@ async function whileMigrating<T>(work: () => Promise<T>): Promise<T> {
     end();
     await migration;
   }
+}
+
+/** What the log says of the permission `action` on `resource` that was not made. */
+const notMade = (resource: string, action: string): string[] =>
+  logged.filter(message =>
+    message.startsWith(
+      `The permission \`${action}\` on \`${resource}\` was not made`
+    )
+  );
+
+/** The permissions to `action` the collection or Single `resource`: one, or none. */
+const permissionsOn = (resource: string, action: string): Promise<Doc[]> =>
+  app().adapter.executeQuery<Doc>(
+    `SELECT id, slug, action, resource FROM permissions WHERE resource = '${resource}' AND action = '${action}'`
+  );
+
+/** The slugs of the roles that hold the permission `id`. */
+async function rolesHolding(id: string): Promise<unknown[]> {
+  const rows = await app().adapter.executeQuery<Doc>(
+    `SELECT r.slug AS slug FROM role_permissions rp JOIN roles r ON r.id = rp.role_id WHERE rp.permission_id = '${id}'`
+  );
+  return rows.map(row => row.slug);
 }
 
 /** `slug`'s registry row as stored, whole, or undefined. */
@@ -1197,6 +1239,245 @@ describe.each(getConfiguredTestDialects())(
         expectPostsOnLegal();
       }
     );
+
+    /** `kind` legal posts refused beside posts, then freed by an update that takes posts' away. */
+    const freeLegalPosts = async (kind: Kind) => {
+      await make(kind, LEGAL_POSTS);
+      await deployed(
+        kind,
+        LEGAL_POSTS,
+        `workflow = '${countersigned.slug}', versions = '${JSON.stringify(WITH_DRAFTS)}'`
+      );
+      await judgeAgain();
+      expect(workflowAttachedTo(kind, LEGAL_POSTS)).toBeUndefined();
+      expect(await permissionsOn(LEGAL_POSTS, "countersign")).toEqual([]);
+      logged.length = 0;
+
+      await write("collection", POSTS, { workflow: null });
+
+      expect(workflowAttachedTo(kind, LEGAL_POSTS)?.workflow.slug).toBe(
+        countersigned.slug
+      );
+    };
+
+    it.each(KINDS)(
+      "seeds the step permissions of a %s whose workflow an update of another entity frees, and says which one's name another permission holds",
+      async kind => {
+        await bootWithPosts(dialect);
+        await superAdminRole(app());
+        const [held] = await permissionsOn(POSTS, "approve-legal");
+
+        await freeLegalPosts(kind);
+
+        const [made, ...more] = await permissionsOn(LEGAL_POSTS, "countersign");
+        expect(more).toEqual([]);
+        expect(await rolesHolding(String(made?.id))).toEqual(["super-admin"]);
+        // `approve` on legal posts and `approve-legal` on posts have one name, which posts' keeps.
+        expect(await permissionsOn(LEGAL_POSTS, "approve")).toEqual([]);
+        expect(await permissionsOn(POSTS, "approve-legal")).toEqual([held]);
+        const said = notMade(LEGAL_POSTS, "approve");
+        expect(said).toHaveLength(1);
+        expect(said[0]).toContain(
+          `is that of \`approve-legal\` on \`${POSTS}\``
+        );
+        expect(said[0]).toContain(
+          `PATCH /admin/api/permissions/${held?.id}\` and a new \`slug\` in the body`
+        );
+      }
+    );
+
+    it("offers a new slug, and never a deletion, where the permission that has the slug is that of a workflow on hold", async () => {
+      await bootWithPosts(dialect);
+      // Posts keep no drafts for now, so their workflow falls back, and their row still names it.
+      await deployed("collection", POSTS, "versions = NULL");
+      await judgeAgain();
+      expect(workflowFallbackOf("collection", POSTS)).toMatchObject({
+        rule: "drafts",
+      });
+
+      await make("collection", UNREVIEWED_POSTS);
+
+      const [said] = notMade(UNREVIEWED_POSTS, "publish");
+      expect(said).toContain(
+        `is that of \`publish-without-review\` on \`${POSTS}\``
+      );
+      // `publish` is built in, so it is not one to rename.
+      expect(said).toContain(
+        `Rename the action \`publish-without-review\` or \`${UNREVIEWED_POSTS}\` or \`${POSTS}\``
+      );
+      expect(said).toContain(
+        "a new `slug` in the body: roles keep it; check the API keys that use it."
+      );
+      expect(said).not.toMatch(/delete/i);
+    });
+
+    it.each([
+      {
+        what: "says nothing of a permission another process made meanwhile",
+        made: true,
+        readable: true,
+        said: [],
+      },
+      {
+        what: "logs the cause where no other permission has the slug",
+        made: false,
+        readable: true,
+        said: [expect.stringContaining("was not made: [CONFLICT]")],
+      },
+      {
+        what: "logs the cause, and goes on, where the permissions cannot be read again",
+        made: false,
+        readable: false,
+        said: [expect.stringContaining("was not made: [CONFLICT]")],
+      },
+    ])("$what", async ({ made, readable, said }) => {
+      await bootWithPosts(dialect);
+      const { permissionService } = permissionSeeder() as unknown as {
+        permissionService: Pick<
+          PermissionService,
+          "ensurePermissions" | "permissionRows"
+        >;
+      };
+      const ensure =
+        permissionService.ensurePermissions.bind(permissionService);
+      const refused = { error: NextlyError.conflict() };
+      vi.spyOn(permissionService, "ensurePermissions").mockImplementation(
+        async (declared, rows) => {
+          if (!declared.some(each => each.action === "approve")) {
+            return ensure(declared, rows);
+          }
+          const others = declared.filter(each => each.action !== "approve");
+          const outcomes = await ensure(made ? declared : others, rows);
+          if (!readable) {
+            vi.spyOn(permissionService, "permissionRows").mockRejectedValueOnce(
+              new Error("the permissions could not be read")
+            );
+          }
+          return made
+            ? outcomes.map((outcome, at) =>
+                declared[at]?.action === "approve" ? refused : outcome
+              )
+            : declared.map(each =>
+                each.action === "approve"
+                  ? refused
+                  : (outcomes[others.indexOf(each)] ?? refused)
+              );
+        }
+      );
+
+      await make("collection", NOTES, { workflow: countersigned.slug });
+
+      expect(new Set(notMade(NOTES, "approve"))).toEqual(new Set(said));
+      expect(await permissionsOn(NOTES, "approve")).toHaveLength(made ? 1 : 0);
+      expect(await permissionsOn(NOTES, "countersign")).toHaveLength(1);
+    });
+
+    it("brings review state into line where the permissions of the collection an update frees could not be read, and warns of it", async () => {
+      await bootWithPosts(dialect);
+      const seeder = permissionSeeder();
+      const seed = seeder.seedCollectionPermissions.bind(seeder);
+      vi.spyOn(seeder, "seedCollectionPermissions").mockImplementation(slug =>
+        slug === LEGAL_POSTS && workflowAttachedTo("collection", slug)
+          ? Promise.reject(new Error("the permissions could not be read"))
+          : seed(slug)
+      );
+      const id = await submittedPost();
+
+      await freeLegalPosts("collection");
+
+      // Posts' review state is gone with its workflow.
+      expect(await stateOf(app(), partOf(POSTS, id, null))).toBeNull();
+      expect(
+        logged.filter(message =>
+          message.startsWith(`The permissions of \`${LEGAL_POSTS}\``)
+        )
+      ).toHaveLength(1);
+    });
+
+    it("makes the step permission of a freed collection at its next save once the one that had its slug has another, for nobody but the super admin", async () => {
+      await bootWithPosts(dialect);
+      const superAdmin = await superAdminRole(app());
+      await freeLegalPosts("collection");
+      const approving = async (caller: WorkflowCaller, id: string) =>
+        takeWorkflowStep(app().adapter, {
+          document: {
+            scopeKind: "collection",
+            scopeSlug: LEGAL_POSTS,
+            entryId: id,
+          },
+          step: "approve0",
+          parts: [null],
+          seen: [
+            {
+              part: null,
+              revision: 1,
+              version: await versionOf(app(), LEGAL_POSTS, id, null),
+            },
+          ],
+          caller,
+        });
+      const stageOf = async (id: string) =>
+        (await stateOf(app(), partOf(LEGAL_POSTS, id, null)))?.stage;
+      const NOT_HELD = { publicData: { reason: "no-permission" } };
+      const [held] = await permissionsOn(POSTS, "approve-legal");
+      const holder = await person(app(), "rwk-holder", [
+        ["approve-legal", POSTS],
+      ]);
+      const id = await submittedPost(LEGAL_POSTS);
+      await expect(approving(holder, id)).rejects.toMatchObject(NOT_HELD);
+      // A super admin can take the step meanwhile, as the log says.
+      const admin = await person(app(), "rwk-admin", []);
+      await giveRole(app(), "rwk-admin", superAdmin);
+      const other = await submittedPost(LEGAL_POSTS);
+      await approving(admin, other);
+      expect(await stageOf(other)).toBe("approved");
+      const permissions = new ServiceContainer(app().adapter).permissions;
+
+      await permissions.updatePermission(String(held?.id), {
+        slug: `approve-legal-earlier-${POSTS}`,
+      });
+      await save("collection", LEGAL_POSTS, { workflow: countersigned.slug });
+
+      const [made, ...more] = await permissionsOn(LEGAL_POSTS, "approve");
+      expect(more).toEqual([]);
+      expect(await rolesHolding(String(made?.id))).toEqual(["super-admin"]);
+      await expect(approving(holder, id)).rejects.toMatchObject(NOT_HELD);
+      const granted = await person(app(), "rwk-granted", [
+        ["approve", LEGAL_POSTS],
+      ]);
+      await approving(granted, id);
+      expect(await stageOf(id)).toBe("approved");
+      // The one that had it keeps its grants.
+      expect(await rolesHolding(String(held?.id))).toContain(
+        "holds-rwk-holder"
+      );
+    });
+
+    it("leaves a Single alone that took the place of the one an update read", async () => {
+      // A Single's id is a uuid column on PostgreSQL.
+      const another = "3f0d9b52-6c1e-4a7b-9d38-5e2f7a1c4b60";
+      await bootWithPosts(dialect);
+      await make("single", NOTES);
+      // Deleted, and another registered under its slug, once the update has read the row and checked
+      // its address, before it writes.
+      const registry = singles() as unknown as {
+        writeSingleRow(...args: unknown[]): Promise<unknown>;
+      };
+      const writeRow = registry.writeSingleRow.bind(registry);
+      vi.spyOn(registry, "writeSingleRow").mockImplementationOnce(
+        async (...args) => {
+          await deployed("single", NOTES, `id = '${another}'`);
+          return writeRow(...args);
+        }
+      );
+
+      await expect(
+        write("single", NOTES, { description: "Changed" })
+      ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+      expect(await rowOf("single", NOTES)).toMatchObject({ id: another });
+      expect((await rowOf("single", NOTES))?.description).not.toBe("Changed");
+    });
 
     // The Single registry reads and writes its rows through the registered tables alone.
     it("writes an update through the exported collections service on a connection no table is registered on", async () => {

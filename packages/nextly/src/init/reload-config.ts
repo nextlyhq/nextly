@@ -1798,7 +1798,7 @@ async function followReloadedWorkflows(
     // Loaded when a reload lands workflows: the sweep reaches the review-state graph, which the
     // process holds once loaded.
     const [
-      { followRegisteredWorkflows, registriesAlike },
+      { followRegisteredWorkflows, reattachedEntities, registriesAlike },
       { recheckReleasesInWorkflowScopes },
     ] = await Promise.all([
       import("../domains/workflows/follow-registered"),
@@ -1809,7 +1809,7 @@ async function followReloadedWorkflows(
       container.get<DrizzleAdapter>("adapter"),
       next.registered.values()
     );
-    await seedReloadedAttachments(previous, next);
+    await seedReloadedAttachments(reattachedEntities(previous, next));
     // A workflow the reload attached or changed turns the publish gate on, or withdraws approvals,
     // for documents a scheduled release may already hold: checked again now, as a start checks
     // them, so such a release stops before its moment rather than failing at it.
@@ -1822,45 +1822,13 @@ async function followReloadedWorkflows(
 }
 
 /**
- * Each collection and Single `next` attaches to a workflow it was not attached to in `previous`, or
- * to one whose definition changed: those whose step permissions the reload may have added.
- */
-function reattachedEntities(
-  previous: WorkflowJudgement,
-  next: WorkflowJudgement
-): Array<{ kind: "collection" | "single"; slug: string }> {
-  const keyed = (judgement: WorkflowJudgement) =>
-    new Map(
-      [...judgement.registered.values()].flatMap(entry => [
-        ...entry.collections.map(
-          slug => [`collection:${slug}`, entry.definitionHash] as const
-        ),
-        ...entry.singles.map(
-          slug => [`single:${slug}`, entry.definitionHash] as const
-        ),
-      ])
-    );
-  const before = keyed(previous);
-  return [...keyed(next)]
-    .filter(([key, hash]) => before.get(key) !== hash)
-    .map(([key]) => {
-      const [kind, ...slug] = key.split(":");
-      return {
-        kind: kind === "single" ? "single" : "collection",
-        slug: slug.join(":"),
-      };
-    });
-}
-
-/**
  * Seeds the permissions of each entity the reload attached or whose workflow it changed
  * (`reattachedEntities`), now that its judgement is published: a step's permission, a Builder
  * entity's above all, which no entity sync of this reload seeds, exists as soon as the step asks
  * for it, so it can be granted. A failure is logged: the next start seeds every entity.
  */
 async function seedReloadedAttachments(
-  previous: WorkflowJudgement,
-  next: WorkflowJudgement
+  attached: ReadonlyArray<{ kind: "collection" | "single"; slug: string }>
 ): Promise<void> {
   if (!container.has("permissionSeedService")) return;
   const seeder = container.get<{
@@ -1877,7 +1845,7 @@ async function seedReloadedAttachments(
     // The seeder counts a permission it could not insert rather than throwing,
     // so a failed insert shows only in each result's `errors`.
     const failed: string[] = [];
-    for (const entity of reattachedEntities(previous, next)) {
+    for (const entity of attached) {
       const result = await (entity.kind === "collection"
         ? seeder.seedCollectionPermissions(entity.slug)
         : seeder.seedSinglePermissions(entity.slug));

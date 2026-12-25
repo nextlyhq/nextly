@@ -32,6 +32,7 @@ import type {
   BuilderWorkflowTarget,
   ConfiguredComponent,
   WorkflowChangeContext,
+  WorkflowJudgement,
 } from "../../workflows/registry";
 
 import { isJudgedByRun } from "./judged-by-run";
@@ -90,9 +91,10 @@ async function saveTouchesWorkflow(
 }
 
 /**
- * Judge the workflows again with the Builder's rows, publish the judgement, seed `slug`'s
- * permissions, bring review state into line, and, where the workflows changed, check the
- * scheduled releases they cover again. Warns of each Builder entity that falls back. Where a
+ * Judge the workflows again with the Builder's rows, publish the judgement, seed the permissions of
+ * `slug` and of each entity the judgement newly attaches a workflow to, or whose workflow it
+ * changed (`reattachedEntities`), bring review state into line, and, where the workflows changed,
+ * check the scheduled releases they cover again. Warns of each Builder entity that falls back. Where a
  * refresh that started to read later has published (`startReading`), that one does all of this
  * with newer rows, and only `slug`'s permissions are left to seed here. One that publishes while
  * this one brings review state into line is followed here again.
@@ -107,7 +109,7 @@ async function refreshBuilderWorkflows(
     { container },
     { judgeWorkflowsWithBuilderRows },
     registry,
-    { followRegisteredWorkflows, registriesAlike },
+    { reattachedEntities, registriesAlike },
     { recheckReleasesInWorkflowScopes },
   ] = await Promise.all([
     import("../../../di/container"),
@@ -148,9 +150,18 @@ async function refreshBuilderWorkflows(
     );
     return;
   }
+  const seeded = [entity];
   if (reading.isNewest()) {
-    const previous = registry.publishWorkflowJudgement(judgement).registered;
-    reading.published(!registriesAlike(previous, judgement.registered));
+    const previous = registry.publishWorkflowJudgement(judgement);
+    reading.published(
+      !registriesAlike(previous.registered, judgement.registered)
+    );
+    // The change may have freed another entity's workflow, whose steps ask for permissions too.
+    seeded.push(
+      ...reattachedEntities(previous, judgement).filter(
+        each => each.kind !== entity.kind || each.slug !== entity.slug
+      )
+    );
     for (const fallback of judgement.fallbacks) {
       logger.warn(
         registry.workflowFallbackWarning(
@@ -160,12 +171,36 @@ async function refreshBuilderWorkflows(
       );
     }
   }
-  await seedEntityPermissions(container, entity);
+  await seedPermissionsOf(container, seeded, logger);
   if (!reading.isNewest()) return;
+  // A workflow attached, changed or switched turns the publish gate on, or withdraws approvals,
+  // for documents a scheduled release may already hold: those releases are checked again now, as
+  // a start checks them, so one that would publish an unapproved draft stops before its moment
+  // and its owner is told. Once the judgement is published and review state follows it, which is
+  // what the checks read; nothing where the save left every workflow and attachment as it was.
+  if (await followsInForce(adapter, reading, judgement)) {
+    await recheckReleasesInWorkflowScopes();
+  }
+}
+
+/**
+ * Bring review state into line with `judgement`, the one the refresh at `reading` published. A newer
+ * judgement that comes into force meanwhile is followed here too, once this follow has stopped: the
+ * newer refresh's own follow may have read the rows before this one's last commit. One that could
+ * not read a Builder registry is not followed (`workflowFollowHeldBack`). Answers whether this
+ * refresh is to have the scheduled releases checked again.
+ */
+async function followsInForce(
+  adapter: DrizzleAdapter,
+  reading: ReturnType<typeof startReading>,
+  judgement: WorkflowJudgement
+): Promise<boolean> {
+  const [registry, { followRegisteredWorkflows }] = await Promise.all([
+    import("../../workflows/registry"),
+    import("../../workflows/follow-registered"),
+  ]);
   let place = reading;
   let followed = judgement.registered;
-  // A newer judgement that comes into force meanwhile is followed here too, once this follow has
-  // stopped: the newer refresh's own follow may have read the rows before this one's last commit.
   while (
     !(await followRegisteredWorkflows(
       adapter,
@@ -174,18 +209,11 @@ async function refreshBuilderWorkflows(
     ))
   ) {
     const inForce = registry.currentWorkflowJudgement();
-    if (registry.workflowFollowHeldBack(inForce)) return;
+    if (registry.workflowFollowHeldBack(inForce)) return false;
     place = publishedLast();
     followed = inForce.registered;
   }
-  // A workflow attached, changed or switched turns the publish gate on, or withdraws approvals,
-  // for documents a scheduled release may already hold: those releases are checked again now, as
-  // a start checks them, so one that would publish an unapproved draft stops before its moment
-  // and its owner is told. Once the judgement is published and review state follows it, which is
-  // what the checks read; nothing where the save left every workflow and attachment as it was.
-  if (place !== reading || reading.takesReleaseCheck()) {
-    await recheckReleasesInWorkflowScopes();
-  }
+  return place !== reading || reading.takesReleaseCheck();
 }
 
 /**
@@ -564,16 +592,31 @@ async function changesFieldsOrLocalized(
   return !sameDraftSplitFieldsReading(before, after);
 }
 
-/** Seed `entity`'s permissions, its workflow's step permissions among them, where seeding runs. */
-async function seedEntityPermissions(
+/**
+ * Seed the permissions of each of `entities`, its workflow's step permissions among them, where
+ * seeding runs, and give the new ones to the super-admin role, as every road that makes an entity's
+ * does. One that could not be made is in the log (`PermissionSeedService`); an entity whose
+ * seeding fails is warned of, and stops neither the others' nor what the refresh does next.
+ */
+async function seedPermissionsOf(
   container: { has(name: string): boolean; get<T>(name: string): T },
-  entity: { kind: "collection" | "single"; slug: string }
+  entities: ReadonlyArray<{ kind: "collection" | "single"; slug: string }>,
+  logger: { warn: (message: string) => void }
 ): Promise<void> {
   if (!container.has("permissionSeedService")) return;
   const seeder = container.get<PermissionSeedService>("permissionSeedService");
-  await (entity.kind === "collection"
-    ? seeder.seedCollectionPermissions(entity.slug)
-    : seeder.seedSinglePermissions(entity.slug));
+  for (const { kind, slug } of entities) {
+    try {
+      const { newPermissionIds } = await (kind === "collection"
+        ? seeder.seedCollectionPermissions(slug)
+        : seeder.seedSinglePermissions(slug));
+      await seeder.assignNewPermissionsToSuperAdmin(newPermissionIds);
+    } catch (error) {
+      logger.warn(
+        `The permissions of \`${slug}\` were not all made, so the steps of its review workflow may ask for one that no role holds: ${error instanceof Error ? error.message : String(error)}`
+      );
+    }
+  }
 }
 
 /** What a schema save judges a workflow by: as stored, or as the save stores it. */

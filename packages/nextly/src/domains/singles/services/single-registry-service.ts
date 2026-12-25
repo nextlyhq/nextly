@@ -1025,6 +1025,7 @@ export class SingleRegistryService extends BaseRegistryService<
    */
   private async writeSingleRow(
     stored: {
+      id: string;
       slug: string;
       workflow?: string | null;
       status?: boolean;
@@ -1040,7 +1041,14 @@ export class SingleRegistryService extends BaseRegistryService<
         this.adapter.update<DynamicSingleRecord>(
           this.registryTableName,
           updateData,
-          this.whereEq("slug", stored.slug),
+          // By the id read before as well: a Single deleted and another registered under the slug
+          // since then is not the one asked for, and is left alone, as a row that is gone is.
+          {
+            and: [
+              { column: "slug", op: "=", value: stored.slug },
+              { column: "id", op: "=", value: stored.id },
+            ],
+          },
           { returning: "*" }
         )
       );

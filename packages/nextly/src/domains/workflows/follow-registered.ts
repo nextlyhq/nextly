@@ -18,7 +18,7 @@ import { NextlyError } from "../../errors";
 
 import { withdrawApprovalsUnderEarlierDefinitions } from "./approval-follows-content";
 import { followedMovesOf, followWorkflowDefinitions } from "./definition-sweep";
-import type { RegisteredWorkflow } from "./registry";
+import type { RegisteredWorkflow, WorkflowJudgement } from "./registry";
 import type { FollowTransaction } from "./review-state-repository";
 
 /**
@@ -100,4 +100,33 @@ export function registriesAlike(
       sameSet(entry.singles, other.singles)
     );
   });
+}
+
+/**
+ * Each collection and Single `next` attaches to a workflow it was not attached to in `previous`, or
+ * to one whose definition changed: those whose step permissions may not be there yet.
+ */
+export function reattachedEntities(
+  previous: Pick<WorkflowJudgement, "registered">,
+  next: Pick<WorkflowJudgement, "registered">
+): Array<{ kind: "collection" | "single"; slug: string }> {
+  const attached = ({ registered }: Pick<WorkflowJudgement, "registered">) =>
+    [...registered.values()].flatMap(entry => [
+      ...entry.collections.map(slug => ({
+        kind: "collection" as const,
+        slug,
+        hash: entry.definitionHash,
+      })),
+      ...entry.singles.map(slug => ({
+        kind: "single" as const,
+        slug,
+        hash: entry.definitionHash,
+      })),
+    ]);
+  const before = new Map(
+    attached(previous).map(each => [`${each.kind}:${each.slug}`, each.hash])
+  );
+  return attached(next)
+    .filter(each => before.get(`${each.kind}:${each.slug}`) !== each.hash)
+    .map(({ kind, slug }) => ({ kind, slug }));
 }
