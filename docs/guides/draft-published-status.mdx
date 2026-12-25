@@ -127,7 +127,9 @@ export const Posts = defineCollection({
           : null,
     },
   },
-  fields: [/* ... */],
+  fields: [
+    /* ... */
+  ],
 });
 ```
 
@@ -185,8 +187,14 @@ What saving a live document does depends on whether it keeps
 
 Where no workflow is attached, unpublishing takes the page offline and nothing
 else. Changes that were waiting stay waiting: the editor shows them, later saves
-are added to them, and the next publish puts them live. **Discard draft** deletes
-them and goes back to what was saved without them. To take a document offline and
+are added to them, and publishing the page puts them live, the text of rows they
+added included. Publishing one language alone can leave out the text of a row the
+change added. To publish that too, choose **Publish other languages…** in the
+page's languages menu and tick the language and **Shared fields**, which changes
+the shared fields in every language.
+
+**Discard draft** deletes the waiting changes and goes back to what was saved
+without them. To take a document offline and
 change it, unpublish first, then save. A save that sends other values together
 with `status: "draft"` can lose part of the waiting change, or leave the values it
 sent hidden behind it.
@@ -239,8 +247,9 @@ await nextly.update({
 });
 ```
 
-Without it, a write that names no locale moves the DEFAULT language only, so a
-takedown would leave the other translations live.
+Without it, a write that names no locale moves the DEFAULT language only. While
+that language is offline, visitors can't open the others either. Those keep their
+own status, so they come back by themselves when it is published again.
 
 Two things to know about the wildcard:
 

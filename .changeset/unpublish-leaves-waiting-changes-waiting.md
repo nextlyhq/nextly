@@ -29,7 +29,7 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Where no workflow is attached, unpublishing an entry or a Single with a request that sends the status alone, as **Unpublish** does, takes it offline and leaves the changes that were waiting on it whole, in every language. The editor shows them, later saves are added to them, and the next publish puts them live, the text of rows they added included.
+Where no workflow is attached, unpublishing an entry or a Single with a request that sends the status alone, as **Unpublish** does, takes it offline and leaves the changes that were waiting on it whole, in every language. The editor shows them, later saves are added to them, and publishing the page puts them live, the text of rows they added included. Publishing one language alone can leave out the text of a row the change added. To publish that too, choose **Publish other languages…** in the page's languages menu and tick the language and **Shared fields**, which changes the shared fields in every language.
 
 To take a document offline and change it, unpublish first, then save. A save that sends other values together with `status: "draft"` can lose part of the waiting change, or leave the values it sent hidden behind it.
 
