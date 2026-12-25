@@ -2,6 +2,8 @@
  * A site restore of an entry whose languages hold waiting changes: each is kept in the entry's
  * history as a version of its own language, named as the restore's undo point.
  */
+import { randomUUID } from "node:crypto";
+
 import { expect } from "vitest";
 
 import type { TestNextly } from "../../../../plugins/test-nextly";
@@ -53,7 +55,7 @@ export async function setAsideByARestore(
   expect(
     await t.adapter.transaction(tx =>
       restoreEntry(tx, entry, {
-        runId: `restore-${id}`,
+        runId: randomUUID(),
         person: { id: "notes-maker", name: "Maker" },
       })
     )
