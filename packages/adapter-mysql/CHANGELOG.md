@@ -1,5 +1,22 @@
 # @nextlyhq/adapter-mysql
 
+## 0.0.2-alpha.107
+
+### Patch Changes
+
+- [#6639](https://github.com/nextlyhq/nextly/pull/6639) [`ccf7552`](https://github.com/nextlyhq/nextly/commit/ccf755274e89d2d747c7c232bc6ba6c01e206ab5) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A language's unpublished text in a block belongs to that block's field group.
+
+  The history says that a field can't be seen in a version, whatever the reason.
+
+- [#6601](https://github.com/nextlyhq/nextly/pull/6601) [`9cb8050`](https://github.com/nextlyhq/nextly/commit/9cb8050c7e65d414d9e4c6a6b495d8d2c350aa6c) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An index a plugin added on an app field's column, unique or not, now goes with that column when the app removes the field after the plugin is taken out of the config: the development push, `nextly migrate:create` and `nextly migrate` name it, with its plugin, in the data-loss consent, and a Schema Builder save's review asks about the field. A file `migrate:create` writes drops such an index first where its history does not record it, only where it stands, so the file runs on SQLite and on a database without it. On SQLite, which cannot drop a column an index stands on, `nextly migrate` runs such a removal only from a file `migrate:create` wrote and nobody edited since (its snapshot's hash shows it), and refuses any other before the first file runs, naming the index and the two ways out. A removed plugin's index that also stands on another column, a key from the plugin's own table into the column, a push rename that also changes the column's type, and a push rename of a column a partial index of the plugin's names, are refused before anything runs.
+
+- [#6640](https://github.com/nextlyhq/nextly/pull/6640) [`2253d57`](https://github.com/nextlyhq/nextly/commit/2253d57d02483b7811738b98d9cdc21a573b0fa3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On a site with one language, saving a published entry or Single that keeps no drafts now changes it at once, whichever fields the save sets: a number, a date, a relationship or a field group saves as text does. The save needs the `update` permission, with or without `status: "published"`. Moving a draft to published still needs `publish`.
+
+  The SEO bulk editor says a page was saved by someone else only where it was, and shows any other refusal in its own words.
+
+- Updated dependencies [[`ccf7552`](https://github.com/nextlyhq/nextly/commit/ccf755274e89d2d747c7c232bc6ba6c01e206ab5), [`9cb8050`](https://github.com/nextlyhq/nextly/commit/9cb8050c7e65d414d9e4c6a6b495d8d2c350aa6c), [`2253d57`](https://github.com/nextlyhq/nextly/commit/2253d57d02483b7811738b98d9cdc21a573b0fa3)]:
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.107
+
 ## 0.0.2-alpha.106.2
 
 ### Patch Changes
