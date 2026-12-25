@@ -70,12 +70,13 @@ export async function storedVersion(
   t: TestNextly,
   path: string
 ): Promise<Row & { snapshot: Doc }> {
-  const [, slug, , entryId, , versionNo] = path.split("/");
+  const [document, versionNo] = path.split("/versions/");
+  const [, slug, , entryId] = document.split("/");
   const rows = await t.adapter.select<Row>(VERSIONS_TABLE, {});
   const version = rows.find(
     row =>
       row.scopeSlug === slug &&
-      row.entryId === entryId &&
+      (entryId === undefined || row.entryId === entryId) &&
       String(row.versionNo) === versionNo
   );
   if (version === undefined) throw new Error(`no version at ${path}`);

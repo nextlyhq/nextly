@@ -98,6 +98,10 @@ const SHAPES: [string, Doc][] = [
   ],
 ];
 
+/** What a version says is withheld, each as often as it is said; the order says nothing. */
+const namesOf = ({ withheld }: Doc) =>
+  [...((withheld ?? []) as string[])].sort();
+
 /** The names of `SHAPES` the row's own field groups have. */
 const NAMED = new Set(["words", "innerBlock", "meta", "box", "list", "lines"]);
 
@@ -312,7 +316,7 @@ describeEachDialect("a text kept beside its row", dialect => {
         const { block, withheld } = who === "writer" ? mayNot : may;
         const version = await read(who, kept);
         expect((version.snapshot as Doc).block, who).toEqual(block);
-        expect(version.withheld ?? [], who).toEqual(withheld);
+        expect(namesOf(version), who).toEqual([...withheld].sort());
       }
       expect(await archived(kept)).toContain("kept back fr");
     },
@@ -332,7 +336,7 @@ describeEachDialect("a text kept beside its row", dialect => {
       for (const who of PEOPLE) {
         const version = await read(who, kept);
         expect((version.snapshot as Doc).bare, who).toEqual(own);
-        expect(version.withheld ?? [], who).toEqual(withheld);
+        expect(namesOf(version), who).toEqual([...withheld].sort());
       }
     },
     60_000

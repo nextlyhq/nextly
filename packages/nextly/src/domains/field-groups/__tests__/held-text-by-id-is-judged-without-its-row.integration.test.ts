@@ -235,13 +235,15 @@ describeEachDialect("a held text kept by its row's id", dialect => {
     async field => {
       const version = await versionHolding({ [field]: byId(TEXT) });
       for (const who of ["maker", "editor", "writer"] as const) {
-        const read = await shown(who, version);
+        const answer = await by[who].ok(by[who].send("GET", version));
+        const read = JSON.stringify(answer);
         // POPULATION CONTROL: the text itself is there to be read.
         expect(read, who).toContain(TEXT.open);
         expect(read, who).not.toContain("kept back");
         expect(read.includes(TEXT.staff), who).toBe(who !== "writer");
         // A rich text is shown whole, whatever its nodes' keys are.
-        expect(read, who).toContain(`"body":${JSON.stringify(BODY)}`);
+        const [held] = Object.values((answer.snapshot as Doc)[field] as Doc);
+        expect((held as Doc).body, who).toEqual(BODY);
       }
     },
     60_000
