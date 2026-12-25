@@ -35,7 +35,7 @@ import type {
 } from "../../workflows/registry";
 
 import { isJudgedByRun } from "./judged-by-run";
-import { refreshInTurn, startReading } from "./refresh-turns";
+import { publishedLast, refreshInTurn, startReading } from "./refresh-turns";
 
 /**
  * Whether a Builder save bears on a workflow: it names one or removes one, the entity names one
@@ -94,7 +94,8 @@ async function saveTouchesWorkflow(
  * permissions, bring review state into line, and, where the workflows changed, check the
  * scheduled releases they cover again. Warns of each Builder entity that falls back. Where a
  * refresh that started to read later has published (`startReading`), that one does all of this
- * with newer rows, and only `slug`'s permissions are left to seed here.
+ * with newer rows, and only `slug`'s permissions are left to seed here. One that publishes while
+ * this one brings review state into line is followed here again.
  * The configuration's own attachments were judged when it loaded, so they refuse nothing here.
  */
 async function refreshBuilderWorkflows(
@@ -161,13 +162,30 @@ async function refreshBuilderWorkflows(
   }
   await seedEntityPermissions(container, entity);
   if (!reading.isNewest()) return;
-  await followRegisteredWorkflows(adapter, judgement.registered.values());
+  let place = reading;
+  let followed = judgement.registered;
+  // A newer judgement that comes into force meanwhile is followed here too, once this follow has
+  // stopped: the newer refresh's own follow may have read the rows before this one's last commit.
+  while (
+    !(await followRegisteredWorkflows(
+      adapter,
+      followed.values(),
+      () => !place.isNewest()
+    ))
+  ) {
+    const inForce = registry.currentWorkflowJudgement();
+    if (registry.workflowFollowHeldBack(inForce)) return;
+    place = publishedLast();
+    followed = inForce.registered;
+  }
   // A workflow attached, changed or switched turns the publish gate on, or withdraws approvals,
   // for documents a scheduled release may already hold: those releases are checked again now, as
   // a start checks them, so one that would publish an unapproved draft stops before its moment
   // and its owner is told. Once the judgement is published and review state follows it, which is
   // what the checks read; nothing where the save left every workflow and attachment as it was.
-  if (reading.takesReleaseCheck()) await recheckReleasesInWorkflowScopes();
+  if (place !== reading || reading.takesReleaseCheck()) {
+    await recheckReleasesInWorkflowScopes();
+  }
 }
 
 /**

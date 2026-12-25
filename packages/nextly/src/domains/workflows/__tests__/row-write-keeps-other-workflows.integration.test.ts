@@ -24,7 +24,8 @@
  * Of changes whose refreshes overlap, the newest row's workflow is in force: an update or a rename in
  * its caller's own transaction, overlapped by an update, by one in a transaction of its own, or by a
  * Schema Builder save. A refresh that outlasts the wait of a later one, or that a refresh inside a
- * transaction runs beside, publishes nothing.
+ * transaction runs beside, publishes nothing. Review state ends in line with the workflow in force
+ * whichever of two refreshes ends last, and two follows at once change and record each part once.
  *
  * Two updates of one row at once: one is written, and the other is told to save again, whichever
  * holds the row and whichever the schema lock.
@@ -77,15 +78,32 @@ import { judgedByRun } from "../../dynamic-collections/services/judged-by-run";
 import { withSchemaLock } from "../../schema/pipeline/schema-lock";
 import { SingleRegistryService } from "../../singles/services/single-registry-service";
 import { resolveBuilderVersions } from "../../versions/builder-versions";
+import type { VersionsDbApi } from "../../versions/db-api";
 import { defineWorkflow } from "../define-workflow";
+import { followRegisteredWorkflows } from "../follow-registered";
+import { workflowDefinitionHash } from "../hash";
 import {
   currentWorkflowJudgement,
+  publishWorkflowJudgement,
+  registeredWorkflows,
   workflowAttachedTo,
   workflowFallbackOf,
 } from "../registry";
+import { REVIEW_STATE_EVENT_KINDS } from "../review-state-events";
+import {
+  createReviewState,
+  deletePartReviewState,
+  type ReviewStatesDb,
+} from "../review-state-repository";
 import { takeWorkflowStep } from "../steps";
+import { workflowPins } from "../workflow-pins";
 
-import { partOf, stateOf, versionOf } from "./helpers/step-harness";
+import {
+  partOf,
+  stateOf,
+  versionOf,
+  workflowEvents,
+} from "./helpers/step-harness";
 
 /** What each schema lock taken in this process was taken for, in order. */
 const locked = vi.hoisted(() => ({
@@ -165,16 +183,78 @@ vi.mock(
 );
 
 /** How many times review state was brought into line with the workflows. */
-const follows = vi.hoisted(() => ({ made: 0 }));
+const follows = vi.hoisted(() => ({
+  made: 0,
+  /** Run once, before the next follow starts, where a test sets it. */
+  starts: undefined as (() => Promise<void>) | undefined,
+  /** Run in the next follow's transactions, each between its question and its commit, where set. */
+  asked: undefined as (() => Promise<void>) | undefined,
+}));
 vi.mock("../follow-registered", async importOriginal => {
   const actual = await importOriginal<typeof import("../follow-registered")>();
-  const followRegisteredWorkflows: typeof actual.followRegisteredWorkflows = (
-    ...args
-  ) => {
-    follows.made += 1;
-    return actual.followRegisteredWorkflows(...args);
-  };
+  const followRegisteredWorkflows: typeof actual.followRegisteredWorkflows =
+    async (adapter, ...rest) => {
+      follows.made += 1;
+      const { starts, asked } = follows;
+      follows.starts = undefined;
+      follows.asked = undefined;
+      await starts?.();
+      if (asked === undefined) {
+        return actual.followRegisteredWorkflows(adapter, ...rest);
+      }
+      const pausing = new Proxy(adapter, {
+        get(target, property) {
+          if (property === "transaction") {
+            const transaction: typeof target.transaction = (work, options) =>
+              target.transaction(async tx => {
+                const done = await work(tx);
+                await asked();
+                return done;
+              }, options);
+            return transaction;
+          }
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      return actual.followRegisteredWorkflows(pausing, ...rest);
+    };
   return { ...actual, followRegisteredWorkflows };
+});
+
+/** Told, where a test sets it, as a follow comes to stamp an entity's states with its workflow. */
+const stamping = vi.hoisted(() => ({
+  starts: undefined as ((slug: string, workflow: string) => void) | undefined,
+}));
+/** Run once a follow has listed states of an entity to change, before it does, where a test sets it. */
+const listing = vi.hoisted(() => ({
+  /** The same, before it lists them. */
+  starts: undefined as ((slug: string) => Promise<void>) | undefined,
+  read: undefined as ((slug: string) => Promise<void>) | undefined,
+}));
+vi.mock("../review-state-repository", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../review-state-repository")>();
+  const adoptUnstampedReviewStates: typeof actual.adoptUnstampedReviewStates = (
+    db,
+    entity,
+    workflow,
+    conditions
+  ) => {
+    stamping.starts?.(entity.scopeSlug, workflow);
+    return actual.adoptUnstampedReviewStates(db, entity, workflow, conditions);
+  };
+  const readEntityReviewStates: typeof actual.readEntityReviewStates = async (
+    db,
+    entity,
+    conditions
+  ) => {
+    await listing.starts?.(entity.scopeSlug);
+    const states = await actual.readEntityReviewStates(db, entity, conditions);
+    if (states.length > 0) await listing.read?.(entity.scopeSlug);
+    return states;
+  };
+  return { ...actual, adoptUnstampedReviewStates, readEntityReviewStates };
 });
 
 /** How many times the scheduled releases the workflows cover were checked again. */
@@ -225,6 +305,25 @@ const approvedBy = (slug: string, permissions: readonly string[]) =>
 const legal = approvedBy("rwk-legal", ["approve", "approve-legal"]);
 /** Its step asks for `approve`. */
 const signoff = approvedBy("rwk-signoff", ["approve"]);
+/** Its first stage took the place of one named `noted`. */
+const renaming = defineWorkflow({
+  slug: "rwk-renaming",
+  label: "rwk-renaming",
+  stages: [
+    { name: "drafting", label: "Drafting", renamedFrom: "noted" },
+    { name: "approved", label: "Approved", allowsPublish: true },
+  ],
+  steps: [
+    {
+      name: "submit",
+      label: "Approve",
+      kind: "approve",
+      from: "drafting",
+      to: "approved",
+      permission: "approve",
+    },
+  ],
+});
 
 // This file's own slugs, so files sharing a database never share a table.
 /** The collection on `legal` whose workflow each refused update would take. */
@@ -275,6 +374,11 @@ afterEach(async () => {
   judging.read = undefined;
   turn.waitMs = undefined;
   turn.warned.length = 0;
+  follows.starts = undefined;
+  follows.asked = undefined;
+  stamping.starts = undefined;
+  listing.starts = undefined;
+  listing.read = undefined;
   await current?.destroy();
   current = undefined;
 });
@@ -314,7 +418,7 @@ async function boot(
 ): Promise<void> {
   current = await createTestNextly({
     dialect,
-    workflows: [legal, signoff],
+    workflows: [legal, signoff, renaming],
     ...options,
   });
   expect(current.adapter.dialect).toBe(dialect);
@@ -511,6 +615,55 @@ async function expectNewestInForce(
   expect(turn.warned).toEqual([]);
 }
 
+/**
+ * Two follows of the workflow `slug` is on at once: both list the states of `slug` they would change,
+ * and one has changed them and `between` has run before the other comes to.
+ */
+async function followedTwiceAtOnce(
+  slug: string,
+  between: () => Promise<void> = () => Promise.resolve()
+): Promise<void> {
+  const adapter = app().adapter as unknown as DrizzleAdapter;
+  const listed = moment();
+  const go = moment();
+  listing.read = async of => {
+    if (of !== slug) return;
+    listing.read = undefined;
+    listed.reach();
+    await go.reached;
+  };
+  // That workflow alone, so neither holds a lock for another collection while it waits.
+  const attached = workflowAttachedTo("collection", slug);
+  if (attached === null || attached === undefined)
+    throw new Error("no workflow");
+  const beside = followRegisteredWorkflows(adapter, [attached]);
+  await listed.reached;
+  await followRegisteredWorkflows(adapter, [attached]);
+  await between();
+  go.reach();
+  await beside;
+}
+
+/** What review keeps of a draft: its state, and the versions pinned for it. */
+interface Reviewed {
+  state: unknown;
+  pins: unknown;
+}
+
+const reviewedOf = async (slug: string, id: string): Promise<Reviewed> => ({
+  state: await stateOf(app(), partOf(slug, id, null)),
+  pins: await workflowPins.list(app().adapter as unknown as VersionsDbApi, {
+    scopeKind: "collection",
+    scopeSlug: slug,
+    entryId: id,
+  }),
+});
+
+/** How many workflow events of `kind` the draft `id` of the collection `slug` has. */
+const recorded = async (slug: string, id: string, kind: string) =>
+  (await workflowEvents(app(), slug, id)).filter(event => event.kind === kind)
+    .length;
+
 /** Runs `work` while `nextly migrate` holds the schema lock, in a claim `work` has no part in. */
 async function whileMigrating<T>(work: () => Promise<T>): Promise<T> {
   let end = () => {};
@@ -561,30 +714,57 @@ async function deployed(
   );
 }
 
-/** A draft of posts, submitted for review: its id. */
-async function submittedPost(): Promise<string> {
+/** A draft of the collection `slug`: its id. */
+async function draftOf(slug: string): Promise<string> {
   const handler = app().getService("collectionsHandler") as CollectionsHandler;
   const created = await handler.createEntry(
-    { collectionName: POSTS, overrideAccess: true },
+    { collectionName: slug, overrideAccess: true },
     { title: "First" }
   );
   const id = (created.data as { id?: unknown } | undefined)?.id;
   if (typeof id !== "string") throw new Error("no post");
-  const fresh = await stateOf(app(), partOf(POSTS, id, null));
+  return id;
+}
+
+/** A draft of the collection `slug`, posts where none is given, submitted for review: its id. */
+async function submittedPost(slug = POSTS): Promise<string> {
+  const id = await draftOf(slug);
+  await submit(slug, id);
+  return id;
+}
+
+/** A draft of the collection `slug` whose review state is in the stage `renaming` renamed: its id. */
+async function draftInRenamedStage(slug: string): Promise<string> {
+  const id = await draftOf(slug);
+  await createReviewState(
+    app().adapter as unknown as ReviewStatesDb,
+    partOf(slug, id, null),
+    {
+      stage: "noted",
+      enteredAt: new Date(),
+      definitionHash: workflowDefinitionHash(renaming),
+    },
+    renaming.slug
+  );
+  return id;
+}
+
+/** Submits the draft `id` of the collection `slug` for review. */
+async function submit(slug: string, id: string): Promise<void> {
+  const fresh = await stateOf(app(), partOf(slug, id, null));
   await takeWorkflowStep(app().adapter, {
-    document: { scopeKind: "collection", scopeSlug: POSTS, entryId: id },
+    document: { scopeKind: "collection", scopeSlug: slug, entryId: id },
     step: "submit",
     parts: [null],
     seen: [
       {
         part: null,
         revision: fresh?.revision ?? 0,
-        version: await versionOf(app(), POSTS, id, null),
+        version: await versionOf(app(), slug, id, null),
       },
     ],
     caller: { kind: "system" },
   });
-  return id;
 }
 
 /**
@@ -1144,6 +1324,319 @@ describe.each(getConfiguredTestDialects())(
 
       expect(checks()).toBe(1);
     });
+
+    it("keeps the review state of a draft submitted under the workflow in force, where the refresh for an earlier one ends after it", async () => {
+      await bootWithPosts(dialect);
+      await make("collection", NOTES, { workflow: legal.slug });
+      const starts = moment();
+      const go = moment();
+      follows.starts = async () => {
+        starts.reach();
+        await go.reached;
+      };
+
+      // Has published `review`, and stops before it brings review state into line.
+      const earlier = writeInTransaction("collection", NOTES, "review");
+      await starts.reached;
+      expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
+        "review"
+      );
+      turn.waitMs = 50;
+      await write("collection", NOTES, { workflow: signoff.slug });
+      expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
+        signoff.slug
+      );
+      const part = partOf(NOTES, await submittedPost(NOTES), null);
+      const submitted = await stateOf(app(), part);
+      expect(submitted).toMatchObject({
+        stage: "inReview",
+        workflow: signoff.slug,
+      });
+      go.reach();
+      await earlier;
+
+      expect(await stateOf(app(), part)).toEqual(submitted);
+    });
+
+    it.skipIf(dialect === "sqlite")(
+      "keeps the review state and the pins of a draft submitted while the refresh for an earlier workflow has a transaction open that lists it",
+      async () => {
+        await boot(dialect);
+        vi.stubEnv("NODE_ENV", "development");
+        await make("collection", NOTES, { workflow: legal.slug });
+        const open = moment();
+        const go = moment();
+        listing.starts = async slug => {
+          if (slug !== NOTES) return;
+          listing.starts = undefined;
+          open.reach();
+          await go.reached;
+        };
+
+        const earlier = writeInTransaction("collection", NOTES, "review");
+        await open.reached;
+        expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
+          "review"
+        );
+        turn.waitMs = 50;
+        await write("collection", NOTES, { workflow: signoff.slug });
+        const id = await submittedPost(NOTES);
+        const submitted = await reviewedOf(NOTES, id);
+        expect(submitted).toMatchObject({
+          state: { stage: "inReview", workflow: signoff.slug },
+          pins: [expect.anything()],
+        });
+        const listed: string[] = [];
+        listing.read = async slug => void listed.push(slug);
+        go.reach();
+        await earlier;
+
+        // The earlier one's transaction found it, as a state of another workflow than its own.
+        expect(listed).toEqual([NOTES]);
+        expect(await reviewedOf(NOTES, id)).toEqual(submitted);
+        expect(await recorded(NOTES, id, "workflow-detached")).toBe(0);
+      }
+    );
+
+    // The refresh inside the transaction reads and seeds on connections of its own.
+    it.skipIf(dialect === "sqlite")(
+      "commits a caller's transaction whose refresh a later one overtook",
+      async () => {
+        await bootWithPosts(dialect);
+        await make("collection", NOTES, { workflow: "review" });
+        const starts = moment();
+        const go = moment();
+        follows.starts = async () => {
+          starts.reach();
+          await go.reached;
+        };
+        const entity = { kind: "collection" as const, slug: NOTES };
+
+        const earlier = app().adapter.transaction(async tx => {
+          await tx.update(
+            TABLE.collection,
+            { description: "Written in the transaction" },
+            { and: [{ column: "slug", op: "=", value: POSTS }] }
+          );
+          await refreshAfterBuilderSave({ workflow: "review" }, entity);
+        });
+        await Promise.race([starts.reached, earlier]);
+        await deployed("collection", NOTES, `workflow = '${signoff.slug}'`);
+        await refreshAfterBuilderSave({ workflow: signoff.slug }, entity);
+        expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
+          signoff.slug
+        );
+        go.reach();
+        await earlier;
+        recordTransactionEscapes(
+          takeTransactionEscapes(),
+          expect.getState().testPath
+        );
+
+        expect((await rowOf("collection", POSTS))?.description).toBe(
+          "Written in the transaction"
+        );
+      }
+    );
+
+    it("answers that it was overtaken where a newer judgement came into force after a follow's last question", async () => {
+      await bootWithPosts(dialect);
+      const adapter = app().adapter as unknown as DrizzleAdapter;
+      let questions = 0;
+      const never = () => {
+        questions += 1;
+        return false;
+      };
+      const opened = vi.spyOn(adapter, "transaction");
+      expect(
+        await followRegisteredWorkflows(adapter, registeredWorkflows(), never)
+      ).toBe(true);
+      const transactions = opened.mock.calls.length;
+      opened.mockRestore();
+      expect(transactions).toBeGreaterThan(0);
+      // One for each transaction, and one at the end.
+      expect(questions).toBe(transactions + 1);
+
+      let asked = 0;
+      const afterTheLast = () => (asked += 1) > transactions;
+
+      expect(
+        await followRegisteredWorkflows(
+          adapter,
+          registeredWorkflows(),
+          afterTheLast
+        )
+      ).toBe(false);
+    });
+
+    it("leaves review state as it is where the judgement in force could not read a Builder registry", async () => {
+      await bootWithPosts(dialect);
+      await make("collection", NOTES, { workflow: legal.slug });
+      const starts = moment();
+      const go = moment();
+      follows.starts = async () => {
+        starts.reach();
+        await go.reached;
+      };
+      const earlier = writeInTransaction("collection", NOTES, "review");
+      await starts.reached;
+      turn.waitMs = 50;
+      await write("collection", NOTES, { workflow: signoff.slug });
+      const part = partOf(NOTES, await submittedPost(NOTES), null);
+      const submitted = await stateOf(app(), part);
+      expect(submitted).not.toBeNull();
+
+      publishWorkflowJudgement({
+        ...currentWorkflowJudgement(),
+        registered: new Map(),
+        builderRowsUnread: ["dynamic_collections"],
+      });
+      go.reach();
+      await earlier;
+
+      expect(await stateOf(app(), part)).toEqual(submitted);
+    });
+
+    // One of the two has its transaction open while the other runs, which takes a connection of its
+    // own.
+    it.skipIf(dialect === "sqlite")(
+      "detaches a document once where two follows run at once, and keeps the review state it begins between them",
+      async () => {
+        await bootWithPosts(dialect);
+        await make("collection", NOTES, { workflow: signoff.slug });
+        const [again, once] = [
+          await submittedPost(NOTES),
+          await submittedPost(NOTES),
+        ];
+        // As a state written before the collection moved to `signoff` reads.
+        await app().adapter.executeQuery(
+          `UPDATE nextly_review_states SET workflow = '${legal.slug}' WHERE scope_slug = '${NOTES}'`
+        );
+        const part = partOf(NOTES, again, null);
+        let begun: Reviewed | undefined;
+
+        await followedTwiceAtOnce(NOTES, async () => {
+          expect(await stateOf(app(), part)).toBeNull();
+          await submit(NOTES, again);
+          begun = await reviewedOf(NOTES, again);
+          expect(begun).toMatchObject({
+            state: { stage: "inReview", workflow: signoff.slug },
+            pins: [expect.anything()],
+          });
+        });
+
+        expect(await reviewedOf(NOTES, again)).toEqual(begun);
+        expect(await stateOf(app(), partOf(NOTES, once, null))).toBeNull();
+        for (const id of [again, once]) {
+          expect(await recorded(NOTES, id, "workflow-detached")).toBe(1);
+        }
+      }
+    );
+
+    it.skipIf(dialect === "sqlite")(
+      "moves a part to its renamed stage once where two follows run at once, and no part whose review began again between them",
+      async () => {
+        await bootWithPosts(dialect);
+        await make("collection", NOTES, { workflow: renaming.slug });
+        const id = await draftInRenamedStage(NOTES);
+        const again = await draftInRenamedStage(NOTES);
+        const part = partOf(NOTES, again, null);
+        const db = app().adapter as unknown as ReviewStatesDb;
+        let begun: unknown;
+
+        await followedTwiceAtOnce(NOTES, async () => {
+          await deletePartReviewState(db, part);
+          await createReviewState(
+            db,
+            part,
+            {
+              stage: "approved",
+              enteredAt: new Date(),
+              definitionHash: workflowDefinitionHash(renaming),
+            },
+            renaming.slug
+          );
+          begun = await stateOf(app(), part);
+        });
+
+        expect(await stateOf(app(), part)).toEqual(begun);
+        expect(await stateOf(app(), partOf(NOTES, id, null))).toMatchObject({
+          stage: "drafting",
+          revision: 2,
+        });
+        for (const each of [id, again]) {
+          expect(
+            await recorded(
+              NOTES,
+              each,
+              REVIEW_STATE_EVENT_KINDS.stageRenamed.name
+            )
+          ).toBe(1);
+        }
+      }
+    );
+
+    // The newer refresh publishes and reads while the older one's transaction is open, which takes a
+    // connection of its own.
+    it.skipIf(dialect === "sqlite")(
+      "brings review state into line with the workflow in force, where the refresh for an earlier one commits after the later one has read it",
+      async () => {
+        await bootWithPosts(dialect);
+        await make("collection", NOTES, { workflow: legal.slug });
+        const id = await submittedPost(NOTES);
+        // A review state that records no workflow reads as the current one's, and is stamped with it.
+        await app().adapter.executeQuery(
+          `UPDATE nextly_review_states SET workflow = NULL WHERE scope_slug = '${NOTES}'`
+        );
+        const steps: string[] = [];
+        stamping.starts = (slug, workflow) => {
+          if (slug === NOTES) steps.push(`${workflow} stamps`);
+        };
+        const asked = moment();
+        const go = moment();
+        follows.asked = async () => {
+          // The transaction that stamps, alone.
+          if (steps.at(-1) !== "review stamps") return;
+          steps.push("review has asked");
+          asked.reach();
+          await go.reached;
+          steps.push("review commits");
+        };
+
+        const earlier = writeInTransaction("collection", NOTES, "review");
+        await asked.reached;
+        turn.waitMs = 50;
+        let laterEnded = false;
+        const later = write("collection", NOTES, {
+          workflow: signoff.slug,
+        }).then(() => {
+          laterEnded = true;
+        });
+        await vi.waitFor(
+          () => expect(steps.at(-1)).toBe(`${signoff.slug} stamps`),
+          { timeout: 10_000 }
+        );
+        expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
+          signoff.slug
+        );
+        // It has read the states, and waits for the row the earlier transaction holds.
+        await new Promise(end => setTimeout(end, 200));
+        expect(laterEnded).toBe(false);
+        go.reach();
+        await Promise.all([earlier, later]);
+
+        expect(steps).toEqual([
+          "review stamps",
+          "review has asked",
+          `${signoff.slug} stamps`,
+          "review commits",
+          // The earlier refresh, with the workflow in force.
+          `${signoff.slug} stamps`,
+        ]);
+        // Removed, as the state of a part whose collection moved to another workflow is.
+        expect(await stateOf(app(), partOf(NOTES, id, null))).toBeNull();
+      }
+    );
 
     // SQLite's one connection is the one the transaction holds, so a refresh that waited there for
     // one that needs it would never run. The other dialects read it on another connection.

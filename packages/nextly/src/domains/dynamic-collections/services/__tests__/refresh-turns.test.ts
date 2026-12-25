@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { refreshInTurn, startReading } from "../refresh-turns";
+import { publishedLast, refreshInTurn, startReading } from "../refresh-turns";
 
 const outside = { transactionOpenInFlow: () => false };
 const insideTransaction = { transactionOpenInFlow: () => true };
@@ -148,6 +148,18 @@ describe("startReading", () => {
 
     expect(earlier.isNewest()).toBe(true);
     expect(earlier.takesReleaseCheck()).toBe(true);
+  });
+
+  it("answers the place of the one that published last, the newest until a later one publishes", () => {
+    const [first, second] = [startReading(), startReading()];
+    first.published(false);
+    const last = publishedLast();
+    expect(last.isNewest()).toBe(true);
+
+    second.published(false);
+
+    expect(last.isNewest()).toBe(false);
+    expect(publishedLast().isNewest()).toBe(true);
   });
 
   it("leaves the release check of a refresh it overtook to the later one, once", () => {

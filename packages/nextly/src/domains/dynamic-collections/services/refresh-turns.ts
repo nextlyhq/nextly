@@ -81,7 +81,15 @@ async function endedWithin(ended: Promise<void>, ms: number): Promise<boolean> {
  */
 export function startReading() {
   turns.reading += 1;
-  const number = turns.reading;
+  return placeOf(turns.reading);
+}
+
+/** The place of the refresh that published last. */
+export function publishedLast() {
+  return placeOf(turns.published);
+}
+
+function placeOf(number: number) {
   /** Whether no refresh that started to read later has published. */
   const isNewest = () => number >= turns.published;
   return {
