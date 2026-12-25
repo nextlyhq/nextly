@@ -100,6 +100,20 @@ export function chipHolds(
   }
 }
 
+/**
+ * The chip the list is narrowed by: the chosen one, or every scope once all it held turned out not
+ * to be there. One whose scopes are not listed yet stays chosen, so nothing else is read meanwhile.
+ */
+export function chipOver(
+  chip: ScopeChip,
+  listed: readonly Pick<ChipScope, "kind" | "slug">[],
+  there: readonly Pick<ChipScope, "kind" | "slug">[]
+): ScopeChip {
+  const holds = (scope: Pick<ChipScope, "kind" | "slug">) =>
+    chipHolds(chip, scope);
+  return listed.some(holds) && !there.some(holds) ? ALL_SCOPES : chip;
+}
+
 /** One chip's key, to tell which of the drawn chips is the chosen one. */
 export function chipKey(chip: ScopeChip): string {
   return chip.kind === "collection" ? `collection:${chip.slug}` : chip.kind;

@@ -18,15 +18,18 @@
  */
 
 import { useQueries, useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { entryTitleValue } from "@admin/components/features/entries/entry-title";
 import { useEveryNavCollection } from "@admin/hooks/queries/useCollections";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
+import { isApiError } from "@admin/lib/api/parseApiError";
 import { entryApi } from "@admin/services/entryApi";
 import { singleApi } from "@admin/services/singleApi";
 
 import {
   chipHolds,
+  chipOver,
   type PickerDocument,
   type ScopeChip,
 } from "./add-documents";
@@ -104,7 +107,8 @@ function usePickerScopes(enabled: boolean): {
   return {
     scopes,
     isPending: enabled && (collections.isPending || singles.isPending),
-    isError: collections.isError || singles.isError,
+    // Not a refresh that failed: the lists read before still stand.
+    isError: collections.isLoadingError || singles.isLoadingError,
   };
 }
 
@@ -124,15 +128,55 @@ function pendingIds(
   );
 }
 
+/** Whether a read failed because what it asked for is not there. */
+function isNotThere(error: unknown): boolean {
+  return isApiError(error) && error.status === 404;
+}
+
+/** Tells a collection from a Single of the same slug. */
+const scopeId = (scope: PickerScope): string => `${scope.kind}:${scope.slug}`;
+
+/**
+ * The scopes that are there. A plugin can retire a collection and keep it declared for its storage:
+ * the site still lists it, and every read of it answers "not found". One found so is offered no
+ * more, for as long as the picker is open.
+ */
+function useScopesThere(scopes: readonly PickerScope[]): {
+  there: PickerScope[];
+  /** Leaves out those of `asked` whose read, at the same place in `reads`, says so. */
+  leaveOutMissing: (
+    asked: readonly PickerScope[],
+    reads: readonly { error: unknown }[]
+  ) => void;
+} {
+  const [missing, setMissing] = useState<readonly string[]>([]);
+  return {
+    there: scopes.filter(scope => !missing.includes(scopeId(scope))),
+    leaveOutMissing: (asked, reads) => {
+      const found = asked.filter((_, i) => isNotThere(reads[i]?.error));
+      // Set while rendering, so the picker never draws one it is about to leave out. The next
+      // render asks nothing of those found, and finds none.
+      if (found.length > 0) setMissing([...missing, ...found.map(scopeId)]);
+    },
+  };
+}
+
 /** The picker's documents, as the reads in scope answer them. */
 export function useAddDocumentsSources(
   filters: PickerFilters,
   enabled: boolean
 ): {
   scopes: PickerScope[];
+  /** The chip the list is narrowed by: the chosen one, or all where what it held is not there. */
+  scope: ScopeChip;
   documents: PickerDocument[];
   /** Labels of the collections that held more than were listed. */
   truncated: string[];
+  /**
+   * Labels of the collections and Singles that could not be read, whose documents are missing. Not
+   * one whose refresh failed: the documents read before are still listed.
+   */
+  unread: string[];
   /**
    * Whether a collection's check of which listed rows hold unpublished
    * changes failed, so its published rows say nothing of their state.
@@ -144,10 +188,13 @@ export function useAddDocumentsSources(
    */
   singlesUnfiltered: boolean;
   isPending: boolean;
+  /** Whether nothing can be listed: one read of several failing leaves the rest. */
   isError: boolean;
 } {
   const all = usePickerScopes(enabled);
-  const inScope = all.scopes.filter(each => chipHolds(filters.scope, each));
+  const { there: scopes, leaveOutMissing } = useScopesThere(all.scopes);
+  const chip = chipOver(filters.scope, all.scopes, scopes);
+  const inScope = scopes.filter(each => chipHolds(chip, each));
   const search = filters.search.trim();
   const collections = inScope.filter(each => each.kind === "collection");
   // A Single's read says nothing of unpublished changes, so with that filter on Singles are
@@ -252,16 +299,24 @@ export function useAddDocumentsSources(
     });
   });
 
+  const asked = [...collections, ...singles];
   const reads = [...collectionReads, ...singleReads];
+  leaveOutMissing(asked, reads);
+  const unread = asked
+    .filter((_, i) => reads[i]?.isLoadingError)
+    .map(scope => scope.label);
   return {
-    scopes: all.scopes,
+    scopes,
+    scope: chip,
     documents,
     truncated,
+    unread,
     // Not part of `isError`: the list itself is there, and only the state
     // chips of its published rows are held back.
     changesUnknown: pendingReads.some(read => read.isError),
     singlesUnfiltered: filters.pendingOnly && singles.length > 0,
     isPending: all.isPending || (enabled && reads.some(read => read.isPending)),
-    isError: all.isError || reads.some(read => read.isError),
+    isError:
+      all.isError || (asked.length > 0 && unread.length === asked.length),
   };
 }

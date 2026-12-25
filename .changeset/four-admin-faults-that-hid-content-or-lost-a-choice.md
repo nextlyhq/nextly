@@ -29,6 +29,10 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The translation page no longer calls a text inside a repeater, group or component out of date when
-the language has never been given that text. A link that names the language to translate from as well
-as the one to write now keeps it, where it could be lost on the way to the page.
+Four faults in the admin are fixed. The translation page no longer calls a text inside a repeater,
+group or component out of date when the language has never been given that text. A link that names
+the language to translate from as well as the one to write now keeps it. Adding documents to a
+release works again on sites with the Page Builder: it lists every collection and Single that can be
+read, names one it couldn't load, and leaves out one the site no longer serves. The Settings and
+Plugins side panels are navigation landmarks with a name, so a screen reader can jump to them as it
+can to the other panels.
