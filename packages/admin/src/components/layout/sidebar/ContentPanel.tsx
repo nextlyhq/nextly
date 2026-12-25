@@ -97,8 +97,8 @@ function usePanelArrangement() {
 
 /**
  * What the panel's Recent draws. The person's items are waited for with the
- * headings (`arriving`), so the list does not move down when they arrive; a
- * read that failed lists none. The document being opened has its row from
+ * headings (`arriving`), its room held meanwhile, so the list does not move
+ * down when they arrive; a read that failed lists none. The document being opened has its row from
  * the first draw, before it is recorded, for the same reason.
  */
 function usePanelRecent() {
@@ -154,7 +154,7 @@ export function ContentPanel({
 
       {/* Outside the Content nav: opening a recent item is not choosing the
           list Content opens next. */}
-      {waiting ? null : <RecentItems {...recent} isActive={isActive} />}
+      <RecentItems {...recent} waiting={waiting} isActive={isActive} />
 
       <nav
         aria-label="Content"

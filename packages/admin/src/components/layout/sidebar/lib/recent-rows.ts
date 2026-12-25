@@ -2,7 +2,13 @@
  * The rows the Content panel's Recent draws: the person's newest items, and
  * first the document they are opening, whose place is kept from the first
  * draw so the menu below never moves as its title arrives.
+ *
+ * Its room is held before anything has answered, too (`useRecentRoom`): as
+ * many rows as this device last drew, at least one where a document is being
+ * opened, and that many until the person goes to another page.
  */
+import { useEffect, useState } from "react";
+
 import { ROUTES } from "@admin/constants/routes";
 import {
   type RecentItem,
@@ -13,10 +19,20 @@ import {
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
 import {
+  recallLayout,
+  rememberLayout,
+} from "@admin/lib/device-memory/device-memory";
+import {
   type OpenedOutcome,
   useOpenedOutcome,
 } from "@admin/lib/navigation/opened-document";
 import type { RouteResult } from "@admin/lib/routing";
+
+/** How many of the person's items the panel lists: its list stays short. */
+const RECENT_IN_PANEL = 3;
+
+/** The name the block's drawn row count is kept under on this device. */
+const RECENT_ROWS_PART = "recent-rows";
 
 /** The document the address opens, and what became of it once that is known. */
 export interface OpenedRecent {
@@ -53,23 +69,81 @@ function openedRow(
   });
 }
 
-/**
- * The first `most` rows of `items`, newest first, led by the document being
- * opened: where the list is full, the oldest item gives up its row at once.
- */
-export function recentRows(
+/** `items`, newest first, led by the document being opened. */
+function listedRows(
   items: readonly RecentItem[],
-  opened: OpenedRecent | null,
-  most: number
+  opened: OpenedRecent | null
 ): RecentRow[] {
   const rows = items.map(itemRow);
-  if (opened === null) return rows.slice(0, most);
+  if (opened === null) return rows;
   const key = recentTargetKey(opened.target);
   const listed = rows.find(row => row.key === key);
   return [
     openedRow(opened, key, listed),
     ...rows.filter(row => row !== listed),
-  ].slice(0, most);
+  ];
+}
+
+/**
+ * The rows drawn: the first few of `items`, newest first, led by the document
+ * being opened, so where the list is full the oldest item gives up its row at
+ * once. Where the block held `room` rows while it waited, that many and no
+ * other number: an item too many waits for the next page, and a row too few is
+ * an empty place.
+ */
+export function recentRows(
+  items: readonly RecentItem[],
+  opened: OpenedRecent | null,
+  room = 0
+): RecentRow[] {
+  const rows = listedRows(items, opened).slice(0, room || RECENT_IN_PANEL);
+  return [...rows, ...rowsOf("gone", room - rows.length)];
+}
+
+/** `count` rows that name nothing. */
+function rowsOf(kind: "opening" | "gone", count: number): RecentRow[] {
+  return Array.from({ length: Math.max(0, count) }, (_, place) => ({
+    kind,
+    key: `${kind}-${place}`,
+  }));
+}
+
+/** The rows of a block that waits, with room for `room` of them. */
+export function waitingRows(room: number): RecentRow[] {
+  return rowsOf("opening", room);
+}
+
+/**
+ * How many rows to hold for Recent before the person's items are known: as
+ * many as this device last drew, and at least one while a document is opened.
+ */
+export function recentRoom(opensDocument: boolean): number {
+  const kept = recallLayout(RECENT_ROWS_PART) ?? 0;
+  return Math.min(RECENT_IN_PANEL, Math.max(kept, opensDocument ? 1 : 0));
+}
+
+/**
+ * The room Recent holds on the page at `pathname`: what it waited with, until
+ * the person goes to another page; none where it never waited there.
+ */
+export function useRecentRoom(waiting: boolean): number {
+  const { pathname, route } = useRouter();
+  const [held, setHeld] = useState({ pathname, room: 0 });
+  const room = waiting ? recentRoom(targetOnRoute(route) !== null) : 0;
+  // Set while rendering, so no frame is drawn without the room.
+  if (waiting && (held.pathname !== pathname || held.room !== room)) {
+    setHeld({ pathname, room });
+  }
+  if (waiting) return room;
+  return held.pathname === pathname ? held.room : 0;
+}
+
+/** Keep how many rows `drawn` shows, once they are known, for the next visit. */
+export function useRememberedRecentRows(drawn: readonly RecentRow[] | null) {
+  const count = drawn?.filter(row => row.kind !== "gone").length;
+  useEffect(() => {
+    if (count !== undefined) rememberLayout(RECENT_ROWS_PART, count);
+  }, [count]);
 }
 
 /**
@@ -97,19 +171,20 @@ export function targetOnRoute(
 
 /**
  * The document the person is opening, known from the address before its page
- * has loaded. Null where they may not read its collection or Single, so no
- * row says it is there.
+ * has loaded. Where they may not read its collection or Single it did not
+ * open, whatever the page says, so its row names nothing.
  */
 export function useOpenedRecent(): OpenedRecent | null {
   const { route } = useRouter();
-  const { canAccessCollection } = useCurrentUserPermissions();
+  const { canAccessCollection, content } = useCurrentUserPermissions();
   const target = targetOnRoute(route);
-  const readable =
-    target !== null && canAccessCollection(target.targetSlug, "read")
-      ? target
-      : null;
   const outcome = useOpenedOutcome(
-    readable === null ? null : recentTargetKey(readable)
+    target === null ? null : recentTargetKey(target)
   );
-  return readable === null ? null : { target: readable, outcome };
+  if (target === null) return null;
+  if (canAccessCollection(target.targetSlug, "read")) {
+    return { target, outcome };
+  }
+  // Not a refusal while the answer is on its way.
+  return { target, outcome: content.isLoading ? undefined : "not-opened" };
 }

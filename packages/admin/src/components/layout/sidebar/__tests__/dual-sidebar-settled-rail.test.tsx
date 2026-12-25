@@ -89,11 +89,16 @@ vi.mock("../SubSidebarPanel", () => ({
   SubSidebarPanel: (props: {
     contentTitleHref?: string;
     selectedMain: string;
+    contentAnswered?: boolean;
     onBack?: () => void;
   }) => {
     panel.contentTitleHref = props.contentTitleHref;
     return (
-      <div data-testid="panel" data-section={props.selectedMain}>
+      <div
+        data-testid="panel"
+        data-section={props.selectedMain}
+        data-content-answered={props.contentAnswered}
+      >
         {props.onBack ? (
           <button type="button" onClick={props.onBack}>
             Back to the menu
@@ -175,7 +180,10 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => ({
     hasPermission: () => !answers.permissionsLoading,
     isLoading: answers.permissionsLoading,
     error: null,
-    content: { isLoading: answers.contentLoading },
+    content: {
+      isLoading: answers.contentLoading,
+      hasAnswer: !answers.contentLoading,
+    },
   }),
 }));
 // The Content panel's lists, which the rail reads only to keep the menu on
@@ -195,18 +203,18 @@ const lists = vi.hoisted(() => ({
   generalSingles: [] as { slug: string; admin: object }[],
   contentMenuSingles: [] as { slug: string; admin: object }[],
 }));
-/** Whether the general list has answered before the reader's access has. */
-let listsKnownWhilePending = false;
+/** Whether the general list is on its way, where not together with the reader's access. */
+let listPending: boolean | undefined;
 vi.mock("@admin/hooks/queries/useCollections", () => ({
   NAV_COLLECTIONS_PARAMS: {},
-  useCollections: () => ({
-    data:
-      answers.contentLoading && !listsKnownWhilePending
-        ? undefined
-        : { items: lists.general },
-    isLoading: answers.contentLoading,
-    isError: false,
-  }),
+  useCollections: () => {
+    const pending = listPending ?? answers.contentLoading;
+    return {
+      data: pending ? undefined : { items: lists.general },
+      isLoading: pending,
+      isError: false,
+    };
+  },
 }));
 vi.mock("@admin/hooks/queries/useContentMenu", () => ({
   useContentMenuCollections: () => ({
@@ -230,6 +238,7 @@ vi.mock("@admin/hooks/queries/useSingles", () => ({
 }));
 
 import { DualSidebar } from "../DualSidebar";
+import { isContentSection } from "../lib/content-rail";
 import { RailColumn } from "../RailColumn";
 import {
   isPaletteOpen,
@@ -251,7 +260,7 @@ afterEach(() => {
   lists.contentMenuSingles = [];
   siteLocales = localesOf("en", "fr");
   sitePlugins = [];
-  listsKnownWhilePending = false;
+  listPending = undefined;
   routedPath = "/admin";
 });
 
@@ -417,7 +426,6 @@ describe("the panel beside a plugin's own collection while its answers arrive", 
     routedPath = "/admin/collections/forms/f1/versions";
     lists.general = [{ name: "forms", admin: { isPlugin: true } }];
     lists.contentMenu = [];
-    listsKnownWhilePending = true;
     sitePlugins = [
       { name: "@acme/forms", placement: "standalone", collections: ["forms"] },
     ];
@@ -427,23 +435,61 @@ describe("the panel beside a plugin's own collection while its answers arrive", 
     delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;
   });
 
-  it("stays the plugin's from the collections' answer to the reader's", () => {
-    answers = {
-      workspacePending: false,
-      permissionsLoading: true,
-      contentLoading: true,
+  const ANSWERS = ["site", "permissions", "content", "list"] as const;
+  type Answer = (typeof ANSWERS)[number];
+  /** Every order `answers` can arrive in. */
+  const ordersOf = (answers: readonly Answer[]): Answer[][] =>
+    answers.length < 2
+      ? [[...answers]]
+      : answers.flatMap(first =>
+          ordersOf(answers.filter(each => each !== first)).map(rest => [
+            first,
+            ...rest,
+          ])
+        );
+  /** The plugin's own panel, or Content's, held open while its answer is out. */
+  const drawnPanel = () => {
+    const { section: name = "", contentAnswered } =
+      screen.getByTestId("panel").dataset;
+    return isContentSection(name) && contentAnswered === "false"
+      ? "content, held"
+      : name;
+  };
+  /** The panel with nothing answered, and after each of `order`. */
+  const panelsIn = (order: readonly Answer[]) => {
+    const waitFor = (pending: readonly Answer[]) => {
+      answers = {
+        workspacePending: pending.includes("site"),
+        permissionsLoading: pending.includes("permissions"),
+        contentLoading: pending.includes("content"),
+      };
+      listPending = pending.includes("list");
     };
-    const { rerender } = render(<DualSidebar />);
-    expect(section()).toBe(FORMS);
+    waitFor(order);
+    const { rerender, unmount } = render(<DualSidebar />);
+    const panels = [drawnPanel()];
+    order.forEach((_, answered) => {
+      waitFor(order.slice(answered + 1));
+      rerender(<DualSidebar />);
+      panels.push(drawnPanel());
+    });
+    unmount();
+    return panels;
+  };
 
-    answers = { ...answers, contentLoading: false };
-    rerender(<DualSidebar />);
-    expect(section()).toBe(FORMS);
-
-    answers = { ...answers, permissionsLoading: false };
-    rerender(<DualSidebar />);
-    expect(section()).toBe(FORMS);
-  });
+  // Content's panel until the site's plugins and the list say whose the
+  // collection is, then the plugin's: a page in no section has no panel, and
+  // closing it moves the page.
+  it.each(ordersOf(ANSWERS).map(order => [order.join(", "), order] as const))(
+    "is never closed as they arrive: %s",
+    (_, order) => {
+      const known = Math.max(order.indexOf("site"), order.indexOf("list")) + 1;
+      expect(panelsIn(order)).toEqual([
+        ...Array<string>(known).fill("content, held"),
+        ...Array<string>(order.length + 1 - known).fill(FORMS),
+      ]);
+    }
+  );
 
   it("is no section's once the answer shows the reader no entry of the plugin's", () => {
     delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;

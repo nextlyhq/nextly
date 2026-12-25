@@ -7,13 +7,19 @@
 import { describe, expect, it } from "vitest";
 
 import type { RecentItem } from "@admin/hooks/queries/useRecentItems";
+import {
+  rememberLayout,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
 import { resolveRoute } from "@admin/lib/routing";
 
 import {
   type OpenedRecent,
   type RecentRow,
+  recentRoom,
   recentRows,
   targetOnRoute,
+  waitingRows,
 } from "../lib/recent-rows";
 
 const item = (entryId: string, title = entryId): RecentItem => ({
@@ -40,12 +46,12 @@ const C = item("c", "Gamma");
 
 describe("the rows Recent draws", () => {
   it("lists the newest three when nothing is being opened", () => {
-    expect(drawn(recentRows([A, B, C, item("d")], null, 3))).toEqual([
+    expect(drawn(recentRows([A, B, C, item("d")], null))).toEqual([
       "Alpha",
       "Beta",
       "Gamma",
     ]);
-    expect(recentRows([], null, 3)).toEqual([]);
+    expect(recentRows([], null)).toEqual([]);
   });
 
   it.each([
@@ -56,21 +62,22 @@ describe("the rows Recent draws", () => {
   ])(
     "gives the document being opened its row at once, over %s",
     (_, items, others) => {
-      expect(drawn(recentRows(items, opening("new"), 3))).toEqual([
+      expect(drawn(recentRows(items, opening("new")))).toEqual([
         "(opening)",
         ...others,
       ]);
       expect(
-        drawn(recentRows(items, opening("new", { title: "New" }), 3))
+        drawn(recentRows(items, opening("new", { title: "New" })))
       ).toEqual(["New", ...others]);
-      expect(drawn(recentRows(items, opening("new", "not-opened"), 3))).toEqual(
-        ["(gone)", ...others]
-      );
+      expect(drawn(recentRows(items, opening("new", "not-opened")))).toEqual([
+        "(gone)",
+        ...others,
+      ]);
     }
   );
 
   it("leads with a listed document as it opens, once and by its title", () => {
-    expect(drawn(recentRows([A, B, C], opening("c"), 3))).toEqual([
+    expect(drawn(recentRows([A, B, C], opening("c")))).toEqual([
       "Gamma",
       "Alpha",
       "Beta",
@@ -78,7 +85,7 @@ describe("the rows Recent draws", () => {
   });
 
   it("drops a listed document's title once it does not open", () => {
-    expect(drawn(recentRows([A, B], opening("a", "not-opened"), 3))).toEqual([
+    expect(drawn(recentRows([A, B], opening("a", "not-opened")))).toEqual([
       "(gone)",
       "Beta",
     ]);
@@ -89,12 +96,39 @@ describe("the rows Recent draws", () => {
       target: { targetType: "single", targetSlug: "posts" },
       outcome: { title: "Posts page" },
     };
-    expect(drawn(recentRows([A], single, 3))).toEqual(["Posts page", "Alpha"]);
+    expect(drawn(recentRows([A], single))).toEqual(["Posts page", "Alpha"]);
     const other: OpenedRecent = {
       target: { targetType: "entry", targetSlug: "pages", entryId: "a" },
       outcome: undefined,
     };
-    expect(drawn(recentRows([A], other, 3))).toEqual(["(opening)", "Alpha"]);
+    expect(drawn(recentRows([A], other))).toEqual(["(opening)", "Alpha"]);
+  });
+});
+
+describe("the room Recent held while it waited", () => {
+  it("is filled by as many rows, never more", () => {
+    expect(drawn(waitingRows(2))).toEqual(["(opening)", "(opening)"]);
+    // One more than there was room for: the oldest waits for the next page.
+    expect(drawn(recentRows([A, B], opening("new"), 2))).toEqual([
+      "(opening)",
+      "Alpha",
+    ]);
+    expect(drawn(recentRows([A, B, C], null, 2))).toEqual(["Alpha", "Beta"]);
+  });
+
+  it("keeps an empty place for a row that didn't come", () => {
+    const rows = recentRows([A], null, 3);
+    expect(drawn(rows)).toEqual(["Alpha", "(gone)", "(gone)"]);
+    expect(new Set(rows.map(row => row.key)).size).toBe(3);
+  });
+
+  it("is what this device last drew, and at least the document being opened", () => {
+    resetDeviceMemoryForTests();
+    expect(recentRoom(false)).toBe(0);
+    expect(recentRoom(true)).toBe(1);
+    rememberLayout("recent-rows", 2);
+    expect(recentRoom(false)).toBe(2);
+    expect(recentRoom(true)).toBe(2);
   });
 });
 

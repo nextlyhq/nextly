@@ -21,28 +21,48 @@ import { useRouter } from "@admin/hooks/useRouter";
 import { useDocumentAddress } from "@admin/lib/navigation/useDocumentAddress";
 import { cn } from "@admin/lib/utils";
 
-import { type OpenedRecent, recentRows } from "./lib/recent-rows";
+import {
+  type OpenedRecent,
+  type RecentRow,
+  recentRows,
+  useRecentRoom,
+  useRememberedRecentRows,
+  waitingRows,
+} from "./lib/recent-rows";
 import { PanelGhostRow } from "./RailColumn";
 
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
 
-/** How many of the person's items the panel lists: its list stays short. */
-const RECENT_IN_PANEL = 3;
-
 export function RecentItems({
   items,
   opened = null,
+  waiting = false,
   isActive,
 }: {
   /** The person's items, newest first, as the server answered them. */
   items: readonly RecentItem[];
   /** The document the page is opening, which leads the list. */
   opened?: OpenedRecent | null;
+  /** Whether the panel's answers are on their way: only its room is drawn. */
+  waiting?: boolean;
+  isActive: (href?: string, exact?: boolean) => boolean;
+}): JSX.Element | null {
+  useReadAgainOnNavigation();
+  const room = useRecentRoom(waiting);
+  const drawn = waiting ? null : recentRows(items, opened, room);
+  useRememberedRecentRows(drawn);
+  return <RecentRows rows={drawn ?? waitingRows(room)} isActive={isActive} />;
+}
+
+/** The block's heading over its rows; nothing where it has none. */
+export function RecentRows({
+  rows,
+  isActive,
+}: {
+  rows: readonly RecentRow[];
   isActive: (href?: string, exact?: boolean) => boolean;
 }): JSX.Element | null {
   const labelId = useId();
-  useReadAgainOnNavigation();
-  const rows = recentRows(items, opened, RECENT_IN_PANEL);
   if (rows.length === 0) return null;
   return (
     <nav

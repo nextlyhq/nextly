@@ -64,6 +64,7 @@ import {
   placeStandalonePlugins,
   standaloneEntryId,
 } from "./lib/place-standalone-plugins";
+import { placingInputs } from "./lib/placing-inputs";
 import { KeepSidebarMenu } from "./lib/remembered-menu";
 import { resolveItemHref as resolveItemHrefHelper } from "./lib/resolve-item-href";
 import { resolveActiveSection } from "./lib/resolve-section";
@@ -481,28 +482,33 @@ export function DualSidebar({
     contentSections.singlesLoading,
   ]);
 
-  // Until the reader's access has answered, a plugin's own entry holds its
-  // screens as it does for a reader it shows to: read as refused meanwhile,
-  // the page would be in no section, and its panel would close and open again.
-  const placedStandalonePlugins =
-    hasPermissionDataPending || contentAnswerPending
-      ? standalonePlugins
-      : visibleStandalonePlugins;
+  // What the page is placed by until every answer is in, so that its panel
+  // never closes and opens again meanwhile.
+  const placing = placingInputs({
+    pending: {
+      site: isWorkspacePending,
+      collections: isCollectionsLoading,
+      access: hasPermissionDataPending || contentAnswerPending,
+    },
+    plugins: standalonePlugins,
+    visiblePlugins: visibleStandalonePlugins,
+    collections: collectionsData?.items,
+  });
   const activeCategory = useMemo(
     () =>
       resolveActiveSection({
         pathname,
         from: route?.searchParams?.from,
-        collections: collectionsData?.items,
+        collections: placing.collections,
         getCollectionPlacement,
-        standalonePlugins: placedStandalonePlugins,
+        standalonePlugins: placing.standalonePlugins,
         showBuilder,
       }) ?? "dashboard",
     [
       pathname,
-      collectionsData,
+      placing.collections,
       getCollectionPlacement,
-      placedStandalonePlugins,
+      placing.standalonePlugins,
       route,
       showBuilder,
     ]
@@ -699,7 +705,10 @@ export function DualSidebar({
           isMobile={mobile}
           {...drawer.backProps}
           selectedMain={shownMain}
-          contentAnswered={content.hasAnswer}
+          // Nor before the site's plugins and the collections are known, which
+          // decide whether the page is in a plugin's own panel instead: until
+          // then a reader of nothing but that plugin's would have no content.
+          contentAnswered={content.hasAnswer && placing.known}
           contentTitleHref={contentTitleHref}
           visibleMenuItemIds={panelIds}
           isFolderTreeVisible={isFolderTreeVisible}
