@@ -114,11 +114,14 @@ let started: PluginContext | undefined;
 
 /**
  * The AI package, its context's `notify` wrapped so each answer core gives
- * is kept: every other part of the context is the one core made.
+ * is kept: every other part of the context is the one core made. With
+ * `failing`, core is never reached and the answer is the one it gives where it
+ * could not send.
  */
 function watched(
   providers: AIProviderOptions[],
-  answers: SuperAdminEmailResult[]
+  answers: SuperAdminEmailResult[],
+  failing: boolean
 ): PluginDefinition {
   const plugin = aiPlugin({ providers });
   return {
@@ -131,7 +134,9 @@ function watched(
           ? undefined
           : {
               superAdmins: async input => {
-                const answer = await core.superAdmins(input);
+                const answer: SuperAdminEmailResult = failing
+                  ? { status: "unavailable" }
+                  : await core.superAdmins(input);
                 answers.push(answer);
                 return answer;
               },
@@ -147,6 +152,7 @@ let site: TestNextly | undefined;
 afterEach(async () => {
   await site?.destroy();
   site = undefined;
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   started = undefined;
   if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -172,7 +178,8 @@ async function start(
   url: string,
   providers: AIProviderOptions[],
   environment: Environment,
-  expectAnswers: number
+  expectAnswers: number,
+  failing = false
 ): Promise<SuperAdminEmailResult[]> {
   await site?.destroy();
   site = undefined;
@@ -188,7 +195,7 @@ async function start(
     .catch(() => 0);
   site = await createTestNextly({
     adapter: adapter as never,
-    plugins: [mailer, watched(providers, answers)],
+    plugins: [mailer, watched(providers, answers, failing)],
     seedPublic: true,
   });
   const t = site;
@@ -232,7 +239,7 @@ async function newSite(): Promise<string> {
   await adapter.connect();
   site = await createTestNextly({
     adapter: adapter as never,
-    plugins: [mailer, watched([OPENAI], answers)],
+    plugins: [mailer, watched([OPENAI], answers, false)],
     seedPublic: true,
   });
   await site.nextly.users.create({
@@ -271,6 +278,37 @@ const recipients = () => sent.flatMap(email => [email.to].flat()).sort();
 describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
   "the owners' email when the config's AI providers change, on a real start",
   () => {
+    it(
+      "emails the owner at a later start where the email could not be sent, once, and says it is about an earlier one",
+      async () => {
+        const url = await newSite();
+        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1, true)).toEqual([
+          { status: "unavailable" },
+        ]);
+        expect(sent).toEqual([]);
+
+        // A later start with the same providers: nothing changed since, and
+        // the owner is still owed the email.
+        vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 2 * 60_000 });
+        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
+          { status: "queued", recipients: 1 },
+        ]);
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        expect(recipients()).toEqual([OWNER]);
+        expect(sent[0].text).toContain("Added: mistral (mistral)");
+        expect(sent[0].text).toContain("at an earlier start");
+
+        // Settled: the next change is told on its own, once.
+        expect(await start(url, [OPENAI, MISTRAL, GOOGLE], LIVE, 1)).toEqual([
+          { status: "queued", recipients: 1 },
+        ]);
+        await vi.waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].text).toContain("Added: google (google)");
+        expect(sent[1].text).not.toContain("mistral");
+      },
+      SLOW
+    );
+
     it(
       "emails the owner once for a provider added or re-addressed on production, and a repeat of a change is a duplicate",
       async () => {

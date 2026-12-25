@@ -1,0 +1,205 @@
+/**
+ * A notice to the owners that a provider changed is owed from the start that
+ * recorded the change until core has answered it: queued, skipped, refused or
+ * invalid. Only "unavailable" keeps it, for a later start to try again.
+ *
+ * What separates it from a plausible broken one: a notice dropped whatever
+ * core answered (the owners never hear of the change), one kept after it was
+ * queued (a second email), two starts at once both sending it, a process that
+ * died while sending leaving it untried, and a site whose email never works
+ * trying for ever.
+ */
+import type { SuperAdminEmailResult } from "@nextlyhq/plugin-sdk";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  MOST_TRIES,
+  noticeKey,
+  noticeOfKey,
+  sendOwedNotices,
+  type OwedNotice,
+  type OwedNoticeStore,
+} from "./owed-notices";
+import type { ProviderChange } from "./provider-changes";
+
+const CHANGE: ProviderChange = {
+  added: [{ id: "mistral", kind: "mistral" }],
+  readdressed: [],
+  removed: [],
+};
+const NOW = { providers: [] };
+const START = Date.parse("2026-12-25T00:00:00Z");
+const MINUTE = 60_000;
+
+/** Notices kept in memory by key, each step taking a turn as a database's does. */
+function memoryStore(): OwedNoticeStore & { keys: () => string[] } {
+  const rows = new Map<string, OwedNotice>();
+  const keyOf = (notice: OwedNotice) =>
+    noticeKey(notice.generation, notice.tries);
+  return {
+    keys: () => [...rows.keys()].sort(),
+    all: () => Promise.resolve([...rows.values()]),
+    owe: notice => {
+      rows.set(keyOf(notice), notice);
+      return Promise.resolve();
+    },
+    take: async (notice, at) => {
+      await Promise.resolve();
+      if (!rows.delete(keyOf(notice))) return null;
+      const taken = { ...notice, tries: notice.tries + 1, triedAt: at };
+      rows.set(keyOf(taken), taken);
+      return taken;
+    },
+    settle: notice => Promise.resolve(rows.delete(keyOf(notice))),
+    forget: generation => {
+      for (const [key, row] of rows)
+        if (row.generation === generation) rows.delete(key);
+      return Promise.resolve();
+    },
+  };
+}
+
+async function owing(generation = 2) {
+  const store = memoryStore();
+  await store.owe({
+    generation,
+    tries: 0,
+    triedAt: START,
+    change: CHANGE,
+    now: NOW,
+  });
+  return store;
+}
+
+/** A start `minutes` after the first, whose send answers `result`. */
+function startAt(
+  store: OwedNoticeStore,
+  minutes: number,
+  result: SuperAdminEmailResult
+) {
+  const send = vi.fn((_notice: OwedNotice) => Promise.resolve(result));
+  const gaveUp = vi.fn();
+  const done = sendOwedNotices(store, {
+    send,
+    gaveUp,
+    clock: () => START + minutes * MINUTE,
+  });
+  return done.then(() => ({ send, gaveUp }));
+}
+
+const UNAVAILABLE = { status: "unavailable" } as const;
+const QUEUED = { status: "queued", recipients: 1 } as const;
+
+describe("a notice owed to the owners", () => {
+  it.each([
+    [QUEUED],
+    [{ status: "skipped", reason: "not-production" }],
+    [{ status: "skipped", reason: "duplicate" }],
+    [{ status: "refused", reason: "rate-limited", retryAfterMs: 1000 }],
+    [{ status: "invalid", problem: "body-has-link" }],
+  ] as const)("is settled by %o: no later start sends it", async result => {
+    const store = await owing();
+    expect((await startAt(store, 0, result)).send).toHaveBeenCalledTimes(1);
+    expect(store.keys()).toEqual([]);
+    expect((await startAt(store, 600, QUEUED)).send).not.toHaveBeenCalled();
+  });
+
+  it("stays owed while the answer is unavailable, and a later start sends it with the change it is about", async () => {
+    const store = await owing();
+    await startAt(store, 0, UNAVAILABLE);
+    expect(store.keys()).toEqual([noticeKey(2, 1)]);
+
+    const { send, gaveUp } = await startAt(store, 1, QUEUED);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0]).toMatchObject({
+      tries: 2,
+      change: CHANGE,
+      now: NOW,
+    });
+    expect(gaveUp).not.toHaveBeenCalled();
+    expect(store.keys()).toEqual([]);
+  });
+
+  it("is sent by one start alone when several start at once", async () => {
+    const store = await owing();
+    const starts = await Promise.all(
+      [1, 2, 3, 4].map(() => startAt(store, 0, QUEUED))
+    );
+    expect(
+      starts.reduce((sum, { send }) => sum + send.mock.calls.length, 0)
+    ).toBe(1);
+  });
+
+  it("is left alone while another start may still be sending it, and tried again when that one never finished", async () => {
+    const store = await owing();
+    // A start took it and its process ended before the answer came.
+    const [notice] = await store.all();
+    await store.take(notice, START);
+    expect((await startAt(store, 0.5, QUEUED)).send).not.toHaveBeenCalled();
+    expect((await startAt(store, 1, QUEUED)).send).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays owed when the send throws, and the notices after it are still sent", async () => {
+    const store = await owing(2);
+    await store.owe({
+      generation: 3,
+      tries: 0,
+      triedAt: START,
+      change: CHANGE,
+      now: NOW,
+    });
+    const send = vi
+      .fn<(notice: OwedNotice) => Promise<SuperAdminEmailResult>>()
+      .mockRejectedValueOnce(new Error("The connection dropped."))
+      .mockResolvedValue(QUEUED);
+    await sendOwedNotices(store, {
+      send,
+      gaveUp: vi.fn(),
+      clock: () => START,
+    });
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(store.keys()).toEqual([noticeKey(2, 1)]);
+  });
+
+  it("waits longer before each try, and is given up after the last, said once", async () => {
+    const store = await owing();
+    let minutes = 0;
+    let tries = 0;
+    let gaveUp = 0;
+    // A start every minute, for a site whose email never works.
+    for (; minutes < 3 * 24 * 60; minutes += 1) {
+      const start = await startAt(store, minutes, UNAVAILABLE);
+      tries += start.send.mock.calls.length;
+      gaveUp += start.gaveUp.mock.calls.length;
+    }
+    expect(tries).toBe(MOST_TRIES);
+    expect(gaveUp).toBe(1);
+    expect(store.keys()).toEqual([]);
+  });
+
+  it("is given up, said once, where the process ended during the last try", async () => {
+    const store = memoryStore();
+    await store.owe({
+      generation: 2,
+      tries: MOST_TRIES,
+      triedAt: START,
+      change: CHANGE,
+      now: NOW,
+    });
+    const starts = await Promise.all(
+      [1, 2].map(() => startAt(store, 24 * 60, QUEUED))
+    );
+    for (const { send } of starts) expect(send).not.toHaveBeenCalled();
+    expect(
+      starts.reduce((sum, { gaveUp }) => sum + gaveUp.mock.calls.length, 0)
+    ).toBe(1);
+  });
+});
+
+describe("a notice's key", () => {
+  it("names its change's generation and its tries, and reads back only its own shape", () => {
+    expect(noticeOfKey(noticeKey(42, 3))).toEqual({ generation: 42, tries: 3 });
+    expect(noticeOfKey("provider-set:000000000042")).toBeNull();
+    expect(noticeOfKey("provider-notice:42:3")).toBeNull();
+  });
+});

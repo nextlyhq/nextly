@@ -131,19 +131,21 @@ export interface ProviderChangeDeps {
   /** Writes the change's activity row. */
   record(change: ProviderChange): Promise<void>;
   /**
-   * Tells the site's owners, called only where the change adds a provider or
-   * changes an address, with the set the change led to (its address hashes
-   * name the change). Who is told, and on which sites, is the step's own
-   * decision: core's, through `ctx.notify`.
+   * Keeps the change as one the site's owners are owed a notice of, before it
+   * is recorded, only where it adds a provider or changes an address; with
+   * the set the change led to (its address hashes name the change). It is
+   * sent apart from this (`sendOwedNotices`).
    */
-  notify(change: ProviderChange, now: SeenSet): Promise<void>;
+  owe(generation: number, change: ProviderChange, now: SeenSet): Promise<void>;
+  /** Takes back what `owe` kept for a change that could not be recorded. */
+  forget(generation: number): Promise<void>;
 }
 
 /**
  * Notices a change of the config's providers since the last start, and has
- * the one start that claims it record it: an activity row always, and
- * `notify` called where content may now go somewhere new. The first start of
- * all only keeps what it saw.
+ * the one start that claims it record it: an activity row always, and a
+ * notice owed to the owners where content may now go somewhere new. The first
+ * start of all only keeps what it saw.
  */
 export async function noticeProviderChanges(
   store: SeenSetStore,
@@ -168,16 +170,17 @@ export async function noticeProviderChanges(
   }
   const change = changeBetween(latest.set, now);
   try {
+    if (change.added.length > 0 || change.readdressed.length > 0) {
+      await deps.owe(generation, change, now);
+    }
     await deps.record(change);
   } catch (error) {
     // Claimed but not recorded: give the claim back, or every later start
     // would find this set already seen and the change would never be
     // recorded. The failure itself is the caller's to report.
+    await deps.forget(generation);
     await store.release(generation);
     throw error;
-  }
-  if (change.added.length > 0 || change.readdressed.length > 0) {
-    await deps.notify(change, now);
   }
   await store.prune(generation);
   return "recorded";

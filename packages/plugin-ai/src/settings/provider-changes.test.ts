@@ -1,8 +1,8 @@
 /**
  * A change of the config's providers between starts is recorded once, by the
  * one start that claims it, however many start at once: an activity row
- * naming the providers by id and kind, never an address; the owners told only
- * where a provider is added or an address changes; nothing at the very first
+ * naming the providers by id and kind, never an address; the owners owed a
+ * notice only where a provider is added or an address changes; nothing at the very first
  * start, or a start that sees what the last one saw.
  */
 import { describe, expect, it, vi } from "vitest";
@@ -62,7 +62,8 @@ function options(...providers: AIProviderOptions[]) {
 function deps() {
   return {
     record: vi.fn(() => Promise.resolve()),
-    notify: vi.fn(() => Promise.resolve()),
+    owe: vi.fn(() => Promise.resolve()),
+    forget: vi.fn(() => Promise.resolve()),
   };
 }
 
@@ -82,7 +83,7 @@ describe("noticing the config's providers at start", () => {
       "first"
     );
     expect(told.record).not.toHaveBeenCalled();
-    expect(told.notify).not.toHaveBeenCalled();
+    expect(told.owe).not.toHaveBeenCalled();
     expect(store.keys()).toEqual([generationKey(1)]);
   });
 
@@ -96,7 +97,7 @@ describe("noticing the config's providers at start", () => {
     expect(told.record).not.toHaveBeenCalled();
   });
 
-  it("records an added provider and tells the owners", async () => {
+  it("records an added provider and owes the owners a notice of it", async () => {
     const store = memoryStore();
     await noticeProviderChanges(store, options(OPENAI), deps());
     const told = deps();
@@ -110,7 +111,8 @@ describe("noticing the config's providers at start", () => {
     };
     expect(told.record).toHaveBeenCalledWith(change);
     // With the set the change led to, whose address hashes name the change.
-    expect(told.notify).toHaveBeenCalledWith(
+    expect(told.owe).toHaveBeenCalledWith(
+      2,
       change,
       seenSetOf(options(OPENAI, MISTRAL))
     );
@@ -118,7 +120,7 @@ describe("noticing the config's providers at start", () => {
     expect(store.keys()).toEqual([generationKey(2)]);
   });
 
-  it("records a changed address and tells the owners", async () => {
+  it("records a changed address and owes the owners a notice of it", async () => {
     const store = memoryStore();
     await noticeProviderChanges(store, options(LOCAL), deps());
     const told = deps();
@@ -127,7 +129,8 @@ describe("noticing the config's providers at start", () => {
       options({ ...LOCAL, baseURL: "https://models.example.com/v1" }),
       told
     );
-    expect(told.notify).toHaveBeenCalledWith(
+    expect(told.owe).toHaveBeenCalledWith(
+      2,
       {
         added: [],
         readdressed: [{ id: "ollama", kind: "openai-compatible" }],
@@ -137,7 +140,7 @@ describe("noticing the config's providers at start", () => {
     );
   });
 
-  it("records a removed provider without telling the owners: content goes nowhere new", async () => {
+  it("records a removed provider and owes the owners nothing: content goes nowhere new", async () => {
     const store = memoryStore();
     await noticeProviderChanges(store, options(OPENAI, MISTRAL), deps());
     const told = deps();
@@ -149,7 +152,7 @@ describe("noticing the config's providers at start", () => {
       readdressed: [],
       removed: [{ id: "mistral", kind: "mistral" }],
     });
-    expect(told.notify).not.toHaveBeenCalled();
+    expect(told.owe).not.toHaveBeenCalled();
   });
 
   it("gives the change back when its row couldn't be written, so the next start records it", async () => {
@@ -162,8 +165,9 @@ describe("noticing the config's providers at start", () => {
     await expect(
       noticeProviderChanges(store, options(OPENAI, MISTRAL), failing)
     ).rejects.toThrow("The activity log is down.");
-    expect(failing.notify).not.toHaveBeenCalled();
-    // The claim is given back: the last seen is still the first set.
+    // The claim is given back, and the owners' notice with it: the last seen
+    // is still the first set.
+    expect(failing.forget).toHaveBeenCalledWith(2);
     expect(store.keys()).toEqual([generationKey(1)]);
 
     const next = deps();
@@ -217,7 +221,7 @@ describe("noticing the config's providers at start", () => {
       3
     );
     expect(told.record).toHaveBeenCalledTimes(1);
-    expect(told.notify).toHaveBeenCalledTimes(1);
+    expect(told.owe).toHaveBeenCalledTimes(1);
   });
 
   it("records each change of a set that goes back and forth", async () => {
@@ -228,7 +232,7 @@ describe("noticing the config's providers at start", () => {
     await noticeProviderChanges(store, options(OPENAI), told);
     await noticeProviderChanges(store, options(OPENAI, MISTRAL), told);
     expect(told.record).toHaveBeenCalledTimes(3);
-    expect(told.notify).toHaveBeenCalledTimes(2);
+    expect(told.owe).toHaveBeenCalledTimes(2);
   });
 });
 
