@@ -7,18 +7,22 @@ description: "The database's existing core tables could not be brought up to dat
 
 The database's existing core tables could not be brought up to date before the sync.
 
-Before a sync, `nextly db:sync` brings an existing database's system tables up to date with the version of Nextly installed, adding the ones it introduced since. That step failed, so the sync did not run.
+Core tables are the ones Nextly keeps for itself, and a new version can add tables and columns to them. Before it syncs your schema, `nextly db:sync` adds the ones an existing database lacks, on PostgreSQL, MySQL and SQLite. Some are still missing afterwards, so nothing of your schema was synced. The Why line gives the reason and names each missing table and column.
+
+The usual reason is a database user that may read and write rows but not change tables. Until the columns are there, features that use them fail. Background jobs may be one.
 
 ## Fix
 
-- Run `nextly migrate` to repair the schema, then run `nextly db:sync` again.
-- Run `nextly db:sync --verbose` to see the statement that failed.
+- Run the command as a database user that may create and alter tables, or give the user in `DATABASE_URL` that right. Then run `nextly db:sync` again.
+- For any other reason, fix what the Why line names and run `nextly db:sync` again.
+
+A development start adds the same tables and columns, and warns with the same reason where it can't. A production database gets them from `nextly migrate`.
 
 ## Example
 
 ```text
-✗ Core tables could not be reconciled.
-  Why:  Creating the system tables this version of Nextly adds failed on the existing database; `--verbose` shows the statement that failed.
-  Next: Run `nextly migrate` to repair the schema before syncing.
+✗ Nextly's own tables could not be brought up to date, so nothing was synced.
+  Why:  Must be owner of table api_keys. Still missing: nextly_recent_items, api_keys.for_agent.
+  Next: Fix the cause, then run `nextly db:sync` again. The database user needs the right to create and alter tables.
   Docs: https://nextlyhq.com/docs/cli/errors/core-tables-not-reconciled  (CORE_TABLES_NOT_RECONCILED)
 ```

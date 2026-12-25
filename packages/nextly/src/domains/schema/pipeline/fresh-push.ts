@@ -53,6 +53,7 @@ import {
   filterUnsafeStatements,
   findUnexpectedDestructiveStatements,
 } from "./filter-unsafe-statements";
+import { isManagedTable } from "./managed-tables";
 import { pushInActiveSchema } from "./pg-active-schema-push";
 import { assertSchemaLockHeld, markedForSchemaLock } from "./schema-lock";
 import { isIdempotencyError, splitStatements } from "./sql-statement-utils";
@@ -164,6 +165,13 @@ export interface FreshPushOptions {
    * missing.
    */
   refuseUnplannable?: boolean;
+  /**
+   * Leave the drops of the site's own tables and their indexes out of the plan without a warning.
+   * SQLite's introspection cannot be scoped, so a push of the core tables alone plans to drop
+   * every collection's, Single's and field group's. Unset, each is blocked with a warning, as a
+   * drop of any other table outside the pushed schema is either way.
+   */
+  ignoreSiteTables?: boolean;
 }
 
 /**
@@ -211,7 +219,22 @@ async function planForDialect(
       "drizzle-kit's rename resolver crashed, and MySQL's fallback adds no column"
     );
   }
-  return result;
+  if (options.ignoreSiteTables !== true) return result;
+  return {
+    ...result,
+    sqlStatements: splitStatements(result.sqlStatements).filter(
+      statement => !dropsSiteTable(statement)
+    ),
+  };
+}
+
+/** Whether a statement drops a table named as Nextly names a site's own, or an index on one. */
+function dropsSiteTable(statement: string): boolean {
+  const name =
+    /^DROP\s+(?:TABLE|INDEX)\s+(?:IF\s+EXISTS\s+)?["`]?(?:(?:idx|uq)_)?(\w+)/i.exec(
+      statement
+    )?.[1];
+  return name !== undefined && isManagedTable(name);
 }
 
 /**

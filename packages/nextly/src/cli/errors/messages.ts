@@ -6,29 +6,11 @@
 
 import { homedir } from "node:os";
 
-import { immediateMessage } from "../../errors/describe-error";
+import { deepestMessage, immediateMessage } from "../../errors/describe-error";
 import { NextlyError } from "../../errors/nextly-error";
 import { redactCredentialsInText } from "../../observability/mask-emails";
 
-/** How far a cause chain is followed: the database path alone nests four deep. */
-const MAX_DEPTH = 5;
-
-/**
- * The deepest message in `cause`'s chain, or undefined when it has none.
- *
- * The deepest link names the fault: a driver says "no such column: localized" where every wrapper
- * above it says "Failed query". A wrapper that only repeats it adds nothing.
- */
-export function deepestMessage(cause: unknown): string | undefined {
-  let found: string | undefined;
-  let current: unknown = cause;
-  for (let depth = 0; depth < MAX_DEPTH && current != null; depth += 1) {
-    const message = immediateMessage(current).trim();
-    if (message.length > 0) found = message;
-    current = current instanceof Error ? current.cause : undefined;
-  }
-  return found;
-}
+export { deepestMessage };
 
 /**
  * `error`'s own message with the deepest cause after it, each said once.

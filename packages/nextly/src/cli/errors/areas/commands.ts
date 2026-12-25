@@ -309,13 +309,24 @@ export function buildFailed(failures: readonly CliError[]): CliError {
 
 // ── db:sync's core tables ───────────────────────────────────────────────────
 
-/** The existing database's system tables could not be repaired before the sync. */
-export function coreTablesNotReconciled(): CliError {
-  return new CliError("CORE_TABLES_NOT_RECONCILED", {
-    what: "Core tables could not be reconciled.",
-    why: "Creating the system tables this version of Nextly adds failed on the existing database; `--verbose` shows the statement that failed.",
-    next: "Run `nextly migrate` to repair the schema before syncing.",
-  });
+/**
+ * An existing database still lacks tables or columns of Nextly's own once the sync has tried to add
+ * them. `missing` names each, a column as `table.column`; `cause` is what stopped it, where
+ * anything did.
+ */
+export function coreTablesNotReconciled(
+  missing: readonly string[],
+  cause?: unknown
+): CliError {
+  return new CliError(
+    "CORE_TABLES_NOT_RECONCILED",
+    {
+      what: "Nextly's own tables could not be brought up to date, so nothing was synced.",
+      why: `${asSentence(deepestMessage(cause) ?? "The database gave no reason")} Still missing: ${missing.join(", ")}.`,
+      next: "Fix the cause, then run `nextly db:sync` again. The database user needs the right to create and alter tables.",
+    },
+    cause instanceof Error ? cause : undefined
+  );
 }
 
 /** The catalog read that names the field-group registry failed, so nothing was created. */

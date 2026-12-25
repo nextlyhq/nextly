@@ -1,0 +1,303 @@
+/**
+ * A database whose own Nextly tables an earlier release made: the columns and tables later
+ * releases added are taken away again, and rows written then stay in the tables they touch. For
+ * the tests of what brings such a database up to date.
+ */
+import { randomBytes } from "node:crypto";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { expect } from "vitest";
+
+import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
+import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
+
+import { createMysqlUser } from "./mysql-user";
+
+/** Columns later releases added, by table. */
+export const LATER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  api_keys: ["for_agent"],
+  nextly_cli_credentials: [
+    "allowed_by_roles",
+    "audience",
+    "client_id",
+    "code_challenge",
+    "connection_id",
+    "redirect_uri",
+    "scope",
+  ],
+  nextly_jobs: [
+    "alerted_at",
+    "alerted_fingerprint",
+    "error_fingerprint",
+    "stuck_since",
+  ],
+};
+
+/** Tables later releases added. */
+export const LATER_TABLES = [
+  "nextly_cache_tag_stale_marks",
+  "nextly_recent_items",
+] as const;
+
+/** The unique index over one of the later columns, which SQLite and MySQL will not drop with it. */
+const CONNECTION_INDEX = "ncc_connection_id_unique";
+
+export const quoted = (adapter: DrizzleAdapter, name: string): string =>
+  adapter.dialect === "mysql" ? `\`${name}\`` : `"${name}"`;
+
+/** The columns of `table` as the database holds them; none where it has no such table. */
+async function columnsIn(
+  adapter: DrizzleAdapter,
+  table: string
+): Promise<string[]> {
+  const live = await introspectLiveSnapshot(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    [table]
+  );
+  return live.tables.flatMap(spec => spec.columns.map(column => column.name));
+}
+
+/** What the database lacks of the later columns and tables, one line each, sorted. */
+export async function laterOnesMissing(
+  adapter: DrizzleAdapter
+): Promise<string[]> {
+  const missing: string[] = [];
+  for (const [table, columns] of Object.entries(LATER_COLUMNS)) {
+    const held = await columnsIn(adapter, table);
+    for (const column of columns) {
+      if (!held.includes(column)) missing.push(`${table}.${column}`);
+    }
+  }
+  for (const table of LATER_TABLES) {
+    if ((await columnsIn(adapter, table)).length === 0) missing.push(table);
+  }
+  return missing.sort();
+}
+
+/** Everything `setBack` takes away, as `laterOnesMissing` lists it. */
+export const ALL_LATER_ONES: readonly string[] = [
+  ...Object.entries(LATER_COLUMNS).flatMap(([table, columns]) =>
+    columns.map(column => `${table}.${column}`)
+  ),
+  ...LATER_TABLES,
+].sort();
+
+/** Take the later columns and tables away, with the index over one of them. */
+export async function setBack(adapter: DrizzleAdapter): Promise<void> {
+  const table = quoted(adapter, "nextly_cli_credentials");
+  const index = quoted(adapter, CONNECTION_INDEX);
+  await adapter.executeQuery(
+    adapter.dialect === "mysql"
+      ? `DROP INDEX ${index} ON ${table}`
+      : `DROP INDEX ${index}`
+  );
+  for (const [name, columns] of Object.entries(LATER_COLUMNS)) {
+    for (const column of columns) {
+      await adapter.executeQuery(
+        `ALTER TABLE ${quoted(adapter, name)} DROP COLUMN ${quoted(adapter, column)}`
+      );
+    }
+  }
+  for (const name of LATER_TABLES) {
+    await adapter.executeQuery(`DROP TABLE ${quoted(adapter, name)}`);
+  }
+}
+
+/** The tables `writeEarlierRows` writes to, with the row each holds. */
+const EARLIER_ROWS = {
+  users: "earlier-user",
+  api_keys: "earlier-key",
+  nextly_cli_credentials: "earlier-credential",
+  nextly_jobs: "earlier-job",
+} as const;
+
+/** One row in each table that lacks columns, and the user they belong to, as written before them. */
+export async function writeEarlierRows(adapter: DrizzleAdapter): Promise<void> {
+  const now =
+    adapter.dialect === "sqlite" ? "1700000000" : "'2024-01-02 03:04:05'";
+  const yes = adapter.dialect === "postgresql" ? "true" : "1";
+  const insert = (table: string, values: Record<string, string>) =>
+    adapter.executeQuery(
+      `INSERT INTO ${quoted(adapter, table)} (${Object.keys(values)
+        .map(name => quoted(adapter, name))
+        .join(", ")}) VALUES (${Object.values(values).join(", ")})`
+    );
+  await insert("users", {
+    id: `'${EARLIER_ROWS.users}'`,
+    email: "'earlier@example.com'",
+    is_active: yes,
+    created_at: now,
+    updated_at: now,
+  });
+  await insert("api_keys", {
+    id: `'${EARLIER_ROWS.api_keys}'`,
+    name: "'Earlier'",
+    key_hash: "'hash-of-the-earlier-key'",
+    key_prefix: "'nx_earlier'",
+    token_type: "'full-access'",
+    user_id: `'${EARLIER_ROWS.users}'`,
+    is_active: yes,
+    created_at: now,
+    updated_at: now,
+  });
+  await insert("nextly_cli_credentials", {
+    id: `'${EARLIER_ROWS.nextly_cli_credentials}'`,
+    purpose: "'sign-in'",
+    user_id: `'${EARLIER_ROWS.users}'`,
+    family_id: "'earlier-family'",
+    door: "'browser'",
+    created_at: "1700000000",
+    ends_at: "4000000000",
+  });
+  await insert("nextly_jobs", {
+    id: `'${EARLIER_ROWS.nextly_jobs}'`,
+    slug: "'test:earlier'",
+    state: "'pending'",
+    attempt_count: "0",
+    created_at: now,
+    updated_at: now,
+  });
+}
+
+/** Those rows as the database holds them, without the later columns, so two readings compare. */
+export async function earlierRows(
+  adapter: DrizzleAdapter
+): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  for (const [table, id] of Object.entries(EARLIER_ROWS)) {
+    const [row] = await adapter.executeQuery<Record<string, unknown>>(
+      `SELECT * FROM ${quoted(adapter, table)} WHERE id = '${id}'`
+    );
+    const later = LATER_COLUMNS[table] ?? [];
+    out[table] =
+      row === undefined
+        ? undefined
+        : Object.fromEntries(
+            Object.entries(row).filter(([name]) => !later.includes(name))
+          );
+  }
+  return out;
+}
+
+/**
+ * Columns on the jobs table that Nextly does not declare, each with a value in the earlier job's
+ * row: `probe_note`, with an index, for a hook of the configuration to declare; `departed_note`,
+ * with an index, recorded as added by a plugin the configuration no longer lists; and one no
+ * record or declaration explains, as a newer version would leave it.
+ */
+export async function writeColumnsOfOthers(
+  adapter: DrizzleAdapter
+): Promise<void> {
+  const jobs = quoted(adapter, "nextly_jobs");
+  for (const column of OTHERS_COLUMNS) {
+    await adapter.executeQuery(
+      `ALTER TABLE ${jobs} ADD COLUMN ${quoted(adapter, column)} VARCHAR(191)`
+    );
+    await adapter.executeQuery(
+      `UPDATE ${jobs} SET ${quoted(adapter, column)} = 'kept ${column}'`
+    );
+  }
+  for (const column of ["probe_note", "departed_note"]) {
+    await adapter.executeQuery(
+      `CREATE INDEX ${quoted(adapter, `idx_${column}`)} ON ${jobs} (${quoted(adapter, column)})`
+    );
+  }
+  await new SchemaOwnersRepository(
+    adapter.getDrizzle(),
+    adapter.dialect
+  ).upsert(
+    (["column", "index"] as const).map(elementKind => ({
+      tableName: "nextly_jobs",
+      elementKind,
+      elementName:
+        elementKind === "column" ? "departed_note" : "idx_departed_note",
+      ownerKind: "plugin" as const,
+      ownerId: "@test/departed",
+      migratedBy: "@test/departed",
+      state: "active" as const,
+    }))
+  );
+}
+
+const OTHERS_COLUMNS = ["probe_note", "departed_note", "from_a_newer_version"];
+
+/** Each of those columns with its value, and both indexes. */
+export async function expectColumnsOfOthersKept(
+  adapter: DrizzleAdapter
+): Promise<void> {
+  const [row] = await adapter.executeQuery<Record<string, unknown>>(
+    `SELECT * FROM ${quoted(adapter, "nextly_jobs")} WHERE id = 'earlier-job'`
+  );
+  expect(row).toMatchObject(
+    Object.fromEntries(OTHERS_COLUMNS.map(name => [name, `kept ${name}`]))
+  );
+  const live = await introspectLiveSnapshot(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    ["nextly_jobs"]
+  );
+  expect(live.tables[0].indexes?.map(index => index.name)).toEqual(
+    expect.arrayContaining(["idx_probe_note", "idx_departed_note"])
+  );
+}
+
+/** The core changes the schema ledger records, so a start that made none is told apart. */
+export async function coreChangesRecorded(
+  adapter: DrizzleAdapter
+): Promise<number> {
+  const rows = await adapter.executeQuery<Record<string, unknown>>(
+    `SELECT id FROM nextly_schema_events WHERE event_type = 'core_apply'`
+  );
+  return rows.length;
+}
+
+/**
+ * A way into the database that may read and write its rows and not change its tables, and how to
+ * take it away again. SQLite has no accounts, so there something is put in the way of one of the
+ * missing tables instead: an index of its name, which the database refuses a table beside.
+ */
+export async function limitedAccess(
+  world: { url: string },
+  adapter: DrizzleAdapter
+): Promise<{ url: string | undefined; remove: () => Promise<void> }> {
+  const run = (statement: string) => adapter.executeQuery(statement);
+  if (adapter.dialect === "sqlite") {
+    await run(`CREATE INDEX "nextly_recent_items" ON "users" ("name")`);
+    return { url: undefined, remove: async () => {} };
+  }
+  const name = `nextly_rows_${randomBytes(6).toString("hex")}`;
+  const password = randomBytes(12).toString("hex");
+  if (adapter.dialect === "mysql") {
+    const database = new URL(world.url).pathname.slice(1);
+    const url = await createMysqlUser(run, world.url, {
+      name,
+      password,
+      grants: [`SELECT, INSERT, UPDATE, DELETE ON \`${database}\`.*`],
+    });
+    return {
+      url,
+      remove: async () => {
+        await run(`DROP USER IF EXISTS '${name}'@'%'`);
+      },
+    };
+  }
+  await run(`CREATE ROLE "${name}" LOGIN PASSWORD '${password}'`);
+  for (const grant of [
+    "USAGE ON SCHEMA public",
+    "SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public",
+    "USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public",
+  ]) {
+    await run(`GRANT ${grant} TO "${name}"`);
+  }
+  const url = new URL(world.url);
+  url.username = name;
+  url.password = password;
+  return {
+    url: url.toString(),
+    remove: async () => {
+      await run(`DROP OWNED BY "${name}"`);
+      await run(`DROP ROLE "${name}"`);
+    },
+  };
+}

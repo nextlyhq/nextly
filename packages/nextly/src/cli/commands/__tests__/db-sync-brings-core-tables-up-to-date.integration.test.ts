@@ -1,0 +1,205 @@
+/**
+ * `nextly db:sync` brings Nextly's own tables up to date, run as a shell runs it.
+ *
+ * The database is one an earlier release made (`core-tables-behind`): without the columns and
+ * tables later releases added, and holding rows written then. A sync used to say "completed" and
+ * exit 0 while the columns were still missing, and every background job then failed, so the exit
+ * code and the closing line are asserted against what the database holds:
+ *
+ * - it adds them, keeps every row's values, a plugin's column and index on a core table and a
+ *   column this version does not know, and says what it added;
+ * - a second sync finds nothing to do and changes no core table;
+ * - `--no-auto-sync` changes none;
+ * - where it cannot add them it names what is missing, exits 1 and never says "completed".
+ */
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ALL_LATER_ONES,
+  coreChangesRecorded,
+  earlierRows,
+  expectColumnsOfOthersKept,
+  laterOnesMissing,
+  limitedAccess,
+  setBack,
+  writeColumnsOfOthers,
+  writeEarlierRows,
+} from "../../../__tests__/helpers/core-tables-behind";
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { defineCollection, defineConfig, text } from "../../../config";
+import { clearActiveExtensionSchema } from "../../../domains/schema/extension/active-schema";
+import { col } from "../../../domains/schema/extension/dsl";
+import {
+  LOCK_DIALECTS,
+  lockWorld,
+  type LockWorld,
+} from "../../../domains/schema/pipeline/__tests__/helpers/schema-lock-world";
+import {
+  NEXTLY_RUN_TIMEOUT,
+  runNextly,
+} from "../../__tests__/helpers/run-nextly";
+import { _resetEnvCache } from "../../../shared/lib/env";
+import type { CommandContext } from "../../program";
+import { createLogger } from "../../utils/logger";
+import { runDbSync } from "../db-sync";
+
+// Per-language storage, the layout every installation has, in the runs below too.
+perLanguageStorageSuite();
+
+const CONFIG = `export default {
+  collections: [{ slug: "posts", fields: [{ name: "title", type: "text" }] }],
+};
+`;
+
+/** The configuration the sync run in this process loads; the runs of their own read the file. */
+const loaded = vi.hoisted(() => ({ config: undefined as unknown }));
+vi.mock("../../utils/config-loader", async importOriginal => ({
+  ...(await importOriginal<typeof import("../../utils/config-loader")>()),
+  loadConfig: async () => ({ config: loaded.config, dependencies: [] }),
+}));
+
+describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
+  let world: LockWorld;
+  let beside: DrizzleAdapter;
+  let project: string;
+
+  /** `nextly db:sync <args>` in the project, against this world's database. */
+  const sync = async (args: string[] = [], url?: string) => {
+    const run = await runNextly(["db:sync", ...args], project, {
+      NODE_ENV: undefined,
+      CI: undefined,
+      NEXTLY_ACCEPT_DATA_LOSS: undefined,
+      DB_DIALECT: dialect,
+      DATABASE_URL:
+        url ?? (dialect === "sqlite" ? `file:${world.url}` : world.url),
+      NEXTLY_SECRET: randomBytes(32).toString("hex"),
+      NEXT_PUBLIC_APP_URL: "http://localhost:3000",
+    });
+    return { ...run, all: run.stdout + run.stderr };
+  };
+  const configure = (config: string) =>
+    writeFileSync(join(project, "nextly.config.ts"), config);
+
+  beforeEach(async () => {
+    world = await lockWorld(dialect, { fresh: true });
+    project = realpathSync(mkdtempSync(join(tmpdir(), "nextly-sync-core-")));
+    configure(CONFIG);
+    const made = await sync();
+    expect(made.status, made.all).toBe(0);
+    beside = await world.connect();
+    expect(await laterOnesMissing(beside)).toEqual([]);
+    await setBack(beside);
+    await writeEarlierRows(beside);
+    expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+  }, 2 * NEXTLY_RUN_TIMEOUT);
+
+  afterEach(async () => {
+    await beside?.disconnect();
+    rmSync(project, { recursive: true, force: true });
+    await world?.dispose();
+  }, 60_000);
+
+  it(
+    "adds what is missing, keeps every value, and then finds nothing to do",
+    async () => {
+      const before = await earlierRows(beside);
+
+      const run = await sync();
+
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(await earlierRows(beside)).toEqual(before);
+      expect(run.status, run.all).toBe(0);
+      expect(run.stdout).toContain("Dev sync completed");
+      for (const name of ["for_agent", "stuck_since", "nextly_recent_items"]) {
+        expect(run.stdout).toContain(name);
+      }
+      expect(run.all).not.toContain("Blocked DROP");
+
+      const recorded = await coreChangesRecorded(beside);
+      const again = await sync();
+      expect(again.status, again.all).toBe(0);
+      expect(await coreChangesRecorded(beside)).toBe(recorded);
+      expect(again.all).not.toContain("Nextly's own tables");
+    },
+    3 * NEXTLY_RUN_TIMEOUT
+  );
+
+  // In this process, so the configuration may hold a hook: a project folder has no `nextly` to
+  // import the column builder from.
+  it("keeps the app's column and index on a core table, and a column it does not know", async () => {
+    await writeColumnsOfOthers(beside);
+    loaded.config = defineConfig({
+      collections: [
+        defineCollection({ slug: "posts", fields: [text({ name: "title" })] }),
+      ],
+      db: {
+        schema: {
+          extend: [
+            ({ schema }) => {
+              schema.extendTable("nextly_jobs", {
+                columns: { probeNote: col.shortText({ nullable: true }) },
+                indexes: [{ columns: ["probeNote"], name: "idx_probe_note" }],
+              });
+            },
+          ],
+        },
+      },
+    });
+    vi.stubEnv("DB_DIALECT", dialect);
+    vi.stubEnv(
+      "DATABASE_URL",
+      dialect === "sqlite" ? `file:${world.url}` : world.url
+    );
+    _resetEnvCache();
+    try {
+      await runDbSync({ cwd: project, autoSync: true }, {
+        logger: createLogger({ quiet: true }),
+        options: {},
+        cwd: project,
+      } as CommandContext);
+    } finally {
+      clearActiveExtensionSchema();
+      vi.unstubAllEnvs();
+      _resetEnvCache();
+    }
+
+    expect(await laterOnesMissing(beside)).toEqual([]);
+    await expectColumnsOfOthersKept(beside);
+  }, 240_000);
+
+  it(
+    "changes no core table with --no-auto-sync",
+    async () => {
+      await sync(["--no-auto-sync"]);
+      expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+      expect(await coreChangesRecorded(beside)).toBe(0);
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "names what is missing and exits 1 where the tables cannot be changed",
+    async () => {
+      const limited = await limitedAccess(world, beside);
+      try {
+        const run = await sync([], limited.url);
+
+        expect(run.status, run.all).toBe(1);
+        expect(run.stderr).toContain("CORE_TABLES_NOT_RECONCILED");
+        expect(run.stderr).toContain("nextly_recent_items");
+        expect(run.stdout).not.toContain("completed");
+        // Nothing holds the lock it took: the next run is not kept waiting.
+        expect(run.stderr).not.toContain("NEXTLY_MIGRATE_LOCK_BUSY");
+      } finally {
+        await limited.remove();
+      }
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+});

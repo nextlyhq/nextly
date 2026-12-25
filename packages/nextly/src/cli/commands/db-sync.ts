@@ -124,6 +124,7 @@ import {
   performPermissionSeeding,
   syncUserFields,
   newDatabaseNamingOf,
+  publishExtensionSchema,
 } from "./dev-build";
 import { ensureCoreTables, productionSyncRefusal } from "./dev-server";
 import { createDebouncedSync } from "./dev-watcher";
@@ -410,8 +411,20 @@ export async function runDbSync(
     // dynamic_collections, etc.) must exist before any sync or query.
     // Uses drizzle-kit pushSchema() to create ALL tables from the Drizzle
     // schema definitions, guaranteeing they match 100%.
-    await ensureCoreTables(adapter, options, context, () =>
-      newDatabaseNamingOf(configResult.config, context.cwd)
+    // On an existing database, the tables and columns this version added are
+    // added to it, and what the configuration's plugins and hooks added to the
+    // core tables is kept.
+    await ensureCoreTables(
+      adapter,
+      options,
+      context,
+      () => newDatabaseNamingOf(configResult.config, context.cwd),
+      () =>
+        // Quietly: the sync publishes it again below and says what it has to.
+        publishExtensionSchema(configResult, adapter, {
+          ...context,
+          logger: { ...logger, warn: message => logger.debug(message) },
+        })
     );
     // The sync's one activity row, written as it ends, finished or failed.
     // Opened once the core tables exist, so its marker has somewhere to be

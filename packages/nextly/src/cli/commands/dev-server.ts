@@ -50,6 +50,10 @@ import {
 } from "../../domains/i18n/per-language-storage";
 import { busyTableBounds } from "../../domains/schema/busy-table/bounds";
 import { runStatementsInTries } from "../../domains/schema/busy-table/run-on-session";
+import {
+  updateCoreTables,
+  type CoreUpdate,
+} from "../../domains/schema/migrate/core-in-development";
 import { pluginCollectionSources } from "../../domains/schema/migrate/plugin/plugin-collection-sources";
 import { createApplyDesiredSchema } from "../../domains/schema/pipeline/apply";
 import { RealClassifier } from "../../domains/schema/pipeline/classifier/classifier";
@@ -93,10 +97,10 @@ import {
 import { resolveSingleTableName } from "../../domains/singles/services/resolve-single-table-name";
 import { describeError, immediateMessage } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
+import { coreElementNames, coreIsComplete } from "../../init/core-schema-drift";
 import { strandedDropReason } from "../../init/underscored-single-columns";
 import { getProductionNotifier } from "../../runtime/notifications/index";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
-import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import type { CollectionSyncResultWithValidation } from "../../services/collections/collection-sync-service";
 import {
   FieldGroupRegistryService,
@@ -117,6 +121,7 @@ import {
   schemaSyncInProduction,
 } from "../errors/areas/commands";
 import type { CliError } from "../errors/cli-error";
+import { deepestMessage } from "../errors/messages";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import { formatDuration } from "../utils/logger";
@@ -238,8 +243,8 @@ async function ensureSystemTables(
 /**
  * Run the SQLite core bootstrap statements against this database.
  *
- * Every statement is IF NOT EXISTS, so this both creates a fresh database and
- * tops up an existing one, and the two callers below want exactly that.
+ * Every statement is IF NOT EXISTS, so running it over a database that already
+ * holds some of the tables creates only the others.
  *
  * A statement that fails because the object is already there is the benign
  * case and stays silent. Branch on the IMMEDIATE message only: a wrapped
@@ -283,13 +288,47 @@ export async function applyCoreStatements(
   }
 }
 
+/**
+ * Says what bringing the core tables up to date added, and ends the run where a table or a column
+ * is still missing: every later step reads tables this version declares, and a sync that went on
+ * would end "completed" over a database that cannot run a background job.
+ */
+function reportCoreUpdate(
+  logger: CommandContext["logger"],
+  { added, missing, failure }: CoreUpdate
+): void {
+  if (!coreIsComplete(added)) {
+    logger.success(
+      `Brought Nextly's own tables up to date. Added: ${coreElementNames(added).join(", ")}`
+    );
+  }
+  if (!coreIsComplete(missing)) {
+    exitWithError(
+      logger,
+      coreTablesNotReconciled(coreElementNames(missing), failure)
+    );
+  }
+  if (failure !== undefined) {
+    // Every table and column is there, so the sync can go on: what stopped is an index or a row.
+    logger.warn(
+      `Nextly's own tables have every column, but bringing them up to date stopped: ${deepestMessage(failure) ?? "the database gave no reason."}`
+    );
+  }
+}
+
 export async function ensureCoreTables(
   adapter: CLIDatabaseAdapter,
   options: ResolvedDevOptions,
   context: CommandContext,
   /** The names an empty database starts its field groups on. Absent, the current names. */
   newDatabaseNaming: () => Promise<FieldGroupNaming> = () =>
-    Promise.resolve("current")
+    Promise.resolve("current"),
+  /**
+   * Publishes what the configuration's plugins and hooks add to the core tables
+   * (`publishExtensionSchema`), which bringing an existing database up to date keeps. Absent, a
+   * caller whose configuration adds nothing there.
+   */
+  publishSchema: () => Promise<void> = () => Promise.resolve()
 ): Promise<void> {
   const { logger } = context;
   const drizzleAdapter = adapter as unknown as DrizzleAdapter;
@@ -297,31 +336,15 @@ export async function ensureCoreTables(
 
   // Quick check: if the "users" table already exists, core tables are present.
   //
-  // "Present" is not "current". Every statement in the SQLite bootstrap is
-  // IF NOT EXISTS, and the set grows as the schema declares new tables and
-  // indexes — so a database created by an earlier version has the tables this
-  // check looks for and lacks whatever was added since. Returning here left
-  // `nextly db:sync`, the documented recovery command, unable to supply them:
-  // the only path that runs these statements was the one taken by a database
-  // that did not exist yet.
+  // "Present" is not "current": a database an earlier release made has the table this check looks
+  // for and lacks the tables, columns and indexes declared since. So an existing database is
+  // brought up to date rather than skipped, on every dialect (`updateCoreTables`).
   //
-  // So an existing SQLite database is reconciled rather than skipped. The
-  // statements are idempotent and re-running them adds only what is absent.
-  // It does NOT repair a table whose COLUMNS drifted: SQLite skips a CREATE
-  // TABLE wholesale once the table exists, which needs a migration rather than
-  // this pass.
-  // Resolved ONCE, before either path is chosen. `users` being absent does not
-  // mean the database is empty — one holding a MIGRATED registry and no `users`
-  // takes the fresh path below — so the push bundle needs this answer just as
-  // much as the replay does.
-  const registryTable = await resolveRegistryTable(drizzleAdapter, logger);
-
-  // Only the probe is guarded. Everything the branch below does — the replay,
-  // and the exclusion around the registry step — must be able to fail the
-  // command: a `withMigrationExcluded` refusal means a migration owns the lock,
-  // and swallowing it here would fall through and push schema at a database
-  // whose registry is being renamed, which is the one thing the exclusion
-  // exists to prevent.
+  // Only the probe is guarded. Everything the branch below does, the exclusion
+  // included, must be able to fail the command: a `withMigrationExcluded`
+  // refusal means a migration owns the lock, and swallowing it here would fall
+  // through and push schema at a database whose registry is being renamed,
+  // which is the one thing the exclusion exists to prevent.
   let usersExists = false;
   try {
     usersExists = await drizzleAdapter.tableExists("users");
@@ -331,67 +354,44 @@ export async function ensureCoreTables(
   }
 
   if (usersExists) {
-    // `--no-auto-sync` promises to leave schema changes to migrations, and the
-    // reconcile below is schema change: it replays every core CREATE and then
-    // repairs system tables. Gating only the lock helper's DDL was not enough —
-    // the reconcile itself is the thing the option forbids. A database run this
-    // way is left exactly as the option says it will be.
-    const mayChangeSchema = options.autoSync !== false;
-
-    if (dialect === "sqlite" && mayChangeSchema) {
-      // The lock first, then the replay, so a run refused on a held lock, or on a storage
-      // migration in flight, has added nothing: the replay creates whatever core table or index
-      // this database lacks, which is a write. The lock keeps its own table, creating it where
-      // it is missing, so it does not wait on the replay for one.
-      //
-      // The registry step runs under the same hold: the service resolves the registry name and
-      // then creates it, with awaits in between, so a migration renaming the table between
-      // those two steps would put the empty legacy one back.
-      const repaired = await withMigrationExcluded(
-        {
-          adapter: drizzleAdapter,
-          logger,
-          label: "core table reconcile",
-          // A command-line run: a held schema lock is waited for, about a minute, and then
-          // the run stops naming its holder.
-          whenHeld: "wait",
-          mayCreateLock: mayChangeSchema,
-          // Idempotent table creation, and the documented way to stop a sync
-          // is Ctrl+C — a claim stuck behind a dead process is the worse
-          // outcome, which is the trade a sync already makes.
-          releaseOnInterrupt: true,
-        },
-        async () => {
-          await applyCoreStatements(
-            drizzleAdapter,
-            logger,
-            sqliteCoreStatementsFor({
-              registryTable: registryTable ?? STORAGE_FORMAT.registryTable,
-              // Not this replay's to create: its CREATE TABLE is a fixed string,
-              // and a rename landing beside it would restore the empty legacy
-              // table. A registry that is genuinely absent is created just below,
-              // through the service that resolves the spelling first.
-              mayCreateRegistryTable: false,
-            })
-          );
-          return ensureSystemTables(drizzleAdapter, logger);
-        }
-      );
-
-      // Dropped as soon as the claim is: the resolver memoises per adapter for
-      // the process's life, and this scope releases its lock before `db:sync`
-      // takes the outer one. A migration completing in that window would leave
-      // the sync reading a name resolved before it, against a table that has
-      // since been renamed. Re-resolving costs one catalog query.
-      forgetFieldGroupStorageNames(drizzleAdapter);
-
-      if (!repaired) {
-        exitWithError(logger, coreTablesNotReconciled());
-      }
-      logger.debug("Core tables reconciled");
-    } else {
-      logger.debug("Core tables already exist, skipping ensureCoreTables");
+    // `--no-auto-sync` promises to leave schema changes to migrations, and what
+    // follows is schema change, so a database run this way is left as it is.
+    if (options.autoSync === false) {
+      logger.debug("Core tables already exist, left as they are");
+      return;
     }
+    // The lock first, then the comparison and what it adds, so a run refused on a held lock, or on
+    // a storage migration in flight, has added nothing.
+    const update = await withMigrationExcluded(
+      {
+        adapter: drizzleAdapter,
+        logger,
+        label: "core table reconcile",
+        // A command-line run: a held schema lock is waited for, about a minute, and then
+        // the run stops naming its holder.
+        whenHeld: "wait",
+        mayCreateLock: true,
+        // What it adds is added again by the next run, and the documented way to stop a sync
+        // is Ctrl+C — a claim stuck behind a dead process is the worse
+        // outcome, which is the trade a sync already makes.
+        releaseOnInterrupt: true,
+      },
+      async () => {
+        await publishSchema();
+        return updateCoreTables({ adapter: drizzleAdapter, logger });
+      }
+    );
+
+    // Dropped as soon as the claim is: the resolver memoises per adapter for
+    // the process's life, and this scope releases its lock before `db:sync`
+    // takes the outer one. A migration completing in that window would leave
+    // the sync reading a name resolved before it, against a table that has
+    // since been renamed. Re-resolving costs one catalog query.
+    forgetFieldGroupStorageNames(drizzleAdapter);
+
+    // Out here, once the lock is let go: ending the run inside its hold would leave the claim to
+    // lapse, refusing the next command until it does.
+    reportCoreUpdate(logger, update);
     return;
   }
 
@@ -400,8 +400,10 @@ export async function ensureCoreTables(
   // the next run then sees `users`, takes the branch above, and never creates
   // the missing one — a database that cannot repair itself. Aborting leaves
   // nothing to repair, and the catalog read that failed can be fixed and the
-  // command re-run.
-  if (registryTable === null) {
+  // command re-run. Asked here because `users` being absent does not mean the
+  // database is empty: one holding a migrated registry and no `users` is built
+  // around that registry.
+  if ((await resolveRegistryTable(drizzleAdapter, logger)) === null) {
     exitWithError(logger, databaseCatalogUnreadable());
   }
 

@@ -9,11 +9,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { NextlySchemaSnapshot } from "../../domains/schema/pipeline/diff/types";
+import { redactCredentialsInText } from "../../observability/mask-emails";
 import {
   coreSchemaFingerprint,
   findCoreSchemaDrift,
   findMissingCoreTables,
   formatCoreSchemaDriftWarning,
+  formatCoreTablesNotUpdated,
+  formatCoreTablesUpdated,
   formatMissingCoreTablesWarning,
 } from "../core-schema-drift";
 
@@ -121,7 +124,8 @@ describe("formatCoreSchemaDriftWarning", () => {
       { table: "audit_log", missingColumns: ["metadata"] },
     ]);
 
-    expect(message).toContain("audit_log: metadata");
+    expect(message).toContain("audit_log.metadata");
+    expect(message).toContain("nextly db:sync");
     expect(message).toContain("nextly migrate");
     // The silent-failure consequence is the reason this is worth reading.
     expect(message).toContain("silently do nothing");
@@ -158,5 +162,42 @@ describe("formatMissingCoreTablesWarning", () => {
     expect(message).toContain("  nextly_version_pins");
     expect(message).toContain("  nextly_version_views");
     expect(message).toContain("nextly migrate");
+  });
+});
+
+describe("the names in every message about the core tables", () => {
+  // Tables whose names read like a credential's, which the logger takes the
+  // value after a colon of.
+  const missing = {
+    tables: ["nextly_recent_items"],
+    columns: [
+      { table: "api_keys", missingColumns: ["for_agent"] },
+      {
+        table: "nextly_cli_credentials",
+        missingColumns: ["client_id", "code_challenge"],
+      },
+    ],
+  };
+
+  it.each([
+    ["the columns warning", formatCoreSchemaDriftWarning(missing.columns)],
+    ["the line on what was added", formatCoreTablesUpdated(missing)],
+    [
+      "the warning of what could not be",
+      formatCoreTablesNotUpdated(missing, "permission denied"),
+    ],
+  ])("reach the log as they are in %s", (_name, message) => {
+    expect(redactCredentialsInText(message)).toBe(message);
+    expect(message).toContain("api_keys.for_agent");
+    expect(message).toContain("nextly_cli_credentials.code_challenge");
+  });
+
+  it("says why it stopped, and lists nothing as missing where nothing is", () => {
+    const message = formatCoreTablesNotUpdated(
+      { tables: [], columns: [] },
+      "permission denied"
+    );
+    expect(message).toContain("permission denied");
+    expect(message).not.toContain("Still missing");
   });
 });

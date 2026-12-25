@@ -8,9 +8,12 @@
  * anything that swallows its own errors — retention, the audit log — simply
  * stops working without saying so.
  *
- * Upgrades are an explicit step (`nextly migrate`), so this does not repair
- * anything. It exists so the operator learns from a startup message rather
- * than from a downstream feature quietly doing nothing.
+ * This module compares and words what it finds. A development start and
+ * `nextly db:sync` then add what is missing
+ * (`domains/schema/migrate/core-in-development`); on a production database
+ * upgrades are an explicit step (`nextly migrate`). What stays missing is said
+ * in a startup message rather than left to a downstream feature quietly doing
+ * nothing.
  *
  * @module init/core-schema-drift
  */
@@ -26,6 +29,32 @@ export const CORE_SCHEMA_FINGERPRINT_KEY = "core_schema_fingerprint";
 export interface CoreTableDrift {
   table: string;
   missingColumns: string[];
+}
+
+/** What the live database lacks of the core tables and their columns. */
+export interface MissingCore {
+  tables: string[];
+  columns: CoreTableDrift[];
+}
+
+/** Whether nothing is missing. */
+export function coreIsComplete(missing: MissingCore): boolean {
+  return missing.tables.length === 0 && missing.columns.length === 0;
+}
+
+/**
+ * Each missing table by name, and each missing column as `table.column`.
+ *
+ * The one spelling every message below gives a column. A table's name and a
+ * colon before its columns (`api_keys: for_agent`) reads as a key and its
+ * value, which the logger takes out.
+ */
+export function coreElementNames(missing: MissingCore): string[] {
+  return [...missing.tables, ...missing.columns.flatMap(columnNames)];
+}
+
+function columnNames({ table, missingColumns }: CoreTableDrift): string[] {
+  return missingColumns.map(column => `${table}.${column}`);
 }
 
 /**
@@ -87,12 +116,19 @@ export function findCoreSchemaDrift(
 }
 
 /**
+ * What adds the missing tables and columns to a development database, whose
+ * start did not. `nextly migrate` refuses a project that has no migration
+ * files, so the command that works for every project comes first.
+ */
+const HOW_TO_ADD_THEM =
+  "Run `nextly db:sync` to add them, or `nextly migrate` if this project has migration files.";
+
+/**
  * The warning shown when the database is behind the code.
  *
  * Names the columns, because "your schema is out of date" sends someone
- * hunting while "audit_log is missing metadata" points at the fix. Names the
- * command too: the whole point of an explicit upgrade step is that the
- * operator must be told what to run.
+ * hunting while "audit_log.metadata is missing" points at the fix. Names the
+ * command too: a start that did not add them must say what does.
  */
 export function formatCoreSchemaDriftWarning(
   drift: readonly CoreTableDrift[]
@@ -100,9 +136,9 @@ export function formatCoreSchemaDriftWarning(
   const lines = [
     "[nextly] Your database is missing columns this version of Nextly expects.",
     "",
-    ...drift.map(d => `  ${d.table}: ${d.missingColumns.join(", ")}`),
+    ...drift.map(d => `  ${columnNames(d).join(", ")}`),
     "",
-    "  Run `nextly migrate` to bring the database up to date.",
+    `  ${HOW_TO_ADD_THEM}`,
     "  Until then, features using these columns will fail or silently do nothing.",
   ];
   return lines.join("\n");
@@ -112,7 +148,8 @@ export function formatCoreSchemaDriftWarning(
  * Core tables the code expects that the live database does not have at all.
  *
  * A database is set up once, and a core table a later release adds reaches it
- * only through `nextly migrate`. Until then the boot succeeds and whatever
+ * through `nextly migrate`, or on a development database through its next start
+ * or `nextly db:sync`. Until then the boot succeeds and whatever
  * reads or writes the table fails far from the cause: a document delete, for
  * one, sweeps tables of this kind and rolls back. Every core table is checked,
  * so a table added later is covered without remembering to be.
@@ -140,8 +177,40 @@ export function formatMissingCoreTablesWarning(
     "",
     ...tables.map(table => `  ${table}`),
     "",
-    "  Run `nextly migrate` to create them.",
+    `  ${HOW_TO_ADD_THEM}`,
     "  Until then, anything that reads or writes these tables fails; deleting a document may be one.",
   ];
+  return lines.join("\n");
+}
+
+/** The line a development start says once it has brought the tables up to date. */
+export function formatCoreTablesUpdated(added: MissingCore): string {
+  return `[nextly] Brought Nextly's own tables up to date with this version. Added: ${coreElementNames(added).join(", ")}.`;
+}
+
+/**
+ * The one warning of a development start that could not add everything: why,
+ * what is still missing, and what to do about it.
+ */
+export function formatCoreTablesNotUpdated(
+  missing: MissingCore,
+  reason: string
+): string {
+  const lines = [
+    `[nextly] Nextly's own tables could not be brought up to date: ${reason}`,
+  ];
+  if (!coreIsComplete(missing)) {
+    lines.push(
+      "",
+      "  Still missing:",
+      ...missing.tables.map(table => `  ${table}`),
+      ...missing.columns.map(d => `  ${columnNames(d).join(", ")}`),
+      "",
+      "  Until they are added, features using them fail or silently do nothing; background jobs may be one."
+    );
+  }
+  lines.push(
+    "  Fix the cause, then restart the dev server or run `nextly db:sync`. The database user needs the right to create and alter tables."
+  );
   return lines.join("\n");
 }

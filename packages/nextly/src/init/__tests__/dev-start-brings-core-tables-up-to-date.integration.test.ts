@@ -1,0 +1,413 @@
+/**
+ * A development start brings Nextly's own tables up to date, in a project with no migrations
+ * folder, which is how a new project works.
+ *
+ * The database is one an earlier release made (`core-tables-behind`): without the columns and
+ * tables later releases added, and holding rows written then. Without the job columns every
+ * background job fails, so the repair is shown by a job queued and run as well as by the columns.
+ *
+ * What separates a repair from the plausible broken ones: nothing the database held is lost (row
+ * values, a plugin's column and index on a core table, a column this version does not know); a
+ * start that cannot repair says so once and serves; a start with nothing to do writes nothing; two
+ * starts at once both come up; and a start outside development changes nothing.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ALL_LATER_ONES,
+  coreChangesRecorded,
+  earlierRows,
+  expectColumnsOfOthersKept,
+  laterOnesMissing,
+  limitedAccess,
+  setBack,
+  writeColumnsOfOthers,
+  writeEarlierRows,
+} from "../../__tests__/helpers/core-tables-behind";
+import { perLanguageStorageSuite } from "../../__tests__/storage-layout";
+import { defineCollection, text } from "../../config";
+import {
+  clearServices,
+  registerServices,
+  shutdownServices,
+} from "../../di/register";
+import { defineJob, JobRegistry } from "../../domains/jobs/job-registry";
+import { JobsRepository } from "../../domains/jobs/jobs-repository";
+import { runJobs } from "../../domains/jobs/run-jobs";
+import { col } from "../../domains/schema/extension/dsl";
+import {
+  LOCK_DIALECTS,
+  lockWorld,
+  type LockWorld,
+} from "../../domains/schema/pipeline/__tests__/helpers/schema-lock-world";
+import { getHookRegistry } from "../../hooks/hook-registry";
+import {
+  definePlugin,
+  type PluginDefinition,
+} from "../../plugins/plugin-context";
+import { createTestNextly, type TestNextly } from "../../plugins/test-nextly";
+import { _resetEnvCache } from "../../shared/lib/env";
+import { getImageProcessor } from "../../storage/image-processor";
+import { runBootTimeApplyIfDev } from "../boot-apply";
+import {
+  ensureFirstRunSetup,
+  firstStartSchemaLock,
+  type EnsureFirstRunSetupArgs,
+} from "../first-run";
+
+// Per-language storage, the layout every installation has.
+perLanguageStorageSuite();
+
+// A project with no migrations folder, as the start's own schema apply reads it.
+vi.mock("../../cli/utils/config-loader", () => ({
+  loadConfig: async () => ({
+    config: {
+      db: { migrationsDir: "no-migrations-directory-here" },
+      plugins: [],
+    },
+    deferredExtends: [],
+  }),
+}));
+
+const JOB = "dev-start.probe";
+const ran: string[] = [];
+const job = defineJob({
+  slug: JOB,
+  handler: async (_input, context) => {
+    ran.push(context.jobId);
+  },
+});
+
+/** A plugin with a background job, and on request a column of its own on the jobs table. */
+function plugin(contributesColumn = false): PluginDefinition {
+  return definePlugin({
+    name: "@test/dev-start",
+    version: "1.0.0",
+    nextly: ">=0.0.0",
+    contributes: {
+      jobs: [job],
+      ...(contributesColumn
+        ? {
+            schema: {
+              extend: [
+                ({ schema }) => {
+                  schema.extendTable("nextly_jobs", {
+                    columns: { probeNote: col.shortText({ nullable: true }) },
+                    indexes: [
+                      { columns: ["probeNote"], name: "idx_probe_note" },
+                    ],
+                  });
+                },
+              ],
+            },
+          }
+        : {}),
+    },
+  });
+}
+
+describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
+  let world: LockWorld;
+  /** Beside the start's own connection, to change and read the database. */
+  let beside: DrizzleAdapter;
+  let project: string;
+  let current: TestNextly | undefined;
+  let warnings: string[];
+  let infos: string[];
+
+  /** A start as an app makes one: its registration, then its schema apply. */
+  async function start(
+    options: {
+      plugins?: PluginDefinition[];
+      /** The database under another account; the world's own where left out. */
+      url?: string;
+    } = {}
+  ): Promise<TestNextly> {
+    await stop();
+    warnings.length = 0;
+    infos.length = 0;
+    const adapter = await world.connect({ url: options.url });
+    current = await createTestNextly({
+      adapter: adapter as never,
+      basePath: project,
+      collections: [
+        defineCollection({ slug: "posts", fields: [text({ name: "title" })] }),
+      ],
+      plugins: options.plugins ?? [plugin()],
+    });
+    await runBootTimeApplyIfDev({ caller: "test" });
+    return current;
+  }
+
+  async function stop(): Promise<void> {
+    await current?.destroy();
+    current = undefined;
+  }
+
+  /** The warnings about Nextly's own tables; a start may warn of other things. */
+  const coreWarnings = () =>
+    warnings.filter(line =>
+      /own tables|missing (tables|columns)|core schema/i.test(line)
+    );
+  const updated = () =>
+    infos.filter(line => line.includes("Brought Nextly's own tables"));
+
+  /** Only the check and repair of an existing database, on a connection of its own. */
+  async function firstRunOn(
+    adapter: DrizzleAdapter,
+    over: Partial<EnsureFirstRunSetupArgs> = {}
+  ): Promise<{ infos: string[]; warnings: string[] }> {
+    const said = { infos: [] as string[], warnings: [] as string[] };
+    const logger = {
+      info: (line: string) => said.infos.push(line),
+      warn: (line: string) => said.warnings.push(line),
+      error: (line: string) => said.warnings.push(line),
+    };
+    await ensureFirstRunSetup({
+      adapter,
+      logger,
+      holdSchemaLock: firstStartSchemaLock(adapter, logger),
+      updateCoreTables: true,
+      ...over,
+    });
+    return said;
+  }
+
+  beforeEach(async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    world = await lockWorld(dialect, { fresh: true });
+    vi.stubEnv("DB_DIALECT", dialect);
+    vi.stubEnv(
+      "DATABASE_URL",
+      dialect === "sqlite" ? `file:${world.url}` : world.url
+    );
+    _resetEnvCache();
+    project = mkdtempSync(join(tmpdir(), "nextly-dev-start-core-"));
+    ran.length = 0;
+    warnings = [];
+    infos = [];
+    // What the developer sees: the start writes these lines through the console logger, which
+    // takes credentials out of each.
+    vi.spyOn(console, "warn").mockImplementation((line: unknown) => {
+      warnings.push(String(line));
+    });
+    vi.spyOn(console, "info").mockImplementation((line: unknown) => {
+      infos.push(String(line));
+    });
+
+    await start();
+    await stop();
+    beside = await world.connect();
+    expect(await laterOnesMissing(beside)).toEqual([]);
+    await setBack(beside);
+    await writeEarlierRows(beside);
+    expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+  }, 240_000);
+
+  afterEach(async () => {
+    await stop();
+    vi.restoreAllMocks();
+    await beside?.disconnect();
+    rmSync(project, { recursive: true, force: true });
+    await world?.dispose();
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+  }, 120_000);
+
+  it("adds what is missing, says so once, keeps every value, and runs a job", async () => {
+    const before = await earlierRows(beside);
+    // A table of the app's own that Nextly knows nothing of.
+    await beside.executeQuery("CREATE TABLE inventory (id INTEGER)");
+
+    const t = await start();
+
+    expect(await laterOnesMissing(beside)).toEqual([]);
+    expect(await earlierRows(beside)).toEqual(before);
+    expect(coreWarnings()).toEqual([]);
+    // No warning of a drop of the site's own tables, which nothing was going to drop. One of a
+    // table Nextly does not know stays, on the database whose push reads every table.
+    expect(warnings.filter(line => line.includes("Blocked DROP"))).toEqual(
+      dialect === "sqlite" ? [expect.stringContaining('"inventory"')] : []
+    );
+    expect(await beside.tableExists("inventory")).toBe(true);
+    expect(updated()).toHaveLength(1);
+    // Every name as it is, the two tables whose names read like a key's included.
+    for (const name of [
+      "for_agent",
+      "connection_id",
+      "stuck_since",
+      "nextly_recent_items",
+    ]) {
+      expect(updated()[0]).toContain(name);
+    }
+    expect(updated()[0]).not.toContain("[redacted]");
+
+    const queued = await (
+      t.nextly as unknown as {
+        jobs: { queue(input: unknown): Promise<{ id: string }> };
+      }
+    ).jobs.queue({ task: JOB, input: null });
+    const registry = new JobRegistry();
+    registry.register(job);
+    registry.register(
+      defineJob({ slug: "test:earlier", handler: async () => {} })
+    );
+    await runJobs({
+      store: new JobsRepository(t.adapter as never),
+      registry,
+      runAs: { findUser: async () => null, listRoleSlugs: async () => [] },
+      contentApi: {} as never,
+      failureAlerts: {
+        failed: async () => {},
+        earlierFailures: async () => [],
+        finished: async () => {},
+        cancelled: async () => {},
+      },
+    });
+    expect(ran).toEqual([queued.id]);
+  }, 240_000);
+
+  it("finds nothing to do at the next start, and writes nothing", async () => {
+    await start();
+    const recorded = await coreChangesRecorded(beside);
+
+    await start();
+
+    expect(await coreChangesRecorded(beside)).toBe(recorded);
+    expect(updated()).toEqual([]);
+    expect(coreWarnings()).toEqual([]);
+  }, 240_000);
+
+  it("comes up twice at once, and one of the two makes the change", async () => {
+    const adapters = await Promise.all([world.connect(), world.connect()]);
+    try {
+      const said = await Promise.all(
+        adapters.map(adapter => firstRunOn(adapter))
+      );
+      // The one that waits may say it is waiting for the lock; neither may say it failed.
+      expect(
+        said
+          .flatMap(start => start.warnings)
+          .filter(line => !line.includes("is busy"))
+      ).toEqual([]);
+      expect(said.flatMap(start => start.infos)).toEqual([
+        expect.stringContaining("nextly_jobs.stuck_since"),
+      ]);
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(await coreChangesRecorded(beside)).toBe(1);
+    } finally {
+      for (const adapter of adapters) await adapter.disconnect();
+    }
+  }, 240_000);
+
+  it("is not cut off by the time its check of the tables may take", async () => {
+    const adapter = await world.connect();
+    try {
+      const lock = firstStartSchemaLock(adapter, {
+        info: () => {},
+        warn: () => {},
+        error: () => {},
+      });
+      const said = await firstRunOn(adapter, {
+        // Longer than the two seconds the start's check is given.
+        holdSchemaLock: work =>
+          lock(async () => {
+            await new Promise(resolve => setTimeout(resolve, 2_500));
+            return work();
+          }),
+      });
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(said.warnings).toEqual([]);
+    } finally {
+      await adapter.disconnect();
+    }
+  }, 240_000);
+
+  it("keeps a plugin's column and index, a departed plugin's, and a column it does not know", async () => {
+    await writeColumnsOfOthers(beside);
+
+    await start({ plugins: [plugin(true)] });
+
+    expect(await laterOnesMissing(beside)).toEqual([]);
+    await expectColumnsOfOthersKept(beside);
+    expect(updated()).toHaveLength(1);
+  }, 240_000);
+
+  it("warns once and serves where the tables cannot be changed", async () => {
+    // A server account that may read and write rows and nothing else; on SQLite, which has no
+    // accounts, something in the way of one of the tables.
+    const limited = await limitedAccess(world, beside);
+    try {
+      const t = await start({ url: limited.url });
+
+      expect(coreWarnings()).toHaveLength(1);
+      const [warning] = coreWarnings();
+      expect(warning).toContain("could not be brought up to date");
+      expect(warning).toContain("nextly_recent_items");
+      expect(warning).toContain("nextly db:sync");
+      expect(warning).not.toContain("[redacted]");
+      expect(updated()).toEqual([]);
+      const posts = (await t.nextly.find({
+        collection: "posts" as never,
+        overrideAccess: true,
+      })) as { items: unknown[] };
+      expect(posts.items).toEqual([]);
+    } finally {
+      await stop();
+      await limited.remove();
+    }
+
+    // What the warning says to do: with the cause gone, a restart adds them.
+    if (dialect === "sqlite") {
+      await beside.executeQuery(`DROP INDEX "nextly_recent_items"`);
+    }
+    await start();
+    expect(await laterOnesMissing(beside)).toEqual([]);
+    expect(coreWarnings()).toEqual([]);
+  }, 240_000);
+
+  it.each([
+    ["in production", { NODE_ENV: "production" }],
+    ["with schema changes at start off", { NEXTLY_DISABLE_BOOT_APPLY: "1" }],
+  ])(
+    "changes nothing %s",
+    async (_name, env) => {
+      for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
+      _resetEnvCache();
+
+      // No plugin: a production start refuses one no migrate run installed.
+      await start({ plugins: [] });
+
+      expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+      expect(await coreChangesRecorded(beside)).toBe(0);
+      expect(updated()).toEqual([]);
+    },
+    240_000
+  );
+
+  it("changes nothing in a plan-only start, which only reads", async () => {
+    clearServices();
+    const adapter = await world.connect();
+    try {
+      await registerServices(
+        {
+          adapter: adapter as never,
+          basePath: project,
+          imageProcessor: getImageProcessor(),
+          hookRegistry: getHookRegistry(),
+        },
+        { mode: "plan-only" }
+      );
+      expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+      expect(await coreChangesRecorded(beside)).toBe(0);
+      expect(updated()).toEqual([]);
+    } finally {
+      await shutdownServices();
+    }
+  }, 240_000);
+});
