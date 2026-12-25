@@ -43,6 +43,7 @@ import { z } from "zod";
 
 import { apps } from "../schema/tables";
 
+import { APP_AUDIT_KEYS, appAuditFacts } from "./audit-facts";
 import { newByHandClientId } from "./client-id";
 import { cleanDisplayName } from "./display-name";
 import { MAX_BY_HAND_NAME_LENGTH, MAX_REDIRECT_URIS } from "./limits";
@@ -58,22 +59,6 @@ const AUDIT_KINDS = {
   removed: "nextlyhq-plugin-mcp.ai-app.removed",
 } as const;
 
-/**
- * What a row carries in the audit log's metadata: the app's id, its name and
- * its return addresses (as a JSON list), so the record says what was added
- * or removed without the app's row.
- */
-const AUDIT_METADATA_KEYS = ["appId", "appName", "redirectUris"];
-
-/** An app's audit metadata. */
-function auditMetadataOf(app: ByHandApp): Record<string, string> {
-  return {
-    appId: app.id,
-    appName: app.name,
-    redirectUris: JSON.stringify(app.redirectUris),
-  };
-}
-
 /** The audit kinds, as `contributes.audit` declares them. */
 export const APPS_AUDIT: PluginAuditDeclaration = {
   kinds: [
@@ -81,13 +66,15 @@ export const APPS_AUDIT: PluginAuditDeclaration = {
       kind: AUDIT_KINDS.added,
       type: "agents",
       label: "AI app added by hand",
-      metadataKeys: AUDIT_METADATA_KEYS,
+      // A key per fact, each address too (`audit-facts.ts`).
+      metadataKeys: [...APP_AUDIT_KEYS],
     },
     {
       kind: AUDIT_KINDS.removed,
       type: "agents",
       label: "AI app added by hand removed",
-      metadataKeys: AUDIT_METADATA_KEYS,
+      // A key per fact, each address too (`audit-facts.ts`).
+      metadataKeys: [...APP_AUDIT_KEYS],
     },
   ],
 };
@@ -456,7 +443,7 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
           kind: AUDIT_KINDS.added,
           actorUserId: userId,
           request,
-          metadata: auditMetadataOf(app),
+          metadata: appAuditFacts(app),
         });
         return respondMutation(
           "The app is added. Paste its client ID into the app.",
@@ -482,7 +469,7 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
           kind: AUDIT_KINDS.removed,
           actorUserId: userId,
           request,
-          metadata: auditMetadataOf(removed),
+          metadata: appAuditFacts(removed),
         });
         return respondMutation("The app is removed.", { id: removed.id });
       },

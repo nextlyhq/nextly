@@ -208,8 +208,8 @@ describe.each(getConfiguredTestDialects())(
       expect((await remove(handlers, owner, item.id)).status).toBe(404);
       expect(unreachableFetcher).not.toHaveBeenCalled();
 
-      // Each change is in the audit log, with the person who made it and the
-      // app's id, and nothing else.
+      // Each change is in the audit log, with the person who made it, the
+      // app's id, its name and each of its return addresses.
       const [addedRow] = await auditRows(
         handle,
         "nextlyhq-plugin-mcp.ai-app.added-by-hand"
@@ -222,11 +222,44 @@ describe.each(getConfiguredTestDialects())(
       const recorded = {
         appId: item.id,
         appName: "Gemini CLI",
-        redirectUris: JSON.stringify(["http://localhost:7777/oauth/callback"]),
+        redirectUri1: "http://localhost:7777/oauth/callback",
       };
       expect(metadataOf(addedRow?.metadata)).toEqual(recorded);
       expect(removedRow?.actorUserId).toBe(ownerId);
       expect(metadataOf(removedRow?.metadata)).toEqual(recorded);
+    });
+
+    it("records all ten return addresses at their longest, each readable from the audit row, on add and on remove", async () => {
+      const { handle, handlers, owner } = await boot();
+      // Ten different https addresses of 255 characters, the longest accepted.
+      const addresses = Array.from({ length: 10 }, (_, n) => {
+        const start = `https://app.example.com/callback/${n}/`;
+        return `${start}${"a".repeat(255 - start.length)}`;
+      });
+      expect(addresses.every(address => address.length === 255)).toBe(true);
+
+      const added = await add(handlers, owner, {
+        name: "Long Addresses",
+        redirectUris: addresses,
+      });
+      expect(added.status, JSON.stringify(added.json)).toBe(201);
+      const id = (added.json.item as { id: string }).id;
+      expect((await remove(handlers, owner, id)).status).toBe(200);
+
+      const expected = Object.fromEntries(
+        addresses.map((address, n) => [`redirectUri${n + 1}`, address])
+      );
+      for (const kind of [
+        "nextlyhq-plugin-mcp.ai-app.added-by-hand",
+        "nextlyhq-plugin-mcp.ai-app.removed",
+      ]) {
+        const [row] = await auditRows(handle, kind);
+        expect(metadataOf(row?.metadata), kind).toEqual({
+          appId: id,
+          appName: "Long Addresses",
+          ...expected,
+        });
+      }
     });
 
     it("lists apps added in one second newest id first, each once, in one order on every read", async () => {
