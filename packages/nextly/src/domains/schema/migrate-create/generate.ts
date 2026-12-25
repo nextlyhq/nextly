@@ -116,6 +116,7 @@ import { mergedBy } from "../migrate/history-line";
 import { compareMigrationBaseNames } from "../migrate/migration-order";
 import { storedNamesDroppedIn } from "../migrate/stored-names";
 import type { GoingWithColumn } from "../ownership/going-indexes";
+import { leftoverDropsToRecord } from "../ownership/index-drop-targets";
 import {
   nothingToWrite,
   pendingChangesOf,
@@ -2084,7 +2085,12 @@ export async function generateMigration(
     permissions: permissionRecord,
     fieldGroupNaming,
     goingIndexDrops,
-    leftoverUniqueDrops: leftoverUnique.dropped,
+    leftoverUniqueDrops: leftoverDropsToRecord(
+      leftoverUnique.dropped,
+      previousSnapshot,
+      written,
+      args.dialect
+    ),
   });
 
   const writtenCompanions = companionFiles.map(({ spec, opts }) => ({

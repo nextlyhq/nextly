@@ -13,7 +13,7 @@
  *
  * One rule judges both (`refusalOf`): nothing of the name, or an index on that table over that one
  * whole column, lets the file run; for a leftover, one that is unique and that no foreign key needs.
- * Anything else refuses the run before its first file, with nothing changed. It is asked again just
+ * Anything else refuses the run before its first migration file. It is asked again just
  * before each drop's own statements (`indexDropCheckpoint`), on the handle they run on, since the
  * database can change between the two.
  *
@@ -27,7 +27,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type { MigrationUnit } from "../migrate/migration-transaction";
-import { hasExecutableText, splitSqlStatements } from "../migrate/split-sql";
+import { splitSqlStatements } from "../migrate/split-sql";
 import { scanSql } from "../migrate/sql-scan";
 import {
   guardedIndexDropStatements,
@@ -73,29 +73,32 @@ const comparing = (dialect: SupportedDialect) => (a: string, b: string) =>
   sameName(a, b, dialect);
 
 /**
- * Whether a statement names `name` anywhere outside its comments: quoted or not, in any case, or
- * inside a string, as a statement built when the file runs holds it. A wide match on purpose: a drop
- * rewritten by hand is still looked up. A name that is spelled otherwise inside quotes (one holding a
- * quote or a backslash) is taken as named wherever anything runs.
+ * Whether a statement that drops something names `name`, outside its comments: quoted or not, in any
+ * case, or inside a string, as a statement built when the file runs holds it. A wide match on
+ * purpose: a drop rewritten by hand is still looked up. One that drops nothing is not a drop of it,
+ * as `CREATE INDEX ... (code)` beside an index named `code`. A name that is spelled otherwise inside
+ * quotes (one holding a quote or a backslash) is taken as named by any drop.
  */
-function namesOutsideComments(
+function dropMayName(
   statements: readonly string[],
   name: string,
   dialect: SupportedDialect
 ): boolean {
-  const escaped = /["'`\\]/.test(name);
   // As a name of its own: `posts_code` is not named by Nextly's own `uq_dc_posts_code`.
   const pattern = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const whole = new RegExp(`(?<![\\w$])${pattern}(?![\\w$])`, "i");
+  const named = /["'`\\]/.test(name)
+    ? /./s
+    : new RegExp(`(?<![\\w$])${pattern}(?![\\w$])`, "i");
   return statements.some(statement => {
-    if (escaped) return hasExecutableText(statement, dialect);
-    return scanSql(statement, dialect)
+    const read = scanSql(statement, dialect)
       .filter(
         segment =>
           segment.kind !== "line-comment" &&
           (segment.kind !== "block-comment" || segment.executable)
       )
-      .some(({ start, end }) => whole.test(statement.slice(start, end)));
+      .map(({ start, end }) => statement.slice(start, end))
+      .join(" ");
+    return /\bdrop\b/i.test(read) && named.test(read);
   });
 }
 
@@ -127,6 +130,46 @@ const runStart = (statements: readonly string[], run: readonly string[]) =>
       );
 
 /**
+ * The columns `before` holds unique by an index of their own and `target` does not, on a table both
+ * have, with whether each column keeps its name. What a file that brings one to the other may drop
+ * an older unique index for: the snapshot records the file's drops, even none, exactly where there
+ * is one (`leftoverDropsToRecord`), and only a file without that record is worked out.
+ */
+function columnsStoppingUnique(
+  before: NextlySchemaSnapshot,
+  target: NextlySchemaSnapshot,
+  dialect: SupportedDialect
+): { table: string; column: string; kept: boolean }[] {
+  const same = comparing(dialect);
+  return before.tables.flatMap(table => {
+    const after = target.tables.find(each => same(each.name, table.name));
+    if (after === undefined) return [];
+    const still = uniqueColumns(after);
+    return uniqueColumns(table)
+      .filter(column => !still.some(each => same(each, column)))
+      .map(column => ({
+        table: table.name,
+        column,
+        kept: after.columns.some(each => same(each.name, column)),
+      }));
+  });
+}
+
+/**
+ * What a file's snapshot records of the older unique indexes it drops (`dropped`): the list, empty
+ * too, where a column stops being held unique, so any other DROP INDEX in the file is known to be
+ * the person's own; undefined in every other file, which is written as it always was.
+ */
+export function leftoverDropsToRecord(
+  dropped: readonly LeftoverUniqueDrop[],
+  ...change: Parameters<typeof columnsStoppingUnique>
+): readonly LeftoverUniqueDrop[] | undefined {
+  return dropped.length > 0 || columnsStoppingUnique(...change).length > 0
+    ? dropped
+    : undefined;
+}
+
+/**
  * The drops of an older unique index in a file whose snapshot records none, as a file written before
  * snapshots recorded them has. A file is judged only where a column its snapshots describe stops
  * being unique, and only its statements that are exactly the generator's drop, of a name no snapshot
@@ -142,18 +185,7 @@ function unrecordedDrops(args: {
 }): IndexDropTarget[] {
   const { statements, dialect, before, target } = args;
   const same = comparing(dialect);
-  const stopping = before.tables.flatMap(table => {
-    const after = target.tables.find(each => same(each.name, table.name));
-    if (after === undefined) return [];
-    const still = uniqueColumns(after);
-    return uniqueColumns(table)
-      .filter(column => !still.some(each => same(each, column)))
-      .map(column => ({
-        table: table.name,
-        column,
-        kept: after.columns.some(each => same(each.name, column)),
-      }));
-  });
+  const stopping = columnsStoppingUnique(before, target, dialect);
   if (stopping.length === 0) return [];
   const recorded = before.tables.flatMap(table =>
     (table.indexes ?? []).map(index => index.name)
@@ -257,9 +289,11 @@ export function indexDropTargets(file: {
     });
   // A drop taken out of the file by hand, to keep the index, leaves nothing to look up or to name.
   const held = recorded.filter(({ index }) =>
-    namesOutsideComments(statements, index, dialect)
+    dropMayName(statements, index, dialect)
   );
-  if (before === null) return withIndexedAfter(held);
+  if (before === null || snapshot.leftoverUniqueDrops !== undefined) {
+    return withIndexedAfter(held);
+  }
   const unrecorded = unrecordedDrops({
     statements,
     dialect,
@@ -308,6 +342,10 @@ function describeWritten(
   return `the file was written to drop ${what} of that name on ${target.table} (${column}) alone`;
 }
 
+/** What to do where another pending file settles it: the look comes before any of them runs. */
+const EARLIER_FIRST =
+  "Where an earlier migration that has not run yet changes it, apply that one first with `nextly migrate --step 1`.";
+
 /**
  * Why the drop of `target` must not run where `standing` is what it would reach, and what to do; or
  * undefined where it may. `column` is the one the index stands on when it is asked.
@@ -324,14 +362,14 @@ function refusalOf(
         why: `on this database "${target.index}" ${describeStanding(found)}, and ${describeWritten(target, column)}`,
         next:
           `If it must stay, give it another name on this database (on SQLite, drop it and make it again under another name), or take its drop out of the file, which \`nextly migrate:check\` then reports as edited. If it is the one to drop, drop it by hand. Then run \`nextly migrate\` again. ` +
-          "Where an earlier migration that has not run yet changes it, apply that one first with `nextly migrate --step 1`.",
+          EARLIER_FIRST,
       };
     }
     const neededBy = found.kind === "index" ? found.neededBy : [];
     if (target.kind === "leftover" && neededBy.length > 0) {
       return {
         why: `"${target.index}" on ${target.table} (${column}) is needed by ${neededBy.join(" and ")}, which points at a column that must stay unique or indexed`,
-        next: "Remove that foreign key first, or keep the field unique. Then run `nextly migrate` again.",
+        next: `Remove that foreign key first, or keep the field unique. Then run \`nextly migrate\` again. ${EARLIER_FIRST}`,
       };
     }
   }
@@ -387,7 +425,7 @@ export async function judgeIndexDrops(args: {
         refusal: dropRefused(
           target,
           args.entity,
-          "nothing was changed",
+          "no migration file ran",
           refusal
         ),
         notices: [],

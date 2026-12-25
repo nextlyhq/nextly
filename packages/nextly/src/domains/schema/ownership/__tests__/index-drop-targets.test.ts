@@ -74,7 +74,7 @@ describe("judgeIndexDrops: a drop by name reaches only the index it was written 
     "takes the index %s for another on PostgreSQL, and for the same on MySQL and SQLite",
     async (_, found) => {
       const { refusal } = await judged(LEFTOVER, [found]);
-      expect(refusal?.publicMessage).toContain("nothing was changed");
+      expect(refusal?.publicMessage).toContain("no migration file ran");
       for (const dialect of ["mysql", "sqlite"] as const) {
         expect(
           (await judged(LEFTOVER, [found], dialect)).refusal
@@ -129,7 +129,7 @@ describe("judgeIndexDrops: a drop by name reaches only the index it was written 
     expect(message).toContain("Migration 0002_code_not_unique.sql");
     expect(message).toContain(said);
     expect(message).toContain(`${TABLE} (code)`);
-    expect(message).toContain("nothing was changed");
+    expect(message).toContain("no migration file ran");
     expect(message).toContain("--step 1");
     // SQLite has no statement that renames an index.
     expect(message).toContain("drop it and make it again under another name");
@@ -155,7 +155,8 @@ describe("judgeIndexDrops: a drop by name reaches only the index it was written 
     expect(refusal?.publicMessage).toContain(
       "the foreign key c_code_fkey of comments"
     );
-    expect(refusal?.publicMessage).toContain("nothing was changed");
+    expect(refusal?.publicMessage).toContain("no migration file ran");
+    expect(refusal?.publicMessage).toContain("--step 1");
   });
 
   it("runs on MySQL where the file itself makes the index the key can use, and there alone", async () => {
@@ -295,6 +296,13 @@ describe.each(DIALECTS)(
       expect(of(...own, `SELECT 1 /* DROP INDEX ${NAME} */`)).toEqual([]);
       expect(of(`SELECT 1 -- DROP INDEX ${NAME}`)).toEqual([]);
       expect(of(`DROP INDEX old_${NAME}`, `DROP INDEX ${NAME}_2`)).toEqual([]);
+      // Nor does a statement that names it and drops nothing, as where it has a column's name.
+      expect(of(...own, `CREATE INDEX idx_2 ON ${TABLE} (${NAME})`)).toEqual(
+        []
+      );
+      expect(
+        of(...own, `CREATE INDEX i ON t (${NAME}) /* DROP INDEX i */`)
+      ).toEqual([]);
       // Rewritten: unquoted, in another case, or inside a string.
       for (const rewritten of [
         `DROP INDEX ${NAME}`,
@@ -302,6 +310,23 @@ describe.each(DIALECTS)(
         `SELECT 'DROP INDEX ${NAME}'`,
       ]) {
         expect(of(...own, rewritten), rewritten).toEqual([LEFTOVER]);
+      }
+    });
+
+    it("takes a recorded list, even an empty one, for the whole answer: any other drop is the person's own", () => {
+      const mine = dropOf(dialect, "old_search_idx");
+      for (const leftoverUniqueDrops of [
+        [],
+        [{ table: TABLE, index: NAME, column: "code" }],
+      ]) {
+        const found = targets({
+          generated: false,
+          snapshot: { snapshot: snapshot([]), leftoverUniqueDrops },
+          statements: [...dropOf(dialect, NAME, ["code"]), ...mine],
+        });
+        expect(found.map(each => each.index)).toEqual(
+          leftoverUniqueDrops.map(each => each.index)
+        );
       }
     });
 

@@ -125,8 +125,10 @@ export interface SnapshotFile {
    * The older unique indexes the paired file drops by name because a field stops being unique, with
    * where `migrate:create` found each (`LeftoverUniqueDrop`). `nextly migrate` reads this to refuse
    * the file before its first statement where the name is anything else on the database it runs on
-   * (`index-drop-targets.ts`). Absent where the file drops none, and from every older file, whose
-   * drops are worked out from the snapshots; a reader that predates the field ignores it.
+   * (`index-drop-targets.ts`). An empty list where a column stops being unique and the file drops
+   * none, so a DROP INDEX someone adds is known to be theirs. Absent where no column does, and from
+   * every older file, whose drops are worked out from the snapshots; a reader that predates the
+   * field ignores it.
    */
   leftoverUniqueDrops?: LeftoverUniqueDrop[];
   /**
@@ -894,7 +896,7 @@ export async function prepareSnapshot(
   /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
   goingIndexDrops: readonly GoingIndexDrop[] = [],
   /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
-  leftoverUniqueDrops: readonly LeftoverUniqueDrop[] = []
+  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[]
 ): Promise<PreparedFile> {
   await mkdir(metaDir, { recursive: true });
   // By code point, so the bytes are the same whatever locale the writer runs in.
@@ -930,7 +932,7 @@ export async function prepareSnapshot(
             .sort(byIndex),
         }
       : {}),
-    ...(leftoverUniqueDrops.length > 0
+    ...(leftoverUniqueDrops !== undefined
       ? { leftoverUniqueDrops: [...leftoverUniqueDrops].sort(byIndex) }
       : {}),
     // Key order is sorted by the replacer below, so the record is written the

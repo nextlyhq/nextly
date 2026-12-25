@@ -363,7 +363,11 @@ async function pendingTo(
   dialect: TestDialect,
   after: unknown,
   prepared: string[],
-  { before = configWith(true), table = TABLE, name = LEFTOVER } = {}
+  {
+    before = configWith(true),
+    table = TABLE,
+    name = LEFTOVER as string | undefined,
+  } = {}
 ): Promise<{ url: string; after: unknown; file: string; said: string }> {
   const madeOn = await another(dialect, "made");
   const url = await another(dialect, "target");
@@ -375,11 +379,13 @@ async function pendingTo(
     const applied = await migrate(before);
     expect(applied.refused, applied.said).toBe(false);
   }
-  await on(
-    dialect,
-    madeOn,
-    makes(dialect, q(dialect, "code"), { table, name })
-  );
+  if (name !== undefined) {
+    await on(
+      dialect,
+      madeOn,
+      makes(dialect, q(dialect, "code"), { table, name })
+    );
+  }
   if (prepared.length > 0) await on(dialect, url, ...prepared);
   use(dialect, madeOn);
   const written = await migrateCreate(after, "code_not_unique");
@@ -411,6 +417,19 @@ function asWrittenBefore(file: string): void {
   delete snapshot.leftoverUniqueDrops;
   snapshot.migrationHash = computeMigrationHash(content);
   writeFileSync(snapshotOf(file), JSON.stringify(snapshot, null, 2));
+}
+
+/** Takes the generated drop of the index `name` out of `file`, as a person keeping it would. */
+function takeOutDrop(dialect: TestDialect, file: string, name: string): void {
+  const drop = new RegExp(
+    dialect === "mysql"
+      ? `^SET @nextly_ddl = [^;]*INDEX_NAME = '${name}'[^;]*;\\s*PREPARE[^;]*;\\s*EXECUTE[^;]*;\\s*DEALLOCATE[^;]*;\\n`
+      : `^(ALTER TABLE [^;]* "${name}"; )?DROP INDEX IF EXISTS "${name}";\\n`,
+    "m"
+  );
+  const content = readFileSync(sqlOf(file), "utf-8");
+  expect(content).toMatch(drop);
+  writeFileSync(sqlOf(file), content.replace(drop, ""));
 }
 
 const edit = (file: string) =>
@@ -500,7 +519,7 @@ describe.each(getConfiguredTestDialects())(
         expect(ran.said).toContain(file);
         expect(ran.said).toContain(LEFTOVER);
         expect(ran.said).toContain(said);
-        expect(ran.said).toContain("nothing was changed");
+        expect(ran.said).toContain("no migration file ran");
 
         expect([
           await indexesOf(dialect, url),
@@ -600,7 +619,7 @@ describe.each(getConfiguredTestDialects())(
       const ran = await migrate(after);
       expect(ran.refused, ran.said).toBe(true);
       expect(ran.said).toContain(NOTES);
-      expect(ran.said).toContain("nothing was changed");
+      expect(ran.said).toContain("no migration file ran");
       expect(await indexesOf(dialect, url)).toEqual(stood);
     }, 120_000);
 
@@ -617,7 +636,7 @@ describe.each(getConfiguredTestDialects())(
         if (dialect === "mysql") {
           expect(ran.refused, ran.said).toBe(true);
           expect(ran.said).toContain("lu_posts_fk");
-          expect(ran.said).toContain("nothing was changed");
+          expect(ran.said).toContain("no migration file ran");
           await on(
             dialect,
             url,
@@ -659,13 +678,7 @@ describe.each(getConfiguredTestDialects())(
         dialect,
         makes(dialect, code)
       );
-      const drop =
-        dialect === "mysql"
-          ? /^SET @nextly_ddl = [^;]*lu_posts_code_key[^;]*;\s*PREPARE[^;]*;\s*EXECUTE[^;]*;\s*DEALLOCATE[^;]*;\n/m
-          : /^(ALTER TABLE [^;]*lu_posts_code_key"; )?DROP INDEX IF EXISTS "lu_posts_code_key";\n/m;
-      const content = readFileSync(sqlOf(file), "utf-8");
-      expect(content).toMatch(drop);
-      writeFileSync(sqlOf(file), content.replace(drop, ""));
+      takeOutDrop(dialect, file, LEFTOVER);
 
       const dry = await migrate(after, { dryRun: true });
       expect(dry.said).not.toContain("drops the unique index");
@@ -677,6 +690,46 @@ describe.each(getConfiguredTestDialects())(
       expect(left).not.toContain(`uq_${TABLE}_code`);
       expect(await takesARepeat(dialect, url)).toBe(false);
     }, 120_000);
+
+    it("has the column's own name, in a file that also indexes the column: its drop taken out, the file runs and the index stays", async () => {
+      const { url, after, file } = await pendingTo(
+        dialect,
+        configWith(false, true),
+        [makes(dialect, code, { name: "code" })],
+        { name: "code" }
+      );
+      takeOutDrop(dialect, file, "code");
+      const ran = await migrate(after);
+      expect(ran.refused, ran.said).toBe(false);
+      expect(ran.said).not.toContain("drops the unique index");
+      expect(Object.keys(await indexesOf(dialect, url))).toEqual(
+        expect.arrayContaining(["code", `idx_${TABLE}_code`])
+      );
+      expect(await takesARepeat(dialect, url)).toBe(false);
+    }, 120_000);
+
+    if (dialect === "sqlite") {
+      it("is not the only index a person may drop: their own DROP INDEX in a generated file runs", async () => {
+        const mine = "old_search_idx";
+        const { url, after, file } = await pendingTo(
+          dialect,
+          configWith(false),
+          [makes(dialect, other, { name: mine, unique: false })],
+          { name: undefined }
+        );
+        writeFileSync(
+          sqlOf(file),
+          readFileSync(sqlOf(file), "utf-8").replace(
+            "\n-- DOWN",
+            `\nDROP INDEX IF EXISTS "${mine}";\n\n-- DOWN`
+          )
+        );
+        const ran = await migrate(after);
+        expect(ran.refused, ran.said).toBe(false);
+        expect(Object.keys(await indexesOf(dialect, url))).not.toContain(mine);
+        expect(await takesARepeat(dialect, url)).toBe(true);
+      }, 120_000);
+    }
 
     it("has its drop rewritten by hand: still looked up", async () => {
       const { url, after, file } = await pendingOn(

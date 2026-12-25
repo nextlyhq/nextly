@@ -138,24 +138,25 @@ says so, in the terminal and in its header:
 ```
 
 The index is dropped by its name, and the same name can be something else on another database. So
-before the first file runs, `nextly migrate` looks the name up on the database it runs on:
+before the first migration file runs, `nextly migrate` looks the name up on the database it runs on:
 
 - nothing has the name: the file runs, and drops nothing more;
 - it is a unique index, or a unique constraint, on that table and that one column: the run names it
   and drops it. `nextly migrate --dry-run` names it too;
 - it is anything else (an index on another column or table, on several columns, on an expression or
   only some rows, one that is not unique, or a `CHECK`), or a foreign key needs the index: the run is
-  refused with [`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed), and nothing
-  changes.
+  refused with [`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed), and no
+  migration file runs.
 
 To keep an index that must stay, give it another name on that database, or take its drop out of the
 file. `nextly migrate` runs a file edited so, leaves the index, and the column stays unique where it
 stands. `nextly migrate:check` reports any edited file as
 [`CHECKSUM_MISMATCH`](/docs/cli/errors/checksum-mismatch), so where CI runs it, prefer the rename.
 
-A file written by an earlier release is checked the same way where `migrate:create` wrote it, it is
-unedited, and one field alone stops being unique in it. Any other such file is refused where the name
-exists on the database.
+A file written by an earlier release is checked the same way where it is unedited and one field alone
+stops being unique in it. Where it was edited, or more than one field does, it is refused if the name
+exists on the database and the file still holds the drop as `migrate:create` wrote it. A drop someone
+rewrote by hand in such a file is not checked.
 
 ### Deleting a collection, Single or field group
 
