@@ -26,6 +26,7 @@
  * @module oauth/redirect-uri
  */
 import { MAX_REDIRECT_URI_LENGTH } from "./limits";
+import { registrableDomainOf } from "./registrable-domain";
 import {
   hasAddressCharacters,
   isWrittenAsParsed,
@@ -66,6 +67,7 @@ export type RedirectUriRefusal =
   | "insecure"
   | "user-name"
   | "fragment"
+  | "no-domain"
   | "not-as-written";
 
 /** What each refusal says, in words a form or an error page can show a person. */
@@ -83,6 +85,8 @@ export const REDIRECT_URI_REFUSALS: Readonly<
     "An http return address must be on this computer: 127.0.0.1, [::1] or localhost. Use https for any other host.",
   "user-name": "The return address names a user before its host.",
   fragment: "The return address has a fragment (#).",
+  "no-domain":
+    "The return address is on a host whose registered domain can't be worked out: a part of its name is empty, starts or ends with a hyphen, or holds a character a domain name can't.",
   "not-as-written":
     "The return address is not written the standard way: a lower-case host, no default port, nothing a browser would rewrite.",
 };
@@ -128,6 +132,9 @@ export function readRedirectUri(uri: string): RedirectUriReading {
     return refused("user-name");
   }
   if (uri.includes("#")) return refused("fragment");
+  // Consent leads with the registrable domain, so a host without one that
+  // can be worked out is refused rather than shown whole.
+  if (registrableDomainOf(url.hostname) === null) return refused("no-domain");
   if (!isWrittenAsParsed(uri, url)) return refused("not-as-written");
 
   return {

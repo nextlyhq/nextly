@@ -181,6 +181,18 @@ describe("what consent leads with", () => {
     }
   );
 
+  it("builds nothing for a place whose registered domain can't be worked out", () => {
+    // A host the address rules refuse, given directly: consent never shows
+    // it as though its domain were known.
+    const unreadable: KnownApp = { ...documentApp, host: "login..example.net" };
+    expect(
+      consentFacts(
+        unreadable,
+        "https://app.chat.example.co.uk/api/mcp/auth_callback"
+      )
+    ).toBeNull();
+  });
+
   it("builds nothing for an address the app may not return to", () => {
     expect(consentFacts(documentApp, "https://evil.example.com/cb")).toBeNull();
   });

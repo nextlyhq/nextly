@@ -79,6 +79,10 @@ describe("a client ID", () => {
     ["https://app.invalid/client.json", "special-use-name"],
     ["https://hidden.onion/client.json", "special-use-name"],
     ["https://name.alt/client.json", "special-use-name"],
+    // A host whose registered domain can't be worked out.
+    ["https://login.example.org.x-.example.net/client.json", "no-domain"],
+    ["https://login..example.net/client.json", "no-domain"],
+    ["https://login.example.org.a+b.example.net/client.json", "no-domain"],
     ["https://App.example.com/client.json", "not-as-written"],
     ["https://app.example.com:443/client.json", "not-as-written"],
     ["https://app.example.com/a{b}", "not-as-written"],

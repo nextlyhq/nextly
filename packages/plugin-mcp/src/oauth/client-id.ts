@@ -24,6 +24,7 @@
 import { randomBytes } from "node:crypto";
 
 import { MAX_CLIENT_ID_LENGTH } from "./limits";
+import { registrableDomainOf } from "./registrable-domain";
 import {
   hasAddressCharacters,
   isWrittenAsParsed,
@@ -77,6 +78,7 @@ export type ClientIdRefusal =
   | "no-path"
   | "host"
   | "special-use-name"
+  | "no-domain"
   | "not-as-written"
   | "this-site";
 
@@ -101,6 +103,8 @@ export const CLIENT_ID_REFUSALS: Readonly<Record<ClientIdRefusal, string>> = {
   host: "The app's client ID must be on a public host name, not an IP address or a local name.",
   "special-use-name":
     "The app's client ID is under a name kept for local networks or testing, such as .local or .internal, where no app publishes its details.",
+  "no-domain":
+    "The app's client ID is on a host whose registered domain can't be worked out: a part of its name is empty, starts or ends with a hyphen, or holds a character a domain name can't.",
   "not-as-written":
     "The app's client ID is not written the standard way: a lower-case host, no default port, nothing a browser would rewrite.",
   "this-site":
@@ -170,6 +174,9 @@ function documentAddressProblem(
   if (url.pathname === "/") return "no-path";
   if (!isPublicHostname(url.hostname)) return "host";
   if (isSpecialUseName(url.hostname)) return "special-use-name";
+  // Consent leads with the registrable domain, so a host without one that
+  // can be worked out is refused rather than shown whole.
+  if (registrableDomainOf(url.hostname) === null) return "no-domain";
   if (!isWrittenAsParsed(clientId, url)) return "not-as-written";
   if (isOnSiteHost(url.hostname, siteHosts)) return "this-site";
   return null;

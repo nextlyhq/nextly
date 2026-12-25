@@ -8,8 +8,9 @@
  * owner registered (`example.co.uk` in `login.example.co.uk`), read from the
  * Public Suffix List, including the suffixes under which anyone can register
  * a site of their own (`github.io`, `vercel.app`). A full host such as
- * `claude.ai.login-help.example.net` reads as `claude.ai` to a hurried eye;
- * its registrable domain, `example.net`, does not. The full host, and the
+ * `accounts.example.org.login-help.example.net` reads as
+ * `accounts.example.org` to a hurried eye; its registrable domain,
+ * `example.net`, does not. The full host, and the
  * port, follow as the second line.
  *
  * - `publishedBy` is where an app with a document published its details: its
@@ -25,16 +26,15 @@
  *
  * @module oauth/consent-facts
  */
-import { getDomain } from "tldts";
-
 import { readRedirectUri, redirectMatches } from "./redirect-uri";
+import { registrableDomainOf } from "./registrable-domain";
 import type { AppKind, KnownApp } from "./registry";
 
 /** A place, as consent shows it: its registrable domain first, then its host. */
 export interface ConsentPlace {
   /**
-   * The registrable domain. For a name with none (an IP address, `localhost`),
-   * the hostname itself.
+   * The registrable domain (`registrable-domain.ts`). An IP address, and a
+   * name that is itself a public suffix (`localhost`), stand for themselves.
    */
   readonly domain: string;
   /** The full host, with its port when it names one. */
@@ -57,15 +57,6 @@ export interface ConsentFacts {
 }
 
 /**
- * The registrable domain of `hostname`, or the hostname itself when it has
- * none. Suffixes in the list's private section count, so two sites on one
- * shared hosting suffix are two domains.
- */
-function registrableDomainOf(hostname: string): string {
-  return getDomain(hostname, { allowPrivateDomains: true }) ?? hostname;
-}
-
-/**
  * The facts for `app` returning to `redirectUri`, or null when the app may
  * not return there: facts are only ever built for an address that matched.
  */
@@ -76,14 +67,21 @@ export function consentFacts(
   if (!redirectMatches(app.redirectUris, redirectUri)) return null;
   const target = readRedirectUri(redirectUri);
   if (!target.ok) return null;
+  // A place whose registrable domain can't be worked out is never shown as
+  // though it were known: no facts are built. The address rules refuse such
+  // hosts, so only a row that bypassed them could hold one.
+  const returnsToDomain = registrableDomainOf(target.hostname);
+  if (returnsToDomain === null) return null;
+  let publishedBy: ConsentPlace | null = null;
+  if (app.host !== null) {
+    const domain = registrableDomainOf(app.host);
+    if (domain === null) return null;
+    publishedBy = { domain, host: app.host };
+  }
   const returnsTo: ConsentPlace = {
-    domain: registrableDomainOf(target.hostname),
+    domain: returnsToDomain,
     host: target.host,
   };
-  const publishedBy: ConsentPlace | null =
-    app.host === null
-      ? null
-      : { domain: registrableDomainOf(app.host), host: app.host };
   return {
     kind: app.kind,
     name: app.name,

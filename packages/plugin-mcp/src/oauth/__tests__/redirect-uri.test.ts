@@ -20,6 +20,10 @@ describe("a return address", () => {
     ["http://[::1]:5000/cb", true],
     // https to this computer is plain https: the port rule is http's alone.
     ["https://localhost:3000/cb", false],
+    // An IP address, and a name that is itself a public suffix, are their own
+    // registered domain.
+    ["https://127.0.0.1/cb", false],
+    ["https://github.io/cb", false],
   ])("accepts %s (on this computer: %s)", (uri, loopback) => {
     const read = readRedirectUri(uri);
     expect(read).toMatchObject({ ok: true, uri, loopback });
@@ -46,6 +50,13 @@ describe("a return address", () => {
     ["https://APP.example/cb", "not-as-written"],
     ["http://127.0.0.1:80/cb", "not-as-written"],
     ["https://app.example/a/../cb", "not-as-written"],
+    // A host whose registered domain can't be worked out: an empty part, a
+    // part ending or starting in a hyphen, a character a domain name can't
+    // hold.
+    ["https://login.example.org.x-.example.net/cb", "no-domain"],
+    ["https://login..example.net/cb", "no-domain"],
+    ["https://login.example.org.a+b.example.net/cb", "no-domain"],
+    ["https://-start.example.net/cb", "no-domain"],
   ])("refuses %j: %s", (uri, reason) => {
     expect(readRedirectUri(uri)).toEqual({ ok: false, reason });
   });
