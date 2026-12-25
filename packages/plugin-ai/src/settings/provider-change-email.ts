@@ -63,7 +63,7 @@ function listed(providers: readonly NamedProvider[]): string {
  */
 export function providerChangeEmailBody(change: ProviderChange): string {
   return [
-    "The AI providers named in nextly.config.ts changed at the latest start.",
+    "The AI providers named in nextly.config.ts changed since this site last recorded them.",
     "",
     `Added: ${listed(change.added)}`,
     `Address changed: ${listed(change.readdressed)}`,
@@ -106,6 +106,7 @@ function expected(result: SuperAdminEmailResult): boolean {
  * never does, and a result that means the email should have gone and didn't
  * (refused by the limit, invalid, or core unavailable) is logged as a
  * warning, by its status and reason or problem, never the email's words.
+ * Unavailable is the one a later start tries again (`sendOwedNotices`).
  */
 export async function sendProviderChangeEmail(
   ctx: PluginContext,
