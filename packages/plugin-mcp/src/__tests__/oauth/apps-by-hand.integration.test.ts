@@ -10,6 +10,8 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { createHash } from "node:crypto";
+
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
@@ -156,6 +158,10 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
+    /** The trace a row records beside an app's name: its SHA-256 and length. */
+    const nameTrace = (name: string): string =>
+      `sha256 ${createHash("sha256").update(name, "utf8").digest("hex")}, ${[...name].length} characters`;
+
     const metadataOf = (value: unknown): Record<string, unknown> =>
       typeof value === "string"
         ? (JSON.parse(value) as Record<string, unknown>)
@@ -222,6 +228,7 @@ describe.each(getConfiguredTestDialects())(
       const recorded = {
         appId: item.id,
         appName: "Gemini CLI",
+        appNameSha256: nameTrace("Gemini CLI"),
         redirectUri1: "http://localhost:7777/oauth/callback",
       };
       expect(metadataOf(addedRow?.metadata)).toEqual(recorded);
@@ -257,10 +264,33 @@ describe.each(getConfiguredTestDialects())(
         expect(metadataOf(row?.metadata), kind).toEqual({
           appId: id,
           appName: "Long Addresses",
+          appNameSha256: nameTrace("Long Addresses"),
           ...expected,
         });
       }
     });
+
+    it.each(["Basic CLI", "Bearer Bot"])(
+      "records a trace of the name %j, which core keeps out of the row as a possible credential",
+      async name => {
+        const { handle, handlers, owner } = await boot();
+        const added = await add(handlers, owner, {
+          name,
+          redirectUris: ["http://localhost:7777/oauth/callback"],
+        });
+        expect(added.status, JSON.stringify(added.json)).toBe(201);
+        const [row] = await auditRows(
+          handle,
+          "nextlyhq-plugin-mcp.ai-app.added-by-hand"
+        );
+        const facts = metadataOf(row?.metadata);
+        // Core's own choice, written through its real audit write: a value
+        // that begins like an Authorization header is left out of the row.
+        expect(facts.appName).toBeUndefined();
+        // The trace stays: the name's SHA-256 and length.
+        expect(facts.appNameSha256).toBe(nameTrace(name));
+      }
+    );
 
     it("lists apps added in one second newest id first, each once, in one order on every read", async () => {
       const { ctx, handlers, owner } = await boot();

@@ -30,6 +30,7 @@ describe("an app's audit facts", () => {
     expect(facts).toEqual({
       appId: "01a2b000-0000-7000-8000-000000000001",
       appName: "Long Addresses",
+      appNameSha256: `sha256 ${createHash("sha256").update("Long Addresses", "utf8").digest("hex")}, 14 characters`,
       ...Object.fromEntries(
         LONGEST.map((address, n) => [`redirectUri${n + 1}`, address])
       ),

@@ -7,9 +7,16 @@
  * and leaves a longer one out of the row. So every fact is a key of its own,
  * each return address too (`redirectUri1` to `redirectUri10`), and each fits:
  * an address is at most 255 characters and a name at most 100. A value that
- * would still be too long is never left out: it is recorded shortened, with
- * its length and its SHA-256, so the row shows that it was there and which
- * one it was.
+ * would still be too long is recorded shortened, with its length and its
+ * SHA-256, so the row shows that it was there and which one it was.
+ *
+ * Core also leaves out a value it takes for a credential, and logs that it
+ * did. A name can be taken for one: `Basic CLI` begins like an Authorization
+ * header. So the name's SHA-256 and length are recorded beside it, under
+ * `appNameSha256`, in a form no credential has, and a row whose name core
+ * left out still shows that one was there, and which. A return address can't
+ * be taken for one: none begins like a credential, and the one form core
+ * finds anywhere in a value holds a space, which an address can't.
  *
  * @module oauth/audit-facts
  */
@@ -32,6 +39,7 @@ function redirectUriKey(index: number): string {
 export const APP_AUDIT_KEYS: readonly string[] = [
   "appId",
   "appName",
+  "appNameSha256",
   ...Array.from({ length: MAX_REDIRECT_URIS }, (_, index) =>
     redirectUriKey(index)
   ),
@@ -54,6 +62,15 @@ export function auditValue(value: string): string {
   return `${start}${note}`;
 }
 
+/**
+ * The SHA-256 and length of `value`, as a row keeps it beside the value: a
+ * form no credential has, so core never leaves it out.
+ */
+function traceOf(value: string): string {
+  const hash = createHash("sha256").update(value, "utf8").digest("hex");
+  return `sha256 ${hash}, ${[...value].length} characters`;
+}
+
 /** The facts a row records about an app added by hand. */
 export function appAuditFacts(app: {
   readonly id: string;
@@ -63,6 +80,7 @@ export function appAuditFacts(app: {
   const facts: Record<string, string> = {
     appId: app.id,
     appName: auditValue(app.name),
+    appNameSha256: traceOf(app.name),
   };
   // Every address gets its key. The routes allow no more than the kinds
   // declare; one past that would be left out by core, which names the key it
