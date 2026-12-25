@@ -103,11 +103,12 @@ function pinLabel(pinned: boolean): string {
 function choosePin(
   set: (pinned: boolean) => Promise<unknown>,
   was: boolean,
-  queryClient: QueryClient
+  queryClient: QueryClient,
+  unpinned = "Unpinned from your dashboard."
 ): void {
   set(!was).then(async () => {
     const message = was
-      ? "Unpinned from your dashboard."
+      ? unpinned
       : (await continueCardShown(queryClient))
         ? PINNED_SHOWN
         : PINNED_NOT_SHOWN;
@@ -165,7 +166,12 @@ export function usePinRowItem(): (
         choosePin(
           wanted => mutateAsync({ target, pinned: wanted }),
           pinned,
-          queryClient
+          queryClient,
+          // A whole collection's pin is the Content panel's, not the
+          // dashboard's: "View all pins" lists it too.
+          target.targetType === "collection-list"
+            ? "Unpinned from Content."
+            : undefined
         ),
     }),
     [mutateAsync, queryClient]

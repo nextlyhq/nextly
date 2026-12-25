@@ -465,13 +465,17 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow",
   },
   {
-    // Readers' pins of the entity on their dashboards. A pin follows its
-    // target, so every reader keeps what they pinned under the new name.
+    // Readers' pins of the entity: an entry's and a Single's on their
+    // dashboards, and a whole collection's in the Content panel. A pin follows
+    // its target, so every reader keeps what they pinned under the new name.
     table: "nextly_dashboard_pins",
     slugColumn: "target_slug",
     kind: {
       column: "target_type",
-      values: { collection: ["collection"], single: ["single"] },
+      values: {
+        collection: ["collection", "collection-list"],
+        single: ["single"],
+      },
     },
     onRename: "follow",
   },

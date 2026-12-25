@@ -4,7 +4,7 @@
  *
  * - `DynamicCollectionNav` and `DynamicSingleNav` (the panel's lists)
  * - `contentLanding`, where a click on Content lands: the panel's first item,
- *   read from the same rows and the same pinned-first order
+ *   read from the same rows, Pinned first as the panel draws it
  *
  * Which types are listed is not decided here: it is the server's Content menu
  * answer, the types its headings list (`ContentMenuGroup`), so the panel and
@@ -310,9 +310,9 @@ export interface ContentRun {
 /**
  * The runs a heading draws, in the server's order: its items the reader's
  * lists hold (`held`, as `everydayContentKeys` gives them), split wherever the
- * kind changes. The Content panel draws each run through its kind's list, the
- * pinned rows first (`pinnedFirst`), and where Content lands reads the same
- * runs, so the item it opens first is the row the panel draws first.
+ * kind changes. The Content panel draws each run through its kind's list,
+ * less what Pinned draws, and where Content lands reads the same runs, so the
+ * item it opens first is the row the panel draws first.
  */
 export function headingRuns(
   group: ContentMenuGroup,
@@ -351,25 +351,35 @@ function keptListReadable(
 }
 
 /**
- * The first collection or Single the panel draws under its headings, in the
- * server's order with pinned rows first in each run, passing over `left`.
+ * The first collection or Single the panel draws, passing over `left`: under
+ * Pinned, which the panel draws above every heading, oldest pin first; then
+ * under its headings, in the server's order, less what Pinned draws, as the
+ * panel's headings leave it out (`ContentCollections`).
  */
-function firstUnderHeadings(
+function firstPanelItem(
   groups: readonly ContentMenuGroup[],
   lists: ContentLists,
   available: ContentKinds<boolean>,
-  isPinned: (item: ContentMenuItem) => boolean,
+  pinned: readonly ContentMenuItem[],
   left: string | null,
   opensHere: (item: ContentMenuItem) => boolean
 ): ContentMenuItem | undefined {
   const everyday = everydayContentKeys(lists, available);
+  const canOpen = (item: ContentMenuItem) =>
+    contentItemKey(item) !== left && opensHere(item);
+  // A pin of something the panel's rows do not hold is not drawn under Pinned.
+  const drawnPinned = pinned.filter(item => everyday.has(contentItemKey(item)));
+  const firstPinned = drawnPinned.find(canOpen);
+  if (firstPinned !== undefined) return firstPinned;
+  const pinnedKeys = new Set(drawnPinned.map(contentItemKey));
+  const underHeadings = new Set(
+    [...everyday].filter(key => !pinnedKeys.has(key))
+  );
   for (const group of groups) {
     // The runs as the panel draws them, found before the Single being left is
     // passed over: leaving it out first would join the runs either side of it.
-    for (const run of headingRuns(group, everyday)) {
-      const first = pinnedFirst(run.items, isPinned).find(
-        item => contentItemKey(item) !== left && opensHere(item)
-      );
+    for (const run of headingRuns(group, underHeadings)) {
+      const first = run.items.find(canOpen);
       if (first !== undefined) return first;
     }
   }
@@ -395,9 +405,9 @@ function removedCollectionToOpen(
 /**
  * Where a click on Content lands: the list, Single or View the person last
  * opened from the panel, while they may still read it; otherwise the first
- * collection or Single the panel draws under its headings, in the server's
- * order with the reader's pinned rows first; and with neither, the page
- * saying there is no content they can open.
+ * collection or Single the panel draws: the oldest of the reader's pins it
+ * draws under Pinned, then the first under its headings, in the server's
+ * order; and with neither, the page saying there is no content they can open.
  *
  * The first item is a collection or Single, never a View: a View is a filtered
  * page, and Content opens a list. A kept View is still opened while it is
@@ -429,7 +439,7 @@ export function contentLanding({
   lists,
   available,
   reviewsOffered,
-  isPinned = () => false,
+  pinned = [],
   leaving = null,
   pluginItemHrefs = [],
   pluginItemsKnown = true,
@@ -447,8 +457,11 @@ export function contentLanding({
   available: ContentKinds<boolean>;
   /** Whether "Waiting for my review" is offered to this reader. */
   reviewsOffered: boolean;
-  /** Whether the reader pinned an item, which the panel draws first in its run. */
-  isPinned?: (item: ContentMenuItem) => boolean;
+  /**
+   * The reader's pins, oldest first, as the panel draws them under Pinned
+   * (`usePinnedItems`), above every heading and not again in their group.
+   */
+  pinned?: readonly ContentMenuItem[];
   /** The slug of the Single the person is leaving, never landed on. */
   leaving?: string | null;
   /**
@@ -494,11 +507,11 @@ export function contentLanding({
   }
   // The panel draws a pinned row first: the first item waits for the pins.
   if (!pinsKnown) return { kind: "unknown", on: "pins" };
-  const first = firstUnderHeadings(
+  const first = firstPanelItem(
     groups,
     lists,
     available,
-    isPinned,
+    pinned,
     left,
     itemOpensHere
   );

@@ -46,6 +46,17 @@ function shown(n: number, minutesAgo: number) {
   };
 }
 
+/** A whole collection's pin, the Content panel's, as the reader is shown it. */
+function collectionPin(slug: string, title: string, minutesAgo: number) {
+  return {
+    targetType: "collection-list" as const,
+    targetSlug: slug,
+    entryId: "",
+    title,
+    pinnedAt: new Date(Date.now() - minutesAgo * 60_000).toISOString(),
+  };
+}
+
 /** The reader's pins and layout, answered by path. */
 function answer(pins: { items: unknown[]; unreadableCount?: number }) {
   get.mockImplementation(async (path: string) =>
@@ -107,6 +118,81 @@ describe("View all pins", () => {
         targetSlug: "posts",
         entryId: "p3",
       })
+    );
+  });
+
+  it("lists a whole collection's pin too, opening its list, with Unpin", async () => {
+    // A collection hidden from the admin's menus is not drawn in the Content
+    // panel, yet its pin counts toward the limit: here it can be removed.
+    // Fails against listing document pins alone: the dialog says none.
+    const user = userEvent.setup();
+    answer({
+      items: [collectionPin("archive", "Archive", 1), shown(1, 2)],
+      unreadableCount: 0,
+    });
+    render(
+      <>
+        <Toaster />
+        <AllPinsHost />
+      </>
+    );
+    openAllPins();
+    const rows = await screen.findAllByTestId("all-pins-row");
+    expect(
+      rows.map(each => within(each).getByRole("link").textContent)
+    ).toEqual(["Archive", "Post 1"]);
+    expect(within(rows[0]!).getByRole("link")).toHaveAttribute(
+      "href",
+      "/admin/collections/archive"
+    );
+    expect(rows[0]).toHaveTextContent("Collection · pinned");
+
+    await user.click(
+      within(rows[0]!).getByRole("button", { name: "Unpin Archive" })
+    );
+    await waitFor(() =>
+      expect(del).toHaveBeenCalledWith("/dashboard/pins", {
+        targetType: "collection-list",
+        targetSlug: "archive",
+      })
+    );
+    expect(
+      await screen.findByText("Unpinned from Content.")
+    ).toBeInTheDocument();
+  });
+
+  it("lists every one of 20 collection pins, so the limit's View all pins always leads to one to unpin", async () => {
+    const slugs = Array.from({ length: 20 }, (_, n) => `list-${n + 1}`);
+    answer({
+      items: slugs.map((slug, n) => collectionPin(slug, `List ${n + 1}`, n)),
+      unreadableCount: 0,
+    });
+    render(<AllPinsHost />);
+    openAllPins();
+    const rows = await screen.findAllByTestId("all-pins-row");
+    expect(rows).toHaveLength(20);
+    for (const [n, row] of rows.entries()) {
+      expect(
+        within(row).getByRole("button", { name: `Unpin List ${n + 1}` })
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("counts a collection's pin the reader may no longer read, never naming it, and removes it with Remove them", async () => {
+    // The server leaves an unreadable collection out of the list and counts
+    // it (`panel-pins.integration.test.ts`); the dialog draws that count.
+    const user = userEvent.setup();
+    answer({ items: [], unreadableCount: 1 });
+    render(<AllPinsHost />);
+    openAllPins();
+    const notice = await screen.findByTestId("all-pins-unreadable");
+    expect(notice).toHaveTextContent("1 pin you can no longer open");
+    expect(screen.queryByTestId("all-pins-row")).toBeNull();
+    await user.click(
+      within(notice).getByRole("button", { name: "Remove them" })
+    );
+    await waitFor(() =>
+      expect(del.mock.calls).toEqual([["/dashboard/pins?unreadable=1"]])
     );
   });
 

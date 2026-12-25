@@ -64,6 +64,7 @@ export function ContentCollections({
   complete,
   isActive,
   folds,
+  pinned = NO_PINS,
 }: {
   /** The menu's headings, as the server arranged them. */
   groups: readonly ContentMenuGroup[];
@@ -75,13 +76,21 @@ export function ContentCollections({
   complete: ByKind<boolean>;
   isActive: (href?: string) => boolean;
   folds: ContentFolds;
+  /**
+   * The items the person pinned, by their key (`collection:posts`): drawn
+   * under Pinned, so not again in their group.
+   */
+  pinned?: ReadonlySet<string>;
 }): JSX.Element {
   const branding = useBranding();
   // A collection removed from code is kept out of the everyday headings: it
   // waits to be retired, and listed among the rest it is noise for editors.
   const removed = all.collections.filter(isRemovedFromCode);
-  // The everyday rows, as Content's landing reads them too (`everydayContentKeys`).
-  const held = everydayContentKeys(all, available);
+  // The everyday rows, as Content's landing reads them too
+  // (`everydayContentKeys`), less what Pinned already draws.
+  const held = new Set(
+    [...everydayContentKeys(all, available)].filter(key => !pinned.has(key))
+  );
   // A plugin group starts folded, where every other heading starts open, so
   // it is remembered the other way round: by whether it has been opened.
   const openedFolds: ContentFolds = {
@@ -285,6 +294,9 @@ function withPluginItemHeadings(
   }
   return arranged;
 }
+
+/** No pins: every item is drawn in its group. */
+const NO_PINS: ReadonlySet<string> = new Set();
 
 /** The key the Removed fold is remembered under, while it is open. */
 const REMOVED_FOLD_OPEN = "removed:open";
