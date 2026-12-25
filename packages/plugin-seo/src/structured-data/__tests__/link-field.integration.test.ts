@@ -18,7 +18,9 @@ import {
 import {
   checkbox,
   defineCollection,
+  defineFieldGroup,
   defineSingle,
+  fieldGroup,
   group,
   relationship,
   repeater,
@@ -172,6 +174,14 @@ const CASES: Record<string, Case> = {
     ],
     holds: person => ({ author: person }),
   },
+  // The page's own link, beside a field group that holds one by the same name.
+  besidefieldgroup: {
+    fields: [
+      relationship({ name: "author", relationTo: "people" }),
+      fieldGroup({ name: "credits", component: "credit" }),
+    ],
+    holds: person => ({ author: person, credits: { author: person } }),
+  },
   // What hides the link is on the group around it.
   hiddengroup: {
     fields: [
@@ -272,6 +282,12 @@ describe.each(getConfiguredTestDialects())(
               return seo.init?.(context);
             },
           },
+        ],
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "credit",
+            fields: [relationship({ name: "author", relationTo: "people" })],
+          }),
         ],
         collections: [
           named("people"),
@@ -427,6 +443,7 @@ describe.each(getConfiguredTestDialects())(
     it.each([
       ["a rule that reads another value and allows", "siblingshown", true],
       ["a rule that reads another value and refuses", "siblingkept", false],
+      ["its own field beside a field group", "besidefieldgroup", true],
       ["a hidden field", "hiddenlink", false],
       ["a field in a hidden group", "hiddengroup", false],
       ["a field repeated on the page", "repeated", false],
