@@ -33,4 +33,4 @@ After an upgrade, a development database gets the tables and columns the new ver
 
 Before, a project without migration files kept the old tables: the start warned and named `nextly migrate`, which refused such a project, `db:sync` said "completed" with columns still missing, and background jobs failed.
 
-`nextly db:sync` now exits with code 1 and `CORE_TABLES_NOT_RECONCILED`, naming each missing table and column, when it can't add them. A start that can't warns once, with the reason, and goes on. The start-up warning about missing columns also shows every column name; some appeared as `[redacted]`. Production is unchanged: run `nextly migrate`.
+`nextly db:sync` now exits with code 1 and `CORE_TABLES_NOT_RECONCILED`, naming each table and column, when it can't bring them up to date. A start that can't warns once, with the reason, and goes on. The start-up warning about missing columns also shows every column name; some appeared as `[redacted]`. Production is unchanged: run `nextly migrate`.

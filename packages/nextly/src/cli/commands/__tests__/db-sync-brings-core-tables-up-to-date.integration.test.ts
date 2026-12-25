@@ -22,7 +22,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ALL_LATER_ONES,
+  asEarlierDeclared,
   coreChangesRecorded,
+  earlierKey,
   earlierRows,
   expectColumnsOfOthersKept,
   laterOnesMissing,
@@ -181,6 +183,49 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
       expect(await coreChangesRecorded(beside)).toBe(0);
     },
     2 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "names a type change before it makes it, and keeps the value",
+    async () => {
+      await sync();
+      await asEarlierDeclared(beside, "description");
+
+      const run = await sync();
+
+      expect(run.status, run.all).toBe(0);
+      expect(run.all).toMatch(
+        /Changing Nextly's own tables.*api_keys\.description.*type changes from .+ to .+content tables/
+      );
+      expect(await earlierKey(beside)).toMatchObject({
+        type: expect.stringMatching(/^text$/i),
+        row: { description: "kept" },
+      });
+    },
+    3 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "names a column it cannot make required, with the database's reason, and exits 1",
+    async () => {
+      await sync();
+      await asEarlierDeclared(beside, "key_prefix");
+
+      const run = await sync();
+
+      expect(run.status, run.all).toBe(1);
+      expect(run.all).toMatch(
+        /Changing Nextly's own tables.*api_keys\.key_prefix.*becomes required/
+      );
+      expect(run.stderr).toMatch(
+        /✗[^]*null[^]*api_keys\.key_prefix[^]*CORE_TABLES_NOT_RECONCILED/i
+      );
+      expect(run.stdout).not.toContain("completed");
+      expect((await earlierKey(beside)).row).toMatchObject({
+        key_prefix: null,
+      });
+    },
+    3 * NEXTLY_RUN_TIMEOUT
   );
 
   it(

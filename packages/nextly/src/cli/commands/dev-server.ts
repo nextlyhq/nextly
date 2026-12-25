@@ -289,8 +289,8 @@ export async function applyCoreStatements(
 }
 
 /**
- * Says what bringing the core tables up to date added, and ends the run where a table or a column
- * is still missing: every later step reads tables this version declares, and a sync that went on
+ * Says what bringing the core tables up to date added, and ends the run where the database refused
+ * a table, a column or a change to one: every later step reads tables this version declares, and a sync that went on
  * would end "completed" over a database that cannot run a background job.
  */
 function reportCoreUpdate(
@@ -302,16 +302,15 @@ function reportCoreUpdate(
       `Brought Nextly's own tables up to date. Added: ${coreElementNames(added).join(", ")}`
     );
   }
-  if (!coreIsComplete(missing)) {
-    exitWithError(
-      logger,
-      coreTablesNotReconciled(coreElementNames(missing), failure)
-    );
+  const left = coreElementNames(missing);
+  if (failure !== undefined && left.length > 0) {
+    exitWithError(logger, coreTablesNotReconciled(left, failure));
   }
-  if (failure !== undefined) {
-    // Every table and column is there, so the sync can go on: what stopped is an index or a row.
+  if (failure !== undefined || left.length > 0) {
+    // Every table and column is there, so the sync can go on: what stopped is an index or a row,
+    // or the push saw no difference where the comparison sees one.
     logger.warn(
-      `Nextly's own tables have every column, but bringing them up to date stopped: ${deepestMessage(failure) ?? "the database gave no reason."}`
+      `Nextly's own tables have every column, but are not fully up to date: ${deepestMessage(failure) ?? left.join("; ")}`
     );
   }
 }

@@ -31,26 +31,33 @@ export interface CoreTableDrift {
   missingColumns: string[];
 }
 
-/** What the live database lacks of the core tables and their columns. */
+/** Where the live database is behind the core tables this version declares. */
 export interface MissingCore {
   tables: string[];
   columns: CoreTableDrift[];
+  /** Each column whose type changes or that becomes required, in words. */
+  changes: string[];
 }
 
-/** Whether nothing is missing. */
+/** Whether nothing is missing or still to change. */
 export function coreIsComplete(missing: MissingCore): boolean {
-  return missing.tables.length === 0 && missing.columns.length === 0;
+  return coreElementNames(missing).length === 0;
 }
 
 /**
- * Each missing table by name, and each missing column as `table.column`.
+ * Each missing table by name, each missing column as `table.column`, and each
+ * change in words.
  *
  * The one spelling every message below gives a column. A table's name and a
  * colon before its columns (`api_keys: for_agent`) reads as a key and its
  * value, which the logger takes out.
  */
 export function coreElementNames(missing: MissingCore): string[] {
-  return [...missing.tables, ...missing.columns.flatMap(columnNames)];
+  return [
+    ...missing.tables,
+    ...missing.columns.flatMap(columnNames),
+    ...missing.changes,
+  ];
 }
 
 function columnNames({ table, missingColumns }: CoreTableDrift): string[] {
@@ -189,8 +196,8 @@ export function formatCoreTablesUpdated(added: MissingCore): string {
 }
 
 /**
- * The one warning of a development start that could not add everything: why,
- * what is still missing, and what to do about it.
+ * The one warning of a development start that could not do everything: why,
+ * what is still to be done, and what to do about it.
  */
 export function formatCoreTablesNotUpdated(
   missing: MissingCore,
@@ -202,11 +209,12 @@ export function formatCoreTablesNotUpdated(
   if (!coreIsComplete(missing)) {
     lines.push(
       "",
-      "  Still missing:",
+      "  Not up to date:",
       ...missing.tables.map(table => `  ${table}`),
       ...missing.columns.map(d => `  ${columnNames(d).join(", ")}`),
+      ...missing.changes.map(change => `  ${change}`),
       "",
-      "  Until they are added, features using them fail or silently do nothing; background jobs may be one."
+      "  Until then, features using them may fail or silently do nothing; background jobs may be one."
     );
   }
   lines.push(

@@ -177,6 +177,7 @@ describe("the names in every message about the core tables", () => {
         missingColumns: ["client_id", "code_challenge"],
       },
     ],
+    changes: ["api_keys.key_prefix (becomes required)"],
   };
 
   it.each([
@@ -194,10 +195,10 @@ describe("the names in every message about the core tables", () => {
 
   it("says why it stopped, and lists nothing as missing where nothing is", () => {
     const message = formatCoreTablesNotUpdated(
-      { tables: [], columns: [] },
+      { tables: [], columns: [], changes: [] },
       "permission denied"
     );
     expect(message).toContain("permission denied");
-    expect(message).not.toContain("Still missing");
+    expect(message).not.toContain("Not up to date");
   });
 });

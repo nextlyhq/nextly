@@ -423,6 +423,30 @@ async function coreDeletionsAmong(
   };
 }
 
+/** Each type change and each column made required among the judged deletions, in words. */
+function columnChanges(
+  destructive: readonly Operation[],
+  deletions: readonly Deletion[]
+): string[] {
+  return deletions.flatMap((deletion, at) =>
+    deletion.kind === "column" &&
+    /^change_column_(type|nullable)$/.test(destructive[at].type)
+      ? [`${deletion.table}.${deletion.column} (${deletion.reason ?? ""})`]
+      : []
+  );
+}
+
+/** The same words for what `live` still differs in, for a caller that holds the live columns. */
+export async function columnChangesBetween(
+  deps: Pick<ReconcileCoreDeps, "db" | "dialect">,
+  live: NextlySchemaSnapshot,
+  desired: NextlySchemaSnapshot
+): Promise<string[]> {
+  const ops = diffSnapshots(live, desired).filter(op => !isCoreDrop(op));
+  const { destructive, deletions } = await coreDeletionsAmong(deps, ops);
+  return columnChanges(destructive, deletions);
+}
+
 /**
  * A column made required is described by the rows it would fail on, those
  * holding NULL, in its reason: the listing's count of a column is its
@@ -494,6 +518,12 @@ async function decideDeletions(
     return drops;
   }
   if (!deps.allowDestructive) throw coreDestructiveRefused(deletions);
+  const changes = columnChanges(destructive, deletions);
+  if (changes.length > 0) {
+    deps.logger?.warn?.(
+      `Changing Nextly's own tables: ${changes.join("; ")}. Your site's content tables are not touched by this step.`
+    );
+  }
   if (drops.length > 0) deps.logger?.warn?.(leftInPlaceMessage(drops));
   return [];
 }

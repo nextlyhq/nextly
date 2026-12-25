@@ -20,7 +20,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ALL_LATER_ONES,
+  asEarlierDeclared,
   coreChangesRecorded,
+  earlierKey,
   earlierRows,
   expectColumnsOfOthersKept,
   laterOnesMissing,
@@ -154,6 +156,8 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     warnings.filter(line =>
       /own tables|missing (tables|columns)|core schema/i.test(line)
     );
+  const changesNamed = () =>
+    warnings.filter(line => line.includes("Changing Nextly's own tables"));
   const updated = () =>
     infos.filter(line => line.includes("Brought Nextly's own tables"));
 
@@ -369,6 +373,51 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     await start();
     expect(await laterOnesMissing(beside)).toEqual([]);
     expect(coreWarnings()).toEqual([]);
+  }, 240_000);
+
+  it("names a type change before it makes it, keeps the value, and says it once", async () => {
+    await start();
+    await stop();
+    await asEarlierDeclared(beside, "description");
+
+    await start();
+
+    expect(changesNamed()).toEqual([
+      expect.stringMatching(
+        /api_keys\.description.*type changes from .+ to .+content tables/
+      ),
+    ]);
+    expect(await earlierKey(beside)).toMatchObject({
+      type: expect.stringMatching(/^text$/i),
+      row: { description: "kept" },
+    });
+
+    await start();
+    expect(changesNamed()).toEqual([]);
+  }, 240_000);
+
+  it("names a column it cannot make required, with the database's reason, and serves", async () => {
+    await start();
+    await stop();
+    await asEarlierDeclared(beside, "key_prefix");
+
+    const t = await start();
+
+    // Said before the change, so also where the database then refuses it.
+    expect(changesNamed()).toEqual([
+      expect.stringMatching(/api_keys\.key_prefix.*becomes required/),
+    ]);
+    const refused = coreWarnings().filter(line =>
+      line.includes("could not be brought up to date")
+    );
+    expect(refused).toEqual([expect.stringContaining("api_keys.key_prefix")]);
+    expect(refused[0]).toMatch(/null/i);
+    expect((await earlierKey(beside)).row).toMatchObject({ key_prefix: null });
+    const posts = (await t.nextly.find({
+      collection: "posts" as never,
+      overrideAccess: true,
+    })) as { items: unknown[] };
+    expect(posts.items).toEqual([]);
   }, 240_000);
 
   it.each([

@@ -242,6 +242,48 @@ export async function expectColumnsOfOthersKept(
   );
 }
 
+/**
+ * Give a column of the API keys the shape an earlier release declared: `description` as a short
+ * text holding "kept", or `key_prefix` optional and empty, which this version requires.
+ */
+export async function asEarlierDeclared(
+  adapter: DrizzleAdapter,
+  column: "description" | "key_prefix"
+): Promise<void> {
+  const keys = quoted(adapter, "api_keys");
+  const earlier =
+    column === "description"
+      ? "VARCHAR(50)"
+      : adapter.dialect === "sqlite"
+        ? "TEXT"
+        : "VARCHAR(16)";
+  await adapter.executeQuery(`ALTER TABLE ${keys} DROP COLUMN ${column}`);
+  await adapter.executeQuery(
+    `ALTER TABLE ${keys} ADD COLUMN ${column} ${earlier}`
+  );
+  if (column === "description") {
+    await adapter.executeQuery(`UPDATE ${keys} SET description = 'kept'`);
+  }
+}
+
+/** The type `api_keys.description` has now, and the earlier key's row. */
+export async function earlierKey(
+  adapter: DrizzleAdapter
+): Promise<{ type: string | undefined; row: Record<string, unknown> }> {
+  const live = await introspectLiveSnapshot(
+    adapter.getDrizzle(),
+    adapter.dialect,
+    ["api_keys"]
+  );
+  const [row] = await adapter.executeQuery<Record<string, unknown>>(
+    `SELECT * FROM ${quoted(adapter, "api_keys")} WHERE id = 'earlier-key'`
+  );
+  return {
+    type: live.tables[0].columns.find(c => c.name === "description")?.type,
+    row,
+  };
+}
+
 /** The core changes the schema ledger records, so a start that made none is told apart. */
 export async function coreChangesRecorded(
   adapter: DrizzleAdapter

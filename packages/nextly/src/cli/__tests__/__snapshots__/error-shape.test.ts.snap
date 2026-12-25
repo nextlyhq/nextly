@@ -1066,7 +1066,7 @@ exports[`each code, as a command ends with it > CORE_TABLES_NOT_CREATED 1`] = `
 
 exports[`each code, as a command ends with it > CORE_TABLES_NOT_RECONCILED 1`] = `
 "✗ Nextly's own tables could not be brought up to date, so nothing was synced.
-  Why:  Must be owner of table api_keys. Still missing: nextly_recent_items, api_keys.for_agent.
+  Why:  Must be owner of table api_keys. Not up to date: nextly_recent_items; api_keys.for_agent.
   Next: Fix the cause, then run \`nextly db:sync\` again. The database user needs the right to create and alter tables.
   Docs: https://nextlyhq.com/docs/cli/errors/core-tables-not-reconciled  (CORE_TABLES_NOT_RECONCILED)"
 `;

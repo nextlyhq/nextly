@@ -169,7 +169,8 @@ export interface FreshPushOptions {
    * Leave the drops of the site's own tables and their indexes out of the plan without a warning.
    * SQLite's introspection cannot be scoped, so a push of the core tables alone plans to drop
    * every collection's, Single's and field group's. Unset, each is blocked with a warning, as a
-   * drop of any other table outside the pushed schema is either way.
+   * drop of any other table outside the pushed schema is either way; `nextly migrate` leaves it
+   * unset, so its warnings stay, one for a leftover `dc_` table nobody registers included.
    */
   ignoreSiteTables?: boolean;
 }

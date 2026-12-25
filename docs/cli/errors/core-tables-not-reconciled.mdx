@@ -7,9 +7,9 @@ description: "The database's existing core tables could not be brought up to dat
 
 The database's existing core tables could not be brought up to date before the sync.
 
-Core tables are the ones Nextly keeps for itself, and a new version can add tables and columns to them. Before it syncs your schema, `nextly db:sync` adds the ones an existing database lacks, on PostgreSQL, MySQL and SQLite. Some are still missing afterwards, so nothing of your schema was synced. The Why line gives the reason and names each missing table and column.
+Core tables are the ones Nextly keeps for itself, and a new version can add tables and columns to them. Before it syncs your schema, `nextly db:sync` adds the ones an existing database lacks, on PostgreSQL, MySQL and SQLite. Where this version changes a column's type or makes it required, it makes that change too. The database refused some of it, so nothing of your schema was synced. The Why line gives the reason and names each table and column.
 
-The usual reason is a database user that may read and write rows but not change tables. Until the columns are there, features that use them fail. Background jobs may be one.
+The usual reason is a database user that may read and write rows but not change tables. Another is a column that becomes required while some of its rows have no value. Until the columns are there, features that use them fail. Background jobs may be one.
 
 ## Fix
 
@@ -22,7 +22,7 @@ A development start adds the same tables and columns, and warns with the same re
 
 ```text
 ✗ Nextly's own tables could not be brought up to date, so nothing was synced.
-  Why:  Must be owner of table api_keys. Still missing: nextly_recent_items, api_keys.for_agent.
+  Why:  Must be owner of table api_keys. Not up to date: nextly_recent_items; api_keys.for_agent.
   Next: Fix the cause, then run `nextly db:sync` again. The database user needs the right to create and alter tables.
   Docs: https://nextlyhq.com/docs/cli/errors/core-tables-not-reconciled  (CORE_TABLES_NOT_RECONCILED)
 ```

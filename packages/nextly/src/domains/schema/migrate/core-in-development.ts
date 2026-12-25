@@ -36,7 +36,11 @@ import type { EntityContributionSource } from "../extension/entity-contributions
 import { readKeptPluginElements } from "../ownership/recorded-plugins";
 import { introspectLiveColumns } from "../pipeline/diff/introspect-live";
 
-import { pushCore, reconcileCore } from "./core-reconcile";
+import {
+  columnChangesBetween,
+  pushCore,
+  reconcileCore,
+} from "./core-reconcile";
 
 /** What bringing the tables up to date did. */
 export interface CoreUpdate {
@@ -53,8 +57,9 @@ interface UpdateLogger {
 }
 
 /**
- * Compare the core tables with what this version declares, by table and column name. One catalog
- * read of columns: cheap enough for every development start.
+ * Compare the core tables with what this version declares: each table and column by name, and each
+ * column's type and whether it is required, as the reconcile judges them. One catalog read of
+ * columns: cheap enough for every development start.
  */
 export async function readMissingCore(
   adapter: DrizzleAdapter
@@ -71,6 +76,11 @@ export async function readMissingCore(
   return {
     tables: findMissingCoreTables(live, desired),
     columns: findCoreSchemaDrift(live, desired),
+    changes: await columnChangesBetween(
+      { db: adapter.getDrizzle(), dialect: adapter.dialect },
+      live,
+      desired
+    ),
   };
 }
 
@@ -198,5 +208,6 @@ function withoutThose(all: MissingCore, rest: MissingCore): MissingCore {
       );
       return gone.length === 0 ? [] : [{ table, missingColumns: gone }];
     }),
+    changes: [],
   };
 }
