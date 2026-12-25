@@ -36,3 +36,4 @@
 - On a phone, the account menu, Help and the Inbox open inside the screen.
 - The environment label's button names the details it opens, for screen readers.
 - On a very short window, the account button's focus ring shows whole when the keyboard reaches it.
+- The dashboard's cards no longer move down as **Set up your project** loads for the first time.

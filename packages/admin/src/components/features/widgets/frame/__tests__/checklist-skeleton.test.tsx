@@ -1,18 +1,21 @@
 /**
  * The setup card loading as the checklist it is: the checklist's own bar and
- * step lines, four unless told otherwise, rather than a list's rows, which
- * are taller than four steps and shrank the card when its steps arrived.
+ * step lines, one for each step a project is usually offered, so the cards
+ * under it stay where they are when its steps arrive. How tall the lines
+ * stand is the browser's to say (`e2e/tests/loading-frame.spec`).
  */
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { CardSkeleton } from "../states";
 
 describe("a checklist card's loading state", () => {
-  it("draws the checklist's own step lines, four by default", () => {
+  it("draws a line for each step a project is usually offered", () => {
     const { container } = render(<CardSkeleton shape="checklist" />);
     const steps = container.querySelectorAll("ol > li");
-    expect(steps).toHaveLength(4);
+    // The account, email, a style, the team, a collection, an entry and the
+    // Singles: storage and sample content are not offered on every project.
+    expect(steps).toHaveLength(7);
     // Each a checklist step, drawn by the checklist's own line.
     for (const step of steps) {
       expect(step.getAttribute("data-status")).toBe("open");
@@ -21,9 +24,15 @@ describe("a checklist card's loading state", () => {
     expect(container.querySelector('[data-shape="checklist"]')).not.toBeNull();
   });
 
-  it("draws as many steps as it is told", () => {
-    const { container } = render(<CardSkeleton shape="checklist" rows={5} />);
-    expect(container.querySelectorAll("ol > li")).toHaveLength(5);
+  it("holds the room of the email step's hint and buttons, unseen", () => {
+    const { container } = render(<CardSkeleton shape="checklist" />);
+    const email = container.querySelectorAll("ol > li")[1];
+    const words = screen.getByText(/^Settings → Email, with a test send \(/);
+    const button = screen.getByText("Open email settings");
+    for (const held of [words, button]) {
+      expect(email).toContainElement(held);
+      expect(held.closest(".invisible")).not.toBeNull();
+    }
   });
 
   it("is hidden from assistive technology but says it is loading", () => {
