@@ -162,6 +162,13 @@ function onlyDocument(stdout: string): Record<string, unknown> {
 const linesOf = (text: string): string[] =>
   text.split("\n").filter(line => line !== "");
 
+/**
+ * Where the line saying `text` stands among a run's lines. Matched within the line, because the
+ * run's logger marks each line it says (`ℹ `) where the output is text.
+ */
+const lineSaying = (lines: string[], text: string): number =>
+  lines.findIndex(line => line.includes(text));
+
 describe("nextly upgrade and the coding tools", () => {
   it("brings their entries up to date once the packages moved, then names the next step, last", async () => {
     const run = await runProgram(["upgrade"]);
@@ -173,14 +180,13 @@ describe("nextly upgrade and the coding tools", () => {
       { dryRun: false, after: "upgrade" },
     ]);
     const lines = linesOf(run.stdout);
-    const moved = lines.indexOf("Every Nextly package is at 1.1.0.");
-    const refreshed = lines.indexOf(REFRESHED_LINE);
+    const moved = lineSaying(lines, "Every Nextly package is at 1.1.0.");
+    const refreshed = lineSaying(lines, REFRESHED_LINE);
     expect(moved).toBeGreaterThanOrEqual(0);
     expect(refreshed).toBeGreaterThan(moved);
-    expect(lines[lines.length - 1]).toMatch(
-      new RegExp(`^${escaped(NEXT_LINE_START)}`)
-    );
-    expect(lines.filter(line => line.startsWith(NEXT_LINE_START))).toHaveLength(
+    // Named once, and last: after the refresh's lines, not by the package work before them.
+    expect(lines[lines.length - 1]).toContain(NEXT_LINE_START);
+    expect(lines.filter(line => line.includes(NEXT_LINE_START))).toHaveLength(
       1
     );
   });
@@ -246,8 +252,3 @@ describe("nextly upgrade and the coding tools", () => {
     expect(tools.calls).toEqual([]);
   });
 });
-
-/** `text` with every character a pattern reads specially escaped. */
-function escaped(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
