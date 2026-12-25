@@ -24,15 +24,22 @@ function setup(options: { transactionOpen?: () => boolean } = {}) {
   const memory = createMemoryLimitStore({ clock: () => now });
   // A store the test can make stop answering, as a database can.
   const answering = { yes: true };
+  // What happens elsewhere once, between a read's answer and the caller's
+  // next step.
+  const meanwhile: { run?: () => Promise<void> } = {};
   const store: LimitStore = {
     shared: memory.shared,
     update: (keys, apply) => {
       if (!answering.yes) throw limitStoreUnavailable("unreachable");
       return memory.update(keys, apply);
     },
-    read: keys => {
+    read: async keys => {
       if (!answering.yes) throw limitStoreUnavailable("unreachable");
-      return memory.read(keys);
+      const read = await memory.read(keys);
+      const run = meanwhile.run;
+      delete meanwhile.run;
+      await run?.();
+      return read;
     },
     sweep: () => memory.sweep(),
   };
@@ -49,6 +56,7 @@ function setup(options: { transactionOpen?: () => boolean } = {}) {
   return {
     deps,
     answering,
+    meanwhile,
     limits: createPluginSuperAdminEmailLimits(deps),
     now: () => now,
     advance: (ms: number) => {
@@ -245,6 +253,31 @@ describe("how often a plugin may email the owners", () => {
     expect(
       (await limits.reserve("@acme/ai", "changed", 3, "generation-7")).status
     ).toBe("admitted");
+  });
+
+  it("refuses a key sent while a call stood between asking and counting, and gives back what it took", async () => {
+    const { limits, meanwhile, advance, now } = setup();
+    vi.useFakeTimers({ toFake: ["Date"], now: now() });
+    // The call is told the key was not sent, and stands still. Another sends
+    // it, and its 10 minutes' hold ends before the first goes on.
+    meanwhile.run = async () => {
+      await limits.reserve("@acme/ai", "changed", 3, "generation-7");
+      await limits.sent("@acme/ai", "changed", "generation-7");
+      advance(11 * 60_000);
+      vi.setSystemTime(now());
+    };
+    const late = await limits.reserve("@acme/ai", "changed", 3, "generation-7");
+    expect(late.status === "refused" && late.refusedBy).toEqual(["dedupe"]);
+    // Only the one that was sent is counted: two of the event's three are left.
+    for (const [key, status] of [
+      ["generation-8", "admitted"],
+      ["generation-9", "admitted"],
+      ["generation-10", "refused"],
+    ] as const) {
+      expect((await limits.reserve("@acme/ai", "changed", 3, key)).status).toBe(
+        status
+      );
+    }
   });
 
   it("answers unavailable where it cannot read whether the key was sent", async () => {
