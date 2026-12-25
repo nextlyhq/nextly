@@ -52,7 +52,7 @@ export async function recordLaunchingPackageManager(
   const devEngines = manifest.devEngines as Record<string, unknown> | undefined;
   if (manifest.packageManager !== undefined) return null;
   if (devEngines?.packageManager !== undefined) return null;
-  if (await findWorkspaceRoot(cwd)) return null;
+  if (await findWorkspaceRoot(cwd, installer)) return null;
 
   // Read last, once nothing above rules the field out: the selected
   // manager's version costs a process.

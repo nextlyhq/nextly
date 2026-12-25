@@ -19,6 +19,7 @@ import {
   CONFIG_TOOLING_DEV_DEPENDENCIES,
   FORM_BUILDER_PACKAGES,
   hostingDependencies,
+  NATIVE_BUILD_DEPENDENCIES,
   projectUsesFormBuilder,
 } from "../utils/template";
 
@@ -181,17 +182,7 @@ export async function installDependencies(
     // yalc file: links cause Turbopack to resolve conditional dynamic imports.
     // A plugin scaffold imports @nextlyhq/plugin-sdk directly, so it is linked
     // too; otherwise the local packages would run against the published SDK.
-    const yalcPackages = [
-      ...new Set([
-        "nextly",
-        "@nextlyhq/admin",
-        "@nextlyhq/ui",
-        "@nextlyhq/adapter-drizzle",
-        ...ALL_ADAPTER_PACKAGES,
-        ...pluginPackages,
-        ...(projectType === "plugin" ? ["@nextlyhq/plugin-sdk"] : []),
-      ]),
-    ];
+    const yalcPackages = freshYalcPackages(projectType);
 
     // Step 1: Install non-@nextlyhq packages
     await execa(pm, ["install"], { cwd });
@@ -210,6 +201,79 @@ export async function installDependencies(
   // A fresh scaffold's settings are written whole by the template, so there
   // is nothing in the project's own files to report.
   return [];
+}
+
+/**
+ * The packages a new project takes from the local yalc store: Nextly's own,
+ * every adapter (yalc file: links cause Turbopack to resolve conditional
+ * dynamic imports), the template's plugins, and the plugin SDK for a plugin
+ * scaffold, which imports it directly.
+ */
+function freshYalcPackages(projectType: ProjectType | undefined): string[] {
+  return [
+    ...new Set([
+      "nextly",
+      "@nextlyhq/admin",
+      "@nextlyhq/ui",
+      "@nextlyhq/adapter-drizzle",
+      ...ALL_ADAPTER_PACKAGES,
+      ...templatePluginPackages(projectType),
+      ...(projectType === "plugin" ? ["@nextlyhq/plugin-sdk"] : []),
+    ]),
+  ];
+}
+
+/**
+ * A new project that joined the workspace it sits inside: its native builds
+ * approved in the workspace's settings, in the form its manager and that
+ * manager's version read (the root's workspace file or package.json, as for
+ * an existing member app), then the workspace installed from its root, which
+ * installs and links the project with the rest. Its own folder holds no
+ * workspace file, so an install there would run without the root's settings.
+ * Returns what changed in the root's settings, for the caller to show.
+ */
+export async function installFromWorkspaceRoot(
+  appDir: string,
+  root: string,
+  pm: PackageManager,
+  /** Where Nextly's packages come from; a yalc source adds them in the project, between two root installs. */
+  source: NextlySource,
+  projectType: ProjectType | undefined
+): Promise<string[]> {
+  // At the root explicitly: the install below runs there, and only its
+  // settings decide which builds it allows.
+  // The scaffold's whole set, as its own workspace file would have listed
+  // them: its template brings `unrs-resolver` with its ESLint setup too, and
+  // pnpm 11 refuses an install while one is unapproved.
+  const notes = await approveNativeBuilds(
+    root,
+    pm,
+    pm === "pnpm" ? await readPnpmVersion(root) : undefined,
+    NATIVE_BUILD_DEPENDENCIES
+  );
+  // Recursive for pnpm, so a root whose `recursiveInstall` is off still
+  // installs the member it just took in; npm and Bun install every member.
+  const rootInstall = pm === "pnpm" ? ["install", "--recursive"] : ["install"];
+  try {
+    await execa(pm, rootInstall, { cwd: root });
+    // A yalc source's package.json leaves Nextly's packages out, as a fresh
+    // scaffold's does: they are added from the local store in the project,
+    // then the root installs again to resolve what they bring.
+    if (source.kind === "yalc") {
+      for (const pkg of freshYalcPackages(projectType)) {
+        await execa("yalc", ["add", pkg], { cwd: appDir });
+      }
+      await execa(pm, rootInstall, { cwd: root });
+    }
+  } catch (error) {
+    // The approvals were written before the install, so a failed one says
+    // what changed in the root as well as why it stopped.
+    if (notes.length === 0) throw error;
+    throw new Error(`${(error as Error).message}\n\n${notes.join("\n")}`, {
+      cause: error,
+    });
+  }
+  return notes;
 }
 
 /**

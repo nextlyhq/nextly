@@ -86,6 +86,7 @@ interface CliOptions {
   agents?: string;
   agentRules?: string;
   packageManager?: string;
+  joinWorkspace?: boolean;
   // Set only when --git or --no-git is typed, as both are defined.
   git?: boolean;
   template?: string;
@@ -555,6 +556,10 @@ export function buildProgram(deps: ProgramDeps = {}): Command {
       `Package manager to install and run the project with (${list(PLAN_PACKAGE_MANAGERS)})`
     )
     .option(
+      "--join-workspace",
+      "Inside a workspace, add the new project to its list and install from its root, without asking"
+    )
+    .option(
       "--git",
       "Make a git repository with a first commit (the default outside one)"
     )
@@ -680,6 +685,7 @@ Exit codes: 0 made (or a dry run found nothing wrong) · 1 could not run
             databaseUrl !== undefined && !run.databaseUrlFromStdin,
           commandArguments: args,
           packageManager: run.answers.packageManager,
+          joinWorkspace: options.joinWorkspace,
           // The answer given, if any: left out, a new project outside a
           // repository gets one, and a run where git is missing says so.
           git: run.answers.git,

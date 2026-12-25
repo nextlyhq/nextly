@@ -61,11 +61,17 @@ import { findWorkspaceRoot } from "../utils/workspace";
 export async function approveNativeBuilds(
   cwd: string,
   packageManager: PackageManager,
-  pnpmVersion: string | undefined
+  pnpmVersion: string | undefined,
+  /**
+   * The packages to approve: Nextly's own by default, as an app that already
+   * exists brings only those; a new project's whole scaffold set where the
+   * project's own workspace file, which would have listed them, is not written.
+   */
+  packages: readonly string[] = NEXTLY_NATIVE_BUILD_DEPENDENCIES
 ): Promise<string[]> {
-  if (packageManager === "bun") return approveForBun(cwd);
+  if (packageManager === "bun") return approveForBun(cwd, packages);
   if (packageManager !== "pnpm") return [];
-  return approveForPnpm(cwd, parseVersion(pnpmVersion));
+  return approveForPnpm(cwd, parseVersion(pnpmVersion), packages);
 }
 
 interface Version {
@@ -85,9 +91,12 @@ const atLeast = (version: Version, major: number, minor: number): boolean =>
 
 const WORKSPACE_FILE = "pnpm-workspace.yaml";
 
-async function approveForBun(cwd: string): Promise<string[]> {
-  const root = (await findWorkspaceRoot(cwd))?.dir ?? cwd;
-  return approveInPackageJson(root, ["trustedDependencies"], {
+async function approveForBun(
+  cwd: string,
+  packages: readonly string[]
+): Promise<string[]> {
+  const root = (await findWorkspaceRoot(cwd, "bun"))?.dir ?? cwd;
+  return approveInPackageJson(root, ["trustedDependencies"], packages, {
     onlyIfListed: true,
     why: WHY.bun,
   });
@@ -95,20 +104,26 @@ async function approveForBun(cwd: string): Promise<string[]> {
 
 async function approveForPnpm(
   cwd: string,
-  version: Version | undefined
+  version: Version | undefined,
+  packages: readonly string[]
 ): Promise<string[]> {
   if (version && !atLeast(version, 10, 0)) return [];
   // pnpm reads the nearest workspace file, so one in the app's own folder
   // makes the app its own root; otherwise the workspace that lists it is.
   const root = (await fs.pathExists(path.join(cwd, WORKSPACE_FILE)))
     ? cwd
-    : ((await findWorkspaceRoot(cwd))?.dir ?? cwd);
+    : ((await findWorkspaceRoot(cwd, "pnpm"))?.dir ?? cwd);
   if (version && !atLeast(version, 10, 6)) {
-    return approveInPackageJson(root, ["pnpm", "onlyBuiltDependencies"], {
-      why: WHY.pnpm,
-    });
+    return approveInPackageJson(
+      root,
+      ["pnpm", "onlyBuiltDependencies"],
+      packages,
+      {
+        why: WHY.pnpm,
+      }
+    );
   }
-  return approveInWorkspaceFile(root, formsFor(version));
+  return approveInWorkspaceFile(root, formsFor(version), packages);
 }
 
 /** Which of the workspace file's approval forms the app's pnpm reads. */
@@ -130,7 +145,8 @@ function formsFor(version: Version | undefined): Forms {
 
 async function approveInWorkspaceFile(
   root: string,
-  forms: Forms
+  forms: Forms,
+  packages: readonly string[]
 ): Promise<string[]> {
   const file = path.join(root, WORKSPACE_FILE);
   const doc = parseDocument(
@@ -139,7 +155,7 @@ async function approveInWorkspaceFile(
 
   const approved: string[] = [];
   const kept: string[] = [];
-  for (const dep of NEXTLY_NATIVE_BUILD_DEPENDENCIES) {
+  for (const dep of packages) {
     const decision = appDecision(doc, dep, forms);
     if (decision === undefined) {
       approve(doc, dep, forms);
@@ -285,6 +301,7 @@ function hasListAt(pkg: JsonObject, listPath: readonly string[]): boolean {
 async function approveInPackageJson(
   root: string,
   listPath: readonly [string, ...string[]],
+  packages: readonly string[],
   { onlyIfListed = false, why }: { onlyIfListed?: boolean; why: string }
 ): Promise<string[]> {
   const file = path.join(root, "package.json");
@@ -294,7 +311,7 @@ async function approveInPackageJson(
     return [];
   }
 
-  const missing = appendMissing(pkg, listPath);
+  const missing = appendMissing(pkg, listPath, packages);
   if (missing.length === 0) return [];
 
   // Keep the file's own indentation, so the diff is only the added names.
@@ -310,14 +327,15 @@ async function approveInPackageJson(
  */
 function appendMissing(
   pkg: JsonObject,
-  listPath: readonly [string, ...string[]]
+  listPath: readonly [string, ...string[]],
+  packages: readonly string[]
 ): string[] {
   const parent = objectAt(pkg, listPath.slice(0, -1));
   const listKey = listPath[listPath.length - 1];
   const current = parent[listKey];
   const listed: unknown[] = Array.isArray(current) ? current : [];
   const names = listed.map(String);
-  const missing = NEXTLY_NATIVE_BUILD_DEPENDENCIES.filter(
+  const missing = packages.filter(
     dep => !names.some(name => name === dep || name.startsWith(`${dep}@`))
   );
   if (missing.length > 0) parent[listKey] = [...listed, ...missing];

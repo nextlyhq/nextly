@@ -2,14 +2,16 @@ import path from "path";
 
 import fs from "fs-extra";
 
-import { PACKAGE_MANAGERS } from "../lib/choices";
 import type { PackageManager, ProjectInfo } from "../types";
 
-import { detectPmFromUserAgent } from "./detect-pm-from-user-agent";
+import { launchingManager } from "./detect-pm-from-user-agent";
 import {
+  declaredAppPackageManager,
+  findEnclosingWorkspace,
   findWorkspaceRoot,
   lockfileManager,
   lockfileManagers,
+  type EnclosingWorkspace,
 } from "./workspace";
 
 /**
@@ -28,19 +30,30 @@ import {
 export async function detectPackageManager(
   cwd: string
 ): Promise<PackageManager> {
-  return (await lockfileManager(cwd)) ?? launcher();
+  return (await lockfileManager(cwd)) ?? launchingManager();
 }
 
 /**
  * The manager a new project in `targetDir` installs with, read before
- * anything is written there: as {@link detectPackageManager} reads it, or,
- * for a folder to be emptied first, the launcher, since no lockfile is left.
+ * anything is written there, the one answer the plan, a dry run and the
+ * scaffold all give: the manager of a workspace it sits inside
+ * ({@link workspaceManager}), whichever command started this one; otherwise
+ * as {@link detectPackageManager} reads it, or, for a folder to be emptied
+ * first, the launcher, since no lockfile is left. A workspace that cannot be
+ * read is no workspace here, as it is to the scaffold.
  */
 export async function newProjectPackageManager(
   targetDir: string,
   options: { emptied: boolean }
 ): Promise<PackageManager> {
-  return options.emptied ? launcher() : detectPackageManager(targetDir);
+  const workspace = await findEnclosingWorkspace(targetDir).catch(
+    () => undefined
+  );
+  const fromWorkspace = workspace
+    ? await workspaceManager(workspace).catch(() => undefined)
+    : undefined;
+  if (fromWorkspace) return fromWorkspace;
+  return options.emptied ? launchingManager() : detectPackageManager(targetDir);
 }
 
 /**
@@ -53,7 +66,7 @@ export async function newProjectPackageManager(
 export async function detectAppPackageManager(
   cwd: string
 ): Promise<PackageManager> {
-  return (await installedAppPackageManager(cwd)) ?? launcher();
+  return (await installedAppPackageManager(cwd)) ?? launchingManager();
 }
 
 /**
@@ -126,36 +139,21 @@ export async function packageManagerSignals(
 }
 
 /**
- * The manager an existing app's package.json declares, by `packageManager`
- * or by `devEngines.packageManager`, which Corepack enforces: installing with
- * another fails part-way. Undefined when it declares none.
+ * The manager that runs the workspace a new project sits inside: its root's
+ * lockfile, then its `packageManager` or `devEngines` declaration, then pnpm
+ * for a `pnpm-workspace.yaml`; undefined for a `workspaces` list nothing else
+ * names, which npm, Bun and Yarn all read. Whichever command started this
+ * one, as for an app that already exists (see {@link detectAppPackageManager}).
  */
-async function declaredAppPackageManager(
-  cwd: string
+export async function workspaceManager(
+  workspace: EnclosingWorkspace
 ): Promise<PackageManager | undefined> {
-  let manifest: {
-    packageManager?: unknown;
-    devEngines?: { packageManager?: unknown };
-  };
-  try {
-    manifest = await fs.readJson(path.join(cwd, "package.json"));
-  } catch {
-    return undefined;
-  }
-  const declared = manifest.devEngines?.packageManager;
-  const name =
-    typeof manifest.packageManager === "string"
-      ? manifest.packageManager.split("@")[0]
-      : (
-          (Array.isArray(declared) ? declared[0] : declared) as
-            | { name?: unknown }
-            | undefined
-        )?.name;
-  return PACKAGE_MANAGERS.find(manager => manager === name);
+  return (
+    (await lockfileManager(workspace.dir)) ??
+    (await declaredAppPackageManager(workspace.dir)) ??
+    (workspace.file === "pnpm-workspace.yaml" ? "pnpm" : undefined)
+  );
 }
-
-const launcher = (): PackageManager =>
-  detectPmFromUserAgent(process.env.npm_config_user_agent) ?? "npm";
 
 /**
  * Detect project configuration and validate Next.js setup.
