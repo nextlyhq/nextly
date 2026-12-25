@@ -1,6 +1,6 @@
 # @nextlyhq/eslint-plugin
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.4
 
 ### Patch Changes
 

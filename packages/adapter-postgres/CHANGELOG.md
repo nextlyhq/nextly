@@ -1,6 +1,6 @@
 # @nextlyhq/adapter-postgres
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.4
 
 ### Patch Changes
 
@@ -13,7 +13,7 @@
   For plugin authors: `ctx.notify.superAdmins` answers `unavailable`, not `skipped` as a `duplicate`, while another call with the same `dedupeKey` is still sending; ask again later with the same key.
 
 - Updated dependencies [[`88a1014`](https://github.com/nextlyhq/nextly/commit/88a1014d3575a6b2158ff21b1224377099d7a01f), [`b88ab07`](https://github.com/nextlyhq/nextly/commit/b88ab0772035d58d23192158ec53cd06fd382889), [`347f1a9`](https://github.com/nextlyhq/nextly/commit/347f1a93382a0bcaa004894f70190aba1f9071dc)]:
-  - @nextlyhq/adapter-drizzle@0.0.2-alpha.107
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106.4
 
 ## 0.0.2-alpha.106.3
 
