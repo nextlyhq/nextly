@@ -23,6 +23,21 @@
  * whole) leaves the section saying it couldn't check, and the server still
  * says afterwards what went live without its parts.
  *
+ * Where the chosen parts put blocks live, it also names the shared styles
+ * those blocks draw with whose design changes aren't published, and the new
+ * variables they need, which go with them (`stylesChosen`), with
+ * "Publish design changes too" ticked at first, as in the question asked
+ * before the editor's own Publish (`publish-offer`): without them the blocks
+ * go live unstyled. The blocks are the ones the readiness check reads for
+ * the fields and languages chosen (its answer's `documents`), asked again
+ * whenever the parts chosen change. A check that cannot be made says
+ * nothing and publishes as chosen.
+ *
+ * On Confirm every check is made before anything is published: the parts
+ * asked about again, and a style answer the author has not seen drawn
+ * first. Then the design changes chosen go live, then the components, in
+ * the order the editor's own Publish uses (`publishWithPage`).
+ *
  * @module admin/publish-offer-section
  */
 import {
@@ -51,15 +66,19 @@ import type {
   UnpublishedDependency,
 } from "../publish-readiness-contract";
 
+import type { DesignChangeItem } from "./editor/design/design-changes";
 import { useSavedPageLayoutAsk } from "./page-layout";
+import { askPageStyles, type PageStyleChanges } from "./page-style-question";
 import {
   consequenceFor,
   DependencyRows,
   keyOf,
   listedOrder,
-  publishChosen,
-  reportLeftUnpublished,
+  publishWithPage,
   requestReadiness,
+  STYLE_PART_WORDS,
+  StylePart,
+  stylesChosen,
   withheldParts,
   type PublishSubject,
 } from "./publish-offer-parts";
@@ -75,6 +94,8 @@ export interface StorableField {
 export interface OfferSectionSource {
   /** The blocks fields a stored read can name. */
   readonly fields: () => readonly StorableField[];
+  /** The document's form, by which the design changes are found. */
+  readonly form: object;
   /** The Layout the page names, or null. */
   readonly layout: string | null;
   /** Whether the page is drawn inside the site's default Layout instead. */
@@ -334,6 +355,26 @@ function stopIfCalledOff(
 }
 
 /**
+ * What a confirmed publish puts live beside the chosen parts, once the
+ * parts' checks have passed: nothing is published until every check has.
+ */
+interface Planned {
+  /** The answer the publish acts on; null where none was had or asked. */
+  readonly readiness: PublishReadinessResponse | null;
+  /** The parts chosen to go too. */
+  readonly parts: readonly UnpublishedDependency[];
+  /** Throws where the publish was called off since the checks. */
+  readonly stillOn: () => void;
+}
+
+/** Nothing to publish beside the chosen parts, and nothing to call off. */
+const NOTHING_PLANNED: Planned = {
+  readiness: null,
+  parts: [],
+  stillOn: () => undefined,
+};
+
+/**
  * Before the parts go live: parts the author never saw an answer about are
  * asked about first, and drawn, with nothing published while any is
  * missing. An answer that could not be had publishes as chosen, as the
@@ -342,27 +383,33 @@ function stopIfCalledOff(
 async function confirmFirstSeen(
   context: ConfirmContext,
   request: PublishReadinessStoredRequest,
-  key: string
-): Promise<void> {
+  confirmed: { key: string; signal: AbortSignal }
+): Promise<Planned> {
+  const { key, signal } = confirmed;
   const found = await answerTo(request);
   context.draw(key, found);
   // Parts not live, or missing: either is put to the author first.
   if (found.status === "found" && !allLive(found.readiness)) {
     throw new DOMException("Check what goes live with it.", "AbortError");
   }
+  return {
+    readiness: found.status === "found" ? found.readiness : null,
+    parts: [],
+    stillOn: () => stopIfCalledOff(context, key, signal),
+  };
 }
 
 /**
  * Asked again on Confirm, since what is stored may have changed since it was
  * drawn: a change, or an answer that cannot be had, is put to the author
- * before anything goes live; otherwise the parts chosen are published.
+ * before anything goes live; otherwise the parts chosen are planned.
  */
 async function confirmDrawn(
   context: ConfirmContext,
   confirmed: { key: string; choice: Chosen; signal: AbortSignal },
   request: PublishReadinessStoredRequest,
   before: PublishReadinessResponse
-): Promise<void> {
+): Promise<Planned> {
   const { key, choice, signal } = confirmed;
   const again = await answerTo(request);
   stopIfCalledOff(context, key, signal);
@@ -379,19 +426,19 @@ async function confirmDrawn(
     throw new DOMException("What goes live with it changed.", "AbortError");
   }
   // The choice the author confirmed, not one made since for other parts.
-  const parts = chosenParts(now, choice);
-  if (parts.length === 0) return;
-  stopIfCalledOff(context, key, signal);
-  const result = await publishChosen(parts, signal);
-  reportLeftUnpublished(result, now, context.source.current.subject);
+  return {
+    readiness: now,
+    parts: chosenParts(now, choice),
+    stillOn: () => stopIfCalledOff(context, key, signal),
+  };
 }
 
-/** The step run on Confirm, with the parts as sent. */
+/** The parts' checks run on Confirm, with the parts as sent. */
 async function confirmOffer(
   context: ConfirmContext,
   sent: PublishPartsChosen,
   signal: AbortSignal
-): Promise<void> {
+): Promise<Planned> {
   const choice = context.choice.current;
   // An answer still on its way when the author confirmed was never seen:
   // what it finds is shown, and asks for another confirm.
@@ -402,15 +449,15 @@ async function confirmOffer(
     context.document,
     sent
   );
-  if (request === null) return;
+  if (request === null) return NOTHING_PLANNED;
   const key = JSON.stringify(request);
   // Waited for while it is on its way: the Confirm is held meanwhile.
   const asked = context.asked.current;
   const before = asked?.key === key ? await asked.answer : null;
   if (before === null || !sawAnswer) {
-    return confirmFirstSeen(context, request, key);
+    return confirmFirstSeen(context, request, { key, signal });
   }
-  if (before.status !== "found") return;
+  if (before.status !== "found") return NOTHING_PLANNED;
   return confirmDrawn(
     context,
     { key, choice, signal },
@@ -528,6 +575,210 @@ function FoundSection({
   );
 }
 
+/**
+ * The design changes on the styles an answer's documents draw with, and the
+ * documents they were read for (`documentsRead`).
+ */
+type StyleAnswer =
+  | { readonly status: "asking"; readonly read: string }
+  | {
+      readonly status: "done";
+      readonly read: string;
+      readonly styles: PageStyleChanges | null;
+    };
+
+/** The documents a readiness answer read, as one key: what a style answer is for. */
+function documentsRead(readiness: PublishReadinessResponse): string {
+  return JSON.stringify(readiness.documents ?? []);
+}
+
+/**
+ * The design changes on the styles the documents `read` names draw with:
+ * none, with nothing asked, where the chosen parts put no blocks live.
+ */
+function stylesOf(
+  form: object,
+  read: string
+): Promise<PageStyleChanges | null> {
+  const documents = JSON.parse(read) as unknown[];
+  return documents.length === 0
+    ? Promise.resolve(null)
+    : askPageStyles(form, () => documents);
+}
+
+/**
+ * The style answer for the documents the readiness answer drawn read, asked
+ * again whenever they change, and the answer on its way, for a Confirm
+ * pressed before it is drawn.
+ */
+function useStyleAnswer(
+  form: object,
+  readiness: PublishReadinessResponse | null
+): {
+  shown: StyleAnswer | null;
+  pending: RefObject<{
+    readonly read: string;
+    readonly answer: Promise<PageStyleChanges | null>;
+  } | null>;
+  draw: (read: string, styles: PageStyleChanges | null) => void;
+} {
+  const read = readiness === null ? null : documentsRead(readiness);
+  const [shown, setShown] = useState<StyleAnswer | null>(null);
+  const pending = useRef<{
+    readonly read: string;
+    readonly answer: Promise<PageStyleChanges | null>;
+  } | null>(null);
+  useEffect(() => {
+    if (read === null) return undefined;
+    let current = true;
+    const answer = stylesOf(form, read);
+    pending.current = { read, answer };
+    setShown({ status: "asking", read });
+    void answer.then(styles => {
+      if (current) setShown({ status: "done", read, styles });
+    });
+    return () => {
+      current = false;
+    };
+  }, [form, read]);
+  const draw = useCallback(
+    (drawnRead: string, styles: PageStyleChanges | null) => {
+      pending.current = { read: drawnRead, answer: Promise.resolve(styles) };
+      setShown({ status: "done", read: drawnRead, styles });
+    },
+    []
+  );
+  return { shown: shown?.read === read ? shown : null, pending, draw };
+}
+
+/** The design changes Confirm publishes, with what they were read as. */
+interface ChosenStyles {
+  readonly changes: PageStyleChanges | null;
+  readonly items: readonly DesignChangeItem[];
+}
+
+const NO_STYLES: ChosenStyles = { changes: null, items: [] };
+
+/**
+ * On Confirm, before anything is published: the design changes chosen for
+ * the documents `readiness` read. An answer the author never saw for them is
+ * drawn first, with nothing published, when it names any.
+ */
+async function confirmStyles(
+  style: {
+    readonly form: object;
+    readonly shown: StyleAnswer | null;
+    readonly pending: {
+      readonly read: string;
+      readonly answer: Promise<PageStyleChanges | null>;
+    } | null;
+    readonly draw: (read: string, styles: PageStyleChanges | null) => void;
+    readonly publishToo: boolean;
+  },
+  readiness: PublishReadinessResponse | null
+): Promise<ChosenStyles> {
+  if (readiness === null) return NO_STYLES;
+  const read = documentsRead(readiness);
+  const { shown } = style;
+  if (shown?.status === "done" && shown.read === read) {
+    return {
+      changes: shown.styles,
+      items: stylesChosen(shown.styles, style.publishToo),
+    };
+  }
+  const styles = await (style.pending?.read === read
+    ? style.pending.answer
+    : stylesOf(style.form, read));
+  style.draw(read, styles);
+  if (styles !== null) {
+    throw new DOMException("Check what goes live with it.", "AbortError");
+  }
+  return NO_STYLES;
+}
+
+/**
+ * The shared styles' part of the section: the answer drawn, whether its
+ * design changes go too (ticked at first, and again for each new answer),
+ * and the check Confirm makes for them.
+ */
+function useStyleChoice(
+  form: object,
+  readiness: PublishReadinessResponse | null
+): {
+  styles: PageStyleChanges | null;
+  publishToo: boolean;
+  setPublishToo: (publishToo: boolean) => void;
+  confirm: (
+    readiness: PublishReadinessResponse | null
+  ) => Promise<ChosenStyles>;
+} {
+  const style = useStyleAnswer(form, readiness);
+  // Ticked at first: the design changes go with the blocks that wear them.
+  const [publishToo, setPublishToo] = useState(true);
+  const now = useRef({ shown: style.shown, publishToo });
+  useEffect(() => {
+    now.current = { shown: style.shown, publishToo };
+  });
+  const styles = style.shown?.status === "done" ? style.shown.styles : null;
+  useEffect(() => {
+    setPublishToo(true);
+  }, [styles]);
+  const { pending, draw } = style;
+  const confirm = useCallback(
+    (asked: PublishReadinessResponse | null) =>
+      confirmStyles(
+        { ...now.current, form, pending: pending.current, draw },
+        asked
+      ),
+    [form, pending, draw]
+  );
+  return { styles, publishToo, setPublishToo, confirm };
+}
+
+/** The section's part for the shared styles, drawn once its answer names any. */
+function StylesSection({
+  styles,
+  subject,
+  publishToo,
+  onPublishTooChange,
+  busy,
+}: {
+  styles: PageStyleChanges;
+  subject: PublishSubject;
+  publishToo: boolean;
+  onPublishTooChange: (publishToo: boolean) => void;
+  busy: boolean;
+}): JSX.Element {
+  const headingId = useId();
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="space-y-2 rounded-md border border-border p-3"
+    >
+      <p
+        id={headingId}
+        className="flex items-start gap-2 text-sm font-medium text-foreground"
+      >
+        <TriangleAlert
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-warning"
+        />
+        <span>{STYLE_PART_WORDS.heading(styles.items.length, subject)}</span>
+      </p>
+      <p className="text-sm text-muted-foreground">
+        {STYLE_PART_WORDS.consequence(subject)}
+      </p>
+      <StylePart
+        styles={styles}
+        subject={subject}
+        publishToo={publishToo}
+        onPublishTooChange={onPublishTooChange}
+        disabled={busy}
+      />
+    </section>
+  );
+}
+
 /** The section, drawn with the parts as chosen. */
 function OfferSectionBody({
   source,
@@ -544,6 +795,8 @@ function OfferSectionBody({
   const { shown, asked, draw, current } = useOfferAnswer(
     request === null ? null : JSON.stringify(request)
   );
+  const readiness = shown?.status === "found" ? shown.readiness : null;
+  const styleChoice = useStyleChoice(source.current.form, readiness);
   const [choice, setChoice] = useState<Chosen>({
     publishThem: true,
     unchecked: new Set(),
@@ -557,14 +810,15 @@ function OfferSectionBody({
   // While a confirm runs: the choice of what to publish too holds.
   const [confirming, setConfirming] = useState(false);
   // A new answer starts with everything the author may publish chosen.
-  const readiness = shown?.status === "found" ? shown.readiness : null;
   useEffect(() => {
     setChoice({ publishThem: true, unchecked: new Set() });
   }, [readiness]);
   useBeforePublishParts(async (sent, signal) => {
     setConfirming(true);
     try {
-      await confirmOffer(
+      // Every check first, the parts' and the styles', so nothing is
+      // published while the author is still to be asked.
+      const planned = await confirmOffer(
         {
           source,
           document,
@@ -577,12 +831,67 @@ function OfferSectionBody({
         sent,
         signal
       );
+      const styles = await styleChoice.confirm(planned.readiness);
+      planned.stillOn();
+      await publishWithPage(
+        {
+          design:
+            styles.changes === null
+              ? null
+              : { items: styles.items, publish: styles.changes.publish },
+          parts: planned.parts,
+          readiness: planned.readiness,
+        },
+        source.current.subject,
+        signal
+      );
     } finally {
       setConfirming(false);
     }
   });
 
   if (request === null || shown === null) return null;
+  const stylesPart =
+    styleChoice.styles === null ? null : (
+      <StylesSection
+        styles={styleChoice.styles}
+        subject={source.current.subject}
+        publishToo={styleChoice.publishToo}
+        onPublishTooChange={styleChoice.setPublishToo}
+        busy={confirming}
+      />
+    );
+  return (
+    <>
+      <PartsAnswer
+        shown={shown}
+        request={request}
+        subject={source.current.subject}
+        choice={choice}
+        onChoice={setChoice}
+        busy={confirming}
+      />
+      {stylesPart}
+    </>
+  );
+}
+
+/** What the section says of the parts the chosen blocks place. */
+function PartsAnswer({
+  shown,
+  request,
+  subject,
+  choice,
+  onChoice,
+  busy,
+}: {
+  shown: Answer;
+  request: PublishReadinessStoredRequest;
+  subject: PublishSubject;
+  choice: Chosen;
+  onChoice: (change: (previous: Chosen) => Chosen) => void;
+  busy: boolean;
+}): JSX.Element | null {
   if (shown.status === "asking") return <AskingLine users={usersOf(request)} />;
   if (shown.status === "failed") return <FailedLine users={usersOf(request)} />;
   if (allLive(shown.readiness)) return null;
@@ -591,10 +900,10 @@ function OfferSectionBody({
       found={shown.readiness}
       changed={shown.changed}
       request={request}
-      subject={source.current.subject}
+      subject={subject}
       choice={choice}
-      onChoice={setChoice}
-      busy={confirming}
+      onChoice={onChoice}
+      busy={busy}
     />
   );
 }
@@ -620,6 +929,7 @@ function sourceOf(
 ): OfferSectionSource {
   return {
     fields: () => storableFields(input.fields()),
+    form: input.control,
     layout: layout.layout,
     ...(layout.siteDefault ? { siteDefault: true } : {}),
     subject: input.subject,

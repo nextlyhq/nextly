@@ -113,6 +113,22 @@ const pageDocument = (places: readonly string[]) => ({
   nodes: [heading("page-h"), ...placing(places)],
 });
 
+/**
+ * A page document a stored request read back, by the components it places:
+ * the read answers what is stored, which may carry more than was written.
+ */
+const readBackPlacing = (ids: readonly string[]) =>
+  expect.objectContaining({
+    kind: "page",
+    nodes: expect.arrayContaining(
+      ids.map(componentId =>
+        expect.objectContaining({
+          props: expect.objectContaining({ componentId }),
+        })
+      )
+    ),
+  });
+
 /** One request to a plugin route, as `key`. */
 function route(path: string, key: string, body: unknown): Promise<Response> {
   const segments = [
@@ -371,7 +387,7 @@ describe.each(getConfiguredTestDialects())(
       });
     }
 
-    it("answers what the page needs as stored, read as the author, as for the page sent", async () => {
+    it("answers what the page needs as stored, read as the author, as for the page sent, with the documents it read", async () => {
       const res = await storedReadiness(pageAuthor);
       expect(res.status, await res.clone().text()).toBe(200);
       const answer = (await res.json()) as PublishReadinessResponse;
@@ -386,6 +402,8 @@ describe.each(getConfiguredTestDialects())(
           },
         ],
         missing: 0,
+        // What the editor reads the shared styles the page draws with from.
+        documents: [readBackPlacing([card])],
       });
     });
 
@@ -445,6 +463,7 @@ describe.each(getConfiguredTestDialects())(
           },
         ],
         missing: 0,
+        documents: [readBackPlacing([live]), readBackPlacing([banner])],
       });
     });
 
@@ -467,6 +486,8 @@ describe.each(getConfiguredTestDialects())(
           { kind: "layout", id: landing, title: "Landing", mayPublish: false },
         ],
         missing: 0,
+        // No blocks field goes live, so none was read.
+        documents: [],
       });
     });
 

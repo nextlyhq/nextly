@@ -103,7 +103,7 @@ import {
   orderedNamedClasses,
   orderedNamedClassPositions,
   ownLooksRead,
-  starredLooksOf,
+  starredLookReach,
   textStylesOf,
   usableNamedClassPositions,
 } from "./named-class";
@@ -1340,21 +1340,16 @@ function starredLookRules(
   written: readonly NamedClass[],
   about: StarredLookCompile
 ): CssRule[] {
-  const starred = starredLooksOf(written);
   const rules: CssRule[] = [];
-  for (const type of [...starred.keys()].sort()) {
-    const look = starred.get(type) as NamedClass;
-    const typeLooks = written.filter(
-      cls => isLook(cls) && !isDefaultLook(cls) && cls.blockType === type
+  // Which blocks each ★ look reaches is the engine's one selection, which a
+  // reader of the styles a page draws with asks too.
+  for (const { type, look, lookIds, reached: wearers } of starredLookReach(
+    written,
+    about.wearers
+  )) {
+    const reached = wearers.map(
+      wearer => `.${escapeIdentifier(wearer.className)}`
     );
-    const lookIds = new Set(typeLooks.map(cls => cls.id));
-    const reached = about.wearers
-      .filter(
-        wearer =>
-          wearer.type === type &&
-          !wearer.classes.some(id => typeof id === "string" && lookIds.has(id))
-      )
-      .map(wearer => `.${escapeIdentifier(wearer.className)}`);
     if (reached.length === 0) continue;
     // `:is()` weighs its heaviest member, one class, so the rule weighs what
     // a worn look's does and a state appended to it applies to every block.

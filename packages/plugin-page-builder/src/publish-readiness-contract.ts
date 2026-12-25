@@ -106,6 +106,14 @@ export interface PublishReadinessResponse {
    * cannot help those, so they are counted rather than offered.
    */
   readonly missing: number;
+  /**
+   * For a stored request, the block documents it read for the fields and
+   * languages named, as the caller reads them: what "Choose what to
+   * publish…" judges the shared styles they draw with by, so it asks about
+   * the blocks going live rather than the ones the open form holds. Absent
+   * for a request that sent its documents.
+   */
+  readonly documents?: readonly unknown[];
 }
 
 /** The documents the author chose to publish beside the page. */

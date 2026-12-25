@@ -18,11 +18,27 @@
  * is published, the page included, and the refusal says who. Cancel or Esc
  * calls the publish off.
  *
+ * The changes to the shared styles the page itself draws with, and to the
+ * new variables they need, are not offered here: the page's own publish
+ * question names them, leading with publishing them, since without them the
+ * page's blocks go live unstyled (`publish-offer`). This companion lends
+ * that question how to read and publish them (`page-style-question`), and
+ * offers the rest.
+ *
+ * Where the page's question asks for the document, it asks this one too,
+ * after its own, through what this lends, and publishes every design change
+ * chosen in both once both are answered: cancelling either publishes none.
+ * It leaves out exactly the changes the page's question named, as that
+ * question tells it, rather than working them out again here: a change the
+ * page's question could not name, its read having failed, is offered here.
+ * This asks on its own only where no page's question does.
+ *
  * @module admin/editor/top-bar/design-changes-offer
  */
 import {
   useBeforeDocumentAction,
   usePluginClientConfig,
+  type FieldTypeCompanionProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -38,12 +54,20 @@ import * as React from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import { readSiteStyleRecord } from "../../../site-style-record";
+import { readDocumentLimits } from "../../page-render-inputs";
+import {
+  lendOtherDesignChanges,
+  lendPageStyleReader,
+  pageSourceOf,
+  type OtherDesignChanges,
+} from "../../page-style-question";
 import { PUBLISHING_ACTIONS } from "../../publishing-actions";
 import {
   useDesignChanges,
   type DesignChangeItem,
   type DesignChanges,
 } from "../design/design-changes";
+import { pageStyleChanges } from "../design/page-style-changes";
 import { DesignChangeText } from "../design/publish-design-changes";
 
 /** The words the offer says, in one place for its tests. */
@@ -64,12 +88,16 @@ type OfferChoice = "with" | "without" | "cancel";
 
 /**
  * The offer over a given set of changes, asked before every publish while
- * mounted inside a document editor; drawn by tests as it is.
+ * mounted inside a document editor; drawn by tests as it is. Given the
+ * document's form (`control`), it lends its question to the page's, which
+ * asks it after its own where it asks.
  */
 export function DesignChangesOfferFor({
   changes,
+  control,
 }: {
   changes: DesignChanges;
+  control?: object;
 }): React.JSX.Element {
   const latest = React.useRef(changes);
   React.useEffect(() => {
@@ -91,28 +119,51 @@ export function DesignChangesOfferFor({
     []
   );
 
-  useBeforeDocumentAction((action, store) => {
-    if (!PUBLISHING_ACTIONS.has(action)) return;
-    if (!latest.current.mayChange) return;
-    store.beforeGoingLive(async live => {
-      // Nothing goes live for a store a failed write will refuse.
-      if (!(await live.writesSettled())) return;
-      // Read once every held Design save is written, so the offer names the
-      // edit just made.
-      const items = await latest.current.settle();
-      if (items.length === 0) return;
+  // The question, answered with the changes chosen: asked only of someone
+  // who may publish design changes, and only while some wait, read once
+  // every held Design save is written, so it names the edit just made. The
+  // changes the page's question named (`asked`) are left to it: offered
+  // here too, they would be asked about twice, each leading the other way.
+  const askOthers = React.useCallback(
+    async (asked: readonly DesignChangeItem[]): Promise<OtherDesignChanges> => {
+      const { mayChange, settle, publish } = latest.current;
+      const none = { items: [], publish };
+      if (!mayChange) return none;
+      const named = new Set(asked.map(item => item.key));
+      const items = (await settle()).filter(item => !named.has(item.key));
+      if (items.length === 0) return none;
       const choice = await ask(items);
       if (choice === "cancel") {
         throw new DOMException("Publishing was cancelled.", "AbortError");
       }
+      return { items: choice === "with" ? items : [], publish };
+    },
+    [ask]
+  );
+  React.useEffect(
+    () =>
+      control === undefined
+        ? undefined
+        : lendOtherDesignChanges(control, { ask: askOthers }),
+    [control, askOthers]
+  );
+
+  useBeforeDocumentAction((action, store) => {
+    if (!PUBLISHING_ACTIONS.has(action)) return;
+    // The page's question asks this one after its own, and publishes both.
+    if (control !== undefined && pageSourceOf(control) !== undefined) return;
+    store.beforeGoingLive(async live => {
+      // Nothing goes live for a store a failed write will refuse.
+      if (!(await live.writesSettled())) return;
+      // Asked on its own: no page's question named any change.
+      const chosen = await askOthers([]);
+      if (chosen.items.length === 0) return;
       // Published first, as listed: a refusal publishes nothing, the page
       // included, and says who changed what. The page's own writes are asked
       // again after the answer: one that failed meanwhile stops the page,
       // and nothing goes live without it.
-      if (choice === "with") {
-        if (!(await live.writesSettled())) return;
-        await latest.current.publish(items);
-      }
+      if (!(await live.writesSettled())) return;
+      await chosen.publish(chosen.items);
     });
   });
 
@@ -165,18 +216,50 @@ export function DesignChangesOfferFor({
   );
 }
 
-/** The offer, over the editor's read of the site style and the code's tier. */
-export function DesignChangesOffer(): React.JSX.Element {
+/**
+ * The offer, over the editor's read of the site style and the code's tier,
+ * for the document whose form is `control`. Outside a form, nothing is lent
+ * and every waiting change is offered.
+ */
+export function DesignChangesOffer({
+  control,
+}: Partial<FieldTypeCompanionProps>): React.JSX.Element {
   const clientConfig = usePluginClientConfig(PAGE_BUILDER_PLUGIN_NAME);
   const defaults = React.useMemo(
     () => readSiteStyleRecord(clientConfig?.siteStyle),
     [clientConfig]
   );
+  const limits = React.useMemo(
+    () => readDocumentLimits(clientConfig),
+    [clientConfig]
+  );
   // Read only as a page is published (`settle`): opening an entry reads
   // nothing of the site's design.
+  const changes = useDesignChanges(defaults, { readOnMount: false });
+  const latest = React.useRef({ changes, limits });
+  React.useEffect(() => {
+    latest.current = { changes, limits };
+  });
+  // The page's publish question reads the changes to the styles its
+  // documents draw with through this, as they are when it asks.
+  React.useEffect(() => {
+    if (control === undefined) return undefined;
+    return lendPageStyleReader(control, {
+      read: async (documents, components) => {
+        const now = latest.current;
+        const settled = await now.changes.settleWithClasses();
+        return {
+          ...pageStyleChanges(settled, documents, components, now.limits),
+          mayPublish: now.changes.mayChange,
+          publish: items => latest.current.changes.publish(items),
+        };
+      },
+    });
+  }, [control]);
   return (
     <DesignChangesOfferFor
-      changes={useDesignChanges(defaults, { readOnMount: false })}
+      changes={changes}
+      {...(control === undefined ? {} : { control })}
     />
   );
 }
