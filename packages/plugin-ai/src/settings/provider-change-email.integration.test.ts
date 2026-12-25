@@ -297,6 +297,8 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
         // and neither the count nor the key can be given back: what a process
         // that ended there leaves behind. Holding a key writes a row of its
         // own and then its value, so only a row that has one is kept as it is.
+        // The store's own counter ("capacity:") is left out: every hold
+        // writes it, so refusing that would refuse the hold itself.
         await onDatabase(
           url,
           "CREATE TRIGGER no_rows BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT, 'down'); END",

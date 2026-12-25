@@ -416,11 +416,11 @@ for (const dialect of getConfiguredTestDialects()) {
         send("generation-3"),
         send("generation-3"),
       ]);
-      expect(results.filter(({ status }) => status === "queued")).toEqual([
+      expect(results.filter(result => result?.status === "queued")).toEqual([
         { status: "queued", recipients: 2 },
       ]);
       // The other is told to ask again where the first had not sent it yet.
-      const other = results.find(({ status }) => status !== "queued");
+      const other = results.find(result => result?.status !== "queued");
       expect([
         { status: "unavailable" },
         { status: "skipped", reason: "duplicate" },
