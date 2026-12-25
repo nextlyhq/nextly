@@ -30,8 +30,8 @@ import {
   appLocalization,
   configuredLocales,
 } from "../domains/i18n/configured-locales";
+import { holdsTextApart } from "../domains/i18n/held-text";
 import { storesPerLanguage } from "../domains/i18n/per-language-storage";
-import { holdsTextApart } from "../domains/i18n/shared-structure";
 import {
   resolveSingleDocumentId,
   singleDocumentEditable,

@@ -19,12 +19,12 @@ import { instanceHeld, namesNoInstance } from "../field-groups/one-instance";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 import { isBlank } from "../i18n/blank-value";
 import { configuredLocales } from "../i18n/configured-locales";
+import { heldOverlayOn } from "../i18n/held-text";
 import {
   holdsInstances,
   rowKeys,
   sameShare,
   shapeOfRow,
-  heldOverlayOn,
   splitSharedStructure,
   type SharedStructureShape,
 } from "../i18n/shared-structure";

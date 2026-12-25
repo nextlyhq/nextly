@@ -21,9 +21,9 @@ import { readFieldGroupType } from "../../domains/field-groups/storage/field-gro
 import {
   isTextByInstance,
   recordsIn,
-  UNPLACED,
   withTextsRead,
-} from "../../domains/i18n/shared-structure";
+} from "../../domains/i18n/held-text";
+import { UNPLACED } from "../../domains/i18n/shared-structure";
 import { hiddenColumnNames } from "../../domains/schema/extension/active-schema";
 import { NextlyError } from "../../errors";
 import { systemColumnNames } from "../../lib/system-columns";

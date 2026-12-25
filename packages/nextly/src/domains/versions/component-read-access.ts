@@ -43,9 +43,9 @@ import {
   isTextByInstance,
   recordsIn,
   someRecordIn,
-  UNPLACED,
   withTextsRead,
-} from "../i18n/shared-structure";
+} from "../i18n/held-text";
+import { UNPLACED } from "../i18n/shared-structure";
 
 import { isListField } from "./diff/field-cardinality";
 

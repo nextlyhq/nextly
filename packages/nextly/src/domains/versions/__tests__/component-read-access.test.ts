@@ -9,8 +9,8 @@ import {
   clearFieldFunctions,
   registerFieldFunctions,
 } from "../../../shared/lib/field-level-registry";
+import { heldOverlayOf } from "../../i18n/held-text";
 import {
-  heldOverlayOf,
   splitSharedStructure,
   type SharedStructureShape,
   UNPLACED,

@@ -19,20 +19,22 @@ import {
 } from "../../shared/lib/field-level-registry";
 
 import {
+  heldOverlayOf,
+  heldOverlayOn,
+  heldOverlayWhole,
+  withHeldElsewhere,
+} from "./held-text";
+import {
   assembleSharedStructure,
   componentFieldsChangingTranslation,
   componentStructureShape,
   fieldsTurningTranslatedInside,
-  heldOverlayOf,
-  heldOverlayOn,
-  heldOverlayWhole,
   holdsUnkeyedText,
   keepsTranslationsInside,
   overlayOver,
   pruneOverlay,
   sharedStructureShape,
   splitSharedStructure,
-  withHeldElsewhere,
   type SharedStructureShape,
   type StructuredField,
   UNPLACED,

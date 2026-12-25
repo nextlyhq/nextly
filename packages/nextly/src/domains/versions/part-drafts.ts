@@ -44,6 +44,12 @@ import { refuseRepeatedInstanceIds } from "../field-groups/repeated-instance-ids
 import { newRowsOf } from "../field-groups/row-standing";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
+import {
+  heldOverlayOf,
+  heldOverlayOn,
+  heldOverlayWhole,
+  withHeldElsewhere,
+} from "../i18n/held-text";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
 import {
   perLanguageStorageEnabled,
@@ -52,9 +58,6 @@ import {
 import {
   assembleSharedStructure,
   componentStructureShape,
-  heldOverlayOf,
-  heldOverlayOn,
-  heldOverlayWhole,
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
@@ -64,7 +67,6 @@ import {
   sameStructure,
   sharedStructureShape,
   splitSharedStructure,
-  withHeldElsewhere,
   type SharedStructureShape,
   type StructuredField,
 } from "../i18n/shared-structure";

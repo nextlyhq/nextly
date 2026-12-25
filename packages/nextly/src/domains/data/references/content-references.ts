@@ -37,7 +37,8 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import { asRowBackedRelationFields } from "../../field-groups/services/field-group-utils";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import { isTextByInstance, UNPLACED } from "../../i18n/shared-structure";
+import { isTextByInstance } from "../../i18n/held-text";
+import { UNPLACED } from "../../i18n/shared-structure";
 import { mediaIdOfCopySource } from "../../media/copies/media-copies";
 import {
   isBlockDocument,

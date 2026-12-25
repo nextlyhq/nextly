@@ -17,11 +17,7 @@ import {
   fieldGroupsWithReadRules,
   openNestedContainer,
 } from "../../shared/lib/field-level-registry";
-import {
-  isTextByInstance,
-  recordsIn,
-  withTextsRead,
-} from "../i18n/shared-structure";
+import { isTextByInstance, recordsIn, withTextsRead } from "../i18n/held-text";
 
 import { COMPONENT_META_KEYS } from "./services/field-group-utils";
 import {
