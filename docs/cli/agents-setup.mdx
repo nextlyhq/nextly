@@ -29,13 +29,13 @@ With nobody to ask (no terminal, a coding tool running the command, or `--json`)
 
 Without `--tools`, the command sets up the tools it finds in use: by their files in the project, or by being the coding tool that runs the command.
 
-| Tool                         | Found by                             | MCP file             | Permission rules                                                                     |
-| ---------------------------- | ------------------------------------ | -------------------- | ------------------------------------------------------------------------------------ |
-| Claude Code                  | `.claude/`, `CLAUDE.md`, `.mcp.json` | `.mcp.json`          | `.claude/settings.json`: allow and ask rules                                         |
-| Grok Build (formerly Cursor) | `.cursor/`, `.cursorrules`           | `.cursor/mcp.json`   | `.cursor/permissions.json`: a read-only allow list                                   |
-| Codex                        | `.codex/`                            | `.codex/config.toml` | `.codex/rules/nextly.rules`, and a prompt before risky tools in `.codex/config.toml` |
-| Gemini CLI                   | `.gemini/`, `GEMINI.md`              | none                 | none: its project policy files are switched off                                      |
-| Antigravity                  | `.agents/mcp_config.json`            | none                 | none: it keeps permission rules in each person's own settings                        |
+| Tool                         | Found by                                            | MCP file             | Permission rules                                                                     |
+| ---------------------------- | --------------------------------------------------- | -------------------- | ------------------------------------------------------------------------------------ |
+| Claude Code                  | `.claude/`, `CLAUDE.md`, `.mcp.json`                | `.mcp.json`          | `.claude/settings.json`: allow and ask rules                                         |
+| Grok Build (formerly Cursor) | `.cursor/`, `.cursorrules`                          | `.cursor/mcp.json`   | `.cursor/permissions.json`: a read-only allow list                                   |
+| Codex                        | `.codex/`                                           | `.codex/config.toml` | `.codex/rules/nextly.rules`, and a prompt before risky tools in `.codex/config.toml` |
+| Gemini CLI                   | `.gemini/`, `GEMINI.md`                             | none                 | none: its project policy files are switched off                                      |
+| Antigravity                  | `mcp_config.json` in the project's `.agents` folder | none                 | none: it keeps permission rules in each person's own settings                        |
 
 Name the tools yourself with `--tools claude-code,cursor,codex` (any of them), or `--tools none` to set up none.
 
