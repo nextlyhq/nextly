@@ -23,6 +23,7 @@
  */
 import { z } from "zod";
 
+import { CODING_TOOLS_REFRESH } from "../../../operations/core/upgrade/coding-tools-refresh";
 import {
   PLUGIN_CATALOGUE,
   type PluginCatalogueEntry,
@@ -46,7 +47,6 @@ import {
   NO_PLUGIN_CONSENT,
   type PluginConsent,
 } from "../../../plugins/plugin-consent";
-import { CODING_TOOLS_REFRESH } from "../upgrade-coding-tools";
 
 import {
   accessWords,
