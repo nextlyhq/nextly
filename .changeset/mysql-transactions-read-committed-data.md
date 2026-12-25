@@ -42,6 +42,6 @@ On MySQL, the transactions Nextly opens read committed data, as on PostgreSQL: e
 
 Both are server-wide settings, so changing one changes every other app on that server too. Before you change either, read [Transaction isolation](https://nextlyhq.com/docs/database/mysql#transaction-isolation) and check with whoever runs the server.
 
-The adapter reports the level it sets as a new optional capability, `transactionIsolation`, with the warning where there is one. Nextly prints that warning once for each adapter it uses, at start and in each CLI command; the adapter does not log it itself. A transaction naming a level MySQL has no spelling for (a JavaScript caller's typo) gets the adapter's level, as PostgreSQL gives it its default.
+The adapter reports the level it sets as a new optional capability, `transactionIsolation`, with the warning where there is one. Nextly prints that warning once for each adapter it uses, at start and in each CLI command that opens the database; the adapter does not log it itself. A transaction naming a level MySQL has no spelling for (a JavaScript caller's typo) gets the adapter's level, as PostgreSQL gives it its default.
 
 **Raw transactions in migrations.** A migration unit's transaction opened again after a schema statement's implicit commit runs at the adapter's level too.
