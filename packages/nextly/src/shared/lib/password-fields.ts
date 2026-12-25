@@ -17,7 +17,10 @@
 import { hashPassword } from "../../auth/password";
 import { keepWhatAllKept } from "../../domains/field-groups/field-group-instances";
 import { extractFieldGroupReferences } from "../../domains/field-groups/storage/field-group-field-type";
-import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
+import {
+  isFieldGroupTypeKey,
+  readFieldGroupType,
+} from "../../domains/field-groups/storage/field-group-type-key";
 import {
   isTextByInstance,
   recordsIn,
@@ -1091,26 +1094,48 @@ export function hasPasswordField(fields: NamedField[]): boolean {
   );
 }
 
+/** The fields of `fields` that the first name of a query key addresses. */
+export function fieldsQueriedBy<F extends NamedField>(
+  fields: readonly F[],
+  key: string
+): F[] {
+  // Compared as columns, which is how a name in any spelling finds its value.
+  const column = toSnakeCase(key.split(".")[0] ?? key);
+  return (addressableFields(fields) as unknown as F[]).filter(
+    ({ name }) => Boolean(name) && toSnakeCase(name!) === column
+  );
+}
+
 /**
- * Whether the top-level field a query key names is a password, or a container
- * holding one at any depth, in any spelling the key may arrive in.
+ * Whether a query key ends on a password or passes over a field holding one, at
+ * any depth and through the field groups `fieldsOf` knows, in any spelling the
+ * key may arrive in. A field group it doesn't know counts as holding one.
  *
  * Wider than {@link isPasswordFieldName} on purpose: a filter on a group or
- * repeater matches against its stored JSON, so `contains` on the container
- * probes the hash of the password inside it without naming it. Matched
- * against the fields a query can address, so a password inside an unnamed
- * container, which is a column of the table, is found by its own name.
+ * repeater is judged by everything it holds. A key into a field group with rows
+ * of its own (`seo.title`) is judged by that field group's fields, so one naming
+ * a field beside its password stays usable, and so does one asking which kind it
+ * is. Matched against the fields a query can address, so a password inside an
+ * unnamed container, which is a column of the table, is found by its own name.
  */
-export function queriesPassword(fields: NamedField[], key: string): boolean {
-  const head = key.split(".")[0] ?? key;
-  const wanted = new Set([head, toCamelCase(head), toSnakeCase(head)]);
-  return (addressableFields(fields) as unknown as NamedField[]).some(
-    field =>
-      Boolean(field.name) &&
-      wanted.has(field.name!) &&
-      (field.type === "password" ||
-        (Boolean(field.fields) && hasPasswordField(field.fields!)))
-  );
+export function queriesPassword(
+  fields: readonly NamedField[],
+  key: string,
+  fieldsOf: FieldGroupReach["fieldsOf"]
+): boolean {
+  const inside = key.split(".").slice(1).join(".");
+  return fieldsQueriedBy(fields, key).some(field => {
+    const { single, many } = extractFieldGroupReferences(field);
+    const slugs = single !== undefined ? [single] : (many ?? []);
+    if (inside === "" || field.fields || slugs.length === 0) {
+      return reachesPasswordField([field], { fieldsOf, direct: true });
+    }
+    if (isFieldGroupTypeKey(inside)) return false;
+    return slugs.some(slug => {
+      const own = fieldsOf(slug);
+      return own === undefined || queriesPassword(own, inside, fieldsOf);
+    });
+  });
 }
 
 /**
