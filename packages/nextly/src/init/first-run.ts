@@ -813,10 +813,8 @@ async function runCoreSchemaChecks(
  * warning what could not be done. Answers whether it compared the tables, so
  * the check after it does not report them again.
  *
- * Compared once before the schema lock, so where nothing is missing no lock is
- * asked for here, and again under it: another start may have added it
- * meanwhile. Not bounded in time as that check is, but by the waits of the
- * change itself. Never throws: the start serves either way.
+ * Compared again under the schema lock: another start may have added it
+ * meanwhile. Not cut off as that check is. Never throws: the start serves.
  */
 async function bringCoreTablesUpToDate(
   args: EnsureFirstRunSetupArgs
@@ -825,52 +823,48 @@ async function bringCoreTablesUpToDate(
   const { logger } = args;
   // The start's own adapter, as every caller that asks for this passes it.
   const adapter = args.adapter as unknown as DrizzleAdapter;
-  const [
-    { readMissingCore, updateCoreTables },
-    { coreIsComplete, formatCoreTablesNotUpdated, formatCoreTablesUpdated },
-    { describeError },
-  ] = await Promise.all([
+  const [step, words, { describeError }] = await Promise.all([
     import("../domains/schema/migrate/core-in-development"),
     import("./core-schema-drift"),
     import("../errors/describe-error"),
   ]);
   let missing: MissingCore;
   try {
-    missing = await readMissingCore(adapter);
+    missing = await step.readMissingCore(adapter);
   } catch {
     // Not compared: the bounded check asks the same and reports its failure.
     return false;
   }
-  if (coreIsComplete(missing)) return true;
+  if (words.coreElementNames(missing).length === 0) return true;
 
   let failure: unknown;
   try {
     const update = await args.holdSchemaLock(() =>
-      updateCoreTables({
+      step.updateCoreTables({
         adapter,
         contributions: args.extensionSchema,
+        bounds: step.startBusyTableBounds(),
         logger: {
           debug: message => logger.debug?.(message),
           warn: message => logger.warn(message),
         },
       })
     );
-    if (!coreIsComplete(update.added)) {
-      logger.info(formatCoreTablesUpdated(update.added));
+    const added = words.coreElementNames(update.added);
+    if (added.length > 0) {
+      logger.info(
+        `[nextly] Brought Nextly's own tables up to date with this version. Added: ${added.join(", ")}.`
+      );
     }
     ({ missing, failure } = update);
   } catch (error) {
     failure = error;
   }
-  if (failure !== undefined || !coreIsComplete(missing)) {
-    logger.warn(
-      formatCoreTablesNotUpdated(
-        missing,
-        failure === undefined
-          ? "the push made no change for it"
-          : describeError(failure, { context: false })
-      )
-    );
+  if (failure !== undefined || words.coreElementNames(missing).length > 0) {
+    const reason = describeError(failure ?? "the push made no change for it", {
+      context: false,
+    });
+    logger.warn(words.formatCoreTablesNotUpdated(missing, reason));
   }
   return true;
 }
@@ -898,10 +892,9 @@ export async function ensureFirstRunSetup(
   }
 
   if (probeExists) {
-    // The database has been set up before, and one created by an earlier
-    // release can be missing tables and columns this one expects. A development
-    // start adds them; otherwise they are reported rather than left for a
-    // downstream query to fail on far from the cause.
+    // The database has been set up before, by a release that may have declared
+    // less than this one. A development start adds what is missing; any other
+    // reports it rather than let a downstream query fail far from the cause.
     const coreCompared = await bringCoreTablesUpToDate(args);
     // The same pass also reports the mirror case — something the database
     // still has that the running code no longer reads. Rules left in the

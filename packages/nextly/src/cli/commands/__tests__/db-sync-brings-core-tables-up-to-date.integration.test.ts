@@ -187,10 +187,12 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
   );
 
   it(
-    "names a type change before it makes it, and keeps the value",
+    "names a type change and a column that becomes required before making them",
     async () => {
       await sync();
       await asEarlierDeclared(beside, "description");
+      await asEarlierDeclared(beside, "key_prefix");
+      await beside.executeQuery(`UPDATE api_keys SET key_prefix = 'given'`);
 
       const run = await sync();
 
@@ -198,6 +200,7 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
       expect(run.all).toMatch(
         /Changing Nextly's own tables.*api_keys\.description.*type changes from .+ to .+content tables/
       );
+      expect(run.all).toContain("api_keys.key_prefix (becomes required)");
       expect(await earlierKey(beside)).toMatchObject({
         type: expect.stringMatching(/^text$/i),
         row: { description: "kept" },

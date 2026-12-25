@@ -40,6 +40,7 @@ import type { SchemaRegistry } from "../database/schema-registry";
 import { emitHeldBuilderWarning } from "../di/builder-problems-at-start";
 import { perLanguageStorageEnabled } from "../domains/i18n/per-language-storage";
 import type { ExtensionSchema } from "../domains/schema/extension/build-extension-schema";
+import type { reconcileCore } from "../domains/schema/migrate/core-reconcile";
 import type {
   PluginMigrationSet,
   pluginMigrationArgs,
@@ -801,6 +802,8 @@ export interface DevBootMigrateDeps<TLogger> {
     tables?: ReadonlySet<string>;
   };
   allowDestructive: boolean;
+  /** The core reconcile, its wait for a busy table bounded, so the start never hangs on one. */
+  reconcileCoreFn: typeof reconcileCore;
   /** The default language a file's answers are judged against (`MigrateCoreDeps.defaultLanguage`). */
   defaultLanguage: () => Promise<string>;
   /** What the run does with the registry rows (`MigrateCoreDeps.registryRows`). */
@@ -856,6 +859,9 @@ export async function migrateAtDevBoot<
   const { siteDefaultLanguage } = await import(
     "../domains/i18n/migration/transition-recorder"
   );
+  const { boundedReconcileCore, startBusyTableBounds } = await import(
+    "../domains/schema/migrate/core-in-development"
+  );
   return args.migrateCore({
     extensionSchema: args.extensionSchema,
     ...args.pluginMigrations,
@@ -873,6 +879,11 @@ export async function migrateAtDevBoot<
     },
     // The development boot lets the core reconcile make destructive changes.
     allowDestructive: true,
+    reconcileCoreFn: boundedReconcileCore(
+      adapter,
+      startBusyTableBounds(),
+      line => consoleLogger.warn(`${label} ${line}`)
+    ),
     defaultLanguage: () =>
       siteDefaultLanguage(adapter, { localization: args.localization }),
     // Its start keeps the registry rows in step with the code as it is

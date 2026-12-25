@@ -98,11 +98,6 @@ export interface ReconcileCoreDeps {
    */
   allowDestructive?: boolean;
   /**
-   * Told, with `allowDestructive`, of the columns whose type is about to change or that are about
-   * to become required. Default: `logger.warn`.
-   */
-  announce?: (line: string) => void;
-  /**
    * Decides the core upgrade's deletions before any statement runs (each
    * retired column or table, each type change, each column made required):
    * returns to proceed, throws to refuse. Given, the retired columns and
@@ -420,28 +415,26 @@ async function coreDeletionsAmong(
   };
 }
 
-/** Each type change and each column made required among the judged deletions, in words. */
-function columnChanges(
-  destructive: readonly Operation[],
-  deletions: readonly Deletion[]
-): string[] {
-  return deletions.flatMap((deletion, at) =>
-    deletion.kind === "column" &&
-    /^change_column_(type|nullable)$/.test(destructive[at].type)
-      ? [`${deletion.table}.${deletion.column} (${deletion.reason ?? ""})`]
-      : []
-  );
-}
-
-/** The same words for what `live` still differs in, for a caller that holds the live columns. */
-export async function columnChangesBetween(
-  deps: Pick<ReconcileCoreDeps, "db" | "dialect">,
+/**
+ * Each column of `live` the reconcile gives another type or makes required, in words. JSON kept as
+ * `longtext`, as a server that has no JSON type reports it, is what was declared, and no change.
+ */
+export function columnChangesBetween(
   live: NextlySchemaSnapshot,
   desired: NextlySchemaSnapshot
-): Promise<string[]> {
-  const ops = diffSnapshots(live, desired).filter(op => !isCoreDrop(op));
-  const { destructive, deletions } = await coreDeletionsAmong(deps, ops);
-  return columnChanges(destructive, deletions);
+): string[] {
+  return diffSnapshots(live, desired).flatMap(op => {
+    if (op.type === "change_column_type") {
+      return op.fromType === "longtext" && op.toType === "json"
+        ? []
+        : [
+            `${op.tableName}.${op.columnName} (type changes from ${op.fromType} to ${op.toType})`,
+          ];
+    }
+    return op.type === "change_column_nullable" && !op.toNullable
+      ? [`${op.tableName}.${op.columnName} (becomes required)`]
+      : [];
+  });
 }
 
 /**
@@ -515,12 +508,6 @@ async function decideDeletions(
     return drops;
   }
   if (!deps.allowDestructive) throw coreDestructiveRefused(deletions);
-  const changes = columnChanges(destructive, deletions);
-  if (changes.length > 0) {
-    (deps.announce ?? deps.logger?.warn)?.(
-      `Changing Nextly's own tables: ${changes.join("; ")}. Your site's content tables are not touched by this step.`
-    );
-  }
   if (drops.length > 0) deps.logger?.warn?.(leftInPlaceMessage(drops));
   return [];
 }

@@ -411,9 +411,6 @@ export async function runDbSync(
     // dynamic_collections, etc.) must exist before any sync or query.
     // Uses drizzle-kit pushSchema() to create ALL tables from the Drizzle
     // schema definitions, guaranteeing they match 100%.
-    // On an existing database, the tables and columns this version added are
-    // added to it, and what the configuration's plugins and hooks added to the
-    // core tables is kept.
     await ensureCoreTables(
       adapter,
       options,

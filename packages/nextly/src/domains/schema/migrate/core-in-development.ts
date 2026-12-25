@@ -2,10 +2,9 @@
  * Bringing Nextly's own tables up to date on a development database: the step a development start
  * and `nextly db:sync` share.
  *
- * A production database gets the columns and tables a new version adds from `nextly migrate`, and
- * so does a development one whose project has migration files. A project without any has no run of
- * its own to bring them, so these two do: through `reconcileCore`, the reconcile `nextly migrate`
- * runs, with the development setting, which adds what is missing and drops no column or table.
+ * `nextly migrate` refuses a project without migration files, so these two bring its tables what a
+ * new version adds: through the reconcile that command runs, `reconcileCore`, with the development
+ * setting, which drops no column or table.
  *
  * @module domains/schema/migrate/core-in-development
  */
@@ -13,7 +12,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import {
-  coreIsComplete,
+  coreElementNames,
   findCoreSchemaDrift,
   findMissingCoreTables,
   type MissingCore,
@@ -25,7 +24,7 @@ import {
   isFieldGroupRegistry,
   resolveRegistryNameFromCatalog,
 } from "../../field-groups/storage/resolve-storage-names";
-import { busyTableBounds } from "../busy-table/bounds";
+import { busyTableBounds, type BusyTableBounds } from "../busy-table/bounds";
 import { runUnitInTries } from "../busy-table/run-unit";
 import { ensureSchemaEventsTable } from "../events/schema-events-ddl";
 import {
@@ -54,12 +53,71 @@ interface UpdateArgs {
   logger: { debug(message: string): void; warn(message: string): void };
   /** The compiled extension schema, where the caller holds it; otherwise the one published. */
   contributions?: EntityContributionSource;
+  bounds: BusyTableBounds;
 }
 
 /**
+ * How long a development start waits for a busy table: 20 seconds in all unless the environment
+ * says otherwise, so that it gives up before another start does waiting for the schema lock.
+ */
+export function startBusyTableBounds(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): BusyTableBounds {
+  const total = Math.max(20, Number(env.NEXTLY_LOCK_TIMEOUT) || 0);
+  return busyTableBounds({
+    env: { NEXTLY_LOCK_TIMEOUT_TOTAL: String(total), ...env },
+  });
+}
+
+/**
+ * `reconcileCore` whose push waits for a table another session holds in tries, as a migration
+ * waits, and passes over the site's own tables without a word. Fails with the push's own error,
+ * whose cause names what the database refused.
+ */
+export function boundedReconcileCore(
+  adapter: DrizzleAdapter,
+  bounds: BusyTableBounds,
+  notify: (line: string) => void
+): typeof reconcileCore {
+  return async deps => {
+    let refused: unknown;
+    const applyCore: typeof deps.applyCore = async (...push) => {
+      try {
+        return await freshPushSchema(...push, {
+          refuseUnplannable: true,
+          ignoreSiteTables: true,
+          runStatements: (statements, passOver) =>
+            runUnitInTries(
+              adapter,
+              statements,
+              { source: "Nextly's own tables", transaction: true },
+              () => Promise.resolve(),
+              { bounds, notify, appliedBefore: () => [], passOver, resume }
+            ),
+        });
+      } catch (error) {
+        refused = error;
+        throw error;
+      }
+    };
+    try {
+      return await reconcileCore({ ...deps, applyCore });
+    } catch (error) {
+      // Its other refusals are in its own words.
+      throw NextlyError.isCode(error, "NEXTLY_MIGRATION_APPLY_FAILED")
+        ? (refused ?? error)
+        : error;
+    }
+  };
+}
+
+/** What to do where the push stopped between two statements, which MySQL keeps. */
+const resume =
+  "Restart the dev server or run `nextly db:sync` again once the holder ends or the holding session is ended: it finishes what is left.";
+
+/**
  * Compare the core tables with what this version declares: each table and column by name, and each
- * column's type and whether it is required, as the reconcile judges them. One catalog read of
- * columns: cheap enough for every development start.
+ * column's type and whether it is required. One catalog read, so every development start can.
  */
 export async function readMissingCore(
   adapter: DrizzleAdapter
@@ -76,11 +134,7 @@ export async function readMissingCore(
   return {
     tables: findMissingCoreTables(live, desired),
     columns: findCoreSchemaDrift(live, desired),
-    changes: await columnChangesBetween(
-      { db: adapter.getDrizzle(), dialect: adapter.dialect },
-      live,
-      desired
-    ),
+    changes: columnChangesBetween(live, desired),
   };
 }
 
@@ -92,6 +146,11 @@ export async function readMissingCore(
 export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
   const { adapter } = args;
   const before = await readMissingCore(adapter);
+  if (before.changes.length > 0) {
+    args.logger.warn(
+      `Changing Nextly's own tables: ${before.changes.join("; ")}. Your site's content tables are not touched by this step.`
+    );
+  }
   let failure: unknown;
   try {
     if (before.tables.some(isFieldGroupRegistry)) await putRegistryBack(args);
@@ -100,8 +159,12 @@ export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
     failure = error;
   }
   const missing = await readMissingCore(adapter);
-  if (!coreIsComplete(missing)) {
-    return { added: NOTHING, missing, failure };
+  if (coreElementNames(missing).length > 0) {
+    return {
+      added: { tables: [], columns: [], changes: [] },
+      missing,
+      failure,
+    };
   }
   // A registry is made under the name its site is on, not always the one asked for.
   const registry = await resolveRegistryNameFromCatalog(adapter);
@@ -111,67 +174,36 @@ export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
   return { added: { ...before, tables, changes: [] }, missing, failure };
 }
 
-const NOTHING: MissingCore = { tables: [], columns: [], changes: [] };
-
 /**
  * `reconcileCore` with the development setting, keeping what hooks and plugins added to the core
  * tables, a plugin the configuration no longer lists included.
  */
 async function reconcile(args: UpdateArgs): Promise<void> {
-  const { adapter, logger } = args;
+  const { adapter, bounds } = args;
   const db = adapter.getDrizzle();
   const { dialect } = adapter;
-  const debug = (message: string) => logger.debug(message);
-  const warn = (message: string) => logger.warn(message);
+  // What it keeps of another version, and the rows it fills in, are detail here.
+  const debug = (message: string) => args.logger.debug(message);
+  const warn = (message: string) => args.logger.warn(message);
   const configured = getActiveConfiguredPlugins();
-  const bounds = busyTableBounds({ env: process.env });
-  // The push's own error, whose cause names what the database refused: the reconcile reports the
-  // statement that failed.
-  let refused: unknown;
-  try {
-    await reconcileCore({
-      db,
-      dialect,
-      fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(adapter),
-      contributions:
-        args.contributions ?? getActiveExtensionSchema(dialect) ?? undefined,
-      keptElements:
-        configured === undefined
-          ? []
-          : await readKeptPluginElements(db, dialect, configured),
-      // What it keeps of an earlier or a newer version, and the rows it fills in, are detail here;
-      // a change to a column is not.
-      logger: { info: debug, warn: debug },
-      announce: warn,
-      allowDestructive: true,
-      ensureLedger: () => ensureSchemaEventsTable(adapter),
-      applyCore: async (...push) => {
-        try {
-          return await freshPushSchema(...push, {
-            refuseUnplannable: true,
-            ignoreSiteTables: true,
-            // A table another session holds is waited for in tries, as a migration waits.
-            runStatements: (statements, passOver) =>
-              runUnitInTries(
-                adapter,
-                statements,
-                { source: "Nextly's own tables", transaction: true },
-                () => Promise.resolve(),
-                { bounds, notify: warn, appliedBefore: () => [], passOver }
-              ),
-          });
-        } catch (error) {
-          refused = error;
-          throw error;
-        }
-      },
-    });
-  } catch (error) {
-    // Its other refusals are in its own words.
-    throw NextlyError.isCode(error, "NEXTLY_MIGRATION_APPLY_FAILED")
-      ? (refused ?? error)
-      : error;
-  }
+  await boundedReconcileCore(
+    adapter,
+    bounds,
+    warn
+  )({
+    db,
+    dialect,
+    fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(adapter),
+    contributions:
+      args.contributions ?? getActiveExtensionSchema(dialect) ?? undefined,
+    keptElements:
+      configured === undefined
+        ? []
+        : await readKeptPluginElements(db, dialect, configured),
+    logger: { info: debug, warn: debug },
+    allowDestructive: true,
+    ensureLedger: () => ensureSchemaEventsTable(adapter),
+  });
 }
 
 /**

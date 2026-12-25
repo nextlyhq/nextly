@@ -43,6 +43,7 @@ import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { runJobs } from "../../domains/jobs/run-jobs";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
 import { col } from "../../domains/schema/extension/dsl";
+import { readMissingCore } from "../../domains/schema/migrate/core-in-development";
 import {
   LOCK_DIALECTS,
   lockWorld,
@@ -230,6 +231,12 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     await stop();
     beside = await world.connect();
     expect(await laterOnesMissing(beside)).toEqual([]);
+    // A database just made is behind in nothing, a type or a required column included.
+    expect(await readMissingCore(beside)).toEqual({
+      tables: [],
+      columns: [],
+      changes: [],
+    });
     await setBack(beside);
     await writeEarlierRows(beside);
     expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
@@ -400,52 +407,64 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     expect(coreWarnings()).toEqual([]);
   }, 240_000);
 
-  it("names the table another session holds once its tries run out, serves, and repairs later", async () => {
-    vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
-    vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "3");
-    let free = () => {};
-    let held = () => {};
-    const isHeld = new Promise<void>(resolve => (held = resolve));
-    const freed = new Promise<void>(resolve => (free = resolve));
-    // An open transaction that has read the table, which an ALTER waits for; on SQLite one that
-    // has written, which holds the whole database.
-    const holding = beside.transaction(async tx => {
-      await tx.execute(
-        dialect === "sqlite"
-          ? `UPDATE nextly_jobs SET slug = slug`
-          : `SELECT id FROM nextly_jobs`
-      );
-      held();
-      await freed;
-    });
-    await isHeld;
-    const refused = (lines: string[]) =>
-      lines.filter(line => line.includes("could not be brought up to date"));
+  it.each([
+    ["without", false],
+    ["with", true],
+  ])(
+    "names the table another session holds, serves and repairs later, %s a migrations folder",
+    async (_name, folder) => {
+      if (folder) {
+        mkdirSync(join(project, DEFAULT_MIGRATIONS_DIR), { recursive: true });
+      }
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "3");
+      let free = () => {};
+      let held = () => {};
+      const isHeld = new Promise<void>(resolve => (held = resolve));
+      const freed = new Promise<void>(resolve => (free = resolve));
+      // An open transaction that has read the table, which an ALTER waits for; on SQLite one that
+      // has written, which holds the whole database.
+      const holding = beside.transaction(async tx => {
+        await tx.execute(
+          dialect === "sqlite"
+            ? `UPDATE nextly_jobs SET slug = slug`
+            : `SELECT id FROM nextly_jobs`
+        );
+        held();
+        await freed;
+      });
+      await isHeld;
+      const refused = (lines: string[]) =>
+        lines.filter(line => line.includes("could not be brought up to date"));
 
-    if (dialect === "sqlite") {
-      // The whole start waits for the database there, before it reaches the tables.
-      const adapter = await world.connect();
-      const said = await firstRunOn(adapter);
-      await adapter.disconnect();
-      expect(refused(said.warnings)).toHaveLength(1);
-      expect(refused(said.warnings)[0]).toContain("NEXTLY_TABLE_BUSY");
-    } else {
-      const t = await start();
-      expect(refused(warnings)).toHaveLength(1);
-      expect(refused(warnings)[0]).toMatch(/NEXTLY_TABLE_BUSY[^]*nextly_jobs/);
-      const posts = (await t.nextly.find({
-        collection: "posts" as never,
-        overrideAccess: true,
-      })) as { items: unknown[] };
-      expect(posts.items).toEqual([]);
-      await stop();
-    }
+      if (dialect === "sqlite") {
+        // The whole start waits for the database there, before it reaches the tables.
+        const adapter = await world.connect();
+        const said = await firstRunOn(adapter);
+        await adapter.disconnect();
+        expect(refused(said.warnings)).toHaveLength(1);
+        expect(refused(said.warnings)[0]).toContain("NEXTLY_TABLE_BUSY");
+      } else {
+        const t = await start();
+        expect(refused(warnings)).toHaveLength(1);
+        expect(refused(warnings)[0]).toMatch(
+          /NEXTLY_TABLE_BUSY[^]*nextly_jobs/
+        );
+        const posts = (await t.nextly.find({
+          collection: "posts" as never,
+          overrideAccess: true,
+        })) as { items: unknown[] };
+        expect(posts.items).toEqual([]);
+        await stop();
+      }
 
-    free();
-    await holding;
-    await start();
-    expect(await laterOnesMissing(beside)).toEqual([]);
-  }, 240_000);
+      free();
+      await holding;
+      await start();
+      expect(await laterOnesMissing(beside)).toEqual([]);
+    },
+    240_000
+  );
 
   it("says what it added beside a refusal of the app's migration history", async () => {
     // A migration the database records as applied, and whose file is gone.
@@ -492,29 +511,55 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     expect(changesNamed()).toEqual([]);
   }, 240_000);
 
-  it("names a column it cannot make required, with the database's reason, and serves", async () => {
+  it("names a column that becomes required where every row has a value", async () => {
     await start();
     await stop();
     await asEarlierDeclared(beside, "key_prefix");
+    await beside.executeQuery(`UPDATE api_keys SET key_prefix = 'given'`);
 
-    const t = await start();
+    await start();
 
-    // Said before the change, so also where the database then refuses it.
     expect(changesNamed()).toEqual([
-      expect.stringMatching(/api_keys\.key_prefix.*becomes required/),
+      expect.stringContaining("api_keys.key_prefix (becomes required)"),
     ]);
-    const refused = coreWarnings().filter(line =>
-      line.includes("could not be brought up to date")
-    );
-    expect(refused).toEqual([expect.stringContaining("api_keys.key_prefix")]);
-    expect(refused[0]).toMatch(/null/i);
-    expect((await earlierKey(beside)).row).toMatchObject({ key_prefix: null });
-    const posts = (await t.nextly.find({
-      collection: "posts" as never,
-      overrideAccess: true,
-    })) as { items: unknown[] };
-    expect(posts.items).toEqual([]);
+    expect(await readMissingCore(beside)).toMatchObject({ changes: [] });
   }, 240_000);
+
+  it.each([
+    ["without", false],
+    ["with", true],
+  ])(
+    "names once a column it cannot make required, and serves, %s a migrations folder",
+    async (_name, folder) => {
+      await start();
+      await stop();
+      if (folder) {
+        mkdirSync(join(project, DEFAULT_MIGRATIONS_DIR), { recursive: true });
+      }
+      await asEarlierDeclared(beside, "key_prefix");
+
+      const t = await start();
+
+      // Said before the change, so also where the database then refuses it.
+      expect(changesNamed()).toEqual([
+        expect.stringMatching(/api_keys\.key_prefix.*becomes required/),
+      ]);
+      const refused = coreWarnings().filter(line =>
+        line.includes("could not be brought up to date")
+      );
+      expect(refused).toEqual([expect.stringContaining("api_keys.key_prefix")]);
+      expect(refused[0]).toMatch(/null/i);
+      expect((await earlierKey(beside)).row).toMatchObject({
+        key_prefix: null,
+      });
+      const posts = (await t.nextly.find({
+        collection: "posts" as never,
+        overrideAccess: true,
+      })) as { items: unknown[] };
+      expect(posts.items).toEqual([]);
+    },
+    240_000
+  );
 
   it.each([
     ["in production", { NODE_ENV: "production" }],

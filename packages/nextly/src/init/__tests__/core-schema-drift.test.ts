@@ -14,9 +14,9 @@ import {
   coreSchemaFingerprint,
   findCoreSchemaDrift,
   findMissingCoreTables,
+  coreElementNames,
   formatCoreSchemaDriftWarning,
   formatCoreTablesNotUpdated,
-  formatCoreTablesUpdated,
   formatMissingCoreTablesWarning,
 } from "../core-schema-drift";
 
@@ -182,7 +182,7 @@ describe("the names in every message about the core tables", () => {
 
   it.each([
     ["the columns warning", formatCoreSchemaDriftWarning(missing.columns)],
-    ["the line on what was added", formatCoreTablesUpdated(missing)],
+    ["the list of what was added", coreElementNames(missing).join(", ")],
     [
       "the warning of what could not be",
       formatCoreTablesNotUpdated(missing, "permission denied"),
@@ -200,5 +200,8 @@ describe("the names in every message about the core tables", () => {
     );
     expect(message).toContain("permission denied");
     expect(message).not.toContain("Not up to date");
+    // The next start sees nothing missing, so only the command helps.
+    expect(message).toContain("nextly db:sync");
+    expect(message).not.toContain("restart the dev server");
   });
 });
