@@ -205,7 +205,7 @@ export interface DatabaseConfig {
      * command.
      *
      * Applies to the adapter Nextly builds from the environment, at start and
-     * in every CLI command; `initDatabase()` and the service dispatcher's
+     * in every CLI command that loads the config; `initDatabase()` and the service dispatcher's
      * fallback, which have no config, build theirs at the default. An adapter the application builds and passes in
      * keeps its own `transactionIsolation` option. PostgreSQL and SQLite
      * ignore it with a warning, so a config shared across dialects does not

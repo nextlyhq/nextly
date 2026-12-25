@@ -409,9 +409,10 @@ async function insert(
 /**
  * Delete a claim, and remember this transaction did.
  *
- * A row another save committed after this transaction's snapshot was taken
- * (MySQL's default isolation reads every statement from that snapshot) can
- * be found by the store's reads and still be missing to the delete. The save
+ * A row another save committed after this transaction's snapshot was taken (at
+ * REPEATABLE READ, which a MySQL site or server may keep, every plain read
+ * answers from it) can be found by the store's locking reads and still be
+ * missing to the delete. The save
  * is then refused as a conflict and rolls back: nothing it did stands, the
  * row it met is left as it was, and its caller may save again, which sees it.
  */

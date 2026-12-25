@@ -6,9 +6,9 @@
  * Nextly's code decides from plain reads made after a row lock, expecting
  * them to see the latest commit, as PostgreSQL's READ COMMITTED gives them.
  * InnoDB's default, REPEATABLE READ, answers every plain read in a
- * transaction from one snapshot taken at its first read, so on MySQL such a
- * read could miss a commit the lock itself had waited for, and the
- * transaction decided on data that was already gone.
+ * transaction from one snapshot taken at its first read, where such a read
+ * misses a commit the lock itself waited for. The adapter's READ COMMITTED is
+ * what gives MySQL the same answer.
  *
  * The real path, through a plugin's public surface: writer A opens a
  * transaction (`collections.withTransaction`) and reads row R with a core

@@ -9,8 +9,8 @@
  * therefore opens each transaction at READ COMMITTED unless configured to keep
  * REPEATABLE READ (`MySqlAdapterConfig.transactionIsolation`).
  *
- * Two server settings keep REPEATABLE READ instead, each with a warning
- * naming the setting; the adapter reads them once, when it connects:
+ * Two server settings decide the level instead, each with a warning naming the
+ * setting; the adapter reads them once, when it connects:
  *
  * - READ COMMITTED needs row-based binary logging. With the binary log on and
  *   `binlog_format=STATEMENT`, InnoDB refuses a write made at READ COMMITTED
@@ -73,14 +73,16 @@ const DOCS =
 /** The warning where the binary log is statement-based. */
 const STATEMENT_LOG_WARNING =
   "MySQL's binary log is statement-based (binlog_format=STATEMENT), and InnoDB refuses writes made at READ COMMITTED under it, " +
-  "so Nextly opens its MySQL transactions at REPEATABLE READ. For READ COMMITTED, as on PostgreSQL, the server needs " +
+  "so Nextly opens its MySQL transactions at REPEATABLE READ. Saves that ask for READ COMMITTED themselves still fail (error 1665), " +
+  "which can be every save of an entry. For them to work, and for READ COMMITTED as on PostgreSQL, the server needs " +
   `binlog_format=MIXED, the smaller change, or ROW. ${SERVER_WIDE} ${DOCS}`;
 
 /** The warning where sessions start with autocommit off. */
 const AUTOCOMMIT_OFF_WARNING =
   "MySQL sessions start with autocommit off, so a statement can leave a transaction open on its connection, where MySQL refuses a " +
   "level set for the next one (error 1568). Nextly therefore sets no level, and its MySQL transactions run at the session's own, " +
-  "REPEATABLE READ unless the server says otherwise. For Nextly to set the level, the server needs " +
+  "REPEATABLE READ unless the server says otherwise. A save that asks for a level itself can still be refused, and what the earlier " +
+  "statement wrote is then lost with it. To avoid that, and for Nextly to set the level, the server needs " +
   `autocommit=1. ${SERVER_WIDE} ${DOCS}`;
 
 /**
