@@ -800,7 +800,7 @@ describe.each(getConfiguredTestDialects())(
     }
 
     it("is the right index on a table whose own name has capitals", async () => {
-      const table = "LU_Posts_Cap";
+      const table = "dc_LU_Posts_Cap";
       const { url, after } = await pendingTo(
         dialect,
         configWith(false, false, table),
