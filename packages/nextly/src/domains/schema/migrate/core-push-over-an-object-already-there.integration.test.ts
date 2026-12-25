@@ -4,7 +4,7 @@
  *
  * The first waits for a busy table in tries and the second does not, and only that may tell them
  * apart. PostgreSQL runs either in one transaction, which a refused statement ends, so both fail
- * and leave nothing; MySQL and SQLite pass over a statement whose object is there, so both go on.
+ * and leave nothing; SQLite passes over a statement whose object is there, so both go on.
  *
  * Each runs on a database of its own, made alike: behind, and holding an index made by hand under
  * the name of one the push creates. The plan is asserted to hold that statement first; without it
@@ -16,7 +16,6 @@ import { describe, expect, it } from "vitest";
 import {
   ALL_LATER_ONES,
   laterOnesMissing,
-  quoted,
   setBack,
 } from "../../../__tests__/helpers/core-tables-behind";
 import { getDialectTablesForPush } from "../../../database/index";
@@ -47,15 +46,8 @@ async function outcomeOf(
       getDialectTablesForPush(dialect, {})
     );
     await setBack(adapter);
-    // MySQL names an index per table, so there it stands on the push's own table; elsewhere on a
-    // table of the app's own.
-    const table = dialect === "mysql" ? "nextly_cli_credentials" : "inventory";
-    if (dialect !== "mysql") {
-      await adapter.executeQuery("CREATE TABLE inventory (door VARCHAR(20))");
-    }
-    await adapter.executeQuery(
-      `CREATE INDEX ${INDEX} ON ${quoted(adapter, table)} (door)`
-    );
+    await adapter.executeQuery("CREATE TABLE inventory (door VARCHAR(20))");
+    await adapter.executeQuery(`CREATE INDEX ${INDEX} ON inventory (door)`);
 
     const deps = {
       db: adapter.getDrizzle(),
@@ -84,7 +76,8 @@ async function outcomeOf(
   }
 }
 
-describe.each(LOCK_DIALECTS)(
+// Not on MySQL: an index's name belongs to its table there, so none is ever in another's way.
+describe.each(LOCK_DIALECTS.filter(dialect => dialect !== "mysql"))(
   "a push that meets an index already there (%s)",
   dialect => {
     it("ends as nextly migrate's does", async () => {

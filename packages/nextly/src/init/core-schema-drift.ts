@@ -198,6 +198,6 @@ export function formatCoreTablesNotUpdated(
           "  Until then, features using them may fail or silently do nothing; background jobs may be one.",
         ]
       : []),
-    `  Fix the cause, then ${restart}run \`nextly db:sync\`. The database user needs the right to create and alter tables.`,
+    `  Fix the cause, then ${restart}run \`nextly db:sync\`.`,
   ].join("\n");
 }

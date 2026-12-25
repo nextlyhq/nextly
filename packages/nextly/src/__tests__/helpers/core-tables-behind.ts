@@ -295,10 +295,10 @@ export async function coreChangesRecorded(
 }
 
 /**
- * A way into the database that may not change the tables already there, and how to take it away
- * again. It may create tables, which the schema lock needs before anything is changed: on
- * PostgreSQL it owns none of the others, which altering one takes, and on MySQL it has no right to
- * alter. SQLite has no accounts, so there something is put in the way of one of the missing tables
+ * A way into the database that may not change the core tables, and how to take it away again. It
+ * may create tables, and alter the schema lock's own: taking the lock does both, before anything
+ * else is changed, so an account without them never reaches the core tables. On PostgreSQL altering
+ * takes owning a table, so there it owns the lock's and no other. SQLite has no accounts, so there something is put in the way of one of the missing tables
  * instead: an index of its name, which the database refuses a table beside.
  */
 export async function limitedAccess(
@@ -317,7 +317,12 @@ export async function limitedAccess(
     const url = await createMysqlUser(run, world.url, {
       name,
       password,
-      grants: [`SELECT, INSERT, UPDATE, DELETE, CREATE ON \`${database}\`.*`],
+      grants: [
+        `SELECT, INSERT, UPDATE, DELETE, CREATE ON \`${database}\`.*`,
+        ...["nextly_schema_lock", "nextly_field_group_lock"].map(
+          table => `ALTER ON \`${database}\`.\`${table}\``
+        ),
+      ],
     });
     return {
       url,
@@ -334,12 +339,21 @@ export async function limitedAccess(
   ]) {
     await run(`GRANT ${grant} TO "${name}"`);
   }
+  for (const table of [
+    "nextly_schema_lock",
+    "nextly_field_group_lock",
+    "nextly_migrate_lock",
+  ]) {
+    await run(`ALTER TABLE "${table}" OWNER TO "${name}"`);
+  }
   const url = new URL(world.url);
   url.username = name;
   url.password = password;
   return {
     url: url.toString(),
     remove: async () => {
+      // Its tables stay, with the account that made it.
+      await run(`REASSIGN OWNED BY "${name}" TO CURRENT_USER`);
       await run(`DROP OWNED BY "${name}"`);
       await run(`DROP ROLE "${name}"`);
     },

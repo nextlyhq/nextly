@@ -327,7 +327,7 @@ export function coreTablesNotReconciled(
           deepestMessage(cause) ?? "The push made no change for them"
         ) +
         (notDone.length > 0 ? ` Not up to date: ${notDone.join("; ")}.` : ""),
-      next: "Fix the cause, then run `nextly db:sync` again. The database user needs the right to create and alter tables.",
+      next: "Fix the cause, then run `nextly db:sync` again.",
     },
     cause instanceof Error ? cause : undefined
   );

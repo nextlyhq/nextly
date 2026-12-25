@@ -9,11 +9,18 @@ The database's existing core tables could not be brought up to date before the s
 
 Core tables are the ones Nextly keeps for itself, and a new version can add tables and columns to them. Before it syncs your schema, `nextly db:sync` adds the ones an existing database lacks, on PostgreSQL, MySQL and SQLite. Where this version changes a column's type or makes it required, it makes that change too. The database refused some of it, so nothing of your schema was synced. The Why line gives the reason and names each table and column.
 
-The usual reason is that the database user may not change these tables. On PostgreSQL only their owner may; on MySQL it takes the right to alter them; on SQLite the file must be writable. Another is a column that becomes required while some of its rows have no value, or another table or index that already has the name Nextly needs. Until the columns are there, features that use them fail. Background jobs may be one.
+What can lead here:
+
+- Some of Nextly's tables belong to another database user than the rest, or your database user may alter only some of them.
+- A column becomes required while some of its rows have no value.
+- Another table or index already has the name Nextly needs.
+
+Until the tables are up to date, features that use them can fail. Background jobs may be one.
 
 ## Fix
 
-- Run the command as a database user that may change these tables: their owner on PostgreSQL, or one with the right to create and alter tables on MySQL. On PostgreSQL the user also needs `CREATE` on the schema. Then run `nextly db:sync` again.
+- Your database user needs the right to create and alter Nextly's tables. On PostgreSQL only a table's owner can alter it, so make one user the owner of them all. On MySQL, grant `CREATE` and `ALTER` on them. Then run `nextly db:sync` again as that user.
+- Where a column becomes required, give the rows without a value one. Then run `nextly db:sync` again.
 - Where another table or index already has the name, rename or remove it if it is yours. Then run `nextly db:sync` again.
 - For any other reason, fix what the Why line names and run `nextly db:sync` again.
 
@@ -24,6 +31,6 @@ A development start adds the same tables and columns, and warns with the same re
 ```text
 ✗ Nextly's own tables could not be brought up to date, so nothing was synced.
   Why:  Must be owner of table api_keys. Not up to date: nextly_recent_items; api_keys.for_agent.
-  Next: Fix the cause, then run `nextly db:sync` again. The database user needs the right to create and alter tables.
+  Next: Fix the cause, then run `nextly db:sync` again.
   Docs: https://nextlyhq.com/docs/cli/errors/core-tables-not-reconciled  (CORE_TABLES_NOT_RECONCILED)
 ```
