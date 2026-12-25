@@ -1,6 +1,6 @@
 # @nextlyhq/adapter-mysql
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.3
 
 ### Patch Changes
 
@@ -15,7 +15,7 @@
   The SEO bulk editor says a page was saved by someone else only where it was, and shows any other refusal in its own words.
 
 - Updated dependencies [[`ccf7552`](https://github.com/nextlyhq/nextly/commit/ccf755274e89d2d747c7c232bc6ba6c01e206ab5), [`9cb8050`](https://github.com/nextlyhq/nextly/commit/9cb8050c7e65d414d9e4c6a6b495d8d2c350aa6c), [`2253d57`](https://github.com/nextlyhq/nextly/commit/2253d57d02483b7811738b98d9cdc21a573b0fa3)]:
-  - @nextlyhq/adapter-drizzle@0.0.2-alpha.107
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106.3
 
 ## 0.0.2-alpha.106.2
 
