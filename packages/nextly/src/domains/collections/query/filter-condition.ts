@@ -41,15 +41,22 @@ import {
 } from "../../../services/collections/query-operators";
 import type { Logger } from "../../../services/shared";
 import {
+  fieldsQueriedBy,
+  type NamedField,
+} from "../../../shared/lib/password-fields";
+import { componentFieldHasColumn } from "../../field-groups/services/field-group-utils";
+import {
   resolveTypeColumns,
   type CatalogReadAdapter,
 } from "../../field-groups/storage/resolve-storage-names";
+import { activeExtensionSchema } from "../../schema/extension/active-schema";
 import { resolveComponentTableName } from "../../schema/utils/resolve-table-name";
 import {
   collectionTableName,
   isJsonFieldType,
 } from "../services/collection-utils";
 
+import { refuseFilterProblems, unknownFieldProblem } from "./filter-shape";
 import { referenceListFields } from "./reference-list-membership";
 
 /** A collection's runtime table: its columns, by field name. */
@@ -61,6 +68,10 @@ export interface FilterConditionSources {
   getCollection(collectionName: string): Promise<unknown>;
   /** The physical table name of a component, where the registry knows it. */
   getComponentTableName?(slug: string): Promise<string | null | undefined>;
+  /** The declared fields of a component, where the registry knows it. */
+  getComponentFields?(
+    slug: string
+  ): Promise<readonly NamedField[] | null | undefined>;
   /**
    * Where the catalog naming a component table's discriminator is read: the
    * adapter, or one bound to the transaction a write already holds, so the
@@ -136,6 +147,11 @@ export async function prepareFilterCondition(
       componentTables.values(),
       sources.adapter
     ));
+  const reachingFilters = await overComponentsHolding(
+    componentFilters,
+    componentTables,
+    sources
+  );
   // Components record their parent under the physical table the write
   // resolved, so the filter must name the same one for a `dbName` collection
   // or it matches no component row.
@@ -153,7 +169,7 @@ export async function prepareFilterCondition(
     condition(schema, localizedCtx) {
       const parts: SQLWrapper[] = [];
       const componentCondition = componentFieldCondition(
-        componentFilters,
+        reachingFilters,
         parentTable,
         schema.id,
         componentTables,
@@ -470,6 +486,57 @@ async function componentTypeColumnsFor(
   return resolveTypeColumns(adapter, tables);
 }
 
+/** The columns every component row has beside its fields, which a filter may compare. */
+const COMPONENT_ROW_COLUMNS: ReadonlySet<string> = new Set([
+  "id",
+  "created_at",
+  "updated_at",
+]);
+
+/**
+ * Each filter over the components of its field that hold what it names, by what each one declares:
+ * a component without it has nothing to compare. A name none of them holds is refused as one the
+ * collection cannot be filtered on. A component whose fields are not known is left in.
+ */
+async function overComponentsHolding(
+  filters: readonly ComponentFieldFilter[],
+  tables: ReadonlyMap<string, string>,
+  sources: Pick<FilterConditionSources, "getComponentFields">
+): Promise<ComponentFieldFilter[]> {
+  const holds = async (slug: string, path: string): Promise<boolean> => {
+    const column = toSnakeCase(path);
+    const table = tables.get(slug) ?? resolveComponentTableName(slug);
+    const contributed = activeExtensionSchema()?.entityColumns.get(table) ?? [];
+    if (
+      COMPONENT_ROW_COLUMNS.has(column) ||
+      contributed.some(({ name }) => name === column)
+    ) {
+      return true;
+    }
+    const fields = await sources.getComponentFields?.(slug);
+    return (
+      !fields || fieldsQueriedBy(fields, path).some(componentFieldHasColumn)
+    );
+  };
+  return Promise.all(
+    filters.map(async filter => {
+      if (filter.isComponentTypeFilter) return filter;
+      const { fieldName, componentFieldPath: path, componentSlugs } = filter;
+      const holding = await Promise.all(
+        componentSlugs.map(slug => holds(slug, path))
+      );
+      if (!holding.includes(true)) {
+        const key = `${fieldName}.${path}`;
+        refuseFilterProblems([unknownFieldProblem(`where.${key}`, key)]);
+      }
+      return {
+        ...filter,
+        componentSlugs: componentSlugs.filter((_, at) => holding[at]),
+      };
+    })
+  );
+}
+
 /**
  * The component-field predicates as EXISTS subqueries against the component
  * tables, ANDed: an entry matches when each predicate finds a matching
@@ -552,9 +619,10 @@ function componentTableMatches(
     : toSnakeCase(filter.componentFieldPath);
   // An operator with nothing to match — an empty `in` list, or one this
   // builder does not implement — contributes no condition for this table.
+  // The column is written with its table.
   const valueCondition = componentValueCondition(
     filter,
-    dbColumnName,
+    sql`${sql.identifier(componentTableName)}.${sql.identifier(dbColumnName)}`,
     tables.dialect
   );
   if (valueCondition === undefined) return undefined;
@@ -586,10 +654,9 @@ const COMPARISONS: Readonly<Record<string, string>> = {
  */
 function componentValueCondition(
   filter: ComponentFieldFilter,
-  dbColumnName: string,
+  column: SQL,
   dialect: SupportedDialect
 ): SQL | undefined {
-  const column = sql.identifier(dbColumnName);
   const comparison = COMPARISONS[filter.operator];
   // The operator is one of the fixed comparisons above, never caller text.
   if (comparison) return sql`${column} ${sql.raw(comparison)} ${filter.value}`;
@@ -600,11 +667,7 @@ function componentValueCondition(
     case "search":
       // The same rule as every other case-insensitive search: whatever the
       // collation, and with the text matched as typed.
-      return caseInsensitiveContains(
-        dialect,
-        sql`${column}`,
-        String(filter.value)
-      );
+      return caseInsensitiveContains(dialect, column, String(filter.value));
     case "in":
     case "not_in":
       return listCondition(column, filter);
@@ -620,7 +683,7 @@ function componentValueCondition(
 
 /** An `in` or `not_in` predicate; an empty list has nothing to match. */
 function listCondition(
-  column: ReturnType<typeof sql.identifier>,
+  column: SQL,
   filter: ComponentFieldFilter
 ): SQL | undefined {
   const values = Array.isArray(filter.value) ? filter.value : [filter.value];

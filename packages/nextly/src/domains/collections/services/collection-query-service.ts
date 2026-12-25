@@ -135,6 +135,7 @@ import {
 } from "../../../shared/lib/filterable-fields";
 import {
   type FieldGroupReach,
+  fieldsQueriedBy,
   hiddenColumnMatcher,
   queriesPassword,
   reachesPasswordField,
@@ -255,7 +256,10 @@ import {
   type ComponentSchemas,
 } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
-import { rehydrateSnapshotDates } from "../../versions/tag-component-types";
+import {
+  rehydrateSnapshotDates,
+  resolveComponentFieldMap,
+} from "../../versions/tag-component-types";
 import { VersionsRepository } from "../../versions/versions-repository";
 import { workingDraftLocale } from "../../versions/working-draft-locale";
 import { assignedToCondition } from "../../workflows/assigned-to-condition";
@@ -810,8 +814,10 @@ export class CollectionQueryService extends BaseService {
    * hides its value works on rows after they are selected. A filter or an
    * ordering on it runs before that: which rows match, and in what order,
    * would disclose the stored hash one probe at a time.
+   *
+   * Asked by a write by query too, before it finds its rows.
    */
-  private async assertNoPasswordQueried(params: {
+  async assertNoPasswordQueried(params: {
     collectionName: string;
     where?: WhereFilter;
     sort?: string | readonly string[];
@@ -828,12 +834,23 @@ export class CollectionQueryService extends BaseService {
     const fields = collectionFieldsFor(
       await this.collectionService.getCollection(params.collectionName)
     );
+    // The field groups the named fields place, at any depth. None is looked up
+    // for a query naming fields that place none.
+    const fieldGroups = await resolveComponentFieldMap(
+      [...filtered, ...sorted].flatMap(key =>
+        fieldsQueriedBy(fields, key)
+      ) as unknown as FieldConfig[],
+      async slug =>
+        (await this.fieldGroupDataService?.getComponentFields(slug)) ?? null
+    );
+    const asksForPassword = (key: string) =>
+      queriesPassword(fields, key, slug => fieldGroups.get(slug));
     const refused = [
       ...filtered
-        .filter(key => queriesPassword(fields, key))
+        .filter(asksForPassword)
         .map(key => ({ path: `where.${key}`, code: "FIELD_NOT_FILTERABLE" })),
       ...sorted
-        .filter(key => queriesPassword(fields, key))
+        .filter(asksForPassword)
         .map(key => ({ path: `sort.${key}`, code: "FIELD_NOT_SORTABLE" })),
     ];
     if (refused.length === 0) return;
@@ -841,7 +858,7 @@ export class CollectionQueryService extends BaseService {
       errors: refused.map(error => ({
         ...error,
         message:
-          "A password field cannot be filtered or sorted on. Its stored value never leaves the server, and which rows match would disclose it.",
+          "This field cannot be filtered or sorted on: it is, or holds, a password field, or it holds a field group that isn't registered. A password's stored value never leaves the server, and which rows match would disclose it.",
       })),
     });
   }
@@ -1994,6 +2011,7 @@ export class CollectionQueryService extends BaseService {
         ? {
             getComponentTableName: slug =>
               fieldGroups.getComponentTableName(slug),
+            getComponentFields: slug => fieldGroups.getComponentFields(slug),
           }
         : {}),
     };

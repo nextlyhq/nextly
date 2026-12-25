@@ -3082,6 +3082,8 @@ async function assertCallerFilterReadable(
   // decisions a read makes: the collection's read gate, then the releases'.
   // A new reserved key that discloses another table needs its judgement there.
   await queryService.assertWorkflowFilterReadable(params);
+  // Passwords are judged on their own, by type.
+  await queryService.assertNoPasswordQueried(params);
   await assertFilterableFields(
     "collection",
     params.collectionName,
