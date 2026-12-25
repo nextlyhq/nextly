@@ -213,6 +213,45 @@ describe("a document view's history", () => {
     );
   });
 
+  it("names each field the restore left as the draft has it, but none hidden from the person", async () => {
+    const restoreAsDraft = vi.fn(() =>
+      Promise.resolve({
+        ok: true as const,
+        left: ["box", "openingHours", "salary", "box.formerly"],
+      })
+    );
+    setup(
+      {
+        restoreAsDraft,
+        facts: {
+          mode: "edit",
+          documentId: "e1",
+          fields: [
+            { name: "title", type: "text" },
+            { name: "box", type: "group", label: "Offer", fields: [] },
+            { name: "openingHours", type: "repeater", fields: [] },
+            { name: "salary", type: "group", fields: [] },
+          ],
+          enabled: true,
+        },
+      },
+      viewed({ withheld: ["salary"] })
+    );
+    act(() => seen?.restore?.());
+    await screen.findByRole("alertdialog");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Restore as draft" })
+    );
+
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /^Restored as draft from .+ as far as possible\. This restore couldn't bring back Offer and Opening Hours completely, so they stay as they are now, with everything in them\. If this changed your draft, the one before is in History as "Before restore"\.$/
+        )
+      )
+    );
+  });
+
   it.each([
     ["Save and restore", "save"],
     ["Discard and restore", "discard"],

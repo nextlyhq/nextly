@@ -14,7 +14,10 @@
 
 import type { FieldConfig } from "nextly/config";
 
-import { holdsTranslatedText } from "@admin/components/features/entries/container-text";
+import {
+  holdsTranslatedText,
+  namesNoneOfItsTexts,
+} from "@admin/components/features/entries/container-text";
 import { fieldLabel } from "@admin/lib/field-label";
 
 import { sameFieldValue } from "./same-form-value";
@@ -31,6 +34,7 @@ export type RestoreRowDisabled =
   | "read-only"
   | "removed"
   | "no-language"
+  | "no-texts"
   | "other-language";
 
 /** One field the version holds differently from the editor. */
@@ -94,6 +98,7 @@ const REASONS: Record<RestoreRowDisabled, string> = {
   "read-only": "You can't edit this field",
   removed: "No longer in this content type",
   "no-language": "This version holds no language for this field",
+  "no-texts": "This version doesn't hold this field's texts",
   "other-language": "Restored on its language's translation page",
 };
 
@@ -180,12 +185,23 @@ function languageHeldBack(
   field: NamedField,
   within: readonly FieldConfig[],
   input: RestorePlanInput
-): "no-language" | "other-language" | undefined {
+): "no-language" | "no-texts" | "other-language" | undefined {
   const name = field.name;
   // A version that holds no language: a translated value of its belongs to
   // no language, so it is never put into the language being edited.
   if (input.versionLocale === null && input.translatable?.has(name) === true) {
     return "no-language";
+  }
+  // Nor does it hold the texts inside a container it records without them. A
+  // field that is itself empty in the version is offered as empty.
+  if (
+    input.versionLocale === null &&
+    (input.snapshot[name] ?? null) !== null &&
+    namesNoneOfItsTexts({ [name]: input.snapshot[name] }, [
+      asTheWalkerReads(field, within),
+    ])
+  ) {
+    return "no-texts";
   }
   // Another language's version: a translated value of its belongs to that
   // language, never to the one this editor writes. A container is shared by
@@ -363,7 +379,7 @@ function labelOf(field: NamedField): string {
  * The containers a field is laid out in, by their labels, outermost first.
  * One nobody labelled draws no heading in the form, so it adds no step.
  */
-function placeOf(within: readonly FieldConfig[]): string[] {
+export function placeOf(within: readonly FieldConfig[]): string[] {
   return within.flatMap(container => {
     const label = (container as { label?: unknown }).label;
     return typeof label === "string" && label.trim() !== ""
