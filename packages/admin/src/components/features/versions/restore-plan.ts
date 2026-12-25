@@ -90,7 +90,7 @@ export interface RestorePlanInput {
 
 /** The reasons R-8 gives the person, as they read them. */
 const REASONS: Record<RestoreRowDisabled, string> = {
-  hidden: "Hidden: you can't read this field",
+  hidden: "Hidden: you can't see this field in this version",
   "read-only": "You can't edit this field",
   removed: "No longer in this content type",
   "no-language": "This version holds no language for this field",

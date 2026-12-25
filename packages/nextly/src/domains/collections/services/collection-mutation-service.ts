@@ -373,6 +373,7 @@ import {
 } from "../../i18n/localization-source";
 import { COMPANION_DEFAULT_STATUS } from "../../i18n/migration/generate-up";
 import {
+  hasOneLanguage,
   keepsContentPerLanguage,
   keepsOneStatusForEveryLanguageIn,
   keepsStatusPerLanguageIn,
@@ -18838,6 +18839,8 @@ export class CollectionMutationService extends BaseService {
     draftLocale: string | null;
     /** See `DraftHoldDecision.refusesSharedEdit`. */
     refusesSharedEdit: boolean;
+    /** See `DraftHoldDecision.sharedEditIsItsOwn`. */
+    sharedEditIsItsOwn: boolean;
   }> {
     const collectionHasStatus =
       (args.collection as { status?: boolean }).status === true;
@@ -18856,11 +18859,13 @@ export class CollectionMutationService extends BaseService {
             args.executor
           )
         : null;
-    const { hold, draftLocale, refusesSharedEdit } = resolveDraftHold({
+    const localization = this.localization;
+    const decision = resolveDraftHold({
       collectionHasStatus,
       draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
       documentLocalized,
       keepsContentPerLanguage: args.keepsPerLanguage,
+      oneLanguage: hasOneLanguage(localization),
       fields: args.fields as unknown as FieldConfig[],
       componentSchemas,
       namedStatus: args.namedStatus,
@@ -18868,9 +18873,15 @@ export class CollectionMutationService extends BaseService {
       changesLiveShared: args.changesLiveShared,
       continuesHeldDraft: args.continuesHeldDraft,
       requestLocale: args.requestLocale,
-      defaultLocale: this.localization?.defaultLocale ?? null,
+      defaultLocale: localization?.defaultLocale ?? null,
     });
-    return { hold, componentSchemas, draftLocale, refusesSharedEdit };
+    return {
+      hold: decision.hold,
+      componentSchemas,
+      draftLocale: decision.draftLocale,
+      refusesSharedEdit: decision.refusesSharedEdit,
+      sharedEditIsItsOwn: decision.sharedEditIsItsOwn,
+    };
   }
 
   /** The live document a held save leaves in place, at a draft's shape. */
@@ -21427,6 +21438,9 @@ export class CollectionMutationService extends BaseService {
         undefined,
         splitComponentSchemas
       );
+      // Whether another language could show what this save changes, read once here too, so every
+      // attempt of its transaction is judged by one list.
+      const oneLanguage = hasOneLanguage(this.localization);
       // A publish of one language other than the default that changes a shared value, or puts the
       // held shared part live with it, changes every language: its publish rule is also asked as a
       // publish of the shared part, told every language, as publishing the shared part asks it.
@@ -22232,6 +22246,7 @@ export class CollectionMutationService extends BaseService {
             draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
             documentLocalized,
             keepsContentPerLanguage: keepsPerLanguage,
+            oneLanguage,
             fields: fields as unknown as FieldConfig[],
             componentSchemas: splitComponentSchemas,
             namedStatus: namesNoStatus ? undefined : transitionNextStatus,
@@ -22263,8 +22278,11 @@ export class CollectionMutationService extends BaseService {
           // held shared part it puts live, is judged as a publish of the shared part too.
           // The default language's publish is asked so only while another language is live: its
           // first publish puts the shared part live with it, as every language's first publish does.
+          // Where no other language could show the change, and no draft could keep it, there is no
+          // shared part to publish: a save of a live entry stays an update.
           if (
             sharedPublishAsked &&
+            !holdDecision.sharedEditIsItsOwn &&
             (writesOtherLanguage ||
               // One status for every language: every language shows the entry while it is live.
               (!this.keepsStatusPerLanguageOf(collection) &&
@@ -30281,51 +30299,12 @@ export class CollectionMutationService extends BaseService {
           entryId,
         });
       }
-      // A publish of the default language that changes a shared value another live language shows
-      // is asked as a publish of the shared part too, told every language, as the entry's own save
-      // asks it. Asked on this transaction's connection, as this path's other rules are, and only
-      // where the publish carries such a change. An entry whose languages share one status
-      // (`keepsStatusPerLanguageIn` false) shows it in every language while it is live.
-      if (
-        params.overrideAccess !== true &&
-        finalData.status === "published" &&
-        sharedEdit === "hold" &&
-        defaultLanguage !== undefined &&
-        ((!this.keepsStatusPerLanguageOf(collection) &&
-          existingEntry.status === "published") ||
-          (await this.isDocumentAlreadyPublic(
-            tx,
-            params.collectionName,
-            entryId,
-            null,
-            defaultLanguage
-          )))
-      ) {
-        const sharedRefused = await withRuleLanguage(
-          writeLanguagesFor(this.localization, EVERY_LOCALE),
-          () =>
-            this.refusalOfWriteInTransaction(
-              tx,
-              {
-                collectionName: params.collectionName,
-                operation: "publish",
-                entryId,
-                user: params.user,
-                overrideAccess: params.overrideAccess,
-                routeAuthorized: false,
-                authenticatedScope: params.authenticatedScope,
-                executor: tx.getDrizzle(),
-              },
-              filteredWrites
-            )
-        );
-        if (sharedRefused) return sharedRefused;
-      }
       const {
         hold: storeAsWorkingDraft,
         componentSchemas: splitComponentSchemas,
         draftLocale,
         refusesSharedEdit,
+        sharedEditIsItsOwn,
       } = await this.resolveWorkingDraftHold({
         collection,
         fields,
@@ -30369,6 +30348,47 @@ export class CollectionMutationService extends BaseService {
           collection: params.collectionName,
           entryId,
         });
+      }
+      // A publish of the default language that changes a shared value another live language shows
+      // is asked as a publish of the shared part too, told every language, as the entry's own save
+      // asks it. Asked on this transaction's connection, as this path's other rules are, and only
+      // where the publish carries such a change. An entry whose languages share one status
+      // (`keepsStatusPerLanguageIn` false) shows it in every language while it is live.
+      if (
+        params.overrideAccess !== true &&
+        finalData.status === "published" &&
+        sharedEdit === "hold" &&
+        !sharedEditIsItsOwn &&
+        defaultLanguage !== undefined &&
+        ((!this.keepsStatusPerLanguageOf(collection) &&
+          existingEntry.status === "published") ||
+          (await this.isDocumentAlreadyPublic(
+            tx,
+            params.collectionName,
+            entryId,
+            null,
+            defaultLanguage
+          )))
+      ) {
+        const sharedRefused = await withRuleLanguage(
+          writeLanguagesFor(this.localization, EVERY_LOCALE),
+          () =>
+            this.refusalOfWriteInTransaction(
+              tx,
+              {
+                collectionName: params.collectionName,
+                operation: "publish",
+                entryId,
+                user: params.user,
+                overrideAccess: params.overrideAccess,
+                routeAuthorized: false,
+                authenticatedScope: params.authenticatedScope,
+                executor: tx.getDrizzle(),
+              },
+              filteredWrites
+            )
+        );
+        if (sharedRefused) return sharedRefused;
       }
       const collectionHasStatus =
         (collection as { status?: boolean }).status === true;

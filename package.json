@@ -68,7 +68,7 @@
     "test:integration:mysql": "TEST_MYSQL_URL=mysql://root:root@localhost:3307/${NEXTLY_TEST_DB:-nextly_test} node scripts/bounded.mjs --vitest-workers turbo run test:integration",
     "test:integration:sqlite": "node scripts/bounded.mjs --vitest-workers turbo run test:integration",
     "_comment_ci_lanes": "=== CI lanes: what CI runs, and the only place it is written ===",
-    "lane:test": "turbo run test --concurrency=50% --filter='./packages/*' --filter='!nextly' --filter='!@nextlyhq/admin'",
+    "lane:test": "turbo run test --continue --concurrency=50% --filter='./packages/*' --filter='!nextly' --filter='!@nextlyhq/admin'",
     "lane:test:nextly": "turbo run test --filter=nextly",
     "lane:test:admin": "turbo run test --filter=@nextlyhq/admin",
     "lane:test:playground": "pnpm --filter playground exec vitest run",
