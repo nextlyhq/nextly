@@ -140,7 +140,7 @@ describe("VersionDiffView", () => {
 
     expect(screen.getByText("Internal notes")).toBeInTheDocument();
     expect(
-      screen.getByText("Hidden: you don't have access to this field.")
+      screen.getByText("Hidden: you can't see this field in this version.")
     ).toBeInTheDocument();
     expect(
       screen.getByText("No changes in the fields you can read.")

@@ -38,10 +38,12 @@ const grant = (action: string, resource: string): GrantedPermission => ({
 import type { GrantedPermission } from "../../../auth/authenticated-scope";
 import { NOT_AN_ENTRY_WRITE, validateEntryData } from "../entry-validation";
 import {
+  anyFieldGroupHasAccessRule,
   applyFieldReadAccess,
   applyFieldWriteAccess,
   attachFieldValidators,
   clearFieldFunctions,
+  fieldGroupsWithReadRules,
   getFieldFunctions,
   callerAccessGrants,
   hidesInsideContainer,
@@ -1136,5 +1138,34 @@ describe("field-level registry", () => {
       redactions
     );
     expect(entry.derived).toBeUndefined();
+  });
+});
+
+describe("which field groups have a rule for an operation", () => {
+  const rule = () => false;
+  afterEach(() => clearFieldFunctions());
+
+  it("names those with a read rule at any depth, and says of each operation whether any has one", () => {
+    registerFieldFunctions("fieldGroup", "writes", [
+      { name: "a", type: "text", access: { update: rule } },
+    ]);
+    registerFieldFunctions("collection", "posts", [
+      { name: "a", type: "text", access: { create: rule, read: rule } },
+    ]);
+    expect([...fieldGroupsWithReadRules().keys()]).toEqual([]);
+    expect(
+      (["create", "read", "update"] as const).map(anyFieldGroupHasAccessRule)
+    ).toEqual([false, false, true]);
+    registerFieldFunctions("fieldGroup", "reads", [
+      {
+        name: "more",
+        type: "group",
+        fields: [{ name: "a", type: "text", access: { read: rule } }],
+      },
+    ]);
+    expect([...fieldGroupsWithReadRules().keys()]).toEqual(["reads"]);
+    expect(
+      (["create", "read", "update"] as const).map(anyFieldGroupHasAccessRule)
+    ).toEqual([false, true, true]);
   });
 });

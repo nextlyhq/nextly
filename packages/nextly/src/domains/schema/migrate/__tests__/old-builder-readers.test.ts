@@ -18,8 +18,10 @@ const READS_THE_FOLDER =
 const READERS: Record<string, string> = {
   "cli/utils/migration-discovery.ts":
     "the shared reading: `readMigrationFolder` takes them out, `discoverMigrationGroups`, `migrationFilesInRunOrder` and `readableMigrationFiles` derive from it",
-  "cli/commands/migrate.ts":
-    "`nextly migrate`, the boot step and the dry run read through `migrationFilesInRunOrder` and name them",
+  "cli/commands/migrate/files-and-history.ts":
+    "`nextly migrate`, the boot step and the dry run list the files to apply through `migrationFilesInRunOrder`, which leaves them out",
+  "cli/commands/migrate/app-history.ts":
+    "reads `readMigrationFolder` to name them, and to refuse a pending file that only resembles one",
   "cli/commands/migrate-check.ts":
     "drops them from its own listing by `readMigrationFolder`, and names them",
   "cli/commands/migrate-status.ts":
@@ -51,15 +53,23 @@ const READERS: Record<string, string> = {
  * How each reader stands to the ledger's old Builder marks, under which a file
  * as its mark recorded keeps that identity whatever is declared since. A
  * reader that has the database names the call it reads them through, which
- * the scan finds in it; one that has none says why it reads without them.
+ * the scan finds in it, or in each file of `by` where its callers read them and hand it the
+ * names; one that has none says why it reads without them.
  */
-const MARKS: Record<string, { reads: string } | { without: string }> = {
+const MARKS: Record<
+  string,
+  { reads: string; by?: readonly string[] } | { without: string }
+> = {
   "cli/utils/migration-discovery.ts": {
     without:
       "the shared reading applies the marks its caller passes in `DeclaredNames.marks`",
   },
-  "cli/commands/migrate.ts": {
+  "cli/commands/migrate/files-and-history.ts": {
+    reads: "readOldBuilderLedger(",
+  },
+  "cli/commands/migrate/app-history.ts": {
     reads: "withOldBuilderMarks(",
+    by: ["cli/commands/migrate/core.ts", "cli/commands/migrate/run.ts"],
   },
   "cli/commands/migrate-check.ts": {
     without: "it runs offline, in CI, with no database to read a ledger from",
@@ -118,7 +128,7 @@ describe("the readers of the migrations folder", () => {
       .map(file => relative(SRC, file).split("\\").join("/"))
       .sort();
     // Read, not assumed: the scan finds the command every reader leads to.
-    expect(readers).toContain("cli/commands/migrate.ts");
+    expect(readers).toContain("cli/commands/migrate/files-and-history.ts");
     expect(readers).toEqual(Object.keys(READERS).sort());
   });
 
@@ -126,8 +136,13 @@ describe("the readers of the migrations folder", () => {
     expect(Object.keys(MARKS).sort()).toEqual(Object.keys(READERS).sort());
     for (const [file, stance] of Object.entries(MARKS)) {
       if (!("reads" in stance)) continue;
-      const text = readFileSync(join(SRC, file), "utf8");
-      expect(text.includes(stance.reads), `${file} reads the marks`).toBe(true);
+      for (const reader of stance.by ?? [file]) {
+        const text = readFileSync(join(SRC, reader), "utf8");
+        expect(
+          text.includes(stance.reads),
+          `${reader} reads the marks for ${file}`
+        ).toBe(true);
+      }
     }
   });
 });

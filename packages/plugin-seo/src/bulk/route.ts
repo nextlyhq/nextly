@@ -361,14 +361,25 @@ export function refuseDroppedValues(
 }
 
 /**
+ * Whether a refusal says the page was saved since it was read. A conflict
+ * with the page's state (`reason: "state"`), such as a change that has to be
+ * published, says what to do itself, and reading the page again changes
+ * nothing about it.
+ */
+function savedSinceRead(error: unknown): boolean {
+  if (NextlyError.isCode(error, "STALE_VERSION")) return true;
+  return (
+    NextlyError.isCode(error, "CONFLICT") &&
+    error.logContext?.reason === "version"
+  );
+}
+
+/**
  * A refusal from saving one page, said about that page: a version
  * conflict names it, and anything else is passed on as it is.
  */
 export function refusalAbout(error: unknown, label: string): unknown {
-  if (
-    NextlyError.isCode(error, "STALE_VERSION") ||
-    NextlyError.isCode(error, "CONFLICT")
-  ) {
+  if (savedSinceRead(error)) {
     return NextlyError.conflict({
       reason: "version",
       message: `“${label}” was saved by someone else after this was read. Nothing was saved. Read it again, then make the change again.`,
