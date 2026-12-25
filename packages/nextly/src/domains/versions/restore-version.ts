@@ -639,20 +639,9 @@ export async function restoreVersion(
   }
 
   // Taken out only now: the read rules above judged each field against these too, as a version read
-  // does. One they withheld is reported already.
-  for (const name of withoutTexts) {
-    if (!Object.hasOwn(payload, name)) continue;
-    delete payload[name];
-    droppedFields.push(name);
-  }
-
-  // Status is never restored: the restore is an edit held as a draft, and
-  // carrying a version's status would publish or retract with it.
-  delete payload.status;
-  // Nor is it reported as left behind when a read rule withheld it.
-  if (droppedFields.includes("status")) {
-    droppedFields.splice(droppedFields.indexOf("status"), 1);
-  }
+  // does.
+  leaveOutWithoutTexts(payload, withoutTexts, droppedFields);
+  leaveOutStatus(payload, droppedFields);
   // The fields chosen, narrowed only now: the read rules above judged each
   // field against the whole version, as a version read does, since a rule
   // may consult values the restore does not bring back. What is reported as
@@ -868,6 +857,34 @@ async function storedForProbe(
       : { kind: "collection", slug: args.slug, id: args.entryId },
     locale
   );
+}
+
+/** Take the fields held without their texts out, and report each a read rule hasn't withheld already. */
+function leaveOutWithoutTexts(
+  payload: Record<string, unknown>,
+  withoutTexts: readonly string[],
+  droppedFields: string[]
+): void {
+  for (const name of withoutTexts) {
+    if (!Object.hasOwn(payload, name)) continue;
+    delete payload[name];
+    droppedFields.push(name);
+  }
+}
+
+/**
+ * Status is never restored: the restore is an edit held as a draft, and carrying a version's
+ * status would publish or retract with it. Nor is it reported as left behind when a read rule
+ * withheld it.
+ */
+function leaveOutStatus(
+  payload: Record<string, unknown>,
+  droppedFields: string[]
+): void {
+  delete payload.status;
+  if (droppedFields.includes("status")) {
+    droppedFields.splice(droppedFields.indexOf("status"), 1);
+  }
 }
 
 /**
