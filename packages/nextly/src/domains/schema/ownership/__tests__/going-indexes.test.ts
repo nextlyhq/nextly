@@ -386,7 +386,7 @@ describe("runFileHistories: what the history says of each file of a run", () => 
   });
 
   it("carries the indexes each pending file's own snapshot records it drops before their column", async () => {
-    const removing = file("b_remove_code");
+    const removing = file("b_remove_code", `${GENERATED_DROP};`);
     const drops = [{ table: TABLE, index: INDEX, column: "code" }];
     const found = await histories(
       [file("a"), removing],

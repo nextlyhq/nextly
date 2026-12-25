@@ -148,6 +148,11 @@ before the first file runs, `nextly migrate` looks the name up on the database i
   refused with [`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed), and nothing
   changes.
 
+To keep an index that must stay, give it another name on that database, or take its drop out of the
+file. `nextly migrate` runs a file edited so, leaves the index, and the column stays unique where it
+stands. `nextly migrate:check` reports any edited file as
+[`CHECKSUM_MISMATCH`](/docs/cli/errors/checksum-mismatch), so where CI runs it, prefer the rename.
+
 A file written by an earlier release is checked the same way where `migrate:create` wrote it, it is
 unedited, and one field alone stops being unique in it. Any other such file is refused where the name
 exists on the database.

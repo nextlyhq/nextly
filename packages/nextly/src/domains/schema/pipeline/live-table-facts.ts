@@ -1052,7 +1052,8 @@ async function readPgIndexes(
         FROM pg_index i
         JOIN pg_class c ON c.oid = i.indexrelid
         LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-        WHERE i.indrelid = ${pgRelationOf(tableName)}`
+        WHERE i.indrelid = ${pgRelationOf(tableName)}
+        ORDER BY c.relname, array_position(i.indkey::int2[], a.attnum)`
   )) as {
     rows: {
       index_name: string;

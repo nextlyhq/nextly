@@ -86,14 +86,18 @@ function renameOf(
 }
 
 /**
- * Whether `name`, read from the database, is Nextly's own index `own`. PostgreSQL keeps a quoted
- * name's case, so a legacy `"UQ_DC_POSTS_CODE"` beside Nextly's `uq_dc_posts_code` is another
+ * Whether two names of a table, a column or an index are one to the database. PostgreSQL keeps a
+ * quoted name's case, so a legacy `"UQ_DC_POSTS_CODE"` beside Nextly's `uq_dc_posts_code` is another
  * index; MySQL and SQLite fold an index name's case, so there it is the same one.
  */
-function isOwn(name: string, own: string, dialect: SupportedDialect): boolean {
+export function sameName(
+  a: string,
+  b: string,
+  dialect: SupportedDialect
+): boolean {
   return dialect === "postgresql"
-    ? name === own
-    : name.toLowerCase() === own.toLowerCase();
+    ? a === b
+    : a.toLowerCase() === b.toLowerCase();
 }
 
 /** The drop of an older unique index, as a table change names one. */
@@ -170,7 +174,7 @@ function otherUniqueIndexes(
       );
       continue;
     }
-    if (isOwn(name, op.index.name, dialect)) continue;
+    if (sameName(name, op.index.name, dialect)) continue;
     if (
       !canQuoteIdent(name, dialect) ||
       !canQuoteIdent(op.tableName, dialect)

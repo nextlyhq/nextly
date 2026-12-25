@@ -67,9 +67,26 @@ describe("judgeIndexDrops: a drop by name reaches only the index it was written 
     ]);
   });
 
-  it("compares the names without regard to case, as the index was found by the database", async () => {
-    const found = index({ table: TABLE.toUpperCase(), columns: ["Code"] });
-    expect((await judged(LEFTOVER, [found])).refusal).toBeUndefined();
+  it.each([
+    ["on a table of another case", index({ table: "dc_Posts" })],
+    ["on a column of another case", index({ columns: ["Code"] })],
+  ])(
+    "takes the index %s for another on PostgreSQL, and for the same on MySQL and SQLite",
+    async (_, found) => {
+      const { refusal } = await judged(LEFTOVER, [found]);
+      expect(refusal?.publicMessage).toContain("nothing was changed");
+      for (const dialect of ["mysql", "sqlite"] as const) {
+        expect(
+          (await judged(LEFTOVER, [found], dialect)).refusal
+        ).toBeUndefined();
+      }
+    }
+  );
+
+  it("runs for a table and a column whose own names have capitals", async () => {
+    const target = { ...LEFTOVER, table: "Posts", column: "Code" };
+    const found = index({ table: "Posts", columns: ["Code"] });
+    expect((await judged(target, [found])).refusal).toBeUndefined();
   });
 
   it("names no departed plugin's index here: the data-loss consent does", async () => {
@@ -116,6 +133,7 @@ describe("judgeIndexDrops: a drop by name reaches only the index it was written 
     expect(message).toContain("--step 1");
     // SQLite has no statement that renames an index.
     expect(message).toContain("drop it and make it again under another name");
+    expect(message).toContain("take its drop out of the file");
     expect(refusal?.logContext).toMatchObject({
       reason: "field-change-removes-others-elements",
       indexes: [{ table: TABLE, name: NAME }],
@@ -262,6 +280,55 @@ describe.each(DIALECTS)(
       expect(targets({ snapshot: recorded, generated: false })).toEqual([
         LEFTOVER,
       ]);
+    });
+
+    it("counts a recorded drop only while a statement names the index, however it is written", () => {
+      const recorded = {
+        snapshot: snapshot([]),
+        leftoverUniqueDrops: [{ table: TABLE, index: NAME, column: "code" }],
+      };
+      const of = (...statements: string[]) =>
+        targets({ snapshot: recorded, generated: false, statements });
+      const own = dropOf(dialect, `uq_${TABLE}_code`);
+      // Taken out: nothing runs for it. Nor does a comment, or a longer name that holds it.
+      expect(of(...own)).toEqual([]);
+      expect(of(...own, `SELECT 1 /* DROP INDEX ${NAME} */`)).toEqual([]);
+      expect(of(`SELECT 1 -- DROP INDEX ${NAME}`)).toEqual([]);
+      expect(of(`DROP INDEX old_${NAME}`, `DROP INDEX ${NAME}_2`)).toEqual([]);
+      // Rewritten: unquoted, in another case, or inside a string.
+      for (const rewritten of [
+        `DROP INDEX ${NAME}`,
+        `DROP INDEX IF EXISTS "public"."${NAME.toUpperCase()}"`,
+        `SELECT 'DROP INDEX ${NAME}'`,
+      ]) {
+        expect(of(...own, rewritten), rewritten).toEqual([LEFTOVER]);
+      }
+    });
+
+    it("reads past a hand-written drop of a qualified name", () => {
+      expect(
+        targets({
+          generated: false,
+          statements: [
+            'DROP INDEX IF EXISTS "main"."theirs"',
+            'ALTER TABLE "public"."t" DROP CONSTRAINT IF EXISTS "theirs"',
+          ],
+        })
+      ).toEqual([]);
+    });
+
+    it("reads an older drop of Nextly's own name in capitals: another index on PostgreSQL alone", () => {
+      const legacy = `UQ_${TABLE}_code`.toUpperCase();
+      expect(
+        targets({
+          statements: [
+            ...dropOf(dialect, `uq_${TABLE}_code`),
+            ...dropOf(dialect, legacy),
+          ],
+        })
+      ).toEqual(
+        dialect === "postgresql" ? [{ ...LEFTOVER, index: legacy }] : []
+      );
     });
 
     it("reads nothing from a file with no snapshot of its own", () => {

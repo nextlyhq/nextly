@@ -254,11 +254,12 @@ async function takesARepeat(
   );
 }
 
-const configWith = (unique: boolean, index = false) =>
+const configWith = (unique: boolean, index = false, dbName?: string) =>
   defineConfig({
     collections: [
       defineCollection({
         slug: POSTS,
+        ...(dbName === undefined ? {} : { dbName }),
         fields: [
           text({ name: "title" }),
           text({ name: "code", unique, index, maxLength: 64 }),
@@ -361,11 +362,11 @@ async function pendingOn(
 async function pendingTo(
   dialect: TestDialect,
   after: unknown,
-  prepared: string[]
+  prepared: string[],
+  { before = configWith(true), table = TABLE, name = LEFTOVER } = {}
 ): Promise<{ url: string; after: unknown; file: string; said: string }> {
   const madeOn = await another(dialect, "made");
   const url = await another(dialect, "target");
-  const before = configWith(true);
   use(dialect, madeOn);
   const created = await migrateCreate(before, "create");
   expect(created.code, created.said).toBeUndefined();
@@ -374,7 +375,11 @@ async function pendingTo(
     const applied = await migrate(before);
     expect(applied.refused, applied.said).toBe(false);
   }
-  await on(dialect, madeOn, makes(dialect, q(dialect, "code")));
+  await on(
+    dialect,
+    madeOn,
+    makes(dialect, q(dialect, "code"), { table, name })
+  );
   if (prepared.length > 0) await on(dialect, url, ...prepared);
   use(dialect, madeOn);
   const written = await migrateCreate(after, "code_not_unique");
@@ -648,6 +653,114 @@ describe.each(getConfiguredTestDialects())(
         ]);
       }, 120_000);
     }
+
+    it("has its drop taken out of the file by hand: the file runs, the index stays, and nothing is said of dropping it", async () => {
+      const { url, after, file } = await pendingOn(
+        dialect,
+        makes(dialect, code)
+      );
+      const drop =
+        dialect === "mysql"
+          ? /^SET @nextly_ddl = [^;]*lu_posts_code_key[^;]*;\s*PREPARE[^;]*;\s*EXECUTE[^;]*;\s*DEALLOCATE[^;]*;\n/m
+          : /^(ALTER TABLE [^;]*lu_posts_code_key"; )?DROP INDEX IF EXISTS "lu_posts_code_key";\n/m;
+      const content = readFileSync(sqlOf(file), "utf-8");
+      expect(content).toMatch(drop);
+      writeFileSync(sqlOf(file), content.replace(drop, ""));
+
+      const dry = await migrate(after, { dryRun: true });
+      expect(dry.said).not.toContain("drops the unique index");
+      const ran = await migrate(after);
+      expect(ran.refused, ran.said).toBe(false);
+      expect(ran.said).not.toContain(LEFTOVER);
+      const left = Object.keys(await indexesOf(dialect, url));
+      expect(left).toContain(LEFTOVER);
+      expect(left).not.toContain(`uq_${TABLE}_code`);
+      expect(await takesARepeat(dialect, url)).toBe(false);
+    }, 120_000);
+
+    it("has its drop rewritten by hand: still looked up", async () => {
+      const { url, after, file } = await pendingOn(
+        dialect,
+        makes(dialect, other)
+      );
+      const rewritten =
+        dialect === "mysql"
+          ? `DROP INDEX ${LEFTOVER} ON ${TABLE};`
+          : `drop index ${LEFTOVER};`;
+      const content = readFileSync(sqlOf(file), "utf-8");
+      const [up, down] = content.split("-- DOWN");
+      const own = up.slice(0, up.lastIndexOf(LEFTOVER));
+      const start =
+        dialect === "mysql"
+          ? own.lastIndexOf("SET @nextly_ddl")
+          : own.lastIndexOf("\n\n");
+      writeFileSync(
+        sqlOf(file),
+        `${up.slice(0, start)}\n\n${rewritten}\n\n-- DOWN${down}`
+      );
+      const stood = await indexesOf(dialect, url);
+      const ran = await migrate(after);
+      expect(ran.refused, ran.said).toBe(true);
+      expect(ran.said).toContain("(created_by)");
+      expect(await indexesOf(dialect, url)).toEqual(stood);
+    }, 120_000);
+
+    if (dialect === "postgresql") {
+      it("differs in case alone from the table: another table on PostgreSQL", async () => {
+        const capitals = `CREATE TABLE "${TABLE.toUpperCase()}" ("code" varchar(64))`;
+        const onTable = await pendingOn(
+          dialect,
+          capitals,
+          makes(dialect, code, { table: TABLE.toUpperCase() })
+        );
+        const table = await migrate(onTable.after);
+        expect(table.refused, table.said).toBe(true);
+        expect(table.said).toContain(`${TABLE.toUpperCase()} (code)`);
+      }, 120_000);
+
+      it("differs in case alone from the column: another column on PostgreSQL", async () => {
+        const { url, after } = await pendingOn(
+          dialect,
+          `ALTER TABLE "${TABLE}" ADD COLUMN "Code" varchar(64)`,
+          makes(dialect, `"Code"`)
+        );
+        const ran = await migrate(after);
+        expect(ran.refused, ran.said).toBe(true);
+        expect(ran.said).toContain(`${TABLE} (Code)`);
+        expect(Object.keys(await indexesOf(dialect, url))).toContain(LEFTOVER);
+      }, 120_000);
+
+      it("differs in case alone from Nextly's own index: looked up in a file written before too", async () => {
+        const legacy = `uq_${TABLE}_code`.toUpperCase();
+        const { url, after, file } = await pendingTo(
+          dialect,
+          configWith(false),
+          [makes(dialect, other, { name: legacy })],
+          { name: legacy }
+        );
+        asWrittenBefore(file);
+        const ran = await migrate(after);
+        expect(ran.refused, ran.said).toBe(true);
+        expect(ran.said).toContain("(created_by)");
+        expect(Object.keys(await indexesOf(dialect, url))).toContain(legacy);
+      }, 120_000);
+    }
+
+    it("is the right index on a table whose own name has capitals", async () => {
+      const table = "LU_Posts_Cap";
+      const { url, after } = await pendingTo(
+        dialect,
+        configWith(false, false, table),
+        [makes(dialect, code, { table })],
+        { before: configWith(true, false, table), table }
+      );
+      const ran = await migrate(after);
+      expect(ran.refused, ran.said).toBe(false);
+      expect(ran.said).toContain("will no longer have to be unique");
+      expect(Object.keys(await indexesOf(dialect, url, table))).not.toContain(
+        LEFTOVER
+      );
+    }, 120_000);
 
     it("changes hands after the run looked: the drop is looked at again just before it", async () => {
       const { url, after, file } = await pendingOn(

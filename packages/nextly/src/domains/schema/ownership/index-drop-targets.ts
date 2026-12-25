@@ -27,10 +27,12 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import type { MigrationUnit } from "../migrate/migration-transaction";
-import { splitSqlStatements } from "../migrate/split-sql";
+import { hasExecutableText, splitSqlStatements } from "../migrate/split-sql";
+import { scanSql } from "../migrate/sql-scan";
 import {
   guardedIndexDropStatements,
   leftoverDropNotice,
+  sameName,
 } from "../migrate-create/leftover-unique-indexes";
 import type {
   GoingIndexDrop,
@@ -66,18 +68,36 @@ const uniqueColumns = (table: TableSpec) =>
     .filter(index => index.unique && index.columns.length === 1)
     .map(index => index.columns[0]);
 
-/** Names compared as the ownership checks compare them: ASCII letters folded. */
-const fold = (name: string) =>
-  name.replace(/[A-Z]/g, letter => letter.toLowerCase());
-const same = (a: string, b: string) => fold(a) === fold(b);
+/** How the dialect tells two names apart (`sameName`), for a judgement that compares several. */
+const comparing = (dialect: SupportedDialect) => (a: string, b: string) =>
+  sameName(a, b, dialect);
 
-/** Every index name `snapshot` records, on any table, folded. */
-const recordedNames = (snapshot: NextlySchemaSnapshot) =>
-  new Set(
-    snapshot.tables.flatMap(table =>
-      (table.indexes ?? []).map(index => fold(index.name))
-    )
-  );
+/**
+ * Whether a statement names `name` anywhere outside its comments: quoted or not, in any case, or
+ * inside a string, as a statement built when the file runs holds it. A wide match on purpose: a drop
+ * rewritten by hand is still looked up. A name that is spelled otherwise inside quotes (one holding a
+ * quote or a backslash) is taken as named wherever anything runs.
+ */
+function namesOutsideComments(
+  statements: readonly string[],
+  name: string,
+  dialect: SupportedDialect
+): boolean {
+  const escaped = /["'`\\]/.test(name);
+  // As a name of its own: `posts_code` is not named by Nextly's own `uq_dc_posts_code`.
+  const pattern = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const whole = new RegExp(`(?<![\\w$])${pattern}(?![\\w$])`, "i");
+  return statements.some(statement => {
+    if (escaped) return hasExecutableText(statement, dialect);
+    return scanSql(statement, dialect)
+      .filter(
+        segment =>
+          segment.kind !== "line-comment" &&
+          (segment.kind !== "block-comment" || segment.executable)
+      )
+      .some(({ start, end }) => whole.test(statement.slice(start, end)));
+  });
+}
 
 /** The statements the generator drops `target` with, split as a file's are. */
 function dropStatements(
@@ -121,12 +141,13 @@ function unrecordedDrops(args: {
   target: NextlySchemaSnapshot;
 }): IndexDropTarget[] {
   const { statements, dialect, before, target } = args;
+  const same = comparing(dialect);
   const stopping = before.tables.flatMap(table => {
     const after = target.tables.find(each => same(each.name, table.name));
     if (after === undefined) return [];
-    const still = uniqueColumns(after).map(fold);
+    const still = uniqueColumns(after);
     return uniqueColumns(table)
-      .filter(column => !still.includes(fold(column)))
+      .filter(column => !still.some(each => same(each, column)))
       .map(column => ({
         table: table.name,
         column,
@@ -134,9 +155,11 @@ function unrecordedDrops(args: {
       }));
   });
   if (stopping.length === 0) return [];
-  const recorded = recordedNames(before);
+  const recorded = before.tables.flatMap(table =>
+    (table.indexes ?? []).map(index => index.name)
+  );
   return namedDrops(statements, dialect).flatMap(({ index, table }) => {
-    if (recorded.has(fold(index))) return [];
+    if (recorded.some(name => same(name, index))) return [];
     const here = stopping.filter(
       each => table === undefined || same(each.table, table)
     );
@@ -155,8 +178,9 @@ function unrecordedDrops(args: {
   });
 }
 
-const PG_DROP = /^ALTER TABLE "(.+)" DROP CONSTRAINT IF EXISTS "(.+)"$/s;
-const SQLITE_DROP = /^DROP INDEX IF EXISTS "(.+)"$/s;
+// The generator writes no name that holds a quote (`canQuoteIdent`), so one here is not its text.
+const PG_DROP = /^ALTER TABLE "([^"]+)" DROP CONSTRAINT IF EXISTS "([^"]+)"$/;
+const SQLITE_DROP = /^DROP INDEX IF EXISTS "([^"]+)"$/;
 
 /**
  * Each index `statements` drop with exactly the generator's text for a unique one, with its table
@@ -167,7 +191,6 @@ function namedDrops(
   statements: readonly string[],
   dialect: SupportedDialect
 ): { index: string; table: string | undefined }[] {
-  const unquoted = (name: string) => name.replace(/""/g, '"');
   return statements.flatMap((statement, at) => {
     if (dialect === "mysql") {
       const run = mysqlLiveRunAt(statements, at);
@@ -179,7 +202,7 @@ function namedDrops(
       statement
     );
     if (found === null) return [];
-    const [first, second] = found.slice(1).map(unquoted);
+    const [first, second] = found.slice(1);
     const named =
       dialect === "postgresql"
         ? { index: second, table: first }
@@ -209,6 +232,7 @@ export function indexDropTargets(file: {
 }): IndexDropTarget[] {
   const { dialect, statements, before, snapshot } = file;
   if (snapshot === null) return [];
+  const same = comparing(dialect);
   const recorded: IndexDropTarget[] = [
     ...(snapshot.goingIndexDrops ?? []).map(drop => ({
       ...drop,
@@ -231,7 +255,11 @@ export function indexDropTargets(file: {
       );
       return indexed ? { ...drop, indexedAfter: true } : drop;
     });
-  if (before === null) return withIndexedAfter(recorded);
+  // A drop taken out of the file by hand, to keep the index, leaves nothing to look up or to name.
+  const held = recorded.filter(({ index }) =>
+    namesOutsideComments(statements, index, dialect)
+  );
+  if (before === null) return withIndexedAfter(held);
   const unrecorded = unrecordedDrops({
     statements,
     dialect,
@@ -239,7 +267,7 @@ export function indexDropTargets(file: {
     before,
     target: snapshot.snapshot,
   }).filter(drop => !recorded.some(each => same(each.index, drop.index)));
-  return withIndexedAfter([...recorded, ...unrecorded]);
+  return withIndexedAfter([...held, ...unrecorded]);
 }
 
 /** What stands where, for a refusal: "a CHECK constraint on posts", "posts (title)". */
@@ -255,8 +283,10 @@ function describeStanding(found: StandingObject): string {
 function isAsWritten(
   target: IndexDropTarget,
   found: StandingObject,
-  column: string
+  column: string,
+  dialect: SupportedDialect
 ): boolean {
+  const same = comparing(dialect);
   return (
     found.kind === "index" &&
     same(found.table, target.table) &&
@@ -285,14 +315,15 @@ function describeWritten(
 function refusalOf(
   target: IndexDropTarget,
   standing: readonly StandingObject[],
+  dialect: SupportedDialect,
   column: string | undefined
 ): { why: string; next: string } | undefined {
   for (const found of standing) {
-    if (column === undefined || !isAsWritten(target, found, column)) {
+    if (column === undefined || !isAsWritten(target, found, column, dialect)) {
       return {
         why: `on this database "${target.index}" ${describeStanding(found)}, and ${describeWritten(target, column)}`,
         next:
-          `If it must stay, give it another name on this database (on SQLite, drop it and make it again under another name). If it is the one to drop, drop it by hand. Then run \`nextly migrate\` again. ` +
+          `If it must stay, give it another name on this database (on SQLite, drop it and make it again under another name), or take its drop out of the file, which \`nextly migrate:check\` then reports as edited. If it is the one to drop, drop it by hand. Then run \`nextly migrate\` again. ` +
           "Where an earlier migration that has not run yet changes it, apply that one first with `nextly migrate --step 1`.",
       };
     }
@@ -350,7 +381,7 @@ export async function judgeIndexDrops(args: {
       found =>
         served && found.kind === "index" ? { ...found, neededBy: [] } : found
     );
-    const refusal = refusalOf(target, standing, column);
+    const refusal = refusalOf(target, standing, args.dialect, column);
     if (refusal !== undefined) {
       return {
         refusal: dropRefused(
@@ -407,6 +438,7 @@ export function indexDropCheckpoint(
     const refusal = refusalOf(
       target,
       standing,
+      dialect,
       target.renamedTo ?? target.column
     );
     if (refusal === undefined) return;
