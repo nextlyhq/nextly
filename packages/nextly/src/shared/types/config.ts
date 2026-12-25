@@ -68,6 +68,11 @@ import type {
   PluginAdminAppearance,
   PluginDefinition,
 } from "../../plugins/plugin-context";
+import {
+  sanitizeCacheConfig,
+  type CacheConfig,
+  type SanitizedCacheConfig,
+} from "../../runtime/cache/cache-config";
 import type {
   SanitizationConfigInput,
   UploadSecurityConfigInput,
@@ -1179,6 +1184,12 @@ export interface NextlyConfig {
   rateLimit?: RateLimitingConfig;
 
   /**
+   * The `use cache` handler's settings: how long a read waits for another
+   * request's fill of the same key (`fillWaitMs`, one second by default).
+   */
+  cache?: CacheConfig;
+
+  /**
    * API key authentication configuration.
    *
    * Controls per-key rate limiting applied when requests authenticate via
@@ -1400,6 +1411,9 @@ export interface SanitizedNextlyConfig {
    * Built automatically unless `rateLimit: { enabled: false }` is set.
    */
   rateLimit?: SanitizedRateLimitingConfig;
+
+  /** The `use cache` handler's settings, with defaults applied. */
+  cache: SanitizedCacheConfig;
 
   /**
    * API key configuration with defaults applied.
@@ -1979,6 +1993,7 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       transactionBounds: { ...config.db?.transactionBounds },
     },
     rateLimit,
+    cache: sanitizeCacheConfig(config.cache),
     apiKeys,
     // PR 5 (unified-error-system): always present after sanitization so
     // downstream code can read `config.auth.revealRegistrationConflict`

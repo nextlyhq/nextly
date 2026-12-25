@@ -121,6 +121,7 @@ export default defineConfig({
 | `db`          | `DatabaseConfig`     | See below                                                         | Where Drizzle schema and migration files are written.                                                                                                                                                            |
 | `rateLimit`   | `RateLimitingConfig` | Enabled (100 read / 30 write per minute)                          | Global API rate limiting.                                                                                                                                                                                        |
 | `apiKeys`     | `ApiKeysConfig`      | 1000 req/hour, 1-hour window                                      | Per-API-key rate limit (applies when `Authorization: Bearer nx_live_...` is used).                                                                                                                               |
+| `cache`       | `CacheConfig`        | `{ fillWaitMs: 1000 }`                                            | How long a `use cache` read waits for another request's fill of the same key.                                                                                                                                    |
 | `auth`        | `AuthConfig`         | `{ revealRegistrationConflict: false, allowRegistration: false }` | Auth-related opt-in flags.                                                                                                                                                                                       |
 | `storage`     | `StoragePlugin[]`    | `[]` (local disk used)                                            | Cloud storage plugins. Default storage is local disk under `./.nextly/uploads/`.                                                                                                                                 |
 | `plugins`     | `PluginDefinition[]` | `[]`                                                              | Plugins extending Nextly with collections, hooks, sidebar items, etc.                                                                                                                                            |
@@ -392,6 +393,24 @@ Per-key rate limit applied when a request authenticates with an API key (`Author
 | `rateLimit.windowMs`        | `number` | `3_600_000` | Sliding window duration in milliseconds.                         |
 
 `defineConfig()` throws at startup if either value is non-positive.
+
+---
+
+### `cache`
+
+```ts
+cache?: { fillWaitMs?: number };
+```
+
+Settings for Nextly's `use cache` handler, the `cacheHandlers.default` that [Cache Components](/docs/guides/isr-caching#cache-components) uses.
+
+| Property     | Type     | Default | Description                                                                                                                                                                                                                                                                                                                  |
+| ------------ | -------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fillWaitMs` | `number` | `1000`  | How long, in milliseconds, a `use cache` read waits for another request that is already filling the same key. Past it, the read answers a miss and its page renders the value itself, and that fill stops counting as under way, so a later read doesn't wait on it. A whole number from `0`, which never waits, to `60000`. |
+
+A fill can stay under way when its render hangs, or when the instance running it is frozen mid-fill, as serverless hosts freeze idle instances. Without a bound, every read of that key would wait with it. The bound applies once Nextly has started; before that, reads wait the default.
+
+Nextly refuses to start when `fillWaitMs` is anything else, naming `cache.fillWaitMs`.
 
 ---
 
