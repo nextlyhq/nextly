@@ -981,7 +981,7 @@ export class PermissionSeedService extends BaseService {
       this.logger.error(
         `${what}: its slug, \`${slug}\`, is that of \`${held.action}\` on \`${held.resource}\`. ` +
           `Rename ${[...actions, `\`${resource}\``, `\`${held.resource}\``].join(" or ")} so the two differ. ` +
-          `Or, as a super admin, give the one that has it another with \`PATCH /admin/api/permissions/${String(holder.id)}\` and a new \`slug\` in the body: roles keep it; check the API keys that use it. ` +
+          `Or, as a super admin, give the one that has it another with \`PATCH /admin/api/permissions/${String(holder.id)}\` and a new \`slug\` in the body: roles keep it. ` +
           `Then save \`${resource}\` in the Schema Builder, or run \`nextly migrate\`.` +
           (stored
             ? ""

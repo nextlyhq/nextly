@@ -1305,9 +1305,7 @@ describe.each(getConfiguredTestDialects())(
       expect(said).toContain(
         `Rename the action \`publish-without-review\` or \`${UNREVIEWED_POSTS}\` or \`${POSTS}\``
       );
-      expect(said).toContain(
-        "a new `slug` in the body: roles keep it; check the API keys that use it."
-      );
+      expect(said).toContain("a new `slug` in the body: roles keep it.");
       expect(said).not.toMatch(/delete/i);
     });
 
