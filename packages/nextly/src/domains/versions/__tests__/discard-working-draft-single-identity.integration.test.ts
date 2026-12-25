@@ -29,7 +29,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { discardWorkingDraft } from "../discard-working-draft";
-import { untilSomeoneWaitsOnALock } from "./helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 
 const SETTINGS = "discard_identity_settings";
 const TABLE = `single_${SETTINGS}`;
@@ -187,7 +187,7 @@ describe.each(getConfiguredTestDialects())(
                   user: { id: "system-check", roles: ["super-admin"] },
                   version: { _overwrite: true },
                 });
-            await untilSomeoneWaitsOnALock(t.adapter, dialect);
+            await untilSomeoneWaitsOnALock(t);
             release();
             await replacing;
 

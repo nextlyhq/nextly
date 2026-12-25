@@ -15,7 +15,7 @@ import {
 } from "../../../plugins/test-nextly";
 import type { CollectionRegistryService } from "../../collections/services/collection-registry-service";
 import { revisionBumpColumns } from "../../versions/document-revision";
-import { untilSomeoneWaitsOnALock } from "../../versions/__tests__/helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../../../plugins/lock-wait";
 import { workflowDefinitionHash } from "../hash";
 import { takeWorkflowStep } from "../steps";
 
@@ -104,7 +104,7 @@ describe.skipIf(!getConfiguredTestDialects().includes("postgresql"))(
         // The step either waits on the save's row lock, or finishes without waiting.
         await Promise.race([
           // A barrier that never sees a waiter times out; the step finishing first is the answer then.
-          untilSomeoneWaitsOnALock(app.adapter, dialect).catch(() => undefined),
+          untilSomeoneWaitsOnALock(app).catch(() => undefined),
           outcome,
         ]);
       } finally {

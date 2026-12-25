@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { defineCollection, text } from "../../config";
 import { NextlyError } from "../../errors";
-import { untilSomeoneWaitsOnALock } from "../../domains/versions/__tests__/helpers/lock-wait";
+import { untilSomeoneWaitsOnALock } from "../lock-wait";
 import {
   registerVersionPinHolder,
   versionPins,
@@ -360,7 +360,7 @@ describe.each(getConfiguredTestDialects())(
           });
 
         try {
-          await untilSomeoneWaitsOnALock(current!.adapter, dialect);
+          await untilSomeoneWaitsOnALock(current!);
         } finally {
           release();
         }

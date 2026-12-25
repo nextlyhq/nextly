@@ -54,6 +54,14 @@ export {
 export { undeclaredPluginRoutes } from "nextly/testing";
 
 /**
+ * Resolves once another session in the test's database waits on a lock: a
+ * concurrency test's barrier for the moment one of two racing writes is known
+ * to be blocked, rather than a delay. PostgreSQL and MySQL; release what the
+ * test holds in a `finally`. @experimental
+ */
+export { untilSomeoneWaitsOnALock } from "nextly/testing";
+
+/**
  * `archiveTestKit`: a plugin's `contributes.archive` run through the calls
  * core makes, on a site `createTestNextly` booted with the plugin. It writes
  * what an export or a backup would hold of the plugin's data (its tables a
