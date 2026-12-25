@@ -27,6 +27,9 @@ describe("a word an author saves", () => {
     expect(wordProblem("hintExactly", "Choose some.")).toBe(
       "Keep {min}: it shows the number of picks."
     );
+    expect(wordProblem("fileTooLarge", "This file is too large.")).toBe(
+      "Keep {size}: it shows the largest file the field takes."
+    );
   });
 
   it("is refused when it names a placeholder its word has no value for", () => {
