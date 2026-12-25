@@ -36,6 +36,12 @@ import {
 } from "../../../__tests__/helpers/core-tables-behind";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, defineConfig, text } from "../../../config";
+import {
+  clearServices,
+  registerServices,
+  shutdownServices,
+} from "../../../di/register";
+import { resolveRegistryNameFromCatalog } from "../../../domains/field-groups/storage/resolve-storage-names";
 import { clearActiveExtensionSchema } from "../../../domains/schema/extension/active-schema";
 import { col } from "../../../domains/schema/extension/dsl";
 import {
@@ -43,6 +49,10 @@ import {
   lockWorld,
   type LockWorld,
 } from "../../../domains/schema/pipeline/__tests__/helpers/schema-lock-world";
+import { introspectLiveSnapshot } from "../../../domains/schema/pipeline/diff/introspect-live";
+import { getHookRegistry } from "../../../hooks/hook-registry";
+import { getCoreTableNames } from "../../../schemas/core-schema";
+import { getImageProcessor } from "../../../storage/image-processor";
 import {
   NEXTLY_RUN_TIMEOUT,
   runNextly,
@@ -86,6 +96,22 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
     });
     return { ...run, all: run.stdout + run.stderr };
   };
+  /**
+   * The core tables as the catalog has them, and the schema ledger's rows but for the one each
+   * sync records of its push of the site's own tables.
+   */
+  const settledState = async () => ({
+    core: await introspectLiveSnapshot(
+      beside.getDrizzle(),
+      dialect,
+      getCoreTableNames({
+        fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(beside),
+      })
+    ),
+    recorded: await beside.executeQuery(
+      "SELECT id FROM nextly_schema_events WHERE event_type <> 'dev_push' ORDER BY id"
+    ),
+  });
   const configure = (config: string) =>
     writeFileSync(join(project, "nextly.config.ts"), config);
 
@@ -175,6 +201,59 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
     expect(await laterOnesMissing(beside)).toEqual([]);
     await expectColumnsOfOthersKept(beside);
   }, 240_000);
+
+  it.each(["nextly db:sync", "a development start"])(
+    "finds nothing to do and writes nothing on an up-to-date database made by %s",
+    async maker => {
+      // A database of its own: the one every test here starts from is behind.
+      await beside.disconnect();
+      await world.dispose();
+      world = await lockWorld(dialect, { fresh: true });
+      beside = await world.connect();
+      if (maker === "a development start") {
+        vi.stubEnv("NODE_ENV", "development");
+        vi.stubEnv("DB_DIALECT", dialect);
+        vi.stubEnv(
+          "DATABASE_URL",
+          dialect === "sqlite" ? `file:${world.url}` : world.url
+        );
+        _resetEnvCache();
+        clearServices();
+        try {
+          await registerServices(
+            {
+              adapter: (await world.connect()) as never,
+              basePath: project,
+              imageProcessor: getImageProcessor(),
+              hookRegistry: getHookRegistry(),
+              collections: [
+                defineCollection({
+                  slug: "posts",
+                  fields: [text({ name: "title" })],
+                }),
+              ],
+            },
+            { start: true }
+          );
+        } finally {
+          await shutdownServices();
+          vi.unstubAllEnvs();
+          _resetEnvCache();
+        }
+      }
+      const first = await sync();
+      expect(first.status, first.all).toBe(0);
+      expect(first.all).not.toContain("Nextly's own tables");
+      const before = await settledState();
+
+      const second = await sync();
+
+      expect(second.status, second.all).toBe(0);
+      expect(second.all).not.toContain("Nextly's own tables");
+      expect(await settledState()).toEqual(before);
+    },
+    3 * NEXTLY_RUN_TIMEOUT
+  );
 
   it(
     "changes no core table with --no-auto-sync",
