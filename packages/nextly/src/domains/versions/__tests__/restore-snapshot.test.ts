@@ -14,6 +14,12 @@ import {
   restoreLocaleIsUnknown,
 } from "../restore-snapshot";
 
+import {
+  TEXTS_RECORDED_FIELDS,
+  WITH_TEXTS,
+  WITHOUT_TEXTS,
+} from "./helpers/texts-recorded-cases";
+
 const fields = [
   { name: "title", type: "text" },
   { name: "body", type: "richText" },
@@ -1098,6 +1104,42 @@ describe("buildRestorePayload — shared content under an unknown locale", () =>
 
     expect(payload).toEqual({ meta: { caption: "Shared" } });
     expect(droppedFields).toEqual([]);
+  });
+
+  describe("from a version that records no language", () => {
+    const restored = (name: string, value: unknown) =>
+      buildRestorePayload(
+        { [name]: value },
+        TEXTS_RECORDED_FIELDS as FieldConfig[],
+        {
+          hasStatus: true,
+          hasSlug: true,
+          hasTitle: true,
+          documentLocalized: true,
+          localeUnknown: true,
+          recordsNoLanguage: true,
+        }
+      );
+
+    it.each(WITHOUT_TEXTS)(
+      "leaves $name out and reports it, held as $value",
+      ({ name, value }) => {
+        expect(restored(name, value)).toEqual({
+          payload: {},
+          droppedFields: [name],
+        });
+      }
+    );
+
+    it.each(WITH_TEXTS)("restores $name held as $value", ({ name, value }) => {
+      const held: unknown =
+        typeof value === "string" ? JSON.parse(value) : value;
+
+      expect(restored(name, value)).toEqual({
+        payload: { [name]: held },
+        droppedFields: [],
+      });
+    });
   });
 
   it("still holds back a group that contains a localized component", () => {

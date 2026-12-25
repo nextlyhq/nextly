@@ -117,9 +117,10 @@ export type RestoreVersionResult = {
    */
   _rev?: string;
   /**
-   * Snapshot keys the current schema no longer has. Surfaced so a caller can
-   * tell the editor what could not come back, rather than reporting a restore
-   * that silently left parts behind.
+   * What of the version was left out: keys the current schema no longer has,
+   * fields the caller may not read or change, and those the version doesn't
+   * hold whole. Surfaced so a caller can tell the editor what could not come
+   * back, rather than reporting a restore that silently left parts behind.
    */
   droppedFields: string[];
 };
@@ -604,6 +605,7 @@ export async function restoreVersion(
       componentSchemas,
       documentLocalized: localized,
       localeUnknown,
+      recordsNoLanguage: version.locale === null,
     }
   );
   // A version an entry's create captured holds its decimal columns as the database handed the

@@ -29,7 +29,13 @@ import {
   readFieldGroupType,
 } from "../field-groups/storage/field-group-type-key";
 import { isFieldLocalized } from "../i18n/classify-fields";
-import { UNPLACED } from "../i18n/shared-structure";
+import {
+  sharedStructureShape,
+  UNPLACED,
+  valueOf,
+} from "../i18n/shared-structure";
+
+import { namesNoneOfItsTexts } from "./texts-recorded";
 
 /**
  * Columns a restore must never carry back.
@@ -117,6 +123,11 @@ export interface RestoreSchemaContext {
    * to no locale — but its shared fields are the entity's and restore fine.
    */
   localeUnknown?: boolean;
+  /**
+   * Whether the version records no language. A group or repeater it holds without any of the texts
+   * translated inside (`namesNoneOfItsTexts`) is then left as the document has it, and reported.
+   */
+  recordsNoLanguage?: boolean;
 }
 
 export interface RestorePayloadResult {
@@ -681,10 +692,15 @@ export function buildRestorePayload(
   const payload: Record<string, unknown> = {};
   const droppedFields: string[] = [];
 
-  for (const [key, value] of Object.entries(snapshot)) {
+  for (const [key, recorded] of Object.entries(snapshot)) {
     if (IMMUTABLE_FIELDS.has(key)) continue;
 
     const field = known.get(key);
+    // Such a version can record a group or repeater as the JSON text its column holds.
+    const value =
+      context.recordsNoLanguage && field && inlineChildren(field)
+        ? (valueOf(recorded) ?? recorded)
+        : recorded;
 
     if (!field) {
       // A system column exists only when the entity has it; naming one it does
@@ -742,6 +758,15 @@ export function buildRestorePayload(
         componentSchemas
       )
     ) {
+      droppedFields.push(key);
+      continue;
+    }
+
+    // Written, it would replace the texts the document has there with none.
+    const shape =
+      context.recordsNoLanguage &&
+      sharedStructureShape(field, slug => componentSchemas?.get(slug)?.fields);
+    if (shape && namesNoneOfItsTexts(value, shape)) {
       droppedFields.push(key);
       continue;
     }
