@@ -5,8 +5,10 @@
  * a control the rule must leave alone, so a source that reported everything —
  * or nothing — cannot pass.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { editorial } from "../../../workflows/__tests__/helpers/step-workflows";
+import { publishWorkflows } from "../../../workflows/registry";
 import { documentRefKey } from "../../releases-repository";
 import type { ReleaseCheckSource } from "../check-sources";
 import {
@@ -214,22 +216,62 @@ describe("core.companion-status", () => {
 });
 
 describe("core.held-drafts", () => {
-  it("reports a document held in another language, going live or coming down", async () => {
+  afterEach(() => {
+    publishWorkflows(new Map());
+  });
+
+  const members = [
+    member("goes-live"),
+    member("comes-down", { action: "unpublish" }),
+    member("fine"),
+    // One language only: core.author's to report, and not a write that
+    // moves every language.
+    member("locale", { locale: "de" }),
+  ];
+
+  it("reports a document held in another language as it goes live, not as it comes down", async () => {
     const heldDraftLocales = vi.fn(
       perEntry(id => (id === "entry-fine" ? [] : ["de", "fr"]))
     );
-    const found = await run(
-      CORE_HELD_DRAFTS_SOURCE,
-      [
-        member("goes-live"),
-        member("comes-down", { action: "unpublish" }),
-        member("fine"),
-        // One language only: core.author's to report, and not a write that
-        // moves every language.
-        member("locale", { locale: "de" }),
-      ],
-      { heldDraftLocales }
+    const found = await run(CORE_HELD_DRAFTS_SOURCE, members, {
+      heldDraftLocales,
+    });
+    expect(found).toEqual([
+      {
+        memberId: "goes-live",
+        code: "DRAFT_HELD_IN_LOCALE",
+        detail: { locales: ["de", "fr"] },
+      },
+    ]);
+    // One read for the scope, for the two members whose write asks it.
+    expect(heldDraftLocales).toHaveBeenCalledTimes(1);
+    expect(heldDraftLocales.mock.calls[0]?.[1]).toEqual([
+      "entry-goes-live",
+      "entry-fine",
+    ]);
+  });
+
+  it("reports it coming down too where a workflow is attached", async () => {
+    publishWorkflows(
+      new Map([
+        [
+          editorial.slug,
+          {
+            workflow: editorial,
+            definitionHash: "hash",
+            configPath: null,
+            collections: ["posts"],
+            singles: [],
+          },
+        ],
+      ])
     );
+    const heldDraftLocales = vi.fn(
+      perEntry(id => (id === "entry-fine" ? [] : ["de", "fr"]))
+    );
+    const found = await run(CORE_HELD_DRAFTS_SOURCE, members, {
+      heldDraftLocales,
+    });
     expect(found).toEqual([
       {
         memberId: "goes-live",
