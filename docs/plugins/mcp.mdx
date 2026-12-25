@@ -68,6 +68,30 @@ case: adding the same name and return addresses again gives back the app already
 request sent twice never makes two apps, and the same name with other addresses is refused until
 that app is removed. Adding and removing an app are both recorded in the audit log.
 
+### What the app table doesn't check
+
+No AI app signs in yet: the table is where apps will be looked up when sign-in is served. As it
+works today:
+
+- **An app can look like your site.** An app whose details are published on your site's own
+  address, or on a name under it, is refused. One published on another name of your domain is
+  not: with the site at `cms.example.com`, an app published at `uploads.example.com` is accepted,
+  and its domain reads as your own, `example.com`. Nor is an app whose return address is a page on
+  your site. If people can put files on another name of your domain, or a page of your site sends
+  visitors on to an address given in its link, keep that in mind before you let apps sign in. An
+  app added by hand can be removed at any time; an app that publishes its own details can't be
+  removed or blocked.
+- **A change to an app's details isn't announced.** The site reads an app's published details
+  again once its copy expires, 5 minutes to 24 hours after it was read (an hour unless the app
+  says otherwise), and uses the new details from then on. Nobody is told they changed. An app
+  added by hand doesn't change: to give it other return addresses, remove it and add it again.
+- **Stored apps aren't cleaned up.** Each app the site looks up by its published details keeps a
+  row in `mcp__apps`, and a removed app's row stays, so its client ID is never given out again.
+  Nothing removes these rows. Each holds a few kilobytes at most.
+- **Names lose their joiners.** The zero-width joiner and non-joiner are taken out of an app's
+  name, except inside an emoji, so Persian and Sinhala words that use them can show differently
+  from how they were typed.
+
 ## The tools
 
 Five tools. Four read, and exactly one writes: `submit_for_review`.

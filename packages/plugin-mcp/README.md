@@ -89,6 +89,7 @@ The answer names the server and says it offers tools.
   for the OAuth sign-in to come. Run `nextly plugins install @nextlyhq/plugin-mcp` when you turn
   it on, or `nextly migrate` if it was already on before you upgraded. Someone holding
   **Manage AI access** can add an app by hand under `<path>/apps`; an API key is refused there.
+  What the table doesn't check, and what a site owner can do about it, is in the MCP docs.
 
 ## Documentation
 
