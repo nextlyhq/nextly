@@ -10,7 +10,11 @@
  *
  * @module components/features/entries/container-text
  */
-import { isFieldLocalized, type FieldConfig } from "nextly/config";
+import {
+  isFieldLocalized,
+  neverTranslatable,
+  type FieldConfig,
+} from "nextly/config";
 import {
   isFieldGroupFieldType,
   readFieldGroupType,
@@ -24,6 +28,9 @@ interface FieldShape {
   type?: string;
   name?: string;
   localized?: boolean;
+  /** A virtual field is stored in no language: marked here, or in its options. */
+  virtual?: boolean;
+  options?: unknown;
   fields?: unknown;
   repeatable?: boolean;
   /** One component's fields (a single reference). */
@@ -67,6 +74,8 @@ function translated(field: FieldShape, documentLocalized: boolean): boolean {
         type: field.type ?? "",
         name: field.name ?? "",
         localized: field.localized,
+        virtual: field.virtual,
+        options: field.options,
       },
       documentLocalized
     )
@@ -138,7 +147,10 @@ function levelHoldsText(
       });
     }
     if (isContainer(child)) {
-      return levelHoldsText(childrenOf(child), documentLocalized, open);
+      return (
+        !neverTranslatable({ ...child, type: child.type ?? "" }) &&
+        levelHoldsText(childrenOf(child), documentLocalized, open)
+      );
     }
     return translated(child, documentLocalized);
   });
@@ -165,20 +177,24 @@ function textPlaces(value: unknown, fields: readonly FieldShape[]): boolean[] {
       if (child.localized === false) return [];
       if (!child.name) return textPlaces(level, childrenOf(child));
       if (isContainer(child) || isComponent(child)) {
-        if (!levelHoldsText([child], true, new Set())) return [];
-        const held = level[child.name] ?? null;
-        // A container can be recorded as the JSON text its column holds.
-        const inside = isContainer(child)
-          ? normalizeStoredValue(child as FieldConfig, held)
-          : held;
-        if (inside === null) return [false];
-        return isContainer(child)
-          ? textPlaces(inside, childrenOf(child))
-          : componentTextPlaces(inside, child);
+        return placesInside(level[child.name] ?? null, child);
       }
       return translated(child, true) ? [Object.hasOwn(level, child.name)] : [];
     })
   );
+}
+
+/** {@link textPlaces} of what a level holds of `field`, a container or a component. */
+function placesInside(held: unknown, field: FieldShape): boolean[] {
+  if (!levelHoldsText([field], true, new Set())) return [];
+  // A container can be recorded as the JSON text its column holds.
+  const inside = isContainer(field)
+    ? normalizeStoredValue(field as FieldConfig, held)
+    : held;
+  if (inside === null) return [false];
+  return isContainer(field)
+    ? textPlaces(inside, childrenOf(field))
+    : componentTextPlaces(inside, field);
 }
 
 /** {@link textPlaces} of a component's instances, one of no known kind read by every kind's. */

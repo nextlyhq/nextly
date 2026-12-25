@@ -51,6 +51,31 @@ export const TEXTS_RECORDED_FIELDS = [
       { name: "codes", type: "group", localized: false, fields: [words] },
     ],
   },
+  // A virtual text is stored in no language, marked either way, and so is a virtual group's.
+  {
+    name: "derived",
+    type: "group",
+    fields: [size, { ...words, virtual: true }],
+  },
+  {
+    name: "derivedRows",
+    type: "repeater",
+    fields: [size, { ...words, options: { virtual: true } }],
+  },
+  {
+    name: "derivedGroup",
+    type: "group",
+    fields: [
+      size,
+      { name: "deep", type: "group", virtual: true, fields: [words] },
+    ],
+  },
+  // A virtual text beside one that is stored.
+  {
+    name: "partlyDerived",
+    type: "group",
+    fields: [size, words, { name: "label", type: "text", virtual: true }],
+  },
   { name: "numbers", type: "group", fields: [size] },
   { name: "codes", type: "group", fields: [{ ...words, localized: false }] },
 ];
@@ -69,6 +94,7 @@ export const WITHOUT_TEXTS: Case[] = [
   { name: "section", value: { size: 1, cards: [{ size: 1 }] } },
   { name: "blocks", value: [{ id: "a", cards: [{ id: "b" }] }] },
   { name: "blocks", value: [{ cards: [] }, { cards: [{ size: 1 }] }] },
+  { name: "partlyDerived", value: { size: 1 } },
   // A group or a repeater inside that is null or missing.
   { name: "box", value: { size: 1, deep: null } },
   { name: "section", value: { size: 1 } },
@@ -104,6 +130,7 @@ export const WITH_TEXTS: Case[] = [
   { name: "box", value: { words: "then", size: 1, deep: null } },
   { name: "frame", value: { size: 1, deep: { words: "then" } } },
   { name: "frame", value: { deep: null, cards: [{ words: null }] } },
+  { name: "partlyDerived", value: { words: "then", size: 1 } },
   // No place for a text.
   { name: "lines", value: [] },
   { name: "section", value: { size: 1, cards: [] } },
@@ -112,6 +139,9 @@ export const WITH_TEXTS: Case[] = [
   // A group inside that is missing or null, and has no translated text to name.
   { name: "sheet", value: { size: 1 } },
   { name: "sheet", value: { size: 1, sums: null, codes: null } },
+  { name: "derived", value: { size: 1 } },
+  { name: "derivedRows", value: [{ id: "a", size: 1 }] },
+  { name: "derivedGroup", value: { size: 1 } },
   { name: "numbers", value: { size: 1 } },
   { name: "codes", value: { words: "then" } },
   { name: "codes", value: {} },
