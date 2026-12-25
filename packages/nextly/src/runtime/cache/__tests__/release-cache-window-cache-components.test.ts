@@ -115,6 +115,13 @@ describe("releaseBoundedRevalidate under Cache Components", () => {
     expect(reads).toBe(0);
   });
 
+  it("reads a lifetime of 0 as none, kept until a write, on or off", async () => {
+    recordCacheComponents(true);
+    expect(await releaseBoundedRevalidate(0)).toBe(false);
+    recordCacheComponents(false);
+    expect(await releaseBoundedRevalidate(0)).toBe(30);
+  });
+
   it("still bounds the lifetime by the next release with Cache Components off", async () => {
     registerCachedRead(cachedRead, undefined);
 

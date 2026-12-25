@@ -23,3 +23,20 @@ export function valueAtPath(
   }
   return value;
 }
+
+/**
+ * `document` with `value` at a dotted path, the groups along it copied and
+ * everything else kept as it was; unchanged where a step is missing.
+ */
+export function withValueAtPath(
+  document: Readonly<Record<string, unknown>>,
+  path: string,
+  value: unknown
+): Readonly<Record<string, unknown>> {
+  const [first = "", ...rest] = path.split(".");
+  if (rest.length === 0) return { ...document, [first]: value };
+  const inner = document[first];
+  return isRecord(inner)
+    ? { ...document, [first]: withValueAtPath(inner, rest.join("."), value) }
+    : document;
+}

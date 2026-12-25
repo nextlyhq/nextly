@@ -63,6 +63,7 @@ import type {
 import {
   dateOf,
   heldUnread,
+  holdsUnnamed,
   isRecord,
   declaredFields,
   keepsDayAlone,
@@ -100,12 +101,23 @@ export interface StructuredDataProblem {
   /**
    * Where it is fixed: on the page (`content`, the field is empty), in the
    * content type's mapping (`mapping`, no field holds it), by the route
-   * (`route`, it reads the relationship holding it without the entry it
-   * names, as at `depth: 0`), in the SEO settings (`settings`, the site's
-   * address), or by saving or publishing the page (`save`, the field is one
-   * of the entry's own dates, which Nextly sets and nobody types).
+   * (`route`, it reads only an id nothing else can read), in the read rule
+   * of the page's own field (`field`, no visitor may read the link), in the
+   * entry the page links to (`access`, no visitor may read it), by asking
+   * again (`retry`, reading the entry failed), in the SEO
+   * settings (`settings`, the site's address), or by saving or publishing the
+   * page (`save`, the field is one of the entry's own dates, which Nextly sets
+   * and nobody types).
    */
-  fix: "content" | "mapping" | "route" | "settings" | "save";
+  fix:
+    | "content"
+    | "mapping"
+    | "route"
+    | "field"
+    | "access"
+    | "retry"
+    | "settings"
+    | "save";
   /** The page's field the detail is read from, where one is. */
   field?: string;
 }
@@ -202,6 +214,10 @@ function availabilityOf(value: unknown): string | undefined {
 /** Where an event is held: a place's name and street address. */
 function placeOf(value: unknown): StructuredDataNode | undefined {
   if (isRecord(value)) {
+    // A relationship to several collections holds `{ relationTo, value }`.
+    if (typeof value.relationTo === "string" && isRecord(value.value)) {
+      return placeOf(value.value);
+    }
     const name = textOf(value.name) ?? textOf(value.title);
     const address = postalAddressOf(value.address ?? value);
     return name === undefined || address === undefined
@@ -428,9 +444,8 @@ function defaultAuthorNode(
 
 /**
  * The page's author: the person it names, or, where it names nobody at all,
- * whom the site credits instead. A page naming an author the route read
- * without its entry is not credited to anyone else: that is the route's to
- * fix, and the problem says so.
+ * whom the site credits instead. A page naming an author no visitor may read
+ * is not credited to anyone else: the problem says so.
  */
 const authorRead: DetailReader = async (facts, read) => {
   const named = await personRead(facts, read);
@@ -579,7 +594,10 @@ const DETAIL_READERS: Readonly<Record<StructuredDataDetail, DetailReader>> = {
   ratingCount: valueRead(countOf),
   currency: valueRead(currencyOf),
   availability: valueRead(availabilityOf),
-  location: valueRead(placeOf),
+  location: async (facts, read) =>
+    (await holdsUnnamed(facts.ctx, facts.input, read))
+      ? undefined
+      : placeOf(read.value),
   streetAddress: valueRead(postalAddressOf),
   openingHours: valueRead(openingHoursOf),
   telephone: valueRead(telephoneOf),
@@ -601,10 +619,9 @@ const DETAIL_READERS: Readonly<Record<StructuredDataDetail, DetailReader>> = {
 };
 
 /**
- * Where a missing detail is fixed: the page's field to fill in, the route
- * where the page holds it in a relationship the route did not read, or the
- * mapping where no field holds it. The share image is the page's own, so it
- * is filled in on the page.
+ * Where a missing detail is fixed: the page's field to fill in, what keeps
+ * visitors from what it holds (`heldUnread`), or the mapping where no field
+ * holds it. The share image is the page's own, so it is filled in on the page.
  */
 async function fixFor(
   facts: PageFacts,
@@ -615,7 +632,7 @@ async function fixFor(
     return detail === "image" ? "content" : "mapping";
   const ownDate = await entryDateFix(facts, detail, read.field, read.value);
   if (ownDate !== undefined) return ownDate;
-  return (await heldUnread(facts.ctx, facts.input, read)) ? "route" : "content";
+  return (await heldUnread(facts.ctx, facts.input, detail, read)) ?? "content";
 }
 
 /**
@@ -1544,6 +1561,21 @@ function decidedType(
   });
   const automatic = automaticType(document, hints, offered);
   return { ...chosenType({ document }, rule, offered, automatic), offered };
+}
+
+/**
+ * The type a page is described as and the fields its details are mapped to,
+ * asked before its head is worked out, so as a page search engines may list.
+ */
+export function mappedTypeOf(
+  input: PageMetadataInput,
+  rules: StructuredDataRules
+): { type: StructuredDataTypeKey; mapping: DetailMapping } {
+  const { key, document } = pageOf(input);
+  const rule = rules.types[key];
+  const hints = input.structuredDataHints ?? {};
+  const { type } = decidedType(document, hints, rule, {});
+  return { type, mapping: rule?.details?.[type] ?? {} };
 }
 
 /**

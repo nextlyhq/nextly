@@ -700,6 +700,18 @@ const resolver: PageMetadataResolver = {
   }),
   // What the answer depends on beyond the page's own document.
   tags: () => ["acme-seo:settings"],
+  // The entries the page links to that `resolve` needs, by the field that
+  // holds the link and their id.
+  related: ({ source }) =>
+    source.kind === "entry" && typeof source.entry.author === "string"
+      ? [
+          {
+            field: "author",
+            collection: "authors",
+            ids: [source.entry.author],
+          },
+        ]
+      : [],
 };
 
 export default definePlugin({
@@ -721,6 +733,15 @@ page they serve, with no change to the site's routes. `resolve` is told:
 | `source`  | The document: `{ kind: "entry", collection, entry }` or `{ kind: "single", slug, document }`, as read for this request.                         |
 | `code`    | The title, description and social values the route's own `buildMetadata` or `metadata` set. A route never supplies visibility or the canonical. |
 | `derived` | What the page's content offers, such as the title, description and picture a Page Builder page's blocks show.                                   |
+
+A route may read a page's relationships as ids. `related`, which a resolver may leave out, names the
+entries `resolve` needs, each by the page's field that links to it (`credits.author` for one inside a
+group). Core hands them over as `input.related`, by field, then collection and id. They are read as a
+visitor reads them, whoever is signed in, at most 100 of one collection, and a change to one refreshes
+the page. A field visitors may not read, by its read rule or because it is hidden, is absent, and none
+of its entries are read. An entry a visitor may not read is absent, as one that does not exist is.
+`readRelatedEntries(input, requests)` reads the same entries afresh, for a preview of the page in the
+admin.
 
 It answers a `PageMetadataAnswer`: `title`, `description`, `canonical`, `robots`, `social`,
 `languages` and `structuredData`, each optional. The route turns the answer into Next.js

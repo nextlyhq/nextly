@@ -1941,12 +1941,32 @@ set rather than asking for it. A `dateModified` mapped to `updatedAt` is not rea
 for the reason above: the page keeps the date its content last changed, which falls back to the row's
 `updatedAt` only where no such date is kept.
 
-Structured data states only what the route
-read for the page, so a relationship names someone only where the route read the entry it holds:
-give a route that shows its author `depth: 1`. The route's own access rules, language and cache
-tags then govern the author as they govern the page, so an unpublished or private author is never
-named. A relationship read at `depth: 0` holds only an id, which is not a name, and the problem says
-the route is the fix.
+A relationship names whom it links to: a post's author, tags and category, an event's venue, the
+thing a review is about. The route needs no setting for it. Where it read only the ids of those
+entries, as a page-builder route and any route at `depth: 0` do, they are read for the page the way
+a visitor reads them: published in the page's language, allowed to the Public role, and without
+the fields the public may not read. Up to 100 entries of one collection are read for a page.
+Renaming, unpublishing or deleting one refreshes the pages that name it. One link still needs the
+route: a Single whose field links to a single collection names no one where its route reads only the
+id, so read that Single with `depth: 1`.
+
+An entry read for the page this way is named only where visitors may read it, its name and the field
+that links to it; where they may not, not even its id is given. A feed names an entry only where the
+field that links to it has no read rule refusing visitors, and visitors may read the entry and its
+name. Nextly's own accounts (`users`) are never public, so a post whose author is an account has no
+author here: keep authors in a collection of their own. Where the missing detail is one the type
+needs, the type is left out, the problem list says whether visitors can't read the entry or the field
+that links to it, and the server's log says so once for the content type.
+
+Give a page's head the language you read its document in; for a page shown in another language, read it
+with `wholeDocumentFallback: true`. Where a field read rule is set, a preview of a language not published yet can leave out names until that language is published.
+
+A page that links to such entries, and whose type or any field group has a field read rule, asks again
+after at most 5 minutes whom it may name. The visit that asks can still get the earlier page, and the
+next one gets the new one: until then it can name someone through a field whose rule you changed or
+that you hid. For a rule that depends on the time, set a shorter `revalidate` on the route. Where no
+read rule is set, a field you hide is left out from the page's next refresh, like the page's own
+content.
 
 ```ts
 seoPlugin({
@@ -1993,8 +2013,8 @@ seoPlugin({
 ```
 
 `defaultAuthor` credits an article whose page names no author at all: `"organization"` for the
-brand, or a person such as `{ name: "Editorial team" }`. A page that names an author the route did
-not read is never credited to anyone else. `breadcrumbs.home` names the first step (`"Home"` unless
+brand, or a person such as `{ name: "Editorial team" }`. A page that names an author visitors can't
+read is never credited to anyone else. `breadcrumbs.home` names the first step (`"Home"` unless
 given), and `breadcrumbs.names` names the step at an address over the title of the page there. Each
 of these options is checked when the plugin is created, so a mistyped email or date fails at start.
 
@@ -2211,7 +2231,7 @@ route gives, or else by its route's own title without the site's name.
 **A type missing a detail it needs is left out**, rather than sending search engines a description
 they would reject; the page and the site are still described. `structuredDataProblems(ctx, input)`
 lists one problem per missing detail, such as `Missing: author.`, saying whether the page's field is
-empty, no field holds it yet, or the route read its relationship without the entry. A page with no canonical address is given no guessed one: only the
+empty, no field holds it yet, or visitors can't read it or the entry it links to. A page with no canonical address is given no guessed one: only the
 site is described.
 
 The route helpers hand the page's render the structured data as `context.structuredData`, text

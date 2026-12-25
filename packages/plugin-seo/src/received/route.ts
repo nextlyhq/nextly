@@ -41,6 +41,7 @@ import type { AiCrawlerChoice } from "../settings/contract";
 import { publishedWhere } from "../sitemap";
 import { STRUCTURED_DATA_TYPES } from "../structured-data/catalog";
 import {
+  asServed,
   structuredDataProblems,
   type StructuredDataReaders,
 } from "../structured-data/provider";
@@ -393,13 +394,16 @@ async function heldAt(
     if (source === undefined) continue;
     // What the page's route supplies cannot be known here: it runs only
     // where the page is served. Its design is asked of the Page Builder.
-    const input: PageMetadataInput = {
+    const read: PageMetadataInput = {
       path,
       locale: kept.locale,
       source,
       code: {},
       derived: await designLevelOf(ctx, source, kept.locale),
     };
+    // The page was read as the person asking, who may read entries a visitor
+    // may not: the ones its structured data names are read as the page's are.
+    const input = await asServed(ctx, read, setup.structuredDataReaders);
     const answer = await setup.pageMetadata(ctx).resolve(input);
     // Where each value came from, so one Nextly worked out automatically is
     // said to be one a design or the route may set instead.
