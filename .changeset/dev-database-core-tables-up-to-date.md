@@ -29,7 +29,7 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-After an upgrade, a development database gets the tables and columns the new version adds to Nextly's own tables. The next start of `next dev` adds them and says so in one line, and so does `nextly db:sync`, on PostgreSQL, MySQL and SQLite, with or without migration files. Rows are kept and no column is removed.
+After an upgrade, a development database gets the tables and columns the new version adds to Nextly's own tables. The next start of `next dev` adds them and says so in one line, and so does `nextly db:sync`, on PostgreSQL, MySQL and SQLite, with or without migration files. Your content stays as it is, and no column is removed.
 
 Before, a project without migration files kept the old tables: the start warned and named `nextly migrate`, which refused such a project, `db:sync` said "completed" with columns still missing, and background jobs failed.
 
