@@ -1,5 +1,22 @@
 # @nextlyhq/admin
 
+## 0.0.2-alpha.106.4
+
+### Patch Changes
+
+- [#6651](https://github.com/nextlyhq/nextly/pull/6651) [`88a1014`](https://github.com/nextlyhq/nextly/commit/88a1014d3575a6b2158ff21b1224377099d7a01f) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A filter or sort is judged by the field groups it reaches. One on a group or repeater whose field groups hold a password field is refused, and so is one naming a password of a field group placed directly on the entry (`card.pin`). The same goes for a field its caller's read rules keep back. Such a request answers 400 with the code FIELD_NOT_FILTERABLE or FIELD_NOT_SORTABLE, and an update or delete by query with such a filter writes nothing. A field whose read rule needs the entry to decide counts as kept back, and a field group that isn't registered counts as holding a password. A filter naming a field the field group doesn't have answers 400 with the code FILTER_UNKNOWN_FIELD, for trusted server code too, and where a field offers several field groups, those that have the field are asked. A plugin that sends a filter or sort of its own gets the same answers.
+
+- [#6649](https://github.com/nextlyhq/nextly/pull/6649) [`b88ab07`](https://github.com/nextlyhq/nextly/commit/b88ab0772035d58d23192158ec53cd06fd382889) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Restoring a version that holds a group or a repeater without its texts leaves that field as the draft has it, on a Single and on an entry, and restores everything else the version holds. The notice after "Restore as draft" names the fields that stayed, and "Restore…" in the history panel lists them with the reason. For callers of the restore API: `droppedFields` names such a group or repeater too.
+
+- [#6644](https://github.com/nextlyhq/nextly/pull/6644) [`347f1a9`](https://github.com/nextlyhq/nextly/commit/347f1a93382a0bcaa004894f70190aba1f9071dc) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A production start of the AI plugin compares the providers in `nextly.config.ts` with those the site last recorded, on every database: a change is recorded once, and where a provider was added or its address changed, the site's owners get one email that names everything that changed since, tried again at a later start where it couldn't be handed over for sending.
+
+  For plugin authors: `ctx.notify.superAdmins` answers `unavailable`, not `skipped` as a `duplicate`, while another call with the same `dedupeKey` is still sending; ask again later with the same key.
+
+- Updated dependencies [[`88a1014`](https://github.com/nextlyhq/nextly/commit/88a1014d3575a6b2158ff21b1224377099d7a01f), [`b88ab07`](https://github.com/nextlyhq/nextly/commit/b88ab0772035d58d23192158ec53cd06fd382889), [`347f1a9`](https://github.com/nextlyhq/nextly/commit/347f1a93382a0bcaa004894f70190aba1f9071dc)]:
+  - nextly@0.0.2-alpha.106.4
+  - @nextlyhq/blocks-react@0.0.2-alpha.106.4
+  - @nextlyhq/ui@0.0.2-alpha.106.4
+
 ## 0.0.2-alpha.106.3
 
 ### Patch Changes
