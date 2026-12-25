@@ -24,6 +24,7 @@ import {
   RELEASES_SOURCE_ID,
   registerReleasesWidgetSource,
 } from "../releases-widget-source";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const caller = { user: { id: "user-1", roles: ["editor"] } };
 
@@ -89,6 +90,7 @@ describe("what it asks the service", () => {
         authenticatedScope: {
           actorType: "apiKey" as const,
           permissions: ["releases:read"],
+          grants: grantsNamed(["releases:read"]),
         },
       }
     );
@@ -102,6 +104,7 @@ describe("what it asks the service", () => {
     expect(actor.authenticatedScope).toEqual({
       actorType: "apiKey",
       permissions: ["releases:read"],
+      grants: grantsNamed(["releases:read"]),
     });
   });
 

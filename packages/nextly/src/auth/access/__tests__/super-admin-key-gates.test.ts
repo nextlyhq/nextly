@@ -12,12 +12,14 @@ import { describe, expect, it } from "vitest";
 
 import type { AuthContext } from "../../middleware";
 import { anyPermissionVerdict, routeGateVerdict } from "../route-gate-adapters";
+import { grantsNamed } from "../../__tests__/helpers/grants-named";
 
 /** A key's request context, its list lacking `update-settings`. */
 function keyAuth(keyHoldsSuperAdmin: boolean): AuthContext {
   return {
     userId: "maker",
     permissions: ["read-settings"],
+    grants: grantsNamed(["read-settings"]),
     roles: [],
     authMethod: "api-key",
     apiKeyId: "key-1",

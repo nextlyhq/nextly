@@ -48,6 +48,7 @@ import {
   sessionCaller,
 } from "../../__tests__/request-caller";
 import { restoreVersionForDocument } from "../versions-methods";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const baseParams = {
   collectionName: "posts",
@@ -124,13 +125,18 @@ describe("restoreVersionForDocument — identity assembly", () => {
     await asCaller(
       keyCaller("key-1", { userId: "u1" }),
       () => restoreVersionForDocument(argsFor(baseParams)),
-      { actorType: "apiKey", permissions: ["read-posts"] }
+      {
+        actorType: "apiKey",
+        permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
+      }
     );
 
     expect(canReadSpy).toHaveBeenCalledWith("posts", {
       userId: "u1",
       authMethod: "api-key",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
       roles: ["editor"],
     });
   });
@@ -142,7 +148,11 @@ describe("restoreVersionForDocument — identity assembly", () => {
     await asCaller(
       keyCaller("key-1", { userId: "u1" }),
       () => restoreVersionForDocument(argsFor(baseParams)),
-      { actorType: "apiKey", permissions: ["read-posts", "update-posts"] }
+      {
+        actorType: "apiKey",
+        permissions: ["read-posts", "update-posts"],
+        grants: grantsNamed(["read-posts", "update-posts"]),
+      }
     );
 
     expect(restoreSpy).toHaveBeenCalledWith(
@@ -150,6 +160,7 @@ describe("restoreVersionForDocument — identity assembly", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-posts", "update-posts"],
+          grants: grantsNamed(["read-posts", "update-posts"]),
         },
       })
     );

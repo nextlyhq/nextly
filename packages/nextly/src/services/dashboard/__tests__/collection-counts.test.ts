@@ -35,6 +35,7 @@ import {
   someResources,
   type ReadCaller,
 } from "../readable-resources";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** Rows physically present in `posts`, of which the caller owns two. */
 const ROWS_IN_TABLE = 7;
@@ -287,6 +288,7 @@ describe("per-collection totals honour the caller's row-level access", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-posts"],
+          grants: grantsNamed(["read-posts"]),
         },
       },
     });
@@ -295,7 +297,11 @@ describe("per-collection totals honour the caller's row-level access", () => {
     // super-admin owner that is their entire account.
     expect(count).toHaveBeenCalledWith(
       expect.objectContaining({
-        actor: { actorType: "apiKey", permissions: ["read-posts"] },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["read-posts"],
+          grants: grantsNamed(["read-posts"]),
+        },
       })
     );
   });

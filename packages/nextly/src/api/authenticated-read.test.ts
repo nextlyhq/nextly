@@ -24,6 +24,7 @@ import type { AuthContext } from "../auth/middleware";
 import { resolveRoleSlugs } from "../services/lib/permissions";
 
 import { readCaller } from "./authenticated-read";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 /** An API-key context: the user id is the key's OWNER, not the key. */
 function apiKeyAuth(overrides: Partial<AuthContext> = {}): AuthContext {
@@ -32,6 +33,7 @@ function apiKeyAuth(overrides: Partial<AuthContext> = {}): AuthContext {
     userName: "Owner",
     userEmail: "owner@example.com",
     permissions: ["read-posts"],
+    grants: grantsNamed(["read-posts"]),
     roles: ["viewer-of-posts"],
     authMethod: "api-key",
     apiKeyId: "key-1",
@@ -60,7 +62,7 @@ describe("readCaller for an API-KEY caller", () => {
   it("carries the KEY's own stamped grant as `authenticatedScope`", async () => {
     const caller = await readCaller(apiKeyAuth());
 
-    // `actorType: "apiKey"` is what makes `apiKeyScopeAllows` treat the scope
+    // `actorType: "apiKey"` is what makes `keyHoldsPermission` treat the scope
     // as authoritative; any other value makes it return null and fall back to
     // the OWNER's RBAC, which is the inheritance this branch exists to stop.
     expect(caller.authenticatedScope?.actorType).toBe("apiKey");
@@ -75,11 +77,12 @@ describe("readCaller for an API-KEY caller", () => {
   it("forwards the grant verbatim, in the `action-resource` spelling", async () => {
     // API-key permissions are `permissions.slug` -- `${action}-${resource}` --
     // not the `${resource}:${action}` form session RBAC builds. `readCaller`
-    // must not translate: `apiKeyScopeAllows` compares against
-    // `permissionSlug(operation, resource)`, which is the hyphen form.
+    // must not translate: the scope names its permissions as they are stored.
     const permissions = ["read-posts", "update-posts", "read-site-settings"];
 
-    const caller = await readCaller(apiKeyAuth({ permissions }));
+    const caller = await readCaller(
+      apiKeyAuth({ permissions, grants: grantsNamed(permissions) })
+    );
 
     expect(caller.authenticatedScope?.permissions).toEqual(permissions);
   });
@@ -88,7 +91,9 @@ describe("readCaller for an API-KEY caller", () => {
     // A role-based key whose role was deleted resolves to `[]`. Omitting the
     // scope here would send the decision back to the owner's roles, so the
     // least-privileged key would be judged as the most privileged owner.
-    const caller = await readCaller(apiKeyAuth({ permissions: [] }));
+    const caller = await readCaller(
+      apiKeyAuth({ permissions: [], grants: [] })
+    );
 
     expect(caller.authenticatedScope?.actorType).toBe("apiKey");
     expect(caller.authenticatedScope?.permissions).toEqual([]);

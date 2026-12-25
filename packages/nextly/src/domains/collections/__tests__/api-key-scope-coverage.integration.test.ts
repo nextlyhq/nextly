@@ -26,6 +26,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -67,6 +68,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["delete-posts"],
+        grants: grantsNamed(["delete-posts"]),
       },
     });
     expect(denied.success).toBe(false);
@@ -115,6 +117,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["update-posts"],
+        grants: grantsNamed(["update-posts"]),
       },
     });
     expect(scopedCanUpdate).toBe(false);
@@ -160,6 +163,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["create-posts"],
+        grants: grantsNamed(["create-posts"]),
       },
     });
     expect(denied.success).toBe(false);
@@ -174,6 +178,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["create-posts", "read-posts"],
+        grants: grantsNamed(["create-posts", "read-posts"]),
       },
     });
     expect(allowed.success).toBe(true);
@@ -215,6 +220,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["delete-posts"],
+          grants: grantsNamed(["delete-posts"]),
         },
       })
       // The access refusal itself, not any error: a malformed filter is
@@ -276,6 +282,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-posts"],
+          grants: grantsNamed(["update-posts"]),
         },
       },
       [{ id, data: { status: "published", _overwrite: true } }]
@@ -329,6 +336,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-posts"],
+          grants: grantsNamed(["update-posts"]),
         },
       },
       [{ title: "a" }]
@@ -387,6 +395,7 @@ describe("API-key scope coverage on delete + version-label gates", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-posts"],
+          grants: grantsNamed(["read-posts"]),
         },
       },
       [{ id, data: { title: "b", _overwrite: true } }]

@@ -39,6 +39,7 @@ import {
   RELEASES_TABLE,
 } from "../../releases/release-tables";
 import { releaseMemberKey } from "../../releases/release-member-key";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -469,6 +470,7 @@ describe.each(getConfiguredTestDialects())(
       const writer = {
         actorType: "apiKey" as const,
         permissions: ["read-posts", "update-posts", "delete-posts"],
+        grants: grantsNamed(["read-posts", "update-posts", "delete-posts"]),
       };
       const unknownField = {
         statusCode: 400,
@@ -533,6 +535,11 @@ describe.each(getConfiguredTestDialects())(
       const writeOnly = {
         actorType: "apiKey" as const,
         permissions: ["update-posts", "delete-posts", "read-content-releases"],
+        grants: grantsNamed([
+          "update-posts",
+          "delete-posts",
+          "read-content-releases",
+        ]),
       };
       const unknownField = {
         statusCode: 400,
@@ -675,6 +682,11 @@ describe.each(getConfiguredTestDialects())(
       authenticatedScope: {
         actorType: "apiKey" as const,
         permissions: ["read-notes", "read-opennotes", "read-content-releases"],
+        grants: grantsNamed([
+          "read-notes",
+          "read-opennotes",
+          "read-content-releases",
+        ]),
       },
     };
 

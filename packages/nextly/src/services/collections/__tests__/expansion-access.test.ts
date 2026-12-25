@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 
 import { applyMediaTrustBound, expansionAccess } from "../trust-bound";
 import { TRUSTS_EVERY_COLLECTION } from "../trust-grant";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const CALLER = {
   user: { id: "u1" },
@@ -22,6 +23,7 @@ const CALLER = {
   authenticatedScope: {
     actorType: "apiKey" as const,
     permissions: ["read-posts"],
+    grants: grantsNamed(["read-posts"]),
   },
 };
 

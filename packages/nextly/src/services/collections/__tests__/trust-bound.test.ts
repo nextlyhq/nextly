@@ -16,6 +16,7 @@ import { describe, expect, it } from "vitest";
 import type { RelatedRowReadContext } from "../related-row-read-context";
 import { applyMediaTrustBound, boundRefuses } from "../trust-bound";
 import { TRUSTS_EVERY_COLLECTION } from "../trust-grant";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** A media row as the fetch returns it, camelCased. */
 function mediaRow(): Record<string, unknown> {
@@ -136,6 +137,7 @@ describe("the trust bound applies to upload expansion", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-media"],
+          grants: grantsNamed(["read-media"]),
         },
       })
     );
@@ -150,6 +152,7 @@ describe("the trust bound applies to upload expansion", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-posts", "manage-settings"],
+          grants: grantsNamed(["read-posts", "manage-settings"]),
         },
       })
     );

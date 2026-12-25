@@ -24,6 +24,7 @@ import {
 import { CollectionRelationshipService } from "../collection-relationship-service";
 import { TRUSTS_EVERY_COLLECTION } from "../../../../services/collections/trust-grant";
 import { loadDialectTables } from "../../../../database/dialect-tables";
+import { grantsNamed } from "../../../../auth/__tests__/helpers/grants-named";
 
 // The postgresql tables this file reads; the unit setup loads only
 // the run's own dialect, as an app's adapter would.
@@ -143,7 +144,11 @@ describe("relationship expansion secret redaction", () => {
       enforceCollectionAccess: true,
       overrideAccess: true,
       trusted: () => false,
-      authenticatedScope: { actorType: "apiKey", permissions: ["read-users"] },
+      authenticatedScope: {
+        actorType: "apiKey",
+        permissions: ["read-users"],
+        grants: grantsNamed(["read-users"]),
+      },
     });
 
     expect(related).toMatchObject({ id: "u1", email: "a@b.co" });
@@ -163,7 +168,11 @@ describe("relationship expansion secret redaction", () => {
       enforceCollectionAccess: true,
       overrideAccess: true,
       trusted: () => false,
-      authenticatedScope: { actorType: "apiKey", permissions: ["read-posts"] },
+      authenticatedScope: {
+        actorType: "apiKey",
+        permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
+      },
     });
 
     expect(related).toBeNull();
@@ -184,7 +193,11 @@ describe("relationship expansion secret redaction", () => {
       enforceCollectionAccess: true,
       overrideAccess: false,
       trusted: () => false,
-      authenticatedScope: { actorType: "apiKey", permissions: ["read-users"] },
+      authenticatedScope: {
+        actorType: "apiKey",
+        permissions: ["read-users"],
+        grants: grantsNamed(["read-users"]),
+      },
     } as never);
 
     expect(related).toMatchObject({ id: "u1", email: "a@b.co" });

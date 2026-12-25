@@ -37,6 +37,7 @@ import {
 import { Nextly } from "../nextly";
 
 import { account, role, seedPermissions } from "./checked-access-fixtures";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 /** Every permission the media write routes name. */
 const MEDIA_WRITES = ["create-media", "update-media", "delete-media"];
@@ -201,6 +202,7 @@ describe.each(getConfiguredTestDialects())(
         const readOnly: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media"],
+          grants: grantsNamed(["read-media"]),
         };
         const asKey = new Nextly({
           overrideAccess: false,
@@ -217,6 +219,7 @@ describe.each(getConfiguredTestDialects())(
         const writer: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         const uploaded = await new Nextly({
           overrideAccess: false,
@@ -273,6 +276,7 @@ describe.each(getConfiguredTestDialects())(
           actor: {
             actorType: "apiKey",
             permissions: ["read-media", "create-media", "update-media"],
+            grants: grantsNamed(["read-media", "create-media", "update-media"]),
           },
         });
         const uploaded = await key.media.upload({ file: file("keyed.pdf") });
@@ -291,7 +295,11 @@ describe.each(getConfiguredTestDialects())(
         const keyed = new Nextly({
           overrideAccess: false,
           user: { id: lackerId },
-          actor: { actorType: "apiKey", permissions: ["read-media"] },
+          actor: {
+            actorType: "apiKey",
+            permissions: ["read-media"],
+            grants: grantsNamed(["read-media"]),
+          },
         });
         const uploaded = await keyed.media.upload({
           file: file("named-person.pdf"),
@@ -310,10 +318,12 @@ describe.each(getConfiguredTestDialects())(
         const broad: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media", "delete-media"],
+          grants: grantsNamed(["read-media", "create-media", "delete-media"]),
         };
         const narrow: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         let seen: readonly string[] | undefined;
         const handler = () => {
@@ -342,6 +352,7 @@ describe.each(getConfiguredTestDialects())(
         const key: AuthenticatedScope = {
           actorType: "apiKey",
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         const before = await fileCount();
         await expect(
