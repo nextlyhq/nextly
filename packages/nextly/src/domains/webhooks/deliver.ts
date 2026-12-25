@@ -33,7 +33,12 @@ import { HELD_REASON, HELD_STATE } from "../environments/held/gate";
 import { errorForLog } from "../media/remove-stored-files";
 import { webhookDisabledAlerts } from "../notices/webhook-disabled-notice";
 
-import { openWebhookUrl, storedUrlPrefix, withoutWebhookUrl } from "./address";
+import {
+  openWebhookUrl,
+  storedUrlPrefix,
+  withoutHeaderValues,
+  withoutWebhookUrl,
+} from "./address";
 import {
   deliveryFailureAlerts,
   stillDelivering,
@@ -733,9 +738,13 @@ async function attemptDelivery(
     statusCode = response.status;
     outcome = classifyResponse(response.status);
     try {
-      // A receiver can echo the request back; the address comes out before
-      // the reply is recorded.
-      const text = withoutWebhookUrl(await response.text(), url);
+      // A receiver can echo the request back; the address and the stored
+      // header values come out before the reply is recorded, and before it is
+      // cut to its snippet, so no value is left half in it.
+      const text = withoutHeaderValues(
+        withoutWebhookUrl(await response.text(), url),
+        webhook.headers
+      );
       responseSnippet = text.slice(0, RESPONSE_SNIPPET_LIMIT);
     } catch {
       // The status is what decides the outcome; a body we cannot read is not
@@ -748,8 +757,12 @@ async function attemptDelivery(
     latencyMs = now().getTime() - sentAt.getTime();
     const classified = classifyTransportError(err);
     outcome = classified.outcome;
-    // A transport's message can quote the address it was given.
-    errorMessage = withoutWebhookUrl(classified.message, url);
+    // A transport's message can quote the address it was given, and the
+    // headers with it.
+    errorMessage = withoutHeaderValues(
+      withoutWebhookUrl(classified.message, url),
+      webhook.headers
+    );
     connection = classified.connection;
   }
 

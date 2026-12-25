@@ -19,6 +19,7 @@ import { decrypt, encrypt } from "../../utils/encryption";
 
 import { webhookHost } from "./delivery-failed-notice";
 import { webhookEncryptionKey } from "./secret";
+import { REDACTED_HEADER_VALUE } from "./types";
 
 /**
  * A path segment a prefix may show: a plain word, such as `services`, `api` or
@@ -146,6 +147,37 @@ export function withoutWebhookUrl(text: string, url: string): string {
     .sort((a, b) => b.length - a.length);
   return spellings.reduce(
     (out, spelling) => out.split(spelling).join(host),
+    text
+  );
+}
+
+/**
+ * Reply or error text with each of the endpoint's stored header values taken
+ * out, as the endpoint's reads show them (`REDACTED_HEADER_VALUE`). A header
+ * value is often the receiver's own credential, and a receiver that echoes the
+ * request back quotes it, so what a delivery records and what a test send
+ * reports would otherwise hand back what every read of the endpoint hides.
+ *
+ * Each value comes out as it was sent and as a JSON string spells it, since an
+ * echo is usually JSON; the longest spelling first, so a shorter one never
+ * leaves the tail of a longer one behind. A value shorter than
+ * `KEY_PART_MIN_LENGTH` stays, as a short part of the address does: taking it
+ * out would garble unrelated words in the text.
+ */
+export function withoutHeaderValues(
+  text: string,
+  headers: Readonly<Record<string, string>> | null | undefined
+): string {
+  if (!headers) return text;
+  const spellings = [
+    ...new Set(
+      Object.values(headers)
+        .filter(value => value.length >= KEY_PART_MIN_LENGTH)
+        .flatMap(value => [value, JSON.stringify(value).slice(1, -1)])
+    ),
+  ].sort((a, b) => b.length - a.length);
+  return spellings.reduce(
+    (out, spelling) => out.split(spelling).join(REDACTED_HEADER_VALUE),
     text
   );
 }

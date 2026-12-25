@@ -11,8 +11,10 @@ import {
   sealWebhookUrl,
   storedUrlPrefix,
   webhookUrlPrefix,
+  withoutHeaderValues,
   withoutWebhookUrl,
 } from "../address";
+import { REDACTED_HEADER_VALUE } from "../types";
 
 const KEY = "address-test-main-secret";
 /** A chat service's address: the key is the path's tail and the query. */
@@ -199,5 +201,55 @@ describe("withoutWebhookUrl", () => {
 
   it("leaves text that does not quote the address as it is", () => {
     expect(withoutWebhookUrl("http 500", ADDRESS)).toBe("http 500");
+  });
+});
+
+describe("withoutHeaderValues", () => {
+  /** A receiver's credential, sent as a stored header. */
+  const CREDENTIAL = "Bearer receiver-credential-0123456789";
+
+  it("takes out each stored value a reply quotes, and keeps the rest of the reply", () => {
+    const out = withoutHeaderValues(
+      `got authorization: ${CREDENTIAL}, x-tenant: tenant-4711-blue`,
+      { Authorization: CREDENTIAL, "X-Tenant": "tenant-4711-blue" }
+    );
+    expect(out).toBe(
+      `got authorization: ${REDACTED_HEADER_VALUE}, x-tenant: ${REDACTED_HEADER_VALUE}`
+    );
+  });
+
+  it("takes out a value as a JSON echo of the request spells it", () => {
+    // Quotes and a backslash, which a JSON string escapes: the raw value is not in the echo.
+    const value = 'token "with" quotes\\and-a-backslash';
+    const echo = JSON.stringify({ headers: { "x-signature": value } });
+    expect(echo).not.toContain(value);
+
+    const out = withoutHeaderValues(echo, { "X-Signature": value });
+    expect(out).not.toContain(JSON.stringify(value).slice(1, -1));
+    expect(out).toBe(
+      JSON.stringify({ headers: { "x-signature": "" } }).replace(
+        '""',
+        `"${REDACTED_HEADER_VALUE}"`
+      )
+    );
+  });
+
+  it("leaves a value shorter than eight characters, which is no key, where it is", () => {
+    const text = "region eu-west, answered from eu-west-1";
+    expect(withoutHeaderValues(text, { "X-Region": "eu-west" })).toBe(text);
+  });
+
+  it("takes a longer value out before a shorter one it begins with", () => {
+    const out = withoutHeaderValues("echo: abcdefgh-ijklmnop", {
+      "X-Short": "abcdefgh",
+      "X-Long": "abcdefgh-ijklmnop",
+    });
+    expect(out).toBe(`echo: ${REDACTED_HEADER_VALUE}`);
+  });
+
+  it("changes nothing for an endpoint with no stored headers", () => {
+    expect(withoutHeaderValues(`got ${CREDENTIAL}`, null)).toBe(
+      `got ${CREDENTIAL}`
+    );
   });
 });
