@@ -320,6 +320,8 @@ describe("which form a post names", () => {
       "post:p1",
       "page:p1:x",
       "layout:l1:sidebar",
+      // A header & footer set's area: the sets were dropped.
+      "layout:l1:header",
     ]) {
       const { deps, read } = parts();
       const response = await receiveFormPost(
@@ -336,7 +338,6 @@ describe("which form a post names", () => {
       ["page:p1", { kind: "page", id: "p1" }],
       ["template:t1", { kind: "template", id: "t1" }],
       ["component:c1", { kind: "component", id: "c1" }],
-      ["layout:l1:header", { kind: "layout", id: "l1", area: "header" }],
     ];
     for (const [reference, document] of references) {
       const { deps, read } = parts();

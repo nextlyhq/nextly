@@ -23,7 +23,6 @@
 import type { PluginRole } from "@nextlyhq/plugin-sdk";
 
 import { COMPONENTS_SLUG } from "./collections/components";
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGES_SLUG } from "./collections/pages";
 import { PATTERNS_SLUG } from "./collections/patterns";
 import { TEMPLATES_SLUG } from "./collections/templates";
@@ -61,7 +60,6 @@ function readOnlyResources(hostStore: string | undefined): string[] {
     PATTERNS_SLUG,
     COMPONENTS_SLUG,
     ...(hostStore === undefined ? [] : [hostStore]),
-    LAYOUTS_SLUG,
     TEMPLATES_SLUG,
     SITE_STYLE_SLUG,
     PAGE_BUILDER_SETTINGS_SLUG,

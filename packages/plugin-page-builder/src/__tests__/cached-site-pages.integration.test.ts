@@ -4,10 +4,11 @@
  *
  * The route is the one the page-builder docs show for the site:
  * `createPublicContentPage` over `pageBuilderContent()`, drawing each page
- * inside its Layout with the site style. Every cached read its render makes
- * goes through nextly's own `cachedFind`, into the cached-read function an
- * app registers under Cache Components; the one registered here records the
- * tags it is handed and then reads. Under Next.js a read nested in a page's
+ * with its header and footer and the site style. Every cached read its
+ * render makes goes through nextly's own `cachedFind`, into the cached-read
+ * function an app registers under Cache Components; the one registered here
+ * records the tags it is handed and then reads. Under Next.js a read nested
+ * in a page's
  * render puts its tags on that page's cache entry, so the tags recorded during
  * the render are what the page is cached under.
  *
@@ -43,11 +44,9 @@ import {
   type NextCacheModule,
 } from "nextly/runtime";
 import type { ReactElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { prerender } from "react-dom/static";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
-import { REMOVE_LAYOUT_REFUSAL } from "../layout-removal/words";
 import { pageBuilderContent } from "../page-content";
 import { pageBuilderLayouts } from "../page-layouts";
 import { pageBuilder } from "../plugin";
@@ -71,9 +70,17 @@ const heading = (id: string, text: string) => ({
 let recording: Set<string> | undefined;
 /** Every tag the production revalidator asked `next/cache` to expire. */
 const expired: string[] = [];
+/** The reads' cached answers, by key: a tag's expiry drops the reads that
+ * were handed it, as the production cache store does. */
+let answered: Map<string, { tags: Set<string>; read: Promise<unknown> }>;
 const nextCache: NextCacheModule = {
   revalidateTag: tag => {
     expired.push(tag);
+    if (answered !== undefined) {
+      for (const [key, entry] of answered) {
+        if (entry.tags.has(tag)) answered.delete(key);
+      }
+    }
   },
   revalidatePath: () => {},
 };
@@ -85,7 +92,6 @@ describe.each(getConfiguredTestDialects())(
     let pageId = "";
     let headerId = "";
     let partId = "";
-    let layoutId = "";
     /** The tags the page is cached under, from its last render. */
     let pageTags = new Set<string>();
 
@@ -146,7 +152,11 @@ describe.each(getConfiguredTestDialects())(
           params: { slug: [SLUG] },
         })) as ReactElement;
         pageTags = recording;
-        return renderToStaticMarkup(element);
+        // The page's own header choice reads its component's definition
+        // through cached reads, which suspend a synchronous render. The
+        // prerender awaits them, so the markup is the page fully drawn.
+        const { prelude } = await prerender(element);
+        return await new Response(prelude).text();
       } finally {
         recording = undefined;
       }
@@ -171,34 +181,41 @@ describe.each(getConfiguredTestDialects())(
       );
       // The app's cached-read function, as Cache Components registers it:
       // record the tags of a read that succeeded, then answer it.
-      registerCachedRead(async (key, tags) => {
-        const value = await runRegisteredRead(key);
-        for (const tag of tags) recording?.add(tag);
-        return value;
+      // The reads are cached by their key, the way the app's own "use cache"
+      // function is: a page's static render suspends on a read whose answer
+      // is not in yet, the read completes, and the next static render of the
+      // same page unwraps the answered read instead of starting a new one.
+      // The read's tags are recorded on every call — the tags a page's render
+      // is handed are what the page is cached under, per render — and a tag's
+      // expiry drops the reads that were handed it.
+      answered = new Map();
+      registerCachedRead((key, tags) => {
+        let entry = answered.get(key);
+        if (entry === undefined) {
+          entry = {
+            tags: new Set(),
+            read: (async () => {
+              const value = await runRegisteredRead(key);
+              return value;
+            })(),
+          };
+          answered.set(key, entry);
+        }
+        for (const tag of tags) {
+          entry.tags.add(tag);
+          recording?.add(tag);
+        }
+        return entry.read;
       }, true);
       t = await createTestNextly({
         dialect,
         plugins: [pageBuilder()],
         seedPublic: true,
       });
-      // A header component in the site's default Layout, a component the page
-      // places, and the page.
+      // A header component the page chooses, a component the page places,
+      // and the page.
       headerId = await component("cached-header", "Header one");
       partId = await component("cached-part", "Part one");
-      layoutId = idOf(
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            // Named apart from the starter set a new site is seeded with,
-            // which takes "main".
-            title: "Cached main",
-            slug: "cached-main",
-            areas: [{ area: "header", component: headerId }],
-            status: "published",
-          },
-          overrideAccess: true,
-        })
-      );
       pageId = idOf(
         await t.nextly.create({
           collection: "pages",
@@ -206,9 +223,8 @@ describe.each(getConfiguredTestDialects())(
             title: "Cached",
             slug: SLUG,
             content: pageDocument("Page one"),
-            // Its own Layout rather than the site's default, which cannot be
-            // unpublished while it is the default.
-            layout: layoutId,
+            // Its own header, rather than the site's default.
+            header: headerId,
             status: "published",
           },
           overrideAccess: true,
@@ -275,18 +291,11 @@ describe.each(getConfiguredTestDialects())(
       expect(await render()).toContain("Page two");
     });
 
-    it("a publish of its header reaches it; its Layout is not unpublished by a status write", async () => {
+    it("a publish of its header reaches it", async () => {
       await render();
       expect(
         await reaches(() => publishComponent(headerId, "Header two"))
       ).toBe(true);
-      expect(await render()).toContain("Header two");
-      // A Layout in use is taken down only through Remove Layout, which moves
-      // its pages first, so the cached page is never left drawn inside a
-      // Layout that is no longer published.
-      await expect(setStatus(LAYOUTS_SLUG, layoutId, "draft")).rejects.toThrow(
-        REMOVE_LAYOUT_REFUSAL
-      );
       expect(await render()).toContain("Header two");
     });
 

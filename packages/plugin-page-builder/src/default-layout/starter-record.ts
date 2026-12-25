@@ -12,14 +12,10 @@
  * moment: the run whose insert lands made the site's one starter, and the
  * other removes what it made and stops (`ensure-default`).
  *
- * The row also says the starter was made, once and for good: a later repair
- * that re-seeds a lost default finds it and creates an empty set instead, so
- * a site that deleted its starter on purpose never gets it back. It names the
- * set the starter was made for, so a run that finds a claim on a site whose
- * settings record no seed can tell another run still finishing (its set is
- * there) from a seed that was lost (it is not). A fresh site's starter is made
- * for no set: it starts as the site's default header and footer
- * (`fresh-start`), and its record names no set.
+ * The row also says the starter was made, once and for good: a later start
+ * finds it and seeds nothing, so a site that deleted its starter on purpose
+ * never gets it back. Its age tells a run still finishing from one that
+ * stopped after its claim, whose starter is then made the site's default.
  *
  * ## The fingerprint
  *
@@ -56,17 +52,8 @@ export interface StarterPart {
 /** The starter header and footer the seed made. */
 export type StarterComponents = { readonly [A in StarterArea]: StarterPart };
 
-/** What is recorded: the starter components, and the set made for them. */
-export interface StarterRecord extends StarterComponents {
-  /**
-   * The id of the set the seed made to hold them, or null for a starter made
-   * as the site's default header and footer, in no set (`fresh-start`).
-   */
-  readonly set: string | null;
-}
-
-/** How the row spells a record's absent set: a word no id is. */
-const NO_SET = "-";
+/** What is recorded: the starter components. */
+export type StarterRecord = StarterComponents;
 
 /** The recorded starter, and when it was claimed (null when unknown). */
 export interface StarterClaim {
@@ -109,10 +96,9 @@ export function starterFingerprint(document: unknown): string {
     .slice(0, FINGERPRINT_DIGITS);
 }
 
-/** The record as the row stores it: five words, the set (or `-`) first. */
+/** The record as the row stores it: four words, the header first. */
 export function encodeStarterRecord(record: StarterRecord): string {
   return [
-    record.set ?? NO_SET,
     record.header.id,
     record.header.fingerprint,
     record.footer.id,
@@ -120,19 +106,24 @@ export function encodeStarterRecord(record: StarterRecord): string {
   ].join(" ");
 }
 
-/** The row's value as a record, or null for one this code did not write. */
+/**
+ * The row's value as a record, or null for one this code did not write. A
+ * record from before the header & footer sets were dropped has five words,
+ * the set it was made for first, which no longer means anything and is left
+ * out.
+ */
 export function decodeStarterRecord(value: string): StarterRecord | null {
-  const words = value.split(" ");
-  if (words.length !== 5 || words.some(word => word === "")) return null;
-  const [set, headerId, headerPrint, footerId, footerPrint] = words as [
-    string,
+  const all = value.split(" ");
+  if (all.some(word => word === "")) return null;
+  const words = all.length === 5 ? all.slice(1) : all;
+  if (words.length !== 4) return null;
+  const [headerId, headerPrint, footerId, footerPrint] = words as [
     string,
     string,
     string,
     string,
   ];
   return {
-    set: set === NO_SET ? null : set,
     header: { id: headerId, fingerprint: headerPrint },
     footer: { id: footerId, fingerprint: footerPrint },
   };

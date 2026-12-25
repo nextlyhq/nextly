@@ -86,7 +86,6 @@ import {
 } from "../layout-choices-contract";
 
 import {
-  dropPageChoiceOf,
   PageLayoutPicker,
   usePageChoiceFollowed,
   usePageLayoutAsk,
@@ -1047,14 +1046,5 @@ describe("the open page's unsaved choice, shared with the Pages panel", () => {
       renderHook(() => useUnsavedPageChoice()).result.current?.savedIsLive
     ).toBe(false);
     vi.mocked(useDocumentStatus).mockReturnValue(null);
-  });
-
-  it("takes a choice of a deleted header & footer back to the site's own", async () => {
-    answering(choices);
-    render(<OpenPage />);
-    await chooseSet("landing");
-    act(() => dropPageChoiceOf("landing"));
-    expect(values().layout).toBeNull();
-    expect(renderHook(() => useUnsavedPageChoice()).result.current).toBeNull();
   });
 });

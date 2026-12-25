@@ -11,7 +11,6 @@ import { formRefOf } from "../form-usage";
 import {
   countPlacements,
   placementsOf,
-  type LayoutSet,
   type PlacementReads,
 } from "./placements";
 
@@ -76,7 +75,6 @@ function reads(
   hostsOf: Record<string, HostRef[]>,
   readableIds: ReadonlySet<string>,
   componentIndexWhole = true,
-  sets: LayoutSet[] = [],
   componentCalls?: { count: number }
 ): PlacementReads {
   return {
@@ -91,10 +89,6 @@ function reads(
       anyUndetermined: false,
     }),
     componentsSlug: () => "components",
-    layoutSets: async () => ({ sets, complete: true }),
-    siteDefault: async () => "main",
-    layoutsSlug: () => "layouts",
-    layoutEditHref: id => `/sets/${id}`,
     readableSingles: async slugs =>
       slugs
         .filter(slug => readableIds.has(slug))
@@ -189,75 +183,24 @@ describe("the pages a form is placed on, through components", () => {
     });
   });
 
-  it("lists the sets naming a component it reached, the default said", async () => {
-    const formRef = formRefOf("acme", "f1");
-    const placed = reads(
-      [row("1", "components", "card", formRef)],
-      // The card sits in the footer strip, which two sets name.
-      { card: [component("strip")] },
-      new Set(["main", "promo"]),
-      true,
-      [
-        {
-          id: "main",
-          published: new Set(["strip"]),
-          named: new Set(["strip"]),
-        },
-        // Only its unpublished edit names the strip.
-        { id: "promo", published: new Set(), named: new Set(["strip"]) },
-        {
-          id: "quiet",
-          published: new Set(["other"]),
-          named: new Set(["other"]),
-        },
-      ]
+  it("names no header & footer set, the sets having been dropped", async () => {
+    const placements = reads(
+      [row("1", "components", "card", formRefOf("acme", "f1"))],
+      { card: [page("home")] },
+      new Set(["home"])
     );
-    const answer = await placementsOf(placed, "acme", "f1", {
-      as: "user",
-      user: { id: "u1" } as never,
-    });
-    expect(answer.pages).toEqual([]);
-    expect(answer.layouts).toEqual([
-      {
-        collection: "layouts",
-        id: "main",
-        title: "layouts main",
-        published: true,
-        siteDefault: true,
-        editHref: "/sets/main",
-      },
-      {
-        collection: "layouts",
-        id: "promo",
-        title: "layouts promo",
-        published: false,
-        editHref: "/sets/promo",
-      },
-    ]);
-    expect((await countPlacements(placed, "acme", ["f1"])).get("f1")).toEqual({
-      count: 0,
-      layouts: 2,
-      complete: true,
-    });
-  });
 
-  it("calls a set published only where its whole path to the form is", async () => {
-    const formRef = formRefOf("acme", "f1");
-    // The strip holds the form only in its unpublished draft.
-    const placed = reads(
-      [row("1", "components", "strip", formRef, "draft")],
-      {},
-      new Set(["main"]),
-      true,
-      [{ id: "main", published: new Set(["strip"]), named: new Set(["strip"]) }]
-    );
-    const answer = await placementsOf(placed, "acme", "f1", {
+    const answer = await placementsOf(placements, "acme", "f1", {
       as: "user",
       user: { id: "u1" } as never,
     });
-    expect(answer.layouts.map(set => [set.id, set.published])).toEqual([
-      ["main", false],
-    ]);
+    // The control: the page placing the component is named.
+    expect(answer.pages.map(each => each.id)).toEqual(["home"]);
+    expect(answer.layouts).toEqual([]);
+    expect(answer.hiddenLayouts).toBe(0);
+    expect(
+      (await countPlacements(placements, "acme", ["f1"])).get("f1")
+    ).toEqual({ count: 1, layouts: 0, complete: true });
   });
 
   it("walks every form asked about together, a level at a time", async () => {
@@ -276,7 +219,6 @@ describe("the pages a form is placed on, through components", () => {
       },
       new Set(),
       true,
-      [],
       calls
     );
     const counts = await countPlacements(placed, "acme", ["f1", "f2", "f3"]);

@@ -1,7 +1,10 @@
 /**
  * The Layout choices route, against a real instance, through Nextly's own
- * request handler with a signed session: gated by `read` on Layouts, read as
- * the caller, and answering the published regions the editor draws.
+ * request handler with a signed session: gated by `read` on the components
+ * the parts name (or, to draw a page, on any document the builder opens),
+ * read as the caller, and answering the site's default header and footer and
+ * the parts a page names. The header & footer sets it once listed are gone:
+ * the answer still names the old collection, and holds no set.
  *
  * @module __tests__/layout-choices.integration.test
  */
@@ -23,30 +26,25 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { LAYOUTS_SLUG } from "../collections/layouts";
-import { ensureDefaultLayout } from "../default-layout/ensure-default";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import {
   readLayoutSettings,
-  writeLayoutSettings,
+  writeSitePartDefault,
 } from "../default-layout/store";
 import {
+  LAYOUT_CHOICES_PART_PARAMS,
   LAYOUT_CHOICES_ROUTE_PATH,
-  LAYOUT_CHOICES_SELECTED_PARAM,
   type LayoutChoicesResponse,
 } from "../layout-choices-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
-import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
-
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
 } as const;
+/** The name the header & footer sets were kept under, before they were dropped. */
+const LAYOUTS_SLUG = "layouts";
 const ORIGIN = "http://localhost";
-/** The grant to publish Layouts, as it is stored. */
-const PUBLISH_LAYOUTS = "publish-layouts";
 
 const idOf = (created: unknown) =>
   String((created as { item: { id: string | number } }).item.id);
@@ -67,13 +65,8 @@ describe.each(getConfiguredTestDialects())(
         plugins: [pageBuilder()],
         seedPublic: true,
       });
-      // The boot waited for its own seed, so the default is settled here
-      // and every case starts from it.
-      await ensureDefaultLayout({
-        nextly: current.nextly,
-        slugs: SLUGS,
-        warn: () => {},
-      });
+      // The boot's own seed has run (`testing-after-start-seed`), so the
+      // site's defaults are settled before the first case asks about them.
       return current;
     }
 
@@ -123,15 +116,17 @@ describe.each(getConfiguredTestDialects())(
 
     async function choices(
       cookie: string,
-      selected: string | null = null
+      parts: Partial<Record<"header" | "footer", string>> = {}
     ): Promise<{ status: number; body: LayoutChoicesResponse }> {
       const handlers = createDynamicHandlers();
       const sub = LAYOUT_CHOICES_ROUTE_PATH.split("/").filter(Boolean);
-      const query =
-        selected === null
-          ? ""
-          : `?${new URLSearchParams({ [LAYOUT_CHOICES_SELECTED_PARAM]: selected }).toString()}`;
-      const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}${query}`;
+      const query = new URLSearchParams();
+      for (const part of ["header", "footer"] as const) {
+        const id = parts[part];
+        if (id !== undefined) query.set(LAYOUT_CHOICES_PART_PARAMS[part], id);
+      }
+      const search = query.toString();
+      const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}${search === "" ? "" : `?${search}`}`;
       const response = await handlers.GET(
         new Request(url, { headers: { cookie, origin: ORIGIN } }),
         {
@@ -166,27 +161,11 @@ describe.each(getConfiguredTestDialects())(
       );
     }
 
-    async function layout(
-      t: TestNextly,
-      slug: string,
-      header: string,
-      status: "published" | "draft"
-    ): Promise<string> {
-      return idOf(
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            title: slug,
-            slug,
-            areas: [{ area: "header", component: header }],
-            status,
-          },
-          overrideAccess: true,
-        })
-      );
-    }
-
-    /** A site with a published default, an unpublished Layout and one with a pending edit. */
+    /**
+     * A site with a known default header and footer, the header placing
+     * another component, and one edit saved to the header that has not gone
+     * live.
+     */
     async function site(t: TestNextly) {
       const logo = await component(t, "logo", []);
       const header = await component(t, "header", [
@@ -197,186 +176,156 @@ describe.each(getConfiguredTestDialects())(
           props: { componentId: logo },
         },
       ]);
-      const main = await layout(t, "chosen", header, "published");
-      const unfinished = await layout(t, "unfinished", header, "draft");
-      const landing = await layout(t, "landing", header, "published");
-      // An edit saved to a published Layout, naming no status, waits as its
-      // working draft while the published version stays live.
+      const footer = await component(t, "footer", []);
+      // An edit saved to a published component, naming no status, waits as
+      // its working draft while the published version stays live.
       await t.nextly.update({
-        collection: LAYOUTS_SLUG,
-        id: landing,
-        data: { title: "landing, edited", _overwrite: true },
+        collection: "components",
+        id: header,
+        data: { title: "header, edited", _overwrite: true },
         overrideAccess: true,
       });
-      await writeLayoutSettings(
+      await writeSitePartDefault(
         t.nextly,
         SLUGS,
         await readLayoutSettings(t.nextly, SLUGS),
-        { defaultLayout: main }
+        "header",
+        { kind: "component", id: header }
       );
-      return { logo, header, main, unfinished, landing };
+      await writeSitePartDefault(
+        t.nextly,
+        SLUGS,
+        await readLayoutSettings(t.nextly, SLUGS),
+        "footer",
+        { kind: "component", id: footer }
+      );
+      return { logo, header, footer };
     }
 
-    it("answers an author who may read Layouts, as that author", async () => {
+    it("answers an author who may read components, as that author", async () => {
       const t = await boot();
-      const { logo, header, main, unfinished, landing } = await site(t);
+      const { logo, header, footer } = await site(t);
       await person(t, "owner");
       const editor = await person(t, "editor");
-      await grant(t, editor, ["read-layouts", "read-components"]);
+      await grant(t, editor, ["read-components"]);
 
       const answer = await choices(await sessionOf(t, editor));
 
       expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      const byId = new Map(answer.body.items.map(item => [item.id, item]));
-      expect(byId.get(main)).toMatchObject({
-        published: true,
-        draftChangesNotLive: false,
-        regions: [{ area: "header", componentId: header }],
-      });
-      expect(byId.get(unfinished)).toMatchObject({
-        published: false,
-        regions: [],
-      });
-      // The published version, not the pending edit.
-      expect(byId.get(landing)).toMatchObject({
-        title: "landing",
-        published: true,
-      });
-      expect(answer.body.meta.defaultLayout).toBe(main);
+      // The sets are gone: no rows, and nothing is the default. The set
+      // fields of the answer stay, so an editor opened before the upgrade
+      // still reads it.
+      expect(answer.body.items).toEqual([]);
+      expect(answer.body.meta.defaultLayout).toBeNull();
       expect(answer.body.meta.layoutsCollection).toBe(LAYOUTS_SLUG);
-      // Read as this author, who may not update Layouts.
       expect(answer.body.meta.canUpdateLayouts).toBe(false);
-      // The published definitions the canvas draws, the nested one included.
+      // The site's own defaults, as this author reads them.
+      expect(answer.body.meta.siteParts).toEqual({
+        defaultHeader: header,
+        noDefaultHeader: false,
+        defaultFooter: footer,
+        noDefaultFooter: false,
+      });
+      const parts = answer.body.meta.partComponents ?? {};
+      expect(parts[header]).toMatchObject({
+        title: "header",
+        published: true,
+      });
+      expect(parts[footer]).toMatchObject({
+        title: "footer",
+        published: true,
+      });
+      // The regions the defaults draw, the nested one included.
+      expect(Object.keys(answer.body.meta.regionComponents).sort()).toEqual(
+        [header, footer].sort()
+      );
       expect(Object.keys(answer.body.meta.regionDefinitions).sort()).toEqual(
-        [header, logo].sort()
+        [header, footer, logo].sort()
       );
     });
 
-    it("tells an author who may update Layouts that they may, and which Layout has edits not live", async () => {
+    it("answers the parts a page names on its own, beside the site's defaults", async () => {
       const t = await boot();
-      const { main, landing } = await site(t);
+      const { header, footer } = await site(t);
+      const promo = await component(t, "promo-header", []);
       await person(t, "owner");
-      const manager = await person(t, "manager");
-      await grant(t, manager, [
-        "read-layouts",
-        "update-layouts",
-        ...PAGE_EDITOR_PERMISSIONS,
-        "read-components",
-      ]);
+      const editor = await person(t, "editor");
+      await grant(t, editor, ["read-components"]);
 
-      // Asked about by the page that selected it: draft facts are read for the
-      // selected Layout and the default, the two a page can be drawn inside.
-      const answer = await choices(await sessionOf(t, manager), landing);
+      const answer = await choices(await sessionOf(t, editor), {
+        header: promo,
+      });
 
       expect(answer.status).toBe(200);
-      expect(answer.body.meta.canUpdateLayouts).toBe(true);
-      // A working draft is visible only to someone who may update the Layout,
-      // which is who the "Draft changes not live" mark is for.
-      const byId = new Map(answer.body.items.map(item => [item.id, item]));
-      expect(byId.get(landing)?.draftChangesNotLive).toBe(true);
-      expect(byId.get(main)?.draftChangesNotLive).toBe(false);
+      expect((answer.body.meta.partComponents ?? {})[promo]).toMatchObject({
+        title: "promo-header",
+        published: true,
+      });
+      expect(answer.body.meta.siteParts?.defaultHeader).toBe(header);
+      // The page's own choice is drawn beside the site's defaults.
+      expect(Object.keys(answer.body.meta.regionComponents).sort()).toEqual(
+        [header, footer, promo].sort()
+      );
+      expect(Object.keys(answer.body.meta.regionDefinitions)).toContain(promo);
     });
 
-    it("tells an author who may publish a Layout, though not update it, of its pending draft", async () => {
-      // The service shows a working draft to whoever may put it live, so the
-      // picker tells a publisher of it as it tells an editor.
+    it("tells an author who may update a component of the edits not live in the region it draws", async () => {
       const t = await boot();
-      const { landing } = await site(t);
+      const { header, footer } = await site(t);
       await person(t, "owner");
-      const publisher = await person(t, "publisher");
-      await grant(t, publisher, [
-        "read-layouts",
-        PUBLISH_LAYOUTS,
-        "read-components",
-      ]);
+      const editor = await person(t, "editor");
+      await grant(t, editor, ["read-components", "update-components"]);
 
-      const answer = await choices(await sessionOf(t, publisher), landing);
+      const answer = await choices(await sessionOf(t, editor));
 
-      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      // "Edit Layout" stays with the update grant alone.
-      expect(answer.body.meta.canUpdateLayouts).toBe(false);
-      const byId = new Map(answer.body.items.map(item => [item.id, item]));
-      expect(byId.get(landing)?.draftChangesNotLive).toBe(true);
+      expect(answer.status).toBe(200);
+      const regions = answer.body.meta.regionComponents;
+      expect(regions[header]?.draftChangesNotLive).toBe(true);
+      expect(regions[footer]?.draftChangesNotLive).toBe(false);
     });
 
-    it("tells an author who may neither update nor publish a Layout nothing of its draft", async () => {
+    it("tells an author who may only read the component nothing of its edits", async () => {
       const t = await boot();
-      const { landing } = await site(t);
+      const { header } = await site(t);
       await person(t, "owner");
       const reader = await person(t, "reader");
-      await grant(t, reader, ["read-layouts", "read-components"]);
+      await grant(t, reader, ["read-components"]);
 
-      const answer = await choices(await sessionOf(t, reader), landing);
+      const answer = await choices(await sessionOf(t, reader));
 
-      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      const byId = new Map(answer.body.items.map(item => [item.id, item]));
-      expect(byId.get(landing)?.draftChangesNotLive).toBe(false);
+      expect(answer.status).toBe(200);
+      expect(
+        answer.body.meta.regionComponents[header]?.draftChangesNotLive
+      ).toBe(false);
     });
 
-    it("gives someone who may only read pages the published Layouts and their regions, to draw the page", async () => {
+    it("gives someone who may only read pages the site's parts, to draw the page", async () => {
       const t = await boot();
-      const { logo, header, main, unfinished, landing } = await site(t);
+      const { logo, header, footer } = await site(t);
       await person(t, "owner");
       const reader = await person(t, "pagereader");
       await grant(t, reader, ["read-pages"]);
 
-      const answer = await choices(await sessionOf(t, reader), landing);
+      const answer = await choices(await sessionOf(t, reader));
 
-      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
-      const byId = new Map(answer.body.items.map(item => [item.id, item]));
-      // The published Layouts, as the site draws them, with their regions.
-      expect(byId.get(main)).toMatchObject({
-        published: true,
-        regions: [{ area: "header", componentId: header }],
+      expect(answer.status).toBe(200);
+      // As a visitor is drawn them: the published parts, and nothing of the
+      // edit waiting on the header.
+      expect(answer.body.meta.siteParts).toEqual({
+        defaultHeader: header,
+        noDefaultHeader: false,
+        defaultFooter: footer,
+        noDefaultFooter: false,
       });
-      // The published version, not the pending edit, and nothing of it.
-      expect(byId.get(landing)).toMatchObject({
-        title: "landing",
-        draftChangesNotLive: false,
-      });
-      // A Layout never published is not theirs to see.
-      expect(byId.has(unfinished)).toBe(false);
-      expect(answer.body.meta.defaultLayout).toBe(main);
-      expect(answer.body.meta.canUpdateLayouts).toBe(false);
-      // The published definitions the canvas draws the header with.
+      expect(
+        answer.body.meta.regionComponents[header]?.draftChangesNotLive
+      ).toBe(false);
       expect(Object.keys(answer.body.meta.regionDefinitions).sort()).toEqual(
-        [header, logo].sort()
+        [header, footer, logo].sort()
       );
     });
 
-    it("still refuses that reader's write to a Layout", async () => {
-      const t = await boot();
-      const { main } = await site(t);
-      await person(t, "owner");
-      const reader = await person(t, "pagereader");
-      await grant(t, reader, ["read-pages"]);
-      const cookie = await sessionOf(t, reader);
-
-      const handlers = createDynamicHandlers();
-      const segments = ["collections", LAYOUTS_SLUG, "entries", main];
-      const response = await handlers.PATCH(
-        new Request(`${ORIGIN}/api/${segments.join("/")}`, {
-          method: "PATCH",
-          headers: {
-            cookie: `${cookie}; nextly_csrf=${"c".repeat(64)}`,
-            "x-csrf-token": "c".repeat(64),
-            origin: ORIGIN,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ title: "taken over", _overwrite: true }),
-        }),
-        { params: Promise.resolve({ params: segments }) }
-      );
-      expect(response.ok, await response.clone().text()).toBe(false);
-      const stored = (await t.nextly.findByID({
-        collection: LAYOUTS_SLUG,
-        id: main,
-        overrideAccess: true,
-      })) as { title?: unknown };
-      expect(stored.title).toBe("chosen");
-    });
-
-    it("refuses someone who may read neither Layouts nor anything the builder opens", async () => {
+    it("refuses someone who may read neither components nor anything the builder opens", async () => {
       const t = await boot();
       await site(t);
       await person(t, "owner");

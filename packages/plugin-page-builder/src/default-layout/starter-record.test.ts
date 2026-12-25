@@ -59,7 +59,6 @@ describe("a starter's fingerprint", () => {
 
   it("is short enough that the record fits the options table with room to spare", () => {
     const record: StarterRecord = {
-      set: "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5a",
       header: {
         id: "0196a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
         fingerprint: starterFingerprint(header),
@@ -77,7 +76,6 @@ describe("a starter's fingerprint", () => {
 
 describe("the recorded starter", () => {
   const record: StarterRecord = {
-    set: "s",
     header: { id: "h", fingerprint: starterFingerprint(header) },
     footer: {
       id: "f",
@@ -88,9 +86,20 @@ describe("the recorded starter", () => {
   it("reads nothing it did not write as a record", () => {
     expect(decodeStarterRecord("")).toBeNull();
     expect(decodeStarterRecord("one two three")).toBeNull();
-    // The four words a record had before it named its set.
-    expect(decodeStarterRecord("h 1 f 2")).toBeNull();
+    expect(decodeStarterRecord("a b c d e f")).toBeNull();
     expect(decodeStarterRecord("a  b c")).toBeNull();
+  });
+
+  it("reads a record that still names the set it was made for, leaving the set out", () => {
+    // Written while the header & footer sets were kept: the set first.
+    expect(decodeStarterRecord("s h 1 f 2")).toEqual({
+      header: { id: "h", fingerprint: "1" },
+      footer: { id: "f", fingerprint: "2" },
+    });
+    expect(decodeStarterRecord("h 1 f 2")).toEqual({
+      header: { id: "h", fingerprint: "1" },
+      footer: { id: "f", fingerprint: "2" },
+    });
   });
 
   it("names the area a component is the untouched starter for, by its id and its published content", () => {
@@ -107,13 +116,12 @@ describe("the recorded starter", () => {
     expect(untouchedStarterArea(null, "h", header)).toBeNull();
   });
 
-  it("keeps a starter made in no set, and judges it untouched as any other", () => {
-    // A fresh site's starter is the site's default header and footer, in no set.
-    const inNoSet: StarterRecord = { ...record, set: null };
-    const value = encodeStarterRecord(inNoSet);
+  it("reads a record an earlier release wrote naming no set, and judges it untouched as any other", () => {
+    // Five words, `-` first where its starter was made in no set.
+    const value = `- ${encodeStarterRecord(record)}`;
     expect(value.split(" ")).toHaveLength(5);
     const read = decodeStarterRecord(value);
-    expect(read).toEqual(inNoSet);
+    expect(read).toEqual(record);
     expect(untouchedStarterArea(read, "h", header)).toBe("header");
     expect(
       untouchedStarterArea(read, "f", starterDocument("footer", "pages", []))

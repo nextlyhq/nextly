@@ -48,6 +48,7 @@ import { readPublicSiteSettings, requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
 import { readBodyWith } from "./composition-route-kit";
+import { PAGE_PART_NONE_FIELDS } from "./default-layout/part-fields";
 import { withVersionFrom } from "./document-version";
 import {
   entryOf,
@@ -141,7 +142,8 @@ const CreateBody = z.strictObject({
   collection: name,
   title,
   slug: z.string().trim().min(1).max(PAGE_SLUG_MAX).optional(),
-  layout: z.string().min(1).max(NAME_MAX).nullable().optional(),
+  // No `layout`: a page no longer names a header & footer set, so a create
+  // that names one is refused rather than accepted and lost.
   noHeaderFooter: z.boolean().optional(),
   starter: name.optional(),
   fields: z
@@ -598,12 +600,14 @@ async function startingDocument(
 
 /** The header & footer choice as the page stores it, where one was sent. */
 function headerFooterOf(request: CreatePageRequest): Record<string, unknown> {
-  return {
-    ...(request.layout === undefined ? {} : { layout: request.layout }),
-    ...(request.noHeaderFooter === undefined
-      ? {}
-      : { noHeaderFooter: request.noHeaderFooter }),
-  };
+  // The one switch for both parts, kept as each part's own None: the page
+  // stores no switch, so a page made without them keeps neither.
+  return request.noHeaderFooter === true
+    ? {
+        [PAGE_PART_NONE_FIELDS.header]: true,
+        [PAGE_PART_NONE_FIELDS.footer]: true,
+      }
+    : {};
 }
 
 /**

@@ -1,10 +1,12 @@
 /**
- * The export routes: one file holding a component, a pattern or a Layout and
+ * The export routes: one file holding a component or a pattern and
  * everything it depends on, read as the caller.
  *
  * - `POST /transfer/components/:id/export`
  * - `POST /transfer/patterns/:id/export`
- * - `POST /transfer/layouts/:id/export`
+ *
+ * A header & footer set is no longer exported: the sets were dropped. A file
+ * still has room for sets (`layouts`), empty, so an older reader reads it.
  *
  * Each needs read on its own collection to be reached. What the item depends
  * on is read as the caller too, and the export is refused, naming what could
@@ -48,7 +50,6 @@ import {
 import { requireNextly } from "nextly/runtime";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
 import {
   readOrNull,
@@ -56,7 +57,6 @@ import {
   storeOf,
   type CompositionRouteContext,
 } from "../composition-route-kit";
-import { relationId } from "../default-layout/store";
 import { readingAsUser, type ComponentStore } from "../library-route";
 import { siteBreakpoints, type SiteStyleData } from "../site-style";
 import { loadSiteStyle, SITE_STYLE_SLUG } from "../site-style-storage";
@@ -71,7 +71,6 @@ import {
   type TransferComponent,
   type TransferFile,
   type TransferKind,
-  type TransferLayout,
   type TransferMedia,
   type TransferPattern,
   type TransferStatus,
@@ -128,8 +127,16 @@ export interface ExportRouteSetup {
 type ExportContext = CompositionRouteContext;
 
 /** Write the file for one item, as the docblock describes. */
+/** The kinds an export is made from: no longer a header & footer set. */
+type ExportedKind = Exclude<TransferKind, "layout">;
+
+/** Every kind an export route is declared for. */
+const EXPORTED_KINDS: readonly ExportedKind[] = TRANSFER_KINDS.filter(
+  (kind): kind is ExportedKind => kind !== "layout"
+);
+
 async function exportItem(
-  kind: TransferKind,
+  kind: ExportedKind,
   ctx: ExportContext,
   setup: ExportRouteSetup
 ): Promise<Response> {
@@ -173,7 +180,7 @@ async function exportItem(
     root: { kind, id },
     components: [...components.values()],
     patterns: root.patterns,
-    layouts: root.layouts,
+    layouts: [],
     classes: style.classes,
     tokens: style.tokens,
     ...style.prefix,
@@ -219,12 +226,11 @@ function customCssOf(document: BlockDocument): string[] {
 interface RootItem {
   readonly components: readonly TransferComponent[];
   readonly patterns: TransferPattern[];
-  readonly layouts: TransferLayout[];
   readonly places: readonly string[];
 }
 
 function rootItem(
-  kind: TransferKind,
+  kind: ExportedKind,
   id: string,
   row: Record<string, unknown>,
   field: string
@@ -234,25 +240,14 @@ function rootItem(
     return {
       components: [item],
       patterns: [],
-      layouts: [],
       places: placedIn(item.content),
     };
   }
-  if (kind === "pattern") {
-    const item = patternItem(id, row);
-    return {
-      components: [],
-      patterns: [item],
-      layouts: [],
-      places: placedIn(item.content),
-    };
-  }
-  const item = layoutItem(id, row);
+  const item = patternItem(id, row);
   return {
     components: [],
-    patterns: [],
-    layouts: [item],
-    places: item.areas.map(area => area.component),
+    patterns: [item],
+    places: placedIn(item.content),
   };
 }
 
@@ -264,7 +259,7 @@ function rootItem(
 async function placedClosure(
   root: RootItem,
   reads: ExportReads,
-  slugs: Record<TransferKind, string> & { field: string }
+  slugs: Record<ExportedKind, string> & { field: string }
 ): Promise<Map<string, TransferComponent>> {
   const components = new Map(root.components.map(item => [item.id, item]));
   let layer = [
@@ -303,12 +298,11 @@ async function placedClosure(
 function collectionsOf(
   ctx: ExportContext,
   setup: ExportRouteSetup
-): Record<TransferKind, string> & { field: string } {
+): Record<ExportedKind, string> & { field: string } {
   const store = storeOf(ctx, setup);
   return {
     component: store.collection,
     pattern: ctx.self.collections[PATTERNS_SLUG] ?? PATTERNS_SLUG,
-    layout: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
     field: store.field,
   };
 }
@@ -358,20 +352,6 @@ function patternItem(
     granularity: textOf(row.granularity),
     content,
   };
-}
-
-function layoutItem(id: string, row: Record<string, unknown>): TransferLayout {
-  const areas: { area: string; component: string }[] = [];
-  for (const entry of Array.isArray(row.areas) ? row.areas : []) {
-    const area = (entry as { area?: unknown } | null)?.area;
-    const component = relationId(
-      (entry as { component?: unknown } | null)?.component
-    );
-    if (typeof area === "string" && area !== "" && component !== null) {
-      areas.push({ area, component });
-    }
-  }
-  return { ...itemBase(id, row), areas };
 }
 
 function itemBase(
@@ -694,7 +674,7 @@ export function exportRoutes(setup: ExportRouteSetup): {
   handler: (req: Request, ctx: PluginRouteContext) => Promise<Response>;
 }[] {
   const readOn: Record<
-    TransferKind,
+    ExportedKind,
     (scope: PluginRoutePermissionScope) => string
   > = {
     component: ({ collection }) =>
@@ -702,9 +682,8 @@ export function exportRoutes(setup: ExportRouteSetup): {
         ? collection(COMPONENTS_SLUG, "read")
         : `read-${setup.store.collection}`,
     pattern: ({ collection }) => collection(PATTERNS_SLUG, "read"),
-    layout: ({ collection }) => collection(LAYOUTS_SLUG, "read"),
   };
-  return TRANSFER_KINDS.map(kind => ({
+  return EXPORTED_KINDS.map(kind => ({
     method: "POST" as const,
     path: `/transfer/${TRANSFER_KIND_PATHS[kind]}/:id/export`,
     requiredPermission: readOn[kind],

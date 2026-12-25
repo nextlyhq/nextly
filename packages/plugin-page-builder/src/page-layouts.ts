@@ -1,17 +1,21 @@
 /**
- * What a published page route needs to draw each page inside its Layout.
+ * What a published page route needs to draw each page's header and footer.
  *
  * `@nextlyhq/blocks-react/next` draws the regions but cannot import this
- * plugin to learn where the site's default Layout is kept, so the route takes a
- * provider and this is the plugin's. It reads the default the way every other
- * default-Layout path reads it, through `readLayoutSettings`, and names the
+ * plugin to learn where the site's default header and footer are kept, so the
+ * route takes a provider and this is the plugin's. It reads the defaults the
+ * way every other path reads them, through `readLayoutSettings`, and names the
  * Single it read so a change of default reaches the pages that use it.
+ *
+ * The header & footer sets were dropped, so the provider names no default set
+ * (`readDefault` answers `null`) and its `collection` is the name the sets
+ * were kept under, where nothing is read. Both stay so a route typed against
+ * the provider keeps compiling.
  *
  * @module page-layouts
  */
 import type { StoredSiteParts } from "@nextlyhq/blocks-engine";
 
-import { LAYOUTS_SLUG } from "./collections/layouts";
 import { PAGE_PART_NONE_FIELDS } from "./default-layout/part-fields";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 import {
@@ -33,7 +37,12 @@ export interface PageBuilderLayoutsOptions {
    * per read.
    */
   readonly nextly?: Pick<DefaultLayoutDirectApi, "findSingle">;
-  /** The Layouts collection's slug, where the host renamed it. */
+  /**
+   * The header & footer sets' collection, where the host renamed it.
+   *
+   * @deprecated The sets were dropped; it only names the provider's
+   * `collection`, where nothing is read.
+   */
   readonly layoutsCollection?: string;
   /** The settings Single's slug, where the host renamed it. */
   readonly settingsSingle?: string;
@@ -50,6 +59,7 @@ export interface PageBuilderLayoutsOptions {
  * is marked stable.
  */
 export interface PageBuilderLayoutsProvider {
+  /** The site's default header & footer set: always `null`, the sets were dropped. */
   readonly readDefault: () => Promise<string | null>;
   /** The site's default header and default footer, as the settings store them. */
   readonly readPartDefaults: () => Promise<StoredSiteParts>;
@@ -69,7 +79,8 @@ export interface PageBuilderLayoutsProvider {
 }
 
 /**
- * Draw this route's pages inside their Layouts, from the page builder's store.
+ * Draw this route's pages with their header and footer, from the page
+ * builder's store.
  *
  * ```ts
  * import { pageBuilderLayouts } from "@nextlyhq/plugin-page-builder";
@@ -87,8 +98,7 @@ export interface PageBuilderLayoutsProvider {
  *
  * The default is read as the system, because a visitor reading a public page
  * has no right to read site settings and must still get the site's header.
- * It reads and never writes: a site whose default is missing is repaired by
- * the plugin's scheduled job, not by a visitor's request.
+ * It reads and never writes.
  *
  * @experimental New public surface: its names and shape may change before it
  * is marked stable.
@@ -97,12 +107,13 @@ export function pageBuilderLayouts(
   options: PageBuilderLayoutsOptions = {}
 ): PageBuilderLayoutsProvider {
   const settings = options.settingsSingle ?? PAGE_BUILDER_SETTINGS_SLUG;
-  const layouts = options.layoutsCollection ?? LAYOUTS_SLUG;
-  // The route asks for the default Layout and each part's default together,
-  // in the same turn, and both come from the same settings document: one read
-  // answers both, rather than reading the Single twice per render. It is
-  // shared within that turn only: a render that starts later reads afresh, so
-  // it never joins a read that began before a settings write it should see.
+  // The name the sets were kept under, which the provider still names.
+  const layouts = options.layoutsCollection ?? "layouts";
+  // The route may ask for each part's default more than once in the same
+  // turn: one read answers them, rather than reading the Single per ask. It
+  // is shared within that turn only: a render that starts later reads afresh,
+  // so it never joins a read that began before a settings write it should
+  // see.
   let inFlight: Promise<LayoutSettings> | undefined;
   const readSettings = (): Promise<LayoutSettings> => {
     inFlight ??= (async () => {
@@ -113,7 +124,7 @@ export function pageBuilderLayouts(
       const nextly =
         options.nextly ??
         (await (await import("@nextlyhq/plugin-sdk")).getCachedNextly());
-      return await readLayoutSettings(nextly, { layouts, settings });
+      return await readLayoutSettings(nextly, { settings });
     })();
     const started = inFlight;
     queueMicrotask(() => {
@@ -122,7 +133,7 @@ export function pageBuilderLayouts(
     return started;
   };
   return {
-    readDefault: async () => (await readSettings()).defaultLayout,
+    readDefault: () => Promise.resolve(null),
     readPartDefaults: async () => (await readSettings()).parts,
     singles: [settings],
     collection: layouts,

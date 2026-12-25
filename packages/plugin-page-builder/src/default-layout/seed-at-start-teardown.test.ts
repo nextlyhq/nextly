@@ -20,7 +20,7 @@ import {
   seedDefaultLayoutAtStart,
   type DefaultLayoutSetup,
 } from "./install";
-import { setsPass } from "./sets-pass";
+import { ensureDefaultLayout } from "./ensure-default";
 
 const boot = vi.hoisted(() => ({ getCachedNextly: vi.fn() }));
 
@@ -29,9 +29,9 @@ vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   getCachedNextly: boot.getCachedNextly,
 }));
 
-vi.mock("./sets-pass", async importOriginal => ({
-  ...(await importOriginal<typeof import("./sets-pass")>()),
-  setsPass: vi.fn(),
+vi.mock("./ensure-default", async importOriginal => ({
+  ...(await importOriginal<typeof import("./ensure-default")>()),
+  ensureDefaultLayout: vi.fn(),
 }));
 
 /** A promise the case settles itself. */
@@ -60,7 +60,7 @@ function tearDown(): Promise<void> {
 
 afterEach(() => {
   vi.useRealTimers();
-  vi.mocked(setsPass).mockReset();
+  vi.mocked(ensureDefaultLayout).mockReset();
   boot.getCachedNextly.mockReset();
 });
 
@@ -68,10 +68,10 @@ describe("the plugin's teardown and the start's seed", () => {
   it("waits for a seed that is writing, so it ends before the services go", async () => {
     boot.getCachedNextly.mockResolvedValue({});
     const pass = held<null>();
-    vi.mocked(setsPass).mockReturnValue(pass.promise);
+    vi.mocked(ensureDefaultLayout).mockReturnValue(pass.promise);
     void seedDefaultLayoutAtStart(setup());
     await drain();
-    expect(setsPass).toHaveBeenCalledTimes(1);
+    expect(ensureDefaultLayout).toHaveBeenCalledTimes(1);
 
     let tornDown = false;
     const teardown = tearDown().then(() => {
@@ -96,17 +96,19 @@ describe("the plugin's teardown and the start's seed", () => {
     await tearDown();
     started.settle({});
     await drain();
-    expect(setsPass).not.toHaveBeenCalled();
+    expect(ensureDefaultLayout).not.toHaveBeenCalled();
   });
 
   it("waits at most its bound for a seed that never ends, and says so", async () => {
     vi.useFakeTimers();
     boot.getCachedNextly.mockResolvedValue({});
-    vi.mocked(setsPass).mockReturnValue(new Promise<never>(() => {}));
+    vi.mocked(ensureDefaultLayout).mockReturnValue(
+      new Promise<never>(() => {})
+    );
     const warn = vi.fn();
     void seedDefaultLayoutAtStart(setup(warn));
     await vi.advanceTimersByTimeAsync(0);
-    expect(setsPass).toHaveBeenCalledTimes(1);
+    expect(ensureDefaultLayout).toHaveBeenCalledTimes(1);
 
     let tornDown = false;
     const teardown = tearDown().then(() => {

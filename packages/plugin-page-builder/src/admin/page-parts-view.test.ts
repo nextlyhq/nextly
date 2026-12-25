@@ -204,11 +204,7 @@ describe("a site default this author can't read", () => {
 
 describe("what a choice in a row writes", () => {
   it("names the header and leaves the footer following the site", () => {
-    expect(
-      partsWriteFor("header", partValue("promo"), follows, choices)
-    ).toEqual({
-      layout: null,
-      noHeaderFooter: false,
+    expect(partsWriteFor("header", partValue("promo"), follows)).toEqual({
       header: "promo",
       noHeader: false,
       footer: null,
@@ -217,7 +213,7 @@ describe("what a choice in a row writes", () => {
   });
 
   it("writes None for the footer only", () => {
-    expect(partsWriteFor("footer", PART_NONE, follows, choices)).toMatchObject({
+    expect(partsWriteFor("footer", PART_NONE, follows)).toEqual({
       header: null,
       noHeader: false,
       footer: null,
@@ -225,82 +221,35 @@ describe("what a choice in a row writes", () => {
     });
   });
 
-  it("moves a page off its set, keeping a footer equal to the site's following the site", () => {
-    // Landing's footer is the default's own: it keeps following the site.
+  it("keeps the other part's own choice, a component or None", () => {
     expect(
-      partsWriteFor(
-        "header",
-        partValue("promo"),
-        { ...follows, layout: "landing" },
-        choices
-      )
+      partsWriteFor("header", partValue("promo"), {
+        ...follows,
+        footer: "own-footer",
+      })
     ).toEqual({
-      layout: null,
-      noHeaderFooter: false,
       header: "promo",
       noHeader: false,
+      footer: "own-footer",
+      noFooter: false,
+    });
+    expect(
+      partsWriteFor("footer", PART_SITE_DEFAULT, {
+        ...follows,
+        noHeader: true,
+      })
+    ).toEqual({
+      header: null,
+      noHeader: true,
       footer: null,
       noFooter: false,
     });
   });
 
-  it("moves a page off its set, naming the part that differs from the site's", () => {
-    // Landing's header differs from the default's: changing the footer keeps
-    // the Landing header by name.
-    expect(
-      partsWriteFor(
-        "footer",
-        PART_NONE,
-        { ...follows, layout: "landing" },
-        choices
-      )
-    ).toMatchObject({
-      layout: null,
-      header: "landing-h",
-      noHeader: false,
-      noFooter: true,
-    });
-  });
-
-  it("keeps the switch's None on the part not chosen where the site's default draws none there yet", () => {
-    // The default set fills no footer, and the site chose none of its own.
-    const headerOnly: LayoutChoicesResponse = {
-      ...choices,
-      items: choices.items.map(item =>
-        item.id === "main"
-          ? {
-              ...item,
-              areasFilled: ["header"],
-              regions: [{ area: "header", componentId: "main-h" }],
-            }
-          : item
-      ),
-    };
-    expect(
-      partsWriteFor(
-        "header",
-        PART_SITE_DEFAULT,
-        { ...follows, noHeaderFooter: true },
-        headerOnly
-      )
-    ).toMatchObject({ noHeader: false, footer: null, noFooter: true });
-  });
-
-  it("turns the old switch into None on the part not chosen", () => {
-    expect(
-      partsWriteFor(
-        "header",
-        PART_SITE_DEFAULT,
-        { ...follows, noHeaderFooter: true },
-        choices
-      )
-    ).toEqual({
-      layout: null,
-      noHeaderFooter: false,
-      header: null,
-      noHeader: false,
-      footer: null,
-      noFooter: true,
-    });
+  it("writes no header & footer set and no switch, which a page no longer has", () => {
+    const written = partsWriteFor("header", partValue("promo"), follows);
+    expect(Object.keys(written).sort()).toEqual(
+      ["footer", "header", "noFooter", "noHeader"].sort()
+    );
   });
 });

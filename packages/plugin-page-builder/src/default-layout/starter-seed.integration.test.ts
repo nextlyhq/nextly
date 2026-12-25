@@ -3,8 +3,9 @@
  * configured dialect.
  *
  * What separates a correct release from a plausible broken one:
- * - a fresh site's default is "Main", holding a published "Starter header"
- *   and "Starter footer", each marked for its area, and the record of both;
+ * - a fresh site's default header and footer are a published "Starter
+ *   header" and "Starter footer", each marked for its area, and the record
+ *   of both;
  * - a page drawn through the real published route shows the site's name (or
  *   "Your site name"), "Contact us", its pages oldest first in the footer
  *   (four) and "© <year> <name>";
@@ -14,13 +15,14 @@
  *   and draws nothing on the page;
  * - a starter header stored before the Menu, untouched or edited, stays as
  *   stored, byte for byte, through every later run, and draws as before;
- * - the starter is made once: a repair that re-seeds a lost default makes an
- *   empty set and no component, and a site drawing its own header and footer
- *   gets an empty Main and no starter;
- * - a seed failing at any write leaves no set, component or record behind,
- *   and the next run makes exactly one starter;
+ * - the starter is made once: a site drawing its own header and footer, or
+ *   keeping its components in a collection of its own, gets no starter and
+ *   no defaults;
+ * - a seed failing at any write leaves no component or record behind, and
+ *   the next run makes exactly one starter;
  * - two runs racing to make the starter end with one: the record's insert
- *   decides, and the loser removes what it made.
+ *   decides, and the loser removes what it made; a run that stopped after
+ *   its claim has its starter chosen once the claim is old.
  *
  * @module default-layout/starter-seed.integration.test
  */
@@ -30,7 +32,7 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import { DEFAULT_LIMITS } from "@nextlyhq/blocks-engine";
+import { DEFAULT_LIMITS, type StoredSiteParts } from "@nextlyhq/blocks-engine";
 import { createBlockResolver } from "@nextlyhq/blocks-react";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import { createPublicBlocksPage } from "@nextlyhq/blocks-react/next";
@@ -49,13 +51,11 @@ import { defineCollection, text } from "nextly/config";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { deleteUnplacedComponent } from "../component-delete/system-delete";
 import { BLOCKS_TYPE } from "../fields/blocksField";
 import { fenceStore } from "../host-rewrite/fence";
 import { readLayoutChoices } from "../layout-choices-route";
-import { layoutRemovalStore } from "../layout-removal/store";
 import { DEFAULT_COMPONENT_STORE } from "../library-route";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilderLayouts } from "../page-layouts";
@@ -65,6 +65,7 @@ import { headerBeforeTheMenu } from "../__tests__/starter-header-before-menu";
 
 import { ensureDefaultLayout, type EnsureDefaultDeps } from "./ensure-default";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "./settings-single";
+import { starterDocument } from "./starter-documents";
 import {
   STARTER_OPTION,
   starterFingerprint,
@@ -80,7 +81,6 @@ import {
 } from "./store";
 
 const SLUGS = {
-  layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
 } as const;
 
@@ -89,7 +89,7 @@ type Row = Record<string, unknown>;
 /** What a probe plugin reaches: the page builder's own tables. */
 interface Probe {
   db?: PluginDatabase;
-  dialect?: Parameters<typeof layoutRemovalStore>[1];
+  dialect?: Parameters<typeof starterRecordStore>[1];
 }
 
 function probePlugin(probe: Probe): PluginDefinition {
@@ -141,7 +141,7 @@ describe.each(getConfiguredTestDialects())(
       return probe.db;
     }
 
-    function dialectOf(): Parameters<typeof layoutRemovalStore>[1] {
+    function dialectOf(): Parameters<typeof starterRecordStore>[1] {
       if (probe.dialect === undefined) throw new Error("no dialect");
       return probe.dialect;
     }
@@ -173,7 +173,6 @@ describe.each(getConfiguredTestDialects())(
         nextly: t.nextly,
         slugs: SLUGS,
         pagesSlug: PAGES_SLUG,
-        removals: layoutRemovalStore(db(), dialectOf()),
         warn: () => {},
         starter: starterParts(),
         ...overrides,
@@ -257,9 +256,9 @@ describe.each(getConfiguredTestDialects())(
     }
 
     /**
-     * Put a code-mode site back to "never seeded": no seed or default
-     * recorded, no starter, no components. The empty Main its boot made
-     * stays, holding the name, so the next seed is "Main 2".
+     * Put a code-mode site back to "never seeded": no starter recorded in
+     * the settings or the record, and no starter components. A code-mode
+     * boot seeds nothing, so this clears the settings alone.
      */
     async function asNeverSeeded(
       t: TestNextly,
@@ -269,74 +268,30 @@ describe.each(getConfiguredTestDialects())(
         t.nextly,
         SLUGS,
         await readLayoutSettings(t.nextly, SLUGS),
-        { seededLayout: null, defaultLayout: null }
+        {
+          defaultHeader: null,
+          noDefaultHeader: false,
+          defaultFooter: null,
+          noDefaultFooter: false,
+        }
       );
       if (components === "kept") return;
       expect(await all(t, COMPONENTS_SLUG)).toEqual([]);
       expect(await recordRow()).toBeNull();
     }
 
-    /** Unpublish a set past every hook, as an import or a script might. */
-    async function unpublishPastHooks(
-      t: TestNextly,
-      id: string
-    ): Promise<void> {
-      const entries = (
-        t.getService("collectionsHandler") as unknown as {
-          getEntryService(): {
-            updateEntries(
-              params: { collectionName: string; overrideAccess?: boolean },
-              entries: { id: string; data: Record<string, unknown> }[],
-              options?: { skipHooks?: boolean }
-            ): Promise<{ successful: number; failed: number }>;
-          };
-        }
-      ).getEntryService();
-      const result = await entries.updateEntries(
-        { collectionName: LAYOUTS_SLUG, overrideAccess: true },
-        [{ id, data: { status: "draft", _overwrite: true } }],
-        { skipHooks: true }
-      );
-      expect(result.successful, JSON.stringify(result)).toBe(1);
+    /** The site's default header and footer, as the settings store them. */
+    async function defaults(t: TestNextly): Promise<StoredSiteParts> {
+      return (await readLayoutSettings(t.nextly, SLUGS)).parts;
     }
 
-    /** Remove a set past every hook, as an import or a script might. */
-    async function removeSetPastHooks(
-      t: TestNextly,
-      id: string
-    ): Promise<void> {
-      const registry = t.getService("collectionRegistryService") as unknown as {
-        getCollectionBySlug(
-          slug: string
-        ): Promise<{ tableName: string } | null>;
-      };
-      const table = (await registry.getCollectionBySlug(LAYOUTS_SLUG))!
-        .tableName;
-      await t.adapter.delete(table, {
-        and: [{ column: "id", op: "=", value: id }],
-      });
-    }
-
-    /** The default set, as stored. */
-    async function defaultSet(t: TestNextly): Promise<Row> {
-      const { defaultLayout } = await readLayoutSettings(t.nextly, SLUGS);
-      const row = (await all(t, LAYOUTS_SLUG)).find(
-        item => item.id === defaultLayout
-      );
-      if (row === undefined) throw new Error("no default set");
-      return row;
-    }
-
-    /** The areas of a set, as `{ area: componentId }`. */
-    function areasOf(set: Row): Record<string, string> {
-      const areas = (set.areas ?? []) as { area: string; component: unknown }[];
-      return Object.fromEntries(
-        areas.map(({ area, component }) => [
-          area,
-          typeof component === "object" && component !== null
-            ? String((component as { id: unknown }).id)
-            : String(component),
-        ])
+    /** Whether no part of the site's defaults is chosen, None among them. */
+    function unchosen(parts: StoredSiteParts): boolean {
+      return (
+        parts.defaultHeader === null &&
+        parts.noDefaultHeader !== true &&
+        parts.defaultFooter === null &&
+        parts.noDefaultFooter !== true
       );
     }
 
@@ -540,16 +495,8 @@ describe.each(getConfiguredTestDialects())(
         .trim();
     }
 
-    it("gives a fresh site Main as its default, holding a published Starter header and Starter footer", async () => {
+    it("gives a fresh site a published Starter header and Starter footer as its default header and footer", async () => {
       const t = await boot();
-      const main = await defaultSet(t);
-      expect(main).toMatchObject({
-        title: "Main",
-        slug: "main",
-        status: "published",
-      });
-      const { seededLayout } = await readLayoutSettings(t.nextly, SLUGS);
-      expect(seededLayout).toBe(main.id);
 
       const components = await all(t, COMPONENTS_SLUG);
       expect(
@@ -561,13 +508,14 @@ describe.each(getConfiguredTestDialects())(
         ["Starter header", "starter-header", "header", "published"],
       ]);
       const byTitle = new Map(components.map(c => [c.title, String(c.id)]));
-      expect(areasOf(main)).toEqual({
-        header: byTitle.get("Starter header"),
-        footer: byTitle.get("Starter footer"),
+      expect(await defaults(t)).toEqual({
+        defaultHeader: byTitle.get("Starter header"),
+        noDefaultHeader: false,
+        defaultFooter: byTitle.get("Starter footer"),
+        noDefaultFooter: false,
       });
       const record = await starterRecordStore(db(), dialectOf()).read();
       expect(record).toMatchObject({
-        set: main.id,
         header: { id: byTitle.get("Starter header") },
         footer: { id: byTitle.get("Starter footer") },
       });
@@ -795,31 +743,9 @@ describe.each(getConfiguredTestDialects())(
       expect(after[record.footer.id]?.untouchedStarter).toBe("footer");
     });
 
-    it("re-seeds a lost default as an empty set, and never makes a second starter", async () => {
-      const t = await boot();
-      const main = await defaultSet(t);
-      // Deleted by a path that runs no hooks, as an import or a script might.
-      await removeSetPastHooks(t, String(main.id));
-      const idsOf = async () =>
-        (await all(t, COMPONENTS_SLUG)).map(c => String(c.id)).sort();
-      const starter = await idsOf();
-      expect(starter).toHaveLength(2);
-      expect(await ensureDefaultLayout(deps(t))).toBe("seeded");
-
-      const reseeded = await defaultSet(t);
-      expect(reseeded.id).not.toBe(main.id);
-      expect(reseeded.title).toBe("Main");
-      expect(areasOf(reseeded)).toEqual({});
-      // The same two components: none replaced, none added.
-      expect(await idsOf()).toEqual(starter);
-      expect(await ensureDefaultLayout(deps(t))).toBe("kept");
-    });
-
-    it("gives a site drawing its own header and footer an empty Main and no starter", async () => {
+    it("gives a site drawing its own header and footer no starter and no defaults", async () => {
       const t = await boot("code");
-      const main = await defaultSet(t);
-      expect(main).toMatchObject({ title: "Main", status: "published" });
-      expect(areasOf(main)).toEqual({});
+      expect(unchosen(await defaults(t))).toBe(true);
       expect(await all(t, COMPONENTS_SLUG)).toEqual([]);
       expect(await recordRow()).toBeNull();
     });
@@ -827,16 +753,14 @@ describe.each(getConfiguredTestDialects())(
     it("leaves nothing half-made when any write of the seed fails, and makes one starter on the next run", async () => {
       const t = await boot("code");
       await asNeverSeeded(t);
-      const sets = (await all(t, LAYOUTS_SLUG)).length;
 
       // The read of the pages the header's Menu links to, then each of the
-      // seed's writes, failed in turn: the two components, the set, the
-      // record and the settings.
+      // seed's writes, failed in turn: the two components, the record and
+      // the settings.
       const steps = [
         "pages",
         "header",
         "footer",
-        "set",
         "record",
         "settings",
       ] as const;
@@ -847,12 +771,7 @@ describe.each(getConfiguredTestDialects())(
             if (key === "create") {
               return async (args: { collection: string }) => {
                 createCount += 1;
-                const step =
-                  args.collection === LAYOUTS_SLUG
-                    ? "set"
-                    : createCount === 1
-                      ? "header"
-                      : "footer";
+                const step = createCount === 1 ? "header" : "footer";
                 if (step === failing) throw new Error(`the ${step} failed`);
                 return target.create(args as never);
               };
@@ -887,17 +806,12 @@ describe.each(getConfiguredTestDialects())(
           )
         ).rejects.toThrow(`the ${failing} failed`);
         expect(await all(t, COMPONENTS_SLUG), failing).toEqual([]);
-        expect((await all(t, LAYOUTS_SLUG)).length, failing).toBe(sets);
         expect(await recordRow(), failing).toBeNull();
-        expect(
-          (await readLayoutSettings(t.nextly, SLUGS)).seededLayout,
-          failing
-        ).toBeNull();
+        expect(unchosen(await defaults(t)), failing).toBe(true);
       }
 
       expect(await ensureDefaultLayout(deps(t))).toBe("seeded");
       expect((await all(t, COMPONENTS_SLUG)).length).toBe(2);
-      expect((await all(t, LAYOUTS_SLUG)).length).toBe(sets + 1);
       expect(await recordRow()).not.toBeNull();
     });
 
@@ -908,12 +822,10 @@ describe.each(getConfiguredTestDialects())(
 
       // Two inserts at once: one lands.
       const a: StarterRecord = {
-        set: "a-set",
         header: { id: "a-h", fingerprint: "1" },
         footer: { id: "a-f", fingerprint: "1" },
       };
       const b: StarterRecord = {
-        set: "b-set",
         header: { id: "b-h", fingerprint: "2" },
         footer: { id: "b-f", fingerprint: "2" },
       };
@@ -923,7 +835,6 @@ describe.each(getConfiguredTestDialects())(
       expect(await recordRow()).toBeNull();
 
       // The other process's claim lands just before this run's.
-      const sets = (await all(t, LAYOUTS_SLUG)).length;
       const losing: StarterRecordStore = {
         ...store,
         claim: async made => {
@@ -935,15 +846,12 @@ describe.each(getConfiguredTestDialects())(
         await ensureDefaultLayout(deps(t, { starter: starterParts(losing) }))
       ).toBe("kept");
       expect(await all(t, COMPONENTS_SLUG)).toEqual([]);
-      expect((await all(t, LAYOUTS_SLUG)).length).toBe(sets);
       expect(await store.read()).toEqual(a);
     });
 
-    it("gives a site whose components live in its own collection an empty Main, writing nothing there", async () => {
+    it("gives a site whose components live in its own collection no starter, writing nothing there", async () => {
       const t = await boot("host-store");
-      const main = await defaultSet(t);
-      expect(main).toMatchObject({ title: "Main", status: "published" });
-      expect(areasOf(main)).toEqual({});
+      expect(unchosen(await defaults(t))).toBe(true);
       expect(await all(t, HOST_STORE)).toEqual([]);
       expect(await all(t, COMPONENTS_SLUG)).toEqual([]);
       expect(await recordRow()).toBeNull();
@@ -952,7 +860,6 @@ describe.each(getConfiguredTestDialects())(
     it("lets a run that finds the starter claimed, its seed not yet recorded, stop: the one default is the starter's", async () => {
       const t = await boot("code");
       await asNeverSeeded(t);
-      const sets = (await all(t, LAYOUTS_SLUG)).length;
 
       // The winner pauses between its claim and its settings write.
       let claimed = (): void => {};
@@ -1004,54 +911,72 @@ describe.each(getConfiguredTestDialects())(
 
       const record = await real.read();
       if (record === null || record === "made") throw new Error("no record");
-      const main = await defaultSet(t);
-      expect(main.id).toBe(record.set);
-      expect(areasOf(main)).toEqual({
-        header: record.header.id,
-        footer: record.footer.id,
+      expect(await defaults(t)).toEqual({
+        defaultHeader: record.header.id,
+        noDefaultHeader: false,
+        defaultFooter: record.footer.id,
+        noDefaultFooter: false,
       });
-      expect((await all(t, LAYOUTS_SLUG)).length).toBe(sets + 1);
       expect(await all(t, COMPONENTS_SLUG)).toHaveLength(2);
     });
 
-    it("records the set of a seed that stopped after its claim, once the claim is old, and re-seeds empty when that set is gone", async () => {
+    it("chooses a stopped run's starter once its claim is old, and leaves a fresh claim alone", async () => {
       const t = await boot("code");
       await asNeverSeeded(t);
-      expect(await ensureDefaultLayout(deps(t))).toBe("seeded");
-      const record = await starterRecordStore(db(), dialectOf()).read();
-      if (record === null || record === "made") throw new Error("no record");
-      // The run stopped between its claim and its settings write, and its
-      // set was unpublished since, past every hook.
-      await asNeverSeeded(t, { components: "kept" });
-      await unpublishPastHooks(t, record.set);
-      const sets = (await all(t, LAYOUTS_SLUG)).length;
-
-      // Fresh: another run may still be finishing, so nothing is made.
-      expect(await ensureDefaultLayout(deps(t))).toBe("kept");
+      const store = starterRecordStore(db(), dialectOf());
+      // A run stopped after its claim: its two starter components are there,
+      // and its claim, with no defaults chosen yet.
+      const makeStarter = async (
+        area: "header" | "footer",
+        title: string
+      ): Promise<{ id: string; content: unknown }> => {
+        const made = await t.nextly.create({
+          collection: COMPONENTS_SLUG,
+          data: {
+            title,
+            slug: title.toLowerCase().replace(/\s+/g, "-"),
+            area,
+            status: "published",
+            content: starterDocument(area, PAGES_SLUG, []),
+          },
+          overrideAccess: true,
+        });
+        const item = made.item as { id: unknown; content?: unknown };
+        return { id: String(item.id), content: item.content };
+      };
+      const header = await makeStarter("header", "Starter header");
+      const footer = await makeStarter("footer", "Starter footer");
       expect(
-        (await readLayoutSettings(t.nextly, SLUGS)).seededLayout
-      ).toBeNull();
-      // Old: the stopped run's set is the seed and the default.
+        await store.claim({
+          header: {
+            id: header.id,
+            fingerprint: starterFingerprint(header.content),
+          },
+          footer: {
+            id: footer.id,
+            fingerprint: starterFingerprint(footer.content),
+          },
+        })
+      ).toBe(true);
+
+      // Fresh: another run may still be finishing, so nothing is chosen.
+      expect(await ensureDefaultLayout(deps(t))).toBe("kept");
+      expect(unchosen(await defaults(t))).toBe(true);
+
+      // Old: the stopped run's starter is the site's default header and
+      // footer.
       const later = () => new Date(Date.now() + 60 * 60_000);
       expect(await ensureDefaultLayout(deps(t, { now: later }))).toBe(
-        "repointed"
+        "adopted"
       );
-      expect(await readLayoutSettings(t.nextly, SLUGS)).toMatchObject({
-        seededLayout: record.set,
-        defaultLayout: record.set,
+      expect(await defaults(t)).toEqual({
+        defaultHeader: header.id,
+        noDefaultHeader: false,
+        defaultFooter: footer.id,
+        noDefaultFooter: false,
       });
-      // Published again before it became the default, so pages draw it.
-      expect(
-        (await all(t, LAYOUTS_SLUG)).find(row => row.id === record.set)?.status
-      ).toBe("published");
-      expect((await all(t, LAYOUTS_SLUG)).length).toBe(sets);
-
-      // A claim whose set was lost: an empty re-seed, and no second starter.
-      await removeSetPastHooks(t, record.set);
-      await asNeverSeeded(t, { components: "kept" });
-      expect(await ensureDefaultLayout(deps(t, { now: later }))).toBe("seeded");
-      expect(areasOf(await defaultSet(t))).toEqual({});
-      expect(await all(t, COMPONENTS_SLUG)).toHaveLength(2);
+      // Chosen once: a further run writes nothing.
+      expect(await ensureDefaultLayout(deps(t, { now: later }))).toBe("kept");
     });
 
     it("lifts a failed system delete's fence, so the component can still be deleted like any other", async () => {

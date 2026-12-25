@@ -1,389 +1,167 @@
 /**
- * The repair, against a site whose state it can be made to race.
+ * A fresh site's starter seed, onto the site's default header and footer:
+ * made once, claimed between racing runs, chosen through the settings' one
+ * marked write, and taken back when a step after the components fails.
  *
- * The fake keeps rows and the settings Single in memory, so every assertion
- * is about the state a run leaves behind rather than the calls it made: the
- * property each case separates is what the site holds afterwards.
- *
- * - A seed whose settings write fails is removed again: the seed is created
- *   first and recorded second, and an unrecorded seed would sit in the
- *   Layouts list for good beside the next run's.
- * - A make-default that lands while a run is repairing keeps its choice: the
- *   run writes only while the default is still the unusable one it saw.
- * - A slug the database refuses as taken, though the scan did not see it
- *   (MySQL compares slugs without case or accents), moves the seed to the
- *   next numbered slug.
- * - The name scan reads only the columns it compares.
+ * The components themselves are made by `starter-seed`, tested on its own;
+ * here they are stood in for, so each step's order is what is asserted.
  */
-import { NextlyError } from "@nextlyhq/plugin-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { LayoutRemovalStore } from "../layout-removal/store";
+const made = vi.hoisted(() => ({
+  created: [] as string[],
+  removed: [] as string[][],
+}));
+vi.mock("./starter-seed", () => ({
+  createStarterComponents: vi.fn(async () => {
+    made.created.push("header", "footer");
+    return {
+      header: { id: "starter-h", fingerprint: "h1" },
+      footer: { id: "starter-f", fingerprint: "f1" },
+    };
+  }),
+  removeStarterComponents: vi.fn(async (_deps: unknown, ids: string[]) => {
+    made.removed.push(ids);
+  }),
+}));
 
-import { ensureDefaultLayout } from "./ensure-default";
-import type { DefaultLayoutDirectApi } from "./store";
+import { ensureDefaultLayout, type EnsureDefaultDeps } from "./ensure-default";
+import type { StarterClaim, StarterRecord } from "./starter-record";
 
-const SLUGS = { layouts: "layouts", settings: "page-builder-settings" };
-
-interface Row {
-  id: string;
-  title: string;
-  slug: string;
-  status: string;
-}
-
-interface SiteOptions {
-  rows?: Row[];
+/** A site in memory: its settings, its starter's record and what was written. */
+function site(options: {
   settings?: Record<string, unknown>;
-  /** The first settings write fails. */
-  failFirstSettingsWrite?: boolean;
-  /**
-   * Another request's settings write, landing right after the settings read
-   * numbered `after` (1-based) has answered.
-   */
-  landing?: { after: number; data: Record<string, unknown> };
-  /** Slugs the database refuses as taken, whatever the scan reported. */
-  refusedSlugs?: readonly string[];
-  /**
-   * Another process's seed, committed at the moment the first refusal
-   * happens: its row and its settings write. Models two runs racing to seed.
-   */
-  concurrentSeed?: Row;
-}
-
-/** A site in memory. Creates, updates and deletes act on its rows. */
-function site(options: SiteOptions = {}) {
-  const rows: Row[] = [...(options.rows ?? [])];
-  const deleted: string[] = [];
-  const finds: Record<string, unknown>[] = [];
-  // What each write sent, as sent: the stored settings merge it away.
-  const settingsWritten: Record<string, unknown>[] = [];
-  const layoutUpdates: { id: string; data: Record<string, unknown> }[] = [];
-  let settings: Record<string, unknown> = { ...(options.settings ?? {}) };
-  let settingsReads = 0;
-  let settingsWrites = 0;
-  let created = 0;
-
-  const matches = (row: Row, args: { where?: unknown; status?: string }) => {
-    const where = args.where as
-      | { id?: { in?: string[]; equals?: string } }
-      | undefined;
-    if (where?.id?.in !== undefined && !where.id.in.includes(row.id)) {
-      return false;
-    }
-    if (where?.id?.equals !== undefined && where.id.equals !== row.id) {
-      return false;
-    }
-    return args.status !== "published" || row.status === "published";
-  };
-
-  const nextly = {
-    // No working drafts on this site: the read falls back to the live row.
-    findByID: async () => null,
-    findSingle: async () => {
-      const answer = { ...settings };
-      settingsReads += 1;
-      if (options.landing?.after === settingsReads) {
-        settings = { ...settings, ...options.landing.data };
-      }
-      return answer;
-    },
-    updateSingle: async ({ data }: { data: Record<string, unknown> }) => {
-      settingsWritten.push(data);
-      settingsWrites += 1;
-      if (options.failFirstSettingsWrite === true && settingsWrites === 1) {
-        throw new Error("the settings write failed");
-      }
-      settings = { ...settings, ...data };
-      return { item: settings };
-    },
-    find: async (args: Record<string, unknown>) => {
-      finds.push(args);
-      return {
-        items: rows.filter(row => matches(row, args)),
-        meta: { hasNext: false },
-      };
-    },
-    create: async ({ data }: { data: Record<string, unknown> }) => {
-      if (options.refusedSlugs?.includes(String(data.slug)) === true) {
-        const other = options.concurrentSeed;
-        if (other !== undefined && !rows.some(row => row.id === other.id)) {
-          rows.push(other);
-          settings = {
-            ...settings,
-            seededLayout: other.id,
-            defaultLayout: other.id,
-          };
+  claim?: StarterClaim | null;
+  /** The claim's insert loses to another run's. */
+  loseClaim?: boolean;
+  /** The settings write fails. */
+  failWrite?: boolean;
+  starter?: false;
+  now?: Date;
+}) {
+  made.created = [];
+  made.removed = [];
+  const written: Record<string, unknown>[] = [];
+  const claimed: StarterRecord[] = [];
+  const released: StarterRecord[] = [];
+  const deps: EnsureDefaultDeps = {
+    nextly: {
+      findSingle: vi.fn(async () => options.settings ?? null),
+      updateSingle: vi.fn(
+        async ({ data }: { data: Record<string, unknown> }) => {
+          if (options.failWrite === true) throw new Error("settings refused");
+          written.push(data);
+          return {};
         }
-        throw NextlyError.duplicate();
-      }
-      created += 1;
-      const row = {
-        id: `seed-${String(created)}`,
-        title: String(data.title),
-        slug: String(data.slug),
-        status: String(data.status),
-      };
-      rows.push(row);
-      return { item: row };
-    },
-    update: async ({
-      id,
-      data,
-    }: {
-      id: string;
-      data: Record<string, unknown>;
-    }) => {
-      layoutUpdates.push({ id, data });
-      const row = rows.find(candidate => candidate.id === id);
-      if (row !== undefined && typeof data.status === "string") {
-        row.status = data.status;
-      }
-      return { item: row };
-    },
-    delete: async ({ id }: { id: string }) => {
-      deleted.push(id);
-      rows.splice(
-        rows.findIndex(row => row.id === id),
-        1
-      );
-      return { item: { id } };
-    },
-  } as unknown as DefaultLayoutDirectApi;
-
-  return {
-    nextly,
-    rows,
-    deleted,
-    finds,
-    settingsWritten,
-    layoutUpdates,
-    settings: () => settings,
-  };
-}
-
-/**
- * A Layout removal fence that holds nothing and lets every step through: no
- * case here is about a removal, and the seed's cleanup delete only needs its
- * steps to answer.
- */
-const openFence = {
-  removalOf: async () => null,
-  mark: async () => ({ kind: "marked" }),
-  advance: async () => true,
-  settle: async () => true,
-  stop: async () => true,
-  releaseTombstone: async () => {},
-  unsettled: async () => [],
-} as unknown as LayoutRemovalStore;
-
-function depsFor(s: ReturnType<typeof site>) {
-  return {
-    nextly: s.nextly,
-    slugs: SLUGS,
-    removals: openFence,
+      ),
+    } as never,
+    slugs: { settings: "page-builder-settings" },
+    pagesSlug: "pages",
     warn: () => {},
+    ...(options.now === undefined ? {} : { now: () => options.now as Date }),
+    ...(options.starter === false
+      ? {}
+      : {
+          starter: {
+            components: "components",
+            removeComponent: async () => {},
+            record: {
+              read: async () => null,
+              readClaim: async () => options.claim ?? null,
+              claim: async (record: StarterRecord) => {
+                if (options.loseClaim === true) return false;
+                claimed.push(record);
+                return true;
+              },
+              release: async (record: StarterRecord) => {
+                released.push(record);
+              },
+            },
+          },
+        }),
   };
+  return { deps, written, claimed, released };
 }
 
-describe("a seed whose settings write fails", () => {
-  it("is deleted again, and the next run leaves exactly one seed", async () => {
-    const s = site({ failFirstSettingsWrite: true });
+const RECORD: StarterRecord = {
+  header: { id: "starter-h", fingerprint: "h1" },
+  footer: { id: "starter-f", fingerprint: "f1" },
+};
 
-    await expect(ensureDefaultLayout(depsFor(s))).rejects.toThrow(
-      "the settings write failed"
+describe("a fresh site's starter seed", () => {
+  it("makes the starter, claims it and chooses it as both of the site's defaults", async () => {
+    const s = site({});
+    expect(await ensureDefaultLayout(s.deps)).toBe("seeded");
+    expect(made.created).toEqual(["header", "footer"]);
+    expect(s.claimed).toEqual([RECORD]);
+    expect(s.written).toEqual([
+      {
+        defaultHeader: "starter-h",
+        noDefaultHeader: false,
+        defaultFooter: "starter-f",
+        noDefaultFooter: false,
+        // Settings never stored are set whatever is there.
+        _overwrite: true,
+      },
+    ]);
+  });
+
+  it("seeds nothing on a site whose starter was made before, once and for good", async () => {
+    const s = site({ claim: { record: "made", claimedAt: null } });
+    expect(await ensureDefaultLayout(s.deps)).toBe("kept");
+    expect(made.created).toEqual([]);
+    expect(s.written).toEqual([]);
+  });
+
+  it("seeds nothing over a header or footer the site chose itself, None among them", async () => {
+    const s = site({ settings: { noDefaultFooter: true } });
+    expect(await ensureDefaultLayout(s.deps)).toBe("kept");
+    expect(made.created).toEqual([]);
+    expect(s.written).toEqual([]);
+  });
+
+  it("seeds nothing where the site draws its own header and footer", async () => {
+    const s = site({ starter: false });
+    expect(await ensureDefaultLayout(s.deps)).toBe("kept");
+    expect(made.created).toEqual([]);
+  });
+
+  it("removes what it made and stops when another run claimed the starter first", async () => {
+    const s = site({ loseClaim: true });
+    expect(await ensureDefaultLayout(s.deps)).toBe("kept");
+    expect(made.removed).toEqual([["starter-h", "starter-f"]]);
+    expect(s.written).toEqual([]);
+  });
+
+  it("takes back its claim and its components, and fails, when the settings write fails", async () => {
+    const s = site({ failWrite: true });
+    await expect(ensureDefaultLayout(s.deps)).rejects.toThrow(
+      "settings refused"
     );
-    expect(s.deleted).toEqual(["seed-1"]);
-    expect(s.rows).toHaveLength(0);
-
-    await expect(ensureDefaultLayout(depsFor(s))).resolves.toBe("seeded");
-    expect(s.rows.map(row => row.slug)).toEqual(["main"]);
-    expect(s.settings()).toMatchObject({
-      defaultLayout: s.rows[0]?.id,
-      seededLayout: s.rows[0]?.id,
-    });
-  });
-});
-
-describe("a make-default landing while the repair runs", () => {
-  const newer: Row = {
-    id: "newer",
-    title: "Landing",
-    slug: "landing",
-    status: "published",
-  };
-
-  it("keeps the newer default when the repair would point it back at the seed", async () => {
-    const seed: Row = {
-      id: "seed",
-      title: "Main",
-      slug: "main",
-      status: "published",
-    };
-    const s = site({
-      rows: [seed, newer],
-      settings: { defaultLayout: "gone", seededLayout: "seed" },
-      landing: { after: 1, data: { defaultLayout: "newer" } },
-    });
-
-    await ensureDefaultLayout(depsFor(s));
-
-    expect(s.settings()).toMatchObject({
-      defaultLayout: "newer",
-      seededLayout: "seed",
-    });
+    expect(s.released).toEqual([RECORD]);
+    expect(made.removed).toEqual([["starter-h", "starter-f"]]);
   });
 
-  it("keeps the newer default when it lands while a new seed is being created, and still records the seed", async () => {
-    const s = site({
-      rows: [newer],
-      settings: { defaultLayout: null, seededLayout: null },
-      landing: { after: 2, data: { defaultLayout: "newer" } },
+  it("leaves a run still finishing alone, and chooses a stopped run's starter once it is past its grace", async () => {
+    const claimedAt = new Date("2026-12-16T00:00:00Z");
+    const finishing = site({
+      claim: { record: RECORD, claimedAt },
+      now: new Date("2026-12-16T00:01:00Z"),
     });
+    expect(await ensureDefaultLayout(finishing.deps)).toBe("kept");
+    expect(finishing.written).toEqual([]);
 
-    await ensureDefaultLayout(depsFor(s));
-
-    const created = s.rows.find(row => row.id !== "newer");
-    expect(created?.slug).toBe("main");
-    expect(s.settings()).toMatchObject({
-      defaultLayout: "newer",
-      seededLayout: created?.id,
+    const stopped = site({
+      claim: { record: RECORD, claimedAt },
+      now: new Date("2026-12-16T00:10:00Z"),
     });
-  });
-});
-
-describe("a slug the database refuses as taken", () => {
-  it("moves the seed to the next numbered slug", async () => {
-    const s = site({ refusedSlugs: ["main"] });
-
-    await expect(ensureDefaultLayout(depsFor(s))).resolves.toBe("seeded");
-
-    expect(s.rows.map(row => row.slug)).toEqual(["main-2"]);
-    expect(s.settings()).toMatchObject({ defaultLayout: s.rows[0]?.id });
-  });
-
-  it("gives up after a bounded number of refusals, creating nothing", async () => {
-    const s = site({
-      refusedSlugs: ["main", "main-2", "main-3", "main-4", "main-5", "main-6"],
-    });
-
-    await expect(ensureDefaultLayout(depsFor(s))).rejects.toThrow();
-    expect(s.rows).toHaveLength(0);
-  });
-});
-
-describe("the name scan", () => {
-  it("reads only the title and slug of each Layout", async () => {
-    const s = site();
-
-    await ensureDefaultLayout(depsFor(s));
-
-    const scans = s.finds.filter(args => args.where === undefined);
-    expect(scans).toHaveLength(1);
-    expect(scans[0]).toMatchObject({
-      status: "all",
-      select: { title: true, slug: true },
-    });
-  });
-});
-
-describe("two runs seeding at once", () => {
-  it("adopts the other run's seed when the slug is refused because it just took it", async () => {
-    const other: Row = {
-      id: "other-seed",
-      title: "Main",
-      slug: "main",
-      status: "published",
-    };
-    const s = site({ refusedSlugs: ["main"], concurrentSeed: other });
-
-    await expect(ensureDefaultLayout(depsFor(s))).resolves.toBe("kept");
-
-    expect(s.rows.map(row => row.id)).toEqual(["other-seed"]);
-    expect(s.settings()).toMatchObject({
-      seededLayout: "other-seed",
-      defaultLayout: "other-seed",
-    });
-  });
-});
-
-describe("who chose the default", () => {
-  it("is cleared when the repair points the default back at the seed", async () => {
-    const s = site({
-      rows: [
-        {
-          id: "seed",
-          title: "Main",
-          slug: "main",
-          status: "published",
-        },
-      ],
-      settings: {
-        defaultLayout: "gone",
-        seededLayout: "seed",
-        defaultLayoutChangedBy: "admin-1",
-      },
-    });
-
-    await expect(ensureDefaultLayout(depsFor(s))).resolves.toBe("repointed");
-
-    expect(s.settings()).toMatchObject({
-      defaultLayout: "seed",
-      defaultLayoutChangedBy: null,
-    });
-  });
-
-  it("is cleared when the repair makes a new seed the default", async () => {
-    const s = site({
-      settings: {
-        defaultLayout: null,
-        seededLayout: null,
-        defaultLayoutChangedBy: "admin-1",
-      },
-    });
-
-    await expect(ensureDefaultLayout(depsFor(s))).resolves.toBe("seeded");
-
-    expect(s.settings()).toMatchObject({
-      defaultLayout: s.rows[0]?.id,
-      defaultLayoutChangedBy: null,
-    });
-  });
-});
-
-describe("the version each repair write sends", () => {
-  it("points the default back at the seed with the version its last read gave, and republishes the seed as an overwrite", async () => {
-    // A make-default landing between the repair's read and its write refuses
-    // the write instead of being undone; the seed it owns is published
-    // whatever it holds.
-    const s = site({
-      rows: [
-        {
-          id: "seed",
-          title: "Default (site)",
-          slug: "default-site",
-          status: "draft",
-        },
-      ],
-      settings: { defaultLayout: "gone", seededLayout: "seed", _rev: "2" },
-    });
-
-    await expect(ensureDefaultLayout(depsFor(s))).resolves.toBe("repointed");
-
-    expect(s.layoutUpdates).toEqual([
-      { id: "seed", data: { status: "published", _overwrite: true } },
+    expect(await ensureDefaultLayout(stopped.deps)).toBe("adopted");
+    expect(made.created).toEqual([]);
+    expect(stopped.written).toEqual([
+      expect.objectContaining({
+        defaultHeader: "starter-h",
+        defaultFooter: "starter-f",
+      }),
     ]);
-    expect(s.settingsWritten).toEqual([
-      { defaultLayout: "seed", defaultLayoutChangedBy: null, _rev: "2" },
-    ]);
-  });
-
-  it("records a new seed on settings never stored as an overwrite, there being nothing to be out of date with", async () => {
-    const s = site({ settings: {} });
-
-    await expect(ensureDefaultLayout(depsFor(s))).resolves.toBe("seeded");
-
-    expect(s.settingsWritten[0]).toMatchObject({ _overwrite: true });
-    expect(s.settingsWritten[0]).not.toHaveProperty("_rev");
   });
 });

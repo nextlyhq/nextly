@@ -54,7 +54,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { claimKey, servedAddress } from "../address-claims/claim-key";
 import { storedKey } from "../address-claims/claim-store";
 import { ADDRESS_CLAIMS_SLUG } from "../collections/address-claims";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import {
   HOME_PAGE_CANDIDATE_PARAM,
   HOME_PAGE_HOLDS_PATH,
@@ -262,7 +261,6 @@ describe.each(getConfiguredTestDialects())(
     let otherId = "";
     let headerId = "";
     let partId = "";
-    let layoutId = "";
     /** The tags `/` is cached under, from its last render. */
     let rootTags = new Set<string>();
 
@@ -289,7 +287,7 @@ describe.each(getConfiguredTestDialects())(
       title: string,
       slug: string,
       text: string,
-      layout: string
+      header: string
     ): Promise<string> {
       return idOf(
         await t.nextly.create({
@@ -310,7 +308,7 @@ describe.each(getConfiguredTestDialects())(
                 },
               ],
             },
-            layout,
+            header,
             status: "published",
           },
           overrideAccess: true,
@@ -416,20 +414,8 @@ describe.each(getConfiguredTestDialects())(
       });
       headerId = await component("home-header", "Site header text");
       partId = await component("home-part", "Placed part text");
-      layoutId = idOf(
-        await t.nextly.create({
-          collection: LAYOUTS_SLUG,
-          data: {
-            title: "Home layout",
-            slug: "home-layout",
-            areas: [{ area: "header", component: headerId }],
-            status: "published",
-          },
-          overrideAccess: true,
-        })
-      );
-      homeId = await page("Home", "home", "Welcome text", layoutId);
-      otherId = await page("Other", "other", "Other text", layoutId);
+      homeId = await page("Home", "home", "Welcome text", headerId);
+      otherId = await page("Other", "other", "Other text", headerId);
       manager = await personWith(t, "home-manager", MAY_CHOOSE);
     });
 
@@ -565,7 +551,7 @@ describe.each(getConfiguredTestDialects())(
       expect(await thrown(render(["other"]))).toMatch(/;\/;308;/);
       expect(await rootClaims()).toEqual([`en ${otherId}`]);
       // No longer the home page, so it may be deleted.
-      const spare = await page("Spare", "spare", "Spare text", layoutId);
+      const spare = await page("Spare", "spare", "Spare text", headerId);
       await homeRoute(manager, "POST", { page: spare });
       await t.nextly.delete({
         collection: "pages",
@@ -586,7 +572,7 @@ describe.each(getConfiguredTestDialects())(
         "Chosen from the list",
         "chosen-from-the-list",
         "Chosen text",
-        layoutId
+        headerId
       );
       // "Set as homepage…" on a row of the Pages list: its write, as its
       // dialog sends it.

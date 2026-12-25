@@ -23,7 +23,6 @@ import {
   type ContentAddressService,
 } from "../address-claims/content-addresses";
 import { COMPONENTS_SLUG } from "../collections/components";
-import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PAGES_SLUG } from "../collections/pages";
 import { TEMPLATE_PICKS_SLUG, TEMPLATES_SLUG } from "../collections/templates";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
@@ -98,7 +97,6 @@ export function definingStores(
     pages: slug(PAGES_SLUG),
     templates: slug(TEMPLATES_SLUG),
     picks: slug(TEMPLATE_PICKS_SLUG),
-    layouts: slug(LAYOUTS_SLUG),
     components: {
       collection: componentStore.collection ?? slug(COMPONENTS_SLUG),
       field: componentStore.field || COMPONENT_DOCUMENT_FIELD,

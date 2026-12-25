@@ -4,8 +4,8 @@
  * page builder's own start-up seed has finished.
  *
  * The seed (`seedDefaultLayoutAtStart`) begins during a boot without being
- * awaited, and makes a fresh site's starter header and footer and its default
- * Layout once the boot hands out the instance. A real site's first request
+ * awaited, and makes a fresh site's starter header and footer, chosen as its
+ * default header and footer, once the boot hands out the instance. A real site's first request
  * usually comes after it has settled; a test acts the moment the boot
  * returns, and on PostgreSQL and MySQL the seed's writes would land in the
  * middle of the test's own, which the composition graph lock answers by
@@ -18,14 +18,6 @@
  * this module at itself. A suite that must race the seed imports from
  * `nextly/testing` too.
  *
- * It also holds back the carry-over of header & footer sets to each page's
- * own header and footer (`default-layout/carry-over`), so a boot here makes a
- * site as it stood before the upgrade: the seeded default set and its starter
- * header and footer, every set write offered. The suites of the sets' own
- * code test it on such a site; the carry-over's suites release the hold
- * (`holdSetsCarryOverForTestHarness(false)`) once their site holds what
- * they carry over.
- *
  * @module __tests__/testing-after-start-seed
  */
 import {
@@ -34,13 +26,9 @@ import {
   type TestNextly,
 } from "nextly/testing";
 
-import { holdSetsCarryOverForTestHarness } from "../default-layout/carry-over";
 import { lastSeedAtStart } from "../default-layout/install";
 
 export * from "nextly/testing";
-
-// Before any boot in this file's process: see the module docblock.
-holdSetsCarryOverForTestHarness(true);
 
 /** `createTestNextly`, returning once the page builder's start seed has run. */
 export async function createTestNextly(

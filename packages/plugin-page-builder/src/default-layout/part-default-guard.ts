@@ -4,12 +4,9 @@
  *
  * Every page that follows the site draws that component for the part, and a
  * part whose site default is a component that is not published draws nothing
- * (`sitePartDefaults`): the site's own choice is not replaced by its old
- * header & footer set. So taking the component away is a site-wide gap, the
- * same failure the Layout guard (`layout-component-guard.ts`) refuses for a
- * component a set names, and it is refused the same way: in `beforeDelete`
- * and, for an unpublish, in `beforeChange`, both of which run before the
- * write and can still say no.
+ * (`sitePartDefaults`). So taking the component away is a site-wide gap,
+ * and it is refused in `beforeDelete` and, for an unpublish, in
+ * `beforeChange`, both of which run before the write and can still say no.
  *
  * A page naming the component for its own part is not a reason to refuse:
  * such a page falls back to the site's default until the component is
@@ -36,7 +33,7 @@ import {
   directApiOf,
   isInsideACallerTransaction,
   readsSingles,
-} from "../layout-component-guard";
+} from "../component-hook-reads";
 import { unpublishes } from "../unpublish-write";
 
 import { readLayoutSettings, type DefaultLayoutSlugs } from "./store";
@@ -61,7 +58,7 @@ export function registerPartDefaultGuard(args: {
   ctx: PartDefaultGuardContext;
   /** The RESOLVED components slug: a host may rename it. */
   componentsCollection: string;
-  /** The RESOLVED Layouts and settings slugs the settings are read through. */
+  /** The RESOLVED settings slug the settings are read through. */
   slugs: DefaultLayoutSlugs;
 }): void {
   args.ctx.hooks.on("beforeDelete", args.componentsCollection, context =>

@@ -90,7 +90,6 @@
       "pages",
       "patterns",
       "components",
-      "layouts",
       "nx_pb_class_usage",
       "nx_pb_component_usage",
       "nx_pb_address_claims",
