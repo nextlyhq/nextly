@@ -531,10 +531,12 @@ function buildPluginDatabase(
     transaction: (fn, options) => {
       const run = (tx: AdapterTransactionHandles) => fn(handlesOf(tx));
       const transactions = adapter();
-      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL
-      // (MySQL's default level already, named so a server configured
-      // otherwise still gives one). SQLite's transactions are serial, so one
-      // is a snapshot already, and nothing is asked of its adapter.
+      // A snapshot: REPEATABLE READ and read-only on PostgreSQL and MySQL,
+      // named on the call, so it holds whatever level the adapter opens its
+      // other transactions at (READ COMMITTED on MySQL unless the site keeps
+      // REPEATABLE READ) and whatever the server is configured for. SQLite's
+      // transactions are serial, so one is a snapshot already, and nothing is
+      // asked of its adapter.
       const adapterOptions: TransactionOptions | undefined =
         options?.isolation === "snapshot" && dialect() !== "sqlite"
           ? { isolationLevel: "repeatable read", readOnly: true }

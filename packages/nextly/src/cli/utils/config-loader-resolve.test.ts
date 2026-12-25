@@ -295,6 +295,38 @@ describe("mergeSetupResultIntoConfig (CLI fold — D3/D12/D50)", () => {
     }
   );
 
+  // The boot opens its MySQL adapter at the transformed config's level, so a setup() that sets
+  // or clears `db.mysql.transactionIsolation` must reach every command too; the rest of the db
+  // block stays the base's.
+  it.each([
+    ["sets", undefined, "repeatable read"],
+    ["clears", "repeatable read", undefined],
+  ] as const)(
+    "carries the MySQL level a plugin setup() %s, and keeps the base's other db settings",
+    (_how, before, after) => {
+      const baseCfg = {
+        ...base(),
+        db: {
+          migrationsDir: "./base-migrations",
+          mysql: before === undefined ? {} : { transactionIsolation: before },
+        },
+      } as unknown as SanitizedNextlyConfig;
+      const transformed = {
+        ...base(),
+        plugins: [],
+        db: {
+          migrationsDir: "./transformed-migrations",
+          mysql: after === undefined ? {} : { transactionIsolation: after },
+        },
+      } as unknown as SanitizedNextlyConfig;
+
+      const result = mergeSetupResultIntoConfig(baseCfg, transformed, []);
+
+      expect(result.db.mysql?.transactionIsolation).toBe(after);
+      expect(result.db.migrationsDir).toBe("./base-migrations");
+    }
+  );
+
   it("carries the site dashboard a plugin setup() adds, so the component map lists its widget", () => {
     // The boot registers the dashboard of the transformed config; `generate:types` and its
     // `--check` list components from this merge, so a widget a setup() adds must reach it.

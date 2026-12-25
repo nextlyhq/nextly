@@ -11,7 +11,9 @@
         "databases": ["postgresql", "mysql", "sqlite"],
         "plugin": { "export": "seoPlugin", "call": true },
         "plugins": {
-          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.106.3" }
+          "worksWith": {
+            "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.106.3"
+          }
         },
         "provides": ["page-metadata"],
         "access": {

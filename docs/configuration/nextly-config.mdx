@@ -331,6 +331,26 @@ The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and are not
 
 Work that keeps a transaction open on purpose, such as an in-transaction hook that waits on another service, lifts or changes them around itself with `withTransactionBounds` from `nextly`, per call or around a whole job or script. See [Transactions and their time limits](/docs/database/transactions).
 
+#### `db.mysql.transactionIsolation`
+
+```ts
+db: { mysql?: { transactionIsolation?: "read committed" | "repeatable read" } }
+```
+
+The isolation level each transaction Nextly opens on MySQL runs at. The default, `"read committed"`, matches PostgreSQL: each read sees what other connections have committed by the time it runs. `"repeatable read"` keeps InnoDB's own default, where every plain read of a transaction answers from one snapshot taken at its first read. This setting is experimental.
+
+```ts title="nextly.config.ts"
+export default defineConfig({
+  db: { mysql: { transactionIsolation: "repeatable read" } },
+});
+```
+
+- It changes Nextly's own transactions only: nothing on the server, and no other app.
+- It applies to the adapter Nextly builds from `DB_DIALECT` and `DATABASE_URL` at start and in every CLI command that loads the config. `initDatabase()` and the service dispatcher's fallback for a process Nextly has not started have no config to read, so the adapter each builds runs at the default. An adapter you build with `createMySqlAdapter()` and pass in keeps its own `transactionIsolation` option, and the start warns when the two differ.
+- A transaction that names its own level keeps it, as does a plugin's `ctx.db.transaction(fn, { isolation: "snapshot" })`.
+- PostgreSQL and SQLite ignore it, with a warning at start, so a config shared across dialects does not have to branch. Any value other than the two levels fails the start with a configuration error.
+- READ COMMITTED needs row-based binary logging. With the binary log on and `binlog_format=STATEMENT`, Nextly keeps REPEATABLE READ whatever this says. Where the server's sessions start with `autocommit=0`, it sets no level whatever this says, since MySQL refuses one inside the transaction a statement left open, so transactions run at the session's own level, REPEATABLE READ by default. Either way Nextly warns, at start and in each CLI command that opens the database, naming the server setting. That setting is the whole server's, so read what changing it does to other apps first: see [Transaction isolation](/docs/database/mysql#transaction-isolation).
+
 ---
 
 ### `rateLimit`

@@ -16,6 +16,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { keptSnapshot } from "../../../../__tests__/helpers/kept-snapshot";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import { container } from "../../../../di/container";
 import { seedPermissionsAndRolePresets } from "../../../../init/seed-permissions";
@@ -2947,9 +2948,10 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
   const concurrent = dialect === "sqlite" ? it.skip : it;
 
   /**
-   * `restored` written in a transaction opened at the dialect's default that,
-   * before it writes, has read (which on MySQL fixes the snapshot its plain
-   * reads answer from), while `meanwhile` commits on a connection of its own.
+   * `restored` written in a transaction that, before it writes, has read
+   * (which on MySQL, where it is opened at REPEATABLE READ, fixes the snapshot
+   * its plain reads answer from), while `meanwhile` commits on a connection of
+   * its own.
    */
   async function restoreAround(
     t: TestNextly,
@@ -2972,7 +2974,7 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
         throw new Error("the write made meanwhile failed");
       }
       return restoreEntry(tx, restored, runOf());
-    });
+    }, keptSnapshot(dialect));
     // A transaction that fails before its first read settles the wait too.
     restoring.catch(failedFirst);
     await begun;

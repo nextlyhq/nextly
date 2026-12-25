@@ -669,6 +669,217 @@ describe("@nextly/adapter-mysql", () => {
       );
     });
 
+    describe("the isolation level a transaction opens at", () => {
+      /** The statements sent on the pooled connection since the last clear. */
+      function sent(): string[] {
+        return mockConnection.query.mock.calls.map(call => String(call[0]));
+      }
+      const levelsSent = () =>
+        sent().filter(statement =>
+          statement.startsWith("SET TRANSACTION ISOLATION LEVEL")
+        );
+
+      /** Answers the connect's binary-log read with `rows`, and every other statement as before. */
+      function serverWithBinaryLog(rows: Record<string, string>[]): void {
+        const answer = mockConnection.query.getMockImplementation();
+        mockConnection.query.mockImplementation((statement: string) =>
+          statement.startsWith("SHOW SESSION VARIABLES")
+            ? Promise.resolve([rows, []])
+            : answer?.(statement)
+        );
+      }
+
+      it("is READ COMMITTED when the call names none, sent before START TRANSACTION", async () => {
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        await adapter.transaction(async () => "done");
+
+        const statements = sent();
+        const level = statements.indexOf(
+          "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+        );
+        expect(level).toBeGreaterThanOrEqual(0);
+        expect(level).toBeLessThan(statements.indexOf("START TRANSACTION"));
+        // A one-shot level for the next transaction, never the session's.
+        expect(
+          statements.filter(s =>
+            /SESSION\s+TRANSACTION|transaction_isolation/i.test(s)
+          )
+        ).toEqual([]);
+      });
+
+      it("is the level the call names, which is the only level sent", async () => {
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        await adapter.transaction(async () => "done", {
+          isolationLevel: "repeatable read",
+          readOnly: true,
+        });
+
+        expect(levelsSent()).toEqual([
+          "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+        ]);
+      });
+
+      it("is REPEATABLE READ when the adapter is configured to keep it", async () => {
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+          transactionIsolation: "repeatable read",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        await adapter.transaction(async () => "done");
+
+        expect(levelsSent()).toEqual([
+          "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+        ]);
+        expect(adapter.getCapabilities().transactionIsolation).toEqual({
+          level: "repeatable read",
+        });
+      });
+
+      it("falls back to REPEATABLE READ on a statement-based binary log, reporting the warning without logging it", async () => {
+        serverWithBinaryLog([
+          { Variable_name: "binlog_format", Value: "STATEMENT" },
+          { Variable_name: "log_bin", Value: "ON" },
+        ]);
+        const logger = { warn: vi.fn(), info: vi.fn(), error: vi.fn() };
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+          // UTC, so the adapter's own driver-zone warning stays silent.
+          timezone: "Z",
+          logger,
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        await adapter.transaction(async () => "done");
+
+        expect(levelsSent()).toEqual([
+          "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ",
+        ]);
+        const reported = adapter.getCapabilities().transactionIsolation;
+        expect(reported?.level).toBe("repeatable read");
+        expect(reported?.warning).toContain("binlog_format=MIXED");
+        // Reported, not logged: Nextly prints it once for each adapter it uses,
+        // so a log here would show it twice where the adapter has a logger.
+        expect(logger.warn).not.toHaveBeenCalled();
+      });
+
+      it("sends no level where sessions start with autocommit off, reporting none and the warning", async () => {
+        serverWithBinaryLog([
+          { Variable_name: "autocommit", Value: "OFF" },
+          { Variable_name: "log_bin", Value: "OFF" },
+        ]);
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        await adapter.transaction(async () => "done");
+
+        // MySQL refuses a level set while a pooled statement's transaction is
+        // open (error 1568), so none is sent, and START TRANSACTION still is.
+        expect(levelsSent()).toEqual([]);
+        expect(sent()).toContain("START TRANSACTION");
+        expect(adapter.getCapabilities().transactionIsolation).toEqual({
+          warning: expect.stringContaining("autocommit=1"),
+        });
+      });
+
+      it("gives a level MySQL has no spelling for the adapter's own, as PostgreSQL gives it its default", async () => {
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        // A JavaScript caller's typo, which the type would refuse.
+        const misspelt = {
+          isolationLevel: "read-committed",
+        } as unknown as Parameters<typeof adapter.transaction>[1];
+        await adapter.transaction(async () => "done", misspelt);
+
+        expect(levelsSent()).toEqual([
+          "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        ]);
+      });
+
+      it("refuses a transactionIsolation option that is neither level where the adapter is made", () => {
+        // A JavaScript caller's value, which the type would refuse.
+        const options = {
+          url: "mysql://localhost:3306/test",
+          transactionIsolation: "REPEATABLE READ",
+        } as unknown as Parameters<typeof createMySqlAdapter>[0];
+        expect(() => createMySqlAdapter(options)).toThrow(
+          /"read committed" or "repeatable read"/
+        );
+      });
+
+      it("stays READ COMMITTED on a row-based binary log, with no warning", async () => {
+        serverWithBinaryLog([
+          { Variable_name: "binlog_format", Value: "ROW" },
+          { Variable_name: "log_bin", Value: "ON" },
+        ]);
+        const logger = { warn: vi.fn(), info: vi.fn(), error: vi.fn() };
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+          timezone: "Z",
+          logger,
+        });
+        await adapter.connect();
+
+        expect(adapter.getCapabilities().transactionIsolation).toEqual({
+          level: "read committed",
+        });
+        expect(logger.warn).not.toHaveBeenCalled();
+      });
+
+      it("is sent once for the outermost transaction, and never for a call joined to it", async () => {
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        await adapter.connect();
+        mockConnection.query.mockClear();
+
+        await adapter.transaction(async () => {
+          // Joined: MySQL refuses a level set inside an open transaction
+          // (error 1568), so a joined call must send none, whatever it names.
+          await adapter.transaction(async () => "inner", {
+            isolationLevel: "serializable",
+          });
+          await adapter.transaction(async () => "inner");
+        });
+
+        expect(levelsSent()).toEqual([
+          "SET TRANSACTION ISOLATION LEVEL READ COMMITTED",
+        ]);
+      });
+
+      it("is reported on the capabilities once connected, and not before", async () => {
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        expect(adapter.getCapabilities().transactionIsolation).toBeUndefined();
+
+        await adapter.connect();
+
+        expect(adapter.getCapabilities().transactionIsolation).toEqual({
+          level: "read committed",
+        });
+      });
+    });
+
     it("should set read-only mode when specified", async () => {
       const adapter = createMySqlAdapter({
         url: "mysql://localhost:3306/test",

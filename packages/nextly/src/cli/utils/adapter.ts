@@ -14,6 +14,10 @@ import { resolve } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
+  publishedMysqlTransactionIsolation,
+  showTransactionIsolationWarnings,
+} from "../../database/mysql-transaction-isolation";
+import {
   activePostgresSchema,
   assertInstallationInConfiguredSchema,
   DEFAULT_POSTGRES_SCHEMA,
@@ -22,7 +26,11 @@ import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import { dialectFromUrl } from "../../shared/lib/env";
 import { DIALECTS } from "../../shared/lib/stated-dialect";
 import { reportDryRun } from "../dry-run";
-import { announceMode, runSettingsRefusal } from "../environment";
+import {
+  announceMode,
+  announceStart,
+  runSettingsRefusal,
+} from "../environment";
 import { connectionFailure, databaseEnvError } from "../errors/areas/database";
 import type { CliError } from "../errors/cli-error";
 import { runToHold } from "../local-owner/setup-only";
@@ -357,6 +365,10 @@ async function createForTarget(
   // `public` while the application it is migrating runs in `cms` splits the
   // lock and the ledger and leaves the tables where nothing reads them.
   const schema = options.schema ?? activePostgresSchema();
+  // The configured `db.mysql.transactionIsolation`, as the config load
+  // published it, so a command's transactions open at the level the site's
+  // own do. Only the MySQL adapter reads it.
+  const transactionIsolation = publishedMysqlTransactionIsolation();
   const failed = (error: unknown) =>
     openFailure(error, { dialect, schema, readOnly });
   let adapter: Awaited<ReturnType<typeof createAdapter>>;
@@ -370,6 +382,7 @@ async function createForTarget(
       url: databaseUrl,
       ...(schema === DEFAULT_POSTGRES_SCHEMA ? {} : { schema }),
       ...(readOnly ? { readOnly: true } : {}),
+      ...(transactionIsolation === undefined ? {} : { transactionIsolation }),
       // A SQLite file keeps the journal mode the app chose: the app's own open sets it, and a
       // switch here would need the file to itself, so a reader or an uncommitted write the app
       // holds would refuse the command.
@@ -378,7 +391,9 @@ async function createForTarget(
   } catch (error) {
     return failed(error);
   }
-  await installTables(adapter);
+  await finishOpening(adapter, () =>
+    warnOfTransactionIsolation(adapter, transactionIsolation, options.logger)
+  );
   // Past the tables' code, which every command that connects loads, and before the command's own
   // queries. Outside the handling above and below, which reports what it catches as a failed
   // connection.
@@ -403,25 +418,48 @@ async function createForTarget(
   return adapter;
 }
 
-/** The failures that came after a database had opened, while its tables were loaded. */
-const TABLES_FAILURES = new WeakSet<object>();
+/**
+ * Prints what `adapter` reports it could not keep about its transactions' level, and where the
+ * configured level could not apply (`showTransactionIsolationWarnings`), once for a command's
+ * adapter, as a start prints them for its own (`resolveAdapter`), one the command goes on to make
+ * included: the adapter logs none of it itself.
+ * Through the command's logger, else on the run's line (standard error, kept back by `--quiet`),
+ * so a command's `--json` output stays one document.
+ */
+function warnOfTransactionIsolation(
+  adapter: DrizzleAdapter,
+  configured: ReturnType<typeof publishedMysqlTransactionIsolation>,
+  logger: Logger | undefined
+): void {
+  showTransactionIsolationWarnings(adapter, configured, false, warning => {
+    if (logger) logger.warn(warning);
+    else announceStart(warning);
+  });
+}
+
+/** The failures that came after a database had opened, while its open was finished. */
+const AFTER_CONNECTING = new WeakSet<object>();
 
 /**
- * Whether `error` came after its database had opened, while its tables were loaded, so it is no
- * failed connection whatever its kind.
+ * Whether `error` came after its database had opened, while its tables were loaded or its
+ * warnings printed, so it is no failed connection whatever its kind.
  */
 export function cameAfterConnecting(error: unknown): boolean {
   return (
-    typeof error === "object" && error !== null && TABLES_FAILURES.has(error)
+    typeof error === "object" && error !== null && AFTER_CONNECTING.has(error)
   );
 }
 
 /**
- * Gives an adapter that has connected the static system tables. Where their code fails, the
- * connection is given up, and the error is thrown as it is: the database answered, so this is not
- * a failed connection, and nothing about `DATABASE_URL` would mend it.
+ * Gives an adapter that has connected the static system tables, then prints what it has to warn
+ * of (`warn`), which it knows once connected. Where either fails, the connection is given up, and
+ * the error is thrown as it is: the database answered, so this is not a failed connection, and
+ * nothing about `DATABASE_URL` would mend it.
  */
-async function installTables(adapter: DrizzleAdapter): Promise<void> {
+async function finishOpening(
+  adapter: DrizzleAdapter,
+  warn: () => void
+): Promise<void> {
   try {
     // The static system tables, resolvable by name from the moment the adapter exists. The
     // adapter writes only to a table its resolver holds, and several commands install no resolver
@@ -431,10 +469,13 @@ async function installTables(adapter: DrizzleAdapter): Promise<void> {
     // Loaded here, as the factory is, so the CLI's light entry points do not import the tables.
     const { installRegistryResolver } = await import("./registry-resolver");
     installRegistryResolver(adapter);
+    warn();
   } catch (error) {
     // A disconnect that fails says less than what was already wrong.
     await adapter.disconnect().catch(() => {});
-    if (typeof error === "object" && error !== null) TABLES_FAILURES.add(error);
+    if (typeof error === "object" && error !== null) {
+      AFTER_CONNECTING.add(error);
+    }
     throw error;
   }
 }

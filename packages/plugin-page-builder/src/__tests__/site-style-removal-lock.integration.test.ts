@@ -403,14 +403,10 @@ describe.each(getConfiguredTestDialects())(
 
     /**
      * What a removal the page beat to the lock is refused with: in use, found
-     * by the read under the lock. On MySQL a Single's write keeps the
-     * dialect's REPEATABLE READ, so its reads answer from a snapshot taken
-     * before the page committed, and the lock's compare-and-set refuses it as
-     * a conflict to save again before it reads anything. Written directly, as
-     * here, that refusal is the answer; the remove routes read the Single
-     * again and retry it, and the retry is refused as in use.
+     * by the read under the lock, which sees the page's commit on every
+     * dialect.
      */
-    const refusedRemoval = dialect === "mysql" ? ["CONFLICT"] : ["IN_USE"];
+    const refusedRemoval = ["IN_USE"];
 
     it("refuses a page's first use of a variable a removal holding the lock takes out", async () => {
       const { t, pageId } = await boot();
@@ -596,8 +592,7 @@ describe.each(getConfiguredTestDialects())(
     // row as the save left it, so the document it leaves holds the shared
     // style naming `t-spare`, and it is refused whole as in use. That is
     // judged from the document in hand, before the graph lock, so on every
-    // dialect alike: MySQL's snapshot never reaches the lock's
-    // compare-and-set, which refuses a page write's race as a conflict.
+    // dialect alike.
     it("refuses removing a variable a shared style saved first starts using, and keeps it", async () => {
       const { t } = await boot();
       const userId = await author(t);

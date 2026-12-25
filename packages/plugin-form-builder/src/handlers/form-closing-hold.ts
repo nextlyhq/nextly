@@ -28,10 +28,10 @@
  *
  * One limit to this: a submission created inside a transaction its caller
  * opened (`withTransaction` with `createEntryInTransaction`) reads at that
- * transaction's isolation. On MySQL that is REPEATABLE READ, where the count
- * answers from the transaction's first read, so two such transactions racing
- * for the last place can both be stored. Every way of submitting this plugin
- * and core offer opens its own transaction.
+ * transaction's isolation. At REPEATABLE READ, which a MySQL site or server
+ * may keep, the count answers from the transaction's first read, so two such
+ * transactions racing for the last place can both be stored. Every way of
+ * submitting this plugin and core offer opens its own transaction.
  *
  * Spam does not count, and a submission stored as spam takes no place.
  * Marking a submission spam or not spam, deleting submissions and the
