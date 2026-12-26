@@ -44,10 +44,19 @@ const BOX_ODD = "box\u0007";
 
 type Row = { id?: unknown; caption?: unknown };
 /**
- * How often a save reads a held change, measured before ids a held change holds were judged
- * against it: in place, a save of a document never published; held, one kept beside it.
+ * How often a save reads a held change, by layout: in place, a save of a document never published;
+ * held, one kept beside a live one. None of them is there to judge a row id, so one more is a read
+ * of its own.
+ *
+ * The earlier layout: every save asks whether a change waits (1), and a held save reads the change
+ * it builds on (1). Per language, as every installation stores it: a save of an offline document
+ * asks whether a change waits, in its language and in the shared part (2); a held save of a live one
+ * needs not ask, and reads both parts it builds on (2).
  */
-const READS_BEFORE = { inPlace: 0, held: 1 };
+const READS = {
+  earlier: { inPlace: 1, held: 2 },
+  perLanguage: { inPlace: 2, held: 2 },
+};
 /**
  * How often a held save over a held change reads a field group's definition, measured before ids
  * a held change holds were judged against it.
@@ -62,6 +71,56 @@ const heldFields = () => [
   fieldGroup({ name: "box", component: "odd_box" }),
 ];
 
+/** The field group placed on it. */
+const oddBox = () =>
+  defineFieldGroup({
+    slug: "odd_box",
+    fields: [repeater({ name: "lines", fields: [text({ name: "caption" })] })],
+  });
+
+/** The type whose entries hold such a change. */
+const heldCollection = () =>
+  defineCollection({
+    slug: HELD,
+    status: true,
+    versions: { drafts: true },
+    fields: heldFields(),
+  });
+
+/** A document's content: a title, its own row, and its field group's row. */
+const content = (words: string) => ({
+  title: words,
+  lines: [{ caption: words }],
+  box: { lines: [{ caption: words }] },
+});
+
+/** How often each of the two saves reads the held change, on the site `site`. */
+async function readsOfTheHeldChange(site: TestNextly) {
+  const reads = vi.spyOn(VersionsRepository.prototype, "findWorkingDraft");
+  try {
+    const made = await site.nextly.create({
+      collection: HELD,
+      data: { ...content("draft") },
+    });
+    const id = String(made.item.id);
+    const save = async (data: Record<string, unknown>) => {
+      reads.mockClear();
+      await site.nextly.update({
+        collection: HELD,
+        id,
+        data: { ...data, _overwrite: true },
+      });
+      return reads.mock.calls.length;
+    };
+    const inPlace = await save(content("in place"));
+    await save({ status: "published" });
+    const held = await save(content("held"));
+    return { inPlace, held };
+  } finally {
+    reads.mockRestore();
+  }
+}
+
 describeEachDialect(
   "a row id no text keeps, saved before such ids were refused",
   dialect => {
@@ -70,14 +129,7 @@ describeEachDialect(
     beforeAll(async () => {
       t = await createTestNextly({
         dialect,
-        fieldGroups: [
-          defineFieldGroup({
-            slug: "odd_box",
-            fields: [
-              repeater({ name: "lines", fields: [text({ name: "caption" })] }),
-            ],
-          }),
-        ],
+        fieldGroups: [oddBox()],
         collections: [
           defineCollection({
             slug: SLUG,
@@ -92,12 +144,7 @@ describeEachDialect(
               }),
             ],
           }),
-          defineCollection({
-            slug: HELD,
-            status: true,
-            versions: { drafts: true },
-            fields: heldFields(),
-          }),
+          heldCollection(),
         ],
         singles: [
           defineSingle({
@@ -291,13 +338,6 @@ describeEachDialect(
       expect(liveIds).not.toContain(ODD);
       expect(liveIds).not.toContain(BOX_ODD);
     }
-
-    /** A document's content: a title, its own row, and its field group's row. */
-    const content = (words: string) => ({
-      title: words,
-      lines: [{ caption: words }],
-      box: { lines: [{ caption: words }] },
-    });
 
     it("restores a version whose rows, its field group's too, hold one, as the draft it publishes", async () => {
       const made = await t.nextly.create({
@@ -521,39 +561,10 @@ describeEachDialect(
       });
     });
 
+    // Counted for a save kept beside a held change, and for one written in place: the row ids are
+    // judged from the read the save already makes, never a read of its own.
     it("reads the held change no more often to judge such ids", async () => {
-      // Counted for a save kept beside a held change, and for one written in place: the row ids
-      // are judged from the read the save already makes, never a read of its own.
-      const reads = vi.spyOn(VersionsRepository.prototype, "findWorkingDraft");
-      try {
-        const made = await t.nextly.create({
-          collection: HELD,
-          data: { ...content("draft") },
-        });
-        const id = String(made.item.id);
-        reads.mockClear();
-        await t.nextly.update({
-          collection: HELD,
-          id,
-          data: { ...content("in place"), _overwrite: true },
-        });
-        const inPlace = reads.mock.calls.length;
-        await t.nextly.update({
-          collection: HELD,
-          id,
-          data: { status: "published", _overwrite: true },
-        });
-        reads.mockClear();
-        await t.nextly.update({
-          collection: HELD,
-          id,
-          data: { ...content("held"), _overwrite: true },
-        });
-        const held = reads.mock.calls.length;
-        expect({ inPlace, held }).toEqual(READS_BEFORE);
-      } finally {
-        reads.mockRestore();
-      }
+      expect(await readsOfTheHeldChange(t)).toEqual(READS.earlier);
     });
 
     it("reads no field group's definition more often for a held save over a held change", async () => {
@@ -722,6 +733,31 @@ describeEachDialect(
       expect(after.title).toBe("one");
       expect(after.lines).toEqual([{ id: ODD, caption: "one" }]);
       expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "one" }]);
+    });
+  }
+);
+
+// A site of its own, on the layout every installation has: the suite above runs on the earlier one.
+describeEachDialect(
+  "a held change's reads, with every language's values stored apart",
+  dialect => {
+    let t: TestNextly;
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        dialect,
+        perLanguageStorage: true,
+        fieldGroups: [oddBox()],
+        collections: [heldCollection()],
+      });
+    }, 120_000);
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    it("reads the held change no more often to judge such ids", async () => {
+      expect(await readsOfTheHeldChange(t)).toEqual(READS.perLanguage);
     });
   }
 );

@@ -703,6 +703,10 @@ import {
   VersionsRepository,
   type VersionRow,
 } from "../../versions/versions-repository";
+import {
+  keepsWaitingChangeOffline,
+  leavesChangesWaiting,
+} from "../../versions/waiting-change-offline";
 import { workingDraftLocale } from "../../versions/working-draft-locale";
 import { expandComponentFields } from "../../webhooks/expand-component-fields";
 import { projectFields } from "../../webhooks/project-fields";
@@ -4396,15 +4400,18 @@ export class CollectionMutationService extends BaseService {
       manyToManyData,
       manyToManyFields,
       splitComponentSchemas,
-      promoteRestoreCtx: splitEnabled
-        ? promoteRestoreContext({
-            collection,
-            fields,
-            collectionHasStatus: true,
-            splitComponentSchemas,
-            documentLocalized,
-          })
-        : null,
+      // As the entry's own update decides it: a take-down leaves the waiting change waiting.
+      promoteRestoreCtx:
+        splitEnabled &&
+        !leavesChangesWaiting("collection", collectionName, status)
+          ? promoteRestoreContext({
+              collection,
+              fields,
+              collectionHasStatus: true,
+              splitComponentSchemas,
+              documentLocalized,
+            })
+          : null,
       draftLocaleKey: this.wildcardDraftLocale(collection),
       collectionHasStatus: true,
       transitionNextStatus: status,
@@ -21647,8 +21654,9 @@ export class CollectionMutationService extends BaseService {
       // changed fields from it too.
       const webhookFields = await this.webhookFieldTree(fields);
 
-      // Promote-on-publish: a publish or unpublish on a split collection
-      // must apply the whole accumulated working draft to the live row, not only
+      // Promote-on-publish: a publish on a split collection, and an unpublish
+      // that does not leave the draft waiting (`keepsWaitingChange` below),
+      // must apply the accumulated working draft to the live row, not only
       // the dirty fields the caller sent (the admin Publish sends just the fields
       // touched this session). The component schemas the draft snapshot is
       // filtered against are read from the registry here, off the transaction —
@@ -21664,7 +21672,22 @@ export class CollectionMutationService extends BaseService {
       // restore payload directly and leave any working draft in place.
       const isRestoreWrite =
         params.sourceVersionNo !== undefined && params.sourceVersionNo !== null;
-      const promotePossible = splitEnabled && !namesNoStatus && !isRestoreWrite;
+      // Nor does a write of the status alone that publishes nothing: the change goes on waiting
+      // (`keepsWaitingChangeOffline`). One that carries values of its own folds its language's
+      // part in, under them, and leaves the shared part waiting over what it writes there.
+      const keepsWaitingChange = keepsWaitingChangeOffline(
+        "collection",
+        params.collectionName
+      );
+      const promotePossible =
+        splitEnabled &&
+        !namesNoStatus &&
+        !isRestoreWrite &&
+        !(
+          keepsWaitingChange &&
+          statusOnly &&
+          transitionNextStatus !== "published"
+        );
       // The caller's grants, resolved HERE, before the write transaction opens.
       //
       // The promotion gate runs under the row lock, on the draft that
@@ -22176,21 +22199,22 @@ export class CollectionMutationService extends BaseService {
             }));
           // What this save takes from published to another status: every language where it
           // moves them all at once (`EVERY_LOCALE`), as the sweep below does in this transaction,
-          // otherwise the written language where that one is live.
+          // otherwise the written language where that one is live, or the entry itself on a site
+          // with no languages.
+          const takesLiveDown =
+            typeof languageStatusWritten === "string" &&
+            languageStatusWritten !== "published" &&
+            (sweepAllLocales ||
+              (keepsOwnStatus ? committedLocaleStatus : lockedMainRowStatus) ===
+                "published");
           const takesLanguageDown:
             | { locale: string }
             | { everyLanguage: true }
-            | undefined =
-            sweepAllLocales &&
-            typeof languageStatusWritten === "string" &&
-            languageStatusWritten !== "published"
+            | undefined = !takesLiveDown
+            ? undefined
+            : sweepAllLocales
               ? { everyLanguage: true }
-              : languageWritten !== undefined &&
-                  (keepsOwnStatus
-                    ? committedLocaleStatus
-                    : lockedMainRowStatus) === "published" &&
-                  typeof languageStatusWritten === "string" &&
-                  languageStatusWritten !== "published"
+              : languageWritten !== undefined
                 ? { locale: languageWritten }
                 : undefined;
           const sharedEdit = await this.sharedEditWhileLive(tx, {
@@ -22225,8 +22249,8 @@ export class CollectionMutationService extends BaseService {
           // A language that holds a working draft already keeps the saves that do not publish it
           // in that draft, its translated values too; one taking the language down is judged above.
           const continuesHeldDraft =
-            documentLocalized &&
-            takesLanguageDown === undefined &&
+            (documentLocalized || keepsWaitingChange) &&
+            !takesLiveDown &&
             transitionNextStatus !== "published" &&
             !changesLiveShared &&
             (await this.continuesHeldWork(tx, {
@@ -22564,7 +22588,16 @@ export class CollectionMutationService extends BaseService {
           // proceed over work it never saw. The refusal travels out on the
           // same out-of-band result the transition gate uses, since the adapter
           // re-wraps a thrown sentinel before the catch can identify it.
-          if (sweepAllLocales && this.keepsWorkingDrafts(collection)) {
+          // A take-down that leaves every change waiting decides nothing about one.
+          if (
+            sweepAllLocales &&
+            this.keepsWorkingDrafts(collection) &&
+            !leavesChangesWaiting(
+              "collection",
+              params.collectionName,
+              transitionNextStatus
+            )
+          ) {
             const heldBy = this.heldLanguages(
               collection,
               (
@@ -30315,8 +30348,8 @@ export class CollectionMutationService extends BaseService {
         // The default language holding a working draft already keeps the saves that do not
         // publish it in that draft, as the entry's own save does.
         continuesHeldDraft:
-          (collection as { localized?: boolean }).localized === true &&
-          defaultLanguage !== undefined &&
+          ((collection as { localized?: boolean }).localized === true ||
+            keepsWaitingChangeOffline("collection", params.collectionName)) &&
           !(
             ownStatus === "published" &&
             typeof finalData.status === "string" &&
@@ -30334,7 +30367,7 @@ export class CollectionMutationService extends BaseService {
               components: componentFieldData,
               manyToMany: manyToManyData,
             },
-            draftLocale: defaultLanguage,
+            draftLocale: this.wildcardDraftLocale(collection),
           })),
         // Inside the caller-owned transaction.
         executor: tx.getDrizzle(),
