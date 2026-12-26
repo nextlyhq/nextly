@@ -1,6 +1,6 @@
 # @nextlyhq/plugin-form-builder
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.5
 
 ### Patch Changes
 
@@ -30,10 +30,10 @@
   - Where a workflow is attached, publish or discard a waiting change before you unpublish an entry. The unpublish saves its waiting texts into the entry, a changed number goes on waiting, and text in a row or group that only the change had isn't kept. A Single's change stays waiting whole. A waiting change can still stop an entry or a Single from going offline.
 
 - Updated dependencies [[`3b4e0a6`](https://github.com/nextlyhq/nextly/commit/3b4e0a68b5fe5e6a7c1d20ec705e0c9cf6128b96), [`9ec6d74`](https://github.com/nextlyhq/nextly/commit/9ec6d74a5b0eec6de31ede91d92b20f4adaf781a), [`25b192f`](https://github.com/nextlyhq/nextly/commit/25b192f14bd14a62604c28e68689e361f33ab303), [`eceac0b`](https://github.com/nextlyhq/nextly/commit/eceac0b02eca959319596fd965f85539c0ba0b47), [`d96b588`](https://github.com/nextlyhq/nextly/commit/d96b588479803510125827793b78fb25305cd8f9)]:
-  - @nextlyhq/admin@0.0.2-alpha.107
-  - @nextlyhq/plugin-sdk@0.0.2-alpha.107
-  - @nextlyhq/ui@0.0.2-alpha.107
-  - nextly@0.0.2-alpha.107
+  - @nextlyhq/admin@0.0.2-alpha.106.5
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.106.5
+  - @nextlyhq/ui@0.0.2-alpha.106.5
+  - nextly@0.0.2-alpha.106.5
 
 ## 0.0.2-alpha.106.4
 
