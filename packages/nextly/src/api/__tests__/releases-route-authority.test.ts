@@ -16,6 +16,7 @@
 import { NextlyError } from "../../errors";
 import { RELEASE_STATES } from "../../schemas/releases/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const { requireAnyPermission, isErrorResponse, getCachedNextly, logger } =
   vi.hoisted(() => ({
@@ -522,6 +523,7 @@ describe("release route input validation", () => {
       userId: "owner",
       authMethod: "api-key",
       permissions: ["read-content-releases"],
+      grants: grantsNamed(["read-content-releases"]),
     });
     await handleReleaseRequest(
       new Request("https://example.test/api/releases"),
@@ -536,6 +538,7 @@ describe("release route input validation", () => {
         authenticatedScope: expect.objectContaining({
           actorType: "apiKey",
           permissions: ["read-content-releases"],
+          grants: grantsNamed(["read-content-releases"]),
         }),
       })
     );
@@ -762,6 +765,7 @@ describe("release route paging and body validation", () => {
       userId: "u1",
       authMethod: "api-key",
       permissions: ["read-content-releases"],
+      grants: grantsNamed(["read-content-releases"]),
       roles: ["editor"],
     });
     await handleReleaseRequest(

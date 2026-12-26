@@ -13,13 +13,9 @@
  * @module auth/authenticated-scope
  */
 
-import { NextlyError } from "../errors/nextly-error";
-import { parsePermissionSlug } from "../plugins/routes/permission-slug";
-import { permissionSlug } from "../schemas/_zod/rbac";
+import { consoleLogger } from "../shared/types";
 
-import type { AccessTarget } from "./access/decide";
 import { onceForRequest, onceForRequestAbout } from "./access/request-memo";
-import { codeAccessAllows } from "./code-access";
 import type { RequestActorType } from "./request-actor";
 import {
   SESSION_CUTOFF_SECONDS,
@@ -44,7 +40,7 @@ import {
  * so it is carried rather than derived.
  */
 export interface GrantedPermission {
-  /** As stored. What a coarse grant check and `requiredPermission` compare. */
+  /** As stored: what an access rule is handed. */
   readonly slug: string;
   readonly action: string;
   readonly resource: string;
@@ -65,16 +61,13 @@ export interface AuthenticatedScope {
   /**
    * The caller's grants in the STORED spelling (`read-posts`).
    *
-   * DERIVED from {@link grants} when one is present. Kept as its own field
-   * because it is what a plugin reads and what every coarse check compares
-   * against, and because a scope resolved from an already-authorized caller has
-   * the slugs without the rows behind them.
+   * DERIVED from {@link grants}. Kept as its own field because it is what a
+   * plugin reads and what an access rule is handed. A check asks the rows.
    */
   readonly permissions: readonly string[];
   /**
-   * The rows the grants came from — the single source both spellings derive
-   * from. Absent on a scope built from a caller whose grants were already
-   * resolved to slugs; {@link scopeGrants} says what that costs.
+   * The permission rows the key holds, which every check asks by action and
+   * resource. A scope without them holds nothing; see {@link scopeGrants}.
    */
   readonly grants?: readonly GrantedPermission[];
   /**
@@ -202,7 +195,7 @@ export function apiKeyScope(
     actorType: "apiKey",
     permissions: grants.map(grant => grant.slug),
     grants: [...grants],
-    // OMITTED when the caller has none, never `[]`. `apiKeyWriteAllowed` reads
+    // OMITTED when the caller has none, never `[]`. `actorForScope` reads
     // `scope.roles ?? user.roles`, and an empty array is not nullish — so
     // fabricating one here would shadow the caller's own roles and deny every
     // rule that asks for one.
@@ -215,10 +208,8 @@ export function apiKeyScope(
  *
  * The one place the choice between the two constructions is made, so no call
  * site has to remember which it holds. A caller resolved through
- * `requireAuthentication` carries the rows; one whose grants were already
- * reduced to slugs — a mocked context, a path that stamped them somewhere and
- * read them back — carries only those, and gets a scope that says so rather
- * than an empty one.
+ * `requireAuthentication` carries the rows. One that carries only slugs gets a
+ * scope that says so, and holds nothing.
  */
 export function apiKeyScopeFrom(caller: {
   grants?: readonly GrantedPermission[];
@@ -255,10 +246,9 @@ export function apiKeyScopeFrom(caller: {
 }): AuthenticatedScope {
   const scope = caller.grants
     ? apiKeyScope(caller.grants, caller.roles)
-    : // No rows, so `grants` is left ABSENT rather than empty: absent means
-      // "this scope never had them", which `scopeGrants` answers honestly,
-      // and an empty array would mean "this key holds nothing" and deny
-      // everything.
+    : // No rows, so `grants` is left ABSENT rather than empty: the scope
+      // holds nothing either way, and `scopeGrants` names one that never had
+      // them in the log, where an empty list is a key that holds none.
       freezeScope({
         actorType: "apiKey",
         permissions: [...(caller.permissions ?? [])],
@@ -386,8 +376,7 @@ export function narrowScope(
   // then passes no scope, and resolves by their own RBAC exactly as before.
   if (!scope) return undefined;
   if (!scope.grants) {
-    // No rows to filter, so the slugs are all there is. Narrow those; a rule
-    // is handed them as they are, since no row is left to derive more from.
+    // No rows, so it holds nothing: its slugs are narrowed, and give nothing.
     return freezeScope({
       ...scope,
       permissions: scope.permissions.filter(slug =>
@@ -398,156 +387,35 @@ export function narrowScope(
   return apiKeyScope(scope.grants.filter(keep), scope.roles);
 }
 
-/**
- * The rows behind a key's grants, checked against the slugs beside them, so
- * what a rule is handed cannot name a grant `permissions` does not.
- *
- * Every constructor here builds both halves from one list, so they agree by
- * construction and this rejects nothing they produce. What it rejects is a
- * scope assembled by SPREADING one: `{ ...scope, permissions: fewer }` narrows
- * the slugs and keeps every original row, so a rule handed the rows would go
- * on seeing grants the caller has just given up — and it is the one shape the
- * lint boundary cannot refuse, because nothing in the syntax separates it from
- * an ordinary overlay of a record holding a `permissions` field. The
- * disagreement decides an answer here, so it is refused here.
- *
- * `undefined` when the scope carries no rows. A rule is then handed the stored
- * slugs alone, which is what it is handed from the rows too.
- */
-export function scopeGrants(
-  scope: AuthenticatedScope
-): readonly GrantedPermission[] | undefined {
-  if (!scope.grants) return undefined;
-  const { grants } = scope;
-  if (!slugsNameGrants(grants, scope.permissions)) {
-    throw NextlyError.internal({
-      logContext: {
-        reason:
-          "authenticated scope carries grants its permissions do not name",
-        grants: grants.map(grant => grant.slug),
-        permissions: [...scope.permissions],
-      },
-    });
-  }
-  return grants;
-}
+/** Whether a scope without its rows has been named in the log. */
+let namedScopeWithoutRows = false;
 
 /**
- * Whether `permissions` are exactly the slugs of `grants`, in order.
+ * The permissions a key's scope holds: the rows it carries whose slug it still
+ * names. Every check of a key asks these, by action and resource, and a rule
+ * is handed them.
  *
- * Positional, because both halves come from one `map` over one list. A set
- * comparison would accept a reordering that no constructor can produce, and
- * accepting shapes nothing builds is how a check stops separating anything.
+ * Every constructor here builds both halves from one list, so for theirs this
+ * is every row. A scope assembled by SPREADING one, `{ ...scope, permissions:
+ * fewer }`, keeps the rows it still names, so giving up a slug gives up the
+ * permission; a slug added that way has no row, and gives nothing.
+ *
+ * A scope that carries no rows holds nothing.
  */
-function slugsNameGrants(
-  grants: readonly GrantedPermission[],
-  permissions: readonly string[]
-): boolean {
-  return (
-    grants.length === permissions.length &&
-    grants.every((grant, index) => grant.slug === permissions[index])
-  );
-}
-
-/**
- * Whether a key's scope, or a reader's caller built from one, carries the
- * grant rows its permission slugs came from, so the key can be judged on
- * those rows. A scope rebuilt from slugs alone, or one whose slugs were
- * narrowed apart from its rows, does not.
- */
-export function scopeRowsAgree(scope: {
+export function scopeGrants(scope: {
   readonly grants?: readonly GrantedPermission[];
   readonly permissions: readonly string[];
-}): boolean {
-  return (
-    scope.grants !== undefined &&
-    slugsNameGrants(scope.grants, scope.permissions)
-  );
-}
-
-/**
- * The grants a scope's stored slugs name, for a scope that carries no rows.
- *
- * Only what a decision that could read the slugs would see, for comparing a
- * key judged on its slugs with the decision: never an answer itself. A slug
- * is split on its first hyphen, the inverse of how permission slugs are made.
- */
-export function slugGrants(
-  permissions: readonly string[]
-): GrantedPermission[] {
-  return permissions.map(slug => ({ slug, ...parsePermissionSlug(slug) }));
-}
-
-/**
- * Whether a scoped API key's OWN grants authorize `operation` on `resource`.
- *
- * Returns `null` when the caller is not a scoped API key, so the caller falls
- * back to its normal RBAC resolution (the owner's / session's database grants).
- * Returns a boolean for an API key: the stamped scope is authoritative, in both
- * directions — a key without the grant is denied however privileged its owner,
- * and a key with it is allowed however unprivileged. The one exception is a
- * scope carrying its maker's super-admin authority, which is allowed whatever
- * its grants say, as every other way in allows it: its grant list may lag a
- * permission added since it was read.
- */
-export function apiKeyScopeAllows(
-  scope: AuthenticatedScope | undefined,
-  operation: string,
-  resource: string
-): boolean | null {
-  if (scope?.actorType !== "apiKey") return null;
-  if (scopeHoldsSuperAdmin(scope)) return true;
-  return scope.permissions.includes(permissionSlug(operation, resource));
-}
-
-/**
- * The RBAC surface `apiKeyWriteAllowed` needs: the registered target, with its
- * code access and whether it is a collection or a Single.
- */
-interface CodeAccessSource {
-  getRegisteredTarget(slug: string): AccessTarget | undefined;
-}
-
-/**
- * Whether a scoped API key may perform a write `operation` on `resource`.
- *
- * The full mirror of `canReadEntity` for the write side: a scoped key must hold
- * the `{operation}-{resource}` grant AND satisfy the code-defined access rule
- * (`defineCollection/defineSingle({ access: { publish/unpublish/... } })`),
- * evaluated against the KEY's own scope — not the owner's. The permission check
- * alone is not enough: the session decision (which the API-key path replaces)
- * is also where the code-defined rule runs, so skipping it would let a key with
- * the grant bypass an `access.publish` that returns false.
- *
- * Returns `null` for a non-API-key caller, so the caller falls back to its normal
- * RBAC resolution (which already composes the code-defined rule for that path).
- */
-export async function apiKeyWriteAllowed(
-  scope: AuthenticatedScope | undefined,
-  operation: "create" | "read" | "update" | "delete" | "publish" | "unpublish",
-  resource: string,
-  user: { id: string; roles?: string[] },
-  rbac: CodeAccessSource | undefined
-): Promise<boolean | null> {
-  if (scope?.actorType !== "apiKey") return null;
-  // A key carrying its maker's super-admin authority holds every permission
-  // and passes every rule, as a super-admin's session does.
-  if (scopeHoldsSuperAdmin(scope)) return true;
-  if (!scope.permissions.includes(permissionSlug(operation, resource)))
-    return false;
-  const target = rbac?.getRegisteredTarget(resource);
-  if (!target) return true;
-  return codeAccessAllows(target, operation, {
-    userId: user.id,
-    authMethod: "api-key",
-    // The same slugs the coarse check above compared against, with the rows
-    // behind them, checked against those slugs first.
-    permissions: [...scope.permissions],
-    grants: scopeGrants(scope),
-    // The KEY's roles when it carries them. `user` names the owner, so its
-    // roles are the owner's — the very thing this function exists not to judge
-    // on. The read paths resolve the key's roles onto the user before calling
-    // here, which is why that remains the fallback rather than an error.
-    roles: [...(scope.roles ?? user.roles ?? [])],
-  });
+}): readonly GrantedPermission[] {
+  if (!scope.grants) {
+    if (scope.permissions.length > 0 && !namedScopeWithoutRows) {
+      namedScopeWithoutRows = true;
+      consoleLogger.warn(
+        "[rbac] An API key's scope names permissions but carries no `grants`, so it holds none of them. " +
+          "Pass the `actor` that `nextly.access.checkApiKey` returns, or a plugin route's `ctx.authenticatedScope`."
+      );
+    }
+    return [];
+  }
+  const named = new Set(scope.permissions);
+  return scope.grants.filter(grant => named.has(grant.slug));
 }

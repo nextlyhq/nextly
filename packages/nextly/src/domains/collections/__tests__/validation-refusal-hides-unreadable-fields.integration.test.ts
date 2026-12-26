@@ -33,6 +33,7 @@ import {
   grantTo,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // Integration files share fixed system-table names, so this file keeps its
 // own slugs.
@@ -584,6 +585,11 @@ describe.each(getConfiguredTestDialects())(
             `update-${BANNER}`,
             `publish-${BANNER}`,
           ],
+          grants: grantsNamed([
+            `read-${BANNER}`,
+            `update-${BANNER}`,
+            `publish-${BANNER}`,
+          ]),
         },
       };
 

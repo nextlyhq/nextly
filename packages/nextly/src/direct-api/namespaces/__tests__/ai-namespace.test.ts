@@ -45,6 +45,7 @@ vi.mock("../../../domains/ai/ai-wiring", () => ({
 }));
 
 import { createAINamespace } from "../ai";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 function namespaceOn(defaultConfig: Record<string, unknown>) {
   return createAINamespace({ defaultConfig } as unknown as NextlyContext);
@@ -54,6 +55,7 @@ function namespaceOn(defaultConfig: Record<string, unknown>) {
 const KEY_SCOPE = {
   actorType: "apiKey" as const,
   permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
   roles: [],
 };
 
@@ -63,7 +65,7 @@ const KEY_SCOPE = {
  * from.
  */
 const KEY_9_SCOPE = apiKeyScopeFrom({
-  permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
   roles: [],
   keyHoldsSuperAdmin: false,
   apiKeyId: "key-9",
@@ -108,6 +110,7 @@ describe("who a nextly.ai call is judged as", () => {
       userId: "owner",
       authMethod: "api-key",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
     });
   });
 
@@ -153,6 +156,7 @@ describe("who a nextly.ai call is judged as", () => {
     expect(caller).toMatchObject({
       authMethod: "api-key",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
       claims: { tenant: "acme" },
     });
   });
@@ -290,6 +294,7 @@ describe("a nextly.ai run made for an API key", () => {
         authMethod: "api-key",
         apiKeyId: "key-9",
         permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
       });
       expect(seen.asked).toEqual([
         ["confirmCaller", keyed],

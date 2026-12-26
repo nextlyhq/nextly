@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type { GrantedPermission } from "../../../../auth/authenticated-scope";
 import { apiKeyViewer, type ApiKeyMeta } from "../api-key-service";
 
 const KEY = {
@@ -38,5 +39,24 @@ describe("apiKeyViewer, for an API key caller", () => {
     });
 
     expect(see(KEY).owner).toBeNull();
+  });
+
+  it("asks whether the key may read users by the permission rows it carries", async () => {
+    const seenWith = async (grant: GrantedPermission) => {
+      const see = await apiKeyViewer({
+        userId: "admin-1",
+        authMethod: "api-key",
+        permissions: [grant.slug],
+        grants: [grant],
+      });
+      return see(KEY).owner;
+    };
+
+    await expect(
+      seenWith({ slug: "see-staff", action: "read", resource: "users" })
+    ).resolves.toEqual(KEY.owner);
+    await expect(
+      seenWith({ slug: "read-users", action: "export", resource: "reports" })
+    ).resolves.toBeNull();
   });
 });

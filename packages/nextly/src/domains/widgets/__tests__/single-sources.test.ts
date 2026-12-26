@@ -30,6 +30,7 @@ import { validateWidgetQuery } from "../query";
 import { isKeptOffDashboard } from "../kept-off-dashboard";
 import { refreshSingleSources } from "../single-sources";
 import { clearSources, getSource, listSources } from "../sources";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const caller = { user: { id: "user-1", roles: ["editor"] } };
 
@@ -158,7 +159,11 @@ describe("what a single executes", () => {
   });
 
   it("hands an API key's own scope to the read, the way a collection read does", async () => {
-    const scope = { actorType: "apiKey", permissions: ["read-site-settings"] };
+    const scope = {
+      actorType: "apiKey",
+      permissions: ["read-site-settings"],
+      grants: grantsNamed(["read-site-settings"]),
+    };
     const q = validateWidgetQuery({
       source: "single:site-settings",
       op: "list",

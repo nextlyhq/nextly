@@ -41,6 +41,7 @@ import type { CollectionEntryService } from "../../../../services/collections/co
 import type { CollectionsHandler } from "../../../../services/collections-handler";
 import { discardWorkingDraft } from "../../../versions/discard-working-draft";
 import { VersionsRepository } from "../../../versions/versions-repository";
+import { grantsNamed } from "../../../../auth/__tests__/helpers/grants-named";
 
 const TRANSLATED = "partposts";
 const UNTRANSLATED = "partnotes";
@@ -591,6 +592,11 @@ describe.each(getConfiguredTestDialects())(
             actorType: "apiKey",
             permissions: ["read", "update", "publish"].map(
               action => `${action}-${FIELD_GUARDED}`
+            ),
+            grants: grantsNamed(
+              ["read", "update", "publish"].map(
+                action => `${action}-${FIELD_GUARDED}`
+              )
             ),
           },
           data: { _overwrite: true },

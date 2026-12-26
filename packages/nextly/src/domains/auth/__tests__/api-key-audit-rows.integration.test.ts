@@ -37,6 +37,7 @@ import {
 } from "../../audit/__tests__/security-rows-fixture";
 import { apiKeyPermissionSlugsFor } from "../api-key-policy";
 import type { ApiKeyService } from "../services/api-key-service";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const KEY_KINDS = [
   "api-key-created",
@@ -581,6 +582,11 @@ describe.each(getConfiguredTestDialects())(
           permissions: (["create", "update", "delete"] as const).flatMap(
             operation => apiKeyPermissionSlugsFor(operation)
           ),
+          grants: grantsNamed(
+            (["create", "update", "delete"] as const).flatMap(operation =>
+              apiKeyPermissionSlugsFor(operation)
+            )
+          ),
         },
         overrideAccess: false,
       };
@@ -663,6 +669,7 @@ describe.each(getConfiguredTestDialects())(
         actor: {
           actorType: "apiKey",
           permissions: apiKeyPermissionSlugsFor("update"),
+          grants: grantsNamed(apiKeyPermissionSlugsFor("update")),
         },
       }).update({
         id: made.doc.id,

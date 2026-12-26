@@ -46,6 +46,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../test-nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const PDF = pdfDocument("plugin");
 
@@ -453,10 +454,12 @@ describe.each(getConfiguredTestDialects())(
         const broad = {
           actorType: "apiKey" as const,
           permissions: ["read-media", "create-media", "delete-media"],
+          grants: grantsNamed(["read-media", "create-media", "delete-media"]),
         };
         const narrow = {
           actorType: "apiKey" as const,
           permissions: ["read-media", "create-media"],
+          grants: grantsNamed(["read-media", "create-media"]),
         };
         let seen: readonly string[] | undefined;
         const handler = () => {

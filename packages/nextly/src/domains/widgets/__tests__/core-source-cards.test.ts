@@ -36,6 +36,7 @@ import {
 import { clearSystemResolvers, registerSystemSource } from "../system-sources";
 
 import { loadCard } from "./core-card-load";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** What each stood-in source was asked, and by whom. */
 const asked: { query: WidgetQuery; caller: ReadCaller }[] = [];
@@ -96,7 +97,11 @@ afterEach(() => {
 /** An API key's caller: judged by its own grant, never by the person who made it. */
 const KEY: ReadCaller = {
   user: { id: "u1" },
-  authenticatedScope: { actorType: "apiKey", permissions: ["read-posts"] },
+  authenticatedScope: {
+    actorType: "apiKey",
+    permissions: ["read-posts"],
+    grants: grantsNamed(["read-posts"]),
+  },
 };
 
 /** A card five rows tall at the medium tier. */

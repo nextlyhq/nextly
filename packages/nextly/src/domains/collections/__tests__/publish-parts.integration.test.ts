@@ -30,6 +30,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 type Doc = Record<string, unknown>;
 
@@ -1751,7 +1752,11 @@ describeEachDialect("publishing the chosen parts of an entry", dialect => {
         entryId: id,
         user: { id: owner, email: "owner@example.test", roles: [] },
         overrideAccess: false,
-        authenticatedScope: { actorType: "apiKey", permissions },
+        authenticatedScope: {
+          actorType: "apiKey",
+          permissions,
+          grants: grantsNamed(permissions),
+        },
         data: { _overwrite: true },
       },
       { direction: "publish", locales: ["es"], describe: true }

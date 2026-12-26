@@ -33,11 +33,13 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** A key that may only read notes: narrower than any owner. */
 const KEY: AuthenticatedScope = Object.freeze({
   actorType: "apiKey",
   permissions: ["read-notes"],
+  grants: grantsNamed(["read-notes"]),
 });
 
 let current: TestNextly | undefined;

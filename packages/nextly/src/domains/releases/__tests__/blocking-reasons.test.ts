@@ -16,6 +16,7 @@ import type { ReleaseState } from "../../../schemas/releases/types";
 import { ReleasesService } from "../services/releases-service";
 import type { ReleasesServiceDeps } from "../services/releases-service";
 import { READY_CHECKS } from "./helpers/ready-checks";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const ACTOR = { userId: "u1" };
 
@@ -415,6 +416,7 @@ describe("what authority rescheduling actually costs", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions,
+        grants: grantsNamed(permissions),
       },
       // The key's own id, which a schedule records it by.
       apiKeyId: "k1",

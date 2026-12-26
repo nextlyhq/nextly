@@ -42,6 +42,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../test-nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 /** A collection whose drafts autosave. */
 const NOTES = "plugin_history_notes";
@@ -387,6 +388,7 @@ describe.each(getConfiguredTestDialects())(
           authenticatedScope: {
             actorType: "apiKey",
             permissions: [`read-${NOTES}`, `update-${NOTES}`],
+            grants: grantsNamed([`read-${NOTES}`, `update-${NOTES}`]),
           },
         });
         expect((await versions.get(ref, 1, { as: "system" })).label).toBe(
@@ -551,6 +553,7 @@ describe.each(getConfiguredTestDialects())(
               authenticatedScope: {
                 actorType: "apiKey",
                 permissions: [`read-${NOTES}`, `update-${NOTES}`],
+                grants: grantsNamed([`read-${NOTES}`, `update-${NOTES}`]),
               },
             },
             { _overwrite: true }
@@ -621,6 +624,7 @@ describe.each(getConfiguredTestDialects())(
               authenticatedScope: {
                 actorType: "apiKey",
                 permissions: [`read-${NOTES}`, `update-${NOTES}`],
+                grants: grantsNamed([`read-${NOTES}`, `update-${NOTES}`]),
               },
             }
           )

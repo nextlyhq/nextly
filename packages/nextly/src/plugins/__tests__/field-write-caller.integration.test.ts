@@ -27,6 +27,7 @@ import {
 } from "../test-nextly";
 
 import { describeEachDialect } from "./helpers/dialect-matrix";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 // Suite-local slugs: integration files share fixed system-table names.
 const PAGES = "fwcaller_pages";
@@ -159,6 +160,7 @@ describeEachDialect("the caller a field validator is told", dialect => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: [`create-${PAGES}`],
+          grants: grantsNamed([`create-${PAGES}`]),
         },
       })
     ).toMatchObject({ kind: "apiKey", may: false });
@@ -169,6 +171,7 @@ describeEachDialect("the caller a field validator is told", dialect => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: [`create-${PAGES}`, `${ACTION}-${RESOURCE}`],
+          grants: grantsNamed([`create-${PAGES}`, `${ACTION}-${RESOURCE}`]),
         },
       })
     ).toMatchObject({ kind: "apiKey", may: true });
@@ -224,6 +227,7 @@ describeEachDialect("the caller a field validator is told", dialect => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: [`create-${PAGES}`],
+        grants: grantsNamed([`create-${PAGES}`]),
       },
     });
     expect(inInstance()).toEqual({

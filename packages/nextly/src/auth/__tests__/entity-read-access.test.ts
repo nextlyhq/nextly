@@ -112,14 +112,25 @@ describe("canReadEntity — API key callers", () => {
     checkAccessSpy.mockResolvedValue({ allowed: true });
   });
 
-  it("refuses a key whose row holds the read under a slug of its own", async () => {
-    // Judged on its stored slug as before: `read-posts` is not in the scope,
-    // though the row's action and resource name the read.
+  it("admits a key whose row holds the read under a slug of its own", async () => {
+    // Judged by the row's action and resource, as a person is.
     const key: ReadAccessCaller = {
       userId: "owner-1",
       authMethod: "api-key",
       permissions: ["view-posts"],
       grants: [{ slug: "view-posts", action: "read", resource: "posts" }],
+      roles: ["editor"],
+    };
+
+    await expect(canReadEntity("posts", key)).resolves.toBe(true);
+  });
+
+  it("refuses a key that holds another permission", async () => {
+    const key: ReadAccessCaller = {
+      userId: "owner-1",
+      authMethod: "api-key",
+      permissions: ["read-posts"],
+      grants: [{ slug: "read-posts", action: "export", resource: "reports" }],
       roles: ["editor"],
     };
 
@@ -192,8 +203,7 @@ describe("canReadEntity — API key callers", () => {
     await expect(canReadEntity("posts", apiKey(["read-posts"]))).resolves.toBe(
       true
     );
-    // The role screen's spelling, the same slug the coarse check compared,
-    // and no other.
+    // The role screen's spelling, and no other.
     expect(read).toHaveBeenCalledWith(
       expect.objectContaining({
         permissions: ["read-posts"],
@@ -229,9 +239,8 @@ describe("canReadEntity — API key callers", () => {
 
 describe("readAccessCaller", () => {
   it("carries the key's rows beside the stored slugs they name", () => {
-    // One scope: the stored slugs for coarse checks and the rows behind them,
-    // from which a rule's list is built. A caller that dropped the rows would
-    // hand a rule less than the direct api-key gate does.
+    // The rows are what the key holds, and what a rule's list is built from: a
+    // caller that dropped them would hold nothing.
     const scope = apiKeyScope(
       [
         { slug: "read-posts", action: "read", resource: "posts" },

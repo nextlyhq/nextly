@@ -44,6 +44,7 @@ import type { BeforeOperationArgs } from "@nextly/hooks/types";
 import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
 
 import { holdsGrant } from "../../../auth/access/gate-adapters";
+import { keyHoldsPermission } from "../../../auth/access/key-permission";
 import {
   actorForVisitor,
   userHoldsPermission,
@@ -57,10 +58,7 @@ import {
   writeAsNamedLanguagesFor,
   writeLanguagesFor,
 } from "../../../auth/access/rule-language";
-import {
-  type AuthenticatedScope,
-  scopeHoldsSuperAdmin,
-} from "../../../auth/authenticated-scope";
+import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import {
   effectiveCallerScope,
   runWithCallerScope,
@@ -143,7 +141,6 @@ import {
   bumpSchemaVersion,
   servedSchemaVersion,
 } from "../../../route-handler/schema-version";
-import { permissionSlug } from "../../../schemas/_zod/rbac";
 import { VERSIONS_TABLE } from "../../../schemas/versions/types";
 import type { ResolvedVersionsConfig } from "../../../schemas/versions/types";
 import type { CollectionFileManager } from "../../../services/collection-file-manager";
@@ -24733,14 +24730,8 @@ export class CollectionMutationService extends BaseService {
     // The scope the gate itself judges by: the one named, else the one the
     // calling request authenticated, so a key's own grant answers for it.
     const scope = effectiveCallerScope(gate.authenticatedScope);
-    if (scope?.actorType === "apiKey") {
-      return (
-        scopeHoldsSuperAdmin(scope) ||
-        scope.permissions.includes(
-          permissionSlug("delete", gate.collectionName)
-        )
-      );
-    }
+    const byKey = keyHoldsPermission(scope, "delete", gate.collectionName);
+    if (byKey !== null) return byKey;
     if (gate.user) {
       return userHoldsPermission(
         gate.user.id,

@@ -40,6 +40,7 @@ import {
   resetCallerAccess,
 } from "./collection-test-helpers";
 import { loadDialectTables } from "../../../database/dialect-tables";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // The postgresql tables this file reads; the unit setup loads only
 // the run's own dialect, as an app's adapter would.
@@ -556,6 +557,7 @@ describe("CollectionEntryService — Query Contracts", () => {
       const authenticatedScope = {
         actorType: "apiKey" as const,
         permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
       };
 
       await service.listEntries({

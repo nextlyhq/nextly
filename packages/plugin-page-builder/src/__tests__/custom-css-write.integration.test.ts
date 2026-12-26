@@ -24,6 +24,7 @@ import { customCssPolicy } from "../site-code/css-check";
 import { DOCUMENT_CSS_SAVED_AUDIT } from "../site-code/page-code-audit";
 
 import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+import { keyScope } from "./key-scope";
 
 const SITE_CSS = ".site-mark { color: olive; }";
 const PAGE_CSS = "h1 { color: rebeccapurple; }";
@@ -320,10 +321,10 @@ describe.each(getConfiguredTestDialects())(
           collectionName: "pages",
           entryId: id,
           userId: manager,
-          authenticatedScope: {
-            actorType: "apiKey",
-            permissions: [...EDIT_PAGES, "manage-page-builder-site"],
-          },
+          authenticatedScope: keyScope([
+            ...EDIT_PAGES,
+            "manage-page-builder-site",
+          ]),
         },
         {
           content: page([block("t1", { customCss: OTHER_CSS })]),

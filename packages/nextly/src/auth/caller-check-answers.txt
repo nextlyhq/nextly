@@ -269,29 +269,29 @@ service none key-partial
   holds(manage):false
   holds():false
 service none key-slugs-only
-  can(create,posts):true
-  can(read,posts):true
-  can(update,posts):true
-  can(delete,posts):true
-  can(publish,posts):true
-  can(unpublish,posts):true
+  can(create,posts):false
+  can(read,posts):false
+  can(update,posts):false
+  can(delete,posts):false
+  can(publish,posts):false
+  can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -331,7 +331,7 @@ service none key-made-by-super-admin
 service none key-custom-slugs
   can(create,posts):false
   can(read,posts):true
-  can(update,posts):false
+  can(update,posts):true
   can(delete,posts):false
   can(publish,posts):false
   can(unpublish,posts):false
@@ -339,22 +339,22 @@ service none key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -659,29 +659,29 @@ service true key-partial
   holds(manage):false
   holds():false
 service true key-slugs-only
-  can(create,posts):true
-  can(read,posts):true
-  can(update,posts):true
-  can(delete,posts):true
-  can(publish,posts):true
-  can(unpublish,posts):true
+  can(create,posts):false
+  can(read,posts):false
+  can(update,posts):false
+  can(delete,posts):false
+  can(publish,posts):false
+  can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -721,7 +721,7 @@ service true key-made-by-super-admin
 service true key-custom-slugs
   can(create,posts):false
   can(read,posts):true
-  can(update,posts):false
+  can(update,posts):true
   can(delete,posts):false
   can(publish,posts):false
   can(unpublish,posts):false
@@ -729,22 +729,22 @@ service true key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -1056,22 +1056,22 @@ service false key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -1119,22 +1119,22 @@ service false key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -1439,29 +1439,29 @@ service returns-true key-partial
   holds(manage):false
   holds():false
 service returns-true key-slugs-only
-  can(create,posts):true
-  can(read,posts):true
-  can(update,posts):true
-  can(delete,posts):true
-  can(publish,posts):true
-  can(unpublish,posts):true
+  can(create,posts):false
+  can(read,posts):false
+  can(update,posts):false
+  can(delete,posts):false
+  can(publish,posts):false
+  can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -1501,7 +1501,7 @@ service returns-true key-made-by-super-admin
 service returns-true key-custom-slugs
   can(create,posts):false
   can(read,posts):true
-  can(update,posts):false
+  can(update,posts):true
   can(delete,posts):false
   can(publish,posts):false
   can(unpublish,posts):false
@@ -1509,22 +1509,22 @@ service returns-true key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -1836,22 +1836,22 @@ service returns-false key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -1899,22 +1899,22 @@ service returns-false key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -2226,22 +2226,22 @@ service returns-null key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -2289,22 +2289,22 @@ service returns-null key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -2616,22 +2616,22 @@ service returns-undefined key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -2679,22 +2679,22 @@ service returns-undefined key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -3006,22 +3006,22 @@ service returns-truthy key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -3069,22 +3069,22 @@ service returns-truthy key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -3396,22 +3396,22 @@ service throws key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -3459,22 +3459,22 @@ service throws key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -3779,29 +3779,29 @@ service role-name key-partial
   holds(manage):false
   holds():false
 service role-name key-slugs-only
-  can(create,posts):true
-  can(read,posts):true
-  can(update,posts):true
-  can(delete,posts):true
-  can(publish,posts):true
-  can(unpublish,posts):true
+  can(create,posts):false
+  can(read,posts):false
+  can(update,posts):false
+  can(delete,posts):false
+  can(publish,posts):false
+  can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -3841,7 +3841,7 @@ service role-name key-made-by-super-admin
 service role-name key-custom-slugs
   can(create,posts):false
   can(read,posts):true
-  can(update,posts):false
+  can(update,posts):true
   can(delete,posts):false
   can(publish,posts):false
   can(unpublish,posts):false
@@ -3849,22 +3849,22 @@ service role-name key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -4176,22 +4176,22 @@ service returns-filter key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -4239,22 +4239,22 @@ service returns-filter key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -4566,22 +4566,22 @@ service permission-spelling key-slugs-only
   can(publish,posts):false
   can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -4629,22 +4629,22 @@ service permission-spelling key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false
@@ -4949,29 +4949,29 @@ no-service none key-partial
   holds(manage):false
   holds():false
 no-service none key-slugs-only
-  can(create,posts):true
-  can(read,posts):true
-  can(update,posts):true
-  can(delete,posts):true
-  can(publish,posts):true
-  can(unpublish,posts):true
+  can(create,posts):false
+  can(read,posts):false
+  can(update,posts):false
+  can(delete,posts):false
+  can(publish,posts):false
+  can(unpublish,posts):false
   can(export,posts):false
-  can(read,settings):true
+  can(read,settings):false
   can(manage,settings):false
   can(read,media):false
   can(update,email-providers):false
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
-  holds(create-posts):true
-  holds(read-posts):true
-  holds(update-posts):true
-  holds(delete-posts):true
-  holds(publish-posts):true
-  holds(unpublish-posts):true
+  holds(create-posts):false
+  holds(read-posts):false
+  holds(update-posts):false
+  holds(delete-posts):false
+  holds(publish-posts):false
+  holds(unpublish-posts):false
   holds(export-posts):false
   holds(edit-posts):false
-  holds(read-settings):true
+  holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
   holds(update-email-providers):false
@@ -5011,7 +5011,7 @@ no-service none key-made-by-super-admin
 no-service none key-custom-slugs
   can(create,posts):false
   can(read,posts):true
-  can(update,posts):false
+  can(update,posts):true
   can(delete,posts):false
   can(publish,posts):false
   can(unpublish,posts):false
@@ -5019,22 +5019,22 @@ no-service none key-custom-slugs
   can(read,settings):false
   can(manage,settings):false
   can(read,media):false
-  can(update,email-providers):false
+  can(update,email-providers):true
   can(manage,email-providers):false
   can(manage,):false
   can(,posts):false
   holds(create-posts):false
   holds(read-posts):true
-  holds(update-posts):false
+  holds(update-posts):true
   holds(delete-posts):false
   holds(publish-posts):false
   holds(unpublish-posts):false
   holds(export-posts):false
-  holds(edit-posts):true
+  holds(edit-posts):false
   holds(read-settings):false
   holds(manage-settings):false
   holds(read-media):false
-  holds(update-email-providers):false
+  holds(update-email-providers):true
   holds(manage-email-providers):false
   holds(manage):false
   holds():false

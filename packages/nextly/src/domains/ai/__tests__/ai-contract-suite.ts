@@ -33,6 +33,7 @@ import {
   type AITaskRef,
 } from "../ai-contract";
 import { recordAITasks } from "../ai-task-list";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** The permissions the stub provider declares, as the AI package will. */
 const DECLARED = {
@@ -485,6 +486,7 @@ export function describeAIContract(dialect: TestDialect): void {
           const keyScope = {
             actorType: "apiKey" as const,
             permissions: ["read-posts"],
+            grants: grantsNamed(["read-posts"]),
             roles: [],
           };
           // A run with a key scope names its key, so one naming none is
