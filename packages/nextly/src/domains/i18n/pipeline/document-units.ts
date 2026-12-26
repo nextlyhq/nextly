@@ -12,6 +12,7 @@
  */
 
 import { isPlainObject } from "../../../shared/lib/plain-copy";
+import { isBlank } from "../blank-value";
 import {
   TRANSLATION_OVERVIEW_KEY,
   type LocaleTranslationMeta,
@@ -124,7 +125,11 @@ function shownToReaders(
   return (standing.status ?? "published") === "published";
 }
 
-/** Where a text's value in one language came from: the text's own record, else its field's. */
+/**
+ * Where a text's value in one language came from: the text's own record, else its field's. The
+ * field's speaks for a text made before texts had records of their own, never for one the language
+ * holds no value of: that one is missing, not out of date.
+ */
 function provenanceOf(
   live: DocumentRow,
   locale: string,
@@ -132,8 +137,21 @@ function provenanceOf(
 ): Partial<Pick<FieldProvenance, "origin" | "outOfDate">> | undefined {
   const field = own(standingOf(live, locale)?.fields, unitField(address));
   const recorded =
-    own(own(field, "texts"), unitProvenancePath(address)) ?? field;
+    own(own(field, "texts"), unitProvenancePath(address)) ??
+    (textMissing(live, locale, address) ? undefined : field);
   return isPlainObject(recorded) ? recorded : undefined;
+}
+
+/** Whether a text inside a field is known to have no live value in one language. */
+function textMissing(
+  live: DocumentRow,
+  locale: string,
+  address: UnitAddress
+): boolean {
+  // A field that is the text itself has the one record, its own.
+  if (address.length === 1) return false;
+  const { readable, value } = liveText(live, locale, address);
+  return readable && isBlank(value);
 }
 
 /** A text's own live value in one language: nothing where the caller may not read it. */

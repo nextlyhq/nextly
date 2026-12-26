@@ -26,6 +26,7 @@ const { state } = vi.hoisted(() => ({
     granted: [] as string[],
     documents: [] as PickerDocument[],
     singlesUnfiltered: false,
+    unread: [] as string[],
     /** What the picker last asked its sources for. */
     filters: null as unknown,
   },
@@ -38,7 +39,7 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
 }));
 
 vi.mock("../useAddDocumentsSources", () => ({
-  useAddDocumentsSources: (filters: unknown) => {
+  useAddDocumentsSources: (filters: { scope: unknown }) => {
     state.filters = filters;
     return {
       scopes: [
@@ -46,8 +47,10 @@ vi.mock("../useAddDocumentsSources", () => ({
         { kind: "collection", slug: "pages", label: "Pages" },
         { kind: "single", slug: "homepage", label: "Homepage" },
       ],
+      scope: filters.scope,
       documents: state.documents,
       truncated: [],
+      unread: state.unread,
       singlesUnfiltered: state.singlesUnfiltered,
       isPending: false,
       isError: false,
@@ -156,6 +159,7 @@ beforeEach(() => {
     "unpublish-pages",
   ];
   state.singlesUnfiltered = false;
+  state.unread = [];
   state.documents = [
     doc("posts", "p1", "First post"),
     doc("posts", "p2", "Second post"),
@@ -409,6 +413,22 @@ describe("Singles under Has unpublished changes", () => {
     expect(
       screen.queryByText(/doesn't apply to Singles/)
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("a collection that could not be read", () => {
+  it("is named below the documents that were", () => {
+    state.unread = ["Pages", "Homepage"];
+    open();
+    expect(screen.getByRole("list", { name: "Documents" })).toBeInTheDocument();
+    expect(
+      screen.getByText("Documents from Pages, Homepage couldn't be loaded.")
+    ).toBeInTheDocument();
+  });
+
+  it("goes unsaid where there is none", () => {
+    open();
+    expect(screen.queryByText(/couldn't be loaded/)).not.toBeInTheDocument();
   });
 });
 
