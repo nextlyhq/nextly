@@ -72,6 +72,7 @@ import {
   isGeneratedText,
   runFileHistories,
 } from "../../../domains/schema/ownership/going-indexes";
+import { judgeIndexDrops } from "../../../domains/schema/ownership/index-drop-targets";
 import { withoutRecordedPluginElements } from "../../../domains/schema/ownership/recorded-drift";
 import {
   readingOthersElements,
@@ -481,20 +482,22 @@ export async function runFileMigrations(args: {
   // index, foreign key or check on a column one drops, anything on a table one drops
   // (`removed-elements.ts`). Every file is judged before the first runs, each as the files before
   // it leave the database, so a refused file leaves none of them applied.
-  // On SQLite, what the history says of each file decides whether it drops a going index first.
-  const histories =
-    dialect === "sqlite"
-      ? await runFileHistories(all, plan.runs, name =>
-          loadTargetSnapshot(metaDir, name)
-        )
-      : undefined;
+  // What the history says of each file: on SQLite it decides whether the file drops a going index
+  // first, and on every database which indexes it drops by a name the history does not record.
+  const histories = await runFileHistories(
+    all,
+    plan.runs,
+    name => loadTargetSnapshot(metaDir, name),
+    dialect,
+    m => splitSqlStatements(m.upSql, dialect, m)
+  );
   await refuseRunRemovingOthersElements({
     files: all
       .filter(m => plan.runs.has(m))
       .map(m => ({
         name: m.name,
         statements: splitSqlStatements(m.upSql, dialect, m),
-        history: histories?.get(m),
+        history: histories.get(m),
       })),
     db,
     dialect,
@@ -506,6 +509,18 @@ export async function runFileMigrations(args: {
       rows: fileOwnerRows,
     }),
   });
+
+  // Each of those drops reaches only the index it was written for, on this database: every file is
+  // looked up before the first runs, and what goes is named (`index-drop-targets.ts`).
+  for (const m of all.filter(each => plan.runs.has(each))) {
+    const entity = `Migration ${m.name}.sql`;
+    const drops = histories.get(m)?.drops ?? [];
+    const judged = await readingOthersElements(entity, () =>
+      judgeIndexDrops({ db, dialect, entity, drops })
+    );
+    if (judged.refusal !== undefined) throw judged.refusal;
+    for (const notice of judged.notices) logger.warn(`${entity} ${notice}.`);
+  }
 
   // The last file this run applied, which a run that lost the schema lock names, so the operator
   // knows where the database stands.
@@ -725,7 +740,8 @@ export async function runFileMigrations(args: {
       // stand part-way, so a lost lock names it; a refusal before then left it untouched.
       const executeFileSql: typeof executeSql = (sqlText, unit, after) => {
         if (m.transaction === false || dialect === "mysql") running = filename;
-        return executeSql(sqlText, { ...unit, retirements }, after);
+        const indexDrops = histories.get(m)?.drops;
+        return executeSql(sqlText, { ...unit, retirements, indexDrops }, after);
       };
       if (!target || sides === undefined) {
         // No paired snapshot: run verbatim + record. A hand-written file is said to have no
