@@ -37,6 +37,7 @@ import {
 } from "../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../routeHandler";
 import { Nextly } from "../nextly";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 /** The origin the test requests are addressed to, which is the app's own. */
 const OWN_ORIGIN = "http://localhost";
@@ -567,7 +568,11 @@ describe.each(getConfiguredTestDialects())(
           new Nextly({
             overrideAccess: false,
             user: { id: lackerId },
-            actor: { actorType: "apiKey", permissions },
+            actor: {
+              actorType: "apiKey",
+              permissions,
+              grants: grantsNamed(permissions),
+            },
           });
 
         const without = keyed([]);

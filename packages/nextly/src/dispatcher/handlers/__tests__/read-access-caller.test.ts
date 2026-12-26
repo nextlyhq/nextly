@@ -42,10 +42,9 @@ describe("the dispatcher's read-access caller", () => {
     expect(caller.roles).toEqual(["editor"]);
   });
 
-  it("carries the stored slugs for the coarse check, with the rows a rule's list is built from", () => {
-    // The coarse `read-{slug}` check compares the stored slugs; a rule is
-    // handed them too, and, for one release, each row's earlier spelling,
-    // which only the rows can give.
+  it("carries the permission rows the key holds, and their stored slugs", () => {
+    // The rows are what the key is judged on, by action and resource; a rule
+    // is handed their slugs.
     const caller = asCaller(
       key,
       () => readAccessCallerForDispatch(user),

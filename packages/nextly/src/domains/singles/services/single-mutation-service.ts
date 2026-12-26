@@ -509,6 +509,10 @@ import {
   VersionsRepository,
   type VersionRef,
 } from "../../versions/versions-repository";
+import {
+  keepsWaitingChangeOffline,
+  leavesChangesWaiting,
+} from "../../versions/waiting-change-offline";
 import { workingDraftLocale } from "../../versions/working-draft-locale";
 import { expandComponentFields } from "../../webhooks/expand-component-fields";
 import {
@@ -5663,8 +5667,16 @@ export class SingleMutationService extends BaseService {
           // collection path states: a draft save serialises on this same row,
           // so a check that ran before the transaction can be overtaken by
           // one that commits first, and the release would proceed over work
-          // it never saw.
-          if (sweepAllLocales) {
+          // it never saw. A take-down that leaves every change waiting decides
+          // nothing about one.
+          if (
+            sweepAllLocales &&
+            !leavesChangesWaiting(
+              "single",
+              slug,
+              (updatePayload as Record<string, unknown>).status
+            )
+          ) {
             const heldBy = await this.languagesHoldingDrafts(
               new VersionsRepository(tx),
               singleMeta,
@@ -6047,7 +6059,8 @@ export class SingleMutationService extends BaseService {
             // A language that holds a working draft already keeps the saves that do not publish
             // it in that draft, its translated values too.
             continuesHeldDraft:
-              singleMeta.localized === true &&
+              (singleMeta.localized === true ||
+                keepsWaitingChangeOffline("single", slug)) &&
               !takesLanguageDown &&
               !takesEveryLanguageDown &&
               namedSingleStatus !== "published" &&

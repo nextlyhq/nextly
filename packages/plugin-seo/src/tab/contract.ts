@@ -37,10 +37,20 @@ export interface TabStructuredData {
     message: string;
     /**
      * Where it is fixed: the page's content, the mapping, the route, the
-     * settings, or saving or publishing the page, for one of the entry's own
-     * dates.
+     * page's field (`field`, no visitor may read it), the entry the page
+     * links to (`access`, no visitor may read it), asking again (`retry`,
+     * reading that entry failed), the settings, or saving or
+     * publishing the page, for one of the entry's own dates.
      */
-    fix: "content" | "mapping" | "route" | "settings" | "save";
+    fix:
+      | "content"
+      | "mapping"
+      | "route"
+      | "field"
+      | "access"
+      | "retry"
+      | "settings"
+      | "save";
     /** The page's field the detail is read from, and what it is called. */
     field?: { name: string; label: string };
   }[];

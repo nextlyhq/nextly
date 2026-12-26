@@ -3,9 +3,9 @@
  *
  * A language other than the default keeps its status on its own row, and a collection that keeps
  * drafts may hold a change in it beside what is live. A save that names a status there moves the
- * language to it and folds the change into the language's row, as one of the default language does:
- * a publish puts the change live with it, and taking the language offline puts it in front of
- * nobody and keeps it, so an edit made after it is made on it.
+ * language to it, as one of the default language does: a publish puts the change live with it, and
+ * taking the language offline leaves the change waiting, in front of nobody, so an edit made after
+ * it is made on it.
  *
  * The plausible broken implementation folds the held change into the save and writes the language's
  * row from the two, which lost the status: it is neither in the change nor, once moved to the
@@ -238,8 +238,8 @@ describeEachDialect("a status saved in a held language", dialect => {
   const PUBLISH = { status: "published" };
   const HELD = { body: "Retenido" };
 
-  // Broken by taking the language's status from the held change, by dropping the change, and by
-  // recording a publish of the document, which the fold is in the default language.
+  // Broken by taking the language's status from the held change, by dropping the change, by writing
+  // it to the language's row, and by recording a publish of the document.
   it.each([
     ["trusted code", () => Promise.resolve(TRUSTED)],
     ["a person who may", whoMayEverything],
@@ -256,9 +256,10 @@ describeEachDialect("a status saved in a held language", dialect => {
       expect((await save(id, who, OFFLINE)).success).toBe(true);
     });
 
-    expect(await row(id)).toMatchObject({ status: "draft", body: "Retenido" });
-    expect(await served(id)).not.toContain("Retenido");
-    expect(await held(id)).toEqual([]);
+    expect(await row(id)).toMatchObject({ status: "draft", body: "Vivo" });
+    expect(await served(plain)).toEqual([]);
+    expect(await served(id)).toEqual([]);
+    expect(await held(id)).toEqual(["es"]);
     // Recorded as the same save over nothing held is.
     expect(await lastVersion(id)).toBe(await lastVersion(plain));
     expect(await lastVersion(id)).toBe("draft");
@@ -268,10 +269,12 @@ describeEachDialect("a status saved in a held language", dialect => {
     expect(await moves(id)).toEqual(await moves(plain));
     expect((await moves(id))[0]).toMatchObject({ kind: "unpublished" });
 
-    // Nothing is left to come back over an edit made from here.
+    // An edit made from here is made on the waiting change, which the publish then puts live.
     await save(id, who, { body: "Nuevo" });
+    expect(await served(id)).toEqual([]);
     await save(id, who, PUBLISH);
     expect(await served(id)).toEqual(["Nuevo"]);
+    expect(await held(id)).toEqual([]);
   });
 
   // Broken by taking the language's status from the held change.

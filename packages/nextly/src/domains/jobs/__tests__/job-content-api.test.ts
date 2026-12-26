@@ -16,6 +16,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { createJobContentApi } from "../job-content-api";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const user = { id: "u1", roles: ["editor"] };
 
@@ -156,8 +157,8 @@ describe("how the source is called", () => {
 describe("the options this client OWNS", () => {
   it("strips EVERY authorization-bearing option, not just the two it sets", async () => {
     // Every authority-bearing option is owned by this client, not just the two
-    // it sets. `actor` is the sharpest: `apiKeyScopeAllows` reads its
-    // `permissions` array as AUTHORITATIVE rather than consulting the bound
+    // it sets. `actor` is the sharpest: the permission rows it
+    // carries decide, rather than the bound
     // user's grants, so a caller supplying one grants itself what it names.
     // The parameter is DECLARED, not inferred. Without it `vi.fn` types
     // `mock.calls` as an empty tuple, so reading `calls[0][0]` is a type
@@ -172,7 +173,11 @@ describe("the options this client OWNS", () => {
 
     await (client.find as (args: unknown) => Promise<unknown>)({
       collection: "posts",
-      actor: { actorType: "apiKey", permissions: ["delete-posts"] },
+      actor: {
+        actorType: "apiKey",
+        permissions: ["delete-posts"],
+        grants: grantsNamed(["delete-posts"]),
+      },
       trusted: () => true,
       enforceFieldAccess: false,
       fieldAccessUser: { id: "somebody-else", roles: ["admin"] },
@@ -217,7 +222,11 @@ describe("the options this client OWNS", () => {
 
     await (client.find as (args: unknown) => Promise<unknown>)({
       collection: "posts",
-      actor: { actorType: "apiKey", permissions: ["delete-posts"] },
+      actor: {
+        actorType: "apiKey",
+        permissions: ["delete-posts"],
+        grants: grantsNamed(["delete-posts"]),
+      },
     });
 
     const sent = find.mock.calls[0]?.[0] as Record<string, unknown>;

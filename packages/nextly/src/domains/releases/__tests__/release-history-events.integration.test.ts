@@ -52,6 +52,7 @@ import {
   scheduleAsItStands,
   lockServerOf,
 } from "./helpers/release-writes";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const DAY = 86_400_000;
 const PAST = new Date("2020-01-01T00:00:00Z");
@@ -1131,6 +1132,7 @@ describe.each(getConfiguredTestDialects())(
           authenticatedScope: {
             actorType: "apiKey",
             permissions: ["publish-content-releases"],
+            grants: grantsNamed(["publish-content-releases"]),
           },
         })
       ).rejects.toMatchObject({ code: "INVALID_INPUT" });

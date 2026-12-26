@@ -67,6 +67,7 @@ import {
   registerVersionsWidgetSource,
   singlesWithPendingChanges,
 } from "../versions-widget-source";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const caller = { user: { id: "user-1", roles: ["editor"] } };
 
@@ -168,6 +169,7 @@ describe("who the numbers are for", () => {
         authenticatedScope: {
           actorType: "apiKey" as const,
           permissions: ["read-posts"],
+          grants: grantsNamed(["read-posts"]),
         },
       }
     );
@@ -176,6 +178,7 @@ describe("who the numbers are for", () => {
       userId: "owner-1",
       authMethod: "api-key",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
       roles: ["super-admin"],
     });
   });

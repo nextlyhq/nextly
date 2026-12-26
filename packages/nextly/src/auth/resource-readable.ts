@@ -13,24 +13,16 @@
 
 import { container } from "../di/container";
 
-import { holdsPermission, isSuperAdmin } from "./access/actor";
-import { storedSlugHolds } from "./access/answering-permissions";
 import { decidePermission } from "./access/decide";
 import { deviate } from "./access/deviations";
 import {
-  actorForKey,
   actorForScope,
   actorForUserFailingClosed,
   actorForVisitor,
   actorForVisitorFailingClosed,
 } from "./access/resolve-actor";
 import { readsSystemResource } from "./access/system-resource-read";
-import {
-  scopeHoldsSuperAdmin,
-  scopeRowsAgree,
-  slugGrants,
-  type AuthenticatedScope,
-} from "./authenticated-scope";
+import type { AuthenticatedScope } from "./authenticated-scope";
 
 /**
  * Whether a caller may read a system resource such as `media` or `users`,
@@ -66,38 +58,11 @@ export async function canReadSystemResource(
     serviceRegistered: container.has("rbacAccessControlService"),
   };
   if (authenticatedScope?.actorType === "apiKey") {
-    const user = { id: userId ?? "" };
-    const rows = scopeRowsAgree(authenticatedScope);
-    const actor = rows
-      ? actorForScope(authenticatedScope, user)
-      : // A scope without rows is compared with the grants its slugs name,
-        // which is what the decision would judge if it could read them.
-        actorForKey({
-          keyId: "",
-          userId: user.id,
-          grants: slugGrants(authenticatedScope.permissions),
-          roles: authenticatedScope.roles ?? [],
-          superAdmin: scopeHoldsSuperAdmin(authenticatedScope),
-        });
-    // A key carrying its maker's super-admin authority reads what a
-    // super-admin's session does.
-    if (isSuperAdmin(actor)) return readsSystemResource(actor, read);
-    // A key holds the read by its stored slug, `read-<resource>`, or the
-    // resource's `manage-` slug where that counts as its read, as at every
-    // gate. The decision reads a grant's action and resource, which agree
-    // with the slug unless the scope carries no rows or the grant was stored
-    // under a slug of its own; then the stored slug answers, as before.
-    const today = storedSlugHolds(
-      authenticatedScope.permissions,
-      "read",
-      resource
+    // A key reads what the permission it holds says, as a person does.
+    return readsSystemResource(
+      actorForScope(authenticatedScope, { id: userId ?? "" }),
+      read
     );
-    if (!rows || today !== holdsPermission(actor, "read", resource)) {
-      return deviate("key-slug-string-match", today, () =>
-        readsSystemResource(actor, read)
-      );
-    }
-    return readsSystemResource(actor, read);
   }
   // A visitor holds the Public role's grants, which reach media alone; ones
   // that could not be read refuse, as a user's failed lookup does below.

@@ -167,6 +167,8 @@ What a Next.js app's routes and server code use: the API route, caching, metadat
 | `PageStructuredDataHints`   | What a route knows for structured data: the kind of page, its name, what it lists and answers | metadata provider plugins                       |
 | `PageListItem`              | One entry a page lists, such as a post on a blog index                                        | metadata provider plugins                       |
 | `PageQuestion`              | One question a page answers, with its answer                                                  | metadata provider plugins                       |
+| `PageRelatedRequest`        | Entries a page's field links to that a resolver's `related` asks core to read, by id          | metadata provider plugins                       |
+| `PageRelatedEntries`        | Those entries as a visitor reads them, handed to `resolve` as `input.related`                 | metadata provider plugins                       |
 | `StructuredDataNode`        | One JSON-LD node of a page's structured data                                                  | metadata provider plugins                       |
 | `StructuredDataValue`       | A JSON value a structured-data node may hold                                                  | metadata provider plugins                       |
 

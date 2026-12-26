@@ -127,21 +127,21 @@ service none key-partial
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
 service none key-slugs-only
-  create-posts:A
-  read-posts:A
-  update-posts:A
-  delete-posts:A
-  publish-posts:A
-  unpublish-posts:A
+  create-posts:403 You can't create posts.
+  read-posts:403 You can't see posts.
+  update-posts:403 You can't edit posts.
+  delete-posts:403 You can't delete posts.
+  publish-posts:403 You can't publish posts.
+  unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service none key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:A
@@ -161,16 +161,16 @@ service none key-made-by-super-admin
 service none key-custom-slugs
   create-posts:403 You can't create posts.
   read-posts:A
-  update-posts:403 You can't edit posts.
+  update-posts:A
   delete-posts:403 You can't delete posts.
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -319,21 +319,21 @@ service true key-partial
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
 service true key-slugs-only
-  create-posts:A
-  read-posts:A
-  update-posts:A
-  delete-posts:A
-  publish-posts:A
-  unpublish-posts:A
+  create-posts:403 You can't create posts.
+  read-posts:403 You can't see posts.
+  update-posts:403 You can't edit posts.
+  delete-posts:403 You can't delete posts.
+  publish-posts:403 You can't publish posts.
+  unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service true key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:A
@@ -353,16 +353,16 @@ service true key-made-by-super-admin
 service true key-custom-slugs
   create-posts:403 You can't create posts.
   read-posts:A
-  update-posts:403 You can't edit posts.
+  update-posts:A
   delete-posts:403 You can't delete posts.
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -518,14 +518,14 @@ service false key-slugs-only
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service false key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:403 You can't see posts.
@@ -552,9 +552,9 @@ service false key-custom-slugs
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -703,21 +703,21 @@ service returns-true key-partial
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
 service returns-true key-slugs-only
-  create-posts:A
-  read-posts:A
-  update-posts:A
-  delete-posts:A
-  publish-posts:A
-  unpublish-posts:A
+  create-posts:403 You can't create posts.
+  read-posts:403 You can't see posts.
+  update-posts:403 You can't edit posts.
+  delete-posts:403 You can't delete posts.
+  publish-posts:403 You can't publish posts.
+  unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service returns-true key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:A
@@ -737,16 +737,16 @@ service returns-true key-made-by-super-admin
 service returns-true key-custom-slugs
   create-posts:403 You can't create posts.
   read-posts:A
-  update-posts:403 You can't edit posts.
+  update-posts:A
   delete-posts:403 You can't delete posts.
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -902,14 +902,14 @@ service returns-false key-slugs-only
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service returns-false key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:403 You can't see posts.
@@ -936,9 +936,9 @@ service returns-false key-custom-slugs
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -1094,14 +1094,14 @@ service returns-null key-slugs-only
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service returns-null key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:403 You can't see posts.
@@ -1128,9 +1128,9 @@ service returns-null key-custom-slugs
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -1286,14 +1286,14 @@ service returns-truthy key-slugs-only
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service returns-truthy key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:403 You can't see posts.
@@ -1320,9 +1320,9 @@ service returns-truthy key-custom-slugs
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -1478,14 +1478,14 @@ service throws key-slugs-only
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service throws key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:403 You can't see posts.
@@ -1512,9 +1512,9 @@ service throws key-custom-slugs
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -1663,21 +1663,21 @@ service role-name key-partial
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
 service role-name key-slugs-only
-  create-posts:A
-  read-posts:A
-  update-posts:A
-  delete-posts:A
-  publish-posts:A
-  unpublish-posts:A
+  create-posts:403 You can't create posts.
+  read-posts:403 You can't see posts.
+  update-posts:403 You can't edit posts.
+  delete-posts:403 You can't delete posts.
+  publish-posts:403 You can't publish posts.
+  unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service role-name key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:403 You can't see posts.
@@ -1697,16 +1697,16 @@ service role-name key-made-by-super-admin
 service role-name key-custom-slugs
   create-posts:403 You can't create posts.
   read-posts:A
-  update-posts:403 You can't edit posts.
+  update-posts:A
   delete-posts:403 You can't delete posts.
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -1862,14 +1862,14 @@ service permission-spelling key-slugs-only
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 service permission-spelling key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:403 You can't see posts.
@@ -1896,9 +1896,9 @@ service permission-spelling key-custom-slugs
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
@@ -2047,21 +2047,21 @@ no-service none key-partial
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.
 no-service none key-slugs-only
-  create-posts:A
-  read-posts:A
-  update-posts:A
-  delete-posts:A
-  publish-posts:A
-  unpublish-posts:A
+  create-posts:403 You can't create posts.
+  read-posts:403 You can't see posts.
+  update-posts:403 You can't edit posts.
+  delete-posts:403 You can't delete posts.
+  publish-posts:403 You can't publish posts.
+  unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
-  read-settings:A
+  read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
   update-email-providers:403 You can't edit email providers.
   manage-:403 You can't do that.
   any(update-email-providers|manage-email-providers):403 You can't edit email providers.
-  any(read-settings|manage-settings):A
-  any(read-posts|update-posts):A
-  any(delete-posts):A
+  any(read-settings|manage-settings):403 You can't see settings.
+  any(read-posts|update-posts):403 You can't see posts.
+  any(delete-posts):403 You can't delete posts.
 no-service none key-made-by-super-admin
   create-posts:403 You can't create posts.
   read-posts:A
@@ -2081,16 +2081,16 @@ no-service none key-made-by-super-admin
 no-service none key-custom-slugs
   create-posts:403 You can't create posts.
   read-posts:A
-  update-posts:403 You can't edit posts.
+  update-posts:A
   delete-posts:403 You can't delete posts.
   publish-posts:403 You can't publish posts.
   unpublish-posts:403 You can't unpublish posts.
   export-posts:403 You can't export posts.
   read-settings:403 You can't see settings.
   manage-settings:403 You can't manage settings.
-  update-email-providers:403 You can't edit email providers.
+  update-email-providers:A
   manage-:403 You can't do that.
-  any(update-email-providers|manage-email-providers):403 You can't edit email providers.
+  any(update-email-providers|manage-email-providers):A
   any(read-settings|manage-settings):403 You can't see settings.
   any(read-posts|update-posts):A
   any(delete-posts):403 You can't delete posts.

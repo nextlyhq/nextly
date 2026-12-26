@@ -11,6 +11,7 @@ import type { AddedReleaseMember } from "@admin/types/releases";
 
 import {
   chipHolds,
+  chipOver,
   documentKey,
   documentState,
   linkedOffer,
@@ -215,6 +216,29 @@ describe("the collection chips", () => {
       false,
       true,
     ]);
+  });
+});
+
+describe("the chip the list is narrowed by", () => {
+  const posts = { kind: "collection", slug: "posts" } as const;
+  const home = { kind: "single", slug: "home" } as const;
+
+  const singles = { kind: "singles" } as const;
+  const all = { kind: "all" } as const;
+
+  it("is the chosen one while anything it holds is there", () => {
+    expect(chipOver(posts, [posts, home], [posts])).toEqual(posts);
+    expect(chipOver(singles, [posts, home], [home])).toEqual(singles);
+  });
+
+  it("is every scope once nothing it holds is there", () => {
+    expect(chipOver(posts, [posts, home], [home])).toEqual(all);
+    expect(chipOver(singles, [posts, home], [posts])).toEqual(all);
+  });
+
+  it("stays the chosen one while what it holds is not listed yet", () => {
+    expect(chipOver(singles, [posts], [posts])).toEqual(singles);
+    expect(chipOver(singles, [], [])).toEqual(singles);
   });
 });
 

@@ -17,6 +17,7 @@ vi.mock("../../../di/container", () => ({
 
 import { DashboardService } from "../dashboard-service";
 import { someResources } from "../readable-resources";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 function makeService() {
   const adapter = {
@@ -96,7 +97,11 @@ describe("recent entries", () => {
 
     await service.getRecentEntries(5, someResources(["posts"]), {
       user: { id: "user-1", roles: ["admin"] },
-      authenticatedScope: { actorType: "apiKey", permissions: ["posts:read"] },
+      authenticatedScope: {
+        actorType: "apiKey",
+        permissions: ["posts:read"],
+        grants: grantsNamed(["posts:read"]),
+      },
     });
 
     // The Direct API's `find` names this option `actor` (it is translated to
@@ -108,6 +113,7 @@ describe("recent entries", () => {
         actor: {
           actorType: "apiKey",
           permissions: ["posts:read"],
+          grants: grantsNamed(["posts:read"]),
         },
       })
     );

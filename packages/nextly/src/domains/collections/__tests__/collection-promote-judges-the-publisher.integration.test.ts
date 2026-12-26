@@ -42,6 +42,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
@@ -1043,6 +1044,7 @@ describe("a collection field rule is judged on the CALLER's own authority", () =
         authenticatedScope: {
           actorType: "apiKey",
           permissions: [`update-${slug}`, "write-secret"],
+          grants: grantsNamed([`update-${slug}`, "write-secret"]),
         },
       } as never,
       { body: "b2", secret: "after", _overwrite: true }

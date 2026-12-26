@@ -38,6 +38,7 @@ vi.mock("../../../auth/entity-read-access", async importOriginal => ({
 
 import { asCaller, keyCaller } from "../../__tests__/request-caller";
 import { discardWorkingDraftForDocument } from "../versions-methods";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const baseParams = {
   collectionName: "posts",
@@ -115,7 +116,11 @@ describe("discardWorkingDraftForDocument — the gate chain", () => {
     await asCaller(
       keyCaller("key-1", { userId: "u1", roles: ["editor"] }),
       () => discardWorkingDraftForDocument(argsFor(baseParams)),
-      { actorType: "apiKey", permissions: ["read-posts", "update-posts"] }
+      {
+        actorType: "apiKey",
+        permissions: ["read-posts", "update-posts"],
+        grants: grantsNamed(["read-posts", "update-posts"]),
+      }
     );
 
     expect(discardSpy).toHaveBeenCalledWith(
@@ -123,6 +128,7 @@ describe("discardWorkingDraftForDocument — the gate chain", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-posts", "update-posts"],
+          grants: grantsNamed(["read-posts", "update-posts"]),
         },
       })
     );

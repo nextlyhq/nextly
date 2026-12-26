@@ -18,7 +18,14 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, defineSingle, text, textarea, upload } from "nextly";
+import {
+  defineCollection,
+  defineSingle,
+  relationship,
+  text,
+  textarea,
+  upload,
+} from "nextly";
 import { date } from "nextly/config";
 import {
   contentPageMetadata,
@@ -134,6 +141,11 @@ async function boot(
           date({ name: "publishedAt" }),
           date({ name: "writtenAt" }),
           text({ name: "author" }),
+          // Read as the author where the text above is empty.
+          relationship({
+            name: "writer",
+            relationTo: ["people", "contributors"],
+          }),
           text({ name: "category" }),
           // The cover structured data reads an article's image from.
           upload({ name: "picture", relationTo: "media" }),
@@ -141,6 +153,17 @@ async function boot(
           textarea({ name: "internal", access: { read: () => false } }),
         ],
         publicAddress: "/blog/{slug}",
+      }),
+      defineCollection({
+        slug: "people",
+        access: open,
+        fields: [text({ name: "name" })],
+      }),
+      // People anyone may read, but not by name.
+      defineCollection({
+        slug: "contributors",
+        access: open,
+        fields: [text({ name: "name", access: { read: () => false } })],
       }),
       // Pages the public may not read at all, though they have an address.
       defineCollection({
@@ -291,6 +314,33 @@ describe.each(getConfiguredTestDialects())("RSS feeds (%s)", dialect => {
       expect.stringMatching(/^https:\/\/acme\.example#posts:/),
     ]);
     expect(site.body).toContain("<title>Acme</title>");
+  });
+
+  it("names the author a post links to, and no one whose name the public may not read", async () => {
+    const t = await boot(dialect);
+    for (const [collection, name, slug] of [
+      ["people", "Zoë Writer", "zoe"],
+      ["contributors", "Hidden Writer", "kept-back"],
+    ] as const) {
+      const { item } = await t.nextly.create({
+        collection,
+        data: { name, slug },
+      });
+      await post(t, `by-${collection}`, "published", {
+        writer: { relationTo: collection, value: item.id },
+      });
+    }
+
+    const { body } = await feed("/blog/feed.xml");
+    const creators = Object.fromEntries(
+      itemsOf(body).map(item => [item.link, item.creator])
+    );
+    expect(creators).toEqual({
+      [`${SITE}/blog/by-people`]: "Zoë Writer",
+      [`${SITE}/blog/by-contributors`]: undefined,
+    });
+    expect(body).not.toContain("Hidden Writer");
+    expect(body).not.toContain("kept-back");
   });
 
   it("dates a page by the field mapped for the type the page chooses to be described as", async () => {

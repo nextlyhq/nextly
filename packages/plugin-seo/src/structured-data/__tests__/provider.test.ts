@@ -90,6 +90,24 @@ const head: PageMetadataResolver = {
 };
 
 describe("withStructuredData", () => {
+  it("asks for the entries the provider it wraps names, and hands them to it", async () => {
+    const wanted = [{ field: "writer", collection: "people", ids: ["sara"] }];
+    const wrapped = withStructuredData(ctx, {
+      related: async () => wanted,
+      resolve: async ({ related }) => ({
+        title: String(related?.writer?.people?.sara?.name),
+      }),
+    } as PageMetadataResolver);
+    expect(await wrapped.related?.(input)).toEqual(wanted);
+    const related = { writer: { people: { sara: { name: "Sara" } } } };
+    expect(await wrapped.resolve({ ...input, related })).toMatchObject({
+      title: "Sara",
+    });
+    // One that names none has no such method, so core reads nothing for it.
+    const plain = withStructuredData(ctx, { resolve: async () => ({}) });
+    expect(plain).not.toHaveProperty("related");
+  });
+
   it("adds the page's structured data to the answer its head is built from", async () => {
     const resolver = withStructuredData(
       ctx,

@@ -38,6 +38,8 @@ import { GENERATED_FILE_LINE } from "../migrate/history-line-names";
 import { NO_TRANSACTION_MARKER } from "../migrate/split-sql";
 
 import { getDialectDisplayName } from "./dialect-name";
+import { leftoverDropNotice } from "./leftover-unique-indexes";
+import type { LeftoverUniqueDrop } from "./snapshot-io";
 
 /**
  * The field-group header written into a generated migration, and the pattern that reads it
@@ -217,6 +219,8 @@ export interface FormatArgs {
    * against others.
    */
   deletions?: readonly Deletion[];
+  /** Each older unique index the file drops by name, one header line each (`leftoverDropNotice`). */
+  leftoverUniqueDrops?: readonly LeftoverUniqueDrop[];
   /** Override generated-at timestamp for tests; default = `new Date()`. */
   now?: Date;
 }
@@ -277,9 +281,12 @@ export function formatMigrationFile(args: FormatArgs): string {
   // splits on `;` so statements MUST be terminated.
   const body = args.sqlStatements.map(s => `${s};`).join("\n\n");
   const downBody = downBodyOf(args);
+  const dropLines = (args.leftoverUniqueDrops ?? [])
+    .map(drop => `-- Also ${oneLine(leftoverDropNotice(drop))}.\n`)
+    .join("");
 
   return `-- Migration: ${args.name}
-${destructiveLines(args.deletions ?? [])}${collectionLine}${singleLine}${componentLine}${userExtLine}${scopeLine}${settingsLines}${permissionLines}${answersHeaderLine(args.answersIn)}${GENERATED_FILE_LINE} ${now}
+${destructiveLines(args.deletions ?? [])}${dropLines}${collectionLine}${singleLine}${componentLine}${userExtLine}${scopeLine}${settingsLines}${permissionLines}${answersHeaderLine(args.answersIn)}${GENERATED_FILE_LINE} ${now}
 -- Dialect: ${getDialectDisplayName(args.dialect)}
 
 -- UP

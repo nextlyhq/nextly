@@ -74,9 +74,9 @@ import type { UserContext } from "../collections/services/collection-types";
  *
  * - `overrideAccess` turns enforcement off outright.
  * - `user` is the identity itself.
- * - `actor` is an `AuthenticatedScope`, and `apiKeyScopeAllows` reads its
- *   `permissions` array as AUTHORITATIVE rather than consulting the bound
- *   user's grants — so a handler could hand itself `["delete-posts"]`.
+ * - `actor` is an `AuthenticatedScope`, whose permission rows decide rather
+ *   than the bound user's grants — so a handler could hand itself `delete` on
+ *   `posts`.
  * - `trusted` widens which collections a populated relationship may reach.
  * - `enforceFieldAccess` / `fieldAccessUser` decide whether field rules run at
  *   all, and whose identity they run against.

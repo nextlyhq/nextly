@@ -105,6 +105,7 @@ import { setNextlyLogger } from "../observability/logger";
 import { runInPluginTransactionFlow } from "./database/plugin-transaction-in-flow";
 
 import { pluginNoticesOf, type PluginNoticesApi } from "./plugin-notices";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 const PLUGIN = "@acme/billing";
 
@@ -261,6 +262,7 @@ describe("judging a named person while recording", () => {
     const keyScope: AuthenticatedScope = {
       actorType: "apiKey",
       permissions: ["create-invoices"],
+      grants: grantsNamed(["create-invoices"]),
     };
     await runWithCallerScope(keyScope, () =>
       notices().record(judged, {

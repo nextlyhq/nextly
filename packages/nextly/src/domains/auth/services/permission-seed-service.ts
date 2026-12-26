@@ -1623,9 +1623,8 @@ export class PermissionSeedService extends BaseService {
       if (row.slug !== reversed) continue;
 
       try {
-        // The stored slug is what a coarse grant check and a key's copied
-        // grants compare against, so a repaired one makes every copy of the
-        // old spelling wrong.
+        // A key's copied grants carry the stored slug, which its rules are
+        // handed, so a repaired one makes every copy of the old spelling wrong.
         await writingPermissions(permissions, table =>
           (this.db as RBACDatabaseInstance)
             .update(table)

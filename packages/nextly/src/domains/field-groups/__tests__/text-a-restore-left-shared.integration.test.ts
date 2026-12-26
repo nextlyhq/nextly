@@ -42,6 +42,7 @@ import {
 import type { AccessRuleContext } from "../../../shared/types/access";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // The shared part and each language's own are held apart in this layout alone.
 perLanguageStorageSuite();
@@ -525,7 +526,11 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       };
       const key = (permissions: string[]) => ({
         user: { id: "editor" },
-        authenticatedScope: { actorType: "apiKey" as const, permissions },
+        authenticatedScope: {
+          actorType: "apiKey" as const,
+          permissions,
+          grants: grantsNamed(permissions),
+        },
       });
       it.each<[string, Caller, boolean]>([
         ["stays", {}, true],

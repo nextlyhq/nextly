@@ -36,21 +36,24 @@ export interface AddressLanguages {
   defaultLocale: string;
 }
 
+/** The path of `document`'s translation page, whichever languages it pairs. */
+export function translationPath(document: TranslatedDocument): string {
+  return document.kind === "collection"
+    ? buildRoute(ROUTES.TRANSLATION_ENTRY, {
+        slug: document.slug,
+        id: document.id,
+      })
+    : buildRoute(ROUTES.TRANSLATION_SINGLE, { slug: document.slug });
+}
+
 /** The address of `document`'s translation page for one pair of languages. */
 export function translationAddress(
   document: TranslatedDocument,
   { target, source }: TranslationPair
 ): string {
-  const path =
-    document.kind === "collection"
-      ? buildRoute(ROUTES.TRANSLATION_ENTRY, {
-          slug: document.slug,
-          id: document.id,
-        })
-      : buildRoute(ROUTES.TRANSLATION_SINGLE, { slug: document.slug });
   const query = new URLSearchParams({ [LOCALE_PARAM]: target });
   if (source !== undefined) query.set(SOURCE_PARAM, source);
-  return `${path}?${query.toString()}`;
+  return `${translationPath(document)}?${query.toString()}`;
 }
 
 /**

@@ -34,6 +34,7 @@ import { refreshContentSources } from "../content-sources";
 import { countWidget } from "../core-widgets/count";
 
 import { loadCard } from "./core-card-load";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -53,7 +54,11 @@ const DAY = 24 * 60 * 60 * 1000;
 function scoped(permissions: string[]): ReadCaller {
   return {
     user: { id: "admin", roles: ["super-admin"] },
-    authenticatedScope: { actorType: "apiKey", permissions },
+    authenticatedScope: {
+      actorType: "apiKey",
+      permissions,
+      grants: grantsNamed(permissions),
+    },
   };
 }
 

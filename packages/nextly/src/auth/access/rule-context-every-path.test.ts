@@ -59,11 +59,12 @@ import {
   registerFieldFunctions,
 } from "../../shared/lib/field-level-registry";
 import type { AccessRuleContext } from "../../shared/types/access";
-import { apiKeyScope, apiKeyWriteAllowed } from "../authenticated-scope";
+import { apiKeyScope } from "../authenticated-scope";
 import { canReadEntity, readAccessCaller } from "../entity-read-access";
 
 import { userActor } from "./actor";
 import { decide } from "./decide";
+import { actorForScope } from "./resolve-actor";
 
 /**
  * A rule that allows only when the caller holds the permission for what it
@@ -184,10 +185,13 @@ describe("a collection or Single rule", () => {
 
   it("is handed the role screen's spelling for a key's write", async () => {
     const { rule, seen } = roleScreenRule();
-    rbac.registerCollectionAccess("posts", { update: rule });
     await expect(
-      apiKeyWriteAllowed(keyScope(), "update", "posts", { id: "owner-1" }, rbac)
-    ).resolves.toBe(true);
+      decide(actorForScope(keyScope(), { id: "owner-1" }), "update", {
+        kind: "collection",
+        slug: "posts",
+        access: { update: rule },
+      })
+    ).resolves.toMatchObject({ allowed: true });
     expect(seen[0].target).toEqual({ kind: "collection", slug: "posts" });
   });
 

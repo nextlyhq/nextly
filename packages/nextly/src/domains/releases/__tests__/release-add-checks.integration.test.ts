@@ -25,6 +25,7 @@ import { ReleasesRepository } from "../releases-repository";
 
 import { seedLiveAuthor } from "./helpers/live-author";
 import { scheduleAsItStands } from "./helpers/release-writes";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -213,7 +214,11 @@ describe.each(getConfiguredTestDialects())(
           action: "publish",
           userId: owner,
           overrideAccess: false,
-          authenticatedScope: { actorType: "apiKey", permissions },
+          authenticatedScope: {
+            actorType: "apiKey",
+            permissions,
+            grants: grantsNamed(permissions),
+          },
           // The key's own id, which the release's history names it by.
           apiKeyId: "memo-key",
         });

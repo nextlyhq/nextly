@@ -24,6 +24,7 @@ import {
   sessionCaller,
 } from "../../__tests__/request-caller";
 import { dispatchCollections } from "../collection-dispatcher";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 function makeContainer(
   collections: Record<string, ReturnType<typeof vi.fn>>
@@ -85,6 +86,7 @@ const apiKey = keyCaller("key-1", {
 const apiKeyScope = {
   actorType: "apiKey" as const,
   permissions: ["collections:read"],
+  grants: grantsNamed(["collections:read"]),
 };
 
 describe("collection read handlers forward the caller to the query service", () => {
@@ -269,6 +271,7 @@ describe("collection read handlers forward the caller to the query service", () 
     const expected = {
       actorType: "apiKey",
       permissions: ["collections:read"],
+      grants: grantsNamed(["collections:read"]),
     };
     expect(listEntries.mock.calls[0][0].authenticatedScope).toEqual(expected);
     expect(countEntries.mock.calls[0][0].authenticatedScope).toEqual(expected);

@@ -42,6 +42,7 @@ import {
   jsonField,
   componentFieldDef,
 } from "./single-test-helpers";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // ============================================================
 // Test Fixture
@@ -1340,6 +1341,7 @@ describe("SingleEntryService", () => {
           authenticatedScope: {
             actorType: "apiKey",
             permissions: ["read-site-settings"],
+            grants: grantsNamed(["read-site-settings"]),
           },
         }
       );

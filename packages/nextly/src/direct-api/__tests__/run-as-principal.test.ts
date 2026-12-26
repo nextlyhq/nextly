@@ -35,12 +35,14 @@ import {
   setupTestNextly,
   type TestMocks,
 } from "./helpers/test-setup";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const person = makePrincipal("accounts:account", "acc_1", { verified: true });
 
 const KEY: AuthenticatedScope = {
   actorType: "apiKey",
   permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
 };
 
 const EMPTY_LIST = {

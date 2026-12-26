@@ -269,6 +269,27 @@ describe("pageProblems", () => {
     expect(problems[2]?.subject).toEqual({ label: "Whole site" });
   });
 
+  it("tells a page's field visitors may not read from an entry they may not read", () => {
+    const missing = {
+      type: "blogPosting" as const,
+      detail: "author" as const,
+      message: "Missing: author.",
+      field: "writer",
+    };
+    const notes = pageProblems(
+      facts({
+        structuredData: [
+          { ...missing, fix: "field" },
+          { ...missing, fix: "access" },
+        ],
+      })
+    ).map(problem => problem.fix.place === "developer" && problem.fix.note);
+    expect(notes).toEqual([
+      "/blog/harbour-walk: visitors can't read the page's writer field, which holds the author: its read rule refuses them, or it is hidden. Change that, or map another field.",
+      "/blog/harbour-walk: visitors can't read the entry its author links to. Publish that entry, or let the Public role read its collection.",
+    ]);
+  });
+
   it("sends an entry's own date that is not set yet to the page, to save or publish it", () => {
     const problems = pageProblems(
       facts({

@@ -317,15 +317,18 @@ describe("a page's structured data", () => {
     });
   });
 
-  it("names nobody for a relationship read without its entry, and says the route is the fix", async () => {
+  it("names nobody for a relationship whose entry was not read, and says visitors can't read it", async () => {
     const { nodes, problems } = await buildStructuredData(
       context(),
-      postInput({ ...POST, writer: undefined, author: "a1" }),
+      {
+        ...postInput({ ...POST, writer: undefined, author: "a1" }),
+        related: { author: { authors: {} } },
+      },
       ANSWER,
       rules({ posts: { type: "article" } })
     );
 
-    // The id is not a name, and nothing is read beyond what the route read.
+    // The id is not a name, and nothing is read while the graph is built.
     expect(nodeOf(nodes, "Article")).toBeUndefined();
     expect(JSON.stringify(nodes)).not.toContain('"a1"');
     expect(problems).toEqual([
@@ -333,7 +336,7 @@ describe("a page's structured data", () => {
         type: "article",
         detail: "author",
         message: "Missing: author.",
-        fix: "route",
+        fix: "access",
         field: "author",
       },
     ]);
@@ -359,7 +362,10 @@ describe("a page's structured data", () => {
 
     const unread = await buildStructuredData(
       context(),
-      about({ author: "a1" }),
+      {
+        ...about({ author: "a1" }),
+        related: { "details.author": { authors: {} } },
+      },
       ANSWER,
       single
     );
@@ -371,7 +377,7 @@ describe("a page's structured data", () => {
     );
 
     expect(nodeOf(unread.nodes, "Article")).toBeUndefined();
-    expect(unread.problems.map(problem => problem.fix)).toEqual(["route"]);
+    expect(unread.problems.map(problem => problem.fix)).toEqual(["access"]);
     expect(nodeOf(read.nodes, "Article")?.author).toEqual({
       "@type": "Person",
       "@id": `${ORIGIN}/authors/sara-khan#person`,

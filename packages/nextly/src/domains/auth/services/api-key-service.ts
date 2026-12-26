@@ -55,8 +55,9 @@ import {
   type SQL,
 } from "drizzle-orm";
 
+import { keyHoldsPermission } from "../../../auth/access/key-permission";
 import {
-  keyCallerHoldsSuperAdmin,
+  apiKeyScopeFrom,
   type GrantedPermission,
 } from "../../../auth/authenticated-scope";
 import { accountIsActive } from "../../../auth/session/session-standing";
@@ -66,7 +67,6 @@ import { isMissingColumnError } from "../../../database/missing-column";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors/nextly-error";
 import { AGENT_KEY_MUST_END } from "../../../schemas/_zod/api-keys";
-import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { apiKeys as apiKeysMysql } from "../../../schemas/api-keys/mysql";
 import type { apiKeys as apiKeysPg } from "../../../schemas/api-keys/postgres";
 import type { apiKeys as apiKeysSqlite } from "../../../schemas/api-keys/sqlite";
@@ -531,14 +531,11 @@ export async function apiKeyViewer(
     userId: string;
     authMethod: string;
     permissions: readonly string[];
-  } & Parameters<typeof keyCallerHoldsSuperAdmin>[0]
+  } & Parameters<typeof apiKeyScopeFrom>[0]
 ): Promise<(key: ApiKeyMeta) => ApiKeyMeta> {
   const byKey = caller.authMethod === "api-key";
-  // A key carrying its maker's super-admin authority holds every permission,
-  // as every other way in treats it, its grant list notwithstanding.
   const readsUsers = byKey
-    ? keyCallerHoldsSuperAdmin(caller) ||
-      caller.permissions.includes(permissionSlug("read", "users"))
+    ? keyHoldsPermission(apiKeyScopeFrom(caller), "read", "users") === true
     : await hasPermission(caller.userId, "read", "users");
   return key =>
     readsUsers || (!byKey && key.owner?.id === caller.userId)
@@ -636,9 +633,9 @@ function keyGrantsServable(entry: KeyGrantsEntry, now: number): boolean {
 /**
  * Distinct rows, keyed on the slug — the identity a grant is stored under.
  *
- * A key's grants are kept as rows, not slugs: the slug (`read-posts`) is what
- * every check compares and what a rule is handed, and the row also names
- * the `action` and `resource` it grants. A stored slug cannot be decomposed
+ * A key's grants are kept as rows, not slugs: the row names the `action` and
+ * `resource` it grants, which every check asks, and its slug (`read-posts`) is
+ * what a rule is handed. A stored slug cannot be decomposed
  * back into those parts — a deliberately custom one (`manage-api-keys`, on action `update`) is
  * explicitly supported by `RolePermissionService`, so splitting on the hyphen
  * would invent a resource that no row names.
@@ -647,6 +644,18 @@ function dedupeGrants(rows: GrantedPermission[]): GrantedPermission[] {
   const bySlug = new Map<string, GrantedPermission>();
   for (const row of rows) if (!bySlug.has(row.slug)) bySlug.set(row.slug, row);
   return Array.from(bySlug.values());
+}
+
+/**
+ * Whether a read-only key holds this permission of its creator's: one whose
+ * action reads, `read` or a site's own `read-…`, and whose slug says so, since
+ * the slug is what the key's summary shows a person.
+ */
+function readsOnly({ action, slug }: GrantedPermission): boolean {
+  return (
+    (action === "read" || action.startsWith("read-")) &&
+    slug.startsWith("read-")
+  );
 }
 
 /**
@@ -1411,7 +1420,7 @@ export class ApiKeyService extends BaseService {
    * Rows rather than slugs, because a slug cannot be split back into the
    * action and resource it grants, and the scope keeps both for whatever
    * asks of the key. A rule judging the key is handed each grant's stored
-   * slug, the one its coarse permission check tests.
+   * slug.
    *
    * Returns a COPY. The cached arrays are shared by every request this key
    * makes for the TTL, and the scope built from them is handed to plugin route
@@ -1497,7 +1506,7 @@ export class ApiKeyService extends BaseService {
    *
    * A role-based key grants its role's rows, and one whose role is gone
    * grants nothing. A read-only or full-access key grants its creator's live
-   * permissions, read-only keeping only the `read-*` ones; `validUntil` is
+   * permissions, read-only keeping only the reads ({@link readsOnly}); `validUntil` is
    * when one of the creator's roles lapses, after which the answer must be
    * read again.
    */
@@ -1553,15 +1562,7 @@ export class ApiKeyService extends BaseService {
     const all = (await isSuperAdmin(userId))
       ? await this.resolveCataloguePermissionRows()
       : await this.resolveUserPermissionRows(userId);
-    // Still filtered on the STORED slug rather than on `action === "read"`.
-    // A deliberately custom slug is supported, so the two disagree — a row
-    // named `view-dashboard` on action `read` is excluded by the slug test
-    // and included by the action test, and widening what a read-only key
-    // holds is not this change's business.
-    const rows =
-      tokenType === "read-only"
-        ? all.filter(row => row.slug.startsWith("read-"))
-        : all;
+    const rows = tokenType === "read-only" ? all.filter(readsOnly) : all;
     return { rows, validUntil };
   }
 

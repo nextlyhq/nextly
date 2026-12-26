@@ -34,13 +34,13 @@ describe("a deviation", () => {
 
   it("is recorded once, in the registry's order, however often it fired", async () => {
     const { deviations } = await recordingDeviations(async () => {
-      await deviate("key-slug-string-match", true, () => false);
+      await deviate("any-of-skips-rules", true, () => false);
       await deviate("single-route-authorized-visitor", true, () => false);
-      await deviate("key-slug-string-match", true, () => false);
+      await deviate("any-of-skips-rules", true, () => false);
     });
     expect(deviations).toEqual([
       "single-route-authorized-visitor",
-      "key-slug-string-match",
+      "any-of-skips-rules",
     ]);
   });
 
@@ -50,10 +50,10 @@ describe("a deviation", () => {
       await deviate("no-service", true, () => false);
     });
     const second = recordingDeviations(async () => {
-      await deviate("key-slug-string-match", true, () => false);
+      await deviate("any-of-skips-rules", true, () => false);
     });
     expect((await first).deviations).toEqual(["no-service"]);
-    expect((await second).deviations).toEqual(["key-slug-string-match"]);
+    expect((await second).deviations).toEqual(["any-of-skips-rules"]);
   });
 });
 
@@ -69,12 +69,12 @@ describe("a deviation about a subject", () => {
         aboutSubject("pages", () => deviate("no-service", true, () => false)),
         aboutSubject("agreed", () => deviate("no-service", true, () => true)),
       ]);
-      await deviate("key-slug-string-match", true, () => false);
+      await deviate("any-of-skips-rules", true, () => false);
     });
     expect(deviations).toEqual([
       "no-service",
       "single-route-authorized-visitor",
-      "key-slug-string-match",
+      "any-of-skips-rules",
     ]);
     expect(bySubject.get("posts")).toEqual(["single-route-authorized-visitor"]);
     expect(bySubject.get("pages")).toEqual(["no-service"]);

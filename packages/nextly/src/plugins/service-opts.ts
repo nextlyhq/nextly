@@ -326,7 +326,7 @@ const KNOWN_AS: ReadonlySet<unknown> = new Set(["system", "user", "public"]);
  * holding the very role the rule names because its owner did not. The REST
  * path answers the same question with `resolveRoleSlugs`: a key's roles as
  * authentication resolved them, an account's from the database. A scope that
- * carries none falls back to the account, as `apiKeyWriteAllowed` does.
+ * carries none falls back to the account, as `actorForScope` does.
  */
 export async function resolveServiceOpts(
   opts: ServiceOpts,

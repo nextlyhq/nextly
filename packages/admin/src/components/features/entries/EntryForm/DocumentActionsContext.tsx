@@ -149,6 +149,7 @@ export function DocumentActionsHost({
       <DocumentActionConfirmations
         confirmations={documentActions.confirmations}
         entry={input.entry}
+        isPublished={documentActions.effectiveStatus === "published"}
         isSubmitting={input.isSubmitting}
         {...(input.unpublishQuestion === undefined
           ? {}

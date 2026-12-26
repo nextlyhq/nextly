@@ -52,6 +52,7 @@ import { createDynamicHandlers } from "../../../../routeHandler";
 import { ServiceContainer } from "../../../../services/index";
 import { EPOCH_TTL_MS } from "../../../../services/lib/rbac-epoch";
 import type { ApiKeyService, ApiKeyTokenType } from "../api-key-service";
+import { grantsNamed } from "../../../../auth/__tests__/helpers/grants-named";
 
 const PLUGIN = "@test/narrowing";
 
@@ -600,6 +601,7 @@ describe.each(getConfiguredTestDialects())(
           ? {
               actorType: "apiKey",
               permissions: checked.permissions ?? [],
+              grants: grantsNamed(checked.permissions ?? []),
               roles: checked.roles ?? [],
             }
           : checked.actor;

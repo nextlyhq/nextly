@@ -15,6 +15,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { SingleEntryService } from "../services/single-entry-service";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -228,6 +229,7 @@ describe("single publish enforcement — authorize before create (integration)",
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-branding"],
+          grants: grantsNamed(["update-branding"]),
         },
       }
     );
@@ -245,6 +247,7 @@ describe("single publish enforcement — authorize before create (integration)",
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["update-branding", "publish-branding"],
+          grants: grantsNamed(["update-branding", "publish-branding"]),
         },
       }
     );

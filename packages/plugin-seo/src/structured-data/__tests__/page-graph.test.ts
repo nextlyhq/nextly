@@ -762,10 +762,13 @@ describe("a blog post", () => {
     });
   });
 
-  it("credits nobody else for an author the route read without its entry", async () => {
+  it("credits nobody else for an author no visitor may read", async () => {
     const { nodes, problems } = await buildStructuredData(
       context(),
-      entryInput("posts", { ...POST, author: "a1" }),
+      {
+        ...entryInput("posts", { ...POST, author: "a1" }),
+        related: { author: { authors: {} } },
+      },
       answerAt("/blog/jasper-vs-rext-ai", "Jasper vs Rext AI"),
       rules({
         types: { posts: { type: "blogPosting" } },
@@ -775,7 +778,7 @@ describe("a blog post", () => {
 
     expect(nodeOf(nodes, "BlogPosting")).toBeUndefined();
     expect(problems.map(problem => [problem.detail, problem.fix])).toEqual([
-      ["author", "route"],
+      ["author", "access"],
     ]);
   });
 });

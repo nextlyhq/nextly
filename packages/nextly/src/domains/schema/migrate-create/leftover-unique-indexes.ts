@@ -10,6 +10,11 @@
  * `IF EXISTS`, MySQL's is built from its catalog (`guardedIndexDrop`). A database whose older index
  * has another name keeps it; the file cannot know that name.
  *
+ * On another database the name can be another index, which the drop would reach all the same. So the
+ * snapshot records each such drop with the table and column it was written for
+ * (`SnapshotFile.leftoverUniqueDrops`), and `nextly migrate` refuses the file before its first
+ * statement where the name is anything else (`index-drop-targets.ts`).
+ *
  * Read from the database only for a column that stops being unique, so every other run stays
  * offline. The push drops the same index on the database it runs on (`dropUniquenessLeftOn`).
  *
@@ -28,6 +33,8 @@ import { canQuoteIdent } from "../pipeline/sql-templates/identifier-quoting";
 import { generateStatements } from "../pipeline/sql-templates/index";
 import { guardedIndexDrop } from "../pipeline/sql-templates/mysql-live-restate";
 
+import type { LeftoverUniqueDrop } from "./snapshot-io";
+
 /**
  * Every index holding a column of `tableName` unique on its own, by the column, each by its name
  * (null where no statement drops it by name), as the database the file is written against has
@@ -36,13 +43,6 @@ import { guardedIndexDrop } from "../pipeline/sql-templates/mysql-live-restate";
 export type LiveUniqueIndexes = (
   tableName: string
 ) => Promise<ReadonlyMap<string, readonly (string | null)[]> | undefined>;
-
-/** An older unique index the file drops, for the run to name. */
-export interface LeftoverUniqueIndex {
-  table: string;
-  column: string;
-  index: string;
-}
 
 /**
  * The drops of Nextly's own unique index for a column that stays in its table and is no longer
@@ -59,14 +59,7 @@ function uniqueStopping(
   return operations.filter((op): op is DropIndexOp => {
     if (op.type !== "drop_index") return false;
     if (!op.index.unique || op.index.columns.length !== 1) return false;
-    const live = op.index.columns[0];
-    const column =
-      operations.find(
-        (rename): rename is RenameColumnOp =>
-          rename.type === "rename_column" &&
-          rename.tableName === op.tableName &&
-          rename.fromColumn === live
-      )?.toColumn ?? live;
+    const column = renameOf(operations, op) ?? op.index.columns[0];
     const table = desired.find(spec => spec.name === op.tableName);
     if (table === undefined) return false;
     if (!table.columns.some(spec => spec.name === column)) return false;
@@ -79,19 +72,36 @@ function uniqueStopping(
   });
 }
 
+/** What the same change renames the column of `op`'s index to, or undefined where it keeps its name. */
+function renameOf(
+  operations: readonly Operation[],
+  op: DropIndexOp
+): string | undefined {
+  return operations.find(
+    (rename): rename is RenameColumnOp =>
+      rename.type === "rename_column" &&
+      rename.tableName === op.tableName &&
+      rename.fromColumn === op.index.columns[0]
+  )?.toColumn;
+}
+
 /**
- * Whether `name`, read from the database, is Nextly's own index `own`. PostgreSQL keeps a quoted
- * name's case, so a legacy `"UQ_DC_POSTS_CODE"` beside Nextly's `uq_dc_posts_code` is another
+ * Whether two names of a table, a column or an index are one to the database. PostgreSQL keeps a
+ * quoted name's case, so a legacy `"UQ_DC_POSTS_CODE"` beside Nextly's `uq_dc_posts_code` is another
  * index; MySQL and SQLite fold an index name's case, so there it is the same one.
  */
-function isOwn(name: string, own: string, dialect: SupportedDialect): boolean {
+export function sameName(
+  a: string,
+  b: string,
+  dialect: SupportedDialect
+): boolean {
   return dialect === "postgresql"
-    ? name === own
-    : name.toLowerCase() === own.toLowerCase();
+    ? a === b
+    : a.toLowerCase() === b.toLowerCase();
 }
 
 /** The drop of an older unique index, as a table change names one. */
-function dropOf({ table, column, index }: LeftoverUniqueIndex): DropIndexOp {
+function dropOf({ table, column, index }: LeftoverUniqueDrop): DropIndexOp {
   return {
     type: "drop_index",
     tableName: table,
@@ -102,7 +112,8 @@ function dropOf({ table, column, index }: LeftoverUniqueIndex): DropIndexOp {
 /**
  * The statements that drop `index` from `table` only where an index of that name stands when the
  * file runs: for an index the snapshot does not record, which one database may hold and another
- * not. MySQL's is built from its catalog (`guardedIndexDrop`). PostgreSQL's and SQLite's drops
+ * not. MySQL's is built from its catalog (`guardedIndexDrop`), and drops a unique index only while
+ * it holds that one column. PostgreSQL's and SQLite's drops
  * already say IF EXISTS; PostgreSQL's of a unique index drops it as a constraint, which
  * `UNIQUE (code)` makes, and as an index, which `CREATE UNIQUE INDEX` does.
  */
@@ -111,7 +122,11 @@ export function guardedIndexDropStatements(
   table: string,
   index: IndexSpec
 ): string[] {
-  if (dialect === "mysql") return guardedIndexDrop(table, index.name);
+  if (dialect === "mysql") {
+    const [column] =
+      index.unique && index.columns.length === 1 ? index.columns : [];
+    return guardedIndexDrop(table, index.name, column);
+  }
   return generateStatements(
     [{ type: "drop_index", tableName: table, index }],
     dialect,
@@ -122,12 +137,14 @@ export function guardedIndexDropStatements(
 /** The statements that drop `leftover` only where it stands. */
 function guardedDrop(
   dialect: SupportedDialect,
-  leftover: LeftoverUniqueIndex
+  leftover: LeftoverUniqueDrop
 ): string[] {
+  // The drop runs after the file's renames, so it names the column as they leave it.
+  const column = leftover.renamedTo ?? leftover.column;
   return guardedIndexDropStatements(
     dialect,
     leftover.table,
-    dropOf(leftover).index
+    dropOf({ ...leftover, column }).index
   );
 }
 
@@ -143,10 +160,11 @@ function otherUniqueIndexes(
   op: DropIndexOp,
   live: ReadonlyMap<string, readonly (string | null)[]>,
   dialect: SupportedDialect,
-  warn: (message: string) => void
-): LeftoverUniqueIndex[] {
+  warn: (message: string) => void,
+  renamedTo: string | undefined
+): LeftoverUniqueDrop[] {
   const column = op.index.columns[0];
-  const others: LeftoverUniqueIndex[] = [];
+  const others: LeftoverUniqueDrop[] = [];
   for (const name of live.get(column) ?? []) {
     if (name === null) {
       warn(
@@ -156,7 +174,7 @@ function otherUniqueIndexes(
       );
       continue;
     }
-    if (isOwn(name, op.index.name, dialect)) continue;
+    if (sameName(name, op.index.name, dialect)) continue;
     if (
       !canQuoteIdent(name, dialect) ||
       !canQuoteIdent(op.tableName, dialect)
@@ -168,7 +186,12 @@ function otherUniqueIndexes(
       );
       continue;
     }
-    others.push({ table: op.tableName, column, index: name });
+    others.push({
+      table: op.tableName,
+      column,
+      index: name,
+      ...(renamedTo === undefined ? {} : { renamedTo }),
+    });
   }
   return others;
 }
@@ -184,9 +207,9 @@ export async function leftoverUniqueDrops(args: {
   dialect: SupportedDialect;
   read: LiveUniqueIndexes | undefined;
   warn: (message: string) => void;
-}): Promise<{ statements: string[]; dropped: LeftoverUniqueIndex[] }> {
+}): Promise<{ statements: string[]; dropped: LeftoverUniqueDrop[] }> {
   const statements: string[] = [];
-  const dropped: LeftoverUniqueIndex[] = [];
+  const dropped: LeftoverUniqueDrop[] = [];
   const stopping = uniqueStopping(args.operations, args.desired);
   if (stopping.length === 0 || args.read === undefined) {
     return { statements, dropped };
@@ -208,7 +231,13 @@ export async function leftoverUniqueDrops(args: {
       );
       continue;
     }
-    for (const index of otherUniqueIndexes(op, live, args.dialect, args.warn)) {
+    for (const index of otherUniqueIndexes(
+      op,
+      live,
+      args.dialect,
+      args.warn,
+      renameOf(args.operations, op)
+    )) {
       statements.push(...guardedDrop(args.dialect, index));
       dropped.push(index);
     }
@@ -217,13 +246,19 @@ export async function leftoverUniqueDrops(args: {
 }
 
 /** What a run says of an older unique index its file drops. */
-export function leftoverUniqueNotice(dropped: LeftoverUniqueIndex): string {
+export function leftoverUniqueNotice(dropped: LeftoverUniqueDrop): string {
   return (
-    `Drops the unique index ${dropped.index} on ${dropped.table}(${dropped.column}) as well as ` +
-    `Nextly's own: ${dropped.column} is no longer unique, and that index still holds it so. ` +
-    `Nextly did not name it, so it may be one you made. The file drops it by name: on each ` +
-    `database it runs on, an index of that name is dropped where one exists, and nothing where none does.`
+    `The file also ${leftoverDropNotice(dropped)}. It may be one you made. On each database it runs ` +
+    `on, \`nextly migrate\` drops it only where that index holds that column unique, does nothing ` +
+    `where no index has that name, and refuses the file before it runs where the name is anything else.`
   );
+}
+
+/** Which older unique index goes, and what changes for its column: as the file and each run say it. */
+export function leftoverDropNotice(
+  drop: Pick<LeftoverUniqueDrop, "table" | "index" | "column">
+): string {
+  return `drops the unique index ${drop.index} on ${drop.table} (${drop.column}), which Nextly did not name. Values in ${drop.table}.${drop.column} will no longer have to be unique`;
 }
 
 /**
@@ -237,12 +272,16 @@ export async function leftoverUniqueStatements(args: {
   dialect: SupportedDialect;
   read: LiveUniqueIndexes | undefined;
   onWarning: ((message: string) => void) | undefined;
-}): Promise<{ statements: string[]; drops: DropIndexOp[] }> {
+}): Promise<{
+  statements: string[];
+  drops: DropIndexOp[];
+  dropped: LeftoverUniqueDrop[];
+}> {
   const say = args.onWarning ?? (() => {});
   const { statements, dropped } = await leftoverUniqueDrops({
     ...args,
     warn: say,
   });
   for (const index of dropped) say(leftoverUniqueNotice(index));
-  return { statements, drops: dropped.map(dropOf) };
+  return { statements, drops: dropped.map(dropOf), dropped };
 }

@@ -222,6 +222,30 @@ describe("a guarded index drop", () => {
     });
   });
 
+  it("names the one column the index must hold unique, and is read back with it, whatever the names hold", () => {
+    for (const [table, index, column] of [
+      ["dc_posts", "posts_code_key", "code"],
+      ["o'brien", "o'key", "o'code"],
+      ["dc_po\\sts", "posts\\key", "co\\de"],
+    ]) {
+      const named = guardedIndexDrop(table, index, column);
+      expect(named[0]).toContain("NON_UNIQUE = 0");
+      expect(mysqlLiveRunAt(named, 0)).toEqual({
+        kind: "drop-index",
+        tableName: table,
+        indexName: index,
+        uniqueColumn: column,
+      });
+      // One written for another column is not that run.
+      expect(
+        mysqlLiveRunAt(
+          [guardedIndexDrop(table, index)[0], ...named.slice(1)],
+          0
+        )
+      ).toEqual({ kind: "drop-index", tableName: table, indexName: index });
+    }
+  });
+
   it("leaves a run with anything changed as written, so the guard still refuses it", () => {
     const changed = [
       run[0].replace("'DO 0'", "'DROP TABLE `dc_posts`'"),

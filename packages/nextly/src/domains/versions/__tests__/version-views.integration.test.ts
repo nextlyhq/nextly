@@ -31,6 +31,7 @@ import { VISIT_GAP_MS, readLastLookedAt } from "../version-views";
 import { VersionsRepository } from "../versions-repository";
 
 import { untilSomeoneWaitsOnALock } from "./helpers/lock-wait";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -44,6 +45,7 @@ const MARTA = { id: "marta", email: "marta@x.test" };
 const KEY: AuthenticatedScope = {
   actorType: "apiKey",
   permissions: ["read-posts"],
+  grants: grantsNamed(["read-posts"]),
 };
 const SYSTEM: AuthenticatedScope = { actorType: "system", permissions: [] };
 

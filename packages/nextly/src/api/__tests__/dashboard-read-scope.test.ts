@@ -100,6 +100,7 @@ import {
   resolveRoleSlugs,
 } from "../../services/lib/permissions";
 import { getDashboardActivity, getDashboardStats } from "../dashboard";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const asMock = (fn: unknown): ReturnType<typeof vi.fn> =>
   fn as ReturnType<typeof vi.fn>;
@@ -303,6 +304,7 @@ describe("the resolver no longer parses permission slugs", () => {
       userId: "owner-1",
       authMethod: "api-key",
       permissions: ["read-site-settings"],
+      grants: grantsNamed(["read-site-settings"]),
       roles: ["viewer"],
     });
     asMock(resolveRoleSlugs).mockResolvedValue(["viewer"]);
@@ -321,6 +323,7 @@ describe("the resolver no longer parses permission slugs", () => {
       userId: "owner-1",
       authMethod: "api-key",
       permissions: ["read-posts", "read-pages"],
+      grants: grantsNamed(["read-posts", "read-pages"]),
       roles: ["viewer"],
     });
     asMock(resolveRoleSlugs).mockResolvedValue(["viewer"]);

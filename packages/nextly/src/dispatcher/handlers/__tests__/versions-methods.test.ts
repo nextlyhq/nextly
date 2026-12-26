@@ -74,6 +74,7 @@ import {
   listVersionsForDocument,
   respondVersionPage,
 } from "../versions-methods";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const user = { id: "user-1" };
 
@@ -320,7 +321,11 @@ describe("getVersionForDocument", () => {
   it("redacts the snapshot before returning it", async () => {
     getSpy.mockResolvedValue({ versionNo: 1, snapshot: { title: "x" } });
 
-    const scope = { actorType: "apiKey" as const, permissions: ["read-posts"] };
+    const scope = {
+      actorType: "apiKey" as const,
+      permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
+    };
     await getVersionForDocument({
       scopeKind: "collection",
       slug: "posts",
@@ -378,7 +383,11 @@ describe("getAutosaveForDocument", () => {
           user,
           params: {},
         }),
-      { actorType: "apiKey", permissions: ["read-posts"] }
+      {
+        actorType: "apiKey",
+        permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
+      }
     );
 
     expect(redactSpy).toHaveBeenCalledWith(
@@ -386,7 +395,11 @@ describe("getAutosaveForDocument", () => {
       "collection",
       "posts",
       user,
-      { actorType: "apiKey", permissions: ["read-posts"] }
+      {
+        actorType: "apiKey",
+        permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
+      }
     );
   });
 });

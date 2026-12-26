@@ -116,6 +116,21 @@ function group(label: string): HTMLElement {
     .parentElement as HTMLElement;
 }
 
+describe("the Settings panel", () => {
+  it("is a navigation landmark of its own name, holding every destination", () => {
+    branding = { plugins: [aiPlugin] } as AdminBranding;
+    renderPanel({});
+
+    const panel = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(panel).getAllByRole("link")).toEqual(
+      screen.getAllByRole("link")
+    );
+    for (const name of ["General", "Environments", "Models"]) {
+      expect(within(panel).getByRole("link", { name })).toBeDefined();
+    }
+  });
+});
+
 describe("a page a plugin hosts in Settings, in the Settings panel", () => {
   it("is listed under its group's heading, in the place the group names", () => {
     branding = { plugins: [aiPlugin] } as AdminBranding;

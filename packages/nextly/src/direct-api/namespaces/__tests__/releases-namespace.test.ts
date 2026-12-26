@@ -17,6 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createReleasesNamespace } from "../releases";
 import type { NextlyContext } from "../context";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const service = {
   find: vi.fn(
@@ -159,6 +160,7 @@ describe("releases namespace identity", () => {
     const scope = {
       actorType: "apiKey",
       permissions: ["read-content-releases"],
+      grants: grantsNamed(["read-content-releases"]),
     };
     const releases = createReleasesNamespace(
       instance({ overrideAccess: false, user: { id: "u1" }, actor: scope })
@@ -181,7 +183,11 @@ describe("releases namespace credential lifetime", () => {
       instance({
         overrideAccess: false,
         user: { id: "u1", roles: ["editor"] },
-        actor: { actorType: "apiKey", permissions: ["read-content-releases"] },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["read-content-releases"],
+          grants: grantsNamed(["read-content-releases"]),
+        },
       })
     );
     await releases.find({ userId: null });
@@ -201,6 +207,7 @@ describe("releases namespace credential lifetime", () => {
     const scope = {
       actorType: "apiKey",
       permissions: ["read-content-releases"],
+      grants: grantsNamed(["read-content-releases"]),
     };
     const releases = createReleasesNamespace(
       instance({
@@ -226,11 +233,16 @@ describe("releases namespace credential lifetime", () => {
     const requestScope = {
       actorType: "apiKey" as const,
       permissions: ["publish-content-releases"],
+      grants: grantsNamed(["publish-content-releases"]),
     };
     const releases = createReleasesNamespace(
       instance({
         overrideAccess: false,
-        actor: { actorType: "apiKey", permissions: ["read-content-releases"] },
+        actor: {
+          actorType: "apiKey",
+          permissions: ["read-content-releases"],
+          grants: grantsNamed(["read-content-releases"]),
+        },
       })
     );
     await releases.find({ userId: "u2", authenticatedScope: requestScope });

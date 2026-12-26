@@ -45,10 +45,8 @@
  * @module domains/releases/services/releases-service
  */
 
-import {
-  apiKeyScopeAllows,
-  type AuthenticatedScope,
-} from "../../../auth/authenticated-scope";
+import { keyHoldsPermission } from "../../../auth/access/key-permission";
+import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import { NextlyError } from "../../../errors";
 import type { ReleaseNotDeletablePublicData } from "../../../errors/public-data";
 import {
@@ -1717,7 +1715,7 @@ export class ReleasesService {
     // The KEY's stamped scope wins over the owner's grants, in both directions.
     // `null` means the caller is not a scoped key, so the ordinary resolution
     // below applies.
-    const byKey = apiKeyScopeAllows(
+    const byKey = keyHoldsPermission(
       actor.authenticatedScope,
       authority,
       RELEASES_RESOURCE
@@ -3989,7 +3987,7 @@ export class ReleasesService {
     authority: ReleaseAuthority
   ): Promise<boolean> {
     if (actor.overrideAccess === true) return true;
-    const byKey = apiKeyScopeAllows(
+    const byKey = keyHoldsPermission(
       actor.authenticatedScope,
       authority,
       RELEASES_RESOURCE
