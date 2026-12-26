@@ -81,6 +81,7 @@ import type { ReadSocialCardRules } from "../social/card";
 import { shareImageProblems } from "../social/problems";
 import { readStanding } from "../staging/guard";
 import { structuredDataProblems } from "../structured-data/provider";
+import { withRelatedReadOnce } from "../structured-data/related-once";
 import type { ReadStructuredDataRules } from "../structured-data/rules";
 import { SEO_GROUP, typedPageLevel } from "../tab/typed";
 
@@ -1032,9 +1033,12 @@ export function checkSite(
   ctx: PluginContext,
   checks: ProblemChecks
 ): Promise<void> {
-  running ??= runSiteCheck(ctx, checks).finally(() => {
-    running = undefined;
-  });
+  // An entry many pages link to, such as an author, is read once a check.
+  running ??= withRelatedReadOnce(() => runSiteCheck(ctx, checks)).finally(
+    () => {
+      running = undefined;
+    }
+  );
   return running;
 }
 

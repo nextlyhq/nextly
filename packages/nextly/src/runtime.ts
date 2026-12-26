@@ -110,6 +110,8 @@ export {
   type PageMetadataValues,
   type PageListItem,
   type PageQuestion,
+  type PageRelatedEntries,
+  type PageRelatedRequest,
   type PageRobots,
   type PageStructuredDataHints,
   type StructuredDataNode,

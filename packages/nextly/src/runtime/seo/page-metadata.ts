@@ -43,8 +43,10 @@ import {
   type PageMetadataResolver,
   type PageMetadataSource,
   type PageMetadataValues,
+  type PageRelatedEntries,
   type PageStructuredDataHints,
 } from "./page-metadata-contract";
+import { cachedRelatedEntries, orNone } from "./related-entries";
 import { structuredDataText } from "./structured-data";
 
 /**
@@ -732,6 +734,53 @@ function withReadableDate(answer: PageMetadataAnswer): PageMetadataAnswer {
   return { ...answer, robots: readable };
 }
 
+/** What a provider asks to have read, parsed at the boundary as its answer is. */
+const relatedRequestsSchema = z.array(
+  z.object({
+    field: z.string().min(1),
+    collection: z.string().min(1),
+    ids: z.array(z.string()),
+  })
+);
+
+/**
+ * The entries `resolver` needs to answer for `input`, read as a visitor;
+ * undefined for a provider that asks for none. What it asks for, and which of
+ * the page's fields a visitor may read, are worked out under the same cache
+ * options as its answer (`cached`), and each read is cached under its own
+ * collection's tags, beside the answer rather than inside it, so the page is
+ * refreshed when one of the entries changes.
+ */
+async function relatedFor(
+  resolver: PageMetadataResolver,
+  input: PageMetadataInput,
+  cached: (kind: string) => Parameters<typeof cachedFind>[1],
+  revalidate: number | false | undefined
+): Promise<PageRelatedEntries | undefined> {
+  if (resolver.related === undefined) return undefined;
+  // A failure here costs the names alone, never the rest of the answer: a page
+  // kept out of search results stays out.
+  const requests = await orNone(
+    () =>
+      cachedFind(
+        async () =>
+          relatedRequestsSchema.parse(await resolver.related?.(input)),
+        cached("nextly-page-related-requests")
+      ),
+    undefined,
+    "The page-metadata provider could not say which entries a page needs; the page is answered without them.",
+    {},
+    true
+  );
+  if (requests === undefined) return undefined;
+  return cachedRelatedEntries(
+    input,
+    requests,
+    cached("nextly-page-related-fields"),
+    revalidate
+  );
+}
+
 /**
  * The provider's answer for one page, cached; undefined when no provider is
  * started. Throws what the provider or the answer's parse throws.
@@ -748,7 +797,7 @@ async function pageAnswerFor(
   await startForProviders(request.path);
   const resolver = pageMetadataResolver();
   if (resolver === undefined) return undefined;
-  const input: PageMetadataInput = {
+  const asked: PageMetadataInput = {
     ...(request.path === undefined ? {} : { path: request.path }),
     ...(request.locale === undefined ? {} : { locale: request.locale }),
     source: request.source,
@@ -760,29 +809,48 @@ async function pageAnswerFor(
       ? {}
       : { structuredDataHints: request.structuredDataHints }),
   };
+  const cachedAs = (kind: string, input: PageMetadataInput) => ({
+    // The provider and its version too, so a replaced or upgraded provider
+    // never reads an answer another one cached for the same page.
+    keyParts: [
+      kind,
+      capabilityProviderIdentity(PAGE_METADATA_CAPABILITY) ?? "",
+      answerKey(input),
+    ],
+    // The page's own tags first, so the one every write to its document
+    // expires is never the one Next.js's per-read limit drops.
+    tags: readTags(request.tags, resolver.tags?.(input) ?? []),
+    ...(request.revalidate === undefined
+      ? {}
+      : { revalidate: request.revalidate }),
+  });
+  const related = await relatedFor(
+    resolver,
+    asked,
+    kind => cachedAs(kind, asked),
+    request.revalidate
+  );
   // Parsed inside the cached read, so an answer that is not one is refused
   // there and never stored: the next request asks the provider again.
-  return cachedFind(
-    async () =>
-      withReadableDate(
-        pageMetadataAnswerSchema.parse(await resolver.resolve(input))
-      ),
-    {
-      // The provider and its version too, so a replaced or upgraded provider
-      // never reads an answer another one cached for the same page.
-      keyParts: [
-        "nextly-page-metadata",
-        capabilityProviderIdentity(PAGE_METADATA_CAPABILITY) ?? "",
-        answerKey(input),
-      ],
-      // The page's own tags first, so the one every write to its document
-      // expires is never the one Next.js's per-read limit drops.
-      tags: readTags(request.tags, resolver.tags?.(input) ?? []),
-      ...(request.revalidate === undefined
-        ? {}
-        : { revalidate: request.revalidate }),
-    }
+  const answerTo = (input: PageMetadataInput) =>
+    cachedFind(
+      async () =>
+        withReadableDate(
+          pageMetadataAnswerSchema.parse(await resolver.resolve(input))
+        ),
+      cachedAs("nextly-page-metadata", input)
+    );
+  if (related === undefined) return answerTo(asked);
+  // In the input too, so an answer is never kept past the entries it states:
+  // the page is answered anew once one of them reads differently.
+  const named = await orNone<PageMetadataAnswer | undefined>(
+    () => answerTo({ ...asked, related }),
+    undefined,
+    "The page-metadata provider could not answer with the entries a page links to; the page is answered without them.",
+    {},
+    true
   );
+  return named ?? answerTo(asked);
 }
 
 /**

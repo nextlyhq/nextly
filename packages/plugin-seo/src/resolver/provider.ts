@@ -84,7 +84,8 @@ export function answerOf(
 /**
  * `resolver` with `add` worked out over each page's answer, for a part of the
  * head derived from it, such as its language links or structured data. The
- * answer's own cache tags are kept: what is added reads nothing they miss.
+ * answer's own cache tags are kept: what is added reads nothing they miss. So
+ * are the entries `resolver` asks core to read for it (`related`).
  */
 export function overAnswer(
   resolver: PageMetadataResolver,
@@ -97,6 +98,9 @@ export function overAnswer(
     ...(resolver.tags === undefined
       ? {}
       : { tags: input => resolver.tags?.(input) ?? [] }),
+    ...(resolver.related === undefined
+      ? {}
+      : { related: input => resolver.related?.(input) ?? [] }),
     async resolve(input) {
       return add(await resolver.resolve(input), input);
     },
