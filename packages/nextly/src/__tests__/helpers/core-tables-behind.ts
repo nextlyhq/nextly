@@ -215,6 +215,8 @@ export async function writeColumnsOfOthers(
       ownerKind: "plugin" as const,
       ownerId: "@test/departed",
       migratedBy: "@test/departed",
+      ownerVersion: null,
+      schemaVersion: null,
       state: "active" as const,
     }))
   );
