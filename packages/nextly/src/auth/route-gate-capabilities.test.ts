@@ -6,8 +6,7 @@
  * cell IS the route gate's answer: one asking the decision alone, or reading
  * the caller's permission slugs as `/me/permissions` does, agrees on most
  * cells and parts on the ones where the gates still keep today's answer (a
- * rule deciding alone for a person, a key judged on its stored slug, no
- * access-control service). The access-control service is the real one; only
+ * rule deciding alone for a person, no access-control service). The access-control service is the real one; only
  * the role and permission lookups are faked, from one table of who holds what.
  *
  * This is the fast check of how the answer composes the gates, across every

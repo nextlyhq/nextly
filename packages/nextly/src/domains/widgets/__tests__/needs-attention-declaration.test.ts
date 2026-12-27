@@ -25,6 +25,7 @@ import { declaredWidget } from "../declaration/declared-widgets";
 import { bindReadServices, boundCaller } from "../declaration/read-services";
 import { widgetDeclarationFaults } from "../declaration/validate";
 import { getWidget } from "../registry";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const digest = {
   read: vi.fn<Parameters<typeof provideAttentionDigest>[0]>(),
@@ -136,7 +137,11 @@ describe("core's Needs your attention, declared", () => {
   it("keeps the caller of services core bound, and refuses any other services", () => {
     const caller: ReadCaller = {
       user: person,
-      authenticatedScope: { actorType: "apiKey", permissions: ["read-posts"] },
+      authenticatedScope: {
+        actorType: "apiKey",
+        permissions: ["read-posts"],
+        grants: grantsNamed(["read-posts"]),
+      },
     };
     expect(boundCaller(boundServices(caller))).toBe(caller);
     // The same reads, copied onto an object core never bound: refused, so a

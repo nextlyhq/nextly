@@ -8,7 +8,7 @@ description: >-
   Also use when a deployed Nextly app has missing tables, refuses to start,
   or loses uploaded files.
 metadata:
-  nextly-version: 0.0.2-alpha.106.3
+  nextly-version: 0.0.2-alpha.106.4
 ---
 
 # Deploy a Nextly project
