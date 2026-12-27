@@ -410,7 +410,7 @@ describe.each(getConfiguredTestDialects())(
         expect(await judged(publishing(banner, id))).toEqual([
           expect.objectContaining({
             code: "NOT_APPROVED",
-            message: expect.stringContaining('is in "Review"'),
+            message: expect.stringContaining('fields are in "Review"'),
           }),
         ]);
         expect((await readReviewState(stateDb(), part))?.approval).toBeNull();
