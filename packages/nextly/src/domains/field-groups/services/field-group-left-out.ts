@@ -7,6 +7,7 @@
  */
 import type { FieldConfig } from "../../../collections/fields/types";
 import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-groups/types";
+import { namesNoInstance } from "../one-instance";
 import { readFieldGroupType } from "../storage/field-group-type-key";
 
 import type { ComponentRow } from "./field-group-utils";
@@ -58,24 +59,49 @@ export function listLeftOut(
 }
 
 /**
+ * The id of the stored instance a sent one of a dynamic zone keeps, as the
+ * zone's save decides it: the one its id names, where its type is stored in
+ * the same table. A zone holding one instance keeps the stored one too for
+ * an instance of its field group sent under no id (`nameStoredInstance`). One
+ * sent as another type keeps nothing, and replaces it.
+ */
+function zoneKeptId(
+  existing: ReadonlyMap<string, { row: ComponentRow; tableName: string }>,
+  metas: ReadonlyMap<string, DynamicFieldGroupRecord>,
+  instance: unknown,
+  holdsOne: boolean
+): string | undefined {
+  if (typeof instance !== "object" || instance === null) return undefined;
+  const type = readFieldGroupType(instance);
+  const tableName = type === undefined ? undefined : metas.get(type)?.tableName;
+  if (tableName === undefined) return undefined;
+  const sent = instance as { id?: unknown };
+  if (holdsOne && namesNoInstance(sent)) {
+    // The last of its table, as `nameStoredInstance` names it.
+    return [...existing]
+      .filter(([, entry]) => entry.tableName === tableName)
+      .map(([id]) => id)
+      .pop();
+  }
+  const entry = typeof sent.id === "string" ? existing.get(sent.id) : undefined;
+  return entry?.tableName === tableName ? (sent.id as string) : undefined;
+}
+
+/**
  * The instances of a dynamic zone, across its field groups' tables, that a
- * write leaves out: as the zone's save decides, a sent instance keeps the
- * stored one only where its id names it and its type is stored in the same
- * table; one sent as another type replaces it.
+ * write leaves out: every stored one no sent instance keeps (`zoneKeptId`).
+ * `holdsOne` for a zone holding one instance, not a list of them.
  */
 export function zoneLeftOut(
   existing: ReadonlyMap<string, { row: ComponentRow; tableName: string }>,
   metas: ReadonlyMap<string, DynamicFieldGroupRecord>,
-  instances: readonly unknown[]
+  instances: readonly unknown[],
+  holdsOne = false
 ): RemovedInstance[] {
   const stored = [...existing.values()];
-  const kept = instances.filter(instance => {
-    if (typeof instance !== "object" || instance === null) return false;
-    const id = (instance as { id?: unknown }).id;
-    const type = readFieldGroupType(instance);
-    const entry = typeof id === "string" ? existing.get(id) : undefined;
-    const meta = type === undefined ? undefined : metas.get(type);
-    return entry !== undefined && meta?.tableName === entry.tableName;
+  const kept = instances.flatMap(instance => {
+    const id = zoneKeptId(existing, metas, instance, holdsOne);
+    return id === undefined ? [] : [{ id }];
   });
   return rowsLeftOut(
     stored.map(entry => entry.row),

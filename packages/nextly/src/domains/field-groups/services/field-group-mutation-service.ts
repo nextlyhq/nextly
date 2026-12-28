@@ -1949,7 +1949,12 @@ export class FieldGroupMutationService extends BaseService {
         // write as it always was; the discovery here only warms.
       }
     }
-    return zoneLeftOut(storedById(existingByTable), metaCache, sent);
+    return zoneLeftOut(
+      storedById(existingByTable),
+      metaCache,
+      sent,
+      field.repeatable !== true
+    );
   }
 
   /**
@@ -3117,7 +3122,12 @@ export class FieldGroupMutationService extends BaseService {
       // written, so a refused removal stores nothing.
       await this.refuseRemovedInstances(
         params.write,
-        zoneLeftOut(globalExistingMap, metaCache, instances),
+        zoneLeftOut(
+          globalExistingMap,
+          metaCache,
+          instances,
+          field.repeatable !== true
+        ),
         req
       );
 
@@ -3304,7 +3314,12 @@ export class FieldGroupMutationService extends BaseService {
       // written, so a refused removal stores nothing.
       await this.refuseRemovedInstances(
         params.write,
-        zoneLeftOut(globalExistingMap, metaCache, instances),
+        zoneLeftOut(
+          globalExistingMap,
+          metaCache,
+          instances,
+          field.repeatable !== true
+        ),
         req,
         tx
       );

@@ -11,6 +11,13 @@
  * pool has only one (PostgreSQL or MySQL sized to one), and the save stalls
  * until a timeout; on a larger pool it saves all the same. So the test watches
  * where each read is asked, not only whether the save completes.
+ *
+ * What the discovery finds is what the write takes, and no more: a field
+ * cleared inside an instance the update keeps is found as the top-level clear
+ * is, a zone's one instance sent back without its id is kept, as its save
+ * keeps it, and a field group whose companion is not there yet, its values
+ * still on its own table, is judged from that table inside the transaction,
+ * as the discovery found it.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -30,9 +37,12 @@ import {
   defineCollection,
   defineFieldGroup,
   fieldGroup,
+  pluginField,
   text,
 } from "../../../config";
 import { Nextly } from "../../../direct-api/nextly";
+import type { PluginFieldValidateArgs } from "../../../plugins/contributions";
+import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -195,6 +205,133 @@ describe.each(getConfiguredTestDialects())(
       const after = await read(id);
       expect((after.many as Doc[]).map(r => r.heading)).toEqual(["a"]);
       expect((after.zone as Doc[]).map(r => r.heading)).toEqual(["c"]);
+    });
+  }
+);
+
+/**
+ * A field type judging its value being dropped: a value `kept` may not be
+ * taken, and one that can't be read may not either, so a removal of either
+ * is refused and any other removal passes.
+ */
+const guardPlugin = definePlugin({
+  name: "@test/removal-guard",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    fieldTypes: [
+      {
+        type: "removal-guard",
+        storage: "text",
+        component: "@test/removal-guard/admin#Guard",
+        validateEmpty: true,
+        validate: (_value: unknown, args: PluginFieldValidateArgs) => {
+          const dropped = args.dropped;
+          if (dropped === undefined) return true;
+          if (!dropped.readable) return "An unread guard may not be dropped";
+          return dropped.stored === "kept"
+            ? "A kept guard may not be dropped"
+            : true;
+        },
+      },
+    ],
+  },
+});
+
+const guard = () => pluginField({ name: "guard", type: "removal-guard" });
+
+/** What a write said: `saved`, or its refusal as JSON. */
+const outcome = (write: Promise<unknown>) =>
+  write.then(
+    () => "saved",
+    (error: unknown) => JSON.stringify(error)
+  );
+
+describe.each(getConfiguredTestDialects())(
+  "what a removal judges, as its write takes it (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly | undefined;
+
+    afterEach(async () => {
+      await t?.destroy();
+      t = undefined;
+    });
+
+    async function boot(): Promise<TestNextly> {
+      t = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        plugins: [guardPlugin],
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "keptnote",
+            fields: [text({ name: "heading" }), guard()],
+          }),
+          defineFieldGroup({
+            slug: "fallnote",
+            localized: true,
+            fields: [text({ name: "heading", localized: true }), guard()],
+          }),
+        ],
+        collections: [
+          defineCollection({
+            slug: "judgedpages",
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "hero", components: ["keptnote"] }),
+              fieldGroup({ name: "one", component: "fallnote" }),
+            ],
+          }),
+        ],
+      } as never);
+      return t;
+    }
+
+    const trusted = () => new Nextly({ overrideAccess: true });
+
+    async function made(data: Doc): Promise<string> {
+      const { item } = await trusted().create({
+        collection: "judgedpages",
+        data: { title: "Home", ...data },
+      } as never);
+      return String((item as Doc).id);
+    }
+
+    const update = (id: string, data: Doc) =>
+      outcome(
+        trusted().update({
+          collection: "judgedpages",
+          id,
+          data: { ...data, _overwrite: true },
+        } as never)
+      );
+
+    const read = async (id: string) =>
+      (await trusted().findByID({
+        collection: "judgedpages",
+        id,
+        depth: 1,
+      } as never)) as Doc;
+
+    it("keeps a zone's one instance sent back without its id, as its save keeps it", async () => {
+      await boot();
+      const note = (heading: string) => {
+        const instance: Doc = { heading, guard: "kept" };
+        writeFieldGroupType(instance, "keptnote");
+        return instance;
+      };
+      const id = await made({ hero: note("one") });
+      // A zone reads as a list, of one here.
+      const [before] = (await read(id)).hero as Doc[];
+      expect(before?.id).toBeDefined();
+
+      // The same field group, under no id: the stored instance, updated in
+      // place, its guard kept as it was.
+      expect(await update(id, { hero: note("two") })).toBe("saved");
+      const after = (await read(id)).hero as Doc[];
+      expect(after.map(each => [each.id, each.heading])).toEqual([
+        [before!.id, "two"],
+      ]);
     });
   }
 );
