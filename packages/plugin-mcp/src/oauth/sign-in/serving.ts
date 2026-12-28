@@ -11,6 +11,7 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
+import type { BlockedApp } from "../../blocks/blocked-apps";
 import { personAsking } from "../route-help";
 import { siteHostsOf } from "../site-hosts";
 
@@ -159,4 +160,30 @@ export async function endConnectionsOf(
   for (const connectionId of await recorder.connectionsOf(ctx, clientId)) {
     await endConnection(ctx, serving, connectionId);
   }
+}
+
+/**
+ * End every connection of a blocked app that can be ended, in the name of its
+ * block: one that can't doesn't keep the rest. Answers how many are left.
+ */
+export async function endBlocked(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  block: BlockedApp
+): Promise<number> {
+  let left = 0;
+  const { recorder } = serving.parts;
+  for (const id of await recorder.connectionsOf(ctx, block.clientId)) {
+    try {
+      await endConnection(ctx, serving, id, block.id);
+    } catch (error) {
+      left += 1;
+      ctx.logger.error("A blocked AI app's connection can't be ended", {
+        reason: "mcp-block-end-failed",
+        connectionId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return left;
 }

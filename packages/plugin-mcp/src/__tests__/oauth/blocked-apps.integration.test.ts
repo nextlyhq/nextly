@@ -309,18 +309,71 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     expect(await auditRows(install, BLOCKED)).toHaveLength(1);
   });
 
-  it("ends a connection blocking couldn't, once its app asks for new tokens", async () => {
+  it("ends what blocking couldn't, everyone's, once its app asks for new tokens, and counts each person once", async () => {
     const install = await bootSignIn(dialect);
-    const { accessToken, refreshToken } = await connected(install);
+    const second = await anotherPerson(install);
+    const own = await connected(install);
+    const theirs = await connected(install, undefined, second.credential);
     const endsAgain = endingFails(install, () => true);
-    await block(install);
+    expect(await block(install)).toMatchObject({
+      status: 201,
+      item: { peopleDisconnected: 0, connectionsLeft: 2 },
+    });
     endsAgain();
-    expect(await standing(install, accessToken)).toBe("stands");
-    expect(await refresh(install, refreshToken)).toMatchObject({
+    expect(await standing(install, own.accessToken)).toBe("stands");
+    expect(await refresh(install, own.refreshToken)).toMatchObject({
       status: 400,
       json: { error: "invalid_grant" },
     });
-    expect(await standing(install, accessToken)).toBe("revoked");
+    for (const { accessToken } of [own, theirs]) {
+      expect(await standing(install, accessToken)).toBe("revoked");
+    }
+    const [held] = await listed(install);
+    expect(held).toMatchObject({ peopleDisconnected: 2 });
+    const rows = await install.ctx.db.select(connections).all();
+    expect(rows.map(row => row.endedByBlock)).toEqual([held?.id, held?.id]);
+    // Asked again, by the app or by a person, it ends and counts nobody more.
+    expect((await refresh(install, theirs.refreshToken)).status).toBe(400);
+    expect(await block(install)).toMatchObject({
+      status: 200,
+      item: { peopleDisconnected: 2, connectionsLeft: 0 },
+    });
+  });
+
+  it("answers its app the same while nothing can be ended or read, and still ends the token's own pass", async () => {
+    const install = await bootSignIn(dialect);
+    const first = await connected(install);
+    const endsAgain = endingFails(install, () => true);
+    await block(install);
+    const refused = { status: 400, json: { error: "invalid_grant" } };
+    expect(await refresh(install, first.refreshToken)).toMatchObject(refused);
+    expect(await standing(install, first.accessToken)).toBe("revoked");
+    endsAgain();
+    vi.spyOn(install.recorder, "connectionsOf").mockRejectedValueOnce(
+      new Error("the database went away")
+    );
+    expect(await refresh(install, first.refreshToken)).toMatchObject(refused);
+  });
+
+  it("has nothing ended for it by another app's request for tokens", async () => {
+    const install = await bootSignIn(dialect);
+    const blocked = await connected(install);
+    const desk = await addedByHand(install);
+    const app = { client_id: desk.clientId, redirect_uri: LOOPBACK };
+    const { code } = appAnswer(await allow(install, await begin(install, app)));
+    const other = await exchange(install, code ?? "", app);
+    const endsAgain = endingFails(install, () => true);
+    await block(install);
+    endsAgain();
+    const renewed = await refresh(install, String(other.json.refresh_token), {
+      client_id: desk.clientId,
+    });
+    expect(renewed.status).toBe(200);
+    expect(await standing(install, String(renewed.json.access_token))).toBe(
+      "stands"
+    );
+    expect(await standing(install, blocked.accessToken)).toBe("stands");
+    expect(await listed(install)).toMatchObject([{ peopleDisconnected: 0 }]);
   });
 
   it("stays blocked, by its name, when its own row is deleted", async () => {
