@@ -14,10 +14,12 @@
 import {
   addressableFields,
   NextlyError,
+  getCachedNextly,
   type PageMetadataImage,
   type PageMetadataInput,
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
+import { extractFieldGroupReferences } from "nextly/field-group-type";
 
 import { addressOf, imageOf } from "../resolver/page-levels";
 import { valueAtPath } from "../value-path";
@@ -81,32 +83,58 @@ const DAY_PICKERS: readonly unknown[] = ["dayOnly", "monthOnly", undefined];
  * alone, among the fields its content type declares. A field it does not
  * declare, such as an entry's own save stamp, keeps its time.
  */
-export function keepsDayAlone(
+export async function keepsDayAlone(
   fields: unknown,
   path: string | undefined
-): boolean {
+): Promise<boolean> {
   if (path === undefined) return false;
-  const field = fieldAt(fields, path);
+  const field = await fieldAt(fields, path);
   if (field?.type !== "date") return false;
   const admin = isRecord(field.admin) ? field.admin : {};
   const picker = isRecord(admin.date) ? admin.date.pickerAppearance : undefined;
   return DAY_PICKERS.includes(picker);
 }
 
-/** The field declared at a dotted path, groups' children included. */
-function fieldAt(
+/** A link that doesn't say what it links to: text it holds may be an id, which names nobody. */
+const SOME_LINK: Record<string, unknown> = { type: "relationship" };
+
+/**
+ * The fields below a field: a group's own, or those of the field group it places, read from the
+ * registry. Nothing where they can't be told: a field group that isn't registered, and a field that
+ * holds a list of them, repeated or chosen among several, where no path names one value.
+ */
+async function fieldsBelow(field: Record<string, unknown>): Promise<unknown> {
+  if (field.fields !== undefined) return field.fields;
+  const { single, many } = extractFieldGroupReferences(field);
+  if (single === undefined) return many === undefined ? [] : undefined;
+  if (field.repeatable === true) return undefined;
+  const nextly = await getCachedNextly();
+  const group: unknown = await nextly.fieldGroups.findBySlug({
+    slug: single,
+    overrideAccess: true,
+    disableErrors: true,
+  });
+  return isRecord(group) ? group.fields : undefined;
+}
+
+/**
+ * The field declared at a dotted path, groups' and field groups' children included. Only the field
+ * groups on the path are read.
+ */
+async function fieldAt(
   fields: unknown,
   path: string
-): Record<string, unknown> | undefined {
+): Promise<Record<string, unknown> | undefined> {
   let level: unknown = fields;
   let found: Record<string, unknown> | undefined;
   for (const part of path.split(".")) {
+    if (found !== undefined) level = await fieldsBelow(found);
+    if (found !== undefined && level === undefined) return SOME_LINK;
     const field: unknown = addressableFields(level).find(
       candidate => isRecord(candidate) && candidate.name === part
     );
     if (!isRecord(field)) return undefined;
     found = field;
-    level = field.fields;
   }
   return found;
 }
@@ -234,13 +262,13 @@ interface Relation {
 
 /**
  * The relationship a field at a dotted path is, where it is one: each step
- * read among the fields its level stores, groups' children included.
+ * read among the fields its level stores, groups' and field groups' children included.
  */
-export function relationAt(
+export async function relationAt(
   fields: unknown,
   path: string
-): Relation | undefined {
-  const field = fieldAt(fields, path);
+): Promise<Relation | undefined> {
+  const field = await fieldAt(fields, path);
   const type = field?.type;
   if (type !== "relationship" && type !== "upload") return undefined;
   return typeof field?.relationTo === "string"
@@ -291,7 +319,10 @@ async function nameWithheld(
   if (left.length === 0) return false;
   try {
     const declared = await collectionFields(ctx, collection);
-    return left.some(field => fieldAt(declared, field) !== undefined);
+    const names = await Promise.all(
+      left.map(field => fieldAt(declared, field))
+    );
+    return names.some(field => field !== undefined);
   } catch (error) {
     if (NextlyError.isCode(error, "NOT_FOUND")) return false;
     throw error;
