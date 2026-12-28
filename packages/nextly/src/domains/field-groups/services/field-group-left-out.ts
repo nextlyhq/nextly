@@ -116,7 +116,7 @@ function zoneKeptId(
   const tableName = zoneTableOf(metas, instance);
   if (tableName === undefined) return undefined;
   if (holdsOne && namesNoInstance(instance)) {
-    return lastStoredIn(existing, tableName);
+    return firstStoredIn(existing, tableName);
   }
   const id = instance.id;
   return typeof id === "string" && existing.get(id)?.tableName === tableName
@@ -133,15 +133,18 @@ function zoneTableOf(
   return type === undefined ? undefined : metas.get(type)?.tableName;
 }
 
-/** The last stored instance of `tableName`, as `nameStoredInstance` names one sent under no id. */
-function lastStoredIn(
+/**
+ * The first stored instance of `tableName`, as `nameStoredInstance` names one sent under no id:
+ * the row the save keeps, so every other is judged as the removal it is.
+ */
+function firstStoredIn(
   existing: ReadonlyMap<string, { row: ComponentRow; tableName: string }>,
   tableName: string
 ): string | undefined {
-  return [...existing]
-    .filter(([, entry]) => entry.tableName === tableName)
-    .map(([id]) => id)
-    .pop();
+  for (const [id, entry] of existing) {
+    if (entry.tableName === tableName) return id;
+  }
+  return undefined;
 }
 
 /**

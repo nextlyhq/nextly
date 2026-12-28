@@ -61,6 +61,8 @@ import {
   cachedCompanionReadiness,
   forgetCompanionReadiness,
 } from "../../i18n/runtime/companion-readiness";
+import { nameStoredInstance } from "../one-instance";
+import { zoneLeftOut } from "../services/field-group-left-out";
 import { FieldGroupMutationService } from "../services/field-group-mutation-service";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
 
@@ -775,3 +777,35 @@ describe.each(getConfiguredTestDialects())(
     );
   }
 );
+
+/**
+ * A zone holding one instance whose table holds more than one row of the
+ * field group sent (a zone that held a list before its definition changed):
+ * the instance, sent under no id, is the row its save names
+ * (`nameStoredInstance`), and every other row is the removal judged.
+ */
+describe("a zone's one instance sent under no id, beside several stored rows", () => {
+  it("is judged keeping the row its save keeps, every other left out", () => {
+    const table = "fg_keptnote";
+    const existing = new Map(
+      ["first", "second", "third"].map(id => [
+        id,
+        { row: { id } as never, tableName: table },
+      ])
+    );
+    const metas = new Map([
+      ["keptnote", { slug: "keptnote", tableName: table, fields: [] } as never],
+    ]);
+    const sent: Doc = { heading: "two" };
+    writeFieldGroupType(sent, "keptnote");
+    // What the save names the instance as, on a copy: the judgement reads it as sent.
+    const named: { id?: string } = {};
+    nameStoredInstance({ repeatable: false } as never, named, table, existing);
+
+    const leftOut = zoneLeftOut(existing, metas, [sent], true).map(each =>
+      String(each.row.id)
+    );
+    expect(named.id).toBeDefined();
+    expect(leftOut).toEqual([...existing.keys()].filter(id => id !== named.id));
+  });
+});
