@@ -389,11 +389,21 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
           });
         }
 
-        await ctx.mediaService.delete(
-          args.id,
-          writeContext(args),
-          writeActor(args)
-        );
+        // The same delete either way, checked above; `durable` also keeps the
+        // files left to remove on record, in the delete's own transaction.
+        if (args.durable === true) {
+          await ctx.mediaService.deleteDurably(
+            args.id,
+            writeContext(args),
+            writeActor(args)
+          );
+        } else {
+          await ctx.mediaService.delete(
+            args.id,
+            writeContext(args),
+            writeActor(args)
+          );
+        }
         return {
           message: "Media deleted.",
           item: { id: args.id },

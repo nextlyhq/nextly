@@ -411,18 +411,25 @@ describe.each(getConfiguredTestDialects())(
 
       it("lets only delete-media delete, one or many", async () => {
         const one = await stored("to-delete.pdf");
+        const durably = await stored("to-delete-durably.pdf");
         const many = await stored("to-delete-many.pdf");
         for (const other of [creatorId, updaterId]) {
           await expect(
             checkedAs(other).media.delete({ id: one })
           ).rejects.toMatchObject(refused);
           await expect(
+            checkedAs(other).media.delete({ id: durably, durable: true })
+          ).rejects.toMatchObject(refused);
+          await expect(
             checkedAs(other).media.bulkDelete({ ids: [many] })
           ).rejects.toMatchObject(refused);
         }
         await checkedAs(deleterId).media.delete({ id: one });
+        expect(await exists(durably)).toBe(true);
+        await checkedAs(deleterId).media.delete({ id: durably, durable: true });
         await checkedAs(deleterId).media.bulkDelete({ ids: [many] });
         expect(await exists(one)).toBe(false);
+        expect(await exists(durably)).toBe(false);
         expect(await exists(many)).toBe(false);
       });
     });

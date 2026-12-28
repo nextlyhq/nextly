@@ -1,6 +1,6 @@
 /**
- * What `nextly media` prints holds no control character from a stored value. A caption or a file
- * name is anyone's text, kept as given, and an escape sequence printed as it is acts on the
+ * What `nextly media` prints holds no control character from a stored value. A caption, a tag or a
+ * file name is anyone's text, kept as given, and an escape sequence printed as it is acts on the
  * operator's terminal (it can retitle the window, hide text or move the cursor) instead of reading
  * as text. Each view is checked: the list's table, `get`'s lines, and a delete's plan and answer.
  * A local file's name is printed the same way: an upload's plan, and its refusals, name it as
@@ -9,6 +9,8 @@
  *
  * What separates these from plausible broken ones: escaping `get`'s lines alone leaves the list's
  * cells raw, and escaping the text views alone leaves the delete's plan raw; each case reaches one.
+ * A list cell holding a list prints as JSON, which escapes the C0 controls and leaves DEL and the C1
+ * ones as they are, so the tags have a case of their own.
  */
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -24,7 +26,7 @@ import { MEDIA_WRITE_OPERATIONS } from "../write";
 /** An escape that sets the terminal window's title, then a newline, a DEL and a C1 control. */
 const HOSTILE = "\u001b]0;owned\u0007line\nbreak\u007f\u009b";
 
-/** An item whose caption and file name are both hostile. */
+/** An item whose caption, tags and file name are all hostile. */
 const ITEM = {
   id: "item-1",
   filename: "uploads/item-1.pdf",
@@ -34,7 +36,7 @@ const ITEM = {
   url: "/uploads/item-1.pdf",
   altText: null,
   caption: `caption${HOSTILE}`,
-  tags: [],
+  tags: [`menu${HOSTILE}`, "spring"],
   folderId: null,
   uploadedBy: "ed",
   uploadedAt: new Date("2026-01-01T00:00:00.000Z"),
@@ -93,6 +95,15 @@ describe("media's terminal text", () => {
     const text = printed(list.text?.(result as never, STYLE) ?? []);
     expect(text).toContain("caption");
     expect(text).toContain("owned");
+    expect(text).not.toMatch(CONTROL);
+  });
+
+  it("prints a list cell's tags with no control character, each tag still shown", async () => {
+    const list = operation("media.list");
+    const result = await list.run(CONTEXT, { fields: ["tags"] } as never);
+    const text = printed(list.text?.(result as never, STYLE) ?? []);
+    expect(text).toContain("menu");
+    expect(text).toContain("spring");
     expect(text).not.toMatch(CONTROL);
   });
 

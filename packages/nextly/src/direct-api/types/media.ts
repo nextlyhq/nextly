@@ -214,6 +214,16 @@ export interface UpdateMediaArgs extends DirectAPIConfig {
 export interface DeleteMediaArgs extends DirectAPIConfig {
   /** Media file ID (required) */
   id: string;
+
+  /**
+   * Record the item's stored files with the delete, so one storage can't
+   * remove now is tried again by a background job until it is gone. Left out,
+   * each file is removed once the delete commits, and one that can't be is
+   * named in the log.
+   *
+   * @experimental
+   */
+  durable?: boolean;
 }
 
 /**

@@ -177,8 +177,9 @@ export function printable(value: string): string {
 }
 
 /**
- * The items as `media list`'s table shows them: each text field printable. Only text needs it,
- * since the table prints a list (the tags) as JSON, which escapes control characters itself.
+ * The items as `media list`'s table shows them: each text field printable, and each text of a list
+ * (the tags), which the table prints as JSON: that escapes the C0 controls alone, and a DEL or a C1
+ * control acts on a terminal too.
  */
 export function printableItems(
   items: readonly Partial<MediaItem>[]
@@ -187,7 +188,11 @@ export function printableItems(
     Object.fromEntries(
       Object.entries(item).map(([field, value]) => [
         field,
-        typeof value === "string" ? printable(value) : value,
+        typeof value === "string"
+          ? printable(value)
+          : Array.isArray(value)
+            ? value.map(printable)
+            : value,
       ])
     )
   );

@@ -147,8 +147,6 @@ async function withLocalFile<T>(
   given: string,
   use: (file: {
     name: string;
-    size: number;
-    handle: FileHandle;
     /** Reads it, refusing it once more than the site accepts has been read. */
     chunks: () => AsyncIterable<Buffer>;
   }) => Promise<T>
@@ -180,22 +178,31 @@ async function withLocalFile<T>(
         yield bytes;
       }
     }
-    return await use({
-      name: basename(path),
-      size: found.size,
-      handle,
-      chunks,
-    });
+    return await use({ name: basename(path), chunks });
   } finally {
     await handle.close();
   }
 }
 
-/** The SHA-256 of what `chunks` reads, so the plan never holds the whole file. */
-async function streamedSha256(chunks: AsyncIterable<Buffer>): Promise<string> {
+/**
+ * What a plan says of the file `chunks` reads, all of it from that one read: how many bytes, their
+ * SHA-256, and the first of them for its type claim. Never the size the file system gives, which a
+ * virtual file can get wrong, and never the whole file at once.
+ */
+async function readForPlan(
+  chunks: AsyncIterable<Buffer>
+): Promise<{ size: number; sha256: string; head: Buffer }> {
   const hash = createHash("sha256");
-  for await (const chunk of chunks) hash.update(chunk);
-  return hash.digest("hex");
+  let size = 0;
+  let head: Buffer = Buffer.alloc(0);
+  for await (const chunk of chunks) {
+    hash.update(chunk);
+    size += chunk.length;
+    if (head.length < HEAD_BYTES) {
+      head = Buffer.concat([head, chunk.subarray(0, HEAD_BYTES - head.length)]);
+    }
+  }
+  return { size, sha256: hash.digest("hex"), head };
 }
 
 /** All of what `chunks` reads, in one buffer, for the upload. */
@@ -203,13 +210,6 @@ async function wholeFile(chunks: AsyncIterable<Buffer>): Promise<Buffer> {
   const parts: Buffer[] = [];
   for await (const chunk of chunks) parts.push(chunk);
   return Buffer.concat(parts);
-}
-
-/** The first bytes of what `handle` holds, for its type claim. */
-async function headOf(handle: FileHandle, size: number): Promise<Buffer> {
-  const head = Buffer.alloc(Math.min(size, HEAD_BYTES));
-  await handle.read(head, 0, head.length, 0);
-  return head;
 }
 
 /**
@@ -279,14 +279,11 @@ const mediaUploadOperation = defineOperation({
   source: { kind: "core" },
   stability: "experimental",
   plan: async (_context, input) =>
-    withLocalFile(input.file, async ({ name, size, handle, chunks }) => {
+    withLocalFile(input.file, async ({ name, chunks }) => {
+      const { size, sha256, head } = await readForPlan(chunks());
       // The same filling-in REST's upload does; the media service then checks the type against
       // the file's own bytes, as it checks every upload's.
-      const mimeType = await claimedType(
-        name,
-        input.mimeType,
-        await headOf(handle, size)
-      );
+      const mimeType = await claimedType(name, input.mimeType, head);
       return {
         steps: uploadSteps(input, { name, size, mimeType }),
         triggers: [],
@@ -294,7 +291,7 @@ const mediaUploadOperation = defineOperation({
         // run bound to this plan uploads the same bytes.
         target: {
           file: name,
-          sha256: await streamedSha256(chunks()),
+          sha256,
           size,
           mimeType,
           folder: input.folder ?? null,
@@ -426,12 +423,15 @@ const mediaDeleteOperation = defineOperation({
   },
   run: async (context, input) => {
     const file = await readableItem(context, input.id);
-    await mediaOf(context).delete({ id: input.id });
+    // Durably: a file storage would not remove now is kept on record with the delete, and tried
+    // again until it is gone, since no later run of this command could find the item.
+    await mediaOf(context).delete({ id: input.id, durable: true });
     return { id: input.id, originalFilename: file?.originalFilename ?? null };
   },
   // The stored file name printable, as in the plan.
   text: deleted => [
-    `Deleted ${deleted.originalFilename === null ? "media item" : printable(deleted.originalFilename)} (${deleted.id}) and its files.`,
+    `Deleted ${deleted.originalFilename === null ? "media item" : printable(deleted.originalFilename)} (${deleted.id}).`,
+    "Its files are removed from storage with it; the site tries again with one that can't be removed now.",
   ],
 });
 

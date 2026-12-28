@@ -8,7 +8,8 @@
  * - upload stores the file with its folder, alt text, caption and tags in one write, under the
  *   upload's one permission, so the uploader, who may not edit, stores them too;
  * - an upload of a path that names no file, or names a folder, is refused with nothing stored;
- * - delete removes the item and its files;
+ * - delete removes the item and its files, and a file storage refuses to remove is kept on record
+ *   and removed once storage takes deletes again;
  * - a dry run of an upload stores no row and no file, and one of a delete deletes nothing and
  *   reports the level it would run at;
  * - a viewer who may not upload or delete is refused, the permission named, with nothing changed.
@@ -30,7 +31,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   account,
@@ -39,6 +40,8 @@ import {
 } from "../../../../cli/__tests__/helpers/local-people";
 import { CliError } from "../../../../cli/errors/cli-error";
 import type { GateAnswer } from "../../../../cli/local-owner/setup-only";
+import { bootedPendingDeletes } from "../../../../domains/media/booted-pending-deletes";
+import { PENDING_DELETE_WINDOW_MS } from "../../../../domains/media/pending-delete";
 import {
   giveRole,
   role,
@@ -51,6 +54,7 @@ import {
 } from "../../../../plugins/test-nextly";
 import { pdfDocument } from "../../../../services/upload-validation/__tests__/format-fixtures";
 import { localStorage } from "../../../../storage/adapters/local-plugin";
+import { getMediaStorage } from "../../../../storage/storage";
 import { NO_ROWS } from "../../../__tests__/run-fixtures";
 import { assembleOperationList, type OperationList } from "../../../list";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "../../../run/approval";
@@ -377,6 +381,35 @@ describe.each(getConfiguredTestDialects())(
       expect(
         await n.nextly.media.findByID({ id, disableErrors: true })
       ).toBeNull();
+      expect(filesIn(store)).toEqual(before);
+    });
+
+    it("keeps the files storage would not remove on record, and removes them once it can", async () => {
+      const { n, store, list, ed } = await install(dialect);
+      const before = filesIn(store);
+      const id = await stored(n, "stuck-menu.pdf");
+      const withFiles = filesIn(store);
+      expect(withFiles).not.toEqual(before);
+
+      const refusing = vi
+        .spyOn(getMediaStorage(), "delete")
+        .mockRejectedValue(new Error("the bucket refused the delete"));
+      try {
+        const outcome = await local(list, "media.delete", { id }, ed);
+        expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
+        expect(refusing).toHaveBeenCalled();
+      } finally {
+        refusing.mockRestore();
+      }
+      expect(
+        await n.nextly.media.findByID({ id, disableErrors: true })
+      ).toBeNull();
+      expect(filesIn(store)).toEqual(withFiles);
+
+      // What the job queued with the delete, and the library's own sweep, run once it is due.
+      await bootedPendingDeletes(
+        () => new Date(Date.now() + 2 * PENDING_DELETE_WINDOW_MS)
+      ).finalizeDue();
       expect(filesIn(store)).toEqual(before);
     });
 
