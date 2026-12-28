@@ -56,6 +56,8 @@ export const NONE = "cr-none";
 /** Read by the super-admin alone. */
 export const PRIVATE = "cr-private";
 export const TAGS = "cr-tags";
+/** Keeps no times, so its entries have no newest. */
+export const UNDATED = "cr-undated";
 /** Its code rule lets no one but a super-admin read it, whatever they hold. */
 export const SEALED = "cr-sealed";
 /** Closed to super-admins, whom no permission on it is given. */
@@ -162,6 +164,12 @@ const collections = [
     slug: CLOSED,
     dbName: "cr_closed",
     closedToSuperAdmin: true,
+    fields: [text({ name: "title" })],
+  }),
+  defineCollection({
+    slug: UNDATED,
+    dbName: "cr_undated",
+    timestamps: false,
     fields: [text({ name: "title" })],
   }),
   defineCollection({

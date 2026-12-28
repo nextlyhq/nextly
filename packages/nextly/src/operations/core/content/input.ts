@@ -38,8 +38,8 @@ const SHOWN = {
     .describe("Return rich text as Markdown rather than as stored"),
 };
 
-/** The fields of `content.list`'s input beside the collection, which a collection's own command takes. */
-export const LIST_OPTIONS = {
+/** What a list is asked for beside its collection. */
+const LIST_OPTIONS = {
   ...SHOWN,
   where: z
     .string()
@@ -72,12 +72,6 @@ const SLUG = z.string().min(1).max(200);
 /** An entry's ID, which each collection makes. */
 const ENTRY_ID = z.string().min(1).max(200);
 
-/** The fields of `content.get`'s input beside what it reads, which a Single's own command takes. */
-export const GET_OPTIONS = SHOWN;
-
-/** The entry's ID as a collection's own `get` takes it, always given. */
-export const GET_ENTRY_ID = ENTRY_ID.describe("The entry's ID");
-
 export const LIST_INPUT = z
   .object({
     collection: SLUG.describe("The collection, by its slug"),
@@ -103,7 +97,7 @@ export const GET_INPUT = z
     collection: SLUG.optional().describe("The collection, by its slug"),
     single: SLUG.optional().describe("The Single, by its slug"),
     id: ENTRY_ID.optional().describe("The entry's ID, for a collection"),
-    ...GET_OPTIONS,
+    ...SHOWN,
   })
   .strict()
   .superRefine((input, issues) => {

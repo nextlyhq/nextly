@@ -45,7 +45,7 @@ import { withinBytes } from "./page-cap";
 import { withRichTextAsMarkdown } from "./rich-text";
 
 /** The most entries `--all` lists, following the pages: past it, the next page's cursor is given. */
-export const LIST_ALL_MOST = 1_000;
+const LIST_ALL_MOST = 1_000;
 
 /** What every read asks for whatever it reads: links as IDs, and no hidden field. */
 const PLAINLY = { depth: 0, showHiddenFields: false } as const;
@@ -198,6 +198,9 @@ export async function listContent(
 
   const start = startOf(input);
   const most = input.all === true ? LIST_ALL_MOST : start.size;
+  // With `--all`, read in the largest pages whatever size a cursor holds: only the last cursor
+  // is handed out, so smaller ones would be more reads for the same entries.
+  const size = input.all === true ? PAGE_MOST : start.size;
   const read: ContentItem[] = [];
   let more: boolean;
   let total: number | null;
@@ -205,7 +208,7 @@ export async function listContent(
   do {
     const found = await page(
       start.offset + read.length,
-      Math.min(start.size, most - read.length)
+      Math.min(size, most - read.length)
     );
     read.push(...found.items.map(asJson));
     // A total the services counted only so far is no total.

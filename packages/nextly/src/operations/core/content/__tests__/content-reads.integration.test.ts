@@ -4,6 +4,7 @@
  * - a person whose read rule answers with a filter gets the entries it matches, a total that
  *   counts only those, no cursor for the rest, and somebody else's entry as one that isn't there;
  * - an API key reads what the key holds, narrower than its owner;
+ * - every call says what it asks for and names nobody;
  * - published entries unless a status is given, for a viewer and an editor alike as the read
  *   services answer each; links as IDs; hidden fields and passwords never;
  * - naming a hidden field, or one withheld from the person, in `fields`, `where` or `sort` is
@@ -43,6 +44,7 @@ import {
   SEALED,
   SETTINGS,
   TAGS,
+  UNDATED,
   UNOPENED,
   type ContentSite,
   type Reader,
@@ -705,6 +707,86 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
         limit: 1,
       })
     ).toMatchObject({ items: [{ body: "## Soup\n\nHot and \\*red\\*." }] });
+  });
+
+  it("says on every call what it asks for, and names nobody", async () => {
+    const calls: { call: string; options: Record<string, unknown> }[] = [];
+    const vi = site.local("vi");
+    /** Vi's own way in, each call to the site's data noted on its way. */
+    const watched: Reader = {
+      ...vi,
+      site: {
+        forAccess: access => {
+          const { nextly } = vi.site.forAccess(access);
+          const noted =
+            (call: "find" | "findByID" | "findSingle") =>
+            (options: Record<string, unknown>) => {
+              calls.push({ call, options });
+              return (
+                nextly[call] as (given: unknown) => Promise<unknown>
+              ).call(nextly, options);
+            };
+          return {
+            nextly: {
+              find: noted("find"),
+              findByID: noted("findByID"),
+              findSingle: noted("findSingle"),
+            } as unknown as typeof nextly,
+          };
+        },
+      },
+    };
+    await site.run(watched, "content.list", { collection: MANY, all: true });
+    // The two questions asked beside a list: of a name in a filter, and of a field on no entry.
+    await site.run(watched, "content.list", {
+      collection: POSTS,
+      where:
+        '{"createdAt":{"greater_than":"not a time"},"secret":{"equals":"x"}}',
+      status: "all",
+    });
+    await site.run(watched, "content.list", {
+      collection: NONE,
+      where: '{"stars":{"equals":"not a number"},"nosuch":{"equals":"x"}}',
+    });
+    await site.run(watched, "content.list", {
+      collection: NONE,
+      fields: ["secret"],
+    });
+    await site.run(watched, "content.get", {
+      collection: POSTS,
+      id: ids.spring,
+    });
+    await site.run(watched, "content.get", { single: SETTINGS });
+    expect(new Set(calls.map(({ call }) => call))).toEqual(
+      new Set(["find", "findByID", "findSingle"])
+    );
+    expect(calls.length).toBeGreaterThanOrEqual(7);
+    for (const { call, options } of calls) {
+      expect(options, call).toMatchObject({
+        depth: 0,
+        showHiddenFields: false,
+        status:
+          options.collection === POSTS && call === "find" ? "all" : "published",
+      });
+      for (const name of ["user", "actor", "overrideAccess", "trusted"]) {
+        expect(options, call).not.toHaveProperty(name);
+      }
+    }
+  });
+
+  it("lists a collection that keeps no times, which has no newest", async () => {
+    await made(site, UNDATED, { title: "One" });
+    await made(site, UNDATED, { title: "Two" });
+    const ada = site.local("ada");
+    const first = await list(ada, { collection: UNDATED, limit: 1 });
+    const second = await list(ada, {
+      collection: UNDATED,
+      after: first.meta.next,
+    });
+    expect([...titles(first), ...titles(second)].sort()).toEqual([
+      "One",
+      "Two",
+    ]);
   });
 
   it("refuses a language the site doesn't have rather than answer in another", async () => {
