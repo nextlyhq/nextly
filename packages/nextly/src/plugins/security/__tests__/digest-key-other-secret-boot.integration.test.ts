@@ -5,10 +5,9 @@
  * A plugin's digest key is kept in `nextly_meta`, sealed under the secret the
  * database was run with. Started with a different `NEXTLY_SECRET`, as a copy
  * of a site's database is on another machine, the key cannot be opened and
- * the plugin cannot start. The start used to end with only "An unexpected
- * error occurred.", which names nothing to change. It must name the plugin
- * and the two settings that let the key be opened again, and never the key
- * or a secret.
+ * the plugin cannot start. What is logged names the plugin and the two
+ * settings that let the key be opened again, and never the key or a secret.
+ * The plugin's own error is the cause of the one that stops the start.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +16,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createAdapter } from "../../../database/factory";
+import { NextlyError } from "../../../errors";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { definePlugin } from "../../plugin-context";
 import { createTestNextly } from "../../test-nextly";
@@ -59,23 +59,51 @@ async function startUnder(secret: string) {
   });
 }
 
+/** What a start under another secret than the key was made with stops with. */
+async function refusedUnderOtherSecret(): Promise<NextlyError> {
+  // The premise: under the secret it was made with, the plugin starts.
+  const made = await startUnder(FIRST);
+  await made.destroy();
+
+  const failure = await startUnder(OTHER).then(
+    started => started.destroy().then(() => undefined),
+    (error: unknown) => error
+  );
+  if (!NextlyError.is(failure)) {
+    throw new Error("the start was not refused by core", { cause: failure });
+  }
+  return failure;
+}
+
 describe("a plugin's digest key sealed under another secret", () => {
   it("stops the start naming the plugin and the settings that open the key", async () => {
-    // The premise: under the secret it was made with, the plugin starts.
-    const made = await startUnder(FIRST);
-    await made.destroy();
+    // What the operator reads, in the log: whose key it is, and what opens it.
+    const { logMessage } = await refusedUnderOtherSecret();
+    expect(logMessage).toContain("@test/keyed-at-start");
+    expect(logMessage).toMatch(/\bNEXTLY_SECRET\b/);
+    expect(logMessage).toContain("NEXTLY_SECRET_PREVIOUS");
+  }, 120_000);
 
-    const failure = await startUnder(OTHER).then(
-      started => started.destroy().then(() => undefined),
-      (error: unknown) => error
-    );
+  it("keeps the plugin's own error as the cause", async () => {
+    const { cause } = await refusedUnderOtherSecret();
+    expect(cause).toMatchObject({
+      logContext: {
+        reason: "plugin-digest-key-unreadable",
+        owner: "@test/keyed-at-start",
+      },
+    });
+  }, 120_000);
 
-    expect(failure).toBeInstanceOf(Error);
-    const message = (failure as Error).message;
-    expect(message).toContain("@test/keyed-at-start");
-    expect(message).toContain("NEXTLY_SECRET");
-    expect(message).toContain("NEXTLY_SECRET_PREVIOUS");
-    expect(message).not.toContain(FIRST);
-    expect(message).not.toContain(OTHER);
+  it("says neither secret, in core's error or in the plugin's", async () => {
+    const failure = await refusedUnderOtherSecret();
+    const { cause } = failure;
+    if (!NextlyError.is(cause)) {
+      throw new Error("the plugin's error is not the cause", { cause });
+    }
+    for (const said of [failure, cause]) {
+      const whole = `${said.message} ${JSON.stringify(said.toLogJSON("test"))}`;
+      expect(whole).not.toContain(FIRST);
+      expect(whole).not.toContain(OTHER);
+    }
   }, 120_000);
 });
