@@ -13,13 +13,13 @@
  */
 import {
   addressableFields,
+  extractFieldGroupReferences,
   NextlyError,
   getCachedNextly,
   type PageMetadataImage,
   type PageMetadataInput,
   type PluginContext,
 } from "@nextlyhq/plugin-sdk";
-import { extractFieldGroupReferences } from "nextly/field-group-type";
 
 import { addressOf, imageOf } from "../resolver/page-levels";
 import { valueAtPath } from "../value-path";
