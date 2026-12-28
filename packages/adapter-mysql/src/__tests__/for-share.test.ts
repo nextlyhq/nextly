@@ -26,7 +26,15 @@ const server = vi.hoisted(() => ({
   sent: [] as string[],
   /** Called as the version is asked for, before it is known. */
   beforeVersion: undefined as undefined | (() => void),
+  /** The driver's own pool, as it was made. */
+  pool: undefined as undefined | { pool: object },
 }));
+
+// The rule as it is, and whether it was put before the driver at all.
+vi.mock("../for-share", async original => {
+  const real = await original<typeof import("../for-share")>();
+  return { ...real, viewsInServersWords: vi.fn(real.viewsInServersWords) };
+});
 
 vi.mock("mysql2/promise", () => {
   /** A callback connection: what mysql2 sends its statements on. */
@@ -77,7 +85,7 @@ vi.mock("mysql2/promise", () => {
       }
       return connection;
     };
-    return {
+    const pool = {
       config: {},
       getConnection: async () => opened().promise(),
       query: (...args: unknown[]) =>
@@ -114,6 +122,8 @@ vi.mock("mysql2/promise", () => {
         },
       },
     };
+    server.pool = pool;
+    return pool;
   };
   const createConnection = async () => new Connection().promise();
   return {
@@ -127,6 +137,7 @@ beforeEach(() => {
   server.version = "8.0.40";
   server.sent.length = 0;
   server.beforeVersion = undefined;
+  vi.mocked(viewsInServersWords).mockClear();
 });
 
 async function connected(version: string) {
@@ -200,21 +211,48 @@ describe.each([
   });
 });
 
-describe("a shared lock asked of a server whose version is not read yet", () => {
-  it("is FOR UPDATE, which every server accepts", async () => {
+/** The pool everything the adapter sends goes to, its Drizzle handle's statements among it. */
+const poolOf = (adapter: Adapter) =>
+  (adapter as unknown as { pool: { pool: object } }).pool;
+
+describe.each([
+  ["MySQL 8", "8.0.40"],
+  ["Aurora MySQL", "8.0.mysql_aurora.3.08.0"],
+  ["Vitess", "8.0.32-PlanetScale-Vitess-v18.0.0"],
+])("%s, which takes `FOR SHARE`", (_server, version) => {
+  it("is sent everything by the driver's own pool and connections", async () => {
+    const adapter = await connected(version);
+    for (const ask of Object.values(WAYS)) await ask(adapter);
+    expect(poolOf(adapter)).toBe(server.pool);
+    expect(poolOf(adapter).pool).toBe(server.pool?.pool);
+    expect(viewsInServersWords).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Drizzle handle asked for while the version is being read", () => {
+  const during = async (version: string) => {
+    server.version = version;
     const adapter = createMySqlAdapter({ url: "mysql://localhost:3306/test" });
-    let read: Promise<unknown> | undefined;
+    let handle: MySql2Database | undefined;
     server.beforeVersion = () => {
-      expect(adapter.getCapabilities().sharedRowLock).toBeUndefined();
-      read ??= Promise.resolve(
-        adapter.getDrizzle<MySql2Database>().select().from(posts).for("share")
-      );
+      handle ??= adapter.getDrizzle<MySql2Database>();
     };
-
     await adapter.connect();
-    await read;
+    server.sent.length = 0;
+    return { adapter, handle };
+  };
 
-    expect(lockSent()).toBe("FOR UPDATE");
+  it("is not handed out again on MariaDB, which it would ask for a lock it rejects", async () => {
+    const { adapter, handle } = await during("11.4.13-MariaDB-ubu2404");
+    const after = adapter.getDrizzle<MySql2Database>();
+    expect(after).not.toBe(handle);
+    await after.select().from(posts).for("share");
+    expect(lockSent()).toBe("LOCK IN SHARE MODE");
+  });
+
+  it("is the one handed out on MySQL", async () => {
+    const { adapter, handle } = await during("8.0.40");
+    expect(adapter.getDrizzle<MySql2Database>()).toBe(handle);
   });
 });
 
@@ -223,9 +261,7 @@ describe("a statement handed as an object", () => {
   function handed(statement: { sql: string }): { sql: string } {
     const got: { sql: string }[] = [];
     const connection = { query: (each: { sql: string }) => got.push(each) };
-    viewsInServersWords(() => "LOCK IN SHARE MODE")(connection).query(
-      statement
-    );
+    viewsInServersWords("LOCK IN SHARE MODE")(connection).query(statement);
     return got[0]!;
   }
 
@@ -251,7 +287,7 @@ describe("a statement handed as an object", () => {
 });
 
 describe("a view of the driver's pool", () => {
-  const viewOf = viewsInServersWords(() => "LOCK IN SHARE MODE");
+  const viewOf = viewsInServersWords("LOCK IN SHARE MODE");
 
   /** A connection as mysql2's is: its methods on its class, and its pool told of it by itself. */
   class Connection {
@@ -311,6 +347,8 @@ describe("the text of a statement", () => {
     ["a name that does", "SELECT 1 AS `for share`"],
     ["the words inside it", "SELECT 'for share' FROM `posts` WHERE `id` = ?"],
     ["a lock that skips what is held", "SELECT 1 FOR SHARE SKIP LOCKED"],
+    ["a lock that doesn't wait", "SELECT 1 FOR SHARE NOWAIT"],
+    ["a lock inside brackets", "SELECT * FROM (SELECT 1 FOR SHARE) AS x"],
     ["a word that only ends like it", "SELECT 1 FROM before share"],
   ])("is left as it is with %s", (_case, text) => {
     expect(withSharedLock(text, "LOCK IN SHARE MODE")).toBe(text);

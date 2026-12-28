@@ -157,8 +157,8 @@ export interface DatabaseCapabilities {
    *
    * It tells which lock a read gets, not what to write: a statement ending in
    * `FOR SHARE` may be sent through the MySQL adapter on every server. The
-   * adapter asks MariaDB for `LOCK IN SHARE MODE`, the same lock, and TiDB,
-   * or a server not known, for `FOR UPDATE`.
+   * adapter asks MariaDB for `LOCK IN SHARE MODE`, the same lock, and TiDB
+   * for `FOR UPDATE`.
    *
    * @experimental
    */

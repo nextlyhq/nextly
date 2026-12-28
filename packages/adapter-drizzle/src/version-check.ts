@@ -160,15 +160,13 @@ const WITHOUT_FOR_SHARE: ReadonlyMap<DialectVariant, SharedLockClause> =
 
 /**
  * How a MySQL-dialect server is asked for a shared row lock, by its variant:
- * null for MySQL itself, undefined for a server whose version is not read yet,
- * which is asked for the one lock every server accepts (`FOR UPDATE`).
+ * null for MySQL itself.
  *
  * @experimental
  */
 export function sharedLockClause(
-  variant: DialectVariant | null | undefined
+  variant: DialectVariant | null
 ): SharedLockClause {
-  if (variant === undefined) return "FOR UPDATE";
   return (
     (variant === null ? undefined : WITHOUT_FOR_SHARE.get(variant)) ??
     "FOR SHARE"

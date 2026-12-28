@@ -89,9 +89,8 @@ export interface SelectOptions {
    *
    * The lock is `FOR SHARE` on PostgreSQL, MySQL 8, Aurora MySQL and Vitess,
    * and `LOCK IN SHARE MODE` on MariaDB, which is the same lock. TiDB has no
-   * shared lock by default: there, and on a MySQL-compatible server whose
-   * version is not read yet, it is `FOR UPDATE`, so other readers that ask for
-   * a lock on the rows wait too.
+   * shared lock by default: there it is `FOR UPDATE`, so other readers that ask
+   * for a lock on the rows wait too.
    *
    * Requires a transaction executor, as `forUpdate` does, and no-ops on
    * SQLite for the same reason. Ignored when `forUpdate` is set: the stronger

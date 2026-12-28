@@ -101,7 +101,7 @@ import type {
 } from "mysql2/promise";
 
 import { probeExactCollation } from "./exact-collation";
-import { viewsInServersWords } from "./for-share";
+import { viewsInServersWords, type ClientView } from "./for-share";
 import { sweepIdleConnections, type SweepablePool } from "./idle-sweep";
 import { boundPoolWait, type QueueingPool } from "./pool-wait";
 import { vercelPoolView } from "./vercel-pool";
@@ -482,16 +482,11 @@ export class MySqlAdapter extends DrizzleAdapter {
   private sharedRowLock: boolean | undefined;
 
   /**
-   * Which MySQL-compatible server this is, null for MySQL itself, read from
-   * its version string at connect: how a shared lock is asked for depends on
-   * it (`sharedLockClause`). Undefined until then.
+   * A view of the driver's pool or connection that asks for a shared row lock
+   * in this server's words, on a server that rejects `FOR SHARE`. Undefined on
+   * every other, whose statements go to the driver's own objects.
    */
-  private variant: DialectVariant | null | undefined;
-
-  /** The driver's pools and connections, asking for a shared row lock in this server's words. */
-  private readonly inServersWords = viewsInServersWords(() =>
-    sharedLockClause(this.variant)
-  );
+  private inServersWords: ClientView | undefined;
   private functionalIndexes: boolean | undefined;
   private enforcesCheckConstraints: boolean | undefined;
   private serverVersion: string | undefined;
@@ -586,9 +581,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         this.config.logger
       );
       // Cast to our Pool interface - mysql2's mixin types don't resolve properly
-      // Everything is sent through this view of it, which asks for a shared row
-      // lock in this server's words (`for-share`).
-      this.pool = this.inServersWords(pool) as unknown as Pool;
+      this.pool = pool as unknown as Pool;
 
       // Verify connection with smoke test, then check dialect version.
       // Why: F17 hard-fails at connect on real MySQL <8.0 (no variant
@@ -612,7 +605,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         // MariaDB and TiDB connect through this adapter too, and reject
         // `FOR SHARE`; the capability tells callers which lock they can take.
         this.sharedRowLock = acceptsForShare(variant);
-        this.variant = variant;
+        this.askInWordsOf(variant);
         // Whether a unique index may key on an expression, which per-language uniqueness of a
         // translated value does.
         this.functionalIndexes = functionalIndexes;
@@ -650,6 +643,24 @@ export class MySqlAdapter extends DrizzleAdapter {
       }
       throw this.classifyError(error);
     }
+  }
+
+  /**
+   * From here on, a shared row lock is asked for in the words of the server
+   * its version tells of. MySQL 8, Aurora MySQL and Vitess take `FOR SHARE`,
+   * so nothing stands before the driver there. MariaDB and TiDB reject it, so
+   * everything after the connect goes through a view of the pool
+   * (`for-share`). A Drizzle handle made while the version was being read is
+   * on the driver's own pool, and is not handed out again.
+   */
+  private askInWordsOf(variant: DialectVariant | null): void {
+    const clause = sharedLockClause(variant);
+    this.inServersWords =
+      clause === "FOR SHARE" ? undefined : viewsInServersWords(clause);
+    if (this.inServersWords === undefined || this.pool === null) return;
+    this.pool = this.inServersWords(this.pool);
+    this.drizzleBare = undefined;
+    this.drizzleByRelations = new WeakMap();
   }
 
   /**
@@ -920,10 +931,10 @@ export class MySqlAdapter extends DrizzleAdapter {
   ): Promise<T> {
     let connection: OwnConnection;
     try {
-      // mysql2's connection already satisfies `OwnConnection`. Viewed as the pool is.
-      connection = this.inServersWords(
-        await mysql.createConnection(this.buildConnectionConfig())
-      );
+      // mysql2's connection already satisfies `OwnConnection`, so it is assigned as it comes.
+      connection = await mysql.createConnection(this.buildConnectionConfig());
+      // In this server's words, as the pool is.
+      connection = this.inServersWords?.(connection) ?? connection;
     } catch (error) {
       throw this.classifyError(error);
     }

@@ -7,12 +7,14 @@
  * lock under its older name only, and TiDB has none it holds unless a setting
  * says so (`sharedLockClause`). Drizzle has no way to write either, so the
  * lock is put in the server's words here, in a view of the driver's pool that
- * the adapter sends everything through: two ways of asking can't come to
- * differ. The driver's own objects are left as they are.
+ * the adapter sends everything through on such a server: two ways of asking
+ * can't come to differ. On a server that takes `FOR SHARE` there is no view.
+ * The driver's own objects are left as they are.
  *
- * Only a statement that ENDS in `FOR SHARE` is changed. Its end is never a
- * value: values are bound apart from the text, and one written into it closes
- * with a quote.
+ * Only a statement that ENDS in `FOR SHARE` is changed: not one that goes on
+ * after it (`SKIP LOCKED`, `NOWAIT`), nor a lock inside brackets. A
+ * statement's end is never a value: values are bound apart from the text, and
+ * one written into it closes with a quote.
  *
  * @module for-share
  */
@@ -23,7 +25,7 @@ const ENDS_FOR_SHARE = /\bfor\s+share(?=\s*;?\s*$)/i;
 
 /** `sql` with the shared lock it ends in, if any, written as `clause`. */
 export function withSharedLock(sql: string, clause: SharedLockClause): string {
-  return clause === "FOR SHARE" ? sql : sql.replace(ENDS_FOR_SHARE, clause);
+  return sql.replace(ENDS_FOR_SHARE, clause);
 }
 
 /** Whether `value` is a statement handed as an object: an options object, or mysql2's own command. */
@@ -64,8 +66,7 @@ export type ClientView = <T extends object>(client: T) => T;
 
 /**
  * Views of mysql2's clients whose every statement asks for a shared lock as
- * `clause` answers at the time: the server's version is read on the first
- * connection, once it is open.
+ * `clause`.
  *
  * What a client hands on is a view too: the connection a pool gives, and the
  * callback client under a promise wrapper, which is the one Drizzle takes.
@@ -73,9 +74,7 @@ export type ClientView = <T extends object>(client: T) => T;
  * connection goes back to its pool as the object the pool knows. One view for
  * each client, so what is kept by it is found again.
  */
-export function viewsInServersWords(
-  clause: () => SharedLockClause
-): ClientView {
+export function viewsInServersWords(clause: SharedLockClause): ClientView {
   const views = new WeakMap<object, object>();
   const viewOf: ClientView = client => {
     const known = views.get(client);
@@ -97,7 +96,7 @@ export function viewsInServersWords(
           Reflect.apply(value, target, args);
         if (property === "query" || property === "execute") {
           return (statement: unknown, ...rest: unknown[]) =>
-            own([inServersWords(statement, clause()), ...rest]);
+            own([inServersWords(statement, clause), ...rest]);
         }
         if (property === "getConnection") {
           return (...args: unknown[]) => {

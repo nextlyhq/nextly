@@ -51,7 +51,7 @@ officially supported in v1 but most operations should work. See
 https://nextlyhq.com/docs/database/support.
 ```
 
-MariaDB and TiDB reject `SELECT ... FOR SHARE` as a syntax error, so the MySQL adapter asks each server for a shared row lock in the server's own words: `FOR SHARE` on MySQL 8, Aurora and Vitess, and `LOCK IN SHARE MODE` on MariaDB, which is the same lock. TiDB has no shared lock by default, so there, and on a server whose version is not read yet, it asks for `FOR UPDATE`. That holds for a lock you ask for as well: `forShare` on the adapter, `lock("share")` in `ctx.db`, and a statement of your own that ends in `FOR SHARE`.
+MariaDB and TiDB reject `SELECT ... FOR SHARE` as a syntax error, so the MySQL adapter asks each server for a shared row lock in the server's own words: `FOR SHARE` on MySQL 8, Aurora and Vitess, and `LOCK IN SHARE MODE` on MariaDB, which is the same lock. TiDB has no shared lock by default, so there it asks for `FOR UPDATE`. That holds for a lock you ask for as well: `forShare` on the adapter, `lock("share")` in `ctx.db`, and a statement of your own that ends in `FOR SHARE`. Only its end is read: a `FOR SHARE` followed by `SKIP LOCKED` or `NOWAIT`, or inside brackets, is sent as you wrote it.
 
 Every entry write shares a lock on its collection, which keeps the collection from being deleted, or losing a field, under it. On TiDB that lock is exclusive, so writes to one collection wait for each other, and one that waits longer than 30 seconds can be refused with nothing written.
 

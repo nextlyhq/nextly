@@ -3,9 +3,9 @@
  *
  * Content writes, a plugin's holds and its `ctx.db` lock, a version's mark and the check that keeps
  * the last super-admin each lock rows other transactions may read. MariaDB is asked for that lock
- * as `LOCK IN SHARE MODE`, and TiDB, or a server whose version is not read, for `FOR UPDATE`: here
- * each of them is made with the adapter told it is on such a server, whose words MySQL 8 takes too,
- * and as the server under the test is. Every statement is read as it was sent.
+ * as `LOCK IN SHARE MODE`, and TiDB for `FOR UPDATE`: here each of them is made with the adapter
+ * told at its connect that it is on such a server, whose words MySQL 8 takes too, and as the server
+ * under the test is. Every statement is read as it was sent.
  *
  * What separates a correct lock from a plausible broken one: a caller that writes its own reaches
  * the server as `FOR SHARE`, which MariaDB and TiDB refuse; and a read that asks for the exclusive
@@ -16,7 +16,8 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MySqlAdapter } from "@nextlyhq/adapter-mysql";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { recordStatements } from "../../__tests__/helpers/record-statements";
 import {
@@ -55,14 +56,18 @@ type Doc = Record<string, unknown>;
 /** A lock a statement ends in, in the words it was sent in. */
 const LOCK = /\b(for\s+share|for\s+update|lock\s+in\s+share\s+mode)\s*$/i;
 
-/** The server the adapter is told it is on: undefined, one not read yet. */
-type Told = "mariadb" | "tidb" | undefined;
+/** The server the adapter is told it is on. */
+type Told = "mariadb" | "tidb";
 const SERVERS: readonly [string, "as it is" | { told: Told }, string?][] = [
   ["the server under the test", "as it is"],
   ["MariaDB", { told: "mariadb" }, "LOCK IN SHARE MODE"],
   ["TiDB", { told: "tidb" }, "FOR UPDATE"],
-  ["a server not read yet", { told: undefined }, "FOR UPDATE"],
 ];
+
+/** What the adapter does with the server it found at its connect. */
+interface AsksInWords {
+  askInWordsOf: (variant: Told | null) => void;
+}
 
 const adapterOf = (t: TestNextly) => t.adapter as unknown as DrizzleAdapter;
 
@@ -351,13 +356,26 @@ describe.each(getConfiguredTestDialects())(
         let expected: string | undefined;
 
         beforeAll(async () => {
-          site = await boot(dialect);
-          const adapter = adapterOf(site.t) as unknown as { variant?: Told };
+          const adapters = MySqlAdapter.prototype as unknown as AsksInWords;
+          const found = adapters.askInWordsOf;
+          const telling =
+            server === "as it is"
+              ? undefined
+              : vi.spyOn(adapters, "askInWordsOf").mockImplementation(function (
+                  this: AsksInWords
+                ) {
+                  found.call(this, server.told);
+                });
+          try {
+            site = await boot(dialect);
+            if (telling !== undefined) expect(telling).toHaveBeenCalled();
+          } finally {
+            telling?.mockRestore();
+          }
           expected = onMysql
             ? (words ??
               wordsOf(adapterOf(site.t).getCapabilities().serverVersion))
             : undefined;
-          if (server !== "as it is") adapter.variant = server.told;
         }, 120_000);
 
         afterAll(async () => {
