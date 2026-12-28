@@ -292,6 +292,23 @@ describe.each(getConfiguredTestDialects())(
       // Newest first across the page boundaries, each item once.
       expect(seen).toEqual([inFolder, ...[...inRoot].reverse()]);
 
+      // A page of another size goes on from the same place, and a cursor stays with its own list.
+      const two = await local(list, "media.list", { limit: 2 }, ed);
+      const cursor = (two.result as Listed).meta.next;
+      const rest = await local(
+        list,
+        "media.list",
+        { after: cursor, limit: 3 },
+        ed
+      );
+      expect((rest.result as Listed).items.map(item => item.id)).toEqual(
+        seen.slice(2)
+      );
+      expect((rest.result as Listed).meta.next).toBeNull();
+      expect(
+        await local(list, "media.list", { after: cursor, folder: "root" }, ed)
+      ).toMatchObject({ status: "invalid", exitCode: 1 });
+
       const folder = await local(list, "media.list", { folder: folderId }, ed);
       expect((folder.result as Listed).items.map(item => item.id)).toEqual([
         inFolder,

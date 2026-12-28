@@ -9,6 +9,7 @@
 import { z } from "zod";
 
 import { listText } from "../../../cli/render/list-text";
+import type { MediaFile } from "../../../domains/media/types";
 import {
   defineOperation,
   type OperationEffects,
@@ -16,6 +17,13 @@ import {
 } from "../../definition";
 import { LIST_PAGE_META } from "../list-page";
 
+import {
+  cursorOf,
+  cursorRead,
+  listFingerprint,
+  PAGE_DEFAULT,
+  PAGE_MOST,
+} from "./cursor";
 import {
   itemLines,
   listColumns,
@@ -43,43 +51,11 @@ const READ_MEDIA: OperationPermission = {
   name: "read-media",
 };
 
-/** The most items one page lists, and how many it lists unless told. */
-const PAGE_MOST = 100;
-const PAGE_DEFAULT = 20;
-
 /** The most items `--all` lists, following the pages: past it, the next page's cursor is given. */
 const MEDIA_LIST_ALL_MOST = 1_000;
 
 /** The kinds of file the library sorts items into, as its type filter names them. */
 const MEDIA_TYPES = ["image", "video", "audio", "document", "other"] as const;
-
-/**
- * Where a page ended, as `--after` takes it: the next page's number and the page size it was
- * counted in. The library pages by number, so a cursor holds both, and the next page is read in
- * the same size whatever `--limit` says.
- */
-const CURSOR = z.object({
-  p: z.number().int().min(2),
-  l: z.number().int().min(1).max(PAGE_MOST),
-});
-
-type Cursor = z.infer<typeof CURSOR>;
-
-function cursorOf(cursor: Cursor): string {
-  return Buffer.from(JSON.stringify(cursor)).toString("base64url");
-}
-
-/** The page a cursor names, or undefined where it is not one this list gave. */
-function cursorRead(cursor: string): Cursor | undefined {
-  try {
-    const parsed = CURSOR.safeParse(
-      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"))
-    );
-    return parsed.success ? parsed.data : undefined;
-  } catch {
-    return undefined;
-  }
-}
 
 /** How many items a page holds, as `--limit` takes it. */
 const PAGE_SIZE = z.number().int().min(1).max(PAGE_MOST);
@@ -104,7 +80,18 @@ const LIST_INPUT = z
     all: z.boolean().optional(),
     fields: MEDIA_FIELDS_INPUT,
   })
-  .strict();
+  .strict()
+  .superRefine((input, issues) => {
+    const cursor =
+      input.after === undefined ? undefined : cursorRead(input.after);
+    if (cursor === undefined || cursor.f === listFingerprint(input)) return;
+    issues.addIssue({
+      code: "custom",
+      path: ["after"],
+      message:
+        "belongs to a list of another folder, search or type; give it with the options its page was listed with, or leave it out",
+    });
+  });
 
 type ListInput = z.infer<typeof LIST_INPUT>;
 
@@ -118,17 +105,45 @@ function filtersOf(input: ListInput) {
 }
 
 /**
- * The page to read first and the size of each: where a cursor says, else the first page, in the
- * size `--limit` asks (the most a page holds for `--all`).
+ * Where a list starts, and the size of its pages. A cursor says where; `limit` says the size, on
+ * any page, and without it the pages go on in the size the cursor was given with.
  */
-function startOf(input: ListInput): Cursor | { p: 1; l: number } {
+function startOf(input: ListInput): { offset: number; size: number } {
   const cursor =
     input.after === undefined ? undefined : cursorRead(input.after);
-  if (cursor !== undefined) return cursor;
   return {
-    p: 1,
-    l: input.all === true ? PAGE_MOST : (input.limit ?? PAGE_DEFAULT),
+    offset: cursor?.o ?? 0,
+    size:
+      input.limit ??
+      cursor?.l ??
+      (input.all === true ? PAGE_MOST : PAGE_DEFAULT),
   };
+}
+
+/**
+ * The `count` items of the list that come after its first `offset`, and how many the whole list
+ * has. The library pages by number, so they are read in its pages of `size`, and of a page that
+ * begins before the place or goes on past the end, only the items asked for are kept.
+ */
+async function itemsFrom(
+  media: ReturnType<typeof mediaOf>,
+  filters: ReturnType<typeof filtersOf>,
+  { offset, count, size }: { offset: number; count: number; size: number }
+): Promise<{ files: MediaFile[]; total: number }> {
+  const end = offset + count;
+  const files: MediaFile[] = [];
+  let page = Math.floor(offset / size) + 1;
+  let total: number;
+  do {
+    const found = await media.find({ limit: size, page, ...filters });
+    const before = (page - 1) * size;
+    files.push(
+      ...found.items.slice(Math.max(0, offset - before), end - before)
+    );
+    total = found.meta.total;
+    page += 1;
+  } while ((page - 1) * size < Math.min(end, total));
+  return { files, total };
 }
 
 const LIST_OUTPUT = z.object({
@@ -168,40 +183,28 @@ const mediaListOperation = defineOperation({
   source: { kind: "core" },
   stability: "experimental",
   run: async (context, input) => {
-    const media = mediaOf(context);
-    const start = startOf(input);
-    const size = start.l;
-    let page = start.p;
-    const items: ReturnType<typeof pickedFields>[] = [];
-    let more: boolean;
-    let total: number;
-    // One page, or with `--all` every page in turn up to the stated most.
-    do {
-      const found = await media.find({
-        limit: size,
-        page,
-        ...filtersOf(input),
-      });
-      items.push(
-        ...found.items.map(file =>
-          pickedFields(mediaItemOf(file), input.fields)
-        )
-      );
-      more = found.meta.hasNext;
-      total = found.meta.total;
-      page += 1;
-      // With `--all`, a next page is read only while it fits under the stated most whole, so the
-      // cursor given names the first item not returned, whatever page size a resumed cursor holds.
-    } while (
-      input.all === true &&
-      more &&
-      items.length + size <= MEDIA_LIST_ALL_MOST
+    const { offset, size } = startOf(input);
+    const all = input.all === true;
+    // One page, or with `--all` the stated most, read in the largest pages there are whatever
+    // size a cursor holds: only the last cursor is handed out.
+    const count = all ? MEDIA_LIST_ALL_MOST : size;
+    const { files, total } = await itemsFrom(
+      mediaOf(context),
+      filtersOf(input),
+      { offset, count, size: all ? PAGE_MOST : size }
     );
     return {
-      items,
+      items: files.map(file => pickedFields(mediaItemOf(file), input.fields)),
       meta: {
-        limit: input.all === true ? MEDIA_LIST_ALL_MOST : size,
-        next: more ? cursorOf({ p: page, l: size }) : null,
+        limit: count,
+        next:
+          offset + count < total
+            ? cursorOf({
+                o: offset + count,
+                l: size,
+                f: listFingerprint(input),
+              })
+            : null,
         total,
         truncated: false,
       },

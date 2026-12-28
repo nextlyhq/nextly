@@ -22,8 +22,6 @@ import { z } from "zod";
 
 import type { MediaFile } from "../../../domains/media/types";
 import { NextlyError } from "../../../errors/nextly-error";
-import { resolveClaimedMimeType } from "../../../services/upload-validation/mime";
-import { resolveUploadPolicy } from "../../../services/upload-validation/upload-policy";
 import { defineOperation, type OperationPlanUnit } from "../../definition";
 
 import {
@@ -85,9 +83,13 @@ const MOST_READABLE = 2 ** 31 - 1;
  * The most bytes a file may hold to be uploaded: the site's own upload limit, read from the one
  * upload policy every upload door and the media service read it from, and never more than one
  * read can hold. Checked before any of the file is read, so a file too large is refused by name
- * rather than read whole and then refused.
+ * rather than read whole and then refused. The policy is loaded here, by an upload alone: this
+ * module loads with the command line, so it imports only what declaring its commands takes.
  */
-function mostBytes(): number {
+async function mostBytes(): Promise<number> {
+  const { resolveUploadPolicy } = await import(
+    "../../../services/upload-validation/upload-policy"
+  );
   return Math.min(resolveUploadPolicy().maxSize, MOST_READABLE);
 }
 
@@ -97,6 +99,21 @@ function tooLarge(path: string, size: number, most: number): NextlyError {
     message: `The file at ${printable(path)} is larger than this site accepts for an upload (${String(size)} bytes; at most ${String(most)}).`,
     logContext: { reason: "media-upload-file-too-large" },
   });
+}
+
+/**
+ * The type `name` is uploaded as: the one given, or filled in from its name and first bytes, as
+ * REST's upload does. Loaded by an upload alone, as the policy above.
+ */
+async function claimedType(
+  name: string,
+  given: string | undefined,
+  data: Buffer
+): Promise<string> {
+  const { resolveClaimedMimeType } = await import(
+    "../../../services/upload-validation/mime"
+  );
+  return resolveClaimedMimeType(name, given ?? "", data);
 }
 
 /** How much of the file's start the plan reads to claim its type: enough for any signature. */
@@ -147,7 +164,7 @@ async function withLocalFile<T>(
   try {
     const found = await handle.stat();
     if (!found.isFile()) throw noFileAt(path);
-    const most = mostBytes();
+    const most = await mostBytes();
     if (found.size > most) throw tooLarge(path, found.size, most);
     // Counted as read too: a file that reports no size (some virtual files do) is held to the
     // same limit by what it turns out to hold.
@@ -265,9 +282,9 @@ const mediaUploadOperation = defineOperation({
     withLocalFile(input.file, async ({ name, size, handle, chunks }) => {
       // The same filling-in REST's upload does; the media service then checks the type against
       // the file's own bytes, as it checks every upload's.
-      const mimeType = resolveClaimedMimeType(
+      const mimeType = await claimedType(
         name,
-        input.mimeType ?? "",
+        input.mimeType,
         await headOf(handle, size)
       );
       return {
@@ -315,7 +332,7 @@ const mediaUploadOperation = defineOperation({
         file: {
           data,
           name,
-          mimetype: resolveClaimedMimeType(name, input.mimeType ?? "", data),
+          mimetype: await claimedType(name, input.mimeType, data),
           size: data.length,
         },
         ...(input.alt === undefined ? {} : { altText: input.alt }),
