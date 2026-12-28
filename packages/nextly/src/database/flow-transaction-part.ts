@@ -22,8 +22,40 @@ export type PartOutcome<T> =
   | { ok: true; value: T }
   | { ok: false; error: unknown };
 
-/** A savepoint name no other part of the same transaction holds. */
+/** The savepoint calls of a transaction's context that sets them. */
+type Savepoints = Required<
+  Pick<
+    TransactionContext,
+    "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
+  >
+>;
+
+/** Whether `tx` sets savepoints: every call a part makes of them, or none. */
+function setsSavepoints(
+  tx: TransactionContext
+): tx is TransactionContext & Savepoints {
+  return (
+    tx.savepoint !== undefined &&
+    tx.rollbackToSavepoint !== undefined &&
+    tx.releaseSavepoint !== undefined
+  );
+}
+
+/** How many parts were named, so no two of one transaction share a savepoint's name. */
 let parts = 0;
+
+/** A savepoint name no other part of the same transaction holds. */
+function partName(): string {
+  parts += 1;
+  return `nextly_part_${parts}`;
+}
+
+/** Undoes what the part did, back to its savepoint, where it has one. */
+async function undoPart(held: Savepoints | null, name: string): Promise<void> {
+  if (held === null) return;
+  await held.rollbackToSavepoint(name);
+  await held.releaseSavepoint(name);
+}
 
 /**
  * Run `work` on the transaction the calling flow holds open on `adapter`:
@@ -48,26 +80,19 @@ export async function onFlowTransactionPart<T>(
 ): Promise<PartOutcome<T>> {
   const dialect: SupportedDialect = adapter.getCapabilities().dialect;
   return adapter.transaction(async tx => {
-    parts += 1;
-    const name = `nextly_part_${parts}`;
-    // Each called on `tx`, so it runs as the context's own method.
-    const isolated =
-      tx.savepoint !== undefined &&
-      tx.rollbackToSavepoint !== undefined &&
-      tx.releaseSavepoint !== undefined;
-    if (isolated) await tx.savepoint?.(name);
+    // Called on the context itself, so each runs as its own method.
+    const held = setsSavepoints(tx) ? tx : null;
+    const name = partName();
+    await held?.savepoint(name);
     try {
       const value = await work(tx);
-      if (isolated) await tx.releaseSavepoint?.(name);
+      await held?.releaseSavepoint(name);
       return { ok: true, value } as const;
     } catch (error) {
       if (dialect === "mysql" && isRetryableConflict(dialect, error)) {
         throw error;
       }
-      if (isolated) {
-        await tx.rollbackToSavepoint?.(name);
-        await tx.releaseSavepoint?.(name);
-      }
+      await undoPart(held, name);
       return { ok: false, error } as const;
     }
   });
