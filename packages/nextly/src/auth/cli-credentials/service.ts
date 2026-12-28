@@ -904,7 +904,8 @@ export function createCliCredentialService(
 
   /**
    * End a connection for the plugin asking: only a pass it issued, or one
-   * naming no issuer, for an audience it registered.
+   * naming no issuer, for an audience it registered. Also on a database not
+   * yet migrated, whose passes name none.
    */
   async function endConnectionFor(
     asker: AiAppPassAsker,

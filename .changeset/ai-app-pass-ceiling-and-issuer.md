@@ -33,4 +33,4 @@ AI apps (experimental): a pass now records what its person allowed and which plu
 
 `nextly_cli_credentials` gains two nullable columns, `ceiling` and `issued_by`, on PostgreSQL, MySQL and SQLite.
 
-What to do: run `nextly migrate` on every existing database, SQLite included. Until then the command line keeps working and an AI app can't connect: the consent is refused with an error that names `nextly migrate`. Existing rows are kept as they are. A pass consented before this release is refused until its person connects the app again. A plugin that calls `beginConsent` passes `ceiling`.
+What to do: run `nextly migrate` on every existing database, SQLite included. Until then the command line keeps working and an AI app can't connect: the consent is refused with an error that names `nextly migrate`. Existing rows are kept as they are. A pass consented before this release is refused until its person connects the app again. A plugin that calls `beginConsent` passes `ceiling`. Before you go back to an earlier release, disconnect AI apps: it doesn't read these two columns.

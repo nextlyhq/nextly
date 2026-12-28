@@ -980,7 +980,7 @@ await passes.end({ connectionId });
 
 A pass belongs to the plugin that began it, by the plugin's name. No other plugin can exchange, check, renew, end or revoke it, even one that registers the same audience later. A plugin whose name is longer than 255 UTF-8 bytes can't begin a pass: `beginConsent` answers `invalid`, and the server log says why. A pass whose record names no plugin or no ceiling is refused, and its person connects the app again; its connection can still be ended.
 
-An existing database needs `nextly migrate` to hold both. Until then the command line keeps working, every AI-app pass is refused, and `beginConsent` throws an error that names `nextly migrate`.
+An existing database needs `nextly migrate` to hold both. Until then the command line keeps working, every AI-app pass is refused, `beginConsent` throws an error that names `nextly migrate`, and `end` and `revoke` still end a connection.
 
 The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
 

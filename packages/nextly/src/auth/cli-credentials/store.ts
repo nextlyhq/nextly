@@ -265,11 +265,12 @@ type RawRow = Partial<Record<CliCredentialColumn, unknown>>;
  * - `scope`: null and unused on a CLI sign-in and an agent pass. On an
  *   AI-app pass a null is stored when its door gave none, so a null alone
  *   cannot refuse it: an AI-app pass is neither made nor read on a table
- *   lacking any listed column instead ({@link listedColumnsNeededBy}), and
- *   is never read as one whose door gave no scope.
+ *   lacking it instead ({@link listedColumnsNeededBy}), and is never read as
+ *   one whose door gave no scope.
  * - `ceiling` and `issuedBy`: null and unused on a CLI sign-in and an agent
  *   pass; the service refuses an AI-app pass without either. The row itself
- *   is still read, so its connection stays taken and can still be ended.
+ *   is still read, on a table lacking them too ({@link ENDED_WITHOUT}), so
+ *   its connection stays taken and can still be ended.
  */
 const OPTIONAL_COLUMNS: readonly CliCredentialColumn[] = [
   "connectionId",
@@ -283,6 +284,13 @@ const OPTIONAL_COLUMNS: readonly CliCredentialColumn[] = [
   "issuedBy",
 ];
 
+/**
+ * The listed columns an AI-app pass is read without: one lacking either is
+ * refused by the service, so reading it lets nothing through, and it must be
+ * read for its own token to end it.
+ */
+const ENDED_WITHOUT: readonly CliCredentialColumn[] = ["ceiling", "issuedBy"];
+
 /** The columns no statement runs without, derived from the optional ones. */
 const REQUIRED_COLUMNS = COLUMNS.filter(
   column => !OPTIONAL_COLUMNS.includes(column)
@@ -291,15 +299,19 @@ const REQUIRED_COLUMNS = COLUMNS.filter(
 /**
  * Which of {@link OPTIONAL_COLUMNS} a credential of `purpose` needs the
  * table to have, whatever values it holds: an AI-app pass is stored in every
- * one of them, so it is neither made ({@link CliCredentialStore.insert}) nor
- * read ({@link rowFrom}) on a table lacking any, since a pass made there
- * could not be read back; every other credential needs none. The one rule
+ * one of them, so it is not made ({@link CliCredentialStore.insert}) on a
+ * table lacking any, nor read ({@link rowFrom}) on one lacking any but those
+ * of {@link ENDED_WITHOUT}; every other credential needs none. The one rule
  * both decide by.
  */
 function listedColumnsNeededBy(
-  purpose: unknown
+  purpose: unknown,
+  to: "make" | "read"
 ): readonly CliCredentialColumn[] {
-  return purpose === "ai-app-pass" ? OPTIONAL_COLUMNS : [];
+  if (purpose !== "ai-app-pass") return [];
+  return to === "make"
+    ? OPTIONAL_COLUMNS
+    : OPTIONAL_COLUMNS.filter(column => !ENDED_WITHOUT.includes(column));
 }
 
 /**
@@ -333,7 +345,9 @@ const liveColumnsByAdapter = new WeakMap<DrizzleAdapter, LiveColumnsRead>();
  * selects only the columns the table has, and a missing one reads as null;
  * an insert writes only those, and is refused, naming `nextly migrate`, when
  * the credential has a value for one that is missing; and a query filtering
- * on a missing column finds nothing, since no row can hold a value in it.
+ * on a missing column finds nothing, since no row can hold a value in it. A
+ * revocation that also matches rows holding nothing there leaves the
+ * condition out instead, since every row then meets it.
  *
  * Kept per adapter rather than read per statement, as the workflow sweep
  * keeps its table. A read that found every column stands for good; one that
@@ -426,13 +440,13 @@ type RevokeCondition =
       /** Whether a row holding nothing in the column matches too. */
       orNull?: true;
     }
-  | { column: CliCredentialColumn; op: "IN"; value: string[] };
+  | { column: CliCredentialColumn; op: "IN"; value: string[]; orNull?: never };
 
 /** A condition of a revocation's match, as the adapter takes it. */
 function whereOf(condition: RevokeCondition): WhereCondition | WhereClause {
   const { column, op, value } = condition;
   const matches = { column, op, value };
-  return condition.op === "=" && condition.orNull === true
+  return condition.orNull === true
     ? { or: [matches, { column, op: "IS NULL" }] }
     : matches;
 }
@@ -617,7 +631,7 @@ function rowFrom(
     sessionEpoch === null ||
     createdAt === null ||
     endsAt === null ||
-    lacksAny(live, listedColumnsNeededBy(raw.purpose)) ||
+    lacksAny(live, listedColumnsNeededBy(raw.purpose, "read")) ||
     (raw.purpose === "ai-app-pass" &&
       (connectionId === null ||
         allowedByRoles === null ||
@@ -738,7 +752,7 @@ export function cliCredentialStore(
         ...COLUMNS.filter(
           column => written[column] !== null && written[column] !== undefined
         ),
-        ...listedColumnsNeededBy(row.purpose),
+        ...listedColumnsNeededBy(row.purpose, "make"),
       ];
       const live = await liveColumns(needed);
       const missing = COLUMNS.filter(column => !live.has(column));
@@ -878,20 +892,21 @@ export function cliCredentialStore(
       if ("connectionId" in match && match.audienceIn?.length === 0) return;
       const matching = revokeMatching(match);
       const filtered = matching.map(condition => condition.column);
-      // On a table without a column the match filters on, such as the
-      // connection on a database not yet migrated, nothing is ended: no
-      // AI-app pass is read from it either, so every one is refused there.
       // Read as the table is now, not as kept: a server running when
-      // `nextly migrate` adds the column must still end what it matches.
-      if (lacksAny(await liveColumns(filtered), filtered)) return;
+      // `nextly migrate` adds a column must still end what it matches.
+      const live = await liveColumns(filtered);
+      // A column the table lacks reads as holding nothing: a condition such a
+      // row meets, the issuing plugin's, holds for every row and is not named.
+      const named = matching.filter(
+        condition => live.has(condition.column) || condition.orNull !== true
+      );
+      // Any other, such as the connection's, no row there can meet.
+      if (named.some(condition => !live.has(condition.column))) return;
       await adapter.updateCount(
         CLI_CREDENTIALS_TABLE,
         { revokedAt: at, revokedReason: reason },
         {
-          and: [
-            ...matching.map(whereOf),
-            { column: "revokedAt", op: "IS NULL" },
-          ],
+          and: [...named.map(whereOf), { column: "revokedAt", op: "IS NULL" }],
         }
       );
     },

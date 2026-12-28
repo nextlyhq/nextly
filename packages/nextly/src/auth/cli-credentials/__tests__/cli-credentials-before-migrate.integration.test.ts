@@ -23,9 +23,9 @@
  *
  * A table lacking only `ceiling` and `issued_by`, as the release that first
  * made AI-app passes left it, answers the same: the command line works, an
- * AI-app pass is neither made nor read, and once the columns are added a pass
- * from before them is refused while its connection can be ended, and a new
- * one stands.
+ * AI-app pass is not made, and one already there is refused, while its
+ * connection can be ended, before the columns are added and after. Once they
+ * are, a new pass stands.
  *
  * Last, a table lacking a column outside the nine, `revoked_at`, refuses
  * every statement with the `nextly migrate` error rather than reading it as
@@ -781,12 +781,49 @@ describeEachDialect(
         expect(await storedIds()).toEqual(both);
       });
 
+      it("ends a connection before the columns are added, by its id and by its pass's own token, for the plugin holding its audience alone", async () => {
+        const byId = await aiAppPassStoredElsewhere("by-id", LATEST_COLUMNS);
+        const byToken = await aiAppPassStoredElsewhere(
+          "by-token",
+          LATEST_COLUMNS
+        );
+        const token = mintRefreshToken(SECRET, byToken, 0, "ai-app-pass");
+        // Another audience's holder ends neither.
+        const elsewhere = askedBy("http://localhost/admin/api/other-door");
+        await runningService.endAiAppConnection(
+          "by-id",
+          "connection-revoked",
+          elsewhere
+        );
+        await runningService.revokeAiAppToken(token, elsewhere);
+        for (const id of [byId, byToken]) {
+          expect(await revocationOf(id)).toMatchObject({ revokedAt: null });
+        }
+
+        await runningService.endAiAppConnection(
+          "by-id",
+          "connection-revoked",
+          askedBy(AUDIENCE)
+        );
+        expect(await revocationOf(byId)).toMatchObject({
+          revokedReason: "connection-revoked",
+        });
+        // Each act ended its own connection and no other.
+        expect(await revocationOf(byToken)).toMatchObject({ revokedAt: null });
+        await runningService.revokeAiAppToken(token, askedBy(AUDIENCE));
+        expect(await revocationOf(byToken)).toMatchObject({
+          revokedReason: "connection-revoked",
+        });
+      });
+
       it("reads the columns within a minute of their adding: a pass from before them is refused and can be ended, and a new one stands", async () => {
         const before = await aiAppPassStoredElsewhere(
           "from-before",
           LATEST_COLUMNS
         );
-        expect(await runningStore.find([before])).toEqual([]);
+        expect(await runningStore.find([before])).toMatchObject([
+          { id: before, ceiling: null, issuedBy: null },
+        ]);
 
         await addColumns(LATEST_COLUMNS);
         clockAt += 60_001;
