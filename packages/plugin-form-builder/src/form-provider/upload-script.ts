@@ -67,6 +67,23 @@ function uploadReason(request) {
   } catch {}
   return "";
 }
+// The route's refusal of the file itself, as its entry under
+// \`data.errors\` gives it: its code (\`SIZE_EXCEEDED\`) and its own words, each
+// "" where it gives none.
+function uploadRefusal(request) {
+  try {
+    const error = JSON.parse(request.responseText).error;
+    const listed = error && error.data && Array.isArray(error.data.errors) ? error.data.errors : [];
+    const entry = listed.find(item => item && item.path === "file");
+    if (entry) {
+      return {
+        code: typeof entry.code === "string" ? entry.code : "",
+        message: typeof entry.message === "string" ? entry.message : "",
+      };
+    }
+  } catch {}
+  return { code: "", message: "" };
+}
 function uploadButton(words, label) {
   const button = document.createElement("button");
   button.type = "button";
@@ -81,6 +98,9 @@ function uploadField(input) {
   if (!form || !name || !address) return;
   const most = Number(input.dataset.formsMaxFiles) || (input.multiple ? Infinity : 1);
   const largest = Number(input.dataset.formsMaxSize) || Infinity;
+  // The server's words for a file over the field's limit, in the page's
+  // language, naming the limit; said for one it refuses for its size too.
+  const tooLarge = input.dataset.formsSizeMessage || "This file is larger than this form takes.";
   const required = input.required;
   // The list and the live region are added when a file is first picked,
   // not when the field is readied: the page is still being hydrated then,
@@ -205,7 +225,12 @@ function uploadField(input) {
       // limits) stands however often it is sent; a busy or failing server,
       // or too many uploads at once, may pass.
       const passing = request.status === 429 || request.status >= 500;
-      fail(row, uploadReason(request) || (passing ? "The upload did not finish." : "This file was not accepted."), passing);
+      // A file too large is named by the route's own words where it gives
+      // them: they hold the field's limit now, which an author may have
+      // lowered since the page was drawn, in the language its address names.
+      const refused = uploadRefusal(request);
+      const reason = refused.code === "SIZE_EXCEEDED" ? refused.message || tooLarge : uploadReason(request);
+      fail(row, reason || (passing ? "The upload did not finish." : "This file was not accepted."), passing);
     });
     request.addEventListener("error", () => {
       if (row.request !== request) return;
@@ -255,7 +280,7 @@ function uploadField(input) {
     sync();
     // Larger than the form takes: refused here rather than after sending it.
     if (file.size > largest) {
-      fail(row, "This file is larger than this form takes.", false);
+      fail(row, tooLarge, false);
       return;
     }
     send(row);

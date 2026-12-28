@@ -47,6 +47,18 @@ describe("word styles in the stored site style", () => {
     expect(value?.wordStyles).toEqual([ACCENT]);
   });
 
+  it("are refused with a bounded report for a style stuffed with unknown parts", () => {
+    const stuffed: Record<string, unknown> = { ...ACCENT };
+    for (let n = 0; n < 150_000; n++) stuffed[`extra${n}`] = n;
+    const { value, issues } = checkStoredTokens({
+      tokens: [],
+      wordStyles: [stuffed, SMALL_PRINT],
+    });
+    expect(issues.length).toBeLessThanOrEqual(10);
+    expect(issues.at(-1)).toContain("149995 more");
+    expect(value?.wordStyles).toEqual([SMALL_PRINT]);
+  });
+
   it("are refused as something other than a list", () => {
     const { value, issues } = checkStoredTokens({
       tokens: [],

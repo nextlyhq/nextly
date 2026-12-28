@@ -10,6 +10,7 @@
  * @module domains/jobs/jobs-runner
  */
 
+import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { nextly } from "../../direct-api/nextly";
 import { NextlyError } from "../../errors";
 import type { RunAsDeps } from "../../shared/lib/resolve-run-as";
@@ -198,7 +199,11 @@ export function runJobNow(
     cancelBeforeStart: input => repository.cancelBeforeStart(input),
     forgetReport: input => repository.forgetReport(input),
   };
-  return runJobs(passDeps(adapter, registry, store, options));
+  // Nobody's, whoever asked for it: the job runs as whom it names, not under
+  // the key of the request that set it going.
+  return runDetachedFromRequest(() =>
+    runJobs(passDeps(adapter, registry, store, options))
+  );
 }
 
 /**
@@ -234,7 +239,16 @@ export async function runSweepNow(
   return runJobNow(adapter, registry, id, options);
 }
 
-export async function runJobsPass(
+export function runJobsPass(
+  adapter: JobsPassDatabase,
+  registry: JobRegistry,
+  options?: RunJobsPassOptions
+): Promise<RunJobsResult> {
+  // Nobody's, as `runJobNow` runs one job.
+  return runDetachedFromRequest(() => passAsNobody(adapter, registry, options));
+}
+
+async function passAsNobody(
   adapter: JobsPassDatabase,
   registry: JobRegistry,
   options?: RunJobsPassOptions

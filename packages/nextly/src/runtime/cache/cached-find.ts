@@ -9,6 +9,7 @@
  *
  * @module runtime/cache/cached-find
  */
+import { currentCallerScope } from "../../auth/caller-scope";
 import { container } from "../../di/container";
 import type { LanguageRegistry } from "../../domains/i18n/language-registry";
 import { NextlyError } from "../../errors/nextly-error";
@@ -106,6 +107,9 @@ export interface CachedFindOptions {
  * on a miss (or after a bust of any of `tags`) it runs and the result is cached
  * under `keyParts` + `tags`.
  *
+ * In a request an API key makes, the read runs as that key and is neither
+ * answered from the cache nor kept in it.
+ *
  * A read refused by access (`isReadRefusal`) is cached too, as the refusal, and
  * every read of the entry throws it again until a bust or the entry's lifetime
  * reads it afresh. So a read that comes to be refused, when its entry is read
@@ -181,6 +185,9 @@ export function applyCache<T>(
   reader: () => Promise<T>,
   options: CachedFindOptions
 ): Promise<T> {
+  // A key's request reads for itself: what the key may see is no answer for
+  // whoever reads the entry next, nor is an entry one for the key.
+  if (currentCallerScope()?.actorType === "apiKey") return reader();
   // Each path's lifetime is bounded in production while nextly's cache
   // handlers do not serve it, so a write from elsewhere shows within a minute
   // of a visit.

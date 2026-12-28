@@ -69,7 +69,7 @@ const gatedPosts = defineCollection({
  * A collection gated by a permission predicate, in the spelling the docs show.
  *
  * A rule is handed each permission as stored, `read-notes`, for a session and
- * a key alike, which is also what the coarse grant check tests. A rule that
+ * a key alike. A rule that
  * refuses a key holding the grant means the key's own grants never reached it.
  */
 const spelledNotes = defineCollection({
@@ -754,9 +754,8 @@ describe("every gate behind the plugin route judges the key, not its owner", () 
     expect(
       body.rows[0],
       "the route gave up `read-posts` and a field gated on it was returned " +
-        "anyway. The coarse check and the FIELD rule both read the stored " +
-        "slugs, so a narrowing that only reached one of them left the field " +
-        "open."
+        "anyway: the narrowing has to reach the FIELD rule as well as the " +
+        "check in front of it."
     ).not.toHaveProperty("gatedByPermission");
   });
 

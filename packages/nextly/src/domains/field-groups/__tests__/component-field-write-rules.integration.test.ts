@@ -56,6 +56,7 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import { verifyPassword } from "../../../auth/password";
 import { restoreVersion } from "../../versions/restore-version";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 type Doc = Record<string, unknown>;
 
@@ -1238,6 +1239,7 @@ describe.each(getConfiguredTestDialects())(
           actor: {
             actorType: "apiKey",
             permissions: ["read-site", "update-site"],
+            grants: grantsNamed(["read-site", "update-site"]),
           },
         } as never);
         await asKey.updateSingle({
