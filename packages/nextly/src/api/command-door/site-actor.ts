@@ -23,8 +23,8 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
+  callerMayPerform,
   holdsPermissionAnswer,
-  sessionMayPerform,
 } from "../../auth/access/route-gate-adapters";
 import {
   apiKeyScopeFrom,
@@ -45,7 +45,10 @@ import {
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { NextlyError } from "../../errors/nextly-error";
 import { CORE_OPERATIONS } from "../../operations/core";
-import type { RunPerson } from "../../operations/definition";
+import type {
+  EntityPermissionAction,
+  RunPerson,
+} from "../../operations/definition";
 import {
   assembleOperationList,
   type OperationList,
@@ -57,7 +60,6 @@ import {
 import type { RunCaller, SiteHandles } from "../../operations/run/request";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { pluginOperationSources } from "../../plugins/plugin-operations";
-import { permissionSlug } from "../../schemas/_zod/rbac";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { findSlugOwner } from "../../services/lib/resource-slug-guard";
 
@@ -183,17 +185,48 @@ export function personHolds(
   return holdsAs({ userId });
 }
 
+/**
+ * Whether the user `acting` names may take an action on a collection or Single,
+ * by its slug: its own gate's answer for a person and a key alike, a key on its
+ * own scope. The mark that closes a collection to super-admins and the entity's
+ * code rules are asked, so a caller the entity refuses is refused here. A read
+ * rule that answers with a filter is a yes, for the handle applies it to every
+ * read; a write's is a no, as it names no entry here.
+ */
+function mayPerformAs(
+  acting: Pick<Acting, "userId" | "roles" | "scope">
+): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
+  return (action, slug) =>
+    callerMayPerform(acting.scope, action, slug, {
+      id: acting.userId,
+      ...(acting.roles === undefined ? {} : { roles: acting.roles }),
+    });
+}
+
+/**
+ * Whether the person `userId` may take an action on a collection or Single
+ * now: the question a run of their command-line sign-in or agent pass is asked
+ * (`mayOnEntity` on its caller), for the approval page.
+ *
+ * @experimental
+ */
+export function personMayPerform(
+  userId: string
+): (action: EntityPermissionAction, slug: string) => Promise<boolean> {
+  return mayPerformAs({ userId });
+}
+
 /** The run path's caller for `acting`, asked of the site's access decision. */
 function runCallerOf(
   adapter: Pick<DrizzleAdapter, "getDrizzle" | "selectOne">,
   acting: Acting,
   person: RunPerson
 ): RunCaller {
-  const holds = holdsAs(acting);
+  const mayPerform = mayPerformAs(acting);
   return {
     kind: "person",
     person,
-    holds,
+    holds: holdsAs(acting),
     // A key holds super-admin authority only where authentication found
     // it; a person, by their roles.
     isSuperAdmin: () =>
@@ -202,20 +235,10 @@ function runCallerOf(
         : Promise.resolve(scopeHoldsSuperAdmin(acting.scope)),
     // The permission first: someone without it is answered before the name is
     // looked up, so neither the answer nor its time tells which names exist.
-    // A person's read rule that answers with a filter is a yes, for the
-    // handle applies it to every read; a write's is a no, as it names no entry
-    // here. A key is held to its own permissions, and its rules by the handle.
     mayOnEntity: async (action, { kind, slug }) => {
-      const may =
-        acting.scope === undefined
-          ? await sessionMayPerform(
-              acting.userId,
-              action,
-              slug,
-              getRBACService()
-            )
-          : await holds(permissionSlug(action, slug));
-      if (!may) return { kind: "lacks-permission" };
+      if (!(await mayPerform(action, slug))) {
+        return { kind: "lacks-permission" };
+      }
       // A started site holds every collection and Single it serves in its database.
       const found = (await findSlugOwner(adapter, slug))?.resourceType ?? null;
       return found === kind ? { kind: "may" } : { kind: "not-found", found };

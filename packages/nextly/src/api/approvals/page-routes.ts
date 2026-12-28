@@ -39,7 +39,7 @@ import { acceptedOwnOrigin } from "../../auth/csrf/validate";
 import type { AuthContext } from "../../auth/middleware";
 import {
   approvalPageView,
-  stateWordAt,
+  stateClauseAt,
   type ApprovalPageView,
 } from "../../domains/agent-access/approvals/request-view";
 import {
@@ -49,7 +49,10 @@ import {
 import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
 import type { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import { NextlyError } from "../../errors/nextly-error";
-import type { OperationHandOver } from "../../operations/definition";
+import type {
+  EntityPermissionAction,
+  OperationHandOver,
+} from "../../operations/definition";
 import type { ListedOperation } from "../../operations/list";
 import { MANAGE_BACKGROUND_JOBS } from "../../operations/run/access";
 import { namedEntityOf } from "../../operations/run/entity-permission";
@@ -70,6 +73,13 @@ export interface ApprovalPageDeps {
   runs: () => Promise<ApprovedRunDeps>;
   /** Whether a person holds a stored permission now, as the run asks it. */
   holds: (personId: string) => (permission: string) => Promise<boolean>;
+  /**
+   * Whether a person may take an action on a collection or Single now, by its
+   * slug, as a run judged on what its input names (`entity`) asks it.
+   */
+  mayPerform: (
+    personId: string
+  ) => (action: EntityPermissionAction, slug: string) => Promise<boolean>;
   /** The AI access level in force, and the lock holding it at Off. */
   aiAccess: () => ReturnType<typeof effectiveAIAccessLevel>;
   /** Which hosts' location headers name the place a decision was made. */
@@ -172,9 +182,9 @@ async function decisionOf(request: Request): Promise<boolean> {
  * - `permission`: that stored permission;
  * - `background-run`: the permission to follow every background run, since
  *   the page can't tell which run the item reads or steers;
- * - `entity`: the stored permission on the collection or Single the item's
- *   input names, made as the run makes it; never, where it names no one of
- *   them, since there is nothing to hold;
+ * - `entity`: that they may take its action on the collection or Single the
+ *   item's input names, asked as the run through the site's door asks it, its
+ *   rules included; never, where it names no one of them;
  * - `own-data` and `own-approval-requests`: to be the person the run acts
  *   for, and no more;
  * - `project` and `maintenance`: never, since no site door runs them and the
@@ -184,6 +194,11 @@ async function decisionOf(request: Request): Promise<boolean> {
  */
 type ApproverNeed =
   | { readonly kind: "permission"; readonly name: string }
+  | {
+      readonly kind: "entity";
+      readonly action: EntityPermissionAction;
+      readonly slug: string;
+    }
   | { readonly kind: "the-person" }
   | { readonly kind: "never" };
 
@@ -204,7 +219,7 @@ async function approverNeedOf(
       const named = namedEntityOf(permission.action, parsed.value);
       return "problem" in named
         ? { kind: "never" }
-        : { kind: "permission", name: named.permission };
+        : { kind: "entity", action: permission.action, slug: named.slug };
     }
     case "own-data":
     case "own-approval-requests":
@@ -220,11 +235,14 @@ async function approverHolds(
   need: ApproverNeed,
   request: ApprovalRequestRow,
   personId: string,
-  holds: (permission: string) => Promise<boolean>
+  deps: Pick<ApprovalPageDeps, "holds" | "mayPerform">
 ): Promise<boolean> {
   if (need.kind === "never") return false;
   if (need.kind === "the-person") return request.personId === personId;
-  return holds(need.name);
+  if (need.kind === "entity") {
+    return deps.mayPerform(personId)(need.action, need.slug);
+  }
+  return deps.holds(personId)(need.name);
 }
 
 /**
@@ -241,7 +259,6 @@ async function mayApprove(
   personId: string
 ): Promise<void> {
   const list = await run.operations();
-  const holds = deps.holds(personId);
   for (const item of request.items) {
     const op = list.byId(item.operation);
     // An operation the site no longer lists can't be shown to be held.
@@ -251,7 +268,7 @@ async function mayApprove(
         await approverNeedOf(op, item.input),
         request,
         personId,
-        holds
+        deps
       ))
     ) {
       throw NextlyError.approvalPermissionNotHeld({
@@ -289,7 +306,7 @@ function alreadyDecided(
 ): NextlyError {
   return NextlyError.conflict({
     reason: "state",
-    message: `This approval request is ${stateWordAt(request, now)}, so it can't be ${approve ? "approved" : "refused"}.`,
+    message: `This approval request ${stateClauseAt(request, now)}, so it can't be ${approve ? "approved" : "refused"}.`,
     logContext: { id: request.id, state: request.state },
   });
 }

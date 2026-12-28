@@ -238,8 +238,10 @@ export interface GateQuestion {
   readonly appliesFilter?: boolean;
   /**
    * The asker wants only a yes or no to "may the caller read the
-   * collection", and reads no entries on the answer, so a read rule's filter
-   * answers yes: the caller may read the entries it matches.
+   * collection", so a read rule's filter answers yes: the caller may read the
+   * entries it matches. The answer does not carry the filter, so the asker
+   * reads no entries on it, or reads them only through a handle checked as the
+   * caller, which asks the rule again and applies its filter to every read.
    */
   readonly asksSomeEntries?: boolean;
   /** The access-control service's rules; absent without the service. */
