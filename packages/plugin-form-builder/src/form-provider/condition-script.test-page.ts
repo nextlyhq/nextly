@@ -152,22 +152,54 @@ function drawChoices(field: FormFieldDescription, at: Drawn): string {
 
 /** A lone checkbox, its label beside it. */
 function drawCheckbox(field: FormFieldDescription, at: Drawn): string {
-  return `<div class="field"><label class="choice" for="${at.id}"><input id="${at.id}" type="checkbox" name="${field.name}" value="yes"${at.required}${at.described}${dataOf(field)}>${field.label}${marks(field)}</label>${at.end}</div>`;
+  // Ticked where its default is, as the block draws it (`defaultChecked`).
+  const ticked = field.defaultValue === true ? " checked" : "";
+  return `<div class="field"><label class="choice" for="${at.id}"><input id="${at.id}" type="checkbox" name="${field.name}" value="yes"${ticked}${at.required}${at.described}${dataOf(field)}>${field.label}${marks(field)}</label>${at.end}</div>`;
 }
 
-/** A dropdown, on its empty first choice. */
+/**
+ * A dropdown, as the block draws one (`drawSelect`): on its default where it
+ * has one; otherwise on its empty first choice, worded by its placeholder,
+ * or, with none (`startEmpty: false`), on its first option.
+ */
 function drawSelect(field: FormFieldDescription, shared: string): string {
+  const chosen = [...pickedOf(field)][0];
+  const empty = field.startEmpty !== false;
+  const words =
+    field.placeholder === undefined || field.placeholder === ""
+      ? "Choose…"
+      : field.placeholder;
+  const first = empty
+    ? `<option value=""${chosen === undefined ? " selected" : ""}>${text(words)}</option>`
+    : "";
   const options = (field.options ?? [])
     .map(
-      option => `<option value="${attr(option.value)}">${option.label}</option>`
+      option =>
+        `<option value="${attr(option.value)}"${option.value === chosen ? " selected" : ""}>${text(option.label)}</option>`
     )
     .join("");
-  return `<select ${shared}><option value="">Choose…</option>${options}</select>`;
+  return `<select ${shared}>${first}${options}</select>`;
+}
+
+/** Text for an element's content. */
+function text(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/** A text-like field's placeholder, where it has one. */
+function placeholderOf(field: FormFieldDescription): string {
+  return field.placeholder === undefined || field.placeholder === ""
+    ? ""
+    : ` placeholder="${attr(field.placeholder)}"`;
 }
 
 /** An input's limits, its number's step and a text-like default. */
 function inputLimits(field: FormFieldDescription): string {
   return [
+    placeholderOf(field),
     field.pattern === undefined ? "" : ` pattern="${attr(field.pattern)}"`,
     field.min === undefined ? "" : ` min="${field.min}"`,
     field.max === undefined ? "" : ` max="${field.max}"`,
@@ -184,7 +216,10 @@ function drawControl(field: FormFieldDescription, at: Drawn): string {
   const shared = `id="${at.id}" name="${field.name}"${at.required}${at.described}${dataOf(field)}`;
   if (field.kind === "select") return drawSelect(field, shared);
   if (field.kind === "textarea") {
-    return `<textarea ${shared} rows="4"></textarea>`;
+    // Its default as its text, as the block draws it (`textDefault`).
+    const start =
+      typeof field.defaultValue === "string" ? text(field.defaultValue) : "";
+    return `<textarea ${shared}${placeholderOf(field)} rows="4">${start}</textarea>`;
   }
   return `<input ${shared} type="${field.kind}"${inputLimits(field)}>`;
 }

@@ -749,6 +749,71 @@ describe("a condition reading a field the page leaves to the server", () => {
   });
 });
 
+describe("the answers a form starts with", () => {
+  it("are its defaults, as the Form block draws them, read by the page as by the server", async () => {
+    // Each field below shows only on its neighbour's default.
+    const shownWhen = (field: string, comparison: string, value: unknown) =>
+      when([{ field, comparison, value }]);
+    const row = formOf([
+      { type: "checkbox", name: "gift", label: "A gift", defaultValue: true },
+      {
+        type: "select",
+        name: "size",
+        label: "Size",
+        defaultValue: "m",
+        options: [
+          { value: "s", label: "S" },
+          { value: "m", label: "M" },
+        ],
+      },
+      {
+        type: "select",
+        name: "colour",
+        label: "Colour",
+        startEmpty: false,
+        options: [
+          { value: "red", label: "Red" },
+          { value: "blue", label: "Blue" },
+        ],
+      },
+      {
+        type: "textarea",
+        name: "note",
+        label: "Note",
+        defaultValue: "Leave it at the door",
+      },
+      {
+        type: "text",
+        name: "card",
+        label: "Card",
+        conditionalLogic: shownWhen("gift", "equals", true),
+      },
+      {
+        type: "text",
+        name: "fit",
+        label: "Fit",
+        conditionalLogic: shownWhen("size", "equals", "m"),
+      },
+      {
+        type: "text",
+        name: "shade",
+        label: "Shade",
+        conditionalLogic: shownWhen("colour", "equals", "red"),
+      },
+      {
+        type: "text",
+        name: "door",
+        label: "Door code",
+        conditionalLogic: shownWhen("note", "contains", "door"),
+      },
+    ]);
+    const on = await page(row);
+    // Must-be-found: the server, sent the page's answers, shows all four.
+    expect((await serverJudges(row, on.form)).hidden).toEqual(new Set());
+    expect(on.hidden()).toEqual(new Set());
+  });
+});
+
 describe("a long chain of texts set aside while hidden", () => {
   it("is put back, field by field, however long the chain", async () => {
     // Each address shows once the one before it is answered; none is one the
