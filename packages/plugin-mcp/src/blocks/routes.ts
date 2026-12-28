@@ -81,7 +81,8 @@ const BLOCK_ID = z.string().min(1).max(36);
 
 /**
  * End every connection of the app that can be ended: one that can't doesn't
- * keep the rest. Answers how many people lost one, and how many are left.
+ * keep the rest. Answers how many people lost one by this call, and how many
+ * are left.
  */
 async function endAll(
   ctx: PluginRouteContext,
@@ -93,8 +94,8 @@ async function endAll(
   const standing = await serving.parts.recorder.connectionsOf(ctx, clientId);
   for (const { connectionId, userId } of standing) {
     try {
-      await endConnection(ctx, serving, connectionId);
-      people.add(userId);
+      // Another block of the app may be ending the same ones: each counts once.
+      if (await endConnection(ctx, serving, connectionId)) people.add(userId);
     } catch (error) {
       left += 1;
       ctx.logger.error("A blocked AI app's connection can't be ended", {

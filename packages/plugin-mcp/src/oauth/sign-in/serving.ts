@@ -138,15 +138,16 @@ export async function personConnecting(
 
 /**
  * End a connection: its pass first, and only then is it noted as ended, so
- * one whose pass couldn't be ended is still found the next time.
+ * one whose pass couldn't be ended is still found the next time. Answers
+ * whether this call is the one that ended it, as the recorder's `ended` does.
  */
 export async function endConnection(
   ctx: PluginRouteContext,
   serving: SignInServing,
   connectionId: string
-): Promise<void> {
+): Promise<boolean> {
   await passesOf(ctx).end({ connectionId });
-  await serving.parts.recorder.ended(ctx, connectionId);
+  return serving.parts.recorder.ended(ctx, connectionId);
 }
 
 /** End every connection of the app with this client ID. */

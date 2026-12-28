@@ -86,11 +86,12 @@ export const connectionRecorder: ConnectionRecorder = {
 
   async ended(ctx, connectionId) {
     const table = ctx.db.table(connections);
-    await ctx.db
+    const noted = await ctx.db
       .update(connections, { endedAt: new Date() })
       .where(
         allOf(eq(table.connectionId, connectionId), isNull(table.endedAt))
       );
+    return noted > 0;
   },
 
   async discard(ctx, connectionId) {

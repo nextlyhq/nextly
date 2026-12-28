@@ -515,6 +515,34 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     expect(await auditRows(install, BLOCKED)).toHaveLength(1);
   });
 
+  it("blocked twice at the same moment counts a person who lost a connection once", async () => {
+    const install = await bootSignIn(dialect);
+    const { accessToken } = await connected(install);
+    // Neither ends a connection before both have read which ones stand.
+    let bothRead = () => {};
+    const both = new Promise<void>(resolve => (bothRead = resolve));
+    let reading = 0;
+    const { recorder } = install;
+    const read = recorder.connectionsOf;
+    vi.spyOn(recorder, "connectionsOf").mockImplementation(
+      async (ctx, clientId) => {
+        const held = await read(ctx, clientId);
+        reading += 1;
+        if (reading === 2) bothRead();
+        await both;
+        expect(held).toHaveLength(1);
+        return held;
+      }
+    );
+    const made = await Promise.all([block(install), block(install)]);
+    expect(made.map(({ item }) => item.connectionsLeft)).toEqual([0, 0]);
+    const counted = made.map(({ item }) => Number(item.peopleDisconnected));
+    expect(counted.sort()).toEqual([0, 1]);
+    const [first] = await listed(install);
+    expect(first?.peopleDisconnected).toBe(1);
+    expect(await standing(install, accessToken)).toBe("revoked");
+  });
+
   it("must be one the site has met, named by its client ID alone", async () => {
     const install = await bootSignIn(dialect);
     expect((await block(install)).status).toBe(404);
