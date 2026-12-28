@@ -56,6 +56,7 @@ const everyPart: SignInParts = {
     ended: async () => undefined,
     discard: async () => undefined,
     connectionsOf: async () => [],
+    connectionsUnder: async () => [],
   },
   aiAccess: async () => ({ level: "drafts", paused: false }),
   mayConnect: async () => true,

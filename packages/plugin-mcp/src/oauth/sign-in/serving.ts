@@ -11,7 +11,6 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
-import type { BlockedApp } from "../../blocks/blocked-apps";
 import { personAsking } from "../route-help";
 import { siteHostsOf } from "../site-hosts";
 
@@ -167,17 +166,19 @@ export async function endConnectionsOf(
 /**
  * End every connection of a blocked app that can be ended, in the name of its
  * block: one that can't doesn't keep the rest. Answers how many are left.
+ * Whoever read the block a while ago may call it: once the block is lifted it
+ * ends nothing, and never a connection made since.
  */
 export async function endBlocked(
   ctx: PluginRouteContext,
   serving: SignInServing,
-  block: BlockedApp
+  blockId: string
 ): Promise<number> {
   let left = 0;
   const { recorder } = serving.parts;
-  for (const id of await recorder.connectionsOf(ctx, block.clientId)) {
+  for (const id of await recorder.connectionsUnder(ctx, blockId)) {
     try {
-      await endConnection(ctx, serving, id, block.id);
+      await endConnection(ctx, serving, id, blockId);
     } catch (error) {
       left += 1;
       ctx.logger.error("A blocked AI app's connection can't be ended", {

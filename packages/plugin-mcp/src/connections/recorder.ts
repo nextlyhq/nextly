@@ -15,7 +15,7 @@ import { count, eq, gt, inArray, isNull, or } from "@nextlyhq/plugin-sdk/db";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
 import type { ConnectionRecorder } from "../oauth/sign-in/parts";
-import { connections } from "../schema/tables";
+import { blockedApps, connections } from "../schema/tables";
 
 type Condition = ReturnType<typeof eq>;
 type SQLWrapper = Extract<Parameters<typeof inArray>[1], { getSQL(): unknown }>;
@@ -147,6 +147,19 @@ export const connectionRecorder: ConnectionRecorder = {
     const rows = await standing(
       ctx,
       eq(table.clientKey, clientKeyOf(clientId))
+    );
+    return rows.map(row => row.connectionId);
+  },
+
+  async connectionsUnder(ctx, blockId) {
+    const block = ctx.db.table(blockedApps);
+    const blocked = builderOf(ctx.db)
+      .select({ key: block.clientKey })
+      .from(block)
+      .where(eq(block.id, blockId));
+    const rows = await standing(
+      ctx,
+      inArray(ctx.db.table(connections).clientKey, blocked)
     );
     return rows.map(row => row.connectionId);
   },
