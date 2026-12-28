@@ -19,6 +19,7 @@ import { isStandaloneEntryId } from "./lib/place-standalone-plugins";
 import {
   isSettingsNavItemActive,
   visibleSettingsNav,
+  type SettingsNavAccess,
 } from "./lib/settings-nav";
 import { MediaSidebarContent } from "./MediaSidebarContent";
 import type { MainMenuCategory } from "./sidebar-types";
@@ -48,8 +49,8 @@ interface SubSidebarContentProps {
   // Navigation — typed with optional href to satisfy child component contracts
   isActive: (href?: string, exact?: boolean) => boolean;
   hasPermission: (permission: string) => boolean;
-  canAccessApiKeys: boolean;
-  canAccessWebhooks: boolean;
+  /** What the Settings panel's gates are asked of this reader. */
+  navAccess: SettingsNavAccess;
   // Plugin collections for standalone sections
   pluginCollectionsForSection: ApiCollection[];
   // Branding
@@ -65,8 +66,7 @@ export function SubSidebarContent({
   onPluginSearchChange,
   isActive,
   hasPermission,
-  canAccessApiKeys,
-  canAccessWebhooks,
+  navAccess,
   pluginCollectionsForSection,
   showBuilder,
 }: SubSidebarContentProps): JSX.Element | null {
@@ -93,7 +93,7 @@ export function SubSidebarContent({
           value={pluginSearch}
           onChange={onPluginSearchChange}
         />
-        <div className="space-y-1">
+        <nav aria-label="Plugins" className="space-y-1">
           {/* Names what the panel contains: the installed-plugins overview,
               the plugin settings pages reachable only from here, and the
               directory. A plugin's own items and collections are listed in
@@ -128,7 +128,7 @@ export function SubSidebarContent({
               </SidebarMenuItem>
             )}
           </SidebarMenu>
-        </div>
+        </nav>
       </div>
     );
   }
@@ -190,13 +190,10 @@ export function SubSidebarContent({
   if (selectedMain === "settings") {
     // With the pages plugins host in Settings placed in their groups, each
     // gated as its route is.
-    const groups = visibleSettingsNav(
-      { hasPermission, canAccessApiKeys, canAccessWebhooks },
-      settingsNav
-    );
+    const groups = visibleSettingsNav(navAccess, settingsNav);
 
     return (
-      <div className="space-y-8 px-4 py-6">
+      <nav aria-label="Settings" className="space-y-8 px-4 py-6">
         {groups.map(group => (
           <div key={group.id} className="space-y-1">
             {group.items.length > 0 && (
@@ -246,7 +243,7 @@ export function SubSidebarContent({
         {/* Plugin menu items placed in Settings, in a list of their own;
             those placed in Users are drawn inside its group above. */}
         <PluginMenuItems isActive={isActive} section="settings" asMenu />
-      </div>
+      </nav>
     );
   }
 

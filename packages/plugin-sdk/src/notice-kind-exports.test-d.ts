@@ -6,7 +6,9 @@
  * so `promotional` doesn't compile; a plugin's kind can't set `critical`,
  * names an audience always, emails only `ifUnread` and never `"always"`, and
  * has none of `check`, `quietRepeat` or `criticalWhen`; `resolve` is only an
- * alert's; and `ctx.notices.record` takes people for a For-you item and none
+ * alert's; an alert's record may say what its repeat does (`replace` or
+ * `reopen`, never `keep`) and a For-you item's may not; and
+ * `ctx.notices.record` takes people for a For-you item and none
  * for an alert. Each is an assertion the checker evaluates, so a declaration
  * that widened any of them fails here rather than at a plugin author's start.
  */
@@ -204,6 +206,27 @@ if (notices !== undefined) {
     (
       kind: typeof failing,
       input: AlertInput & { to: string[] }
+    ) => Promise<unknown>
+  >();
+  // An alert may say what its repeat does, `replace` or `reopen` and nothing
+  // else, so a standing condition can open its fixed alert again; a For-you
+  // item has no fixed state to open, and can't say it at all.
+  expectTypeOf<RecordFailing>().toExtend<
+    (
+      kind: typeof failing,
+      input: AlertInput & { onRepeat: "reopen" }
+    ) => Promise<unknown>
+  >();
+  expectTypeOf<RecordFailing>().not.toExtend<
+    (
+      kind: typeof failing,
+      input: AlertInput & { onRepeat: "keep" }
+    ) => Promise<unknown>
+  >();
+  expectTypeOf<RecordPaid>().not.toExtend<
+    (
+      kind: typeof paid,
+      input: ForYouInput<{ number: string }> & { onRepeat: "reopen" }
     ) => Promise<unknown>
   >();
   // Only an alert is fixed: `resolve` takes an alert's kind and refuses a

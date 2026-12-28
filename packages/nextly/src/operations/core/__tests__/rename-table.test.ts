@@ -76,6 +76,7 @@ const RENAME_TABLE: readonly {
     becomes: `media ${verb}`,
     operation: `media.${verb}`,
   })),
+  { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

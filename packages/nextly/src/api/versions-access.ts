@@ -30,6 +30,7 @@ import {
   appLocalization,
   configuredLocales,
 } from "../domains/i18n/configured-locales";
+import { holdsTextApart } from "../domains/i18n/held-text";
 import { storesPerLanguage } from "../domains/i18n/per-language-storage";
 import {
   resolveSingleDocumentId,
@@ -44,6 +45,7 @@ import {
   applyComponentReadAccess,
   fieldsCarryingReadRules,
   nestedWithheldPaths,
+  withholdUnplaced,
 } from "../domains/versions/component-read-access";
 import type { VersionDiff } from "../domains/versions/diff";
 import { hydrateDiffReferences } from "../domains/versions/diff-references";
@@ -81,6 +83,7 @@ import {
   applyFieldReadAccess,
   callerAccessGrants,
 } from "../shared/lib/field-level-registry";
+import { passwordFieldsIn } from "../shared/lib/password-fields";
 
 import { requireRouteCollectionAccess } from "./route-auth";
 
@@ -676,13 +679,12 @@ export async function redactSnapshotForUser(
   // two would skip redaction entirely on a transient failure and hand back a
   // value the live read hides -- an assertion satisfied by absence, in the one
   // place where absence must stop the read.
-  const { fields, componentFields } =
-    schema ?? (await currentRedactionSchema(scopeKind, slug));
-  if (fields.length > 0) {
-    stripPasswordsThroughComponents(entry, fields, componentFields);
-  }
+  const current = schema ?? (await currentRedactionSchema(scopeKind, slug));
+  const { fields, componentFields } = current;
+  await stripVersionPasswords(entry, current);
 
   const before = structuredClone(entry);
+  withholdUnplaced(entry);
   const readable = new Set(Object.keys(entry));
   const caller = {
     user,
@@ -737,6 +739,33 @@ export async function redactSnapshotForUser(
     withheld.add(path);
   }
   return withheld;
+}
+
+/**
+ * Strip what the current schema marks a password out of a stored snapshot, in place: the one strip
+ * of everything that shows a version or puts one in an archive. The passwords of field groups the
+ * entity's fields don't reach are read only for a snapshot that may hold text of one
+ * (`holdsTextApart`).
+ */
+export async function stripVersionPasswords(
+  snapshot: object,
+  { fields, componentFields }: RedactionSchema
+): Promise<void> {
+  if (fields.length === 0) return;
+  const everyPassword = holdsTextApart(snapshot)
+    ? passwordFieldsIn(
+        (
+          await getService("fieldGroupRegistryService").getAllComponents()
+        ).flatMap(({ fields: own }) => own)
+      )
+    : undefined;
+  stripPasswordsThroughComponents(
+    snapshot,
+    fields,
+    componentFields,
+    undefined,
+    everyPassword
+  );
 }
 
 /** The current schemas of the components `fields` reach, by slug. */

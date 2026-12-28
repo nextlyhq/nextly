@@ -213,6 +213,13 @@ restored, and the published document stays as it is until someone publishes the 
   Every other language's draft is left as it is.
 - **You choose the fields.** Every field the version holds is restored by default; name some
   with `fields` and only those are.
+- **A group or a repeater comes back with its texts, or stays as it is.** Publishing a choice of
+  what goes live, or taking a language offline, records a version that holds a group or a repeater
+  without the texts inside it. A restore of it leaves that field as the draft has it, its numbers
+  and other shared values included, and names it in `droppedFields`. In the admin, the history
+  panel lists the field with the reason and does not offer it. A text outside groups and repeaters
+  that the version does not hold, such as the title, stays as it is now too; the notice does not
+  name it.
 - **It needs working drafts.** A collection or Single kept without drafts (`versions: { drafts:
 false }`, or no `status`) keeps versions as history only. It has no draft to write, so a restore
   is refused with `422 BUSINESS_RULE_VIOLATION` before anything changes. In the admin, put the
@@ -452,8 +459,15 @@ the rename, so the two commit together or not at all. The Builder's settings don
 change after creation, so today that means a rename made through Nextly's collection service
 (`DynamicCollectionService.updateCollectionMetadata` with a new `slug`).
 
-After a rename made this way, restart the app, or save the collection once in the Schema
-Builder, so that its workflow and the other settings loaded at start apply under the new slug.
+In the instance of your app that made the rename, its review workflow follows it at once: a
+workflow the collection or Single names governs it under the new slug as soon as the rename
+commits, with no restart, and each document's review state and approval move with it.
+
+Any other instance running at the time, such as another server, picks the workflow up under the
+new slug only when it restarts. Until then, that instance holds back publishing in the renamed
+collection or Single, so restart those instances after a rename. In development, saving the
+collection or Single in the Schema Builder also refreshes the instance that serves the save; the
+Schema Builder applies saves in the running app only in development.
 
 What moves to the new slug:
 

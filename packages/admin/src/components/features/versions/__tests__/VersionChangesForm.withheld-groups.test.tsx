@@ -26,7 +26,7 @@ vi.mock("@admin/context/providers/BrandingProvider", () => ({
   }),
 }));
 
-const HIDDEN = "Hidden: you don't have access to this field.";
+const HIDDEN = "Hidden: you can't see this field in this version.";
 
 const text = (name: string, extra: Record<string, unknown> = {}) =>
   ({

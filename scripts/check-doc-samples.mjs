@@ -31,14 +31,15 @@ import { writeFileSync } from "node:fs";
 
 import { auditDocs, auditBasis } from "./check-doc-samples/audit.mjs";
 import {
-  identityOf,
+  fingerprintOf,
+  located,
+  positionsByKey,
   readBaseline,
   compareToBaseline,
   BASELINE,
   reportComparison,
 } from "./check-doc-samples/baseline.mjs";
 import { requireBuiltPackages } from "./check-doc-samples/compile.mjs";
-import { pageOf } from "./check-doc-samples/diagnostics.mjs";
 import { workspaceSetProblems } from "./check-doc-samples/reader-owned.mjs";
 
 export {
@@ -112,6 +113,12 @@ export {
   withDerivedCoverage,
   identityOf,
   compareToBaseline,
+  contentKeyOf,
+  fingerprintOf,
+  located,
+  normalisedSource,
+  positionsByKey,
+  sampleKeys,
 } from "./check-doc-samples/baseline.mjs";
 
 async function main() {
@@ -158,31 +165,11 @@ async function main() {
     [...byFile].map(([file, lines]) => [file, lines.length])
   );
 
-  // What each page is failing ON, not just how many times. A count is a weak
-  // invariant: a change that removes one finding and introduces a different one
-  // leaves it equal, so neither the worse nor the better branch fires and a
-  // newly broken sample is accepted. Identities close that.
-  const fingerprint = Object.fromEntries(
-    [...byFile].map(([file, lines]) => {
-      const counts = {};
-      for (const line of lines) {
-        const key = identityOf(line);
-        counts[key] = (counts[key] ?? 0) + 1;
-      }
-      return [file, counts];
-    })
-  );
-  // Everything the audit set aside ratchets alongside the findings, each marked
-  // with why. They are NOT findings: they do not raise a page's count and no
-  // page is charged for them. What they now cannot do is change without anybody
-  // noticing, which is what let three separate buckets absorb a newly broken
-  // sample while every number the gate reads stood still.
-  for (const d of audit.setAside) {
-    const file = pageOf(d.text);
-    const key = `${d.mark} ${identityOf(d.text)}`;
-    fingerprint[file] = fingerprint[file] ?? {};
-    fingerprint[file][key] = (fingerprint[file][key] ?? 0) + 1;
-  }
+  // What each page is failing on, held by each sample's content
+  // (`fingerprintOf`), and where each sample sits now, for the report.
+  const fingerprint = fingerprintOf(audit);
+  const positions = positionsByKey(audit.samples);
+  const locate = (file, identity) => located(file, identity, positions);
 
   if (process.argv.includes("--write-baseline")) {
     // Refuses to record LESS coverage than the baseline already holds, unless
@@ -248,6 +235,7 @@ async function main() {
       coverage,
       counted,
       fingerprint,
+      locate,
     });
     if (
       newFindings.length > 0 &&
@@ -325,6 +313,7 @@ async function main() {
       counted,
       fingerprint,
       only,
+      locate,
     });
     if (reportComparison(verdict, lines)) process.exit(1);
     return;
@@ -338,6 +327,7 @@ async function main() {
     coverage,
     counted,
     fingerprint,
+    locate,
   });
   if (reportComparison(verdict, findings)) process.exit(1);
 

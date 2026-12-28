@@ -7,12 +7,15 @@ import {
   DEFAULT_LIMITS,
   DOCUMENT_FORMAT_VERSION,
 } from "@nextlyhq/blocks-engine";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { classUsageOf } from "./class-usage";
 import type { ClassUsageDirectApi } from "./class-usage-runtime";
 import {
+  REMOVAL_COUNT_MS,
+  USES_NOT_CHECKED_MESSAGE,
   referencesAny,
+  refuseStoredUses,
   stillUsedMessage,
   stoppedBy,
   storedUsesOf,
@@ -625,5 +628,54 @@ describe("the words a removal is refused with", () => {
     expect(stillUsedMessage(2, undefined, 1)).toBe(
       "Still used on 2 pages you can't open. Ask someone who can open them to remove it first."
     );
+  });
+});
+
+describe("a removal's check of the stored pages, held to the removal's time box", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("refuses, saying the pages could not all be checked, once the walk outlasts the box, and stops the walk", async () => {
+    vi.useFakeTimers();
+    let handed: AbortSignal | undefined;
+    // A walk that never answers on its own: a stored-page read that stalls.
+    const uses = (_ids: readonly string[], signal?: AbortSignal) => {
+      handed = signal;
+      return new Promise<never>(() => undefined);
+    };
+    const refused = refuseStoredUses(["c-hero"], { uses }, "classIds").then(
+      () => undefined,
+      (error: unknown) => error
+    );
+    await vi.advanceTimersByTimeAsync(REMOVAL_COUNT_MS - 1);
+    expect(handed?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await refused).toMatchObject({
+      code: "CONFLICT",
+      publicMessage: USES_NOT_CHECKED_MESSAGE,
+    });
+    // Told to stop, so it reads nothing more once nobody waits for it.
+    expect(handed?.aborted).toBe(true);
+  });
+
+  it("decides as before when the walk answers within the box: through on none, refused in use on one", async () => {
+    await expect(
+      refuseStoredUses(["c-hero"], { uses: async () => [] }, "classIds")
+    ).resolves.toBeUndefined();
+    await expect(
+      refuseStoredUses(
+        ["c-hero"],
+        {
+          uses: async () => [
+            { kind: "collection", slug: "pages", id: "p1" } as never,
+          ],
+        },
+        "classIds"
+      )
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      publicData: { errors: [expect.objectContaining({ code: "IN_USE" })] },
+    });
   });
 });

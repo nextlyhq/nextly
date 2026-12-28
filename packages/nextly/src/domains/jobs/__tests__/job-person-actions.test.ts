@@ -37,6 +37,7 @@ import {
   retryJob,
   type JobPersonActionDeps,
 } from "../job-person-actions";
+import { defineJob } from "../job-registry";
 import type { JobRow, JobsTx } from "../jobs-repository";
 import type { RowLockServer } from "../../../shared/lib/row-lock";
 import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
@@ -61,6 +62,10 @@ function job(state: JobRow["state"]): JobRow {
     cancelRequestedAt: null,
     personActions: null,
     releasedDedupeKey: null,
+    errorFingerprint: null,
+    stuckSince: null,
+    alertedFingerprint: null,
+    alertedAt: null,
     createdAt: NOW,
     updatedAt: NOW,
   };
@@ -249,5 +254,128 @@ describe("the person's activity row", () => {
     } finally {
       container.clear();
     }
+  });
+});
+
+describe("Retry now, on a Stuck job", () => {
+  const HOUR = 60 * 60 * 1000;
+  const sweepDefinition = defineJob({
+    slug: "test:sweep",
+    sweep: true,
+    handler: async (_input: null) => {},
+  });
+
+  /** The rule's deps over a Stuck sweep read as `over` says; writes count. */
+  function stuck(over: Partial<JobRow>) {
+    const updateCount = vi.fn(async () => 0);
+    const read: JobRow = {
+      ...job("pending"),
+      slug: "test:sweep",
+      dedupeKey: "sweep:test:sweep",
+      attemptCount: 5,
+      stuckSince: new Date(NOW.getTime() - HOUR),
+      nextAttemptAt: new Date(NOW.getTime() + HOUR),
+      ...over,
+    };
+    const handle: JobsTx = {
+      insert: async <T>() => undefined as T,
+      select: async <T>() => [read] as T[],
+      update: async <T>() => [] as T[],
+      delete: async () => 0,
+      updateCount,
+      getDrizzle: <T>(): T => {
+        throw new Error("this fake has no Drizzle handle");
+      },
+    };
+    const deps: JobPersonActionDeps = {
+      db: { ...handle, transaction: fn => fn(handle) },
+      // A sweep: Retry of a sweep that is not Stuck is refused.
+      registry: { get: () => sweepDefinition },
+      runAs: { findUser: async () => null, listRoleSlugs: async () => [] },
+      alerts: { cancelled: async () => {} },
+      rowLock: { dialect: "postgresql" },
+      now: () => NOW,
+    };
+    return { deps, updateCount };
+  }
+
+  it("is allowed on a Stuck sweep: it writes", async () => {
+    const { deps, updateCount } = stuck({});
+    // The fake's writes match nothing, so the rule ends refusing `changed`;
+    // what is asserted is that it tried to write, rather than refusing a
+    // sweep before reading its state.
+    await expect(retryJob(deps, call)).rejects.toMatchObject({
+      publicData: { reason: "changed" },
+    });
+    expect(updateCount).toHaveBeenCalled();
+  });
+
+  it("refuses Retry now of a Stuck job whose run-as person is gone or deactivated, writing nothing", async () => {
+    // The runner would refuse to run it as either, so Retry now would only
+    // charge an attempt and end the job failed without its handler running.
+    const gone = stuck({ runAsUserId: "u-gone" });
+    await expect(retryJob(gone.deps, call)).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicData: { reason: "run-as-missing" },
+    });
+    expect(gone.updateCount).not.toHaveBeenCalled();
+
+    const inactive = stuck({ runAsUserId: "u-off" });
+    inactive.deps.runAs = {
+      findUser: async id => ({ id, isActive: false }),
+      listRoleSlugs: async () => [],
+    };
+    await expect(retryJob(inactive.deps, call)).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicData: { reason: "run-as-inactive" },
+    });
+    expect(inactive.updateCount).not.toHaveBeenCalled();
+  });
+
+  it("refuses a sweep that is not Stuck, as before (the control)", async () => {
+    const { deps, updateCount } = stuck({ stuckSince: null, state: "failed" });
+    await expect(retryJob(deps, call)).rejects.toMatchObject({
+      publicData: { reason: "sweep" },
+    });
+    expect(updateCount).not.toHaveBeenCalled();
+  });
+
+  it("refuses while a runner is trying it, in plain words, writing nothing", async () => {
+    const { deps, updateCount } = stuck({
+      lockedBy: "runner-1",
+      lockedUntil: new Date(NOW.getTime() + 30_000),
+    });
+    await expect(retryJob(deps, call)).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicData: { reason: "running" },
+      publicMessage:
+        "This job is being tried right now. Wait for this try to finish.",
+    });
+    expect(updateCount).not.toHaveBeenCalled();
+  });
+
+  it("still writes for a Stuck job its slow schedule already made due, so a failure of that try is reported", async () => {
+    // Due an hour ago and reported: the person's ask must clear the record
+    // of the report, or a failure of the try they asked for stays silent.
+    // On a scheduler that calls the jobs route rarely, a Stuck job is due
+    // for most of each hour, so this is the usual case, not a corner.
+    const { deps, updateCount } = stuck({
+      nextAttemptAt: new Date(NOW.getTime() - HOUR),
+      alertedFingerprint: "0123456789abcdef",
+      alertedAt: new Date(NOW.getTime() - 2 * HOUR),
+    });
+    await expect(retryJob(deps, call)).rejects.toMatchObject({
+      publicData: { reason: "changed" },
+    });
+    expect(updateCount).toHaveBeenCalled();
+  });
+
+  it("changes nothing for a Stuck job already due with nothing on record as reported (a repeat)", async () => {
+    const { deps, updateCount } = stuck({ nextAttemptAt: null });
+    const answer = await retryJob(deps, call);
+    expect(answer.message).toBe(
+      "This job is already due to run on the next pass."
+    );
+    expect(updateCount).not.toHaveBeenCalled();
   });
 });

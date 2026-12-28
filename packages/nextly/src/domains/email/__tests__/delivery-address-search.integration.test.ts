@@ -34,6 +34,7 @@ import { _resetEnvCache } from "../../../shared/lib/env";
 import type { ActivityEntry } from "../delivery-activity";
 import { recipientDigests } from "../delivery-record";
 import type { EmailDeliveryService } from "../services/email-delivery-service";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const ORIGIN = "http://localhost";
 const REFUSED = [401, 403];
@@ -808,6 +809,7 @@ for (const dialect of getConfiguredTestDialects()) {
           actor: {
             actorType: "apiKey" as const,
             permissions: ["read-email-deliveries"],
+            grants: grantsNamed(["read-email-deliveries"]),
           },
         },
       ]) {

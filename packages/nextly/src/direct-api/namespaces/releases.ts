@@ -23,7 +23,11 @@
  * @module direct-api/namespaces/releases
  */
 
-import type { AuthenticatedScope } from "../../auth/authenticated-scope";
+import {
+  type AuthenticatedScope,
+  keyOfScope,
+} from "../../auth/authenticated-scope";
+import { requestsKeyOf } from "../../auth/caller-scope";
 import { container } from "../../di/container";
 import { toPaginationMeta } from "../../dispatcher/helpers/service-envelope";
 import type { ReleaseCalendar } from "../../domains/releases/release-calendar";
@@ -440,6 +444,17 @@ function actorOf(ctx: NextlyContext, args: ReleaseCallerArgs) {
   // by a key that was never theirs: `find({ userId: null })` passes the scope
   // check before the anonymous guard is ever reached.
   const overridesIdentity = userId.given;
+  const named = overridesIdentity
+    ? (userId.value ?? null)
+    : (access.user?.id ?? null);
+  const supplies =
+    scope.value ?? (overridesIdentity ? undefined : access.authenticatedScope);
+  // A checked call that names a person and no key is the request's key's, as
+  // every namespace's is (`callAccess`).
+  const requestsKey =
+    supplies?.actorType !== "apiKey" && access.overrideAccess !== true
+      ? requestsKeyOf(named)
+      : undefined;
 
   return {
     // Whether `userId` was given rather than `??`, because an explicit `null` MEANS
@@ -448,25 +463,27 @@ function actorOf(ctx: NextlyContext, args: ReleaseCallerArgs) {
     // and receive that person's release permissions — the caller asked to be
     // refused and would be authorized instead. Omitted and present-but-null are
     // different questions.
-    userId: overridesIdentity
-      ? (userId.value ?? null)
-      : (access.user?.id ?? null),
+    userId: named,
     // Only `true` is trust, as every Direct API call reads it.
     overrideAccess: access.overrideAccess === true,
     // A scope supplied WITH the call belongs to that call and always wins: a
     // REST request resolved it for the identity it is serving. An inherited one
     // travels only while the identity does.
-    authenticatedScope:
-      scope.value ??
-      (overridesIdentity ? undefined : access.authenticatedScope),
+    authenticatedScope: requestsKey ?? supplies,
     // Roles describe the instance's user, so they follow the same rule — a rule
     // evaluated against someone else's roles is worse than one evaluated
     // against none.
     userRoles:
       roles.value ?? (overridesIdentity ? undefined : access.user?.roles),
     // Only with the scope supplied by this call: it names the key that scope
-    // belongs to, and an inherited scope arrives without one.
-    apiKeyId: scope.value === undefined ? undefined : apiKeyId.value,
+    // belongs to, and an inherited scope arrives without one. The request's own
+    // key is known by the id its authentication gave.
+    apiKeyId:
+      requestsKey !== undefined
+        ? keyOfScope(requestsKey)?.keyId
+        : scope.value === undefined
+          ? undefined
+          : apiKeyId.value,
   };
 }
 

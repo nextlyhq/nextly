@@ -383,6 +383,7 @@ from the site's variables.
 | `menuCurrentWeight`         |      | keyword or number 1–1000                           | fontWeight, number | `--nx-pb-menu-current-weight`          | always       |
 | `menuAreaColor`             |      | color                                              | color              | `--nx-pb-menu-area-color`              | always       |
 | `menuAreaBackground`        |      | color                                              | color              | `--nx-pb-menu-area-background`         | always       |
+| `menuAreaWeight`            |      | keyword or number 1–1000                           | fontWeight, number | `--nx-pb-menu-area-weight`             | always       |
 | `menuDropdownBackground`    |      | color                                              | color              | `--nx-pb-menu-dropdown-background`     | always       |
 | `menuDropdownCorners`       |      | dimension                                          | dimension          | `--nx-pb-menu-dropdown-radius`         | always       |
 | `menuDropdownShadow`        |      | css value                                          | shadow             | `--nx-pb-menu-dropdown-shadow`         | always       |

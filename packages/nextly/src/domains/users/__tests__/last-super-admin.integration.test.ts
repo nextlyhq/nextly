@@ -336,7 +336,11 @@ async function rest(
     headers: {
       ...("key" in as
         ? { authorization: `Bearer ${as.key}` }
-        : { cookie: await sessionCookie(as.session) }),
+        : // With the admin's own origin, as its pages name it.
+          {
+            cookie: await sessionCookie(as.session),
+            origin: "http://localhost",
+          }),
       ...(body ? { "content-type": "application/json" } : {}),
     },
     ...(body ? { body: JSON.stringify(body) } : {}),

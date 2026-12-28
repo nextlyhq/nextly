@@ -88,8 +88,14 @@ function renderPanel(options: {
           href !== undefined && activeHref?.startsWith(href) === true
         }
         hasPermission={hasPermission}
-        canAccessApiKeys
-        canAccessWebhooks
+        // Both capabilities, as before the panel took one access answer; not
+        // an owner, so the owners-only destination is not in its list.
+        navAccess={{
+          hasPermission,
+          canAccessApiKeys: true,
+          canAccessWebhooks: true,
+          isSuperAdmin: false,
+        }}
         pluginCollectionsForSection={[]}
         showBuilder
       />
@@ -109,6 +115,21 @@ function group(label: string): HTMLElement {
   return screen.getByText(label, { selector: "p" })
     .parentElement as HTMLElement;
 }
+
+describe("the Settings panel", () => {
+  it("is a navigation landmark of its own name, holding every destination", () => {
+    branding = { plugins: [aiPlugin] } as AdminBranding;
+    renderPanel({});
+
+    const panel = screen.getByRole("navigation", { name: "Settings" });
+    expect(within(panel).getAllByRole("link")).toEqual(
+      screen.getAllByRole("link")
+    );
+    for (const name of ["General", "Environments", "Models"]) {
+      expect(within(panel).getByRole("link", { name })).toBeDefined();
+    }
+  });
+});
 
 describe("a page a plugin hosts in Settings, in the Settings panel", () => {
   it("is listed under its group's heading, in the place the group names", () => {

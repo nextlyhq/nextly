@@ -1,6 +1,8 @@
 import { API_KEYS_LIST_PERMISSIONS } from "@admin/constants/navigation";
 import type { AdminCapabilities } from "@admin/types/permissions";
 
+import type { SettingsNavAccess } from "./settings-nav";
+
 /** Any webhook grant reaches the list route, which is an any-of of these. */
 const WEBHOOK_LIST_PERMISSIONS = [
   "read-webhooks",
@@ -20,6 +22,24 @@ export function canAccessWebhooks(
   hasPermission: (slug: string) => boolean
 ): boolean {
   return WEBHOOK_LIST_PERMISSIONS.some(hasPermission);
+}
+
+/**
+ * What the Settings panel's gates are asked of a reader: their grants, the
+ * two access answers derived from them, and whether they are an owner. Built
+ * here alone, so the rail, the panel, the palette and the breadcrumbs all
+ * judge a destination by the same answers.
+ */
+export function settingsNavAccess(
+  hasPermission: (slug: string) => boolean,
+  isSuperAdmin: boolean
+): SettingsNavAccess {
+  return {
+    hasPermission,
+    canAccessApiKeys: canAccessApiKeys(hasPermission),
+    canAccessWebhooks: canAccessWebhooks(hasPermission),
+    isSuperAdmin,
+  };
 }
 
 /**

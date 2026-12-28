@@ -760,6 +760,14 @@ If a repeater declares a field of its own named `id`, that field is yours: its v
 
 Send each row's `id` back, from your last read, when you update a repeater with a password field. A row sent without its `id` that keeps its saved password but has other values changed is refused, with `ROW_ID_REQUIRED` naming the row: by position alone, a reorder could hand one row's password to another. Send the row's `id`, or send the password again.
 
+Field rules ([`access`](#access)) tell a list's rows apart by their `id` alone, never by position or by what a row holds. This holds for a repeater's rows and a repeatable field group's instances:
+
+- a row sent with a saved row's `id` is that row, wherever it sits, so moving rows is not an edit;
+- a row sent without an `id`, or with one the list doesn't hold, is a new row, judged by the `create` rules;
+- a saved row that no row sent names is removed, judged by the `update` rules.
+
+So send each row's `id`, from your last read, when the list's fields have rules. A save that names no saved row's `id` is refused with `ROW_ID_REQUIRED` when the rules would keep saved rows beside the rows it sends (the list would hold both), or would strip a value from the rows it sends, as new rows (send the ids, or leave out the fields you can't create). A row `id` must be valid text: a new one holding a control character or half of a character pair is refused with `ROW_ID_INVALID`, while a saved row's `id` is kept as it is. Where no saved row has an `id` (rows saved before rows had ids, or a repeater declaring its own `id` field that every row leaves blank), rows are paired by position, as before.
+
 **Cross-links:** [Field Groups](/docs/configuration/field-groups#repeatable-single-field-group) covers the alternative repeatable field-group pattern when you want a typed schema instead of inline fields.
 
 ---
@@ -1004,7 +1012,9 @@ text({
 });
 ```
 
-Each function receives the same context a collection's rule does — the caller (`user`, `roles`, `principal`), its `permissions`, the `operation` and the `target` the field belongs to — together with `req`, and the entry's `id` and `data` where they are known. It returns `boolean | Promise<boolean>`. `permissions` is the caller's, spelled as the Roles screen spells them (`update-users`); decide by it rather than by a role's name. Field-level access is checked **in addition to** collection/single access.
+Each function receives the same context a collection's rule does — the caller (`user`, `roles`, `principal`), its `permissions`, the `operation` and the `target` the field belongs to — together with `req`, and the entry's `id` and `data` where they are known. It returns `boolean | Promise<boolean>`.
+
+For `create` and `update`, `data` is the whole entry as it would stand after the save: on an update, the entry as stored in the language being written, with the values the save sends laid over it. A rule that reads another field therefore reads its stored value when the save leaves that field out, and the value sent when the save includes it. A field whose rule refuses is not written and keeps its stored value, and the rules are asked again on the entry as the save then leaves it, so every field the save writes is allowed on the entry as written. Where rules turn on each other's answers, a field can be refused that a different order would have allowed; it is never written against its rule. Where the entry holds a pending change (a draft held over the published entry) and the save adds to that change or publishes it, its rules read the entry with the pending change in place. A rule on a field inside a group or a repeater reads the row it sits in. `permissions` is the caller's, spelled as the Roles screen spells them (`update-users`); decide by it rather than by a role's name. Field-level access is checked **in addition to** collection/single access.
 
 A rule can also be `true` or `false`, for a field always allowed or always refused. Like a function rule, it decides reads and writes that are checked (REST, and the Direct API with `overrideAccess: false`); a trusted Direct API call (`overrideAccess: true`) skips field rules. So `read: false` keeps a field out of every checked response. The keys are `create`, `read` and `update`. Any other key, such as a misspelt `reed`, is refused when the collection is defined, naming the key.
 

@@ -115,6 +115,24 @@ export const GENERAL_CODES = defineCodes({
       },
     ],
   },
+  IN_TRASH_WITH_OTHERS: {
+    cause:
+      "An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.",
+    from: [
+      {
+        // The restore write's refusal of such an entry (`refuseWriteOverOthers`), one issue on
+        // `id`: a run that ends on it names the entry's own id, never the collections of the
+        // entries kept with it, which the writer may not read.
+        code: "VALIDATION_ERROR",
+        issue: "IN_TRASH_WITH_OTHERS",
+        describe: () => ({
+          what: "An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.",
+          why: "Writing it back would take its record out of the trash, and with it the copies the trash keeps of the entries deleted with it, without emptying their collections being judged. Nothing of the entry was written.",
+          next: "Restore it from the trash with `nextly trash restore <id>`, which brings back the entries deleted with it too, then run the command again.",
+        }),
+      },
+    ],
+  },
   TRASH_PERMISSION_HELD_BY_ANOTHER: {
     cause:
       "A trash command was asked to restore or remove deleted entries of a collection whose trash permission's name another permission holds, one the trash did not make, so nothing was changed.",

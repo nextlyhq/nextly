@@ -127,3 +127,32 @@ describe("the variables keeping Nextly from starting", () => {
     expect(() => validateEnvObject(startable)).not.toThrow();
   });
 });
+
+describe("NEXTLY_ALLOWED_ORIGINS", () => {
+  const base = {
+    NODE_ENV: "development",
+    DB_DIALECT: "sqlite",
+    SQLITE_PATH: "./tmp.db",
+  };
+
+  it("reads each entry as the origin a browser sends, whatever slash, path or case it is written with", () => {
+    const parsed = validateEnvObject({
+      ...base,
+      NEXTLY_ALLOWED_ORIGINS:
+        " https://Admin.example.com/ ,https://site.example/blog,http://localhost:3001",
+    });
+    expect(parsed.NEXTLY_ALLOWED_ORIGINS_PARSED).toEqual([
+      "https://admin.example.com",
+      "https://site.example",
+      "http://localhost:3001",
+    ]);
+  });
+
+  it("keeps an entry that is not a URL as written, and drops empty ones", () => {
+    const parsed = validateEnvObject({
+      ...base,
+      NEXTLY_ALLOWED_ORIGINS: "admin.example.com,,",
+    });
+    expect(parsed.NEXTLY_ALLOWED_ORIGINS_PARSED).toEqual(["admin.example.com"]);
+  });
+});

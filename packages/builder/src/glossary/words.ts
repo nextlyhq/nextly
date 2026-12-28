@@ -900,9 +900,11 @@ export const MENU_WORDS = {
   open: "Open",
   noLinks: "No links",
   // The style groups for the link to the page a visitor is on, and for the
-  // link to the part of the site that page is in.
-  currentLink: "Current link",
-  currentPageLink: "Current page link",
+  // link to the part of the site that page is in (a link the page sits
+  // under: /blog while /blog/hello is read). Named for what each marks, so
+  // the two read apart; the stored keys and CSS variables keep their names.
+  currentPage: "Current page",
+  currentSection: "Current section",
 } as const;
 
 /** "5 links", "1 link", "No links": how many links a Menu holds. */
@@ -953,3 +955,24 @@ export function hideOnScreenSize(screenSize: string): string {
 export function showOnScreenSize(screenSize: string): string {
   return `Show on ${screenSize} · ${visitorsOn(screenSize)} will see it again`;
 }
+
+/**
+ * Why a control is held for a person whose role lacks the switch its change
+ * needs, one sentence per kind of change the server judges a page write by,
+ * each saying what the role can do and who to ask.
+ */
+export const ROLE_RIGHT_WORDS = {
+  content:
+    "Your role can't change words and images. Ask your designer to change them.",
+  structure:
+    "Your role can change words and images. Ask your designer to add or move blocks.",
+  layout:
+    "Your role can change words and images. Ask your designer to change the layout.",
+  customValues:
+    "Your role can pick the site's named values. Ask your designer to type a value of your own.",
+  code: "Your role can't edit code. Ask your designer to change it.",
+} as const;
+
+/** Why the Design panel is read-only for a role that can't change the site's design. */
+export const DESIGN_SYSTEM_RIGHT_WORDS =
+  "Your role can't change the site's design. Ask your designer to change it.";

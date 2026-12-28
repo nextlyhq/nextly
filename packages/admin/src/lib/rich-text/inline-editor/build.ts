@@ -19,6 +19,7 @@ import {
   type InlineStyleProperty,
   type InlineStyleValue,
 } from "../inline-styles";
+import { wordStyleTools } from "../inline-word-style";
 
 import { markRoot, unmarkRoot } from "./root-marks";
 import type {
@@ -150,6 +151,8 @@ export async function build(): Promise<InlineRichTextEditor> {
   // own styles draw it, as they draw the published page.
   const { nodes } = kit.richTextEditorKit();
   const theme = kit.RICH_TEXT_INLINE_THEME;
+  // The word-style verbs, on this editor's own Lexical.
+  const wordStyles = wordStyleTools(lexical);
   /**
    * Whether the editor reported a problem since this was last cleared.
    *
@@ -269,6 +272,8 @@ export async function build(): Promise<InlineRichTextEditor> {
     namespace: "nextly-canvas-inline",
     nodes: [...nodes],
     theme,
+    // Marked words in an element of their own, as the page draws them.
+    dom: wordStyles.dom,
     // Recorded and logged rather than thrown, matching the field editor. An
     // exception raised inside an update would otherwise take down the canvas
     // around the author rather than the one passage that produced it.
@@ -386,6 +391,7 @@ export async function build(): Promise<InlineRichTextEditor> {
           collapsed: true,
           bold: false,
           italic: false,
+          wordStyles: [null],
           link: null,
           styles: { color: null, "background-color": null },
           block: "paragraph",
@@ -399,6 +405,7 @@ export async function build(): Promise<InlineRichTextEditor> {
         collapsed: selection.isCollapsed(),
         bold: selection.hasFormat("bold"),
         italic: selection.hasFormat("italic"),
+        wordStyles: wordStyles.$current(),
         link: links.$isLinkNode(found)
           ? { url: found.getURL(), newTab: found.getTarget() === "_blank" }
           : null,
@@ -484,6 +491,9 @@ export async function build(): Promise<InlineRichTextEditor> {
     const selection = lexical.$getSelection();
     if (!lexical.$isRangeSelection(selection)) return;
     if (!selection.isCollapsed()) {
+      // The word style too: it is a look the words wear, so clearing the
+      // formatting takes it off the selected characters, as None does.
+      wordStyles.$apply(null);
       for (const node of selection.extract()) {
         if (!$isTextNode(node)) continue;
         if (node.getFormat() !== 0) node.setFormat(0);
@@ -499,9 +509,10 @@ export async function build(): Promise<InlineRichTextEditor> {
 
   /**
    * Inside an update: a pasted text node as words alone, keeping only bold
-   * and italic, and of its style (font, size, colour) only what the host says
-   * a paste keeps. Every other mark goes. A code token or a tab is its words
-   * too.
+   * and italic, of its style (font, size, colour) only what the host says a
+   * paste keeps, and the word style a copy made in this editor carries
+   * (`inline-word-style`). Every other mark goes. A code token or a tab is
+   * its words too.
    */
   const $keptWords = (node: ReturnType<typeof lexical.$createTextNode>) => {
     if (lexical.$isTabNode(node)) return [lexical.$createTabNode()];
@@ -510,6 +521,7 @@ export async function build(): Promise<InlineRichTextEditor> {
     const kept = lexical.$createTextNode(text);
     if (node.hasFormat("bold")) kept.toggleFormat("bold");
     if (node.hasFormat("italic")) kept.toggleFormat("italic");
+    wordStyles.$carry(node, kept);
     // Judged in its stored form, then drawn again, so what came from a copy of
     // another passage is drawn as this one draws it.
     const style = forms?.keepPasted?.(forms.store(node.getStyle())) ?? "";
@@ -1004,6 +1016,11 @@ export async function build(): Promise<InlineRichTextEditor> {
       const stopCodeHighlighting = whenFull(() =>
         registerCodeHighlighting(editor)
       );
+      const drawStyles = options?.wordStyles;
+      const stopWordStyles =
+        drawStyles === undefined
+          ? noop
+          : wordStyles.register(editor, drawStyles);
       const stopHistory = history.registerHistory(
         editor,
         history.createEmptyHistoryState(),
@@ -1021,6 +1038,7 @@ export async function build(): Promise<InlineRichTextEditor> {
         stopTableSelection();
         stopTable();
         stopCodeHighlighting();
+        stopWordStyles();
         stopHistory();
         editor.setRootElement(null);
         unmarkRoot(element, marks);
@@ -1062,6 +1080,13 @@ export async function build(): Promise<InlineRichTextEditor> {
           editor.update(() => {
             $restoreRange();
             $clearWordFormats();
+          }, DISCRETE);
+        },
+        wordStyle(id) {
+          if (!owns()) return;
+          editor.update(() => {
+            $restoreRange();
+            wordStyles.$apply(id);
           }, DISCRETE);
         },
         setStyle(property, value) {

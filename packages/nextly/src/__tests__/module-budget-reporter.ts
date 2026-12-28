@@ -276,6 +276,20 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * settings pages' validation through the config loader; and one gained no
  * static import at all and crossed on the dynamic ones. Each gained one to
  * four modules, so no narrower import in the tests trims it.
+ * The pins rose to 230 and 1,843 when a run measured 227 heavy files and a
+ * tail mean of 1,808, every pinned file still among them. Thirteen files
+ * crossed the line, none by an import a narrower one would trim. Ten already
+ * reached a dialect's schema bundle and sat just under the line: seven direct
+ * API tests, the widgets' setup, the pending edit's visibility and the kept
+ * entities' recorded shape, now at 1,005 to 1,465 modules. Each gained the
+ * same eleven new modules on chains it already held: six are the collection
+ * query service split into one module per area, the same code in more files;
+ * the rest are the system alerts, their email setting and the stored switch
+ * it changes, the pairing of a list's rows by their own ids, and the ids a
+ * repeated instance keeps. Three are new tests that run what loads a dialect
+ * bundle by design: `nextly mcp`'s install offer and its site door, which read
+ * this database's environment through the dialect's tables, and a
+ * request-begun start's bounds, which boots.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -283,7 +297,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 217, tailMeanModules: 1_804 };
+export const BUDGET = { heavyFiles: 230, tailMeanModules: 1_843 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

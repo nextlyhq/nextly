@@ -140,11 +140,14 @@ export async function livePartsOf(
  * Which parts of a document hold changes not yet published, read on `tx`: a language with its own
  * working draft, and the shared part where a working draft's slot holds it (`draftSlotParts`): the
  * shared draft kept apart, or, where drafts are not kept by part, any language's draft, which
- * holds the whole document.
+ * holds the whole document. `localized` is whether the document keeps translations, as its table
+ * says (`documentTableOn`): one that keeps none has its shared part alone, whatever slot its
+ * drafts are kept under.
  */
 export async function pendingPartsOn(
   tx: TransactionContext,
-  document: ReviewDocument
+  document: ReviewDocument,
+  localized: boolean
 ): Promise<(part: string | null) => boolean> {
   const byEntry = await new VersionsRepository(tx).findPendingChangeLocales(
     document.scopeKind,
@@ -152,7 +155,8 @@ export async function pendingPartsOn(
     [document.entryId]
   );
   return pendingPartsOf(
-    byEntry.get(document.entryId) ?? new Set<string | null>()
+    byEntry.get(document.entryId) ?? new Set<string | null>(),
+    localized
   );
 }
 
@@ -161,10 +165,19 @@ export async function pendingPartsOn(
  * a language whose own draft is pending, and the shared part where a draft's slot holds it
  * (`draftSlotParts`). The one reading of a pending set, so the publish gate and a release's
  * check of the same drafts never disagree about the shared part.
+ *
+ * A document that keeps no translations (`localized` false) has one part, its shared one, and
+ * any draft it holds is that part's. Under per-language storage such a document's draft is still
+ * kept under a language's slot, which `draftSlotParts` reads as that language alone: read that
+ * way, its pending change would belong to no part it has, and a publish would find nothing to
+ * hold.
  */
 export function pendingPartsOf(
-  slots: ReadonlySet<string | null>
+  slots: ReadonlySet<string | null>,
+  localized: boolean
 ): (part: string | null) => boolean {
-  const sharedPending = [...slots].some(slot => draftSlotParts(slot).shared);
+  const sharedPending = localized
+    ? [...slots].some(slot => draftSlotParts(slot).shared)
+    : slots.size > 0;
   return part => (part === null ? sharedPending : slots.has(part));
 }

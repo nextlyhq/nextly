@@ -184,6 +184,7 @@ describe.each(getConfiguredTestDialects())(
           method: "POST",
           headers: {
             cookie: await cookie(userId),
+            origin: "http://localhost",
             "content-type": "application/json",
           },
           body: JSON.stringify({ queries: [{ widget: TEAM, card: "team" }] }),
@@ -199,7 +200,7 @@ describe.each(getConfiguredTestDialects())(
     async function offered(userId: string): Promise<boolean> {
       const res = await createDynamicHandlers().GET(
         new Request("http://localhost/api/dashboard/layout", {
-          headers: { cookie: await cookie(userId) },
+          headers: { cookie: await cookie(userId), origin: "http://localhost" },
         }),
         { params: Promise.resolve({ params: ["dashboard", "layout"] }) }
       );

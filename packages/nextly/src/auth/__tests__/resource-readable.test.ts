@@ -4,9 +4,8 @@
  *
  * The properties that separate the reader from a plausible broken one:
  *
- * - a key is judged on its stored slug, `read-<resource>`, so a grant stored
- *   under a slug of its own that names the same action and resource does not
- *   widen a key into the read;
+ * - a key is judged on the permission rows it carries, by action and
+ *   resource, whatever slug a row is stored under;
  * - each lookup of a user that fails counts as holding nothing of its kind and
  *   refuses only what it would have given: a failed role lookup keeps the
  *   grants that were read, a failed grant lookup keeps a super-admin's role,
@@ -74,9 +73,19 @@ beforeEach(() => {
 });
 
 describe("canReadSystemResource — API keys", () => {
-  it("refuses a key whose grant for the read is stored under a slug of its own", async () => {
+  it("admits a key whose grant for the read is stored under a slug of its own", async () => {
     const scope = apiKeyScope([
       { slug: "view-users", action: "read", resource: "users" },
+    ]);
+
+    await expect(
+      canReadSystemResource("users", "owner-1", scope)
+    ).resolves.toBe(true);
+  });
+
+  it("refuses a key that holds another permission", async () => {
+    const scope = apiKeyScope([
+      { slug: "read-users", action: "export", resource: "reports" },
     ]);
 
     await expect(
@@ -84,7 +93,7 @@ describe("canReadSystemResource — API keys", () => {
     ).resolves.toBe(false);
   });
 
-  it("admits a key holding the read under its stored slug", async () => {
+  it("admits a key holding the read", async () => {
     // The control: the same key with the slug the read is stored under.
     const scope = apiKeyScope([grant("read", "users")]);
 
@@ -93,22 +102,30 @@ describe("canReadSystemResource — API keys", () => {
     ).resolves.toBe(true);
   });
 
-  it("counts a key's stored retired manage slug for nothing, where its scope carries no rows", async () => {
-    // A scope of slugs alone is judged by its stored slugs, and the retired
-    // `manage-media` is no read of media there, as at every gate.
-    const scope = apiKeyScopeFrom({ permissions: ["manage-media"] });
+  it("counts a key's retired manage permission for nothing", async () => {
+    const scope = apiKeyScope([grant("manage", "media")]);
 
     await expect(
       canReadSystemResource("media", "owner-1", scope)
     ).resolves.toBe(false);
-    // The control: the plain slug is the read.
+    // The control: the plain permission is the read.
+    await expect(
+      canReadSystemResource(
+        "media",
+        "owner-1",
+        apiKeyScope([grant("read", "media")])
+      )
+    ).resolves.toBe(true);
+  });
+
+  it("refuses a scope that names the read and carries no rows", async () => {
     await expect(
       canReadSystemResource(
         "media",
         "owner-1",
         apiKeyScopeFrom({ permissions: ["read-media"] })
       )
-    ).resolves.toBe(true);
+    ).resolves.toBe(false);
   });
 });
 

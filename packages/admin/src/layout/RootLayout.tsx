@@ -1,8 +1,5 @@
 "use client";
-// `toast` comes from @nextlyhq/ui, not sonner directly: the Toaster mounted
-// below is ui's, and sonner keeps its queue in module state, so a toast
-// published into admin's own bundled copy would never reach that Toaster.
-import { PortalProvider, ShortcutProvider, toast } from "@nextlyhq/ui";
+import { PortalProvider, ShortcutProvider } from "@nextlyhq/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { ADMIN_ROBOTS } from "nextly/config";
 import type React from "react";
@@ -31,7 +28,6 @@ import {
 } from "../context/providers/ThemeProvider";
 import { RestartProvider } from "../context/RestartContext";
 import { RoutedPathnameContext } from "../context/RoutedPathnameContext";
-import { invalidateContentCaches } from "../hooks/schema-change-invalidation";
 import { useRouter } from "../hooks/useRouter";
 import { cn } from "../lib/utils";
 import LoginPage from "../pages/(auth)/login";
@@ -39,6 +35,7 @@ import { RouteLoadingOutline } from "../pages/route-loading-outline";
 
 import "../styles/globals.css";
 import { DashboardLayout } from "./DashboardLayout";
+import { announceSchemaRefresh } from "./schema-refresh-notice";
 
 const RestartOverlay = lazy(() =>
   import("../components/features/schema-builder/RestartOverlay").then(m => ({
@@ -60,10 +57,7 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
   // Listen for external schema changes (code-first or another tab).
   // The fetcher detects X-Nextly-Schema-Version header bumps and dispatches this event.
   useEffect(() => {
-    const handler = () => {
-      toast.info("Schema updated externally, refreshing...");
-      invalidateContentCaches(queryClient);
-    };
+    const handler = () => announceSchemaRefresh(queryClient);
     window.addEventListener("nextly:schema-updated", handler);
     return () => window.removeEventListener("nextly:schema-updated", handler);
   }, [queryClient]);
@@ -105,6 +99,7 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     accessSubject,
     entityAccess,
     requiresBuilder,
+    superAdminOnly,
     frame,
   } = route;
 
@@ -137,17 +132,20 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     );
 
     if (routeType === "private") {
-      const content = requiredPermission ? (
-        <PermissionGuard
-          requiredPermission={requiredPermission}
-          subject={accessSubject}
-          entity={entityAccess}
-        >
-          {componentElement}
-        </PermissionGuard>
-      ) : (
-        componentElement
-      );
+      // Guarded where the route asks a grant, or asks for an owner.
+      const content =
+        requiredPermission || superAdminOnly ? (
+          <PermissionGuard
+            requiredPermission={requiredPermission ?? []}
+            superAdminOnly={superAdminOnly === true}
+            subject={accessSubject}
+            entity={entityAccess}
+          >
+            {componentElement}
+          </PermissionGuard>
+        ) : (
+          componentElement
+        );
 
       // In the admin's column, scrolling on its own where the form is taller
       // than the window.

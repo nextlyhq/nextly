@@ -131,6 +131,8 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   "telemetry.status": "project",
   "types.check": "project",
   "types.generate": "project",
+  // Moves the project's packages with its own package manager: project files, no site data.
+  upgrade: "project",
   "widgets.new": "project",
 });
 
@@ -1096,6 +1098,45 @@ const positionalProblems: DefinitionCheck = op => {
     );
 };
 
+/** A field of a declaration's `retiredFlags`, read whatever was declared there. */
+function retiredField(op: OperationDefinition, field: string): unknown {
+  const retired: unknown = op.retiredFlags;
+  return typeof retired === "object" && retired !== null
+    ? (retired as Record<string, unknown>)[field]
+    : undefined;
+}
+
+/** What is wrong with a declaration's retired flags themselves, or nothing. */
+function retiredFlagListProblems(flags: unknown): string[] {
+  const allFlags =
+    Array.isArray(flags) &&
+    flags.length > 0 &&
+    flags.every(flag => isNonEmptyText(flag) && flag.startsWith("-"));
+  if (!allFlags) {
+    return [
+      `its retired flags are ${quoted(flags)}, not a list of flags such as "--force-unlock"`,
+    ];
+  }
+  return new Set(flags).size === flags.length
+    ? []
+    : ["it names one retired flag twice"];
+}
+
+/**
+ * The flags kept for work the command no longer does: left out, or a list of at least one flag as
+ * a command line declares it, each once, with the refusal a run given one ends with. A flag that
+ * is not one would be refused by the command line before the run could say where the work went.
+ */
+const retiredFlagsProblems: DefinitionCheck = op => {
+  if (op.retiredFlags === undefined) return [];
+  return [
+    ...retiredFlagListProblems(retiredField(op, "flags")),
+    ...(typeof retiredField(op, "refusal") === "function"
+      ? []
+      : ["its retired flags name no refusal to end a run with"]),
+  ];
+};
+
 /** Whether `value` is a list of text. */
 function isTextList(value: unknown): boolean {
   return (
@@ -1124,6 +1165,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   pageOnlyMarkProblems,
   contentMarkProblems,
   positionalProblems,
+  retiredFlagsProblems,
   exampleShapeProblems,
   exitCodesProblems,
   versionProblems,

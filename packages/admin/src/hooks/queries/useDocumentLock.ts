@@ -206,6 +206,13 @@ export interface UseDocumentLockOptions {
    * when someone else changes the document.
    */
   version?: () => string | undefined;
+  /**
+   * Whether `version` is, or may be, the editor's own write: one its save still
+   * on its way may have made, or one its own saves stored. A beat can answer
+   * before that save does, naming the version it made while the copy still
+   * holds the one before; such a change is the editor's, never someone else's.
+   */
+  ownWrite?: (version: string) => boolean;
 }
 
 /** Someone else's change to the document, as the claim was told it. */
@@ -270,6 +277,7 @@ export function useDocumentLock({
   entryId,
   enabled = true,
   version,
+  ownWrite,
 }: UseDocumentLockOptions): {
   state: DocumentLockState;
   /**
@@ -301,6 +309,8 @@ export function useDocumentLock({
   // by the effect: a getter that moved would otherwise restart the claim.
   const versionRef = useRef(version);
   versionRef.current = version;
+  const ownWriteRef = useRef(ownWrite);
+  ownWriteRef.current = ownWrite;
 
   // Published by the running effect, which is the only thing that may touch a
   // claim. A stable callback delegating through it keeps the consumer's
@@ -445,6 +455,7 @@ export function useDocumentLock({
     ) => {
       if (cancelled || changed === undefined) return;
       if (changed.currentVersion === versionNow()) return;
+      if (ownWriteRef.current?.(changed.currentVersion) === true) return;
       if (changed.currentVersion === told) return;
       told = changed.currentVersion;
       setChange({ change: changed, whileAway });

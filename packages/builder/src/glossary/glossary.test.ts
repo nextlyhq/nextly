@@ -430,10 +430,11 @@ describe("the glossary", () => {
       browseAll: "Browse all blocks and sections →",
     });
     // The link to the page a visitor is on, and the link to the part of the
-    // site that page is in, each a style group of the Menu block.
+    // site that page is in, each a style group of the Menu block, named so
+    // the two read apart.
     expect(MENU_WORDS).toMatchObject({
-      currentLink: "Current link",
-      currentPageLink: "Current page link",
+      currentPage: "Current page",
+      currentSection: "Current section",
     });
     expect(BOX_DESCRIPTION).toBe("An empty box that holds other blocks.");
     expect(CHOICE_WORDS).toEqual({

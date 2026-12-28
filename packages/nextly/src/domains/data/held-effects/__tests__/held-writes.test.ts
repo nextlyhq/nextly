@@ -211,4 +211,70 @@ describe("held writes", () => {
     });
     expect(mergeIntents([undefined, { tags: [] }])).toBeUndefined();
   });
+
+  describe("an entry left unpublished by its write", () => {
+    const draft = (collection: string, id: string) => ({
+      tags: [`nextly:${collection}:id:${id}`],
+      unpublished: {
+        collection,
+        id,
+        collectionTag: `nextly:${collection}`,
+      },
+    });
+
+    it("names none where no intent carries one", () => {
+      const merged = mergeIntents([
+        { tags: ["a"] },
+        { tags: ["b"], paths: [{ path: "/b" }] },
+      ]);
+      expect(merged).toEqual({ tags: ["a", "b"], paths: [{ path: "/b" }] });
+      expect(merged).not.toHaveProperty("unpublished");
+    });
+
+    it("keeps the one an intent carries, with its collection tag still left out, so a due release is still asked", () => {
+      expect(
+        mergeIntents([
+          draft("posts", "p1"),
+          undefined,
+          { tags: ["nextly:books", "nextly:books:id:b1"] },
+        ])
+      ).toEqual({
+        tags: ["nextly:posts:id:p1", "nextly:books", "nextly:books:id:b1"],
+        unpublished: {
+          collection: "posts",
+          id: "p1",
+          collectionTag: "nextly:posts",
+        },
+      });
+    });
+
+    it("drops the one an intent carries where another already expires its collection tag", () => {
+      expect(
+        mergeIntents([
+          draft("posts", "p1"),
+          { tags: ["nextly:posts", "nextly:posts:id:p2"] },
+        ])
+      ).toEqual({
+        tags: ["nextly:posts:id:p1", "nextly:posts", "nextly:posts:id:p2"],
+      });
+    });
+
+    it("puts back each one's collection tag where several intents carry one, as an intent asks about one entry only", () => {
+      expect(
+        mergeIntents([
+          draft("posts", "p1"),
+          draft("books", "b1"),
+          draft("posts", "p2"),
+        ])
+      ).toEqual({
+        tags: [
+          "nextly:posts:id:p1",
+          "nextly:books:id:b1",
+          "nextly:posts:id:p2",
+          "nextly:posts",
+          "nextly:books",
+        ],
+      });
+    });
+  });
 });

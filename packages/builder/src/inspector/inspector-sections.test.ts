@@ -38,8 +38,8 @@ describe("the placement table", () => {
       // A Menu's parts, drawn only for a block that draws a menu.
       "Menu",
       "Links",
-      "Current link",
-      "Current page link",
+      "Current page",
+      "Current section",
       "Dropdown",
       "☰ button",
       "Phone menu",
@@ -224,7 +224,7 @@ describe("which tier shows without being asked", () => {
         "menuCurrentBackground",
         "menuCurrentWeight",
       ],
-      "menu-area": ["menuAreaColor", "menuAreaBackground"],
+      "menu-area": ["menuAreaColor", "menuAreaBackground", "menuAreaWeight"],
       "menu-dropdown": [
         "menuDropdownBackground",
         "menuDropdownCorners",
@@ -258,8 +258,8 @@ describe("which tier shows without being asked", () => {
     ).toEqual([
       "Menu",
       "Links",
-      "Current link",
-      "Current page link",
+      "Current page",
+      "Current section",
       "Dropdown",
       "☰ button",
       "Phone menu",

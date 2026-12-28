@@ -20,6 +20,7 @@ import { MEDIA_OPERATIONS } from "./media";
 import { PLUGINS_OPERATIONS } from "./plugins";
 import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
+import { UPGRADE_OPERATIONS } from "./upgrade";
 
 export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...DISCOVER_OPERATIONS,
@@ -30,4 +31,5 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...TELEMETRY_OPERATIONS,
   ...PLUGINS_OPERATIONS,
   ...MEDIA_OPERATIONS,
+  ...UPGRADE_OPERATIONS,
 ];

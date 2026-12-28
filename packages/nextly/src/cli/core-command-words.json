@@ -35,6 +35,7 @@
   "migrate:resolve",
   "migrate:status",
   "permissions:cleanup",
+  "plan",
   "plugins",
   "prune",
   "repair-columns",

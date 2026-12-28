@@ -19,8 +19,14 @@ import type { BuilderField } from "../types";
 
 export function SystemFieldsContainer({
   systemFields,
+  onSelect,
+  selectedId,
 }: {
   systemFields: readonly BuilderField[];
+  /** Open a built-in field's settings, as selecting an outline row does. */
+  onSelect: (fieldId: string) => void;
+  /** The field whose settings are open, if any. */
+  selectedId: string | null;
 }): JSX.Element | null {
   const [showSystemFields, setShowSystemFields] = useState(true);
 
@@ -45,6 +51,8 @@ export function SystemFieldsContainer({
     <SystemFieldsRow
       systemFields={systemFields}
       onSetVisible={setShowSystemFields}
+      onSelect={onSelect}
+      selectedId={selectedId}
     />
   );
 }

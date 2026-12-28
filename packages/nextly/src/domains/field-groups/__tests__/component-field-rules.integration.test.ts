@@ -47,6 +47,7 @@ import {
 import { createDynamicHandlers } from "../../../routeHandler";
 import { invalidateAllPermissionCaches } from "../../../services/lib/permissions";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 type Doc = Record<string, unknown>;
 
@@ -179,7 +180,11 @@ describe.each(getConfiguredTestDialects())(
       return handlers[method]!(
         new Request(url, {
           method,
-          headers: { cookie: cookies[who], "content-type": "application/json" },
+          headers: {
+            cookie: cookies[who],
+            origin: "http://localhost",
+            "content-type": "application/json",
+          },
           ...(options.body === undefined
             ? {}
             : { body: JSON.stringify(options.body) }),
@@ -769,6 +774,12 @@ describe.each(getConfiguredTestDialects())(
               "read-authors",
               "read-site",
             ],
+            grants: grantsNamed([
+              "create-pages",
+              "read-pages",
+              "read-authors",
+              "read-site",
+            ]),
           },
         } as never);
       const ownerOnlyIn = (doc: Doc) =>

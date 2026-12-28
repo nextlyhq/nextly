@@ -97,6 +97,7 @@ const navIds = (access: { hasPermission: (slug: string) => boolean }) =>
     hasPermission: access.hasPermission,
     canAccessApiKeys: false,
     canAccessWebhooks: false,
+    isSuperAdmin: false,
   }).flatMap(group => group.items.map(item => item.id));
 
 describe("the settings pages, by plain permission", () => {

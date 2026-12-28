@@ -1,10 +1,11 @@
 /**
  * A release's document-wide write and the unreleased work of other languages.
  *
- * The write that moves every language at once refuses while another language
- * holds a pending edit, going live or coming down alike. Readiness asks that
- * same rule ahead of the release's time, so the refusal is learned while it
- * can still be acted on, and scheduling refuses as the run would.
+ * The write that puts every language live refuses while another language holds a
+ * pending edit. Readiness asks that same rule ahead of the release's time, so
+ * the refusal is learned while it can still be acted on, and scheduling refuses
+ * as the run would. A take-down leaves the pending edit pending, so nothing is
+ * refused over it.
  */
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -227,7 +228,7 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("reports a page held in another language, going live or coming down, and refuses to schedule", async () => {
+    it("reports a page held in another language as it goes live, and refuses to schedule", async () => {
       const t = await boot(dialect);
       const author = await permittedAuthor(t);
       const id = await pageHeldInGerman(t);
@@ -240,11 +241,11 @@ describe.each(getConfiguredTestDialects())(
           overrideAccess: true,
           locale: "*",
         },
-        { status: "draft", _overwrite: true }
+        { status: "published", _overwrite: true }
       );
       expect(written).toMatchObject({ success: false, statusCode: 409 });
 
-      const goingLive = await releaseOf(t, author, [
+      const { releaseId, memberIds } = await releaseOf(t, author, [
         {
           scopeKind: "collection",
           scopeSlug: "pages",
@@ -252,40 +253,26 @@ describe.each(getConfiguredTestDialects())(
           action: "publish",
         },
       ]);
-      const comingDown = await releaseOf(t, author, [
-        {
-          scopeKind: "collection",
-          scopeSlug: "pages",
-          entryId: id,
-          action: "unpublish",
-        },
+      expect((await t.nextly.releases.readiness({ releaseId })).hard).toEqual([
+        expect.objectContaining({
+          memberId: memberIds[0],
+          code: "DRAFT_HELD_IN_LOCALE",
+          source: "core.held-drafts",
+          detail: { locales: ["de"] },
+        }),
       ]);
-      for (const { releaseId, memberIds } of [goingLive, comingDown]) {
-        expect((await t.nextly.releases.readiness({ releaseId })).hard).toEqual(
-          [
-            expect.objectContaining({
-              memberId: memberIds[0],
-              code: "DRAFT_HELD_IN_LOCALE",
-              source: "core.held-drafts",
-              detail: { locales: ["de"] },
-            }),
-          ]
-        );
-        await expect(
-          t.nextly.releases.schedule({
-            id: releaseId,
-            at: LATER,
-            timezone: "UTC",
-          })
-        ).rejects.toMatchObject({
-          code: "CONFLICT",
-          publicData: {
-            problems: [
-              { memberId: memberIds[0], code: "DRAFT_HELD_IN_LOCALE" },
-            ],
-          },
-        });
-      }
+      await expect(
+        t.nextly.releases.schedule({
+          id: releaseId,
+          at: LATER,
+          timezone: "UTC",
+        })
+      ).rejects.toMatchObject({
+        code: "CONFLICT",
+        publicData: {
+          problems: [{ memberId: memberIds[0], code: "DRAFT_HELD_IN_LOCALE" }],
+        },
+      });
 
       // Released, the German work no longer holds the document.
       await handlerOf(t).updateEntry(
@@ -297,13 +284,55 @@ describe.each(getConfiguredTestDialects())(
         },
         { status: "published", _overwrite: true }
       );
-      expect(
-        (await t.nextly.releases.readiness({ releaseId: comingDown.releaseId }))
-          .hard
-      ).toEqual([]);
+      expect((await t.nextly.releases.readiness({ releaseId })).hard).toEqual(
+        []
+      );
     });
 
-    it("reports a Single held in another language", async () => {
+    it("takes a page down that is held in another language, leaving that work held", async () => {
+      const t = await boot(dialect);
+      const author = await permittedAuthor(t);
+      const id = await pageHeldInGerman(t);
+      const { releaseId } = await releaseOf(t, author, [
+        {
+          scopeKind: "collection",
+          scopeSlug: "pages",
+          entryId: id,
+          action: "unpublish",
+        },
+      ]);
+      expect((await t.nextly.releases.readiness({ releaseId })).hard).toEqual(
+        []
+      );
+      await t.nextly.releases.schedule({
+        id: releaseId,
+        at: LATER,
+        timezone: "UTC",
+      });
+
+      // The write itself, which the release makes at its time.
+      const written = await handlerOf(t).updateEntry(
+        {
+          collectionName: "pages",
+          entryId: id,
+          overrideAccess: true,
+          locale: "*",
+        },
+        { status: "draft", _overwrite: true }
+      );
+      expect(written).toMatchObject({ success: true });
+      const german = (await t.nextly.findByID({
+        collection: "pages" as never,
+        id,
+        locale: "de",
+        status: "all",
+        draft: true,
+      } as never)) as unknown as { title: string; status: string };
+      expect(german.title).toBe("DE pending");
+      expect(german.status).not.toBe("published");
+    });
+
+    it("reports a Single held in another language as it goes live, not as it comes down", async () => {
       const t = await boot(dialect);
       const author = await permittedAuthor(t);
       await t.nextly.updateSingle({
@@ -340,17 +369,17 @@ describe.each(getConfiguredTestDialects())(
         t.nextly.updateSingle({
           slug: "notice" as never,
           locale: "*",
-          data: { status: "draft", _overwrite: true } as never,
+          data: { status: "published", _overwrite: true } as never,
         })
       ).rejects.toMatchObject({ code: "CONFLICT" });
 
+      const member = {
+        scopeKind: "single" as const,
+        scopeSlug: "notice",
+        entryId: row.id,
+      };
       const { releaseId, memberIds } = await releaseOf(t, author, [
-        {
-          scopeKind: "single",
-          scopeSlug: "notice",
-          entryId: row.id,
-          action: "unpublish",
-        },
+        { ...member, action: "publish" },
       ]);
       expect((await t.nextly.releases.readiness({ releaseId })).hard).toEqual([
         expect.objectContaining({
@@ -359,6 +388,31 @@ describe.each(getConfiguredTestDialects())(
           detail: { locales: ["de"] },
         }),
       ]);
+
+      const comingDown = await releaseOf(t, author, [
+        { ...member, action: "unpublish" },
+      ]);
+      expect(
+        (await t.nextly.releases.readiness({ releaseId: comingDown.releaseId }))
+          .hard
+      ).toEqual([]);
+      await t.nextly.updateSingle({
+        slug: "notice" as never,
+        locale: "*",
+        data: { status: "draft", _overwrite: true } as never,
+      });
+      const statuses = await t.adapter.select<{ _status: string }>(
+        "single_notice_locales",
+        {}
+      );
+      expect(statuses.map(each => each._status)).toEqual(["draft", "draft"]);
+      const german = (await t.nextly.findSingle({
+        slug: "notice" as never,
+        locale: "de",
+        status: "all",
+        draft: true,
+      } as never)) as unknown as { headline: string };
+      expect(german.headline).toBe("DE pending");
     });
   }
 );

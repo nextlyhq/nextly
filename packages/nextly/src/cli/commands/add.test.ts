@@ -1027,11 +1027,13 @@ export default defineConfig({ plugins });
 
     it("with --cwd given as a relative path, puts package.json and the lockfile back", async () => {
       // A project a short relative path names, below the folder the run
-      // starts in, as `--cwd app` names one.
+      // starts in, as `--cwd app` names one. Its parent is made first: a
+      // fresh install has no `node_modules/.cache`, and mkdtemp makes only
+      // the last part of the path.
       const { relative: relativeTo } = await import("node:path");
-      const below = await mkdtemp(
-        join(process.cwd(), "node_modules", ".cache", "nextly-add-relative-")
-      );
+      const cache = join(process.cwd(), "node_modules", ".cache");
+      await mkdir(cache, { recursive: true });
+      const below = await mkdtemp(join(cache, "nextly-add-relative-"));
       try {
         await writeFile(join(below, "pnpm-lock.yaml"), "");
         await writeFile(join(below, "package.json"), MANIFEST);
@@ -1200,6 +1202,53 @@ export default defineConfig({ plugins });
       expect(await add({ skipInstall: true })).toBe(2);
       expect(output.join("\n")).toContain("(PLUGIN_DECLARATION_DISAGREES)");
       expect(output.join("\n")).toContain('"evil.example"');
+      expect(await config()).toBe(CONFIG);
+    });
+  });
+
+  describe("the capabilities the installed plugin provides", () => {
+    /**
+     * A plugin whose manifest says it provides `declared` (or leaves
+     * `provides` out when undefined), and whose definition provides `defined`.
+     */
+    async function providing(
+      declared: string[] | undefined,
+      defined: string[]
+    ) {
+      await installed({
+        manifest: {
+          ...PLAIN.manifest,
+          nextly: {
+            format: 1,
+            core: "*",
+            databases: ["sqlite"],
+            plugin: { export: "acmePlugin" },
+            ...(declared === undefined ? {} : { provides: declared }),
+          },
+        },
+        entry: `export const acmePlugin = { name: "@acme/p", version: "1.0.0", nextly: "*", provides: ${JSON.stringify(defined)} };\n`,
+      });
+    }
+
+    it("adds a plugin whose manifest names what its definition provides", async () => {
+      await providing(["page-metadata"], ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
+    it("adds a plugin whose manifest leaves provides out, as versions published before the manifest named it", async () => {
+      await providing(undefined, ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(await config()).toContain("plugins: [acmePlugin],");
+    });
+
+    it("refuses a plugin whose manifest names other capabilities than its definition provides, naming each", async () => {
+      await providing(["ai"], ["page-metadata"]);
+      expect(await add({ skipInstall: true })).toBe(2);
+      const said = output.join("\n");
+      expect(said).toContain("(PLUGIN_DECLARATION_DISAGREES)");
+      expect(said).toContain('"page-metadata"');
+      expect(said).toContain('"ai"');
       expect(await config()).toBe(CONFIG);
     });
   });

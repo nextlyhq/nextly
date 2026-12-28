@@ -136,7 +136,11 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
  */
 // A designer: the role that may change the site's fonts.
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
-  useCan: (permission: string) => permission === "update-site-style",
+  // And the page editor's switches, which every role that edits pages holds.
+  useCan: (permission: string) =>
+    permission === "update-site-style" ||
+    permission.startsWith("edit-page-builder-") ||
+    permission === "use-page-builder-custom-values",
 }));
 
 /** Asking the stored style again, as the editor does after a save. */

@@ -29,6 +29,8 @@ vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
 }));
 vi.mock("@admin/components/ui", () => ({ toast }));
 
+import { parseApiError } from "@admin/lib/api/parseApiError";
+
 import { useDuplicateDocument } from "../useDuplicateDocument";
 
 const PAGES = { name: "pages", status: true };
@@ -126,6 +128,36 @@ describe("useDuplicateDocument", () => {
       reason: "failed",
       message: "You can't create pages.",
       reported: true,
+    });
+  });
+
+  it("says which field refused a copy, not only that validation failed", async () => {
+    const reason =
+      'The collection "events" already has a template named "Event page (Copy)". Give this one another name.';
+    duplicate.mockRejectedValue(
+      parseApiError(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Validation failed.",
+            data: {
+              errors: [
+                { path: "title", code: "TEMPLATE_NAME_TAKEN", message: reason },
+              ],
+            },
+          },
+        },
+        400
+      )
+    );
+    const { result } = renderHook(() => useDuplicateDocument(PAGES, "p1"), {
+      wrapper: withCache,
+    });
+    await act(async () => {
+      await result.current.onDuplicate?.();
+    });
+    expect(toast.error).toHaveBeenCalledWith("Couldn't duplicate", {
+      description: reason,
     });
   });
 });

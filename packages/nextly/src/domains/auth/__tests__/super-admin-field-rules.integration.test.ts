@@ -29,6 +29,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const DOCS = "docs";
 
@@ -129,7 +130,11 @@ describe.each(getConfiguredTestDialects())(
       const key = new Nextly({
         overrideAccess: false,
         user: { id: ownerId },
-        actor: { actorType: "apiKey", permissions: [`read-${DOCS}`] },
+        actor: {
+          actorType: "apiKey",
+          permissions: [`read-${DOCS}`],
+          grants: grantsNamed([`read-${DOCS}`]),
+        },
       } as never);
       const read = await readAs(key);
       expect(read.title).toBe("Doc");

@@ -89,7 +89,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 33,
+        "statements": 42,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -129,7 +129,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 33,
+        "statements": 43,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -240,7 +240,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 31,
+        "statements": 39,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -280,7 +280,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 31,
+        "statements": 39,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -391,7 +391,7 @@
       "mediaGrid": {
         "requests": 6,
         "rounds": 2,
-        "statements": 31,
+        "statements": 39,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,
@@ -431,7 +431,7 @@
       "mediaList": {
         "requests": 6,
         "rounds": 3,
-        "statements": 31,
+        "statements": 39,
         "kinds": {
           "GET /admin/api/startup": 1,
           "GET /admin/api/media/folders": 1,

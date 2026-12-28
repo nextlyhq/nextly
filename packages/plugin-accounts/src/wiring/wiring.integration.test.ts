@@ -96,7 +96,8 @@ describe.each(getConfiguredTestDialects())(
         SWEEP_JOB,
       ]);
       expect(plugin.contributes?.events).toEqual([
-        { name: "nextlyhq-plugin-accounts.account.deleted" },
+        // Durable: core hands it to every `onDurable` subscriber at least once.
+        { name: "nextlyhq-plugin-accounts.account.deleted", durable: true },
         { name: "nextlyhq-plugin-accounts.account.deactivated" },
         { name: "nextlyhq-plugin-accounts.account.reactivated" },
         { name: "nextlyhq-plugin-accounts.invitation.accepted" },
@@ -342,12 +343,19 @@ describe.each(getConfiguredTestDialects())(
       await recordEmailSent(db, dialect, "long-gone", then);
       await recordEmailSent(db, dialect, "recent", now);
       const deleted: unknown[] = [];
+      const recorded: unknown[] = [];
       await sweepAll(
         {
           db,
           settings,
           now: () => now,
-          events: { emit: (_name, payload) => void deleted.push(payload) },
+          events: {
+            emit: (_name, payload) => void deleted.push(payload),
+            emitDurable: (_name, payload) => {
+              recorded.push(payload);
+              return Promise.resolve({ id: "recorded" });
+            },
+          },
           principals: accountPrincipals(ctx),
         },
         now
@@ -364,6 +372,8 @@ describe.each(getConfiguredTestDialects())(
       ).toEqual(["4".repeat(64)]);
       expect(await db.select(pendingAddressChanges).all()).toEqual([]);
       expect(deleted).toEqual([{ accountId: stale }]);
+      // Recorded as the durable event too, with the deletion.
+      expect(recorded).toEqual(deleted);
       expect((await db.select(sentEmails).all()).map(row => row.jobId)).toEqual(
         ["recent"]
       );

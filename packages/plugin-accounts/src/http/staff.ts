@@ -19,6 +19,7 @@ import {
 } from "../admin-contract";
 import { accountsError } from "../errors";
 import type { FlowDeps } from "../flows/deps";
+import { ACCOUNT_ID } from "../flows/input";
 import { runStaffAction } from "../flows/staff-actions";
 import { accountForStaff, listAccountsForStaff } from "../flows/staff-reads";
 
@@ -121,9 +122,6 @@ const LIST_QUERY = z.strictObject({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   perPage: z.coerce.number().int().min(1).max(100).default(25),
 });
-
-/** An account's id as a path names it; anything else is no account. */
-const ACCOUNT_ID = z.string().min(1).max(36);
 
 /**
  * The admin's routes: reads gated by `read-accounts`, actions by

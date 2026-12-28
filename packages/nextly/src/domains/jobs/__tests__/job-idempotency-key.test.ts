@@ -33,6 +33,10 @@ function row(id: string, attemptCount = 0): JobRow {
     cancelRequestedAt: null,
     personActions: null,
     releasedDedupeKey: null,
+    errorFingerprint: null,
+    stuckSince: null,
+    alertedFingerprint: null,
+    alertedAt: null,
     createdAt: NOW,
     updatedAt: NOW,
   };

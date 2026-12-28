@@ -130,7 +130,7 @@ interface LedgerRow {
 }
 
 /** The query builder surface the ledger uses, whatever the dialect. */
-interface LedgerDb {
+export interface LedgerDb {
   select<R>(fields: Record<string, unknown>): {
     from(table: unknown): PromiseLike<R[]> & {
       where(condition: unknown): PromiseLike<R[]> & {

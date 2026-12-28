@@ -86,7 +86,7 @@ describe.each(getConfiguredTestDialects())(
         }),
         process.env.NEXTLY_SECRET!
       );
-      return { cookie: `nextly_session=${token}` };
+      return { cookie: `nextly_session=${token}`, origin: "http://localhost" };
     }
 
     function send(

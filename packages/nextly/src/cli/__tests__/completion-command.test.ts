@@ -244,13 +244,23 @@ const SHELL_ENV: NodeJS.ProcessEnv = {
   NEXTLY_TELEMETRY_DISABLED: "1",
 };
 
+/**
+ * The extension a shell needs on a file before it reads the file as a script. PowerShell runs only
+ * a `.ps1` file as one: dot-sourcing a file without it starts the file as a program (a document,
+ * where it is not executable), so the script never runs in the session and no completer is
+ * registered. The installed script is read from `$PROFILE`, a `.ps1` file, so the file here is too.
+ */
+const SCRIPT_EXTENSION: Readonly<Partial<Record<CompletionShell, string>>> = {
+  powershell: ".ps1",
+};
+
 /** `shell` running `code` after loading the script from a file, with the answers it prints. */
 function throughShell(
   program: string,
   args: (file: string) => string[],
   shell: CompletionShell
 ): { status: number | null; stdout: string; stderr: string } {
-  const file = join(scratch, `script-${shell}`);
+  const file = join(scratch, `script-${shell}${SCRIPT_EXTENSION[shell] ?? ""}`);
   writeFileSync(file, scriptFor(shell));
   const run = spawnSync(program, args(file), {
     cwd: throwing,
@@ -489,7 +499,9 @@ describe.skipIf(!installed("pwsh"))("through PowerShell's completion", () => {
         "powershell"
       );
       expect(run.status, run.stderr).toBe(0);
-      expect(run.stdout.trim()).toBe("sites");
+      // PowerShell exits 0 when the script it was asked to load did not run, so what it said
+      // about that goes with this assertion too.
+      expect(run.stdout.trim(), run.stderr).toBe("sites");
     },
     NEXTLY_RUN_TIMEOUT
   );

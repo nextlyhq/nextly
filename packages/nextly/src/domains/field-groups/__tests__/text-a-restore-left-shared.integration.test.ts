@@ -42,6 +42,7 @@ import {
 import type { AccessRuleContext } from "../../../shared/types/access";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // The shared part and each language's own are held apart in this layout alone.
 perLanguageStorageSuite();
@@ -95,8 +96,24 @@ const INSIDE: Place = {
   leadIn: doc => one(one(doc.panel)?.lead),
   sends: (doc, value) => ({ panel: { ...one(doc.panel), lead: value } }),
   without: ({ panel, ...others }) => {
-    const { lead: _lead, ...rest } = one(panel) ?? {};
-    return panel === undefined ? others : { ...others, panel: rest };
+    if (panel === undefined) return others;
+    const drop = ({ lead: _lead, ...rest }: Doc): Doc => rest;
+    const share = one(panel) ?? {};
+    // A language's share of a group holding one instance is kept by the instance's id: the
+    // instance is taken out of each one it holds.
+    const byInstance =
+      !Object.hasOwn(share, "lead") &&
+      Object.values(share).every(
+        entry => typeof entry === "object" && entry !== null
+      );
+    return {
+      ...others,
+      panel: byInstance
+        ? Object.fromEntries(
+            Object.entries(share).map(([id, entry]) => [id, drop(entry as Doc)])
+          )
+        : drop(share),
+    };
   },
 };
 
@@ -509,7 +526,11 @@ describeEachDialect("text a restore left in the shared part", dialect => {
       };
       const key = (permissions: string[]) => ({
         user: { id: "editor" },
-        authenticatedScope: { actorType: "apiKey" as const, permissions },
+        authenticatedScope: {
+          actorType: "apiKey" as const,
+          permissions,
+          grants: grantsNamed(permissions),
+        },
       });
       it.each<[string, Caller, boolean]>([
         ["stays", {}, true],

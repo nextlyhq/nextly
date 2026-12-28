@@ -87,6 +87,17 @@ describe("the alert's words", () => {
     ).toEqual({ title: "Job 'email:send' failed: SMTP refused" });
   });
 
+  it("says a Stuck job keeps failing, since it is still tried", () => {
+    expect(
+      failedJobWords(
+        { slug: "releases:drain", error: "connect ECONNREFUSED", stuck: true },
+        1
+      )
+    ).toEqual({
+      title: "'releases:drain' keeps failing: connect ECONNREFUSED",
+    });
+  });
+
   it("counts the failures of one kind for a group", () => {
     expect(
       failedJobWords({ slug: "email:send", error: "SMTP refused" }, 5)
@@ -137,6 +148,37 @@ describe("where the alert leads", () => {
     expect(failedJobsPath("email:send")).toBe(
       "/admin/settings/background-jobs?slug=email%3Asend&status=failed"
     );
+  });
+
+  it("leads a Stuck job's alert to the kind's Stuck jobs, which the Failed filter does not show", () => {
+    expect(failedJobsPath("releases:drain", true)).toBe(
+      "/admin/settings/background-jobs?slug=releases%3Adrain&status=stuck"
+    );
+  });
+
+  it("leads to where the subject's newest alert is, whatever order they are read in", async () => {
+    // An older failure for good, then the work became Stuck: the link is the
+    // Stuck filter, which is where the live alert's job is.
+    const older = {
+      subjectId: "work:s",
+      occurrence: "j1@2026-03-01T00:00:00.000Z",
+      data: { slug: "releases:drain", error: "boom" },
+    };
+    const newer = {
+      subjectId: "work:s",
+      occurrence: "j2@2026-03-02T00:00:00.000Z",
+      data: { slug: "releases:drain", error: "boom", stuck: true },
+    };
+    for (const rows of [
+      [older, newer],
+      [newer, older],
+    ]) {
+      container.register("adapter", () => ({
+        select: vi.fn(async () => rows),
+      }));
+      const links = await JOB_FAILED_NOTICE.link?.(["work:s"]);
+      expect(links?.get("work:s")).toBe(failedJobsPath("releases:drain", true));
+    }
   });
 
   it("encodes a slug that would break the query", () => {
@@ -201,11 +243,14 @@ const FAILED_AT = new Date("2026-01-01T00:00:00.000Z");
 describe("what the runner's calls record", () => {
   it("records a failed job for its kind's audience, by its work and its job", async () => {
     const service = fakeNotices();
-    await jobFailureAlerts(undefined).failed(
-      { id: "j7", slug: "email:send", dedupeKey: null },
-      "SMTP refused\n  at send",
-      FAILED_AT
-    );
+    // Recorded: told as such, so a caller keeps its record of the report.
+    expect(
+      await jobFailureAlerts(undefined).failed(
+        { id: "j7", slug: "email:send", dedupeKey: null },
+        "SMTP refused\n  at send",
+        FAILED_AT
+      )
+    ).toBe(true);
     expect(service.recordForAudience).toHaveBeenCalledWith({
       kind: JOB_FAILED_NOTICE,
       subjectId: "job:j7",
@@ -318,9 +363,8 @@ describe("what the runner's calls record", () => {
   it("records nothing, and does not throw, on an install without notices", async () => {
     const alerts = jobFailureAlerts(undefined);
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(
-      alerts.failed(job, "boom", FAILED_AT)
-    ).resolves.toBeUndefined();
+    // Nothing to record is not a failure to record: never told as one.
+    await expect(alerts.failed(job, "boom", FAILED_AT)).resolves.toBe(true);
     await expect(
       alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
     ).resolves.toBeUndefined();
@@ -338,9 +382,9 @@ describe("what the runner's calls record", () => {
     const warn = vi.fn();
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(
-      alerts.failed(job, "boom", FAILED_AT)
-    ).resolves.toBeUndefined();
+    // Logged, and told as not recorded, so a caller holding a record of the
+    // report can take it back and report again later.
+    await expect(alerts.failed(job, "boom", FAILED_AT)).resolves.toBe(false);
     await expect(
       alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
     ).resolves.toBeUndefined();
@@ -357,9 +401,7 @@ describe("a notices service the container cannot build", () => {
     const warn = vi.fn();
     const alerts = jobFailureAlerts({ warn });
     const job = { id: "j1", slug: "email:send", dedupeKey: "k" };
-    await expect(
-      alerts.failed(job, "boom", FAILED_AT)
-    ).resolves.toBeUndefined();
+    await expect(alerts.failed(job, "boom", FAILED_AT)).resolves.toBe(false);
     await expect(
       alerts.finished(job, [{ subjectId: "work:k", occurrence: "j0" }])
     ).resolves.toBeUndefined();

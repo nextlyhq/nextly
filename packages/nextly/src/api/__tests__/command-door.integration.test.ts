@@ -247,7 +247,7 @@ for (const dialect of getConfiguredTestDialects()) {
       );
     });
 
-    it("takes a CLI sign-in and an agent pass by bearer, and refuses a session cookie and an AI-app pass", async () => {
+    it("takes a CLI sign-in and an agent pass by bearer, and refuses a session cookie", async () => {
       await storeLevel("read-only");
       for (const token of [signIn, pass]) {
         const response = await call("POST", bearer(token));
@@ -262,7 +262,10 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(cookieOnly.status).toBe(401);
       expect(cookieOnly.headers.get("www-authenticate")).toBe("Bearer");
       expect(cookieOnly.headers.get("cache-control")).toBe("no-store");
+    });
 
+    it("refuses an AI-app pass by bearer", async () => {
+      await storeLevel("read-only");
       const aiApp = await call("POST", bearer(aiAppPass));
       expect(aiApp.status).toBe(401);
       expect(aiApp.headers.get("www-authenticate")).toBe(
