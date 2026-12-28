@@ -82,6 +82,13 @@ let project: string;
 let home: string;
 let startedIn: string;
 let site: FixtureSite;
+/** Whether standard input was a terminal before the test set it. */
+let stdinWasTerminal: boolean | undefined;
+
+/** Makes standard input a terminal or not: with none, a run is an agent's and asks for a pass. */
+function setTerminal(value: boolean | undefined): void {
+  Object.defineProperty(process.stdin, "isTTY", { value, configurable: true });
+}
 
 /** `nextly <args>` as the entry point runs it, in the test's project. */
 const nextly = (...args: string[]) =>
@@ -95,6 +102,8 @@ const runsSent = () =>
 
 beforeEach(async () => {
   withoutAgentMarkers();
+  stdinWasTerminal = process.stdin.isTTY;
+  setTerminal(true);
   project = realpathSync(mkdtempSync(join(tmpdir(), "nextly-on-a-site-")));
   home = realpathSync(mkdtempSync(join(tmpdir(), "nextly-on-a-site-home-")));
   for (const [name, value] of Object.entries({
@@ -162,6 +171,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  setTerminal(stdinWasTerminal);
   process.chdir(startedIn);
   await site.close();
   vi.unstubAllEnvs();
@@ -195,7 +205,9 @@ describe("a collection's own command on a saved site", () => {
     async (words, operation, input) => {
       answersOneEntry();
       const run = await nextly(...words, "--site", "live", "--json");
-      expect(runsSent()).toEqual([{ operation, input }]);
+      expect(runsSent(), run.stderr + run.stdout).toEqual([
+        { operation, input },
+      ]);
       expect(run.code, run.stderr).toBe(0);
       expect(JSON.parse(run.stdout)).toMatchObject({
         ok: true,
@@ -229,7 +241,7 @@ describe("a collection's own command on a saved site", () => {
         body: { error: { code, message, requestId: "r1" } },
       }));
       const run = await nextly("posts", "list", "--site", "live");
-      expect(runsSent()).toHaveLength(1);
+      expect(runsSent(), run.stderr + run.stdout).toHaveLength(1);
       expect(run.code).toBe(exit);
       expect(run.stdout).toBe("");
       expect(run.stderr).toContain(message);

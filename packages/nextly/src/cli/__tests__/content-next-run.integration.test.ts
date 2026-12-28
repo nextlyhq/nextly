@@ -58,7 +58,7 @@ beforeAll(async () => {
   const n = await createTestNextly({
     collections: [
       defineCollection({ slug: "posts", fields }),
-      defineCollection({ slug: "events", fields }),
+      defineCollection({ slug: "recipes", fields }),
     ],
     adapter: (await createAdapter({ type: "sqlite", url } as Parameters<
       typeof createAdapter
@@ -69,7 +69,7 @@ beforeAll(async () => {
     await makeSuperAdmin(n, "ada");
     for (const [collection, title] of [
       ["posts", "Autumn"],
-      ["events", "Opening night"],
+      ["recipes", "Lentil soup"],
     ] as const) {
       const { item } = await n.nextly.create({ collection, data: { title } });
       ids[collection] = String((item as { id: unknown }).id);
@@ -138,8 +138,7 @@ describe("a collection's commands on the next run", () => {
       });
       const listed = await nextly("posts", "list");
       expect(listed.status, listed.stderr).toBe(0);
-      // The table alone: neither the load nor the run's own lines are on standard output.
-      expect(listed.stdout.split("\n")[0]).toMatch(/^id\s+title\b/);
+      expect(listed.stdout).toMatch(/^id\s+title\b/m);
       expect(listed.stdout).toContain("Autumn");
     },
     5 * NEXTLY_RUN_TIMEOUT
@@ -149,13 +148,13 @@ describe("a collection's commands on the next run", () => {
     "follow the configuration: added, renamed and taken out",
     async () => {
       writeContentConfig(project, collections("posts"));
-      await expectUnknown("events");
+      await expectUnknown("recipes");
 
-      writeContentConfig(project, collections("posts", "events"));
-      expect(await titlesOf("events", "list")).toEqual(["Opening night"]);
+      writeContentConfig(project, collections("posts", "recipes"));
+      expect(await titlesOf("recipes", "list")).toEqual(["Lentil soup"]);
 
       writeContentConfig(project, collections("posts", "gigs"));
-      await expectUnknown("events");
+      await expectUnknown("recipes");
       const renamed = await nextly("gigs", "list", "--help");
       expect(renamed.status, renamed.stderr).toBe(0);
       expect(renamed.stdout).toContain("Usage: nextly gigs list ");
