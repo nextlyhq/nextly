@@ -19,12 +19,12 @@ import { instanceHeld, namesNoInstance } from "../field-groups/one-instance";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 import { isBlank } from "../i18n/blank-value";
 import { configuredLocales } from "../i18n/configured-locales";
+import { heldOverlayOn } from "../i18n/held-text";
 import {
   holdsInstances,
   rowKeys,
   sameShare,
   shapeOfRow,
-  heldOverlayOn,
   splitSharedStructure,
   type SharedStructureShape,
 } from "../i18n/shared-structure";
@@ -222,6 +222,11 @@ function shareAt(share: unknown, { path }: Pick<TextPlace, "path">): unknown {
   );
 }
 
+/** Whether a language's share at a place holds nothing: none at all, or an entry with no text in it. */
+const holdsNothing = (share: unknown): boolean =>
+  share === undefined ||
+  (isPlainObject(share) && Object.keys(share).length === 0);
+
 /**
  * The languages of `parts` the site has whose pending change holds nothing at `place`. A language's
  * share keeps a field group instance's text by the instance's id (`heldOverlayOf`): it is read as
@@ -239,10 +244,9 @@ function languagesWithout(
     locale !== null &&
     // A language the site no longer has can be neither saved nor discarded: it holds no one up.
     configured?.has(locale) !== false &&
-    shareAt(
-      heldOverlayOn(valuesOf(snapshot)[field], structure, shape),
-      place
-    ) === undefined
+    holdsNothing(
+      shareAt(heldOverlayOn(valuesOf(snapshot)[field], structure, shape), place)
+    )
       ? [locale]
       : []
   );

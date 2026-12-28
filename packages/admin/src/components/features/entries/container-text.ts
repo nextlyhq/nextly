@@ -10,12 +10,17 @@
  *
  * @module components/features/entries/container-text
  */
-import { isFieldLocalized } from "nextly/config";
+import {
+  isFieldLocalized,
+  neverTranslatable,
+  type FieldConfig,
+} from "nextly/config";
 import {
   isFieldGroupFieldType,
   readFieldGroupType,
 } from "nextly/field-group-type";
 
+import { normalizeStoredValue } from "@admin/components/features/versions/value-display/normalize-stored-value";
 import { addressableFieldsWithin } from "@admin/lib/plugins/document-view-registry";
 
 /** What these read of a field: a component field as the API enriches it, with its fields. */
@@ -23,6 +28,9 @@ interface FieldShape {
   type?: string;
   name?: string;
   localized?: boolean;
+  /** A virtual field is stored in no language: marked here, or in its options. */
+  virtual?: boolean;
+  options?: unknown;
   fields?: unknown;
   repeatable?: boolean;
   /** One component's fields (a single reference). */
@@ -66,6 +74,8 @@ function translated(field: FieldShape, documentLocalized: boolean): boolean {
         type: field.type ?? "",
         name: field.name ?? "",
         localized: field.localized,
+        virtual: field.virtual,
+        options: field.options,
       },
       documentLocalized
     )
@@ -137,9 +147,63 @@ function levelHoldsText(
       });
     }
     if (isContainer(child)) {
-      return levelHoldsText(childrenOf(child), documentLocalized, open);
+      return (
+        !neverTranslatable({ ...child, type: child.type ?? "" }) &&
+        levelHoldsText(childrenOf(child), documentLocalized, open)
+      );
     }
     return translated(child, documentLocalized);
+  });
+}
+
+/**
+ * Whether `value`, one level of `fields`, has a place for a translated text and names none at any
+ * of them, on a site with one language as with several: a version that records no language can hold
+ * the structure and the shared values alone. A text's key is what counts, whatever its value or
+ * its row's id. A container or a component that is missing or null names none of its own. A value
+ * with no place for a text, a repeater without rows among them, lacks nothing. The restore on the
+ * server answers by the same rule (`namesNoneOfItsTexts`).
+ */
+export function namesNoneOfItsTexts(value: unknown, fields: unknown): boolean {
+  const places = textPlaces(value, fields as readonly FieldShape[]);
+  return places.length > 0 && !places.includes(true);
+}
+
+/** For each place a translated text has in a level or a list's rows, whether it is named there. */
+function textPlaces(value: unknown, fields: readonly FieldShape[]): boolean[] {
+  const levels = Array.isArray(value) ? value : [value];
+  return levels.filter(isRecord).flatMap(level =>
+    fields.flatMap(child => {
+      if (child.localized === false) return [];
+      if (!child.name) return textPlaces(level, childrenOf(child));
+      if (isContainer(child) || isComponent(child)) {
+        return placesInside(level[child.name] ?? null, child);
+      }
+      return translated(child, true) ? [Object.hasOwn(level, child.name)] : [];
+    })
+  );
+}
+
+/** {@link textPlaces} of what a level holds of `field`, a container or a component. */
+function placesInside(held: unknown, field: FieldShape): boolean[] {
+  if (!levelHoldsText([field], true, new Set())) return [];
+  // A container can be recorded as the JSON text its column holds.
+  const inside = isContainer(field)
+    ? normalizeStoredValue(field as FieldConfig, held)
+    : held;
+  if (inside === null) return [false];
+  return isContainer(field)
+    ? textPlaces(inside, childrenOf(field))
+    : componentTextPlaces(inside, field);
+}
+
+/** {@link textPlaces} of a component's instances, one of no known kind read by every kind's. */
+function componentTextPlaces(value: unknown, field: FieldShape): boolean[] {
+  const instances = Array.isArray(value) ? value : [value];
+  return instances.flatMap(instance => {
+    const own = componentFieldLists(field, instance);
+    const lists = own.length > 0 ? own : componentFieldLists(field);
+    return lists.flatMap(fields => textPlaces(instance, fields));
   });
 }
 

@@ -15,7 +15,8 @@
  *                              asked about such a document
  *   core.lifecycle       hard  its collection or Single has no lifecycle now
  *   core.companion-status hard its translations have no per-language status
- *   core.held-drafts     hard  another language holds unreleased work
+ *   core.held-drafts     hard  another language holds unreleased work the
+ *                              write does not leave waiting
  *   core.required-fields hard  a document going live would fail its publish's
  *                              validation or field rules
  *   core.other-release   soft  another scheduled release holds the document
@@ -30,6 +31,7 @@ import { NextlyError } from "../../../errors";
 import type { ReleaseBlockerReason } from "../../../schemas/releases/types";
 import type { ValidationIssue } from "../../../shared/lib/entry-validation";
 import type { UserContext } from "../../collections/services/collection-types";
+import { leavesChangesWaiting } from "../../versions/waiting-change-offline";
 import { documentRefKey, type ReleaseMemberRow } from "../releases-repository";
 import {
   resolveReleaseEffect,
@@ -297,8 +299,9 @@ export const CORE_COMPANION_STATUS_SOURCE = defineReleaseCheckSource({
 
 /**
  * Whether another language holds unreleased work that the release's
- * document-wide write would be refused over, going live or coming down alike:
- * the write will not decide the fate of work nobody has released.
+ * document-wide write would be refused over: going live, and coming down where
+ * the take-down does not leave it waiting (`leavesChangesWaiting`). The write
+ * will not decide the fate of work nobody has released.
  */
 export const CORE_HELD_DRAFTS_SOURCE = defineReleaseCheckSource({
   key: "core.held-drafts",
@@ -311,11 +314,21 @@ export const CORE_HELD_DRAFTS_SOURCE = defineReleaseCheckSource({
       await membersInDeclaredScopes(runnable(batch), ctx),
       scopeKey
     )) {
-      const held = await ctx.reads.heldDraftLocales(
-        members[0],
-        members.map(member => member.entryId)
+      const asked = members.filter(
+        member =>
+          member.scopeKind === "page" ||
+          !leavesChangesWaiting(
+            member.scopeKind,
+            member.scopeSlug,
+            member.action === "publish" ? "published" : "draft"
+          )
       );
-      for (const member of members) {
+      if (asked.length === 0) continue;
+      const held = await ctx.reads.heldDraftLocales(
+        asked[0],
+        asked.map(member => member.entryId)
+      );
+      for (const member of asked) {
         const locales = held.get(member.entryId) ?? [];
         if (locales.length === 0) continue;
         findings.push({
@@ -352,8 +365,8 @@ function fieldFindingFor(issueCode: string): FieldFinding {
  * Whether each document would pass what the release's write judges: the
  * field rules its status meets, and the validation and field rules of what
  * goes live or of a pending change the write folds in. A document coming down
- * with no pending change is judged on its status alone, so invalid content
- * can still be taken down.
+ * whose pending change stays waiting, or that has none, is judged on its status
+ * alone, so invalid content can still be taken down.
  *
  * Judged as the author, the person the write is made as.
  */

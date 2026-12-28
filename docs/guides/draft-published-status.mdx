@@ -127,7 +127,9 @@ export const Posts = defineCollection({
           : null,
     },
   },
-  fields: [/* ... */],
+  fields: [
+    /* ... */
+  ],
 });
 ```
 
@@ -171,6 +173,47 @@ language can go live while another is still incomplete.
 Sending `published` again to a document that is already live, with no pending
 draft, is not checked again.
 
+## Editing a document that is already live
+
+What saving a live document does depends on whether it keeps
+[working drafts](/docs/versions):
+
+- **With drafts**, the save waits as a working draft. The live document stays as
+  it is until someone who may publish it does.
+- **Without drafts**, the save changes the live document at once. On a site with
+  one language it needs the `update` permission, whichever fields it changes and
+  whether or not it sends `status: "published"`. Only putting a draft live needs
+  `publish`.
+
+Where no workflow is attached, unpublishing takes the page offline and nothing
+else. Changes that were waiting stay waiting: the editor shows them, later saves
+are added to them, and publishing the page puts them live, the text of rows they
+added included. Publishing one language alone can leave out the text of a row the
+change added. To publish that too, choose **Publish other languages…** in the
+page's languages menu and tick the language and **Shared fields**, which changes
+the shared fields in every language.
+
+**Discard draft** deletes the waiting changes and goes back to what was saved
+without them. To take a document offline and
+change it, unpublish first, then save. A save that sends other values together
+with `status: "draft"` can lose part of the waiting change, or leave the values it
+sent hidden behind it.
+
+Where a workflow is attached, publish or discard a waiting change before you
+unpublish an entry. The unpublish saves its waiting texts into the entry, a
+changed number goes on waiting, and text in a row or group that only the change
+had isn't kept. A Single's change stays waiting whole. A waiting change can still
+stop an entry or a Single from going offline.
+
+On a site with several languages, a field that isn't translated (a number, a
+date, a relationship, a field group's rows) shows in every language. Without
+drafts, changing one on a live document is a publish: send
+`status: "published"` with it, as someone who may publish every language.
+Translated text needs only `update`.
+
+A language you removed in Settings doesn't count. A language you add back shows
+the shared fields as they are now.
+
 ## Localized documents: moving every language at once
 
 On a localized collection or single, the publication state lives per language:
@@ -204,8 +247,9 @@ await nextly.update({
 });
 ```
 
-Without it, a write that names no locale moves the DEFAULT language only, so a
-takedown would leave the other translations live.
+Without it, a write that names no locale moves the DEFAULT language only. While
+that language is offline, visitors can't open the others either. Those keep their
+own status, so they come back by themselves when it is published again.
 
 Two things to know about the wildcard:
 

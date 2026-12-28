@@ -268,7 +268,7 @@ export interface SetVersionLabelResponse {
 
 /**
  * What a restore reports back: the version restored from, the document's
- * version after it, and what of the version the current schema no longer has.
+ * version after it, and what of the version was left out.
  */
 interface RestoreVersionResponse {
   message: string;

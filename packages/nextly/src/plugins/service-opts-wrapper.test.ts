@@ -10,6 +10,7 @@ import {
   type ServiceOpts,
   wrapCollectionsForPlugin as wrap,
 } from "./service-opts";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 /** No roles for anyone: what a fresh account looks like, and what the tests below assume. */
 const deps = { listRoleSlugs: async () => [] as string[] };
@@ -96,6 +97,7 @@ describe("wrapCollectionsForPlugin (D35, Unit C)", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-vault"],
+          grants: grantsNamed(["read-vault"]),
         },
       }
     );
@@ -114,6 +116,7 @@ describe("wrapCollectionsForPlugin (D35, Unit C)", () => {
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-vault"],
+          grants: grantsNamed(["read-vault"]),
         },
       }
     );

@@ -1230,7 +1230,7 @@ export async function handleReleaseRequest(
             overrideAccess: false,
             authenticatedScope:
               auth.authMethod === "api-key" ? apiKeyScopeFrom(auth) : undefined,
-            // The authenticated role set. `apiKeyWriteAllowed` evaluates
+            // The authenticated role set. The publish gate evaluates
             // code-defined publish rules against it, so dropping it makes every
             // rule see `roles: []` — a role-positive rule then rejects a valid
             // key, and an absence-based one ("not a contractor") admits one it

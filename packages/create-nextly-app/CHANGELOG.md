@@ -1,5 +1,31 @@
 # create-nextly-app
 
+## 0.0.2-alpha.106.4
+
+### Patch Changes
+
+- [#6651](https://github.com/nextlyhq/nextly/pull/6651) [`88a1014`](https://github.com/nextlyhq/nextly/commit/88a1014d3575a6b2158ff21b1224377099d7a01f) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A filter or sort is judged by the field groups it reaches. One on a group or repeater whose field groups hold a password field is refused, and so is one naming a password of a field group placed directly on the entry (`card.pin`). The same goes for a field its caller's read rules keep back. Such a request answers 400 with the code FIELD_NOT_FILTERABLE or FIELD_NOT_SORTABLE, and an update or delete by query with such a filter writes nothing. A field whose read rule needs the entry to decide counts as kept back, and a field group that isn't registered counts as holding a password. A filter naming a field the field group doesn't have answers 400 with the code FILTER_UNKNOWN_FIELD, for trusted server code too, and where a field offers several field groups, those that have the field are asked. A plugin that sends a filter or sort of its own gets the same answers.
+
+- [#6649](https://github.com/nextlyhq/nextly/pull/6649) [`b88ab07`](https://github.com/nextlyhq/nextly/commit/b88ab0772035d58d23192158ec53cd06fd382889) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Restoring a version that holds a group or a repeater without its texts leaves that field as the draft has it, on a Single and on an entry, and restores everything else the version holds. The notice after "Restore as draft" names the fields that stayed, and "Restore…" in the history panel lists them with the reason. For callers of the restore API: `droppedFields` names such a group or repeater too.
+
+- [#6644](https://github.com/nextlyhq/nextly/pull/6644) [`347f1a9`](https://github.com/nextlyhq/nextly/commit/347f1a93382a0bcaa004894f70190aba1f9071dc) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A production start of the AI plugin compares the providers in `nextly.config.ts` with those the site last recorded, on every database: a change is recorded once, and where a provider was added or its address changed, the site's owners get one email that names everything that changed since, tried again at a later start where it couldn't be handed over for sending.
+
+  For plugin authors: `ctx.notify.superAdmins` answers `unavailable`, not `skipped` as a `duplicate`, while another call with the same `dedupeKey` is still sending; ask again later with the same key.
+
+## 0.0.2-alpha.106.3
+
+### Patch Changes
+
+- [#6639](https://github.com/nextlyhq/nextly/pull/6639) [`ccf7552`](https://github.com/nextlyhq/nextly/commit/ccf755274e89d2d747c7c232bc6ba6c01e206ab5) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A language's unpublished text in a block belongs to that block's field group.
+
+  The history says that a field can't be seen in a version, whatever the reason.
+
+- [#6601](https://github.com/nextlyhq/nextly/pull/6601) [`9cb8050`](https://github.com/nextlyhq/nextly/commit/9cb8050c7e65d414d9e4c6a6b495d8d2c350aa6c) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An index a plugin added on an app field's column, unique or not, now goes with that column when the app removes the field after the plugin is taken out of the config: the development push, `nextly migrate:create` and `nextly migrate` name it, with its plugin, in the data-loss consent, and a Schema Builder save's review asks about the field. A file `migrate:create` writes drops such an index first where its history does not record it, only where it stands, so the file runs on SQLite and on a database without it. On SQLite, which cannot drop a column an index stands on, `nextly migrate` runs such a removal only from a file `migrate:create` wrote and nobody edited since (its snapshot's hash shows it), and refuses any other before the first file runs, naming the index and the two ways out. A removed plugin's index that also stands on another column, a key from the plugin's own table into the column, a push rename that also changes the column's type, and a push rename of a column a partial index of the plugin's names, are refused before anything runs.
+
+- [#6640](https://github.com/nextlyhq/nextly/pull/6640) [`2253d57`](https://github.com/nextlyhq/nextly/commit/2253d57d02483b7811738b98d9cdc21a573b0fa3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On a site with one language, saving a published entry or Single that keeps no drafts now changes it at once, whichever fields the save sets: a number, a date, a relationship or a field group saves as text does. The save needs the `update` permission, with or without `status: "published"`. Moving a draft to published still needs `publish`.
+
+  The SEO bulk editor says a page was saved by someone else only where it was, and shows any other refusal in its own words.
+
 ## 0.0.2-alpha.106.2
 
 ### Patch Changes
