@@ -56,6 +56,7 @@ import {
 import { transformFormData } from "../utils/generate-schema";
 import { foldOtherAnswer } from "../utils/other-choice";
 import { visitorWordsCacheTags } from "../utils/saved-visitor-words";
+import { tooLargeMessage } from "../utils/upload-rules";
 import {
   visitorWordsFor,
   type SiteVisitorWords,
@@ -143,6 +144,24 @@ async function defaultLanguageOf(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The words its author did not write, in the language a form is read in: a
+ * page in the site's default language names none, so that is asked. The
+ * words authors saved come first; a reader that fails costs only them.
+ */
+async function visitorWordsIn(
+  parts: FormsProviderParts,
+  locale: string | undefined
+): Promise<VisitorWords> {
+  return visitorWordsFor(
+    locale ?? (await defaultLanguageOf(parts)),
+    parts.config.words,
+    parts.savedWords === undefined
+      ? {}
+      : await parts.savedWords().catch((): SiteVisitorWords => ({}))
+  );
 }
 
 /**
@@ -315,7 +334,15 @@ function describedFields(
               "forms-upload": upload,
               ...(described.maxSize === undefined
                 ? {}
-                : { "forms-max-size": String(described.maxSize) }),
+                : {
+                    "forms-max-size": String(described.maxSize),
+                    // The server's own words for a larger file, so the
+                    // script refuses one before sending it in the same.
+                    "forms-size-message": tooLargeMessage(
+                      described.maxSize,
+                      words
+                    ),
+                  }),
               ...(described.maxFiles === undefined
                 ? {}
                 : { "forms-max-files": String(described.maxFiles) }),
@@ -513,7 +540,8 @@ interface PostToSubmit {
 /**
  * A post's files, kept for its form's file fields. A form with a bot check
  * sent without its token is kept as spam, and a spam submission keeps no
- * visitor's files: none is stored for it.
+ * visitor's files: none is stored for it. A file too large for its field is
+ * refused in the post's language, as the page said it.
  */
 async function keepPostFiles(
   parts: FormsProviderParts,
@@ -523,13 +551,18 @@ async function keepPostFiles(
   const tokenless =
     check !== undefined &&
     !(post.answers.get(check.field) ?? []).some(value => value !== "");
+  const files = tokenless ? undefined : post.files;
   return keepSentFiles({
     ctx: parts.context(),
     config: parts.config,
     formId: ref,
     fields: fieldsShown(row, described, post),
-    files: tokenless ? undefined : post.files,
+    files,
     request: post.request,
+    // Read only for a post with files, the one a file may be refused for.
+    ...(files === undefined || files.size === 0
+      ? {}
+      : { words: await visitorWordsIn(parts, post.locale) }),
   });
 }
 
@@ -641,16 +674,7 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
     options: { readonly access: FormAccess; readonly locale?: string }
   ): Promise<FormDescription | FormUnavailable> => {
     const row = await formById(parts, ref, options.access, options.locale);
-    // The words its author did not write, in the language it is read in: a
-    // page in the site's default language names none, so that is asked. The
-    // words authors saved come first; a reader that fails costs only them.
-    const words = visitorWordsFor(
-      options.locale ?? (await defaultLanguageOf(parts)),
-      parts.config.words,
-      parts.savedWords === undefined
-        ? {}
-        : await parts.savedWords().catch((): SiteVisitorWords => ({}))
-    );
+    const words = await visitorWordsIn(parts, options.locale);
     // A draft reaches the public as no form at all, as at the JSON address.
     const byStatus = formAvailability(row);
     if (row === undefined) return { unavailable: "missing" };
