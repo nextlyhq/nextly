@@ -112,7 +112,9 @@ const collections = [
         name: "orderBy",
         options: [
           { label: "By title", value: "title" },
-          { label: "By score", value: "secretScore" },
+          // One whose value names a field kept from everyone but Ada, one whose label does.
+          { label: "By rank", value: "secretScore" },
+          { label: "As the hidden rating", value: "rank" },
         ],
       }),
       text({
@@ -458,7 +460,7 @@ describe.each(getConfiguredTestDialects())(
         );
         // The control for the words above: to her they name nothing kept.
         expect(field(posts, "stars")?.help).toContain("secretScore");
-        expect(field(posts, "orderBy")?.choices).toHaveLength(2);
+        expect(field(posts, "orderBy")?.choices).toHaveLength(3);
         expect(field(posts, "proof")?.linksTo).toEqual([AUTHORS, VAULT]);
         expect(field(posts, "seo")?.holds).toEqual(["summary", "score"]);
         expect(JSON.stringify(posts)).not.toMatch(

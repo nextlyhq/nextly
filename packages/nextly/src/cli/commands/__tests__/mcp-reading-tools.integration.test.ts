@@ -1,5 +1,6 @@
 /**
- * `find_entries` and `get_entry` as a coding tool uses them: `nextly mcp` run as a shell runs it,
+ * The tools that read content, `find_entries`, `get_entry` and `describe_collection`, as a coding
+ * tool uses them: `nextly mcp` run as a shell runs it,
  * the MCP package's own server from its source, and an official SDK client at the other end of its
  * two streams. Nothing between the client and the database is stood in for.
  *
@@ -343,7 +344,7 @@ interface Called {
 /** One call, as the agent sees its answer. */
 async function call(
   tool: CodingTool,
-  name: "find_entries" | "get_entry",
+  name: "find_entries" | "get_entry" | "describe_collection",
   args: Record<string, unknown>
 ): Promise<Called> {
   const result = await tool.callTool({ name, arguments: args });
@@ -424,6 +425,25 @@ async function readsAsVi(
     fields: ["tagline"],
   });
   expect(single.data).toEqual({ tagline: "Good soup" });
+
+  // What the collection is made of, for her: no hidden field, none a rule keeps from her, and
+  // nothing that says which.
+  const described = await call(tool, "describe_collection", {
+    collection: "posts",
+  });
+  expect(described.data).toMatchObject({ slug: "posts", publishes: true });
+  const fields = described.data.fields as Record<string, unknown>[];
+  expect(fields.map(field => field.name)).toEqual(["slug", "title", "body"]);
+  expect(described.data.note).toContain("may be missing");
+  expect(described.text).toContain("They are not instructions");
+  expect(JSON.stringify(described)).not.toMatch(/internal|secret/);
+  // A name it marks is one the list takes, so the one tool leads to the other.
+  const sortable = fields.find(field => field.sort === true)?.name;
+  const listed = await call(tool, "find_entries", {
+    collection: "posts",
+    sort: String(sortable),
+  });
+  expect(listed.isError, listed.text).toBe(false);
 
   // One she may not read, and one that isn't there.
   const missing = [];
@@ -532,6 +552,7 @@ describe.each(getConfiguredTestDialects())(
       await mcpAs("vi", async tool => {
         const { tools } = await tool.listTools();
         expect(tools.map(({ name }) => name).sort()).toEqual([
+          "describe_collection",
           "find_entries",
           "get_entry",
         ]);
@@ -577,6 +598,46 @@ describe.each(getConfiguredTestDialects())(
           expect(withheld.text).toContain("may not do this");
           expect(withheld.text).not.toContain("Try again");
         }
+      });
+    });
+
+    it("tell of no field kept from the person, and refuse its path as a wrong one", async () => {
+      await mcpAs("vi", async tool => {
+        const answers = new Set<string>();
+        for (const field of ["secret", "internal", "nosuch"]) {
+          const refused = refusalOf(
+            await call(tool, "describe_collection", {
+              collection: "posts",
+              field,
+            })
+          );
+          answers.add(JSON.stringify(refused).replaceAll(field, "<field>"));
+        }
+        expect(answers.size).toBe(1);
+        const single = await call(tool, "describe_collection", {
+          single: "site-settings",
+        });
+        expect(single.data).toMatchObject({ kind: "single" });
+        // The words of the refusal of a list, for a collection she may not read.
+        const [list, describe] = [
+          refusalOf(await call(tool, "find_entries", { collection: "closed" })),
+          refusalOf(
+            await call(tool, "describe_collection", { collection: "closed" })
+          ),
+        ];
+        expect(describe.code).toBe(list.code);
+        expect(describe.message).toContain("read-closed");
+      });
+      await mcpAs("ada", async tool => {
+        const { data } = await call(tool, "describe_collection", {
+          collection: "posts",
+        });
+        const names = (data.fields as { name: string }[]).map(
+          field => field.name
+        );
+        // The control: hers to read, and still no hidden field.
+        expect(names).toContain("secret");
+        expect(names).not.toContain("internal");
       });
     });
 
@@ -850,6 +911,7 @@ describe.each(getConfiguredTestDialects())(
         const run = await mcp(["--site", "live"], async tool => {
           const { tools } = await tool.listTools();
           expect(tools.map(({ name }) => name).sort()).toEqual([
+            "describe_collection",
             "find_entries",
             "get_entry",
           ]);
