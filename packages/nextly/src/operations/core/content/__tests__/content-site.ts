@@ -247,6 +247,8 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
     "ed",
     await role(t, "editor", [
       ...READS,
+      // Held, and refused all the same by the collection's own rule.
+      ["read", SEALED],
       ["update", POSTS],
       ["create", POSTS],
       ["publish", POSTS],
