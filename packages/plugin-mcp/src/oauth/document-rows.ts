@@ -3,8 +3,8 @@
  *
  * The site keeps a row for every such app a person looked at, connected or
  * not. It forgets one whose details it last fetched more than
- * {@link KEEP_DAYS} days ago, and above {@link MAX_DOCUMENTS} rows the ones it
- * has known longest, until that many are left. Forgetting costs a fetch: the
+ * {@link KEEP_DAYS} days ago, and where more than {@link MAX_DOCUMENTS} rows are
+ * left then, the ones it has known longest, until that many are left. Forgetting costs a fetch: the
  * app is met again when someone connects it.
  *
  * Three kinds of row are never touched: one with a connection that may still
@@ -62,19 +62,34 @@ function anyOf(first: Condition, second: Condition): Condition {
   return or(first, second) ?? first;
 }
 
+/** Where a run goes on from: which pass it is in, and after which row's id. */
+export interface Place {
+  readonly pass: "due" | "surplus";
+  readonly after: string;
+}
+
+const PLACE: z.ZodType<Place> = z.object({
+  pass: z.enum(["due", "surplus"]),
+  after: z.string(),
+});
+
+/** The start of a run: first what is due, through all rows. */
+const START: Place = { pass: "due", after: "" };
+
 /**
- * Forget what is due at `now`, a page at a time in the order of the rows' ids,
- * from the one after `from`, until all are looked at or `deadline` comes, and
- * always at least one page. A page is two reads and one delete. Answers the id
- * it stopped at, for the next run to go on from, or null when it came to the
- * end.
+ * Forget what `now` asks for, in two passes over the rows in the order of
+ * their ids: first every one that is due, and then, only if more than
+ * {@link MAX_DOCUMENTS} are left, the ones known longest, exactly the surplus.
+ * It goes on from `from` a page at a time until both are done or `deadline`
+ * comes, and always does at least one page. Answers the place it stopped at,
+ * for the next run to go on from, or null when it is done.
  */
 export async function forgetUnusedApps(
   db: Db,
   now: Date,
   deadline: Date,
-  from = ""
-): Promise<string | null> {
+  from: Place = START
+): Promise<Place | null> {
   const table = db.table(apps);
   const ago = (ms: number) => new Date(now.getTime() - ms);
   const documents = allOf(
@@ -92,12 +107,17 @@ export async function forgetUnusedApps(
       ),
       anyOf(isNull(table.lastConnectedAt), lt(table.lastConnectedAt, ago(HOUR)))
     );
-  const dueBefore = ago(KEEP_DAYS * 24 * HOUR);
 
-  let over = (await db.select(apps).where(documents).count()) - MAX_DOCUMENTS;
-  let after = from;
-  for (;;) {
-    const idle = idleSince(over > 0 ? ago(HOUR) : dueBefore);
+  /**
+   * Look at one page of the idle rows after the id `after`, and forget up to
+   * `most` of those nobody uses: two reads and one delete. Answers how many
+   * went, and the last id looked at, or null when there are no more rows.
+   */
+  async function forgetPage(
+    idle: Condition,
+    after: string,
+    most: number
+  ): Promise<{ gone: number; last: string | null }> {
     const page = await db
       .select(apps)
       .where(allOf(idle, gt(table.id, after)))
@@ -109,25 +129,43 @@ export async function forgetUnusedApps(
       page.map(row => row.clientKey),
       now
     );
-    const due: string[] = [];
-    const rest: string[] = [];
-    for (const row of page) {
-      if (inUse.has(row.clientKey)) continue;
-      const isDue = (row.metadataFetchedAt ?? row.createdAt) < dueBefore;
-      (isDue ? due : rest).push(row.id);
+    const going = page
+      .filter(row => !inUse.has(row.clientKey))
+      .slice(0, most)
+      .map(row => row.id);
+    const gone =
+      going.length === 0
+        ? 0
+        : // The whole condition again: the module's comment says why.
+          await db.delete(apps).where(allOf(inArray(table.id, going), idle));
+    const last = page.length < PAGE ? null : (page.at(-1)?.id ?? null);
+    return { gone, last };
+  }
+
+  let place = from;
+  /** How many are over the limit, counted once the due ones are gone. */
+  let over: number | null = null;
+  for (;;) {
+    if (place.pass === "due") {
+      const idle = idleSince(ago(KEEP_DAYS * 24 * HOUR));
+      const { last } = await forgetPage(idle, place.after, PAGE);
+      place =
+        last === null
+          ? { pass: "surplus", after: "" }
+          : { pass: "due", after: last };
+    } else {
+      over ??= (await db.select(apps).where(documents).count()) - MAX_DOCUMENTS;
+      if (over <= 0) return null;
+      const { gone, last } = await forgetPage(
+        idleSince(ago(HOUR)),
+        place.after,
+        over
+      );
+      over -= gone;
+      if (last === null || over <= 0) return null;
+      place = { pass: "surplus", after: last };
     }
-    // All that are due; of the rest only as many as are then over the limit.
-    const going = [...due, ...rest.slice(0, Math.max(0, over - due.length))];
-    if (going.length > 0) {
-      // The whole condition again: the module's comment says why.
-      over -= await db
-        .delete(apps)
-        .where(allOf(inArray(table.id, going), idle));
-    }
-    const last = page.at(-1);
-    if (last === undefined || page.length < PAGE) return null;
-    after = last.id;
-    if (Date.now() >= deadline.getTime()) return after;
+    if (Date.now() >= deadline.getTime()) return place;
   }
 }
 
@@ -161,9 +199,6 @@ export const FORGET_SCHEDULE: PluginSchedule = {
   job: FORGET_JOB,
 };
 
-/** Where a run goes on from, for one another run queued. */
-const FORGET_INPUT = z.object({ from: z.string() });
-
 /**
  * The job, over the context `started` answers once the plugin has started.
  * What a run has no time for is queued as another, which goes on from there.
@@ -182,12 +217,12 @@ export function forgetJob(started: () => PluginContext | null): JobDefinition {
         ctx.db,
         now,
         deadline,
-        FORGET_INPUT.safeParse(input).data?.from
+        PLACE.safeParse(input).data
       );
       if (rest !== null) {
         await ctx.services.jobs.queue({
           task: FORGET_JOB,
-          input: { from: rest },
+          input: { ...rest },
         });
       }
     },
