@@ -13,7 +13,8 @@
  *   name the command is typed by.
  * - Risky tools: every tool of the local MCP server, `nextly mcp`, whose operation can reach
  *   `change` or `critical`, raise rules included, gets an ask rule. The tool names are the ones
- *   `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`).
+ *   `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`), and which
+ *   operations it serves is the rule the server itself reads (`operations/agent-tools.ts`).
  *
  * Commands still registered by hand carry no risk level, so no rule names them: a coding tool asks
  * before them as it asks before any command no rule allows. None of these rules is what guards the
@@ -22,6 +23,7 @@
  * @module cli/agents-setup/rule-sets
  * @experimental
  */
+import { servedOnDoor } from "../../operations/agent-tools";
 import type { RiskLevel } from "../../operations/definition";
 import { levelRank } from "../../operations/levels";
 import type { ListedOperation } from "../../operations/list";
@@ -44,15 +46,6 @@ const RISKY_FROM: RiskLevel = "change";
 /** Whether the CLI has a command for `operation`: one of its doors is the CLI's. */
 function hasCommand(operation: ListedOperation): boolean {
   return operation.doors.some(door => door !== "chat");
-}
-
-/** Whether `nextly mcp`'s server can serve `operation`: marked for agents, on this machine's door, with no secret input. */
-function servedLocally(operation: ListedOperation): boolean {
-  return (
-    operation.chatExposed &&
-    operation.doors.includes("local") &&
-    (operation.secretInputs ?? []).length === 0
-  );
 }
 
 /** The highest level a run of `operation` can reach: its own, or a raise rule's. */
@@ -84,7 +77,8 @@ export function ruleSetsOf(
   const riskyTools: string[] = [];
   operations.forEach((operation, i) => {
     if (
-      servedLocally(operation) &&
+      // The tools `nextly mcp`'s server serves on this machine's door, by the rule it reads.
+      servedOnDoor(operation, "local") &&
       levelRank(highestLevel(operation)) >= levelRank(RISKY_FROM)
     ) {
       riskyTools.push(names[i] ?? operation.id);

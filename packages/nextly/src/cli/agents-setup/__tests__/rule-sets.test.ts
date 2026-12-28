@@ -22,7 +22,7 @@
  * rule that reaches a change, and a tool named some other way than the server names it.
  */
 import { z } from "zod";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CORE_OPERATIONS } from "../../../operations/core";
 import type { OperationDefinition } from "../../../operations/definition";
@@ -36,6 +36,37 @@ import { claudeRules } from "../claude-settings";
 import { codexRuleLines } from "../prefix-rules";
 import { cursorEntries } from "../cursor-permissions";
 import { ruleSetsOf } from "../rule-sets";
+
+/**
+ * Each question the sets ask core's served-tool rule, and, where a test sets one, the answer given
+ * in its place; with none, the rule's own answer.
+ */
+const rule = vi.hoisted(() => ({
+  asked: [] as { operation: unknown; door: string }[],
+  answer: undefined as ((operation: unknown) => boolean) | undefined,
+}));
+
+vi.mock("../../../operations/agent-tools", async original => {
+  const real =
+    await original<typeof import("../../../operations/agent-tools")>();
+  return {
+    ...real,
+    servedOnDoor: (
+      operation: Parameters<typeof real.servedOnDoor>[0],
+      door: string
+    ) => {
+      rule.asked.push({ operation, door });
+      return rule.answer === undefined
+        ? real.servedOnDoor(operation, door)
+        : rule.answer(operation);
+    },
+  };
+});
+
+beforeEach(() => {
+  rule.asked = [];
+  rule.answer = undefined;
+});
 
 /** Each spelling an allow rule names, one per package manager: npm, pnpm, Yarn and Bun. */
 const LOCAL = [
@@ -136,6 +167,36 @@ describe("the rules' sets, from the operation list", () => {
     ]);
     expect(claudeRules(sets).ask).toContain("mcp__nextly__cancel_jobs");
     expect(claudeRules(sets).ask).not.toContain("mcp__nextly__list_jobs");
+  });
+
+  it("takes the local server's tools from core's served-tool rule, the one that server reads, asked for each operation", async () => {
+    // Not marked for agents, so the rule itself serves it on no door.
+    const tidy = writeOperation({
+      id: "posts.tidy",
+      command: ["posts", "tidy"],
+      doors: ["local"],
+      chatExposed: false,
+    });
+    const list = await assembleOperationList({
+      core: [...CORE_OPERATIONS, tidy],
+      plugins: [],
+    });
+    const served = list.byId("posts.tidy");
+    expect(served).toBeDefined();
+    // The rule's answer in place of its own: yes for that operation alone.
+    rule.answer = operation => operation === served;
+
+    const sets = ruleSetsOf(list.operations);
+
+    // Asked once for each operation, the operation itself, on this machine's door.
+    expect(rule.asked).toHaveLength(list.operations.length);
+    rule.asked.forEach((each, i) => {
+      expect(each.operation).toBe(list.operations[i]);
+      expect(each.door).toBe("local");
+    });
+    expect(sets.riskyTools).toEqual([
+      toolNamesOf(list.operations)(served as NonNullable<typeof served>),
+    ]);
   });
 
   it("counts a read that a raise rule lifts to change as no read, and asks before its tool", async () => {

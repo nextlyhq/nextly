@@ -117,6 +117,10 @@
       "types": "./dist/slugify.d.mts",
       "import": "./dist/slugify.mjs"
     },
+    "./agent-tools": {
+      "types": "./dist/operations/agent-tools.d.mts",
+      "import": "./dist/operations/agent-tools.mjs"
+    },
     "./field-label": {
       "types": "./dist/collections/fields/field-label.d.mts",
       "import": "./dist/collections/fields/field-label.mjs"
