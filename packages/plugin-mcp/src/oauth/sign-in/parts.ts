@@ -46,7 +46,7 @@ export interface NewConnection {
 }
 
 /** A connection that still stands, and the person it acts for. */
-export interface StandingConnection {
+interface StandingConnection {
   readonly connectionId: string;
   readonly userId: string;
 }
