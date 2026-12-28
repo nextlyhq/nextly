@@ -298,7 +298,7 @@ export async function singleGateVerdict(
 ): Promise<GateVerdict> {
   return gateVerdict("single", {
     ...q,
-    scope: effectiveCallerScope(q.scope),
+    scope: effectiveCallerScope(q.scope, q.user?.id),
     // Without the service a signed-in user is allowed, the permission unread.
     permissionWithoutService: () => Promise.resolve(true),
   });
