@@ -111,7 +111,10 @@ checked against the tool's output schema.
 | Answer text           | 50,000 characters | `PAYLOAD_TOO_LARGE`, no partial data, and how to ask for less |
 | Arguments in one call | 10,000 elements   | `PAYLOAD_TOO_LARGE`                                           |
 | Page size             | 100 items         | `VALIDATION_ERROR`                                            |
-| Time for one call     | 60 seconds        | `TOOL_TIMED_OUT`, and whether it is safe to call again        |
+| Time for one call     | 55 seconds        | `TOOL_TIMED_OUT`, and whether it is safe to call again        |
+
+The limit is under the 60 seconds the protocol library's own client waits, so
+such a client reads the answer rather than giving up first.
 
 The time limit and an app's cancellation end the wait for an operation, not the
 operation: one that has started finishes unheard, and one that hasn't never

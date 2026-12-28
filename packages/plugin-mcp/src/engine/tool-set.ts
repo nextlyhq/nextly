@@ -134,7 +134,7 @@ export interface ToolSetOptions {
   readonly door: Door;
   /** The most elements one call's arguments may hold. */
   readonly maxInputElements?: number;
-  /** The longest one call may take, in milliseconds: 60 seconds unless given. */
+  /** The longest one call may take, in milliseconds: 55 seconds unless given. */
   readonly timeLimitMs?: number;
 }
 
@@ -686,7 +686,7 @@ function waysToAskForLess(tool: ServedTool): string {
 /** What a call whose wait has ended gives back: no one is sent it. */
 const UNHEARD: CallToolResult = Object.freeze({ content: [], isError: true });
 
-/** `ms` in words: "60 seconds". */
+/** `ms` in words: "55 seconds". */
 function inSeconds(ms: number): string {
   const seconds = ms / 1000;
   return `${seconds} second${seconds === 1 ? "" : "s"}`;

@@ -11,7 +11,7 @@
  * - rich text comes as Markdown, and text planted in a title stays data, after the sentence that
  *   says so;
  * - an empty page says that the list goes on, and its cursor reaches the rest;
- * - a read that takes over 60 seconds is answered with an error that says so, a cancelled one
+ * - a read that takes over 55 seconds is answered with an error that says so, a cancelled one
  *   with nothing, and the connection serves the next call after either.
  *
  * On a saved site, a real one behind HTTP, with the agent pass its own route issues: the same
@@ -643,7 +643,7 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("end a read at 60 seconds or when it is cancelled, and serve the next", async () => {
+    it("end a read at 55 seconds or when it is cancelled, and serve the next", async () => {
       await mcpAs("vi", async tool => {
         let release: () => void = () => {};
         const holdReads = () => {
@@ -670,13 +670,13 @@ describe.each(getConfiguredTestDialects())(
             answer = result;
           });
         await begun;
-        await vi.advanceTimersByTimeAsync(59_999);
+        await vi.advanceTimersByTimeAsync(54_999);
         expect(answer).toBeUndefined();
         await vi.advanceTimersByTimeAsync(1);
         vi.useRealTimers();
         await waiting;
         expect(answer?.isError).toBe(true);
-        expect(JSON.stringify(answer)).toContain("took longer than 60 seconds");
+        expect(JSON.stringify(answer)).toContain("took longer than 55 seconds");
         release();
 
         begun = holdReads();

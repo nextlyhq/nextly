@@ -11,8 +11,13 @@
  * @experimental
  */
 
-/** The longest one tool call may take, on every door, in milliseconds. */
-export const TOOL_TIME_LIMIT_MS = 60_000;
+/**
+ * The longest one tool call may take, on every door, in milliseconds: under
+ * the 60 seconds the protocol library's own client waits for an answer unless
+ * told otherwise, so such a client is still there to read that time ran out,
+ * and what to do about it, rather than giving up in the same second.
+ */
+export const TOOL_TIME_LIMIT_MS = 55_000;
 
 /** How a call's wait ended: with its answer, at the limit, or cancelled by the app. */
 export type EndOfWait<T> =

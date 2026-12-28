@@ -9,6 +9,7 @@
  * was over; a cancelled call the server goes on waiting for; a late failure
  * left unhandled; and a server that answers nothing more after either.
  */
+import { DEFAULT_REQUEST_TIMEOUT_MSEC } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -35,8 +36,9 @@ describe("the wait for a call", () => {
     vi.useRealTimers();
   });
 
-  it("is 60 seconds at the most", () => {
-    expect(TOOL_TIME_LIMIT_MS).toBe(60_000);
+  it("is 55 seconds, less than the protocol library's client waits", () => {
+    expect(TOOL_TIME_LIMIT_MS).toBe(55_000);
+    expect(TOOL_TIME_LIMIT_MS).toBeLessThan(DEFAULT_REQUEST_TIMEOUT_MSEC);
   });
 
   it("ends with the answer, and tells the work nothing", async () => {
