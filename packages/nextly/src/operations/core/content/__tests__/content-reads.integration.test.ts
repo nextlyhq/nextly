@@ -79,6 +79,12 @@ function refusalOf(outcome: OperationRunOutcome) {
   };
 }
 
+/** The title of the entry made `at`th, from 1. */
+const titleOf = (at: number) => `Entry ${String(at).padStart(2, "0")}`;
+
+/** Which entry is the `place`th oldest, from 0: another order than the one they were made in. */
+const datedAt = (place: number) => ((place * 7 + 3) % 45) + 1;
+
 /** A statement that changes something, as its caller wrote it. */
 const WRITES =
   /^\s*(insert|update|delete|replace|merge|create|drop|alter|truncate|upsert)\b/i;
@@ -127,9 +133,18 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
     await made(site, PRIVATE, { title: "Private" });
     for (let at = 1; at <= 45; at += 1) {
       await made(site, MANY, {
-        title: `Entry ${String(at).padStart(2, "0")}`,
+        title: titleOf(at),
         kind: at % 9 === 0 ? "ninth" : "other",
       });
+    }
+    for (let place = 0; place < 45; place += 1) {
+      await site.t.adapter.update(
+        "dc_cr_many",
+        { created_at: new Date(Date.UTC(2026, 0, 1, 0, place)) },
+        {
+          and: [{ column: "title", op: "=", value: titleOf(datedAt(place)) }],
+        }
+      );
     }
     await site.t.nextly.updateSingle({
       slug: SETTINGS,
@@ -581,9 +596,12 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
 
     it("lists newest first unless an order is given", async () => {
       const { items } = await list(vi(), { collection: MANY, limit: 45 });
-      const times = items.map(item => String(item.createdAt));
-      expect(times).toHaveLength(45);
-      expect(times).toEqual([...times].sort().reverse());
+      // Made in one order and dated in another, so neither the order they were stored in nor
+      // their IDs would list them so.
+      expect(items.map(item => item.title)).toEqual(
+        Array.from({ length: 45 }, (_, at) => titleOf(datedAt(44 - at)))
+      );
+      expect(new Set(items.map(item => item.createdAt)).size).toBe(45);
     });
 
     it("counts what a filter keeps", async () => {
@@ -709,54 +727,54 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
     ).toMatchObject({ items: [{ body: "## Soup\n\nHot and \\*red\\*." }] });
   });
 
-  it("says on every call what it asks for, and names nobody", async () => {
+  /** `reader`, each call made to the site's data for it noted on its way. */
+  function watched(reader: Reader) {
     const calls: { call: string; options: Record<string, unknown> }[] = [];
-    const vi = site.local("vi");
-    /** Vi's own way in, each call to the site's data noted on its way. */
-    const watched: Reader = {
-      ...vi,
-      site: {
-        forAccess: access => {
-          const { nextly } = vi.site.forAccess(access);
-          const noted =
-            (call: "find" | "findByID" | "findSingle") =>
-            (options: Record<string, unknown>) => {
-              calls.push({ call, options });
-              return (
-                nextly[call] as (given: unknown) => Promise<unknown>
-              ).call(nextly, options);
-            };
-          return {
-            nextly: {
-              find: noted("find"),
-              findByID: noted("findByID"),
-              findSingle: noted("findSingle"),
-            } as unknown as typeof nextly,
-          };
-        },
-      },
+    const forAccess: Reader["site"]["forAccess"] = access => {
+      const { nextly } = reader.site.forAccess(access);
+      const noted =
+        (call: "find" | "findByID" | "findSingle") =>
+        (options: Record<string, unknown>) => {
+          calls.push({ call, options });
+          return (nextly[call] as (given: unknown) => Promise<unknown>).call(
+            nextly,
+            options
+          );
+        };
+      return {
+        nextly: {
+          find: noted("find"),
+          findByID: noted("findByID"),
+          findSingle: noted("findSingle"),
+        } as unknown as typeof nextly,
+      };
     };
-    await site.run(watched, "content.list", { collection: MANY, all: true });
+    return { calls, reader: { ...reader, site: { forAccess } } };
+  }
+
+  it("says on every call what it asks for, and names nobody", async () => {
+    const { calls, reader } = watched(site.local("vi"));
+    await site.run(reader, "content.list", { collection: MANY, all: true });
     // The two questions asked beside a list: of a name in a filter, and of a field on no entry.
-    await site.run(watched, "content.list", {
+    await site.run(reader, "content.list", {
       collection: POSTS,
       where:
         '{"createdAt":{"greater_than":"not a time"},"secret":{"equals":"x"}}',
       status: "all",
     });
-    await site.run(watched, "content.list", {
+    await site.run(reader, "content.list", {
       collection: NONE,
       where: '{"stars":{"equals":"not a number"},"nosuch":{"equals":"x"}}',
     });
-    await site.run(watched, "content.list", {
+    await site.run(reader, "content.list", {
       collection: NONE,
       fields: ["secret"],
     });
-    await site.run(watched, "content.get", {
+    await site.run(reader, "content.get", {
       collection: POSTS,
       id: ids.spring,
     });
-    await site.run(watched, "content.get", { single: SETTINGS });
+    await site.run(reader, "content.get", { single: SETTINGS });
     expect(new Set(calls.map(({ call }) => call))).toEqual(
       new Set(["find", "findByID", "findSingle"])
     );
@@ -787,6 +805,11 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       "One",
       "Two",
     ]);
+    // It is asked for in no order, never by a time it doesn't keep.
+    const { calls, reader } = watched(ada);
+    await list(reader, { collection: UNDATED });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].options).not.toHaveProperty("sort");
   });
 
   it("refuses a language the site doesn't have rather than answer in another", async () => {
