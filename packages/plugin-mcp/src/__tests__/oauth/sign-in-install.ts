@@ -41,8 +41,8 @@ export const CLIENT_ID = "https://chat.example.net/oauth/client.json";
 export const REDIRECT = "https://chat.example.net/callback";
 /** On this computer: an app picks its port each time it runs. */
 export const LOOPBACK = "http://127.0.0.1:33418/callback";
-export const CONSENT_PAGE = "/admin/connect-ai-app";
-export const PLUGIN = "@nextlyhq/plugin-mcp";
+const CONSENT_PAGE = "/admin/connect-ai-app";
+const PLUGIN = "@nextlyhq/plugin-mcp";
 
 /** A PKCE verifier and its S256 challenge. */
 export const VERIFIER: string = "v".repeat(20) + "-._~" + "7".repeat(24);
@@ -79,7 +79,7 @@ export async function sessionOf(
 }
 
 /** Records connections in memory, and remembers what it was told. */
-export class MemoryRecorder implements ConnectionRecorder {
+class MemoryRecorder implements ConnectionRecorder {
   readonly connections = new Map<string, NewConnection>();
   readonly discarded: string[] = [];
 
