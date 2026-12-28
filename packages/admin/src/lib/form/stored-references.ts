@@ -62,9 +62,10 @@ interface StoredLink {
 /**
  * A depth-0 value read as a link: a bare id, the `{ relationTo, value }` pair
  * a field naming several collections stores, or the object a link inside a
- * group or a repeater may be stored as, which names it by its `id`. The read
- * gives such a container as stored, and an older save could store the media
- * object it was sent there rather than the id.
+ * group, a repeater or a field group may be stored as, on its own or as the
+ * pair's `value`, which names it by its `id`. The read gives such a container
+ * as stored, and a save could store the object it was sent there rather than
+ * the id.
  */
 function storedLinkOf(value: unknown): StoredLink | undefined {
   if (isRecord(value) && typeof value.relationTo !== "string") {
@@ -75,7 +76,7 @@ function storedLinkOf(value: unknown): StoredLink | undefined {
     return { key: id, placeholder: { id, [RESTRICTED_REFERENCE]: true } };
   }
   if (isRecord(value) && typeof value.relationTo === "string") {
-    const target = idOf(value.value);
+    const target = idOf(isRecord(value.value) ? value.value.id : value.value);
     if (target === undefined) return undefined;
     return {
       key: `${value.relationTo}\u0000${target}`,
