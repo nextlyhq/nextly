@@ -17,13 +17,15 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { CommandNeed } from "../../cli/local-owner/command-needs";
 import { unmetNeeds } from "../../cli/local-owner/permitted";
+import type { ResolvedPerson } from "../../cli/local-owner/person";
 import type { GateAnswer } from "../../cli/local-owner/setup-only";
 import type { RuleContextConfig } from "../../init/code-rule-context";
 import type { AccessOperation } from "../../services/access/types";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import type { EntityPermissionAction } from "../definition";
 import { isStoredPermission } from "../start-up-checks";
 
-import type { EntityKind, RunCaller } from "./request";
+import type { EntityAnswer, EntityKind, RunCaller } from "./request";
 
 /** The actions a collection's or a Single's gate judges, its code rules included. */
 const ENTITY_ACTIONS: ReadonlySet<string> = new Set<AccessOperation>([
@@ -87,17 +89,74 @@ function needOf(
   const split = permission.indexOf("-");
   const action = permission.slice(0, split);
   const resource = permission.slice(split + 1);
-  if (ENTITY_ACTIONS.has(action)) {
+  if (isGateAction(action)) {
     const kind = declaredKindOf(resource, config);
     if (kind !== null) {
       return {
         kind: "entity",
-        action: action as AccessOperation,
+        action,
         entity: { kind, slug: resource },
       };
     }
   }
   return { kind: "system", anyOf: [{ action, resource }] };
+}
+
+/** Whether `action` is one a collection's or a Single's own gate judges. */
+function isGateAction(action: string): action is AccessOperation {
+  return ENTITY_ACTIONS.has(action);
+}
+
+/**
+ * What taking `action` on `slug`, which the site has as `found`, asks of the gate. An action on a
+ * collection or a Single is that entity's own gate's; one on a name the site doesn't have, and one
+ * no gate judges (`restore`, `empty`), is the stored permission alone.
+ *
+ * A read of a collection is met by a rule that answers with a filter too, since everything an
+ * operation judged this way shows comes from the handle it is given, as the person, which applies
+ * the filter to every read: the entries, their total, the cursor and one entry by its ID. The
+ * lookup that found the name says no more than that the site has it.
+ */
+function entityNeed(
+  action: EntityPermissionAction,
+  slug: string,
+  found: EntityKind | null
+): CommandNeed {
+  if (found === null || !isGateAction(action)) {
+    return { kind: "system", anyOf: [{ action, resource: slug }] };
+  }
+  return found === "collection" && action === "read"
+    ? {
+        kind: "entity",
+        action,
+        entity: { kind: found, slug },
+        someEntries: true,
+      }
+    : { kind: "entity", action, entity: { kind: found, slug } };
+}
+
+/**
+ * Whether `person` may take `action` on the collection or Single `entity` names, asked of its own
+ * gate wherever it is defined: one made in the Schema Builder is judged as one in the
+ * configuration is, a collection closed to super-admins included.
+ *
+ * The name is looked up first, which tells the person nothing: the database is on their own
+ * machine.
+ */
+async function mayOnEntity(
+  adapter: DrizzleAdapter,
+  person: Pick<ResolvedPerson, "userId">,
+  action: EntityPermissionAction,
+  entity: { readonly kind: EntityKind; readonly slug: string },
+  config: RuleContextConfig
+): Promise<EntityAnswer> {
+  const { slug } = entity;
+  const found = await entityKindOf(adapter, slug, config);
+  const need = entityNeed(action, slug, found);
+  if ((await unmetNeeds(adapter, person, [need], config)).length > 0) {
+    return { kind: "lacks-permission" };
+  }
+  return found === entity.kind ? { kind: "may" } : { kind: "not-found", found };
 }
 
 /**
@@ -133,7 +192,8 @@ export function localCaller(
         },
         isSuperAdmin: () =>
           isSuperAdminOrRefuse(person.userId, adapter.getDrizzle()),
-        entityKindOf: slug => entityKindOf(adapter, slug, config),
+        mayOnEntity: (action, entity) =>
+          mayOnEntity(adapter, person, action, entity, config),
       };
     }
   }

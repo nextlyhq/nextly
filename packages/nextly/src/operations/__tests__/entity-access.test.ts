@@ -5,17 +5,18 @@
  * - someone who holds the permission on what the input names runs it; someone who lacks it is
  *   refused with exit 2, the permission named, with nothing of the operation called;
  * - a refusal for a name the site has and for one it doesn't is the same answer, byte for byte
- *   apart from the name, and neither looks the name up;
+ *   apart from the name;
  * - someone who holds every permission is told that a name is none of the site's, and a run on one
  *   never goes ahead on that permission;
  * - input that names neither, both, or something that is not a slug is refused, asking nothing;
  * - only core's own `content.` and `trash.` operations are judged this way, whatever a
  *   declaration that reached the step another way says.
  *
- * What separates a correct step from a plausible broken one: one that looks the name up first
- * answers a stranger differently, or later, for a name that exists; one that trusts `holds` alone
- * lets a super-admin's run through on a name the site doesn't have; one that takes the first
- * field it finds judges `posts` for a run that works on `site-settings`.
+ * What separates a correct step from a plausible broken one: one that words "not yours" and "not
+ * there" apart for someone without the permission tells them which names exist; one that reads any
+ * answer but a refusal as a yes lets a super-admin's run through on a name the site doesn't have;
+ * one that takes the first field it finds judges `posts` for a run that works on `site-settings`.
+ * In which order each door asks is `entity-access.integration.test.ts`'s.
  */
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -29,7 +30,12 @@ import {
 import { assembleOperationList, type ListedOperation } from "../list";
 import { accessFor } from "../run/access";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "../run/approval";
-import type { OperationRunOutcome, RunCaller } from "../run/request";
+import type {
+  EntityAnswer,
+  EntityKind,
+  OperationRunOutcome,
+  RunCaller,
+} from "../run/request";
 
 import { readOperation } from "./fixtures";
 import { DEPLOYMENT, NO_ONE, NO_ROWS, spiesOf } from "./run-fixtures";
@@ -74,10 +80,21 @@ function person(held: readonly string[] | "everything") {
       Promise.resolve(held === "everything" || held.includes(permission))
     ),
     isSuperAdmin: vi.fn(() => Promise.resolve(held === "everything")),
-    entityKindOf: vi.fn((slug: string) =>
-      Promise.resolve(
-        Object.hasOwn(SITE, slug) ? SITE[slug as keyof typeof SITE] : null
-      )
+    mayOnEntity: vi.fn(
+      (
+        action: EntityPermissionAction,
+        { kind, slug }: { kind: EntityKind; slug: string }
+      ): Promise<EntityAnswer> => {
+        if (held !== "everything" && !held.includes(`${action}-${slug}`)) {
+          return Promise.resolve({ kind: "lacks-permission" });
+        }
+        const found = Object.hasOwn(SITE, slug)
+          ? SITE[slug as keyof typeof SITE]
+          : null;
+        return Promise.resolve(
+          found === kind ? { kind: "may" } : { kind: "not-found", found }
+        );
+      }
     ),
   } satisfies RunCaller;
 }
@@ -116,16 +133,21 @@ function refusalOf(outcome: OperationRunOutcome) {
 
 describe("a run judged on the collection or Single it names", () => {
   it.each([
-    [{ collection: "posts" }, "read-posts"],
-    [{ single: "site-settings" }, "read-site-settings"],
-  ])("goes ahead for %j with %s", async (input, permission) => {
+    [{ collection: "posts" }, "read-posts", "collection", "posts"],
+    [
+      { single: "site-settings" },
+      "read-site-settings",
+      "single",
+      "site-settings",
+    ],
+  ])("goes ahead for %j with %s", async (input, permission, kind, slug) => {
     const op = entityOperation();
     const ed = person([permission]);
     expect(await ask(op, input, ed)).toMatchObject({
       status: "done",
       exitCode: 0,
     });
-    expect(ed.holds.mock.calls).toEqual([[permission]]);
+    expect(ed.mayOnEntity.mock.calls).toEqual([["read", { kind, slug }]]);
     expect(spiesOf(op).run).toHaveBeenCalledTimes(1);
   });
 
@@ -176,7 +198,7 @@ describe("a name the person may not work on", () => {
     ["collection", "secrets"],
     ["single", "site-settings"],
   ])(
-    "is refused the same for a %s the site has and one it doesn't, and is never looked up",
+    "is refused the same for a %s the site has and one it doesn't",
     async (field, existing) => {
       const ed = person(["read-posts"]);
       const [there, missing] = await Promise.all(
@@ -188,9 +210,20 @@ describe("a name the person may not work on", () => {
       );
       expect(missing).toBe(there);
       expect(there).toContain("`read-<slug>`");
-      expect(ed.entityKindOf).not.toHaveBeenCalled();
     }
   );
+
+  it("is refused so for an answer that is none a door gives", async () => {
+    const op = entityOperation();
+    const ada = person("everything");
+    ada.mayOnEntity.mockResolvedValue({
+      kind: "yes",
+    } as unknown as EntityAnswer);
+    expect(
+      refusalOf(await ask(op, { collection: "posts" }, ada))
+    ).toMatchObject({ code: "ACTING_PERSON_NOT_PERMITTED", exitCode: 2 });
+    expect(spiesOf(op).run).not.toHaveBeenCalled();
+  });
 });
 
 describe("a name the site doesn't have", () => {
@@ -227,9 +260,9 @@ describe("a name the site doesn't have", () => {
     expect(spiesOf(op).run).not.toHaveBeenCalled();
   });
 
-  it("is never let through by a door that can't say whether it exists", async () => {
+  it("is never let through by a door that can't judge it", async () => {
     const op = entityOperation();
-    const { entityKindOf: _left, ...ed } = person("everything");
+    const { mayOnEntity: _left, ...ed } = person("everything");
     await expect(ask(op, { collection: "posts" }, ed)).rejects.toMatchObject({
       code: "INTERNAL_ERROR",
     });
@@ -277,7 +310,7 @@ describe("input that names no one collection or Single", () => {
       what: `\`nextly content read\` works on one collection or one Single, and ${says}. Nothing was read or changed.`,
     });
     expect(ada.holds).not.toHaveBeenCalled();
-    expect(ada.entityKindOf).not.toHaveBeenCalled();
+    expect(ada.mayOnEntity).not.toHaveBeenCalled();
     expect(spiesOf(op).run).not.toHaveBeenCalled();
   });
 
@@ -291,7 +324,9 @@ describe("input that names no one collection or Single", () => {
     expect(await ask(op, { collection: "POSTS" }, ed)).toMatchObject({
       status: "done",
     });
-    expect(ed.holds.mock.calls).toEqual([["read-posts"]]);
+    expect(ed.mayOnEntity.mock.calls).toEqual([
+      ["read", { kind: "collection", slug: "posts" }],
+    ]);
     expect(spiesOf(op).run.mock.calls[0][1]).toEqual({ collection: "posts" });
   });
 });

@@ -130,6 +130,10 @@ export type EntityPermissionAction = (typeof ENTITY_PERMISSION_ACTIONS)[number];
  *   before the operation's code is called. Input that names neither, both, or
  *   something that is not a slug is refused. Only core's `content.` and
  *   `trash.` operations may declare it. Experimental.
+ *   For `restore` the stored permission is all that is asked here, and a
+ *   super-admin holds it on a collection closed to super-admins too: the
+ *   trash service refuses them there, as it does whoever may not read the
+ *   deleted entry, so a restore goes through that service.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.

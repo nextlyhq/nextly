@@ -23,10 +23,10 @@
  * door resolved, so no permission decides which requests are theirs.
  *
  * Another is judged on the collection or Single its input names: core's own `content.` and
- * `trash.` operations (`entity`) need the stored permission for their action on it, made from the
- * parsed input (`./entity-permission`) and asked through the same `holds`. Someone who lacks it is
- * told which it is, in the same words whether the name exists or not, and before it is looked up;
- * only someone who holds it learns that a name is none of the site's.
+ * `trash.` operations (`entity`) need the permission for their action on it, made from the parsed
+ * input (`./entity-permission`) and asked of the door (`RunCaller.mayOnEntity`). Someone who lacks
+ * it is told which it is, in the same words whether the name exists or not; only someone who holds
+ * it learns that a name is none of the site's.
  *
  * Both exceptions are core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
@@ -221,10 +221,10 @@ function asPerson(op: Accessed, caller: RunCaller): AccessAnswer {
  * The access of an `entity` operation, core's own `content.` and `trash.` operations alone: a
  * person who holds the permission for `action` on the collection or Single `input` names.
  *
- * The permission is asked first, and a refusal for lacking it looks nothing up: whether the site
- * has the name is neither said nor shown by how long the answer takes. It is looked up for someone
- * who holds the permission, since a super-admin holds one on any name, and a run on a name the
- * site doesn't have is never let through on it.
+ * The door answers it (`mayOnEntity`), in the order that is safe where it is reached from, and
+ * every answer is worded here: lacking the permission is one refusal, naming it, whether the site
+ * has the name or not. A super-admin holds the permission on any name, so a name the site doesn't
+ * have is an answer of its own, and never lets a run through.
  */
 async function entityAccess(
   op: Accessed,
@@ -243,24 +243,29 @@ async function entityAccess(
   if ("problem" in named) {
     return refused(entityNotNamed(op.command, named.problem));
   }
-  if (!(await caller.holds(named.permission))) {
-    return refused(
-      actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
-        named.permission,
-      ])
-    );
-  }
-  if (caller.entityKindOf === undefined) {
-    // The door's fault, not the person's: it can't say whether the name exists.
+  if (caller.mayOnEntity === undefined) {
+    // The door's fault, not the person's: it can't say what they may do to the name.
     throw NextlyError.internal({
-      logContext: { reason: "door-names-no-entities", operation: op.id },
+      logContext: { reason: "door-judges-no-entities", operation: op.id },
     });
   }
-  const found = await caller.entityKindOf(named.slug);
-  if (found !== named.kind) {
-    return refused(entityNotFound(op.command, named.slug, found));
+  const answer = await caller.mayOnEntity(action, {
+    kind: named.kind,
+    slug: named.slug,
+  });
+  switch (answer.kind) {
+    case "may":
+      return asPerson(op, caller);
+    case "not-found":
+      return refused(entityNotFound(op.command, named.slug, answer.found));
+    default:
+      // Lacking the permission, and any answer that is none of the three.
+      return refused(
+        actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
+          named.permission,
+        ])
+      );
   }
-  return { kind: "allowed", access: { kind: "person", person: caller.person } };
 }
 
 /**

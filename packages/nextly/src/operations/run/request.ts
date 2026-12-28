@@ -10,6 +10,7 @@
 import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import type {
   Door,
+  EntityPermissionAction,
   OperationAccess,
   OperationApiKeysContext,
   OperationHandOver,
@@ -27,6 +28,20 @@ import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
 export type EntityKind = "collection" | "single";
 
 /**
+ * Whether a person may take an action on a collection or Single:
+ * - `may`: they hold the permission, and the site has it.
+ * - `lacks-permission`: they don't. Never says whether the site has it.
+ * - `not-found`: they hold the permission, and the site has nothing of that
+ *   name (`found: null`), or has one of the other kind.
+ *
+ * @experimental
+ */
+export type EntityAnswer =
+  | { readonly kind: "may" }
+  | { readonly kind: "lacks-permission" }
+  | { readonly kind: "not-found"; readonly found: EntityKind | null };
+
+/**
  * Who asks for a run, as the door that took the request names them. The door
  * finds the person; the run path asks about them only through this.
  *
@@ -41,15 +56,18 @@ export type RunCaller =
       /** Whether they hold the super-admin role. */
       isSuperAdmin(): Promise<boolean>;
       /**
-       * Whether the site has a collection or a Single under `slug`, or null
-       * for neither. The access step asks it only of someone who holds the
-       * permission on `slug`, so its answer, and the time it takes, tell no
-       * one else which slugs exist. A door that leaves it out can't run an
-       * operation judged on a collection (`entity`).
+       * Whether they may take `action` on the collection or Single their
+       * input names. A door reached over the network asks for the permission
+       * before it looks the name up, so neither its answer nor the time it
+       * takes tells someone without it which names exist. A door that leaves
+       * this out can't run an operation judged on a collection (`entity`).
        *
        * @experimental
        */
-      entityKindOf?(slug: string): Promise<EntityKind | null>;
+      mayOnEntity?(
+        action: EntityPermissionAction,
+        entity: { readonly kind: EntityKind; readonly slug: string }
+      ): Promise<EntityAnswer>;
     }
   /** A deploy pipeline acting as itself, holding no person's permissions. */
   | { readonly kind: "deployment"; readonly name: string }

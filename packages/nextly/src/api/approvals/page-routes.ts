@@ -468,6 +468,11 @@ export function createApprovalPageHandlers({
       if (stored === null || stored.personId !== person.userId) {
         throw notFound(id);
       }
+      // An ended request is told by its state: its input is cleared, so what
+      // it would ask of the person can no longer be read from it.
+      if (approve && stored.inputsClearedAt !== null) {
+        throw alreadyDecided(stored, approve, (run.now ?? Date.now)());
+      }
       if (approve) await mayApprove(deps, run, stored, person.userId);
       const ended = await decidedAndRun(deps, run, request, {
         id,

@@ -558,6 +558,47 @@ describe("an approval of a run judged on the collection or Single it names", () 
 });
 
 /**
+ * Approving a request that has ended, its input cleared: told by its state, whatever its operation
+ * asks of the approver, and before anything is decided. A check that reads the cleared input finds
+ * no name in it and would say the person lost a permission they hold.
+ */
+describe("an approval of a request that has ended", () => {
+  const ended = (operation: string, input: ApprovalItem["input"]) =>
+    row("ran", {
+      items: [
+        {
+          ...item,
+          operation,
+          command: operation.split("."),
+          input,
+          steps: null,
+        },
+      ],
+      decidedBy: "ada",
+      decidedAt: NOW,
+      ranAt: NOW,
+      inputsClearedAt: NOW,
+    });
+
+  it.each([publishNamed.id, star.id])(
+    "answers that %s ran, and decides nothing",
+    async operation => {
+      vi.spyOn(requests, "peek").mockResolvedValue(ended(operation, null));
+      const decided = vi.spyOn(requests, "decide");
+
+      const answer = await decide(handlers({ held: "everything" }), true);
+
+      expect(answer.status).toBe(409);
+      expect(answer.body.error).toMatchObject({
+        code: "CONFLICT",
+        message: "This approval request is ran, so it can't be approved.",
+      });
+      expect(decided).not.toHaveBeenCalled();
+    }
+  );
+});
+
+/**
  * Approving a request its caller withdrew: the decision's compare-and-set finds it withdrawn, so
  * the route answers 409 naming its state, and nothing is claimed or run.
  */
