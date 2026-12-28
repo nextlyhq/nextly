@@ -749,6 +749,58 @@ describe("a condition reading a field the page leaves to the server", () => {
   });
 });
 
+describe("a long chain of texts set aside while hidden", () => {
+  it("is put back, field by field, however long the chain", async () => {
+    // Each address shows once the one before it is answered; none is one the
+    // browser takes, so each is set aside while hidden.
+    const chain = Array.from({ length: 9 }, (_, index) => `address${index}`);
+    const row = formOf([
+      {
+        type: "radio",
+        name: "method",
+        label: "How you get it",
+        defaultValue: "pickup",
+        options: [
+          { value: "pickup", label: "Pick up" },
+          { value: "delivery", label: "Delivery" },
+        ],
+      },
+      ...chain.map((name, index) => ({
+        type: "email",
+        name,
+        label: name,
+        conditionalLogic:
+          index === 0
+            ? forDelivery
+            : when([
+                { field: chain[index - 1] ?? "", comparison: "isNotEmpty" },
+              ]),
+      })),
+      {
+        type: "text",
+        name: "last",
+        label: "Last",
+        conditionalLogic: when([
+          { field: chain[chain.length - 1] ?? "", comparison: "isNotEmpty" },
+        ]),
+      },
+    ]);
+    const on = await page(row);
+    on.choice("method", "delivery").click();
+    for (const name of chain) type(on.control(name), "nope");
+    expect(on.hidden()).toEqual(new Set());
+    on.choice("method", "pickup").click();
+    expect(on.hidden()).toEqual(new Set([...chain, "last"]));
+    // One judging only: a change with no input event before it.
+    const delivery = on.choice("method", "delivery");
+    delivery.checked = true;
+    delivery.dispatchEvent(new (windowOf().Event)("change", { bubbles: true }));
+    expect(on.control(chain[chain.length - 1] ?? "").value).toBe("nope");
+    expect(on.hidden()).toEqual(new Set());
+    expect(on.hidden()).toEqual((await serverJudges(row, on.form)).hidden);
+  });
+});
+
 describe("a text set aside while its field was hidden", () => {
   const row = formOf([
     {

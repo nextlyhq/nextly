@@ -235,8 +235,11 @@ function conditionStored(field) {
 }
 function judgeConditions(form) {
   // Judged again while a pass puts a set-aside text back: the fields reading
-  // it are judged on what the visitor sees. Each text is put back once.
-  for (let pass = 0; pass < 8 && judgeConditionsOnce(form); pass += 1);
+  // it are judged on what the visitor sees. A pass that puts one back shows
+  // at most the next field of a chain, and each text is put back once, so
+  // one pass per conditional field, and one more, always settles it.
+  const most = form.querySelectorAll("[data-forms-condition]").length + 1;
+  for (let pass = 0; pass < most && judgeConditionsOnce(form); pass += 1);
 }
 // One judging of the form; whether it put a set-aside text back.
 function judgeConditionsOnce(form) {
