@@ -13,6 +13,7 @@
  * @module auth/authenticated-scope
  */
 
+import { sharedAcrossCopies } from "../shared/lib/shared-across-copies";
 import { consoleLogger } from "../shared/types";
 
 import { onceForRequest, onceForRequestAbout } from "./access/request-memo";
@@ -105,7 +106,10 @@ export interface AuthenticatedScope {
  * authentication asks again. Timed on a monotonic clock, so setting the wall
  * clock back cannot stretch it once it is made.
  */
-const SUPER_ADMIN_SCOPES = new WeakMap<AuthenticatedScope, KeyAuthority>();
+const SUPER_ADMIN_SCOPES = sharedAcrossCopies(
+  "nextly.scopeAuthority",
+  () => new WeakMap<AuthenticatedScope, KeyAuthority>()
+);
 
 /**
  * What authentication said of a key's super-admin authority, for a scope made
@@ -126,7 +130,10 @@ interface KeyAuthority {
  * forged as easily as written. A scope built by hand, a narrowed copy and a
  * spread copy are each a different object, so none of them names a key.
  */
-const SCOPE_KEY_IDS = new WeakMap<AuthenticatedScope, string>();
+const SCOPE_KEY_IDS = sharedAcrossCopies(
+  "nextly.scopeKeyIds",
+  () => new WeakMap<AuthenticatedScope, string>()
+);
 
 /**
  * @experimental The id of the API key `scope` was made from by
@@ -143,6 +150,36 @@ export function scopeKeyId(
   scope: AuthenticatedScope | undefined
 ): string | undefined {
   return scope === undefined ? undefined : SCOPE_KEY_IDS.get(scope);
+}
+
+/** The key a scope belongs to: its owner's id, and its own. */
+export interface ScopesKey {
+  readonly ownerId: string;
+  readonly keyId?: string;
+}
+
+/**
+ * The key each scope belongs to, for every scope authentication made for a
+ * person's key. Kept here for the reason the key's id above is. A narrowed
+ * copy keeps it, since it is still that key's: what is done with it is made
+ * by that key, and recorded as such. A scope built or copied by hand belongs
+ * to none.
+ */
+const SCOPE_KEYS = sharedAcrossCopies(
+  "nextly.scopeKeys",
+  () => new WeakMap<AuthenticatedScope, ScopesKey>()
+);
+
+/**
+ * The key `scope` belongs to, whole or narrowed, or `undefined` for a scope
+ * core did not make from a key. It says whose the scope is and what to record,
+ * not that the scope still holds what the key does: {@link scopeKeyId} names
+ * the key of a whole scope alone.
+ */
+export function keyOfScope(
+  scope: AuthenticatedScope | undefined
+): ScopesKey | undefined {
+  return scope === undefined ? undefined : SCOPE_KEYS.get(scope);
 }
 
 const SUPER_ADMIN_SCOPE_LIFETIME_MS =
@@ -243,6 +280,8 @@ export function apiKeyScopeFrom(caller: {
    * the key the scope was made from.
    */
   apiKeyId?: string;
+  /** The key's owner, so {@link keyOfScope} says whose key the scope is. */
+  userId?: string;
 }): AuthenticatedScope {
   const scope = caller.grants
     ? apiKeyScope(caller.grants, caller.roles)
@@ -257,8 +296,13 @@ export function apiKeyScopeFrom(caller: {
   // Recorded for every caller that names its key, whatever its authority:
   // authentication names the key on every caller it makes from one, so each
   // scope it makes can be held to that key.
-  if (typeof caller.apiKeyId === "string" && caller.apiKeyId !== "") {
-    SCOPE_KEY_IDS.set(scope, caller.apiKeyId);
+  const keyId = caller.apiKeyId === "" ? undefined : caller.apiKeyId;
+  if (typeof keyId === "string") SCOPE_KEY_IDS.set(scope, keyId);
+  if (typeof caller.userId === "string" && caller.userId !== "") {
+    SCOPE_KEYS.set(scope, {
+      ownerId: caller.userId,
+      ...(typeof keyId === "string" ? { keyId } : {}),
+    });
   }
   // Only a caller authentication answered about super-admin authority, yes
   // or no, is judged on it; any other shape carries none.
@@ -375,16 +419,18 @@ export function narrowScope(
   // There is nothing to narrow and nothing is the honest answer: the caller
   // then passes no scope, and resolves by their own RBAC exactly as before.
   if (!scope) return undefined;
-  if (!scope.grants) {
-    // No rows, so it holds nothing: its slugs are narrowed, and give nothing.
-    return freezeScope({
-      ...scope,
-      permissions: scope.permissions.filter(slug =>
-        keep({ slug, action: "", resource: "" })
-      ),
-    });
-  }
-  return apiKeyScope(scope.grants.filter(keep), scope.roles);
+  const narrowed = scope.grants
+    ? apiKeyScope(scope.grants.filter(keep), scope.roles)
+    : // No rows, so it holds nothing: its slugs are narrowed, and give nothing.
+      freezeScope({
+        ...scope,
+        permissions: scope.permissions.filter(slug =>
+          keep({ slug, action: "", resource: "" })
+        ),
+      });
+  const key = keyOfScope(scope);
+  if (key !== undefined) SCOPE_KEYS.set(narrowed, key);
+  return narrowed;
 }
 
 /** Whether a scope without its rows has been named in the log. */

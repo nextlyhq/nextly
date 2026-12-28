@@ -207,41 +207,48 @@ function refuseAnotherScopeForTheKey(opts: ServiceOpts | undefined): void {
  * call is for, so a call naming nobody, the system or the public is refused. A key is the one the
  * plugin route's request authenticated with: its scope as resolved, its id from the request's
  * actor. A scope with no key actor beside it (a call made outside the key's own request, or for
- * another user) names no key, and the asker refuses it. Run in a frame of its own with that
- * scope, as `services.collections` runs its calls.
+ * another user) names no key, and the asker refuses it. The caller is resolved and the work run
+ * in a frame of its own: inside an operation made as a plugin-defined person, the person this call
+ * names is another.
  */
 async function asAsker<T>(
   opts: ServiceOpts | undefined,
   work: (asker: NonNullable<WorkflowAsker>) => Promise<T>
 ): Promise<T> {
-  refuseAnotherScopeForTheKey(opts);
-  const resolved = await resolveServiceOpts(opts ?? {});
-  const auth = checkedCaller(
-    {},
-    {
-      overrideAccess: resolved.overrideAccess,
-      user: resolved.user,
-      actor: resolved.authenticatedScope,
+  return runAsPrincipal(null, async () => {
+    refuseAnotherScopeForTheKey(opts);
+    const resolved = await resolveServiceOpts(opts ?? {});
+    const auth = checkedCaller(
+      {},
+      {
+        overrideAccess: resolved.overrideAccess,
+        user: resolved.user,
+        actor: resolved.authenticatedScope,
+      }
+    );
+    if (auth === null) {
+      throw NextlyError.authRequired({
+        logContext: { reason: "plugin-workflows-call-names-no-user" },
+      });
     }
-  );
-  if (auth === null) {
-    throw NextlyError.authRequired({
-      logContext: { reason: "plugin-workflows-call-names-no-user" },
-    });
-  }
-  const keyId =
-    resolved.authenticatedScope !== undefined &&
-    resolved.actor?.type === "apiKey"
-      ? resolved.actor.id
-      : undefined;
-  return runAsPrincipal(null, () =>
-    runWithCallerScope(resolved.authenticatedScope, async () => {
-      const { workflowAskerOf } = await operations();
-      // The read checks are asked as the person resolved, whole (its claims, name and email with
-      // it), as the plugin's collection reads for them are; `auth` answers the permission checks.
-      return work(await workflowAskerOf(auth, keyId, resolved.user));
-    })
-  );
+    // The key the scope belongs to, or, for a scope built by hand, the one the
+    // plugin route's request authenticated with.
+    const keyId =
+      resolved.authenticatedScope !== undefined &&
+      resolved.actor?.type === "apiKey"
+        ? resolved.actor.id
+        : undefined;
+    return runWithCallerScope(
+      resolved.authenticatedScope,
+      async () => {
+        const { workflowAskerOf } = await operations();
+        // The read checks are asked as the person resolved, whole (its claims, name and email with
+        // it), as the plugin's collection reads for them are; `auth` answers the permission checks.
+        return work(await workflowAskerOf(auth, keyId, resolved.user));
+      },
+      resolved.user?.id
+    );
+  });
 }
 
 /**

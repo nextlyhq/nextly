@@ -23,6 +23,7 @@ import {
 } from "../../auth/middleware";
 import { toNextlyAuthError } from "../../auth/middleware/to-nextly-error";
 import { beginSessionConsultation } from "../../auth/plugin-auth-api";
+import { readInThisContext } from "../../auth/read-in-this-context";
 import { signInForNavigation } from "../../auth/redirect/sign-in-for-navigation";
 import { actorFromAuthContext } from "../../auth/request-actor";
 import { getSession } from "../../auth/session/get-session";
@@ -1185,7 +1186,13 @@ export async function runPluginRoute(
             // recorded under the key that authenticated, not its owner. It
             // is not a `RequestCaller`, which would tell services a gate
             // already ran for the write and let them skip their own.
-            runWithRouteActor(auth.routeActor, () => run(req, ctx))
+            // An answer it goes on writing is written as this caller too.
+            runWithRouteActor(auth.routeActor, async () => {
+              const answer = await run(req, ctx);
+              return auth.authenticatedScope === undefined
+                ? answer
+                : readInThisContext(answer);
+            })
           )
         )
       )

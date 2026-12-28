@@ -16,6 +16,7 @@ import {
   registeredReadLanguagesFor,
   withRuleLanguage,
 } from "../../auth/access/rule-language";
+import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { canonicalJson } from "../../shared/lib/canonical-json";
 import {
   applyFieldReadAccess,
@@ -176,8 +177,21 @@ interface PersonRow {
   isActive: boolean | number | null;
 }
 
-/** Whether `person` can read every changed field of every part in full. */
-async function readsEveryChange(
+/**
+ * Whether `person` can read every changed field of every part in full. Asked
+ * apart from the request: it is this person who is judged, not its caller.
+ */
+function readsEveryChange(
+  adapter: DrizzleAdapter,
+  question: ApproversQuestion,
+  person: PersonRow
+): Promise<boolean> {
+  return runDetachedFromRequest(() =>
+    readsWithoutTheRequest(adapter, question, person)
+  );
+}
+
+async function readsWithoutTheRequest(
   adapter: DrizzleAdapter,
   question: ApproversQuestion,
   person: PersonRow
