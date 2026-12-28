@@ -1210,7 +1210,10 @@ describe("@nextly/adapter-mysql", () => {
       const notes = mysqlTable("notes", { id: int("id").primaryKey() });
       const first = defineRelations({ notes });
       const second = defineRelations({ notes });
-      type Handle = { query: Record<string, unknown>; $client: unknown };
+      type Handle = {
+        query: Record<string, unknown>;
+        $client: { config: unknown };
+      };
 
       await adapter.transaction(async tx => {
         const bare = tx.getDrizzle<Handle>();
@@ -1218,8 +1221,11 @@ describe("@nextly/adapter-mysql", () => {
 
         expect(relational.query.notes).toBeDefined();
         expect(bare.query?.notes).toBeUndefined();
-        // The transaction's own connection, which the bare instance is bound to too.
-        expect(relational.$client).toBe(mockConnection.connection);
+        // The transaction's own connection, which the bare instance is bound to
+        // too: a view of it, told by the settings object only it has.
+        expect(relational.$client.config).toBe(
+          mockConnection.connection.config
+        );
         expect(relational.$client).toBe(bare.$client);
 
         expect(tx.drizzleWithRelations(first)).toBe(relational);

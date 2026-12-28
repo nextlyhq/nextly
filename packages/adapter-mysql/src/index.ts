@@ -76,6 +76,8 @@ import {
 import {
   acceptsForShare,
   checkDialectVersion,
+  sharedLockClause,
+  type DialectVariant,
 } from "@nextlyhq/adapter-drizzle/version-check";
 import { and, eq, getColumns } from "drizzle-orm";
 import type { AnyRelations, Column, SQL } from "drizzle-orm";
@@ -99,6 +101,7 @@ import type {
 } from "mysql2/promise";
 
 import { probeExactCollation } from "./exact-collation";
+import { viewsInServersWords } from "./for-share";
 import { sweepIdleConnections, type SweepablePool } from "./idle-sweep";
 import { boundPoolWait, type QueueingPool } from "./pool-wait";
 import { vercelPoolView } from "./vercel-pool";
@@ -477,6 +480,18 @@ export class MySqlAdapter extends DrizzleAdapter {
    * string at connect. Undefined until then, which callers treat as not known.
    */
   private sharedRowLock: boolean | undefined;
+
+  /**
+   * Which MySQL-compatible server this is, null for MySQL itself, read from
+   * its version string at connect: how a shared lock is asked for depends on
+   * it (`sharedLockClause`). Undefined until then.
+   */
+  private variant: DialectVariant | null | undefined;
+
+  /** The driver's pools and connections, asking for a shared row lock in this server's words. */
+  private readonly inServersWords = viewsInServersWords(() =>
+    sharedLockClause(this.variant)
+  );
   private functionalIndexes: boolean | undefined;
   private enforcesCheckConstraints: boolean | undefined;
   private serverVersion: string | undefined;
@@ -571,7 +586,9 @@ export class MySqlAdapter extends DrizzleAdapter {
         this.config.logger
       );
       // Cast to our Pool interface - mysql2's mixin types don't resolve properly
-      this.pool = pool as unknown as Pool;
+      // Everything is sent through this view of it, which asks for a shared row
+      // lock in this server's words (`for-share`).
+      this.pool = this.inServersWords(pool) as unknown as Pool;
 
       // Verify connection with smoke test, then check dialect version.
       // Why: F17 hard-fails at connect on real MySQL <8.0 (no variant
@@ -595,6 +612,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         // MariaDB and TiDB connect through this adapter too, and reject
         // `FOR SHARE`; the capability tells callers which lock they can take.
         this.sharedRowLock = acceptsForShare(variant);
+        this.variant = variant;
         // Whether a unique index may key on an expression, which per-language uniqueness of a
         // translated value does.
         this.functionalIndexes = functionalIndexes;
@@ -902,8 +920,10 @@ export class MySqlAdapter extends DrizzleAdapter {
   ): Promise<T> {
     let connection: OwnConnection;
     try {
-      // mysql2's connection already satisfies `OwnConnection`, so it is assigned as it comes.
-      connection = await mysql.createConnection(this.buildConnectionConfig());
+      // mysql2's connection already satisfies `OwnConnection`. Viewed as the pool is.
+      connection = this.inServersWords(
+        await mysql.createConnection(this.buildConnectionConfig())
+      );
     } catch (error) {
       throw this.classifyError(error);
     }
