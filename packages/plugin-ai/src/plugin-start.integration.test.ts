@@ -225,7 +225,7 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
-      "starts with its three pages in Settings' AI group, beside core's own page there",
+      "declares its three pages for Settings' AI group, and the site starts with them",
       async () => {
         const server = await startStubModelServer({ alt: "unused" });
         const plugin = ai(oneStubProvider(server.baseURL));

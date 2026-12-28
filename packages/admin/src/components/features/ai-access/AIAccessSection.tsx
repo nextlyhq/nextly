@@ -111,19 +111,28 @@ function LevelShown({ level }: { level: AIAccessLevel }): JSX.Element {
   );
 }
 
+/** Whether the server itself turned the change down, rather than its answer being lost. */
+const wasRefused = (error: Error): boolean =>
+  isApiError(error) && error.status < 500;
+
 /**
- * Why the last change was not made. The setting has been read again by then,
- * so a level other than the one it was changed from is somebody else's change,
- * said as such beside the level now shown.
+ * What became of the last change. The setting has been read again by then, so
+ * a level other than the one it was changed from means a change was made:
+ * somebody else's where the server says so, and either theirs or this one
+ * where its answer was lost, so the page names the level and claims neither.
  */
 function refusalOf(
   error: Error,
   from: AIAccessLevel,
   level: AIAccessLevel
 ): string {
-  return isApiError(error) && error.status === 409 && level !== from
-    ? AI_ACCESS_WORDS.overtaken(level)
-    : `${AI_ACCESS_WORDS.notSaved} ${apiErrorMessage(error, "Try again in a moment.")}`;
+  if (level !== from) {
+    if (!wasRefused(error)) return AI_ACCESS_WORDS.unconfirmed(level);
+    if (isApiError(error) && error.status === 409) {
+      return AI_ACCESS_WORDS.overtaken(level);
+    }
+  }
+  return `${AI_ACCESS_WORDS.notSaved} ${apiErrorMessage(error, "Try again in a moment.")}`;
 }
 
 /** The levels, saved as they are chosen, and what a refused change says. */
@@ -135,22 +144,24 @@ function LevelControl({
   labelledBy: string;
 }): JSX.Element {
   const change = useChangeAIAccess();
-  const [asksForFull, setAsksForFull] = useState(false);
+  // The level Full was chosen at, while it is asked about. The level may be
+  // read again behind the question, and the answer is about this one.
+  const [fullFrom, setFullFrom] = useState<AIAccessLevel | null>(null);
   // Held from the choice itself: the mutation says it is pending only on the
   // next render, by when a second click could have sent a second change.
   const saving = useRef(false);
   const full = useRef<HTMLButtonElement>(null);
   const errorId = useId();
 
-  function save(to: AIAccessLevel): void {
+  function save(from: AIAccessLevel, to: AIAccessLevel): void {
     if (saving.current) return;
     saving.current = true;
     change.mutate(
-      { from: level, to },
+      { from, to },
       {
         onSuccess: () =>
           toast.success(AI_ACCESS_WORDS.saved(to), {
-            description: AI_ACCESS_WORDS.savedMore(level),
+            description: AI_ACCESS_WORDS.savedMore(from),
           }),
         onSettled: () => {
           saving.current = false;
@@ -161,8 +172,8 @@ function LevelControl({
 
   function choose(to: AIAccessLevel): void {
     if (saving.current || to === level) return;
-    if (to === "full") setAsksForFull(true);
-    else save(to);
+    if (to === "full") setFullFrom(level);
+    else save(level, to);
   }
 
   return (
@@ -181,13 +192,13 @@ function LevelControl({
           {refusalOf(change.error, change.variables.from, level)}
         </p>
       ) : null}
-      {asksForFull ? (
+      {fullFrom !== null ? (
         <FullAccessDialog
           onConfirm={() => {
-            setAsksForFull(false);
-            save("full");
+            setFullFrom(null);
+            save(fullFrom, "full");
           }}
-          onClose={() => setAsksForFull(false)}
+          onClose={() => setFullFrom(null)}
           returnFocus={() => full.current?.focus()}
         />
       ) : null}

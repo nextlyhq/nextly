@@ -57,6 +57,9 @@ export function useChangeAIAccess(): UseMutationResult<
     onSuccess: async view => {
       // A read sent before the change would put the old level back over it.
       await queryClient.cancelQueries({ queryKey });
+      // Only where the page is still open: written after it was left, the
+      // answer would start a kept copy, which the next visit shows as in force.
+      if (queryClient.getQueryCache().find({ queryKey }) === undefined) return;
       queryClient.setQueryData<AIAccessView>(queryKey, view);
     },
     onError: () => queryClient.invalidateQueries({ queryKey }),

@@ -39,6 +39,8 @@ export const AI_ACCESS_WORDS = {
   notSaved: "Not saved.",
   overtaken: (now: AIAccessLevel) =>
     `Not saved: somebody else set AI access to ${nameOf(now)} meanwhile. Choose again if you still want to change it.`,
+  unconfirmed: (now: AIAccessLevel) =>
+    `Your change could not be confirmed. AI access is now ${nameOf(now)}.`,
   fullTitle: "Set AI access to Full?",
   fullBody:
     "Agents can then do what their person can, such as deleting into the trash and changing many entries at once. Publishing, permanent deletes, changes to people, roles and keys, and sending data out or changing security settings still wait for that person's approval. Every owner gets an email.",

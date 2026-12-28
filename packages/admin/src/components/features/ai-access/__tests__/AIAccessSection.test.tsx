@@ -8,6 +8,7 @@
  */
 import {
   act,
+  createTestQueryClient,
   fireEvent,
   render,
   screen,
@@ -226,6 +227,28 @@ describe("choosing Full", () => {
     expect(change).not.toHaveBeenCalled();
   });
 
+  it("is saved from the level it was asked about, though another is read meanwhile", async () => {
+    read.mockResolvedValueOnce(at("off")).mockResolvedValue(at("read-only"));
+    change.mockRejectedValue(
+      refusal(409, "AI access was changed to Read only by someone else.")
+    );
+    const queryClient = createTestQueryClient();
+    render(<AIAccessSection />, { queryClient });
+    await screen.findByRole("radiogroup");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(radio("Full"));
+    // Read again behind the question, as a reconnect does.
+    await act(() => queryClient.invalidateQueries());
+    expect(read).toHaveBeenCalledTimes(2);
+
+    await wait();
+    fireEvent.click(confirm());
+    await waitFor(() => expect(change).toHaveBeenCalledTimes(1));
+    expect(change.mock.calls[0]?.[0]).toEqual({ from: "off", to: "full" });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(AI_ACCESS_WORDS.overtaken("read-only"));
+  });
+
   it("opens on Cancel, so a key pressed again leaves the level as it was, focus back on Full", async () => {
     const user = userEvent.setup();
     await manageAt("off");
@@ -271,6 +294,80 @@ describe("a change that was not made", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe("Not saved. You can't do that.");
     expect(chosen()).toEqual(["Off"]);
+  });
+
+  it("says a refusal as one, though the level was changed meanwhile", async () => {
+    read.mockResolvedValueOnce(at("off")).mockResolvedValue(at("read-only"));
+    change.mockRejectedValue(refusal(403, "You can't do that."));
+    render(<AIAccessSection />);
+    await screen.findByRole("radiogroup");
+    fireEvent.click(radio("Drafts"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Not saved. You can't do that.");
+    expect(chosen()).toEqual(["Read only"]);
+  });
+});
+
+describe("a change whose answer was lost", () => {
+  it.each([
+    ["the network", () => new TypeError("Failed to fetch")],
+    ["a server error", () => refusal(502, "Bad gateway")],
+  ])(
+    "names the level in force and never says it was not saved: %s",
+    async (_, lost) => {
+      read.mockResolvedValueOnce(at("off")).mockResolvedValue(at("drafts"));
+      change.mockRejectedValue(lost());
+      render(<AIAccessSection />);
+      await screen.findByRole("radiogroup");
+      fireEvent.click(radio("Drafts"));
+
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(
+        "Your change could not be confirmed. AI access is now Drafts."
+      );
+      expect(chosen()).toEqual(["Drafts"]);
+    }
+  );
+
+  it("says it was not saved when the level is still the one before", async () => {
+    await manageAt("off");
+    change.mockRejectedValue(new TypeError("Failed to fetch"));
+    fireEvent.click(radio("Drafts"));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain(AI_ACCESS_WORDS.notSaved);
+    expect(chosen()).toEqual(["Off"]);
+  });
+});
+
+describe("leaving while a change is being saved", () => {
+  it("reads the level again on the next visit", async () => {
+    // Fresh for five minutes, as the admin's own client keeps a read.
+    const queryClient = createTestQueryClient();
+    queryClient.setDefaultOptions({ queries: { staleTime: 300_000 } });
+    read.mockResolvedValue(at("off"));
+    let answer: (view: unknown) => void = () => undefined;
+    change.mockReturnValue(
+      new Promise(resolve => {
+        answer = resolve;
+      })
+    );
+    const visit = render(<AIAccessSection />, { queryClient });
+    await screen.findByRole("radiogroup");
+    fireEvent.click(radio("Drafts"));
+    await waitFor(() => expect(change).toHaveBeenCalled());
+    visit.unmount();
+    await waitFor(() =>
+      expect(queryClient.getQueryCache().getAll()).toHaveLength(0)
+    );
+    await act(async () => answer(at("drafts")));
+
+    // Somebody else's change since.
+    read.mockResolvedValue(at("read-only"));
+    render(<AIAccessSection />, { queryClient });
+    await screen.findByRole("radiogroup");
+    expect(chosen()).toEqual(["Read only"]);
   });
 });
 
