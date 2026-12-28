@@ -202,13 +202,13 @@ for (const dialect of getConfiguredTestDialects()) {
     let editor: { headers: Headers; id: string };
     /** A person who may read settings and nothing of AI access. */
     let settingsReader: { headers: Headers; id: string };
-    /** A person whose custom role, Customer, holds no permission at all. */
+    /** A person whose custom role, Customer, may read media and no more. */
     let customer: { headers: Headers; id: string; roleId: string };
     /** An account that holds no role. */
     let roleless: { headers: Headers; id: string };
     /** A role-based key whose role holds Manage AI access. */
     let stewardKey: string;
-    /** A role-based key whose role holds no permission. */
+    /** A role-based key of the Customer role. */
     let customerKey: string;
     /** The owner's full-access key. */
     let ownerKey: string;
@@ -417,7 +417,11 @@ for (const dialect of getConfiguredTestDialects()) {
         String(readerRole.item.id)
       );
       const customerRole = await t.nextly.roles.create({
-        data: { name: "Customer", slug: "customer", permissionIds: [] },
+        data: {
+          name: "Customer",
+          slug: "customer",
+          permissionIds: await permissionIds(["read-media"]),
+        },
       });
       const customerRoleId = String(customerRole.item.id);
       customer = {
@@ -500,7 +504,7 @@ for (const dialect of getConfiguredTestDialects()) {
       ["the Admin preset role", () => admin.headers],
       ["the Editor preset role", () => editor.headers],
       ["a role that may only read settings", () => settingsReader.headers],
-      ["a custom role, Customer, with no permission", () => customer.headers],
+      ["a custom role, Customer", () => customer.headers],
     ])(
       "answers a person with %s the level and whether AI is turned off, and nothing more",
       async (_name, headers) => {
