@@ -10,7 +10,9 @@
  * same reads wait for the one connection the transaction holds wherever the
  * pool has only one (PostgreSQL or MySQL sized to one), and the save stalls
  * until a timeout; on a larger pool it saves all the same. So the test watches
- * where each read is asked, not only whether the save completes.
+ * where each read is asked, not only whether the save completes: whether a
+ * transaction is open in the read's own flow as it is made, wherever in the
+ * write that transaction was opened.
  *
  * What the discovery finds is what the write takes, and no more: a field
  * cleared inside an instance the update keeps is found as the top-level clear
@@ -78,7 +80,7 @@ describe.each(getConfiguredTestDialects())(
   (dialect: TestDialect) => {
     let t: TestNextly;
     let trusted: Nextly;
-    /** Each read of stored instances asked on the pool, and whether a transaction's save was running. */
+    /** Each read of stored instances asked on the pool, and whether a transaction was open in its flow. */
     let poolReads: { method: string; inside: boolean }[] = [];
 
     beforeAll(async () => {
@@ -124,20 +126,29 @@ describe.each(getConfiguredTestDialects())(
       poolReads = [];
     });
 
-    /** Watches the pooled reads of stored instances, and the save run on a transaction. */
+    /**
+     * Watches the pooled reads of stored instances, each with whether a
+     * transaction is open in its flow as it is made: the adapter's own
+     * answer, so a read moved anywhere inside the transaction's callback is
+     * seen there, before any field-group save starts.
+     */
     function watch(): void {
       const proto = FieldGroupMutationService.prototype as unknown as Record<
         string,
         Method
       >;
-      let inside = false;
       const record = (method: string, pooled: (args: unknown[]) => boolean) => {
         const original = proto[method];
         vi.spyOn(proto, method).mockImplementation(function (
           this: unknown,
           ...args: unknown[]
         ) {
-          if (pooled(args)) poolReads.push({ method, inside });
+          if (pooled(args)) {
+            poolReads.push({
+              method,
+              inside: t.adapter.transactionOpenInFlow(),
+            });
+          }
           return original.apply(this, args);
         });
       };
@@ -145,17 +156,6 @@ describe.each(getConfiguredTestDialects())(
       record("instancesHeldBy", args => args[2] === undefined);
       // A list's or a zone's discovery reads its stored rows, always pooled.
       record("getExistingInstances", () => true);
-      const save = proto.saveComponentDataInTransaction;
-      vi.spyOn(proto, "saveComponentDataInTransaction").mockImplementation(
-        async function (this: unknown, ...args: unknown[]) {
-          inside = true;
-          try {
-            return await save.apply(this, args);
-          } finally {
-            inside = false;
-          }
-        }
-      );
     }
 
     async function stored(): Promise<string> {
