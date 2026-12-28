@@ -207,6 +207,44 @@ function comparePlaces(a: ReleasePlace, b: ReleasePlace): number {
   );
 }
 
+/** A member by the order's own values: when it was added, then its id. */
+interface MemberCursor {
+  createdAt: Date;
+  id: string;
+}
+
+/**
+ * Where a release's members are read from: past a member by its values, with
+ * no place counted; or past the first `skip` members, counted from there; or,
+ * with no start inside this release, from its first member, counted from 0.
+ */
+function windowStart(start: ScheduledPosition | undefined): {
+  after?: MemberCursor;
+  ordinal?: number;
+} {
+  if (start === undefined) return { ordinal: 0 };
+  if ("member" in start) {
+    return { after: { createdAt: new Date(start.added), id: start.member } };
+  }
+  return { ordinal: start.skip };
+}
+
+/**
+ * A window's members with their release, each with its place among the
+ * release's members where the walk counted to them (`from` the first's).
+ */
+function numbered(
+  release: ReleaseRow,
+  members: readonly ReleaseMemberRow[],
+  from: number | undefined
+): Scheduled[] {
+  return members.map((member, index) =>
+    from === undefined
+      ? { release, member }
+      : { release, member, ordinal: from + index }
+  );
+}
+
 /**
  * One release's members in the order they were added, {@link MEMBER_WINDOW}
  * at a time, from `start` when the walk resumes inside this release: past a
@@ -218,31 +256,19 @@ async function* releaseWindows(
   release: ReleaseRow,
   start: ScheduledPosition | undefined
 ): AsyncGenerator<Scheduled[]> {
-  let after =
-    start !== undefined && "member" in start
-      ? { createdAt: new Date(start.added), id: start.member }
-      : undefined;
-  let ordinal: number | undefined =
-    after !== undefined
-      ? undefined
-      : start !== undefined && "skip" in start
-        ? start.skip
-        : 0;
+  const begin = windowStart(start);
+  // The first window starts past a member or past `skip` of them; each later
+  // one past the last member of the window before.
+  let after = begin.after;
+  let ordinal = begin.ordinal;
   const offset = ordinal ?? 0;
-  for (let first = true; ; first = false) {
+  for (;;) {
     const window = await repository.listMembersWindow(release.id, {
-      ...(after !== undefined ? { after } : first ? { offset } : {}),
+      ...(after !== undefined ? { after } : { offset }),
       limit: MEMBER_WINDOW,
     });
-    const scheduled: Scheduled[] = [];
-    for (const member of window) {
-      scheduled.push(
-        ordinal === undefined
-          ? { release, member }
-          : { release, member, ordinal: ordinal++ }
-      );
-    }
-    if (scheduled.length > 0) yield scheduled;
+    if (window.length > 0) yield numbered(release, window, ordinal);
+    if (ordinal !== undefined) ordinal += window.length;
     const last = window[window.length - 1];
     if (window.length < MEMBER_WINDOW || last === undefined) return;
     after = { createdAt: last.createdAt, id: last.id };
@@ -264,11 +290,36 @@ async function* scheduledWindows(
   reach: Reach
 ): AsyncGenerator<Scheduled[]> {
   const repository = releases();
+  let visited = 0;
+  for await (const release of scheduledReleases(repository, after, reach)) {
+    const order =
+      after === undefined ? 1 : comparePlaces(placeOf(release), after);
+    if (order < 0) continue;
+    if (visited >= MAX_RELEASES_READ) {
+      reach.exhausted = true;
+      return;
+    }
+    visited += 1;
+    reach.lastRelease = release;
+    yield* releaseWindows(repository, release, order === 0 ? after : undefined);
+  }
+}
+
+/**
+ * The scheduled releases, soonest first, from `after`'s scheduled instant on,
+ * {@link RELEASES_PER_RUN} a read and at most {@link MAX_RELEASE_RUNS} reads;
+ * `reach` says when the reads ran out before the releases did. A run is read
+ * only once the one before has been walked.
+ */
+async function* scheduledReleases(
+  repository: ReleasesRepository,
+  after: ScheduledPosition | undefined,
+  reach: Reach
+): AsyncGenerator<ReleaseRow> {
   const from =
     after === undefined || after.at === null
       ? {}
       : { scheduledAfter: new Date(after.at) };
-  let visited = 0;
   for (let run = 0; run < MAX_RELEASE_RUNS; run++) {
     const batch = await repository.findReleases({
       state: "scheduled",
@@ -277,23 +328,7 @@ async function* scheduledWindows(
       limit: RELEASES_PER_RUN,
       offset: run * RELEASES_PER_RUN,
     });
-    if (batch.length === 0) return;
-    for (const release of batch) {
-      const order =
-        after === undefined ? 1 : comparePlaces(placeOf(release), after);
-      if (order < 0) continue;
-      if (visited >= MAX_RELEASES_READ) {
-        reach.exhausted = true;
-        return;
-      }
-      visited += 1;
-      reach.lastRelease = release;
-      yield* releaseWindows(
-        repository,
-        release,
-        order === 0 ? after : undefined
-      );
-    }
+    yield* batch;
     if (batch.length < RELEASES_PER_RUN) return;
   }
   reach.exhausted = true;
@@ -333,6 +368,74 @@ function rowOf(
 }
 
 /**
+ * Whether the walk lists a member: one of a type the reader's menu draws, in
+ * a language the site configures. A member in a language the site removed is
+ * never read: a read in it falls back to the default language, which cannot
+ * answer for the translation it schedules. The languages are read once, for
+ * the whole walk.
+ */
+function listedFor(types: ViewTypes): (member: ReleaseMemberRow) => boolean {
+  const collections = new Set(types.collections);
+  const singles = new Set(types.singles);
+  const locales = configuredLocales();
+  return member =>
+    inConfiguredLanguage(member.locale, locales) &&
+    (member.scopeKind === "single" ? singles : collections).has(
+      member.scopeSlug
+    );
+}
+
+/**
+ * Each of a window's members' heading as the reader reads it, in one read:
+ * none for a member the walk does not list or the reader may not open.
+ */
+async function windowHeadings(
+  window: readonly Scheduled[],
+  listed: (member: ReleaseMemberRow) => boolean,
+  caller: ReadCaller
+): Promise<
+  (each: Scheduled) => { title: string; status?: string } | undefined
+> {
+  const shown = window.filter(each => listed(each.member));
+  const headings = await readableHeadings(
+    shown.map(each => refOf(each.member)),
+    caller,
+    bootedHeadingRegistries()
+  );
+  return each =>
+    listed(each.member)
+      ? headings.get(headingKey(refOf(each.member)))
+      : undefined;
+}
+
+/** The last member a walk read, and whether the reader was shown it. */
+interface LastRead {
+  each: Scheduled;
+  shown: boolean;
+}
+
+/**
+ * How a walk that read every window it was handed ends: at the end where the
+ * releases ended; otherwise a bound stopped them, and the next page starts
+ * past the last member read when it was in the last release read into, or
+ * else at that release, which held none.
+ */
+async function walkEnded(
+  found: Pick<Walk, "rows" | "positions">,
+  last: LastRead | undefined,
+  reach: Reach
+): Promise<Walk> {
+  if (!reach.exhausted) return { ...found, end: true };
+  const resume =
+    last !== undefined && last.each.release.id === reach.lastRelease?.id
+      ? await resumeAt(last)
+      : reach.lastRelease === undefined
+        ? undefined
+        : { ...placeOf(reach.lastRelease), skip: 0 };
+  return { ...found, end: false, ...(resume ? { resume } : {}) };
+}
+
+/**
  * Walk the scheduled members after `after` until `want` rows the reader may
  * read are in hand, or {@link SCHEDULED_SCAN} members, or
  * {@link MAX_RELEASES_READ} releases, were read.
@@ -343,35 +446,18 @@ async function walkScheduled(
   after: ScheduledPosition | undefined,
   want: number
 ): Promise<Walk> {
-  const collections = new Set(types.collections);
-  const singles = new Set(types.singles);
-  // A member in a language the site removed is never read: a read in it
-  // falls back to the default language, which cannot answer for the
-  // translation it schedules. Read once for the whole walk.
-  const locales = configuredLocales();
-  const listed = (member: ReleaseMemberRow) =>
-    inConfiguredLanguage(member.locale, locales) &&
-    (member.scopeKind === "single"
-      ? singles.has(member.scopeSlug)
-      : collections.has(member.scopeSlug));
+  const listed = listedFor(types);
   const rows: ContentViewRow[] = [];
   const positions: MemberPosition[] = [];
   let read = 0;
-  let last: { each: Scheduled; shown: boolean } | undefined;
+  let last: LastRead | undefined;
   const reach: Reach = { exhausted: false };
   for await (const window of scheduledWindows(after, reach)) {
     const taken = window.slice(0, SCHEDULED_SCAN - read);
-    const shown = taken.filter(each => listed(each.member));
-    const headings = await readableHeadings(
-      shown.map(each => refOf(each.member)),
-      caller,
-      bootedHeadingRegistries()
-    );
+    const headingOf = await windowHeadings(taken, listed, caller);
     for (const each of taken) {
       read += 1;
-      const heading = listed(each.member)
-        ? headings.get(headingKey(refOf(each.member)))
-        : undefined;
+      const heading = headingOf(each);
       last = { each, shown: heading !== undefined };
       if (heading !== undefined) {
         rows.push(rowOf(each, heading));
@@ -383,17 +469,7 @@ async function walkScheduled(
       return { rows, positions, end: false, resume: await resumeAt(last) };
     }
   }
-  if (!reach.exhausted) return { rows, positions, end: true };
-  // A bound stopped the releases before they ended: not the end. Past the
-  // last member read when it was in the last release read into; otherwise
-  // that release held none, and the next page starts at it.
-  const resume =
-    last !== undefined && last.each.release.id === reach.lastRelease?.id
-      ? await resumeAt(last)
-      : reach.lastRelease === undefined
-        ? undefined
-        : { ...placeOf(reach.lastRelease), skip: 0 };
-  return { rows, positions, end: false, ...(resume ? { resume } : {}) };
+  return walkEnded({ rows, positions }, last, reach);
 }
 
 /**
@@ -403,10 +479,7 @@ async function walkScheduled(
  * Releases page shows every reader of releases. So a position never carries
  * anything of a member the reader may not open.
  */
-async function resumeAt(last: {
-  each: Scheduled;
-  shown: boolean;
-}): Promise<ScheduledPosition> {
+async function resumeAt(last: LastRead): Promise<ScheduledPosition> {
   const { release, member, ordinal } = last.each;
   if (last.shown) return positionOf(last.each);
   const skip =

@@ -904,6 +904,31 @@ function documentKeyOf(row: Record<string, unknown>): string {
   ]);
 }
 
+/** What a read of recent edits found, its last row read kept only where there is one. */
+function editsReadOf(
+  saves: Record<string, unknown>[],
+  end: boolean,
+  lastRead: Record<string, unknown> | undefined
+): EditsRead {
+  return { saves, end, ...(lastRead ? { lastRead } : {}) };
+}
+
+/**
+ * The documents a later page's walk met, each marked `seen` so a later walk
+ * passes it over, kept where it was not shown on an earlier page.
+ */
+function settle(
+  met: readonly Record<string, unknown>[],
+  shownAbove: ReadonlySet<string>,
+  seen: Set<string>
+): Record<string, unknown>[] {
+  return met.filter(row => {
+    const key = documentKeyOf(row);
+    seen.add(key);
+    return !shownAbove.has(key);
+  });
+}
+
 /**
  * A recent-edits position as a caller hands it back, parsed as the feed
  * parses its own: an instant and an id, nothing else believed.
@@ -1683,11 +1708,11 @@ export class ActivityLogService extends BaseService {
       options.caller,
       rows => latestSaves(rows, options.statusChanges).length > limit
     );
-    return {
-      saves: latestSaves(visible.rows, options.statusChanges),
-      end: visible.end,
-      ...(visible.lastRead ? { lastRead: visible.lastRead } : {}),
-    };
+    return editsReadOf(
+      latestSaves(visible.rows, options.statusChanges),
+      visible.end,
+      visible.lastRead
+    );
   }
 
   /**
@@ -1725,19 +1750,15 @@ export class ActivityLogService extends BaseService {
       lastRead = visible.lastRead ?? lastRead;
       const met = unseen(visible.rows);
       const shownAbove = await this.savedAtOrAbove(met, before, where, options);
-      for (const row of met) {
-        const key = documentKeyOf(row);
-        seen.add(key);
-        if (!shownAbove.has(key)) saves.push(row);
-      }
+      saves.push(...settle(met, shownAbove, seen));
       if (saves.length > limit || visible.end) {
-        return { saves, end: visible.end, ...(lastRead ? { lastRead } : {}) };
+        return editsReadOf(saves, visible.end, lastRead);
       }
       const after = cursorOf(visible.lastRead);
       if (!after) break;
       start = after;
     }
-    return { saves, end: false, ...(lastRead ? { lastRead } : {}) };
+    return editsReadOf(saves, false, lastRead);
   }
 
   /**
