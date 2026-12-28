@@ -174,6 +174,33 @@ function pageProblem(
   );
 }
 
+/** Refuses a page of `plugin`'s at an address core holds, or `owner` hosts already. */
+function refuseTakenAddress(
+  address: string,
+  plugin: string,
+  owner: string | undefined
+): void {
+  if (CORE_PAGES_IN_SHARED_GROUPS.includes(address)) {
+    throw resolutionError(
+      "settings-page-address-taken",
+      `Plugin "${plugin}" hosts a settings page at ${address}, which is one ` +
+        `of the admin's own. Give it another path.`,
+      { plugin, address }
+    );
+  }
+  if (owner === undefined) return;
+  // Both names: neither plugin's author can see the other's declaration, and
+  // the one refused may be the one installed first.
+  throw resolutionError(
+    "settings-page-address-taken",
+    owner === plugin
+      ? `Plugin "${owner}" hosts two settings pages at ${address}.`
+      : `Plugins "${owner}" and "${plugin}" both host a settings page at ` +
+          `${address}. Give one of them another path.`,
+    { plugin, other: owner, address }
+  );
+}
+
 export function validatePluginSettingsPages(
   plugins: readonly PluginDefinition[]
 ): void {
@@ -194,27 +221,7 @@ export function validatePluginSettingsPages(
         );
       }
       const address = pluginSettingsPageAddress(page.group, page.path);
-      if (CORE_PAGES_IN_SHARED_GROUPS.includes(address)) {
-        throw resolutionError(
-          "settings-page-address-taken",
-          `Plugin "${plugin.name}" hosts a settings page at ${address}, which ` +
-            `is one of the admin's own. Give it another path.`,
-          { plugin: plugin.name, address }
-        );
-      }
-      const owner = owners.get(address);
-      if (owner !== undefined) {
-        // Both names: neither plugin's author can see the other's
-        // declaration, and the one refused may be the one installed first.
-        throw resolutionError(
-          "settings-page-address-taken",
-          owner === plugin.name
-            ? `Plugin "${owner}" hosts two settings pages at ${address}.`
-            : `Plugins "${owner}" and "${plugin.name}" both host a settings ` +
-                `page at ${address}. Give one of them another path.`,
-          { plugin: plugin.name, other: owner, address }
-        );
-      }
+      refuseTakenAddress(address, plugin.name, owners.get(address));
       owners.set(address, plugin.name);
     }
   }
