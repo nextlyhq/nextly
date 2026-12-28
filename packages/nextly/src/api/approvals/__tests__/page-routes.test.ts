@@ -226,6 +226,13 @@ function handlers(
     load: () =>
       Promise.resolve({
         runs: () => Promise.resolve(run),
+        // Judged as the site's door judges a run: Ada's rule on `own` answers a
+        // write with a filter, which the permission alone does not show.
+        mayPerform: () => (action, slug) =>
+          Promise.resolve(
+            slug !== "own" &&
+              (held === "everything" || held.includes(`${action}-${slug}`))
+          ),
         holds: () => permission =>
           Promise.resolve(held === "everything" || held.includes(permission)),
         aiAccess: async () =>
@@ -506,6 +513,11 @@ describe("an approval of a run judged on the collection or Single it names", () 
       [{ collection: "posts" }, { single: "site-settings" }],
       ["publish-posts"],
     ],
+    [
+      "who holds it on a collection whose rule refuses the run",
+      [{ collection: "own" }],
+      ["publish-own"],
+    ],
     ["of an item that names neither", [{}], "everything"],
     [
       "of an item that names both",
@@ -563,8 +575,12 @@ describe("an approval of a run judged on the collection or Single it names", () 
  * no name in it and would say the person lost a permission they hold.
  */
 describe("an approval of a request that has ended", () => {
-  const ended = (operation: string, input: ApprovalItem["input"]) =>
-    row("ran", {
+  const ended = (
+    operation: string,
+    input: ApprovalItem["input"],
+    state: "ran" | "failed" = "ran"
+  ) =>
+    row(state, {
       items: [
         {
           ...item,
@@ -591,11 +607,25 @@ describe("an approval of a request that has ended", () => {
       expect(answer.status).toBe(409);
       expect(answer.body.error).toMatchObject({
         code: "CONFLICT",
-        message: "This approval request is ran, so it can't be approved.",
+        message:
+          "This approval request has already run, so it can't be approved.",
       });
       expect(decided).not.toHaveBeenCalled();
     }
   );
+
+  it("answers that one failed", async () => {
+    vi.spyOn(requests, "peek").mockResolvedValue(
+      ended(publishNamed.id, null, "failed")
+    );
+
+    const answer = await decide(handlers({ held: "everything" }), true);
+
+    expect(answer.status).toBe(409);
+    expect(answer.body.error).toMatchObject({
+      message: "This approval request has failed, so it can't be approved.",
+    });
+  });
 });
 
 /**

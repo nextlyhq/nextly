@@ -24,7 +24,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 import { recordStatements } from "../../__tests__/helpers/record-statements";
-import { siteActorFor } from "../../api/command-door/site-actor";
+import {
+  personHolds,
+  personMayPerform,
+  siteActorFor,
+} from "../../api/command-door/site-actor";
 import { requireApiKeyAuth } from "../../auth/middleware";
 import {
   account,
@@ -123,7 +127,7 @@ const list = readOperation({
   output: z.object({ items: z.array(z.unknown()), total: z.number() }),
   examples: [{ summary: "The posts", input: { collection: POSTS } }],
   permission: { kind: "entity", action: "read", reason: REASON },
-  plan: undefined,
+  plan: vi.fn(() => Promise.resolve({ steps: [], triggers: [], target: {} })),
   run: vi.fn(async (context: OperationRunContext, input: unknown) => {
     const { collection = "" } = input as z.output<typeof NAMES>;
     const found = await nextlyOf(context).find({ collection });
@@ -541,6 +545,15 @@ describe.each(getConfiguredTestDialects())(
         });
       });
 
+      it("tells the approval page of a person what a run of theirs is told", async () => {
+        const may = personMayPerform("ed");
+        expect(await may("read", OWN)).toBe(true);
+        expect(await may("update", OWN)).toBe(false);
+        expect(await may("read", SEALED)).toBe(false);
+        // The permission alone, which reads a write's filter as held.
+        expect(await personHolds("ed")(`update-${OWN}`)).toBe(true);
+      });
+
       it("gives a key the entries its owner's rule matches, and no other", async () => {
         const key = await edsKey("reads-own", [["read", OWN]]);
         expect(await ask(key, OWN)).toMatchObject({
@@ -579,6 +592,55 @@ describe.each(getConfiguredTestDialects())(
         expect(refusalOf(await ask(key, POSTS))).toMatchObject({
           code: "ACTING_PERSON_NOT_PERMITTED",
           exitCode: 2,
+        });
+      });
+
+      it("refuses a super-admin's full-access key a collection closed to them, before the operation's code", async () => {
+        const key = await keyOf("ada", {
+          name: "everything-but-closed",
+          tokenType: "full-access",
+        });
+        vi.mocked(list.plan!).mockClear();
+        vi.mocked(list.run).mockClear();
+        await oneRefusal([CLOSED_IN_CODE, CLOSED_IN_ADMIN], slug =>
+          ask(key, slug)
+        );
+        expect(list.plan).not.toHaveBeenCalled();
+        expect(list.run).not.toHaveBeenCalled();
+        // The control: the same key on a collection closed to no one.
+        expect(await ask(key, BUILT)).toMatchObject({ status: "done" });
+        expect(list.plan).toHaveBeenCalledTimes(1);
+      });
+
+      it("refuses a key what the collection's own rule refuses, before the operation's code", async () => {
+        const key = await edsKey("reads-sealed", [["read", SEALED]]);
+        vi.mocked(list.plan!).mockClear();
+        vi.mocked(list.run).mockClear();
+        expect(refusalOf(await ask(key, SEALED))).toMatchObject({
+          status: "refused",
+          exitCode: 2,
+          code: "ACTING_PERSON_NOT_PERMITTED",
+          what: `Ed's API key may not run \`nextly content list\` here: it needs \`read-${SEALED}\`. Nothing was changed.`,
+        });
+        expect(list.plan).not.toHaveBeenCalled();
+        expect(list.run).not.toHaveBeenCalled();
+      });
+
+      it("refuses a key a write its owner's rule answers with a filter", async () => {
+        const key = await edsKey("updates-own", [["update", OWN]]);
+        expect(
+          refusalOf(
+            await run(
+              update.id,
+              { collection: OWN },
+              key.caller,
+              "site",
+              key.site
+            )
+          )
+        ).toMatchObject({
+          exitCode: 2,
+          code: "ACTING_PERSON_NOT_PERMITTED",
         });
       });
 
