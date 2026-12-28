@@ -22,6 +22,7 @@ import { isSanitizedFieldType } from "../handlers/prepare-submission";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
 import { pickLimitsOf, pickRuleWords } from "../utils/choice-limits";
+import { namesRead } from "../utils/evaluate-conditions";
 import {
   OTHER_ANSWER_LIMIT,
   OTHER_VALUE,
@@ -516,17 +517,9 @@ export function answerTypesOf(
   if (!conditional(field as unknown as Record<string, unknown>)) {
     return undefined;
   }
-  // A condition may read into an answer by a path (`privacy.agreed`), which
-  // the server follows from the field its first part names
-  // (`getNestedValue`).
-  const names = new Set([
-    field.name,
-    ...(field.conditionalLogic?.conditions ?? []).flatMap(each =>
-      typeof each.field === "string"
-        ? [each.field, each.field.split(".")[0] ?? each.field]
-        : []
-    ),
-  ]);
+  // The fields its condition reads, as the server reads them, a path
+  // (`privacy.agreed`) by the field its first part names.
+  const names = new Set([field.name, ...namesRead(field)]);
   return Object.fromEntries(
     stored.flatMap(each => {
       if (!names.has(each.name)) return [];
