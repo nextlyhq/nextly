@@ -896,6 +896,45 @@ describe("a hidden field's answer", () => {
   });
 });
 
+describe("a hidden field filled from the page with a condition of its own", () => {
+  it("is judged with the rest: hidden by its condition, its answer counts for no other field", async () => {
+    const row = formOf([
+      {
+        type: "radio",
+        name: "method",
+        label: "How you get it",
+        defaultValue: "pickup",
+        options: [
+          { value: "pickup", label: "Pick up" },
+          { value: "delivery", label: "Delivery" },
+        ],
+      },
+      {
+        type: "hidden",
+        name: "source",
+        label: "Source",
+        prefill: { source: "query", param: "ref" },
+        conditionalLogic: forDelivery,
+      },
+      {
+        type: "text",
+        name: "code",
+        label: "Code",
+        conditionalLogic: when([{ field: "source", comparison: "isNotEmpty" }]),
+      },
+    ]);
+    const on = await page(row, { url: "https://site.example/order?ref=mail" });
+    // Pickup: the server hides the source, so its filled answer decides
+    // nothing, and the code is hidden too.
+    const server = await serverJudges(row, on.form);
+    expect(server.hidden).toEqual(new Set(["source", "code"]));
+    expect(on.hidden()).toEqual(new Set(["code"]));
+    on.choice("method", "delivery").click();
+    expect((await serverJudges(row, on.form)).hidden).toEqual(new Set());
+    expect(on.hidden()).toEqual(new Set());
+  });
+});
+
 describe("a form taken off the page", () => {
   it("takes its hiding with it, so a form drawn in its place shows every field", async () => {
     const order = await page(ORDER);

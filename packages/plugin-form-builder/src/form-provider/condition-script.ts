@@ -127,7 +127,9 @@ function conditionField(element) {
   const name = element.dataset.formsName || (group ? element.querySelector("input[name]")?.name : element.getAttribute("name"));
   const logic = conditionJson(element.dataset.formsCondition, undefined);
   const slotId = (element.getAttribute("aria-describedby") || "").split(/\\s+/).find(id => id.endsWith("-error"));
-  if (!name || !logic || !slotId) return undefined;
+  // A field drawn with no slot (a hidden field) has nothing to show or
+  // hide, but its condition still decides whether its answer counts.
+  if (!name || !logic) return undefined;
   const types = conditionJson(element.dataset.formsAnswerTypes || "{}", {});
   return { element, group, name, logic, slotId, types };
 }
@@ -276,6 +278,7 @@ function judgeConditionsOnce(form) {
   const rules = [];
   let restored = false;
   for (const field of judged) {
+    if (!field.slotId) continue;
     const holder = conditionHolder(field);
     if (hidden.has(field.name)) {
       rules.push(holder + "{display:none!important}");

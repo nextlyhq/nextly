@@ -235,7 +235,7 @@ export type PageWindow = Window & typeof globalThis;
 const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
   JSDOM: new (
     html: string,
-    options: { runScripts: "outside-only" }
+    options: { runScripts: "outside-only"; url?: string }
   ) => { window: PageWindow };
 };
 
@@ -285,11 +285,12 @@ let win: PageWindow | undefined;
  */
 export function browser(
   html: string,
-  { styles = true }: { styles?: boolean } = {}
+  { styles = true, url }: { styles?: boolean; url?: string } = {}
 ): Document {
   adopted = [];
   win = new JSDOM(`<!doctype html><body>${html}</body>`, {
     runScripts: "outside-only",
+    ...(url === undefined ? {} : { url }),
   }).window;
   uploads = [];
   Object.assign(win, { XMLHttpRequest: FakeUpload });
@@ -344,10 +345,13 @@ export const settled = (): Promise<unknown> =>
 /** A page drawing the form, with the plugin's module run on it. */
 export async function page(
   row: StoredForm,
-  { styles = true }: { styles?: boolean } = {}
+  { styles = true, url }: { styles?: boolean; url?: string } = {}
 ): Promise<Page> {
   const { fields, script } = await described(row);
-  const document = browser(drawForm(fields), { styles });
+  const document = browser(drawForm(fields), {
+    styles,
+    ...(url === undefined ? {} : { url }),
+  });
   const drawn = document.body.innerHTML;
   await runModule();
   const form = document.querySelector("form")!;
