@@ -28,6 +28,7 @@ import { BaseService } from "../../../shared/base-service";
 import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import {
   keepDeniedAtStored,
+  type ShapeDefinitions,
   type UnreadValues,
 } from "../../../shared/lib/denied-change";
 import {
@@ -106,6 +107,7 @@ import {
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
+import { shapeDefinitionsIn } from "../../versions/draft-save";
 import {
   containedComponentResolver,
   type ComponentFieldResolver,
@@ -814,13 +816,16 @@ async function keepContainersAtStored(
   instance: Record<string, unknown>,
   stored: Record<string, unknown>,
   judge: (data: Record<string, unknown>) => Promise<void>,
-  unread: UnreadValues | undefined
+  unread: UnreadValues | undefined,
+  /** What the schema says of the instance's fields, so each instance in them is told by its field. */
+  definitions: ShapeDefinitions
 ): Promise<void> {
   const { kept } = await keepDeniedAtStored({
     update: instance,
     stored,
     applyRules: judge,
     unread,
+    definitions,
   });
   for (const key of Object.keys(instance)) delete instance[key];
   Object.assign(instance, kept);
@@ -3761,7 +3766,16 @@ export class FieldGroupMutationService extends BaseService {
       access,
       executor: writeScope.getStore()?.executor,
     });
-    await keepContainersAtStored(instance, stored, judge, unread);
+    const nested = await this.nestedComponentsOf(
+      componentFields as FieldConfig[]
+    );
+    await keepContainersAtStored(
+      instance,
+      stored,
+      judge,
+      unread,
+      shapeDefinitionsIn(componentFields, slug => nested?.(slug))
+    );
     // The stored hashes the write may put back, so the hashing pass leaves
     // them as they are: at every depth, as the hashing pass reaches them.
     return storedPasswordValues(

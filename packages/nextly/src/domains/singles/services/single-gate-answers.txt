@@ -54,10 +54,10 @@ service none key-partial
   publish:A
   unpublish:A
 service none key-slugs-only
-  read:A
-  update:A
-  publish:A
-  unpublish:A
+  read:404 Single "home" not found
+  update:404 Single "home" not found
+  publish:404 Single "home" not found
+  unpublish:404 Single "home" not found
 service none key-made-by-super-admin
   read:A
   update:403 You can't edit home.
@@ -65,8 +65,8 @@ service none key-made-by-super-admin
   unpublish:403 You can't unpublish home.
 service none key-custom-slugs
   read:A
-  update:403 You can't edit home.
-  publish:403 You can't publish home.
+  update:A
+  publish:A
   unpublish:403 You can't unpublish home.
 service none key-own-roles
   read:A
@@ -134,10 +134,10 @@ service true key-partial
   publish:A
   unpublish:A
 service true key-slugs-only
-  read:A
-  update:A
-  publish:A
-  unpublish:A
+  read:404 Single "home" not found
+  update:404 Single "home" not found
+  publish:404 Single "home" not found
+  unpublish:404 Single "home" not found
 service true key-made-by-super-admin
   read:A
   update:403 You can't edit home.
@@ -145,8 +145,8 @@ service true key-made-by-super-admin
   unpublish:403 You can't unpublish home.
 service true key-custom-slugs
   read:A
-  update:403 You can't edit home.
-  publish:403 You can't publish home.
+  update:A
+  publish:A
   unpublish:403 You can't unpublish home.
 service true key-own-roles
   read:A
@@ -294,10 +294,10 @@ service returns-true key-partial
   publish:A
   unpublish:A
 service returns-true key-slugs-only
-  read:A
-  update:A
-  publish:A
-  unpublish:A
+  read:404 Single "home" not found
+  update:404 Single "home" not found
+  publish:404 Single "home" not found
+  unpublish:404 Single "home" not found
 service returns-true key-made-by-super-admin
   read:A
   update:403 You can't edit home.
@@ -305,8 +305,8 @@ service returns-true key-made-by-super-admin
   unpublish:403 You can't unpublish home.
 service returns-true key-custom-slugs
   read:A
-  update:403 You can't edit home.
-  publish:403 You can't publish home.
+  update:A
+  publish:A
   unpublish:403 You can't unpublish home.
 service returns-true key-own-roles
   read:A
@@ -774,10 +774,10 @@ service async-true key-partial
   publish:A
   unpublish:A
 service async-true key-slugs-only
-  read:A
-  update:A
-  publish:A
-  unpublish:A
+  read:404 Single "home" not found
+  update:404 Single "home" not found
+  publish:404 Single "home" not found
+  unpublish:404 Single "home" not found
 service async-true key-made-by-super-admin
   read:A
   update:403 You can't edit home.
@@ -785,8 +785,8 @@ service async-true key-made-by-super-admin
   unpublish:403 You can't unpublish home.
 service async-true key-custom-slugs
   read:A
-  update:403 You can't edit home.
-  publish:403 You can't publish home.
+  update:A
+  publish:A
   unpublish:403 You can't unpublish home.
 service async-true key-own-roles
   read:A
@@ -854,10 +854,10 @@ service role-name key-partial
   publish:A
   unpublish:A
 service role-name key-slugs-only
-  read:A
-  update:A
-  publish:A
-  unpublish:A
+  read:404 Single "home" not found
+  update:404 Single "home" not found
+  publish:404 Single "home" not found
+  unpublish:404 Single "home" not found
 service role-name key-made-by-super-admin
   read:404 Single "home" not found
   update:404 Single "home" not found
@@ -865,8 +865,8 @@ service role-name key-made-by-super-admin
   unpublish:404 Single "home" not found
 service role-name key-custom-slugs
   read:A
-  update:403 You can't edit home.
-  publish:403 You can't publish home.
+  update:A
+  publish:A
   unpublish:403 You can't unpublish home.
 service role-name key-own-roles
   read:404 Single "home" not found
@@ -1014,10 +1014,10 @@ service signed-in key-partial
   publish:A
   unpublish:A
 service signed-in key-slugs-only
-  read:A
-  update:A
-  publish:A
-  unpublish:A
+  read:404 Single "home" not found
+  update:404 Single "home" not found
+  publish:404 Single "home" not found
+  unpublish:404 Single "home" not found
 service signed-in key-made-by-super-admin
   read:A
   update:403 You can't edit home.
@@ -1025,8 +1025,8 @@ service signed-in key-made-by-super-admin
   unpublish:403 You can't unpublish home.
 service signed-in key-custom-slugs
   read:A
-  update:403 You can't edit home.
-  publish:403 You can't publish home.
+  update:A
+  publish:A
   unpublish:403 You can't unpublish home.
 service signed-in key-own-roles
   read:A
@@ -1094,10 +1094,10 @@ no-service none key-partial
   publish:A
   unpublish:A
 no-service none key-slugs-only
-  read:A
-  update:A
-  publish:A
-  unpublish:A
+  read:404 Single "home" not found
+  update:404 Single "home" not found
+  publish:404 Single "home" not found
+  unpublish:404 Single "home" not found
 no-service none key-made-by-super-admin
   read:A
   update:403 You can't edit home.
@@ -1105,8 +1105,8 @@ no-service none key-made-by-super-admin
   unpublish:403 You can't unpublish home.
 no-service none key-custom-slugs
   read:A
-  update:403 You can't edit home.
-  publish:403 You can't publish home.
+  update:A
+  publish:A
   unpublish:403 You can't unpublish home.
 no-service none key-own-roles
   read:A

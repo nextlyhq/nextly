@@ -19,7 +19,7 @@
  *
  * @module fields/role-rights
  */
-import type { PageEditKind } from "@nextlyhq/blocks-engine";
+import { PAGE_EDIT_KINDS, type PageEditKind } from "@nextlyhq/blocks-engine";
 import type { PermissionHolding, PluginPermission } from "@nextlyhq/plugin-sdk";
 // The errors entry, not the SDK's root: the site style's storage, which the
 // admin bundles, reads this module, and the root loads server-only code.
@@ -187,6 +187,20 @@ export const ROLE_RIGHT_DECLARATIONS: readonly PluginPermission[] =
 export function roleRightSlug(right: RoleRightName): string {
   const { action, resource } = ROLE_RIGHTS[right];
   return `${action}-${resource}`;
+}
+
+/**
+ * The kinds of change a holder of the switches `holds` answers yes to may
+ * make: each kind whose switch it holds, the switch the server's judgement
+ * asks for that kind (`RIGHT_FOR_KIND`). The editor hands this to its shell,
+ * so a control is held exactly where a save would be refused.
+ */
+export function allowedEditKinds(
+  holds: (slug: string) => boolean
+): Set<PageEditKind> {
+  return new Set(
+    PAGE_EDIT_KINDS.filter(kind => holds(roleRightSlug(RIGHT_FOR_KIND[kind])))
+  );
 }
 
 /** The issue code a change refused for a missing switch carries. */

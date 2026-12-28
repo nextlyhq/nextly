@@ -29,6 +29,7 @@ import {
 } from "../../services/lib/permissions";
 import {
   apiKeyScopeFrom,
+  scopeGrants,
   scopeHoldsSuperAdmin,
   type AuthenticatedScope,
 } from "../authenticated-scope";
@@ -36,7 +37,6 @@ import { getRBACService, type ReadAccessCaller } from "../code-access";
 import type { AuthContext } from "../middleware";
 
 import { isSuperAdmin, type Actor, type KeyActor } from "./actor";
-import { storedSlugHolds } from "./answering-permissions";
 import { decide, decidePermission, type AccessTarget } from "./decide";
 import { declaredTarget } from "./declared-rules";
 import { aboutSubject, deviate } from "./deviations";
@@ -140,7 +140,7 @@ function keyActorOf(caller: GateCaller, key: AuthenticatedScope): KeyActor {
   return actorForKey({
     keyId: caller.keyId ?? "",
     userId: caller.userId,
-    grants: key.grants ?? [],
+    grants: scopeGrants(key),
     roles: key.roles ?? caller.roles ?? [],
     superAdmin: scopeHoldsSuperAdmin(key),
   });
@@ -749,8 +749,8 @@ function gateVerdict(
 type ReadFilterUse = "applied" | "some-entries" | "cell" | "refused";
 
 /**
- * The verdict for an action no rule can name. A key holds it by its stored
- * slug; a session, with the access-control service, by super-admin authority
+ * The verdict for an action no rule can name. A key holds it by its own
+ * permissions; a session, with the access-control service, by super-admin authority
  * and then the permission, and without it by the permission alone.
  */
 async function permissionVerdict(
@@ -778,15 +778,7 @@ async function permissionVerdict(
   if (caller.key) {
     const actor = keyActorOf(caller, caller.key);
     if (keyHoldsEveryPermission(actor)) return verdictOf(true);
-    const today = storedSlugHolds(caller.key.permissions, action, resource);
-    // The decision reads the grant's action and resource, which agree with
-    // the stored slug unless a grant was stored under a slug of its own.
-    await deviate(
-      "key-slug-string-match",
-      today,
-      () => decidePermission(actor, action, resource).allowed
-    );
-    return verdictOf(today);
+    return verdictOf(decidePermission(actor, action, resource).allowed);
   }
   // On the caller's transaction where it is asked inside one.
   const on = executor === undefined ? {} : { executor };
@@ -797,9 +789,9 @@ async function permissionVerdict(
 }
 
 /**
- * The verdict when any one of several permissions will do. Today a key holds
- * one by its stored slug and a session by its database permissions, and no
- * rule is read for either. A retired `manage-` permission among them is held
+ * The verdict when any one of several permissions will do. A key holds one by
+ * its own permissions and a session by its database permissions, and no rule
+ * is read for either. A retired `manage-` permission among them is held
  * as {@link permissionVerdict} holds it.
  */
 export function anyPermissionVerdict(
@@ -839,20 +831,15 @@ async function anyPermissionVerdictOf(
     const key = caller.key;
     const actor = keyActorOf(caller, key);
     if (keyHoldsEveryPermission(actor)) return verdictOf(true);
-    const today = permissions.some(({ action, resource }) =>
-      storedSlugHolds(key.permissions, action, resource)
-    );
-    // Two steps from today's answer to the decision's, each named apart: the
-    // grants rather than the stored slugs, then the targets' rules read.
     const byPermission = permissions.some(
       ({ action, resource }) =>
         decidePermission(actor, action, resource).allowed
     );
-    await deviate("key-slug-string-match", today, () => byPermission);
-    await deviate("any-of-skips-rules", byPermission, () =>
-      anyDecided(actor, permissions, rules)
+    return verdictOf(
+      await deviate("any-of-skips-rules", byPermission, () =>
+        anyDecided(actor, permissions, rules)
+      )
     );
-    return verdictOf(today);
   }
   const today = await hasAnyPermission(caller.userId, [...permissions]);
   // The user's actor is resolved only while a test listens, and once.
@@ -1021,8 +1008,9 @@ export async function callerHoldsAny(
 
 /**
  * Whether the caller holds the permission a slug names, as a dashboard
- * widget's `requiredPermission` and a document lock's release ask it. A key
- * holds it by the stored slug alone; a signed-in user is asked as a
+ * widget's `requiredPermission` and a document lock's release ask it: the
+ * action and the resource the slug names. A key holds it by its own
+ * permissions alone; a signed-in user is asked as a
  * capability cell asks one, a rule's filter counting as the permission held.
  */
 export function holdsPermissionAnswer(
@@ -1046,7 +1034,7 @@ async function heldPermission(
     const actor = actorForKey({
       keyId: "",
       userId: caller.userId,
-      grants: caller.grants ?? [],
+      grants: scopeGrants(caller),
       roles: caller.roles,
       superAdmin: caller.keyHoldsSuperAdmin === true,
     });
@@ -1054,20 +1042,11 @@ async function heldPermission(
     // permission, as a super-admin's session does.
     if (isSuperAdmin(actor)) return true;
     // A retired `manage-` permission is held as the route gate holds it: by
-    // all four plain permissions it stood for, each by its stored slug.
-    const today = isRetiredManage(action, resource)
-      ? RETIRED_MANAGE_PLAIN_ACTIONS.every(plain =>
-          storedSlugHolds(caller.permissions, plain, resource)
-        )
-      : storedSlugHolds(caller.permissions, action, resource);
-    // Two steps from today's answer to the decision's, each named apart: the
-    // grant rather than the stored slug, then the target's rules read.
+    // all four plain permissions it stood for, which the decision asks.
     const byPermission = decidePermission(actor, action, resource).allowed;
-    await deviate("key-slug-string-match", today, () => byPermission);
-    await deviate("holds-permission-key-skips-rules", byPermission, () =>
+    return deviate("holds-permission-key-skips-rules", byPermission, () =>
       decidedOne(actor, action, resource, rules)
     );
-    return today;
   }
   const user: GateCaller = { userId: caller.userId };
   // Refused without the service before the slug is read, as it always was.
@@ -1165,8 +1144,8 @@ export interface ListedCollection {
 /**
  * The collections among `collections` the schema list shows the caller the
  * route authenticated: those it may read by its permission, in the order
- * given. A key holds the permission by its stored slug and a session by its
- * permissions, a super-admin every one, and no collection's read rule is read.
+ * given. A key and a session each hold it by their own permissions, a
+ * super-admin every one, and no collection's read rule is read.
  *
  * The caller is read once for the whole list, not once per collection: a
  * super-admin by the one cached check, anyone else by their roles and grants.
@@ -1183,14 +1162,7 @@ export async function schemaListed<T extends ListedCollection>(
     // A key carrying its maker's super-admin authority is shown every one,
     // as a super-admin's session is.
     if (isSuperAdmin(actor)) return [...collections];
-    return keptWhere(collections, slug =>
-      readByPermission(
-        actor,
-        slug,
-        rules,
-        storedSlugHolds(key.permissions, "read", slug)
-      )
-    );
+    return keptWhere(collections, slug => readByPermission(actor, slug, rules));
   }
   if (await userIsSuperAdmin(caller.userId)) return [...collections];
   // A lookup that fails counts as holding nothing of its kind, so a failed
@@ -1200,14 +1172,7 @@ export async function schemaListed<T extends ListedCollection>(
   // The super-admin authority the actor's roles carry counts too: it is what
   // each collection's permission check passed first, and it holds when the
   // cached check above failed but the roles were read.
-  return keptWhere(collections, slug =>
-    readByPermission(
-      actor,
-      slug,
-      rules,
-      decidePermission(actor, "read", slug).allowed
-    )
-  );
+  return keptWhere(collections, slug => readByPermission(actor, slug, rules));
 }
 
 async function keptWhere<T extends ListedCollection>(
@@ -1225,22 +1190,16 @@ async function keptWhere<T extends ListedCollection>(
 }
 
 /**
- * Whether the list shows one collection: today's answer from the permission,
- * with each step to the decision's named apart: the grant rather than a key's
- * stored slug, then the read rule.
+ * Whether the list shows one collection: the permission's answer, with the
+ * step to the decision's, the read rule, named.
  */
 async function readByPermission(
   actor: Actor,
   slug: string,
-  rules: RouteRules,
-  today: boolean
+  rules: RouteRules
 ): Promise<boolean> {
   const byPermission = decidePermission(actor, "read", slug).allowed;
-  if (actor.kind === "key") {
-    await deviate("key-slug-string-match", today, () => byPermission);
-  }
-  await deviate("schema-list-ignores-rules", byPermission, () =>
+  return deviate("schema-list-ignores-rules", byPermission, () =>
     decidedOne(actor, "read", slug, rules)
   );
-  return today;
 }

@@ -39,6 +39,7 @@ export {
   anyFieldGroupHasAccessRule,
   attachFieldValidators,
   clearFieldFunctions,
+  fieldGroupsWithReadRules,
   getFieldFunctions,
   hasFieldAccessRule,
   hasFieldHook,

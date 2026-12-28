@@ -75,7 +75,8 @@ function refusedRename({
 
 /**
  * A column drop as the data-loss judgement lists it: the column and its non-empty values, and
- * what the caller knows of it (`dropReason`) as its reason, where it says anything.
+ * what the caller knows of it (`dropReason`) and what else it takes (`goesWith`) as its reason,
+ * where either says anything.
  */
 function dropDeletion(
   drop: DestructiveDropEvent,
@@ -83,13 +84,17 @@ function dropDeletion(
     | ((table: string, column: string) => string | undefined)
     | undefined
 ): Deletion {
-  const reason = dropReason?.(drop.tableName, drop.columnName);
+  // What else the drop takes (`goesWith`), named beside the column it goes with, after what the
+  // caller knows of the column.
+  const reason = [dropReason?.(drop.tableName, drop.columnName), drop.goesWith]
+    .filter((said): said is string => said !== undefined)
+    .join("; ");
   return {
     kind: "column",
     table: drop.tableName,
     column: drop.columnName,
     count: nonEmptyValuesOf(drop),
-    ...(reason === undefined ? {} : { reason }),
+    ...(reason === "" ? {} : { reason }),
   };
 }
 
@@ -112,7 +117,13 @@ function keptDrops(
   for (const c of candidates) {
     const key = `${c.tableName}::${c.fromColumn}`;
     if (renamed.has(key) || kept.has(key)) continue;
-    kept.set(key, { kind: "column", table: c.tableName, column: c.fromColumn });
+    kept.set(key, {
+      kind: "column",
+      table: c.tableName,
+      column: c.fromColumn,
+      // What else the drop takes, named beside the column it goes with.
+      ...(c.goesWith === undefined ? {} : { reason: c.goesWith }),
+    });
   }
   const answered: Deletion[] = [];
   const unasked: Deletion[] = [];
@@ -471,7 +482,12 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
         total > SAMPLE_SIZE ? `, +${total - SAMPLE_SIZE} more` : "";
       const renameSample = candidates
         .slice(0, SAMPLE_SIZE)
-        .map(c => `${c.fromColumn} -> ${c.toColumn} on ${c.tableName}`)
+        .map(
+          c =>
+            `${c.fromColumn} -> ${c.toColumn} on ${c.tableName}` +
+            // Answered "drop and add", the pair takes more than the column: said here too.
+            (c.goesWith === undefined ? "" : ` (dropping it ${c.goesWith})`)
+        )
         .join(", ");
       const eventSample = events
         .slice(0, SAMPLE_SIZE)
@@ -747,7 +763,10 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
       }));
       selectOptions.push({
         value: "drop_and_add",
-        label: `Drop ${first.fromColumn} and add new column(s) (data lost)`,
+        label:
+          `Drop ${first.fromColumn} and add new column(s) (data lost` +
+          // What else the drop takes, named before it is chosen.
+          (first.goesWith === undefined ? ")" : `; ${first.goesWith})`),
       });
 
       // Default to a rename that PRESERVES the values before one that merely

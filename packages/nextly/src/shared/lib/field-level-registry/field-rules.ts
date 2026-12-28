@@ -156,6 +156,43 @@ async function ruleAllowsWithoutEntry(
 }
 
 /**
+ * Whether one rule allows the caller on text kept without its row, whose values aren't there to be
+ * judged by. A rule may be handed the row and read nothing of it, as one that allows by role or
+ * user does, and is judged by its answer. Reading anything of its values refuses, whatever the rule
+ * then answers, an error of its own it catches included; so does reading `id` where `ctx` has none,
+ * which is given only where the document's own is known.
+ */
+export async function ruleAllowsWithoutRow(
+  fn: FieldAccessFn,
+  operation: FieldRuleOperation,
+  ctx: FieldRuleCaller,
+  field: string
+): Promise<boolean> {
+  let readsRow = false;
+  const read = <T>(answer: T): T => {
+    readsRow = true;
+    return answer;
+  };
+  const entry = {
+    get id() {
+      return ctx.id ?? read(undefined);
+    },
+    data: new Proxy<Record<string, unknown>>(
+      {},
+      {
+        get: () => read(undefined),
+        has: () => read(false),
+        ownKeys: () => read([]),
+        getOwnPropertyDescriptor: () => read(undefined),
+        getPrototypeOf: () => read(Object.prototype),
+      }
+    ),
+  };
+  const allowed = await runFieldRule(fn, operation, ctx, entry, field);
+  return allowed === true && !readsRow;
+}
+
+/**
  * Whether every read rule on this field, and on anything nested in it, lets
  * the caller read it when no entry is given.
  *

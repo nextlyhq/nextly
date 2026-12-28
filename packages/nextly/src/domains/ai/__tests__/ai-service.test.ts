@@ -55,6 +55,7 @@ import {
   USAGE_LISTENER_WAIT_MS,
 } from "../ai-usage-events";
 import { consoleLogger } from "../../../shared/types";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const ALT_TEXT: AITaskRef = {
   owner: "@nextlyhq/plugin-ai",
@@ -2242,6 +2243,7 @@ describe("the content a run reads, as its caller", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["read-posts", "use-ai"],
+        grants: grantsNamed(["read-posts", "use-ai"]),
         roles: ["reviewer"],
       },
     });
@@ -2797,6 +2799,7 @@ describe("a run's reader over time", () => {
     const scope = Object.freeze({
       actorType: "apiKey" as const,
       permissions: Object.freeze(["read-posts"]),
+      grants: grantsNamed(Object.freeze(["read-posts"])),
     });
     const caller = Object.freeze({
       userId: "request-caller",

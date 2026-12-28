@@ -52,7 +52,10 @@ export { definePlugin } from "nextly";
  * and Google's controls over how it is shown; experimental with the
  * contract too. `PageArticle` is the answer's `social.article`: an
  * article's dates, authors and tags for its card; experimental with the
- * contract too. Type-only, so importing it pulls no runtime into the plugin.
+ * contract too. `PageRelatedRequest` is one entry of what the resolver's
+ * `related` asks core to read for a page, and `PageRelatedEntries` what it is
+ * handed back as `input.related`; experimental with the contract too.
+ * Type-only, so importing it pulls no runtime into the plugin.
  */
 export type {
   PageArticle,
@@ -65,6 +68,8 @@ export type {
   PageMetadataValues,
   PageListItem,
   PageQuestion,
+  PageRelatedEntries,
+  PageRelatedRequest,
   PageRobots,
   PageStructuredDataHints,
 } from "nextly/runtime";
@@ -1313,6 +1318,16 @@ export { pluginCacheTag } from "nextly";
  * it shows. Intended to be stable with the page-metadata contract.
  */
 export { nextlyTags } from "nextly";
+
+/**
+ * @experimental The entries a page links to, by the page's field, collection
+ * and id, as a visitor reads them: what core hands a page-metadata provider
+ * as `input.related` for the page it asked about. For the provider's own
+ * preview of a page, read as someone who may see more, so the preview states
+ * nobody the page does not. A field or an entry no visitor may read is absent.
+ * Intended to be stable with the page-metadata contract.
+ */
+export { readRelatedEntries } from "nextly";
 
 /**
  * @experimental One entry's own cache tag, `nextly:{collection}:id:{id}`,

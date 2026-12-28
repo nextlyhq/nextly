@@ -121,6 +121,10 @@ rule's list, so a rule checking it does not allow; check `read-posts`.
 `ctx.authenticatedScope.grants`, the permission rows the key resolved to, so
 the two can never name different sets.
 
+A key is judged on those rows, by their action and resource, as a person is on
+theirs. Hand this scope on, or one `narrowScope` made from it: a scope written
+by hand without `grants` holds nothing.
+
 ### Narrowing the scope before a sensitive call
 
 A route may give up part of its own authority for one call. Use `narrowScope`;
@@ -256,6 +260,11 @@ Single.
 
 Keep the plain string for a permission that cannot move — one your plugin
 declared itself, like `"export-submissions"`.
+
+The string names an action and a resource, split at its first hyphen, for a key
+and a person alike. Where your permission's own action has a hyphen, such as
+`send-test` on `campaigns`, set `checksAccess: true` and check it in the handler
+with `await ctx.caller.can("send-test", "campaigns")`.
 
 Two rules for the function:
 

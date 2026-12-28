@@ -33,7 +33,9 @@ vi.mock("./publish-design-changes", () => ({
 }));
 vi.mock("@nextlyhq/plugin-sdk/client", () => ({
   useCan: (permission: string) =>
-    permission === "update-site-style" && site.mayUpdate,
+    (permission === "update-site-style" ||
+      permission === "edit-page-builder-design-system") &&
+    site.mayUpdate,
 }));
 
 vi.mock("../../site-style-client", async () => ({

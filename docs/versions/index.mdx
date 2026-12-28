@@ -213,6 +213,13 @@ restored, and the published document stays as it is until someone publishes the 
   Every other language's draft is left as it is.
 - **You choose the fields.** Every field the version holds is restored by default; name some
   with `fields` and only those are.
+- **A group or a repeater comes back with its texts, or stays as it is.** Publishing a choice of
+  what goes live, or taking a language offline, records a version that holds a group or a repeater
+  without the texts inside it. A restore of it leaves that field as the draft has it, its numbers
+  and other shared values included, and names it in `droppedFields`. In the admin, the history
+  panel lists the field with the reason and does not offer it. A text outside groups and repeaters
+  that the version does not hold, such as the title, stays as it is now too; the notice does not
+  name it.
 - **It needs working drafts.** A collection or Single kept without drafts (`versions: { drafts:
 false }`, or no `status`) keeps versions as history only. It has no draft to write, so a restore
   is refused with `422 BUSINESS_RULE_VIOLATION` before anything changes. In the admin, put the

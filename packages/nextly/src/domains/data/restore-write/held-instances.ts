@@ -16,6 +16,7 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import { keepDeniedAtStored } from "../../../shared/lib/denied-change";
 import { applyFieldGroupWriteAccessToDocument } from "../../field-groups/field-group-write-access";
 import type { FieldGroupWriteAccess } from "../../field-groups/services/field-group-mutation-service";
+import { shapeDefinitionsIn } from "../../versions/draft-save";
 import type { ComponentSchemas } from "../../versions/restore-snapshot";
 
 /**
@@ -37,6 +38,11 @@ export async function keepDeniedInstanceValuesAtHeld(args: {
     stored: args.held,
     // A restore writes what a version holds, never refused for rows without ids.
     idlessCopies: "keep",
+    // Each instance told by its field, as the restore's write judges it.
+    definitions: shapeDefinitionsIn(
+      args.fields,
+      slug => args.schemas.get(slug)?.fields
+    ),
     applyRules: document =>
       applyFieldGroupWriteAccessToDocument({
         document,

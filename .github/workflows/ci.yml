@@ -496,11 +496,12 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    # A run with nothing cached tests every package but nextly and admin here. On a busy hosted
-    # runner that took over 45 minutes, `plugin-page-builder` alone 20 of them, and the limit
-    # stopped it with every finished suite passing; 60 leaves room for a cold run while still
-    # ending one that hangs.
-    timeout-minutes: 60
+    # A run with nothing cached tests every package but nextly and admin here, two at a time, and
+    # a failing package does not stop the others. It takes about 50 minutes on a normal hosted
+    # runner and over 60 on a slow one, and a run stopped by the limit reports nothing for the
+    # suites still going or for any step after them. 90 leaves room for a slow runner while
+    # still ending a run that hangs.
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -2054,10 +2055,11 @@ jobs:
       name: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) && 'turbo-cache' || 'turbo-cache-read' }}
       deployment: false
     # Each part is cut to finish in about half an hour, so a passing part
-    # stays well under 45 minutes; 60 lets a part slowed by failures, each
-    # waiting out its timeout and then a retry, still reach the end and
-    # report every test, without letting a hung run go on indefinitely.
-    timeout-minutes: 60
+    # stays well under 45 minutes. A part slowed by failures, each waiting out
+    # its timeout and then a retry, takes longer: the dev server's reaches 57.
+    # 90 lets such a part reach the end on a slow runner too and report every
+    # test, without letting a hung run go on indefinitely.
+    timeout-minutes: 90
     # Every part reports, whatever another one found: a failure in one half
     # of the suite says nothing about the other.
     strategy:

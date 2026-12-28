@@ -1,8 +1,8 @@
 /**
  * The check every word an author saves in the admin passes, on the screen as
  * it is typed and in the route that stores it: a word keeps each placeholder
- * its default uses (`{min}`, `{max}`), since the form fills them in with the
- * field's own numbers; it names no other, which would reach visitors as the
+ * its default uses (`{min}`, `{max}`, `{size}`), since the form fills them in
+ * with the field's own numbers; it names no other, which would reach visitors as the
  * raw braces; and it is short enough to draw beside a field. A blank word is
  * never refused: it means "use the default".
  *
@@ -26,6 +26,7 @@ function placeholdersIn(text: string): string[] {
  * `{min}`, and says "the number of picks" rather than "the fewest".
  */
 function shows(key: keyof VisitorWords, placeholder: string): string {
+  if (placeholder === "{size}") return "the largest file the field takes";
   if (placeholder === "{max}") return "the most picks";
   return key.endsWith("Exactly") ? "the number of picks" : "the fewest picks";
 }

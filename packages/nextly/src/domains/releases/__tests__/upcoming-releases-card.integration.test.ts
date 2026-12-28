@@ -40,6 +40,7 @@ import { RELEASES_SOURCE_ID } from "../releases-widget-source";
 import type { ReleasesService } from "../services/releases-service";
 
 import { seedLiveAuthor } from "./helpers/live-author";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run on a reused database.
 const ARTICLES = "ur_articles";
@@ -63,7 +64,11 @@ afterEach(async () => {
 function scoped(permissions: string[]): ReadCaller {
   return {
     user: { id: "admin", roles: ["super-admin"] },
-    authenticatedScope: { actorType: "apiKey", permissions },
+    authenticatedScope: {
+      actorType: "apiKey",
+      permissions,
+      grants: grantsNamed(permissions),
+    },
   };
 }
 

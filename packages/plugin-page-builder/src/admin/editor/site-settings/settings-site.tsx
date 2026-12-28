@@ -27,7 +27,6 @@ import {
   CodeValueMark,
 } from "@nextlyhq/builder/shell";
 import type { usePluginRoute } from "@nextlyhq/plugin-sdk/admin";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -74,6 +73,7 @@ import {
   settingsIntro,
   type SettingsTab,
 } from "../../settings/settings-words";
+import { useMayChangeDesign } from "../editor-rights";
 
 import { RemovalStatusRow, RemovalStepPanel } from "./breakpoint-removal-step";
 import { undoableHint } from "./breakpoint-undo-flow";
@@ -449,7 +449,7 @@ export function SiteSettingsTabs({
   const [fontsOpened, setFontsOpened] = useState(false);
   // Fonts is shown by the right to change the site's design, which every
   // font write asks; the other tabs by the right to manage the site.
-  const mayChangeDesign = useCan("update-site-style");
+  const mayChangeDesign = useMayChangeDesign();
   // Without the tabs (a read that failed, or answered "not yours") nothing
   // is drafted or saving any more: a tab gone mid-save can no longer say so.
   const showsTabs = site.data?.mayManageSite === true;
