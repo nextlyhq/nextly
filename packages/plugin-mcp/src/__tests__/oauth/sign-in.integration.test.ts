@@ -387,6 +387,7 @@ describe.each(getConfiguredTestDialects())(
         "/oauth/metadata/resource",
         "/oauth/authorize",
         "/oauth/request",
+        "/apps",
       ]) {
         const answer = await call(install, "GET", path);
         expect(answer.status, path).toBe(unserved.status);
