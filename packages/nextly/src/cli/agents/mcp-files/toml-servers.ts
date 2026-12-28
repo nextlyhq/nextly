@@ -119,7 +119,11 @@ function valueOf<T>(
   return line === undefined ? undefined : (read(line.value) ?? "unreadable");
 }
 
-/** `body` with the lines of each key in `replace` replaced, lines inside strings untouched. */
+/**
+ * `body` with the lines of each key in `replace` replaced, lines inside strings untouched. Only
+ * `replace`'s own keys count: a key of the person's named like one every object inherits
+ * (`constructor`, `toString`, `__proto__`) is theirs, and stays as written.
+ */
 function replacedKeys(
   body: readonly string[],
   replace: Readonly<Record<string, string>>
@@ -127,7 +131,9 @@ function replacedKeys(
   const keys = keyLines(body);
   return body.map((line, i) => {
     const key = keys[i]?.key;
-    return key !== undefined && key in replace ? (replace[key] ?? line) : line;
+    return key !== undefined && Object.hasOwn(replace, key)
+      ? (replace[key] ?? line)
+      : line;
   });
 }
 

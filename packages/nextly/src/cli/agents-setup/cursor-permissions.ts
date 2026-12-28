@@ -65,8 +65,9 @@ export function editCursorPermissions(
   if (read.kind === "unreadable") return { edit: read, owned };
   const value = read.kind === "object" ? read.value : {};
   // Writing the list replaces each person's own in-app list, which only setup's question may do:
-  // a refresh never adds the list to a file that no longer has it.
-  if (mode === "refresh" && !(ALLOWLIST_KEY in value)) {
+  // a refresh never adds the list to a file that no longer has it. Its own keys only, as the other
+  // writers read the person's files.
+  if (mode === "refresh" && !Object.hasOwn(value, ALLOWLIST_KEY)) {
     return { edit: { kind: "unchanged" }, owned: {} };
   }
   const existing = stringList(value[ALLOWLIST_KEY]);

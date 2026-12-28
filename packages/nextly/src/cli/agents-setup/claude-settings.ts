@@ -113,12 +113,13 @@ export function editClaudeSettings(
     rule => `ask ${rule}`
   );
   const changes: EntryChange[] = [...allowed.changes, ...asked.changes];
-  // A list the file didn't have joins it only with a rule in it.
+  // A list the file didn't have joins it only with a rule in it. Its own keys only, as the other
+  // writers read the person's files.
   const lists = {
-    ...("allow" in permissions || allowed.list.length > 0
+    ...(Object.hasOwn(permissions, "allow") || allowed.list.length > 0
       ? { allow: allowed.list }
       : {}),
-    ...("ask" in permissions || asked.list.length > 0
+    ...(Object.hasOwn(permissions, "ask") || asked.list.length > 0
       ? { ask: asked.list }
       : {}),
   };

@@ -141,6 +141,46 @@ describe("Nextly's tables in Codex's project config", () => {
     ).toBe("unchanged");
   });
 
+  it("keeps the person's keys that share a name with what every object inherits, in its server table and a tool table", () => {
+    // `constructor`, `toString` and `__proto__` are names every object answers to without holding
+    // them, so a lookup that isn't of the object's own keys takes them for keys Nextly writes.
+    const theirs = [
+      'constructor = "theirs"',
+      'toString = "theirs"',
+      '__proto__ = "theirs"',
+    ];
+    const before = [
+      "[mcp_servers.nextly]",
+      "command = 'npx'",
+      'args = ["nextly", "mcp"]',
+      ...theirs,
+      "",
+      "[mcp_servers.nextly.tools.cancel_jobs]",
+      'approval_mode = "auto"',
+      ...theirs,
+      "",
+    ].join("\n");
+    const { edit } = editCodexConfig(before, {
+      version: VERSION,
+      owned: { mcp_servers: ["nextly"], tools: ["cancel_jobs"] },
+      mode: "refresh",
+      promptTools: ["cancel_jobs"],
+    });
+    expect(written(edit)).toBe(
+      [
+        "[mcp_servers.nextly]",
+        'command = "npx"',
+        ARGS,
+        ...theirs,
+        "",
+        "[mcp_servers.nextly.tools.cancel_jobs]",
+        'approval_mode = "prompt"',
+        ...theirs,
+        "",
+      ].join("\n")
+    );
+  });
+
   it("leaves a server the person wrote alone on a refresh", () => {
     const before =
       '[mcp_servers.nextly]\ncommand = "node"\nargs = ["my-server.js"]\n';

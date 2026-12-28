@@ -117,6 +117,58 @@ describe("Nextly's entry in a JSON MCP file", () => {
     ).toBe("unchanged");
   });
 
+  it("keeps the person's servers and keys that share a name with what every object inherits", () => {
+    // Written as text: an object literal's `__proto__` sets its prototype rather than a key.
+    const before = `{
+  "mcpServers": {
+    "constructor": { "command": "a" },
+    "toString": { "command": "b" },
+    "__proto__": { "command": "c" },
+    "nextly": {
+      "command": "npx",
+      "args": ["nextly", "mcp"],
+      "constructor": "theirs",
+      "toString": "theirs",
+      "__proto__": "theirs"
+    }
+  }
+}
+`;
+    const { edit } = editJsonServers(before, {
+      version: VERSION,
+      owned: OWNED,
+      mode: "refresh",
+    });
+    const servers = (
+      JSON.parse(written(edit)) as { mcpServers: Record<string, unknown> }
+    ).mcpServers;
+    /** `object`'s own value at `key`, never one it inherits. */
+    const own = (object: unknown, key: string): unknown =>
+      Object.getOwnPropertyDescriptor(object, key)?.value;
+    expect(Object.keys(servers)).toEqual([
+      "constructor",
+      "toString",
+      "__proto__",
+      "nextly",
+    ]);
+    expect(own(own(servers, "constructor"), "command")).toBe("a");
+    expect(own(own(servers, "toString"), "command")).toBe("b");
+    expect(own(own(servers, "__proto__"), "command")).toBe("c");
+    const nextly = own(servers, "nextly");
+    expect(Object.keys(nextly as object)).toEqual([
+      "command",
+      "args",
+      "constructor",
+      "toString",
+      "__proto__",
+      "type",
+    ]);
+    for (const key of ["constructor", "toString", "__proto__"]) {
+      expect(own(nextly, key)).toBe("theirs");
+    }
+    expect(own(nextly, "args")).toEqual(ENTRY.args);
+  });
+
   it("leaves a nextly server the person wrote alone on a refresh, and says so when setup takes it over", () => {
     const before = JSON.stringify({
       mcpServers: { nextly: { command: "node", args: ["./my-own-server.js"] } },
