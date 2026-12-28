@@ -210,8 +210,8 @@ describe.each(getConfiguredTestDialects())(
         later: true,
       });
       const last = await connectionRecorder.othersOf(ctx, "b");
-      expect([...last.earlier].sort()).toEqual(["a", "c"]);
-      expect(last.later).toBe(false);
+      expect([...(last?.earlier ?? [])].sort()).toEqual(["a", "c"]);
+      expect(last?.later).toBe(false);
     });
 
     it("counts only the same person's connections to the same app, letter for letter", async () => {
