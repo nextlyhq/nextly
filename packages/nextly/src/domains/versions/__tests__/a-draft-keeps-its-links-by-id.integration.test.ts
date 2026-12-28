@@ -2,8 +2,9 @@
  * A saved draft keeps its links by id.
  *
  * A working draft and its version hold the document as one value, field groups included. Each
- * relationship and upload in it is named by its id, whatever shape the save sent it in. A draft or
- * a version is read by id too, and stays editable.
+ * relationship and upload that a read follows is named by its id, whatever shape the save sent it
+ * in: on the page, in a group or a repeater, and in a field group on the page. A draft or a version
+ * is read by id too, and stays editable.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -186,8 +187,14 @@ const PLACES: Record<string, (values: Doc) => Doc> = {
   "a group in a field group": v => ({ link: { inside: v } }),
   "a list in a field group": v => ({ link: { lines: [v] } }),
   "a field group in a field group": v => ({ link: { deeper: v } }),
-  "a field group in a group": v => ({ box: { held: v } }),
-  "a field group in a list": v => ({ items: [{ held: v }] }),
+};
+
+/** Places whose field group a draft and a version hold as it is. */
+const LEFT: Record<string, (held: Doc) => Doc> = {
+  "a group": held => ({ box: { held } }),
+  "a list": held => ({ items: [{ held }] }),
+  "a group of a field group": held => ({ link: { around: { held } } }),
+  "a list of a field group": held => ({ link: { each: [{ held }] } }),
 };
 
 describeEachDialect("a draft keeps its links by id", dialect => {
@@ -495,9 +502,7 @@ describeEachDialect("a draft keeps its links by id", dialect => {
             lines: [values()],
             deeper: values(),
           },
-        },
-        PLACES["a field group in a group"](values()),
-        PLACES["a field group in a list"](values())
+        }
       ) as Doc;
 
     const KINDS = ["an entry", "a Single"];
@@ -507,10 +512,13 @@ describeEachDialect("a draft keeps its links by id", dialect => {
     )("in $place, saved in $kind", async ({ kind, place }) => {
       const put = PLACES[place];
       const page = await published(kind, put(byId()));
-      const before = await page.read(0);
+      const several = { relationTo: "docs", value: doc.id };
 
-      for (const shape of [followed, picked]) {
-        await page.save({ title: "Changed", ...put(shape()) });
+      for (const [sent, named] of [
+        [followed(), byId()],
+        [picked(), { ...byId(), several }],
+      ]) {
+        await page.save({ title: "Changed", ...put(sent) });
 
         const draft = await page.read(0);
         expect(draft.title).toBe("Changed");
@@ -518,11 +526,42 @@ describeEachDialect("a draft keeps its links by id", dialect => {
           expect(copy.text).not.toMatch(LINKED);
         }
         expect(await page.opens()).toBe(true);
-        if (shape === followed) {
-          expect(namedLinks(draft)).toEqual(namedLinks(before));
-        }
+        const [field] = Object.keys(put(named));
+        expect(namedLinks(draft)[field]).toMatchObject(
+          namedLinks(put(named))[field] as Doc
+        );
       }
     });
+
+    it.each(
+      KINDS.flatMap(kind => Object.keys(LEFT).map(place => ({ kind, place })))
+    )(
+      "beside a field group in $place, which is left as it is, in $kind",
+      async ({ kind, place }) => {
+        const put = LEFT[place];
+        const top = { relationTo: "docs", value: doc.id };
+        for (const values of [byId, followed, picked]) {
+          const page = await published(kind, { ...put(values()), top });
+          const [field] = Object.keys(put({}));
+          const before = [await page.read(0, false), await page.read(2, false)];
+
+          await page.save({ title: "Changed", top: { ...top, value: doc } });
+          const draft = await page.read(0);
+          expect(draft.title).toBe("Changed");
+          expect(draft.top).toEqual(top);
+          expect(namedLinks(draft)[field]).toEqual(
+            namedLinks(before[0])[field]
+          );
+
+          await page.save({ status: "published" });
+          const after = [await page.read(0, false), await page.read(2, false)];
+          expect(after[0].title).toBe("Changed");
+          expect(after.map(live => namedLinks(live)[field])).toEqual(
+            before.map(live => namedLinks(live)[field])
+          );
+        }
+      }
+    );
 
     // Such a document keeps no change waiting: a save goes live, or is refused where it would
     // change a value every language shares.
@@ -629,26 +668,20 @@ describeEachDialect("a draft keeps its links by id", dialect => {
       )(
       "of $kind, the same as one published meanwhile: follows $follows",
       async ({ kind, follows }) => {
-        const page = await published(kind, { box: { held: byId() } });
-        const several = { relationTo: "docs", value: doc.id };
-        const heldIn = async (locale: string, draft = true) =>
-          ((await page.read(0, draft, locale)).box as Doc).held as Doc;
-        const moved = async (locale: string) => ({
-          box: { held: { ...(await heldIn(locale)), several } },
+        const page = await published(kind, {
+          top: { relationTo: "posts", value: post.id },
         });
-        await page.save({ title: "Waiting", ...(await moved("de")) }, "de");
+        const top = { relationTo: "docs", value: doc.id };
+        await page.save({ title: "Waiting", top }, "de");
         if (follows) {
-          await storeFollowed(page.id, {
-            ...followed(),
-            several: { ...several, value: doc },
-          });
+          await storeFollowed(page.id, { top: { ...top, value: doc } });
         }
-        await page.save({ ...(await moved("en")), status: "published" });
+        await page.save({ top, status: "published" });
 
         await page.save({ status: "published" }, "de");
         const live = await page.read(0, false, "de");
         expect(live.title).toBe("Waiting");
-        expect((await heldIn("de", false)).several).toEqual(several);
+        expect(live.top).toEqual(top);
       }
     );
 
@@ -659,9 +692,8 @@ describeEachDialect("a draft keeps its links by id", dialect => {
     )(
       "of $kind, in a group and a list of a field group, published by $door",
       async ({ kind, door }) => {
-        const held = { held: byId() };
         const page = await published(kind, {
-          link: { label: "To it", around: held, each: [held] },
+          link: { label: "To it", inside: byId(), lines: [byId()] },
         });
         const changed = labelled(await page.read(0), "Changed");
         await page.save({ ...changed, title: "Changed" });
@@ -814,7 +846,6 @@ describeEachDialect("a draft keeps its links by id", dialect => {
       expect(newest?.fieldSources).toMatchObject({
         title: version,
         link: version,
-        box: version,
       });
 
       await requests.ok(requests.discard(page.path, "en"));
@@ -1035,7 +1066,7 @@ describeEachDialect("a draft keeps its links by id", dialect => {
 });
 
 /** The Singles a site declares: a test that needs one takes its own. */
-const SINGLES = 32;
+const SINGLES = 44;
 
 /** A document's title and fields, as a form sends them back. */
 const fieldsOf = (document: Doc): Doc =>
@@ -1051,16 +1082,24 @@ const labelled = (document: Doc, label: string): Doc =>
 
 /** What a row or an instance carries beside its fields. */
 const MARKS = new Set([TYPE, "id", "created_at", "updated_at"]);
+/** The fields that hold links. What one names keeps its own id. */
+const LINKS = new Set([
+  ...["several", "one", "many", "mixed", "own", "photo", "photos"],
+  ...["ruled", "top"],
+]);
 
 /** A document's fields without what its rows and instances carry beside their own. */
 function namedLinks(document: Doc): Doc {
-  const bare = (value: unknown): unknown => {
-    if (Array.isArray(value)) return value.map(bare);
+  const bare = (value: unknown, linked = false): unknown => {
+    if (Array.isArray(value)) return value.map(item => bare(item, linked));
     if (value === null || typeof value !== "object") return value;
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([key, held]) => !MARKS.has(key) && held !== null)
-        .map(([key, held]) => [key, bare(held)])
+        .filter(
+          ([key, held]) =>
+            held !== null && (!MARKS.has(key) || (linked && key === "id"))
+        )
+        .map(([key, held]) => [key, bare(held, linked || LINKS.has(key))])
     );
   };
   return bare(

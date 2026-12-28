@@ -29,4 +29,4 @@
 "nextly": patch
 ---
 
-A saved draft keeps its links by id. A relationship or an upload in a field group is kept in a draft, and in the version saved with it, by the id of what it names. A read with `depth` follows it, a Single's draft included. Hooks and in-transaction handlers of a saved draft are handed the id.
+A saved draft keeps its links by id. A relationship or an upload is kept in a draft, and in the version saved with it, by the id of what it names: on the page, in a group or a repeater, in a field group on the page, and in one directly inside it. A read with `depth` follows it, a Single's draft included. Hooks and in-transaction handlers of a saved draft are handed the id.

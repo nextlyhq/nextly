@@ -2,7 +2,8 @@
  * The links of a document held as one value, each by the id it names.
  *
  * A working draft and a version hold the whole document, field groups included. Each relationship
- * and upload in it is named by its id: where a draft or a version is stored, and where one is read.
+ * and upload a read follows is named by its id: where a draft or a version is stored, and where one
+ * is read.
  *
  * @module domains/versions/links-by-id
  */
@@ -82,8 +83,10 @@ function fieldValue(
     return eachOf(value, link => linkById(link, several));
   }
   if (field.type === "group" || field.type === "repeater") {
+    // A read's links are followed as far as here (`expandRelationships`), and a draft names by id
+    // what a read follows.
     return inContainer(value, row =>
-      withLinksById(row, field.fields as FieldConfig[], fieldsOf)
+      withLinksById(row, field.fields as FieldConfig[], () => undefined)
     );
   }
   const references = extractFieldGroupReferences(field);
@@ -101,9 +104,10 @@ function fieldValue(
 }
 
 /**
- * `document` with every link it holds by its id, in groups, repeaters and field groups at any
- * depth. `document` is never changed, and is handed back itself where every link is by id already.
- * The fields `asSent` names hold what a save sent, and stay as they are.
+ * `document` with each link by its id, in its groups, its repeaters and its field groups, but not in
+ * a field group held in a group or a repeater. `document` is never changed, and is handed back
+ * itself where every such link is by id already. The fields `asSent` names hold what a save sent, and
+ * stay as they are.
  */
 export function withLinksById(
   document: Values,

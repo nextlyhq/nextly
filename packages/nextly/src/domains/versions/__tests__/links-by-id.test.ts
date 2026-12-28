@@ -66,14 +66,7 @@ describe("withLinksById", () => {
       link => ({ nested: link }),
     ],
     ["a group", group({ name: "at", fields: LINKS }), link => link],
-    [
-      "a field group in a list",
-      repeater({
-        name: "at",
-        fields: [fieldGroup({ name: "held", component: "link" })],
-      }),
-      link => [{ id: "r1", held: link }],
-    ],
+    ["a list", repeater({ name: "at", fields: LINKS }), link => [link]],
     [
       "a group kept as text",
       group({ name: "at", fields: LINKS }),
@@ -90,6 +83,22 @@ describe("withLinksById", () => {
       at: place(stored),
     });
     expect(document).toEqual(before);
+  });
+
+  it.each([
+    [
+      "a group",
+      group({ name: "at", fields: [at({ component: "link" })] }),
+      { at: followed },
+    ],
+    [
+      "a list",
+      repeater({ name: "at", fields: [at({ component: "link" })] }),
+      [{ id: "r1", at: followed }],
+    ],
+  ])("leaves a field group held in %s as it is", (_, field, held) => {
+    const document = { at: held };
+    expect(byId(document, [field])).toBe(document);
   });
 
   it("reads the fields of a group with no name, and a target set in the builder", () => {
