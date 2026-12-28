@@ -360,11 +360,18 @@ function withStoredIdentity(
     watched as readonly NamedField[],
     reachOf(components)
   );
+  // A row id no text keeps (`isMalformedRowId`) is kept here, as every write
+  // that stores one keeps it: a restore keeps what its version holds, and a
+  // save onto a held change keeps one the change holds. Whether the write may
+  // keep it is its own walk's to judge, by its own policy; refused here, a
+  // restore the write deliberately supports would fail before a drop was
+  // judged at all.
   assignRepeaterRowIds(
     sent,
     before,
     watched as readonly NamedField[],
-    reachOf(components)
+    reachOf(components),
+    { malformedIds: "keep" }
   );
   return sent;
 }

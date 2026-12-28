@@ -232,6 +232,18 @@ describe("what a write drops, as its write pairs rows", () => {
     ]);
   });
 
+  it("pairs a row whose id no text keeps as its write does, refusing nothing of it", () => {
+    // A restored version's row, under a legacy id holding a control
+    // character, whose row has since gone: the restore keeps that id, and a
+    // write that may not is refused by its own walk. Here the row is new, and
+    // the stored rows it does not name are dropped.
+    const legacy = { sections: [{ id: "old\u0001row", body: "back" }] };
+    expect(droppedFields(legacy, fields, rows).map(d => d.path)).toEqual([
+      "sections[0].body",
+      "sections[1].body",
+    ]);
+  });
+
   it("hands a dropped leaf on as stored, text that reads as JSON included", () => {
     const dropped = droppedFields(
       { sections: [{ id: "r1", body: "one" }] },
