@@ -38,9 +38,11 @@ import {
   resolveClient,
   type ClientResolverDeps,
 } from "../../oauth/registry";
-import { mcpPlugin } from "../../plugin";
+import { buildMcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import { ALLOWED } from "../helpers";
+
+import { EVERY_PART, LISTED } from "./every-part";
 
 const CLIENT_ID = "https://app.example.com/client.json";
 const HOUR = 60 * 60_000;
@@ -92,10 +94,14 @@ describe.each(getConfiguredTestDialects())(
 
     /** Boot with the endpoint on, and hand back the plugin's own context. */
     async function boot(): Promise<PluginContext> {
-      const plugin = mcpPlugin({ enabled: true, allowedHosts: [ALLOWED] });
+      const plugin = buildMcpPlugin(
+        { enabled: true, allowedHosts: [ALLOWED] },
+        EVERY_PART
+      );
       let captured: PluginContext | undefined;
       current = await createTestNextly({
         dialect,
+        pluginConsent: LISTED,
         plugins: [{ ...plugin, init: ctx => void (captured = ctx) }],
       });
       if (captured === undefined) throw new Error("the plugin did not start");

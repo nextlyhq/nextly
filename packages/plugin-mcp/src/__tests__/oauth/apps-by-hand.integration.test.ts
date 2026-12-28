@@ -26,7 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ClientDocumentFetcher } from "../../oauth/document-fetch";
 import { clientKeyOf, resolveClient } from "../../oauth/registry";
-import { mcpPlugin } from "../../plugin";
+import { buildMcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import {
   ALLOWED,
@@ -35,6 +35,8 @@ import {
   ownerOf,
   type Handlers,
 } from "../helpers";
+
+import { EVERY_PART, LISTED } from "./every-part";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -85,10 +87,14 @@ describe.each(getConfiguredTestDialects())(
       owner: Credential;
       ownerId: string;
     }> {
-      const plugin = mcpPlugin({ enabled: true, allowedHosts: [ALLOWED] });
+      const plugin = buildMcpPlugin(
+        { enabled: true, allowedHosts: [ALLOWED] },
+        EVERY_PART
+      );
       let captured: PluginContext | undefined;
       const handle = await createTestNextly({
         dialect,
+        pluginConsent: LISTED,
         plugins: [{ ...plugin, init: ctx => void (captured = ctx) }],
       });
       current = handle;

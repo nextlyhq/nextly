@@ -12,9 +12,10 @@
  * Beside the endpoint is AI apps signing in with OAuth (`oauth/`): the table
  * of apps the site knows (`mcp__apps`), the rules a client ID and a return
  * address are held to, apps a person who manages AI access adds by hand, and
- * the authorization server (`oauth/sign-in/`). The authorization server is
- * served only with every part it needs (`oauth/sign-in/parts.ts`), and this
- * version doesn't bring them all, so no sign-in address exists yet.
+ * the authorization server (`oauth/sign-in/`). A site is given all of it
+ * together, and only with every part sign-in needs (`oauth/sign-in/parts.ts`).
+ * This version doesn't bring them all, so a site has none of it yet: no table,
+ * no migration, no route.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -31,6 +32,7 @@ import {
   definePlugin,
   routePathIsLiteral,
   type PluginDefinition,
+  type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
@@ -183,23 +185,46 @@ function apiRouteOrRefuse(apiRoute: string): string {
 }
 
 /** What AI apps signing in adds to the plugin's definition. */
-type SignInAdditions = Pick<PluginDefinition, "capabilities" | "init">;
+interface AiApps {
+  readonly definition: Pick<
+    PluginDefinition,
+    "schemaVersion" | "capabilities" | "init"
+  >;
+  readonly routes: PluginRoute[];
+  readonly contributes: Omit<
+    NonNullable<PluginDefinition["contributes"]>,
+    "routes"
+  >;
+}
 
 /**
- * Sign-in, for a plugin whose endpoint is on: what it adds to the
- * definition, and what its routes are built from.
+ * What AI apps signing in need of a site: the table, its migrations and the
+ * version they reach, the routes of apps added by hand and of sign-in, what
+ * those record and reserve, and the passes asked of core. One group, so a
+ * site has all of it or none.
+ *
+ * A production start is refused while a plugin's migrations are behind the
+ * version it declares. A site that serves the endpoint to API keys alone uses
+ * no table, so it isn't given one, or the start condition that comes with it.
  *
  * The door's address is registered in `init`, the one time core takes it,
  * and core's answer is the one string sign-in names it by from then on.
  */
-function signInOf(
+function aiAppsOf(
   parts: SignInParts,
   allowedHosts: readonly string[],
+  path: string,
   doorPath: string
-): { additions: SignInAdditions; serving: SignInServing } {
+): AiApps {
   let address: SignInAddress | null = null;
+  const serving: SignInServing = {
+    parts,
+    allowedHosts,
+    address: () => address,
+  };
   return {
-    additions: {
+    definition: {
+      schemaVersion: mcpSchemaPlugin.schemaVersion,
       // Asked only where sign-in is served: a site must list a plugin that
       // asks (`auth.aiAppPassPlugins`) before it starts.
       capabilities: { auth: { aiAppPasses: true } },
@@ -207,7 +232,19 @@ function signInOf(
         address = signInAddress(passesOf(ctx).registerAudience(doorPath));
       },
     },
-    serving: { parts, allowedHosts, address: () => address },
+    routes: [
+      // Apps added by hand, under the endpoint's own address.
+      ...appsByHandRoutes(path, (ctx, appId) =>
+        endConnectionsOf(ctx, serving, appId)
+      ),
+      ...signInRoutes(path, serving),
+    ],
+    contributes: {
+      schema: mcpSchema,
+      // What a client metadata document fetch, and a token request, reserve on.
+      limits: { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
+      audit: { kinds: [...APPS_AUDIT.kinds, ...SIGN_IN_AUDIT.kinds] },
+    },
   };
 }
 
@@ -235,10 +272,10 @@ export function buildMcpPlugin(
   const apiRoute = apiRouteOrRefuse(options.apiRoute ?? DEFAULT_API_ROUTE);
   const allowedHosts = resolveAllowedHosts(options.allowedHosts);
   const complete = enabled ? completeSignInParts(parts) : null;
-  const signIn =
+  const aiApps =
     complete === null
       ? null
-      : signInOf(complete, allowedHosts, `${apiRoute}${path}`);
+      : aiAppsOf(complete, allowedHosts, path, `${apiRoute}${path}`);
 
   return definePlugin({
     // Carried on the definition, not merely resolved. Core reads an OMITTED
@@ -276,13 +313,10 @@ export function buildMcpPlugin(
     // other: this is the half testable from inside the package, and core's is
     // the half that holds for a definition built any other way.
     //
-    // The table of known AI apps comes with the endpoint, so a site that never
-    // turns it on gains no table and runs no migration for it. Turning it on
-    // is followed by `nextly plugins install`, which applies the migration.
+    // What AI apps signing in need comes only with sign-in (`aiAppsOf`).
     ...(enabled
       ? {
-          ...signIn?.additions,
-          schemaVersion: mcpSchemaPlugin.schemaVersion,
+          ...aiApps?.definition,
           contributes: {
             routes: [
               ...mcpEndpointRoutes({
@@ -290,26 +324,9 @@ export function buildMcpPlugin(
                 path,
                 version: PLUGIN_VERSION,
               }),
-              // Apps added by hand, under the endpoint's own address.
-              ...appsByHandRoutes(
-                path,
-                signIn === null
-                  ? undefined
-                  : (ctx, appId) => endConnectionsOf(ctx, signIn.serving, appId)
-              ),
-              ...(signIn === null ? [] : signInRoutes(path, signIn.serving)),
+              ...(aiApps?.routes ?? []),
             ],
-            schema: mcpSchema,
-            // What a client metadata document fetch, and a token request,
-            // reserve on.
-            limits:
-              signIn === null
-                ? CLIENT_DOCUMENT_LIMIT_RULES
-                : { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
-            audit:
-              signIn === null
-                ? APPS_AUDIT
-                : { kinds: [...APPS_AUDIT.kinds, ...SIGN_IN_AUDIT.kinds] },
+            ...aiApps?.contributes,
           },
         }
       : {}),
