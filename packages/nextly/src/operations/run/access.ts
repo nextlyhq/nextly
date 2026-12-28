@@ -28,6 +28,11 @@
  * it is told which it is, in the same words whether the name exists or not; only someone who holds
  * it learns that a name is none of the site's.
  *
+ * And one is judged by the service it reads through: core's own `workflows.` operations that read
+ * review state (`review-state`) run as the person or the key that asks, and the workflow service
+ * decides, document by document, what that caller may see. Refused here is only an asker who is no
+ * one, so nothing of a document, not even that it exists, is told before the service has decided.
+ *
  * Both exceptions are core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
  * and a stored permission unless it is a plugin's read of its own data. The
@@ -63,6 +68,7 @@ import {
   mayBeJudgedOnEntity,
   mayFollowBackgroundRuns,
   mayReadOwnApprovalRequests,
+  mayReadReviewState,
   mayRunWithoutPermission,
 } from "../start-up-checks";
 
@@ -171,6 +177,12 @@ export async function accessFor(
       return mayReadOwnApprovalRequests(op)
         ? asPerson(op, caller)
         : refused(operationNotTrusted(op.command, "own-approval-requests"));
+    case "review-state":
+      // Read again here, beside the list's check: only core's own `workflows.` operations, whose
+      // service judges the caller the handle names, are let through with no permission named.
+      return mayReadReviewState(op)
+        ? asPerson(op, caller)
+        : refused(operationNotTrusted(op.command, "review-state"));
     case "own-data":
       // A plugin reading its own data needs no stored permission, but it
       // still runs as a person, never as no one.

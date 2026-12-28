@@ -306,6 +306,29 @@ export function isEntityPermissionAction(
   return ENTITY_PERMISSION_ACTIONS.some(known => known === action);
 }
 
+/**
+ * The start of the ID every operation that may declare the `review-state` permission has: core's
+ * own operations on review state, and no other.
+ */
+const REVIEW_STATE_OPERATIONS_PREFIX = "workflows.";
+
+/**
+ * Whether `op` may read review state with no stored permission of its own (`review-state`): core's
+ * own `workflows.` operations alone, whose service decides what the caller may see. The one answer
+ * both the list's check and the run path ask.
+ *
+ * @experimental
+ */
+export function mayReadReviewState(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(REVIEW_STATE_OPERATIONS_PREFIX)
+  );
+}
+
 /** Core, or a plugin with a name: nothing else may register an operation. */
 function isSource(value: unknown): value is OperationSource {
   if (!isObject(value) || !("kind" in value)) return false;
@@ -618,13 +641,37 @@ function permissionNameProblems(name: unknown): string[] {
 }
 
 /**
+ * An operation that reads review state as whoever asks: only core's own `workflows.` operations,
+ * and only a read. A step taken in review is a change the person needs a permission for, so an
+ * operation that may write never comes in under a kind that names none.
+ */
+function reviewStateProblems(op: OperationDefinition): string[] {
+  return [
+    ...(mayReadReviewState(op)
+      ? []
+      : [
+          `it reads review state as whoever asks (review-state), which only core's own ${REVIEW_STATE_OPERATIONS_PREFIX}* operations may`,
+        ]),
+    ...(mayWrite(op)
+      ? [
+          "it may change something, and an operation judged by review-state only reads: name the permission the change needs",
+        ]
+      : []),
+  ];
+}
+
+/**
  * The kinds that need no stored permission and are judged otherwise, each with the check of who
  * may declare it. The two that run without access checks (`project`, `maintenance`) are judged
  * below, on the fixed set and the doors.
  */
 const JUDGED_OTHERWISE: Readonly<
   Record<
-    "own-data" | "background-run" | "own-approval-requests" | "entity",
+    | "own-data"
+    | "background-run"
+    | "own-approval-requests"
+    | "entity"
+    | "review-state",
     (op: OperationDefinition) => string[]
   >
 > = {
@@ -632,6 +679,7 @@ const JUDGED_OTHERWISE: Readonly<
   "background-run": backgroundRunProblems,
   "own-approval-requests": ownApprovalRequestsProblems,
   entity: entityProblems,
+  "review-state": reviewStateProblems,
 };
 
 /** Whether `kind` is one of the kinds judged otherwise. */

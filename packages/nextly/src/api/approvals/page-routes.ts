@@ -185,8 +185,8 @@ async function decisionOf(request: Request): Promise<boolean> {
  * - `entity`: that they may take its action on the collection or Single the
  *   item's input names, asked as the run through the site's door asks it, its
  *   rules included; never, where it names no one of them;
- * - `own-data` and `own-approval-requests`: to be the person the run acts
- *   for, and no more;
+ * - `own-data`, `own-approval-requests` and `review-state`: to be the person
+ *   the run acts for, and no more;
  * - `project` and `maintenance`: never, since no site door runs them and the
  *   page can't show what they would do.
  *
@@ -223,6 +223,7 @@ async function approverNeedOf(
     }
     case "own-data":
     case "own-approval-requests":
+    case "review-state":
       return { kind: "the-person" };
     case "project":
     case "maintenance":

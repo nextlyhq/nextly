@@ -135,6 +135,12 @@ export type EntityPermissionAction = (typeof ENTITY_PERMISSION_ACTIONS)[number];
  *   too. The trash service then answers them as it does whoever may not read
  *   the collection's deleted entries: an entry to restore, and a collection
  *   named to empty, are not found.
+ * - `review-state`: reads where documents stand in review, as the person or
+ *   the key that asks. What they may see is decided document by document, by
+ *   the workflow service, with the check the admin and the REST API make, so
+ *   a document they may not read, or a collection or Single, is not found,
+ *   exactly as one that doesn't exist. Only core's `workflows.` operations
+ *   may declare it, and only one that changes nothing. Experimental.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
@@ -148,7 +154,9 @@ export type OperationPermission =
         | "own-data"
         | "background-run"
         /** @experimental */
-        | "own-approval-requests";
+        | "own-approval-requests"
+        /** @experimental */
+        | "review-state";
       readonly reason: string;
     }
   /** @experimental */
