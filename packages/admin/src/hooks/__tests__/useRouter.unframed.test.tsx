@@ -7,7 +7,15 @@
  * the browser says of the document it loaded, and the load itself, stood in.
  */
 import { act, renderHook } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 
 import * as unframed from "@admin/lib/plugins/unframed-document";
 
@@ -17,31 +25,29 @@ vi.mock("../useHydration", () => ({ useHydration: () => true }));
 
 const UNFRAMED = "/admin/alone/acme/consent";
 
-const load = vi
-  .spyOn(unframed, "loadThisAddress")
-  .mockImplementation(() => undefined);
+let load: MockInstance<typeof unframed.loadThisAddress>;
 
-/** The document the browser says it loaded, and how. */
-function documentLoadedAt(
-  pathname: string | null,
-  type: "navigate" | "reload" | "back_forward" = "navigate"
-): void {
+/** The document the browser says it loaded, or that it can't say. */
+function documentLoadedAt(pathname: string | null): void {
   vi.spyOn(performance, "getEntriesByType").mockReturnValue(
     pathname === null
       ? []
       : ([
-          { name: `${window.location.origin}${pathname}`, type },
+          // `reload`, as it stays for every move made after a reload.
+          { name: `${window.location.origin}${pathname}`, type: "reload" },
         ] as unknown as PerformanceEntryList)
   );
 }
 
 beforeEach(() => {
-  load.mockClear();
+  load = vi
+    .spyOn(unframed, "loadThisAddress")
+    .mockImplementation(() => undefined);
   window.history.replaceState(null, "", "/admin/login");
 });
 
 afterEach(() => {
-  vi.mocked(performance.getEntriesByType).mockRestore();
+  vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
 
@@ -84,16 +90,25 @@ describe("a move to a page nobody may frame", () => {
   });
 
   it.each([
-    [
-      "a reload still names another address",
-      "/admin/login" as const,
-      "reload" as const,
-    ],
-    ["the browser can't say what it loaded", null, "navigate" as const],
-  ])("doesn't draw it, nor load it again, where %s", (_why, at, type) => {
-    window.history.replaceState(null, "", UNFRAMED);
-    documentLoadedAt(at, type);
+    ["the browser names another address still", "/admin/login"],
+    ["the browser can't say what it loaded", null],
+  ])("loads it once, and then doesn't draw it, where %s", (_why, at) => {
+    window.history.replaceState({ held: 1 }, "", UNFRAMED);
+    documentLoadedAt(at);
+    load.mockRestore();
+    // jsdom loads no document: what the load leaves on the entry is what counts.
+    unframed.loadThisAddress();
+    expect(window.history.state).toMatchObject({ held: 1 });
     expect(unframed.unframedStanding(UNFRAMED)).toBe("refuse");
+
+    // Another page nobody may frame, moved to from here, is loaded in turn.
+    window.history.pushState(null, "", "/admin/alone/acme/other");
+    expect(unframed.unframedStanding("/admin/alone/acme/other")).toBe("load");
+  });
+
+  it("isn't drawn at an address whose load was tried and not confirmed", () => {
+    window.history.replaceState({ nextlyLoadedAsDocument: true }, "", UNFRAMED);
+    documentLoadedAt("/admin/login");
     const { unmount } = renderHook(() => useRouter());
     expect(load).not.toHaveBeenCalled();
     unmount();
