@@ -16,6 +16,11 @@
  * event, and the site's created event marked as a restore. The application is
  * shut down when the command ends.
  *
+ * It serves the definitions the database stores and writes none: every start
+ * here is `plan-only`, so a project whose code differs from the site's changes
+ * nothing by listing. A restore and an emptying first compare the collections
+ * they are about to change with the code, and refuse where the fields differ.
+ *
  * A restore that finds a unique value taken since (another entry took the
  * slug) names it, writes nothing, and ends saying to free it and run the
  * restore again.
@@ -174,6 +179,13 @@ function namingPermission(
 
 /** The trash, as the person a command acts as reaches it. */
 interface TrashAsPerson {
+  /**
+   * Refuses, changing nothing, where the project's code describes one of these
+   * items' collections differently than the database does.
+   */
+  assertCodeDescribes: (
+    items: readonly Pick<ListedItem, "scopeSlug">[]
+  ) => Promise<void>;
   /** The Direct API, checked as the person. */
   nextly: Nextly;
   /** The person, as every call names its caller. */
@@ -184,12 +196,12 @@ interface TrashAsPerson {
  * Start the application from its configuration on the connection where the
  * command line's gate settled who the run acts as, run `work` as that person,
  * then stop it. A database not on this machine is refused before anything is
- * read. A dry run starts plan-only, writing nothing of its own.
+ * read. It starts plan-only, a dry run or not: the start writes nothing of its
+ * own, and what `work` changes is all that changes.
  */
 async function withTrashAs<T>(
   context: CommandContext,
   command: TrashCommand,
-  dryRun: boolean,
   work: (trash: TrashAsPerson) => Promise<T>
 ): Promise<T> {
   // The database settings were read in the folder the run was run in: from
@@ -220,12 +232,17 @@ async function withTrashAs<T>(
   })) as unknown as DrizzleAdapter;
   try {
     const person = actingPerson(command);
-    const [{ withBootedPlugins }, { getEventBus }, { LOCAL_SITE }] =
-      await Promise.all([
-        import("./plugin-hook-boot"),
-        import("../../events/event-bus"),
-        import("../../operations/run/local-site"),
-      ]);
+    const [
+      { withBootedPlugins },
+      { getEventBus },
+      { LOCAL_SITE },
+      { assertCodeDescribesCollections },
+    ] = await Promise.all([
+      import("./plugin-hook-boot"),
+      import("../../events/event-bus"),
+      import("../../operations/run/local-site"),
+      import("./media-reindex-definitions"),
+    ]);
     const cause = Symbol(command);
     try {
       // Started from the config as the app wrote it (`appConfig`), with
@@ -238,7 +255,7 @@ async function withTrashAs<T>(
           adapter,
           logger: context.logger,
           projectRoot: loaded.projectRoot,
-          mode: dryRun ? "plan-only" : "full",
+          mode: "plan-only",
           running: { name: `\`nextly ${command}\``, logContext: { command } },
         },
         cause,
@@ -252,6 +269,13 @@ async function withTrashAs<T>(
                 person: { id: person.userId, name: person.name },
               }).nextly,
               user: await callerOf(person),
+              assertCodeDescribes: items =>
+                assertCodeDescribesCollections(
+                  loaded.config,
+                  adapter,
+                  context.logger,
+                  new Set(items.map(item => item.scopeSlug))
+                ),
             })
           )
       );
@@ -267,8 +291,8 @@ async function withTrashAs<T>(
 /**
  * The exit status a trash command ends `error` with: 2 for a refusal that
  * names something to fix first (another project's folder, a database not on
- * this machine, no person
- * to act as, the gate's refusals, a permission the person lacks), else 1.
+ * this machine, code that is not the database's, no person to act as, the
+ * gate's refusals, a permission the person lacks), else 1.
  */
 function exitStatusOf(error: unknown): 1 | 2 {
   // The trash refusing a collection whose permission a workflow's step made
@@ -281,7 +305,8 @@ function exitStatusOf(error: unknown): 1 | 2 {
   }
   if (
     error instanceof CliError &&
-    (error.code === "OPERATION_LIVE_DATABASE_REFUSED" ||
+    (error.code === "CODE_DIFFERS_FROM_DATABASE" ||
+      error.code === "OPERATION_LIVE_DATABASE_REFUSED" ||
       error.code === "OPERATION_OUTSIDE_PROJECT" ||
       error.code === "OPERATION_NEEDS_PERSON")
   ) {
@@ -352,7 +377,7 @@ export async function runTrashListCommand(
 ): Promise<void> {
   const { logger } = context;
   logger.header("Deleted entries");
-  await withTrashAs(context, "trash list", false, async ({ nextly, user }) => {
+  await withTrashAs(context, "trash list", async ({ nextly, user }) => {
     const page = await nextly.trash.list({
       user,
       ...(options.collection === undefined
@@ -474,6 +499,25 @@ function itemTarget(item: ListedItem): string {
 }
 
 /**
+ * The entry a restore of `id` would bring back, refused as the restore is, and
+ * where the project's code describes its collection differently.
+ */
+async function restorable(
+  { nextly, user, assertCodeDescribes }: TrashAsPerson,
+  id: string,
+  collection: string | undefined
+): Promise<ListedItem> {
+  const { item } = await nextly.trash.restore({
+    user,
+    id,
+    ...(collection === undefined ? {} : { collection }),
+    describe: true,
+  });
+  await assertCodeDescribes([item]);
+  return item;
+}
+
+/**
  * `nextly trash restore --dry-run`: the entry the restore would bring back,
  * answered by the trash as the restore itself decides it (`describe`), so a
  * refusal is the real run's: an entry not in the trash for this person, an
@@ -482,17 +526,12 @@ function itemTarget(item: ListedItem): string {
  * writes nothing.
  */
 async function dryRunRestore(
-  { nextly, user }: TrashAsPerson,
+  trash: TrashAsPerson,
   id: string,
   collection: string | undefined,
   logger: CommandContext["logger"]
 ): Promise<void> {
-  const { item } = await nextly.trash.restore({
-    user,
-    id,
-    ...(collection === undefined ? {} : { collection }),
-    describe: true,
-  });
+  const item = await restorable(trash, id, collection);
   reportDryRun(logger, {
     changes: [{ action: "restore", target: itemTarget(item) }],
     notes: [
@@ -511,13 +550,15 @@ export async function runTrashRestoreCommand(
   const { logger } = context;
   logger.header("Restore a deleted entry");
   const dryRun = options.dryRun === true;
-  await withTrashAs(context, "trash restore", dryRun, async trash => {
+  await withTrashAs(context, "trash restore", async trash => {
     if (dryRun) {
       await dryRunRestore(trash, id, options.collection, logger);
       return;
     }
     // The record is read first, as the person may see it; then
-    // `restore-<collection>` is asked, before anything is written.
+    // `restore-<collection>` is asked, and the code compared, before anything
+    // is written.
+    await restorable(trash, id, options.collection);
     const { item: result } = await trash.nextly.trash.restore({
       user: trash.user,
       id,
@@ -559,21 +600,22 @@ export async function runTrashEmptyCommand(
   const { logger } = context;
   logger.header("Empty the trash");
   const dryRun = options.dryRun === true;
-  await withTrashAs(context, "trash empty", dryRun, async trash => {
+  await withTrashAs(context, "trash empty", async trash => {
+    // What the emptying would remove, as the trash decides it for this
+    // person (`describe`): the collections they may empty alone, and the
+    // real run's refusal where they name one they may not.
+    const {
+      item: { removed: would },
+    } = await trash.nextly.trash.empty({
+      user: trash.user,
+      ...(options.collection === undefined
+        ? {}
+        : { collection: options.collection }),
+      describe: true,
+    });
+    await trash.assertCodeDescribes(would);
     if (dryRun) {
-      // What the emptying would remove, as the trash decides it for this
-      // person (`describe`): the collections they may empty alone, and the
-      // real run's refusal where they name one they may not.
-      const {
-        item: { removed },
-      } = await trash.nextly.trash.empty({
-        user: trash.user,
-        ...(options.collection === undefined
-          ? {}
-          : { collection: options.collection }),
-        describe: true,
-      });
-      const changes: DryRunChange[] = removed.map(item => ({
+      const changes: DryRunChange[] = would.map(item => ({
         action: "remove",
         target: `${itemTarget(item)}${withTaken(item)} for good`,
       }));

@@ -16,6 +16,9 @@
  *   holds no `restore-<slug>` or `empty-<slug>` is refused naming it, with
  *   exit 2 and nothing changed; an entry of a collection they may not read
  *   is answered as not in the trash.
+ * - From code that isn't the database's: `list` changes no table; `restore`
+ *   and `empty` refuse with exit 2, naming the fields, only where the collection they
+ *   would change differs, and never write a definition.
  *
  * @module cli/commands/__tests__/trash-commands.integration.test
  */
@@ -27,7 +30,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * What the config file says, as `loadConfig` returns it: `appConfig` as the
@@ -113,8 +116,11 @@ import {
   runTrashListCommand,
   runTrashRestoreCommand,
   trashEmptyAction,
+  trashListAction,
   trashRestoreAction,
 } from "../trash";
+
+import { changedTables, wholeDatabase } from "./helpers/whole-database";
 
 const POSTS = "clitrash_posts";
 const NOTES = "clitrash_plugin_notes";
@@ -566,4 +572,106 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     const still = await onTheSite(nextly => nextly.trash.list());
     expect(still.items.map(item => item.itemId)).toEqual([note]);
   }, 120_000);
+
+  describe("from code that isn't the database's", () => {
+    /** The tables that hold the site's definitions. */
+    const DEFINITIONS = /^dynamic_/;
+
+    /** From now on the project declares the posts with a field the site doesn't have. */
+    function onOtherCode(): void {
+      const other = defineConfig({
+        plugins: [notesPlugin],
+        collections: [
+          defineCollection({
+            slug: POSTS,
+            fields: [
+              text({ name: "title" }),
+              text({ name: "slug", unique: true }),
+              text({ name: "laptop_only" }),
+            ],
+          }),
+        ],
+      });
+      loaded.appConfig = other;
+      loaded.config = {
+        ...other,
+        collections: [...(other.collections ?? []), notesCollection],
+      };
+    }
+
+    /** How `action` ended and which tables it changed, from the other code. */
+    async function run(action: () => Promise<void>) {
+      onOtherCode();
+      const before = await wholeDatabase(dialect);
+      const { code, printed } = await ending(action);
+      return {
+        code,
+        printed,
+        changed: changedTables(before, await wholeDatabase(dialect)),
+      };
+    }
+
+    const REFUSAL = `collection \`${POSTS}\`: only in the code: \`laptop_only\``;
+
+    it("lists, and changes no table", async () => {
+      const id = await trashed(POSTS, "Deleted on the site");
+      const listed = await run(() => trashListAction({}, begin("list")));
+      expect(listed.code, listed.printed).toBeUndefined();
+      expect(listed.printed).toContain(id);
+      expect(listed.changed).toEqual([]);
+    }, 120_000);
+
+    it.each([
+      ["restore", {}],
+      ["restore", { dryRun: true }],
+      ["empty", {}],
+      ["empty", { dryRun: true }],
+    ] as const)(
+      "refuses to %s %o entries of a collection that differs, and changes nothing",
+      async (verb, options) => {
+        const id = await trashed(POSTS, "Deleted on the site");
+        const refused = await run(() =>
+          verb === "restore"
+            ? trashRestoreAction(id, options, begin(verb))
+            : trashEmptyAction(options, begin(verb))
+        );
+        expect(refused.code).toBe(2);
+        expect(refused.printed).toContain("(CODE_DIFFERS_FROM_DATABASE)");
+        expect(refused.printed).toContain(REFUSAL);
+        expect(refused.printed).toContain(
+          "Run it from the code this database was deployed from."
+        );
+        expect(refused.changed).toEqual([]);
+      },
+      120_000
+    );
+
+    it("restores and empties a collection that does not differ, and writes no definition", async () => {
+      const restored = await trashed(NOTES, "Comes back");
+      const emptied = await trashed(NOTES, "Goes for good");
+      const back = await run(() =>
+        trashRestoreAction(restored, {}, begin("restore"))
+      );
+      expect(back.code, back.printed).toBeUndefined();
+      expect(back.printed).toContain("Restored");
+      const gone = await run(() =>
+        trashEmptyAction({ collection: NOTES }, begin("empty"))
+      );
+      expect(gone.code, gone.printed).toBeUndefined();
+      expect(gone.printed).toContain("Removed 1 entry for good.");
+      for (const { changed } of [back, gone]) {
+        expect(changed).not.toEqual([]);
+        expect(changed.filter(name => DEFINITIONS.test(name))).toEqual([]);
+      }
+
+      const left = await onTheSite(async nextly => ({
+        trash: (await nextly.trash.list()).items.map(item => item.itemId),
+        notes: (await nextly.find({ collection: NOTES })).items.map(item =>
+          String(item.id)
+        ),
+      }));
+      expect(left).toEqual({ trash: [], notes: [restored] });
+      expect(left.notes).not.toContain(emptied);
+    }, 120_000);
+  });
 });

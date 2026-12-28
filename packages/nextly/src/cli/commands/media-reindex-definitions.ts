@@ -1,8 +1,10 @@
 /**
- * What `nextly media reindex-usage` asks before it changes anything: whether
- * the project's code describes the content of the database it is connected to
- * (`domains/media/usage/code-and-database`). Read from the configuration as
- * loaded and the stored definitions, with nothing of the site started.
+ * What a command that starts the site on a database asks before it changes
+ * anything: whether the project's code describes the content that database
+ * holds (`domains/media/usage/code-and-database`). Read from the configuration
+ * as loaded and the stored definitions. `nextly media reindex-usage` asks it
+ * of every type, before anything of the site starts; `nextly trash restore`
+ * and `nextly trash empty` of the collections they are about to change.
  *
  * @module cli/commands/media-reindex-definitions
  */
@@ -20,6 +22,7 @@ import {
   differenceLine,
   silentJsonFields,
   type DeclaredDefinition,
+  type DefinitionComparison,
   type DefinitionKind,
   type StoredDefinition,
 } from "../../domains/media/usage/code-and-database";
@@ -34,77 +37,55 @@ import {
 } from "../errors/areas/commands";
 import type { Logger } from "../utils/logger";
 
+/** The types the project's code declares. */
+type DeclaredTypes = Pick<
+  SanitizedNextlyConfig,
+  "collections" | "singles" | "fieldGroups"
+>;
+
+/**
+ * Refuses, changing nothing, a change to entries of the collections `slugs`
+ * where the code and the database describe the fields of one differently,
+ * naming each: the hooks and rules that would run are this code's, on entries
+ * of the other's. Any other collection that differs refuses nothing.
+ */
+export async function assertCodeDescribesCollections(
+  config: DeclaredTypes,
+  adapter: DrizzleAdapter,
+  logger: Logger,
+  slugs: ReadonlySet<string>
+): Promise<void> {
+  const { differences } = await comparedWithDatabase(config, adapter, logger);
+  const touched = differences.filter(
+    ({ kind, slug }) => kind === "collection" && slugs.has(slug)
+  );
+  if (touched.length === 0) return;
+  throw codeDiffersFromDatabase(
+    "The hooks and rules that would run are this code's, on entries stored for other code:",
+    touched.map(differenceLine)
+  );
+}
+
 /**
  * Refuses a rebuild, changing nothing, where the code and the database
  * describe a type's fields differently, naming each. A site keeps the stored
  * definition of a type its code has removed, so one this code does not declare
  * refuses only where it has a `json` field, whose media no code here names, and
- * not with `acceptRemoved`. A language is kept, and refused, the same way. Answers what the command tells the person beside
- * its result: every such type, and what the comparison could not see.
+ * not with `acceptRemoved`. A language is kept, and refused, the same way.
+ * Answers what the command tells the person beside its result: every such type,
+ * and what the comparison could not see.
  */
 export async function assertCodeDescribesDatabase(
-  config: Pick<
-    SanitizedNextlyConfig,
-    "collections" | "singles" | "fieldGroups" | "localization"
-  >,
+  config: DeclaredTypes & Pick<SanitizedNextlyConfig, "localization">,
   adapter: DrizzleAdapter,
   logger: Logger,
   { acceptRemoved }: { acceptRemoved: boolean }
 ): Promise<string[]> {
-  const of = (
-    kind: DefinitionKind,
-    types: readonly { slug: string; fields: DeclaredDefinition["fields"] }[]
-  ): DeclaredDefinition[] =>
-    types.map(({ slug, fields }) => ({ kind, slug, fields }));
-  const held = (
-    kind: DefinitionKind,
-    rows: readonly {
-      slug: string;
-      fields: DeclaredDefinition["fields"];
-      source?: string | null;
-    }[]
-  ): StoredDefinition[] =>
-    rows.map(({ slug, fields, source }) => ({
-      kind,
-      slug,
-      fields,
-      builder: source === "ui",
-    }));
-  // As the registry stores each type, so a field is compared in the form its
-  // row was written in.
-  const declared = [
-    ...of(
-      "collection",
-      (config.collections ?? []).map(type =>
-        toCodeFirstCollectionConfig(type, "code")
-      )
-    ),
-    ...of(
-      "single",
-      (config.singles ?? []).map(type => toCodeFirstSingleConfig(type, "code"))
-    ),
-    ...of(
-      "field group",
-      (config.fieldGroups ?? []).map(type =>
-        toCodeFirstComponentConfig(type, "code")
-      )
-    ),
-  ];
-  const stored = [
-    ...held(
-      "collection",
-      await new CollectionRegistryService(adapter, logger).getAllCollections()
-    ),
-    ...held(
-      "single",
-      await new SingleRegistryService(adapter, logger).getAllSingles()
-    ),
-    ...held(
-      "field group",
-      await new FieldGroupRegistryService(adapter, logger).getAllComponents()
-    ),
-  ];
-  const { differences, notInCode } = compareDefinitions(declared, stored);
+  const { declared, differences, notInCode } = await comparedWithDatabase(
+    config,
+    adapter,
+    logger
+  );
   if (differences.length > 0) {
     throw codeDiffersFromDatabase(
       "The record could miss media that is in use:",
@@ -158,4 +139,66 @@ async function unlistedLanguages(
     .map(({ locale }) => locale)
     .filter(locale => locale !== "" && !listed.has(locale))
     .sort();
+}
+
+/** Every type the code declares, and how each compares with what the database stores. */
+async function comparedWithDatabase(
+  config: DeclaredTypes,
+  adapter: DrizzleAdapter,
+  logger: Logger
+): Promise<DefinitionComparison & { declared: DeclaredDefinition[] }> {
+  const of = (
+    kind: DefinitionKind,
+    types: readonly { slug: string; fields: DeclaredDefinition["fields"] }[]
+  ): DeclaredDefinition[] =>
+    types.map(({ slug, fields }) => ({ kind, slug, fields }));
+  const held = (
+    kind: DefinitionKind,
+    rows: readonly {
+      slug: string;
+      fields: DeclaredDefinition["fields"];
+      source?: string | null;
+    }[]
+  ): StoredDefinition[] =>
+    rows.map(({ slug, fields, source }) => ({
+      kind,
+      slug,
+      fields,
+      builder: source === "ui",
+    }));
+  // As the registry stores each type, so a field is compared in the form its
+  // row was written in.
+  const declared = [
+    ...of(
+      "collection",
+      (config.collections ?? []).map(type =>
+        toCodeFirstCollectionConfig(type, "code")
+      )
+    ),
+    ...of(
+      "single",
+      (config.singles ?? []).map(type => toCodeFirstSingleConfig(type, "code"))
+    ),
+    ...of(
+      "field group",
+      (config.fieldGroups ?? []).map(type =>
+        toCodeFirstComponentConfig(type, "code")
+      )
+    ),
+  ];
+  const stored = [
+    ...held(
+      "collection",
+      await new CollectionRegistryService(adapter, logger).getAllCollections()
+    ),
+    ...held(
+      "single",
+      await new SingleRegistryService(adapter, logger).getAllSingles()
+    ),
+    ...held(
+      "field group",
+      await new FieldGroupRegistryService(adapter, logger).getAllComponents()
+    ),
+  ];
+  return { declared, ...compareDefinitions(declared, stored) };
 }
