@@ -22,7 +22,6 @@ import {
   respondMutation,
   type PluginAuditDeclaration,
   type PluginRoute,
-  type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
@@ -37,7 +36,7 @@ import {
   personAsking,
   respondPage,
 } from "../oauth/route-help";
-import { endConnection, type SignInServing } from "../oauth/sign-in/serving";
+import { endBlocked, type SignInServing } from "../oauth/sign-in/serving";
 
 import {
   blockApp,
@@ -45,7 +44,6 @@ import {
   counted,
   liftBlock,
   listBlockedApps,
-  type BlockedApp,
 } from "./blocked-apps";
 
 /** The audit kinds the routes write. */
@@ -79,32 +77,6 @@ const BLOCK_BODY = z.strictObject({
 
 /** A block's id as the path names it; anything else is no block. */
 const BLOCK_ID = z.string().min(1).max(36);
-
-/**
- * End every connection of the blocked app that can be ended, in the name of
- * its block: one that can't doesn't keep the rest. Answers how many are left.
- */
-async function endAll(
-  ctx: PluginRouteContext,
-  serving: SignInServing,
-  app: BlockedApp
-): Promise<number> {
-  let left = 0;
-  const { recorder } = serving.parts;
-  for (const connectionId of await recorder.connectionsOf(ctx, app.clientId)) {
-    try {
-      await endConnection(ctx, serving, connectionId, app.id);
-    } catch (error) {
-      left += 1;
-      ctx.logger.error("A blocked AI app's connection can't be ended", {
-        reason: "mcp-block-end-failed",
-        connectionId,
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-  }
-  return left;
-}
 
 /** The routes, under the MCP endpoint's `path`, where apps can sign in. */
 export function blockedAppsRoutes(
@@ -162,7 +134,7 @@ export function blockedAppsRoutes(
             metadata: clientFacts(app),
           });
         }
-        const left = await endAll(ctx, serving, app);
+        const left = await endBlocked(ctx, serving, app);
         const [answer] = await counted(ctx.db, [app]);
         return respondMutation(
           left === 0
@@ -185,7 +157,7 @@ export function blockedAppsRoutes(
         const app = id.success ? await blockById(ctx.db, id.data) : null;
         if (app === null) throw NextlyError.notFound();
         // One that blocking couldn't end would work again without the block.
-        if ((await endAll(ctx, serving, app)) > 0) {
+        if ((await endBlocked(ctx, serving, app)) > 0) {
           throw NextlyError.conflict({
             message:
               "The app stays blocked: not every connection it had could be ended. Try again in a few minutes.",

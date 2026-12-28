@@ -17,6 +17,7 @@
  */
 import type { AiAppPassTokens, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
+import type { BlockedApp } from "../../blocks/blocked-apps";
 import { appNameFacts } from "../audit-facts";
 import { knownClient, type KnownApp } from "../registry";
 import { auditOf } from "../route-help";
@@ -25,7 +26,7 @@ import { connectState, isPassingRefusal } from "./access";
 import { tokenAnswer, tokenError, type TokenError } from "./answers";
 import { SIGN_IN_AUDIT_KINDS } from "./audit";
 import { blockState } from "./blocked";
-import { addressOf, passesOf, type SignInServing } from "./serving";
+import { addressOf, endBlocked, passesOf, type SignInServing } from "./serving";
 import { admitTokenAttempt } from "./token-limits";
 import { readTokenRequest, type TokenRequest } from "./token-request";
 
@@ -110,7 +111,8 @@ async function exchange(
   // Before the code or token is spent, so an app keeps it.
   if (block === "unknown") return failed("temporarily_unavailable");
   if (block !== null) {
-    // Blocking ends every connection; this ends one it couldn't.
+    await finishBlock(ctx, serving, block);
+    // And a pass that has no record.
     await passes.revoke(credential);
     return failed("invalid_grant");
   }
@@ -146,6 +148,30 @@ async function exchange(
     );
   }
   return failed("invalid_grant");
+}
+
+/**
+ * End what blocking the app couldn't, as the block would have, so that each
+ * person it disconnects is counted by it.
+ *
+ * Anybody can name the app here, and gains nothing by it: only connections the
+ * block was to end are ended, once that is done nothing is left to do, and the
+ * request stands behind the token limits like any other. What is still left
+ * doesn't change the answer.
+ */
+async function finishBlock(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  block: BlockedApp
+): Promise<void> {
+  try {
+    await endBlocked(ctx, serving, block);
+  } catch (error) {
+    ctx.logger.error("A blocked AI app's connections can't be read", {
+      reason: "mcp-block-connections-unread",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /**
