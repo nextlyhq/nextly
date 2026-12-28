@@ -1,6 +1,5 @@
 /**
- * The record of the connections people made with AI apps, in
- * `mcp__connections`.
+ * The record of which person connected which AI app, in `mcp__connections`.
  *
  * Core holds a connection's pass and is the one that refuses it. The record is
  * what a person or a site owner reads and ends connections by, so it errs one
