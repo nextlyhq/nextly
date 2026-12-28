@@ -116,6 +116,32 @@ describe("a collection's own help", () => {
   );
 });
 
+describe("the help command", () => {
+  it(
+    "answers for a collection as its --help does",
+    async () => {
+      const asked = await nextly("help", "posts");
+      expect(asked.status, asked.stderr).toBe(0);
+      expect(configRuns(project)).toBe(1);
+      const flagged = await nextly("posts", "--help");
+      expect(asked.stdout).toBe(flagged.stdout);
+      expect(asked.stdout.startsWith("Usage: nextly posts ")).toBe(true);
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it.each([[["help"]], [["help", "migrate:status"]]])(
+    "runs nothing of the project's for nextly %j",
+    async words => {
+      const run = await nextly(...words);
+      expect(run.status, run.stderr).toBe(0);
+      expect(run.stdout).toContain("Usage: nextly ");
+      expect(configRuns(project)).toBe(0);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
 describe("a word that already leads a command", () => {
   it(
     "stays core's, whose command runs nothing of the project's",

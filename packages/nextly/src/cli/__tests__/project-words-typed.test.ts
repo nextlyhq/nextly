@@ -58,6 +58,8 @@ describe("the words a project's configuration is loaded for", () => {
       ["content", "posts", "list"],
       ["content", "posts"],
     ],
+    [["help", "posts"], ["posts"]],
+    [["help", "posts", "list"], ["posts"]],
   ])("are those of nextly %j", (words, typed) => {
     expect(typedIn(project, words)).toEqual(typed);
     // The same words name nothing to load where there is no configuration.
@@ -68,7 +70,11 @@ describe("the words a project's configuration is loaded for", () => {
     [[]],
     [["--help"]],
     [["--help", "posts"]],
-    [["help", "posts"]],
+    [["help"]],
+    [["help", "migrate:status"]],
+    [["help", "sync"]],
+    // The help command answers for `content` here, and reads no word after it.
+    [["help", "content", "posts"]],
     [["migrate:status"]],
     // An alias, and a group's singular, are core's words too.
     [["sync"]],

@@ -84,8 +84,9 @@ export function refuseHelpForUnknownCommands(command: Command): void {
 /**
  * The words that may name one of the project's collections or Singles, where `words` (those typed
  * after `nextly`) lead to no command of `program` and the run is in a project: the first word
- * (`posts`), or `content` and the word after it. Undefined for a command `program` has, for help
- * and a version, and in a folder with no configuration file, so none of those loads one.
+ * (`posts`), or `content` and the word after it; for `nextly help <word>`, the word it asks about.
+ * Undefined for a command `program` has, for the program's own help and a version, and in a folder
+ * with no configuration file, so none of those loads one.
  *
  * Read by the program's own option parsing, so the words are the ones Commander will look for; a
  * flag it answers or refuses while it parses (`--version`, a `--mode` that is none) ends the run
@@ -97,7 +98,11 @@ export function projectWordsTyped(
   words: readonly string[]
 ): readonly string[] | undefined {
   const { operands } = program.parseOptions([...words]);
-  const typed = operands.slice(0, operands[0] === "content" ? 2 : 1);
+  // The help command answers for one word, so what follows it is not read.
+  const typed =
+    operands[0] === "help"
+      ? operands.slice(1, 2)
+      : operands.slice(0, operands[0] === "content" ? 2 : 1);
   if (!namesUnknownCommand(program, typed)) return undefined;
   const { config, cwd } = program.opts<{ config?: string; cwd: string }>();
   return config !== undefined || findConfigFile(cwd) !== undefined

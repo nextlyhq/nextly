@@ -41,9 +41,15 @@ export type BuiltOperation = Pick<
 > &
   FlaggedOperation &
   Partial<Pick<OperationDefinition, "aliases" | "permission" | "effects">> & {
-    /** The help line of its group, where the group is made for it and core gives it none. */
+    /**
+     * The help line of its group, given by the command of a project's own collection or Single
+     * alone: that group is made for it, and answers to its slug and no other word.
+     */
     readonly groupSummary?: string;
   };
+
+/** What a group is made for: an operation, an old name, or a project's collection or Single. */
+type GroupFor = "operation" | "old name" | "project";
 
 /**
  * The doors the CLI is: on the person's machine, in a deploy pipeline, and in
@@ -144,16 +150,19 @@ function pathOf(command: Command): string {
  * registered by hand keeps the names it was given until it moves onto the
  * list, so building from the list adds no name to a command people use today.
  *
- * `forOldName` makes a group that only leads to old names: hidden from help,
- * and with no singular, since an old name never gains a new spelling.
+ * Only an operation's group takes a singular. One that leads to old names is
+ * hidden from help, and an old name never gains a new spelling. One of a
+ * project's collection or Single answers to its slug alone: the word that is
+ * the singular of `events` may be another collection's own slug.
  */
 function groupUnder(
   parent: Command,
   word: string,
-  forOldName = false
+  madeFor: GroupFor = "operation"
 ): Command {
   const existing = childNamed(parent, word);
   if (existing !== undefined) return existing;
+  const forOldName = madeFor === "old name";
   // `.command()` rather than `addCommand`, so the group takes the program's
   // settings (sorted help, the pointer to `--help` after an error, the output
   // and exit handling) as every hand-registered command does.
@@ -164,7 +173,7 @@ function groupUnder(
     ? undefined
     : coreGroupDescription(pathOf(group).split(" ").slice(1));
   if (described !== undefined) group.description(described);
-  const singular = forOldName ? undefined : singularAliasOf(word);
+  const singular = madeFor === "operation" ? singularAliasOf(word) : undefined;
   if (singular !== undefined && childNamed(parent, singular) === undefined) {
     group.alias(singular);
   }
@@ -237,8 +246,12 @@ export function addOperationCommands<Op extends BuiltOperation>(
     const groups = operation.command.slice(0, -1);
     const verb = operation.command.at(-1);
     if (verb === undefined) continue;
-    // Called with two arguments only: `reduce` would pass its index as `forOldName`.
-    const parent = groups.reduce((at, word) => groupUnder(at, word), program);
+    const madeFor =
+      operation.groupSummary === undefined ? "operation" : "project";
+    const parent = groups.reduce(
+      (at, word) => groupUnder(at, word, madeFor),
+      program
+    );
     if (operation.groupSummary !== undefined && parent.description() === "") {
       parent.description(operation.groupSummary);
     }
@@ -259,7 +272,7 @@ export function addOperationCommands<Op extends BuiltOperation>(
       childNamed,
       pathOf,
       madeByList,
-      groupForOldName: (parent, word) => groupUnder(parent, word, true),
+      groupForOldName: (parent, word) => groupUnder(parent, word, "old name"),
       declare: (command, operation, options) =>
         declareLeaf(command, operation, loadRunner, options),
     })

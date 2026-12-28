@@ -267,6 +267,9 @@ describe("a misspelt collection or Single of the project", () => {
       collections: [
         defineCollection({ slug: "posts", fields }),
         defineCollection({ slug: "menu-items", fields }),
+        defineCollection({ slug: "jobs", fields }),
+        defineCollection({ slug: "events", fields }),
+        defineCollection({ slug: "event", fields }),
       ],
       singles: [defineSingle({ slug: "footer", fields })],
     }),
@@ -281,6 +284,10 @@ describe("a misspelt collection or Single of the project", () => {
     [["footr", "get"], "footr", "footer"],
     [["content", "psts", "list"], "psts", "posts"],
     [["posts", "lst"], "lst", "list"],
+    // The singular of a core group is no name of the collection, which its own slug alone reaches.
+    [["content", "job", "list"], "job", "jobs"],
+    // Both words are core's at the top level, so neither collection has a command there.
+    [["event", "list"], "event", "events"],
     // A misspelt command of core's still suggests core's.
     [["telemtry", "status"], "telemtry", "telemetry"],
   ] as const)(
@@ -293,6 +300,12 @@ describe("a misspelt collection or Single of the project", () => {
       expect(printed).not.toContain("Usage:");
     }
   );
+
+  it("leaves a core group its own refusal of a verb it lacks", async () => {
+    const { exitCode, printed } = await refused(["events", "list"], views);
+    expect(exitCode).toBe(1);
+    expect(printed).toContain("error: unknown command 'list'");
+  });
 
   it("is suggested only where the program holds the project's own (control)", async () => {
     const { printed } = await refused(["post", "list"]);

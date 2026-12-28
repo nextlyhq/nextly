@@ -12,6 +12,8 @@
  *   the input doesn't have) are refused with nothing sent, not even for the discovery document.
  * - A misspelt name suggests this project's nearest, and, for a run on a saved site, none of them:
  *   the site may keep a collection of that name from the person asking.
+ * - Names that can't be made into commands never stop the program: why is told, and the run goes
+ *   on with core's commands alone.
  * - The configuration is asked for once before the command is found, refusing what the command's
  *   own load refuses, and never for a command core has.
  *
@@ -281,6 +283,39 @@ describe("a misspelt name", () => {
   );
 });
 
+describe("names that make no program", () => {
+  // Two collections of one slug, which a real load refuses: their commands take the same words.
+  beforeEach(() => {
+    state.config = {
+      collections: [{ slug: "posts" }, { slug: "posts" }],
+      singles: [],
+      plugins: [],
+    };
+  });
+
+  it.each([[["posts", "list"]], [["content", "posts", "list"]]])(
+    "are told, and nextly %j is refused as unknown to core",
+    async words => {
+      const run = await nextly(...words);
+      expect(run.code).toBe(1);
+      expect(run.stdout).toBe("");
+      expect(run.stderr).toContain("✗");
+      expect(run.stderr).toContain("nextly posts list");
+      expect(run.stderr).toContain("this run knows only core's");
+      expect(run.stderr).toContain("error: unknown command 'posts'");
+      expect(run.stderr).not.toMatch(/^\s+at /m);
+    }
+  );
+
+  it("leave a misspelt command of core's its suggestion", async () => {
+    const run = await nextly("telemtry", "status");
+    expect(run.code).toBe(1);
+    expect(run.stderr).toContain(
+      "error: unknown command 'telemtry'\n(Did you mean telemetry?)"
+    );
+  });
+});
+
 describe("the project's configuration", () => {
   it("is loaded as the command itself loads it, so that one is answered with this one", async () => {
     await nextly("posts", "--help");
@@ -292,7 +327,8 @@ describe("the project's configuration", () => {
   it.each([
     [["--help"]],
     [["--help", "posts"]],
-    [["help", "posts"]],
+    [["help"]],
+    [["help", "migrate:status"]],
     [["--version"]],
     [["posts", "--version"]],
     [["content", "--help"]],

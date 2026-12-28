@@ -56,7 +56,10 @@ export async function runCli(
   // The run's usage data: one `command_run`, whichever way the run ends.
   const usage = new CommandRunUsage(argv);
   // Once a run: a second reading would take what the files set the first time for the process
-  // environment's own, which alone may name a saved site (`fromProcessEnvironment`).
+  // environment's own, which alone may name a saved site (`fromProcessEnvironment`). The usage data
+  // of refused words reads them itself (`projectOptOutsRead`), again where they were read here:
+  // the run is over by then, its exit code decided, and nothing after it asks where a value came
+  // from, reaches a site or opens a database.
   let environmentRead = false;
   const readEnvironment = (thisProgram: Command): void => {
     if (environmentRead) return;
@@ -94,8 +97,11 @@ export async function runCli(
     const typed = projectWordsTyped(program, argv.slice(2));
     if (typed !== undefined) {
       readEnvironment(program);
-      const { projectViews } = await import("./project-commands");
-      program = build(await projectViews(program, typed, argv.slice(2)));
+      const { withProjectCommands } = await import("./project-commands");
+      program = await withProjectCommands(program, build, {
+        typed,
+        words: argv.slice(2),
+      });
       usage.throwRefusals(program);
     }
     await program.parseAsync([...argv]);

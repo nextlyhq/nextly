@@ -79,29 +79,32 @@ const THING_GROUPS: ReadonlySet<string> = new Set(["repair", "setup"]);
  * (`nextly agent list` runs `nextly agents list`). A core group not written
  * here is refused, so a new group cannot ship in the singular or without the
  * alias people will type.
+ *
+ * @internal
  */
-const CORE_GROUP_SINGULARS: Readonly<Record<string, string>> = Object.freeze({
-  agents: "agent",
-  // An agent's own requests for keys a person makes on the approval page.
-  "api-keys": "api-key",
-  approvals: "approval",
-  backups: "backup",
-  events: "event",
-  jobs: "job",
-  keys: "key",
-  migrations: "migration",
-  plugins: "plugin",
-  releases: "release",
-  roles: "role",
-  sites: "site",
-  translations: "translation",
-  types: "type",
-  users: "user",
-  versions: "version",
-  webhooks: "webhook",
-  widgets: "widget",
-  workflows: "workflow",
-});
+export const CORE_GROUP_SINGULARS: Readonly<Record<string, string>> =
+  Object.freeze({
+    agents: "agent",
+    // An agent's own requests for keys a person makes on the approval page.
+    "api-keys": "api-key",
+    approvals: "approval",
+    backups: "backup",
+    events: "event",
+    jobs: "job",
+    keys: "key",
+    migrations: "migration",
+    plugins: "plugin",
+    releases: "release",
+    roles: "role",
+    sites: "site",
+    translations: "translation",
+    types: "type",
+    users: "user",
+    versions: "version",
+    webhooks: "webhook",
+    widgets: "widget",
+    workflows: "workflow",
+  });
 
 const STANDALONE: ReadonlySet<string> = new Set([
   ...TOP_LEVEL_VERBS,
