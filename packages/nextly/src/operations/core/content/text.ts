@@ -13,7 +13,14 @@ import type {
 } from "./input";
 
 /** The columns a list prints, those its entries carry, unless `--fields` names others. */
-const LIST_COLUMNS = ["id", "title", "slug", "status", "createdAt"] as const;
+const LIST_COLUMNS = [
+  "id",
+  "title",
+  "slug",
+  "status",
+  "_draft",
+  "createdAt",
+] as const;
 
 /**
  * `value` with each control character (an escape sequence, a newline, DEL or a C1 control) as a
@@ -53,8 +60,16 @@ export function listColumns(
     : LIST_COLUMNS.filter(column => carried.has(column));
 }
 
+/** `item` with a waiting draft said beside its status, where it has one to say it beside. */
+function withDraftInStatus(item: ContentItem): ContentItem {
+  const { _draft: draft, ...rest } = item;
+  return draft === "waiting" && typeof item.status === "string"
+    ? { ...rest, status: `${item.status}, draft waiting` }
+    : item;
+}
+
 /** `items` as the table shows them: each cell one line of printable text. */
-export function printableItems(
+function printableItems(
   items: readonly ContentItem[]
 ): Record<string, string>[] {
   return items.map(item =>
@@ -67,12 +82,27 @@ export function printableItems(
   );
 }
 
+/** What the table of a list's `items` holds: its cells, and its columns in their order. */
+export function listTable(
+  items: readonly ContentItem[],
+  again: readonly string[]
+): { items: Record<string, string>[]; columns: string[] } {
+  const said = items.map(withDraftInStatus);
+  return { items: printableItems(said), columns: listColumns(said, again) };
+}
+
+/** What is said under a table with a waiting draft in it. */
+export const DRAFTS_WAITING_LINE =
+  "Draft waiting: later changes are saved and not published. Show them with get <id> --draft.";
+
 /**
  * The lines `get` prints: one field a line, and a value of several lines, such as Markdown, under
- * its field's name, each line set in, so none of it can read as another field.
+ * its field's name, each line set in, so none of it can read as another field. What is said of a
+ * draft comes last, under a line of its own, where it is seen after a long entry too.
  */
-export function itemLines(item: ContentItem): string[] {
-  return Object.entries(item).flatMap(([field, value]) => {
+export function itemLines({ _draft, _note, ...item }: ContentItem): string[] {
+  const said = typeof _note === "string" ? ["", printable(_note)] : [];
+  const fields = Object.entries(item).flatMap(([field, value]) => {
     const lines = valueText(value).split(/\r\n|\n/);
     if (lines.length > 1) {
       return [
@@ -83,6 +113,7 @@ export function itemLines(item: ContentItem): string[] {
     const [only] = lines;
     return [`${field}: ${only === "" ? "-" : printable(only)}`];
   });
+  return [...fields, ...said];
 }
 
 /** What a field takes, in a few words: "required, a list, links to authors". */

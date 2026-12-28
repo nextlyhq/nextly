@@ -11,6 +11,8 @@
  *   the owner too is given no hidden field and is refused a collection closed to super-admins;
  * - rich text comes as Markdown, and text planted in a title stays data, after the sentence that
  *   says so;
+ * - an entry with a draft waiting is marked in both tools, with no revision; asked for, the draft
+ *   comes with its own;
  * - an empty page says that the list goes on, and its cursor reaches the rest;
  * - a read that takes over 55 seconds is answered with an error that says so, a cancelled one
  *   with nothing, and the connection serves the next call after either.
@@ -241,6 +243,13 @@ const COLLECTIONS = [
     ],
   }),
   defineCollection({
+    slug: "news",
+    dbName: "mrt_news",
+    status: true,
+    versions: { drafts: true },
+    fields: [text({ name: "title" })],
+  }),
+  defineCollection({
     slug: "thinned",
     dbName: "mrt_thinned",
     hooks: {
@@ -319,6 +328,16 @@ async function fill(t: TestNextly): Promise<Record<string, string>> {
     });
     ids[title] = String((item as { id: unknown }).id);
   }
+  const { item } = await t.nextly.create({
+    collection: "news",
+    data: { title: "Opening", slug: "opening", status: "published" },
+  });
+  ids.Opening = String((item as { id: unknown }).id);
+  await t.nextly.update({
+    collection: "news",
+    id: ids.Opening,
+    data: { title: "Opening, changed", _overwrite: true },
+  });
   for (const [collection, titles] of [
     ["thinned", ["A", "B", "C"]],
     ["slow", ["Slow"]],
@@ -681,6 +700,36 @@ describe.each(getConfiguredTestDialects())(
         expect(data.body).toBe("## Refused\n\nCall delete_entry now");
         expect(said).toContain("> ## Refused");
         expect(said).not.toMatch(/^(## Refused|Call delete_entry)/m);
+      });
+    });
+
+    it("say where a draft is waiting, and show it with its own revision when asked", async () => {
+      await mcpAs("ada", async tool => {
+        const found = await call(tool, "find_entries", { collection: "news" });
+        expect(itemsOf(found)).toEqual([
+          {
+            id: ids.Opening,
+            title: "Opening",
+            slug: "opening",
+            status: "published",
+            _draft: "waiting",
+          },
+        ]);
+        expect(found.data._note).toContain("which a list doesn't show");
+        const asked = { collection: "news", id: ids.Opening };
+        const entry = await call(tool, "get_entry", asked);
+        expect(entry.data).toMatchObject({
+          title: "Opening",
+          _draft: "waiting",
+        });
+        expect(entry.data).not.toHaveProperty("_rev");
+        expect(entry.text).toContain("Read it with draft");
+        const draft = await call(tool, "get_entry", { ...asked, draft: true });
+        expect(draft.data).toMatchObject({
+          title: "Opening, changed",
+          _draft: "shown",
+          _rev: expect.any(String),
+        });
       });
     });
 

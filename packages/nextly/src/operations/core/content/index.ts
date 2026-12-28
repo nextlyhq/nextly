@@ -29,9 +29,9 @@ import {
 } from "./input";
 import {
   descriptionLines,
+  DRAFTS_WAITING_LINE,
   itemLines,
-  listColumns,
-  printableItems,
+  listTable,
 } from "./text";
 
 /** Reads only. */
@@ -57,7 +57,7 @@ const contentListOperation = defineOperation({
   aliases: [],
   summary: "List a collection's entries, newest first",
   description:
-    "Lists the entries of one collection you may read, newest first, 20 a page: published ones unless status asks for draft or all. Filters with where (the REST API's JSON filter), orders with sort, answers in one language with locale, and returns only the fields named in fields. Links to other entries are their IDs. Pages with limit (at most 100) and after, and states the total; go on while there is a next cursor, since a page can hold fewer entries than its limit, or none, before the list ends; all follows the pages to at most 1,000 entries. A page over 64 KB ends early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one. Reads only, as you: needs the read permission on the collection. Call content.get with an entry's id for one entry.",
+    "Lists the entries of one collection you may read, newest first, 20 a page: published ones unless status asks for draft or all. Filters with where (the REST API's JSON filter), orders with sort, answers in one language with locale, and returns only the fields named in fields. Links to other entries are their IDs. Pages with limit (at most 100) and after, and states the total; go on while there is a next cursor, since a page can hold fewer entries than its limit, or none, before the list ends; all follows the pages to at most 1,000 entries. A page over 64 KB ends early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one. An entry with a draft waiting is listed without the draft's changes, marked _draft: waiting, and without a revision (_rev). Reads only, as you: needs the read permission on the collection. Call content.get with an entry's id for one entry.",
   input: LIST_INPUT,
   output: LIST_OUTPUT,
   level: "read",
@@ -94,13 +94,15 @@ const contentListOperation = defineOperation({
   text: (result, style) =>
     result.items.length === 0 && result.meta.next === null
       ? ["No entries."]
-      : listText({
-          items: printableItems(result.items),
-          columns: listColumns(result.items, style.again),
-          page: result.meta,
-          command: style.again,
-          color: style.color,
-        }),
+      : [
+          ...listText({
+            ...listTable(result.items, style.again),
+            page: result.meta,
+            command: style.again,
+            color: style.color,
+          }),
+          ...(result._note === undefined ? [] : [DRAFTS_WAITING_LINE]),
+        ],
 });
 
 const contentGetOperation = defineOperation({
@@ -112,7 +114,7 @@ const contentGetOperation = defineOperation({
   aliases: [],
   summary: "Show one entry of a collection, or a Single",
   description:
-    "Reads one entry of a collection by its id, or a Single by its name: published unless status asks for draft or all. Answers in one language with locale, returns only the fields named in fields, and gives rich text as Markdown with richText. Links to other entries are their IDs. An entry that doesn't exist and one you may not read are answered alike. Reads only, as you: needs the read permission on the collection or Single, and never creates a Single that has no content yet. Call content.list to find an id.",
+    "Reads one entry of a collection by its id, or a Single by its name: published unless status asks for draft or all, or the draft that waits to be published with draft. The revision (_rev) given is always the one of the words shown: where a draft is waiting and isn't shown, there is none, and _draft and _note say so. Answers in one language with locale, returns only the fields named in fields, and gives rich text as Markdown with richText. Links to other entries are their IDs. An entry that doesn't exist and one you may not read are answered alike. Reads only, as you: needs the read permission on the collection or Single, and never creates a Single that has no content yet. Call content.list to find an id.",
   input: GET_INPUT,
   output: CONTENT_ITEM,
   level: "read",
@@ -132,6 +134,10 @@ const contentGetOperation = defineOperation({
       },
     },
     { summary: "A Single", input: { single: "site-settings" } },
+    {
+      summary: "The draft of a Single, with the changes not published yet",
+      input: { single: "site-settings", draft: true },
+    },
   ],
   exitCodes: [],
   source: { kind: "core" },

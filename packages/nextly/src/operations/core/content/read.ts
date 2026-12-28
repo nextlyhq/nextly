@@ -43,6 +43,11 @@ import {
 import type { ContentItem, GetInput, ListInput, ListOutput } from "./input";
 import { howManyFit } from "./page-cap";
 import { withRichTextAsMarkdown } from "./rich-text";
+import {
+  gottenEntry,
+  LISTED_WITHOUT_DRAFTS,
+  listedEntries,
+} from "./waiting-drafts";
 
 /** The most entries `--all` lists, following the pages: past it, the next page's cursor is given. */
 const LIST_ALL_MOST = 1_000;
@@ -202,6 +207,11 @@ export async function listContent(
   };
 
   const start = startOf(input);
+  /** The entries of `read` as the run asked to see them, a waiting draft marked on each that has one. */
+  const listed = (read: readonly ContentItem[]) =>
+    listedEntries(names.source, read, input.locale, items =>
+      shown(items, names, input)
+    );
   /**
    * Refuses a name in `fields` that is no field the person may read, by what the first read of
    * the run answered. Only where the list begins: a field a rule shows on some entries alone is
@@ -237,12 +247,12 @@ export async function listContent(
     const read = found.items.map(asJson);
     // Before the page is read again, so a refusal never depends on its size.
     await judgeFields(read);
-    let items = await shown(read, names, input);
+    let items = await listed(read);
     let fit = howManyFit(items);
     while (fit < items.length && limit > 1) {
       limit = Math.max(1, Math.min(fit, limit - 1));
       found = await page(start.offset, limit);
-      items = await shown(found.items.map(asJson), names, input);
+      items = await listed(found.items.map(asJson));
       fit = howManyFit(items);
     }
     return { items, passed: limit, last: found.meta };
@@ -270,7 +280,7 @@ export async function listContent(
       read.length < LIST_ALL_MOST
     );
     await judgeFields(read);
-    return { items: await shown(read, names, input), passed, last };
+    return { items: await listed(read), passed, last };
   };
 
   const all = input.all === true;
@@ -292,6 +302,9 @@ export async function listContent(
       // The page ended early at its size, and the next one goes on from there.
       truncated: !all && passed < start.size && last.hasNext,
     },
+    ...(items.some(item => item._draft === "waiting")
+      ? { _note: LISTED_WITHOUT_DRAFTS }
+      : {}),
   };
 }
 
@@ -337,7 +350,10 @@ export async function getContent(
   const asked = {
     ...PLAINLY,
     ...languageOf(input.locale),
-    status: input.status ?? ("published" as const),
+    // An entry that was never published, or was taken offline, is its own draft.
+    ...(input.draft === true
+      ? { draft: true, status: "all" as const }
+      : { status: input.status ?? ("published" as const) }),
     ...(select === undefined ? {} : { select }),
   };
   let found: object | null;
@@ -364,6 +380,7 @@ export async function getContent(
   await assertFieldsReadable(names, input.fields, [item], () =>
     Promise.resolve(true)
   );
-  const [whole] = await shown([item], names, input);
-  return whole;
+  return gottenEntry(names.source, item, input, items =>
+    shown(items, names, input)
+  );
 }
