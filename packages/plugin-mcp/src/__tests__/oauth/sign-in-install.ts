@@ -105,8 +105,8 @@ class WatchedRecorder implements ConnectionRecorder {
   pickedUp: ConnectionRecorder["pickedUp"] = (ctx, connectionId, endsAt) =>
     connectionRecorder.pickedUp(ctx, connectionId, endsAt);
 
-  ended: ConnectionRecorder["ended"] = (ctx, connectionId) =>
-    connectionRecorder.ended(ctx, connectionId);
+  ended: ConnectionRecorder["ended"] = (ctx, connectionId, blockId) =>
+    connectionRecorder.ended(ctx, connectionId, blockId);
 
   connectionsOf: ConnectionRecorder["connectionsOf"] = (ctx, clientId) =>
     connectionRecorder.connectionsOf(ctx, clientId);

@@ -10,8 +10,8 @@
  *
  * @module connections/recorder
  */
-import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
-import { eq, gt, isNull, or } from "@nextlyhq/plugin-sdk/db";
+import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import { count, eq, gt, inArray, isNull, or } from "@nextlyhq/plugin-sdk/db";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
 import type { ConnectionRecorder } from "../oauth/sign-in/parts";
@@ -84,14 +84,16 @@ export const connectionRecorder: ConnectionRecorder = {
       );
   },
 
-  async ended(ctx, connectionId) {
+  async ended(ctx, connectionId, blockId) {
     const table = ctx.db.table(connections);
-    const noted = await ctx.db
-      .update(connections, { endedAt: new Date() })
+    await ctx.db
+      .update(connections, {
+        endedAt: new Date(),
+        endedByBlock: blockId ?? null,
+      })
       .where(
         allOf(eq(table.connectionId, connectionId), isNull(table.endedAt))
       );
-    return noted > 0;
   },
 
   async discard(ctx, connectionId) {
@@ -107,6 +109,47 @@ export const connectionRecorder: ConnectionRecorder = {
       ctx,
       eq(table.clientKey, clientKeyOf(clientId))
     );
-    return rows.map(({ connectionId, userId }) => ({ connectionId, userId }));
+    return rows.map(row => row.connectionId);
   },
 };
+
+/** The part of the query builder a grouped count needs, as it is called here. */
+interface GroupedSelect {
+  select(fields: Record<string, unknown>): {
+    from(source: unknown): GroupedFrom;
+  };
+}
+interface GroupedFrom {
+  where(condition: Condition): GroupedFrom;
+  groupBy(...columns: unknown[]): GroupedFrom & Promise<unknown[]>;
+  as(alias: string): Record<string, unknown>;
+}
+
+/**
+ * How many different people each of these blocks disconnected: counted by the
+ * database, in one statement for all of them, from the connections that name
+ * the block. A block that disconnected nobody has no entry. A person whose
+ * account is deleted isn't counted any more, since their connections go with
+ * it.
+ */
+export async function peopleDisconnected(
+  db: PluginContext["db"],
+  blockIds: readonly string[]
+): Promise<ReadonlyMap<string, number>> {
+  if (blockIds.length === 0) return new Map();
+  const table = db.table(connections);
+  // `ctx.db` counts whole tables only; a count per group is its builder's.
+  const raw = db.raw as unknown as GroupedSelect;
+  const people = raw
+    .select({ block: table.endedByBlock, person: table.userId })
+    .from(table)
+    .where(inArray(table.endedByBlock, [...blockIds]))
+    .groupBy(table.endedByBlock, table.userId)
+    .as("people");
+  const rows = (await raw
+    .select({ block: people.block, people: count() })
+    .from(people)
+    .groupBy(people.block)) as { block: string; people: unknown }[];
+  // PostgreSQL answers a count as text.
+  return new Map(rows.map(row => [row.block, Number(row.people)]));
+}

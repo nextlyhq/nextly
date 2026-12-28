@@ -3,10 +3,12 @@
  * where a blocked app is stopped (also at the same moment as an answer), what
  * the block outlives, and what unblocking brings back.
  */
+import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import { getConfiguredTestDialects } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { connectionRecorder } from "../../connections/recorder";
 import { clientKeyOf } from "../../oauth/registry";
 import { apps, blockedApps, connections } from "../../schema/tables";
 import { bearer, keyGranting } from "../helpers";
@@ -535,12 +537,93 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
       }
     );
     const made = await Promise.all([block(install), block(install)]);
-    expect(made.map(({ item }) => item.connectionsLeft)).toEqual([0, 0]);
-    const counted = made.map(({ item }) => Number(item.peopleDisconnected));
-    expect(counted.sort()).toEqual([0, 1]);
-    const [first] = await listed(install);
-    expect(first?.peopleDisconnected).toBe(1);
+    for (const { item } of made) {
+      expect(item).toMatchObject({ peopleDisconnected: 1, connectionsLeft: 0 });
+    }
+    expect(await listed(install)).toMatchObject([{ peopleDisconnected: 1 }]);
     expect(await standing(install, accessToken)).toBe("revoked");
+  });
+
+  it("counts a person with two connections once", async () => {
+    const install = await bootSignIn(dialect);
+    await connected(install);
+    const [held] = install.recorder.connections.values();
+    if (held === undefined) throw new Error("nothing was recorded");
+    // As one that couldn't be ended when the person connected the app again.
+    await connectionRecorder.record(install.ctx as PluginRouteContext, {
+      ...held,
+      connectionId: "left over",
+    });
+    expect((await block(install)).item).toMatchObject({
+      peopleDisconnected: 1,
+      connectionsLeft: 0,
+    });
+  });
+
+  it("counts nobody whose connection something else ended, also at the same moment", async () => {
+    const install = await bootSignIn(dialect);
+    const second = await anotherPerson(install);
+    await connected(install);
+    // Connecting again ends the first one.
+    await connected(install);
+    await connected(install, undefined, second.credential);
+    const theirs = [...install.recorder.connections.values()].find(
+      held => held.userId === second.id
+    );
+    const { recorder } = install;
+    const read = recorder.connectionsOf;
+    vi.spyOn(recorder, "connectionsOf").mockImplementationOnce(
+      async (ctx, clientId) => {
+        const held = await read(ctx, clientId);
+        expect(held).toHaveLength(2);
+        // Ended by its person, once the block has read that it stands.
+        await connectionRecorder.ended(ctx, theirs?.connectionId ?? "");
+        return held;
+      }
+    );
+    expect((await block(install)).item).toMatchObject({
+      peopleDisconnected: 1,
+      connectionsLeft: 0,
+    });
+  });
+
+  it("is listed with its own number of people, who leave it with their account", async () => {
+    const install = await bootSignIn(dialect);
+    const second = await anotherPerson(install);
+    const desk = await addedByHand(install);
+    const never = (
+      (await (
+        await call(install, "POST", "/apps", {
+          credential: install.owner,
+          type: "application/json",
+          body: JSON.stringify({ name: "Never", redirectUris: [LOOPBACK] }),
+        })
+      ).json()) as { item: { clientId: string } }
+    ).item;
+    await connected(install);
+    await connected(install, undefined, second.credential);
+    const app = { client_id: desk.clientId, redirect_uri: LOOPBACK };
+    await allow(install, await begin(install, app));
+    for (const clientId of [CLIENT_ID, desk.clientId, never.clientId]) {
+      expect((await block(install, clientId)).status).toBe(201);
+    }
+    const numbers = async () =>
+      Object.fromEntries(
+        (await listed(install)).map(app => [app.name, app.peopleDisconnected])
+      );
+    expect(await numbers()).toEqual({ "Chat Helper": 2, Desk: 1, Never: 0 });
+    await install.ctx.services.users.delete(second.id, { as: "system" });
+    expect(await numbers()).toEqual({ "Chat Helper": 1, Desk: 1, Never: 0 });
+  });
+
+  it("unblocked and blocked again counts from nobody", async () => {
+    const install = await bootSignIn(dialect);
+    await connected(install);
+    const { item } = await block(install);
+    expect(item.peopleDisconnected).toBe(1);
+    await blocks(install, "DELETE", { id: String(item.id) });
+    expect((await block(install)).item.peopleDisconnected).toBe(0);
+    expect(await listed(install)).toMatchObject([{ peopleDisconnected: 0 }]);
   });
 
   it("must be one the site has met, named by its client ID alone", async () => {

@@ -231,12 +231,10 @@ describe.each(getConfiguredTestDialects())(
         later: false,
       });
       expect(
-        (await connectionRecorder.connectionsOf(ctx, CLIENT_ID))
-          .map(held => held.connectionId)
-          .sort()
+        [...(await connectionRecorder.connectionsOf(ctx, CLIENT_ID))].sort()
       ).toEqual(["another person's", "own"]);
       expect(await connectionRecorder.connectionsOf(ctx, clientId)).toEqual([
-        { connectionId: "another app's", userId: install.ownerId },
+        "another app's",
       ]);
     });
 
@@ -259,9 +257,7 @@ describe.each(getConfiguredTestDialects())(
         later: false,
       });
       expect(
-        (await connectionRecorder.connectionsOf(ctx, CLIENT_ID))
-          .map(held => held.connectionId)
-          .sort()
+        [...(await connectionRecorder.connectionsOf(ctx, CLIENT_ID))].sort()
       ).toEqual(["own", "standing"]);
     });
 

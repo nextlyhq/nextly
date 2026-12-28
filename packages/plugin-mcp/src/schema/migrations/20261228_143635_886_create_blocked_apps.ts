@@ -5,27 +5,45 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 export default {
-  name: "20261228_141705_087_create_blocked_apps",
+  name: "20261228_143635_886_create_blocked_apps",
   schemaVersion: 3,
-  checksum: "ccdcb6b479bf0fb1032cd5747cc47ef02faf0c05153df1ab2c1b04513dc018d0",
+  checksum: "a82123db502970c0d68448b772e837ac5c3b95ebcad103fc3871d0eebea4ec0d",
   dialects: {
     postgresql: {
       up: [
-        'CREATE TABLE "mcp__blocked_apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "blocked_by" text,\n  "blocked_at" timestamp NOT NULL,\n  "people_disconnected" int4 NOT NULL,\n  CONSTRAINT "fk_mcp__blocked_apps_blocked_by" FOREIGN KEY ("blocked_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__blocked_apps_client_key" ON "mcp__blocked_apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__blocked_apps_blocked_at" ON "mcp__blocked_apps" ("blocked_at")',
+        'CREATE TABLE "mcp__blocked_apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "blocked_by" text,\n  "blocked_at" timestamp NOT NULL,\n  CONSTRAINT "fk_mcp__blocked_apps_blocked_by" FOREIGN KEY ("blocked_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__blocked_apps_client_key" ON "mcp__blocked_apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__blocked_apps_blocked_at" ON "mcp__blocked_apps" ("blocked_at")',
+        'ALTER TABLE "mcp__connections" ADD COLUMN "ended_by_block" text',
+        'CREATE INDEX IF NOT EXISTS "idx_mcp__connections_ended_by_block_user_id_1hxryu2" ON "mcp__connections" ("ended_by_block", "user_id")',
       ],
-      down: ['DROP TABLE "mcp__blocked_apps" CASCADE'],
+      down: [
+        'DROP INDEX IF EXISTS "idx_mcp__connections_ended_by_block_user_id_1hxryu2"',
+        'ALTER TABLE "mcp__connections" DROP COLUMN "ended_by_block"',
+        'DROP TABLE "mcp__blocked_apps" CASCADE',
+      ],
     },
     mysql: {
       up: [
-        "CREATE TABLE `mcp__blocked_apps` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `name` varchar(200) NOT NULL,\n  `host` varchar(255),\n  `blocked_by` varchar(191),\n  `blocked_at` timestamp NOT NULL,\n  `people_disconnected` int NOT NULL,\n  CONSTRAINT `fk_mcp__blocked_apps_blocked_by` FOREIGN KEY (`blocked_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX `uq_mcp__blocked_apps_client_key` ON `mcp__blocked_apps` (`client_key`);\nCREATE INDEX `idx_mcp__blocked_apps_blocked_at` ON `mcp__blocked_apps` (`blocked_at`)",
+        "CREATE TABLE `mcp__blocked_apps` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `name` varchar(200) NOT NULL,\n  `host` varchar(255),\n  `blocked_by` varchar(191),\n  `blocked_at` timestamp NOT NULL,\n  CONSTRAINT `fk_mcp__blocked_apps_blocked_by` FOREIGN KEY (`blocked_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX `uq_mcp__blocked_apps_client_key` ON `mcp__blocked_apps` (`client_key`);\nCREATE INDEX `idx_mcp__blocked_apps_blocked_at` ON `mcp__blocked_apps` (`blocked_at`)",
+        "ALTER TABLE `mcp__connections` ADD COLUMN `ended_by_block` varchar(36)",
+        "CREATE INDEX `idx_mcp__connections_ended_by_block_user_id_1hxryu2` ON `mcp__connections` (`ended_by_block`, `user_id`)",
       ],
-      down: ["DROP TABLE `mcp__blocked_apps`"],
+      down: [
+        "DROP INDEX `idx_mcp__connections_ended_by_block_user_id_1hxryu2` ON `mcp__connections`",
+        "ALTER TABLE `mcp__connections` DROP COLUMN `ended_by_block`",
+        "DROP TABLE `mcp__blocked_apps`",
+      ],
     },
     sqlite: {
       up: [
-        'CREATE TABLE "mcp__blocked_apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "blocked_by" text,\n  "blocked_at" integer NOT NULL,\n  "people_disconnected" integer NOT NULL,\n  CONSTRAINT "fk_mcp__blocked_apps_blocked_by" FOREIGN KEY ("blocked_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__blocked_apps_client_key" ON "mcp__blocked_apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__blocked_apps_blocked_at" ON "mcp__blocked_apps" ("blocked_at")',
+        'CREATE TABLE "mcp__blocked_apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "blocked_by" text,\n  "blocked_at" integer NOT NULL,\n  CONSTRAINT "fk_mcp__blocked_apps_blocked_by" FOREIGN KEY ("blocked_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__blocked_apps_client_key" ON "mcp__blocked_apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__blocked_apps_blocked_at" ON "mcp__blocked_apps" ("blocked_at")',
+        'ALTER TABLE "mcp__connections" ADD COLUMN "ended_by_block" text',
+        'CREATE INDEX IF NOT EXISTS "idx_mcp__connections_ended_by_block_user_id_1hxryu2" ON "mcp__connections" ("ended_by_block", "user_id")',
       ],
-      down: ['DROP TABLE "mcp__blocked_apps"'],
+      down: [
+        'DROP INDEX IF EXISTS "idx_mcp__connections_ended_by_block_user_id_1hxryu2"',
+        'ALTER TABLE "mcp__connections" DROP COLUMN "ended_by_block"',
+        'DROP TABLE "mcp__blocked_apps"',
+      ],
     },
   },
   snapshot: {
@@ -211,6 +229,11 @@ export default {
               type: "timestamp",
               nullable: true,
             },
+            {
+              name: "ended_by_block",
+              type: "text",
+              nullable: true,
+            },
           ],
           indexes: [
             {
@@ -226,6 +249,11 @@ export default {
             {
               name: "idx_mcp__connections_client_key",
               columns: ["client_key"],
+              unique: false,
+            },
+            {
+              name: "idx_mcp__connections_ended_by_block_user_id_1hxryu2",
+              columns: ["ended_by_block", "user_id"],
               unique: false,
             },
           ],
@@ -279,11 +307,6 @@ export default {
             {
               name: "blocked_at",
               type: "timestamp",
-              nullable: false,
-            },
-            {
-              name: "people_disconnected",
-              type: "int4",
               nullable: false,
             },
           ],
@@ -490,6 +513,11 @@ export default {
               type: "timestamp",
               nullable: true,
             },
+            {
+              name: "ended_by_block",
+              type: "varchar(36)",
+              nullable: true,
+            },
           ],
           indexes: [
             {
@@ -505,6 +533,11 @@ export default {
             {
               name: "idx_mcp__connections_client_key",
               columns: ["client_key"],
+              unique: false,
+            },
+            {
+              name: "idx_mcp__connections_ended_by_block_user_id_1hxryu2",
+              columns: ["ended_by_block", "user_id"],
               unique: false,
             },
           ],
@@ -557,11 +590,6 @@ export default {
             {
               name: "blocked_at",
               type: "timestamp",
-              nullable: false,
-            },
-            {
-              name: "people_disconnected",
-              type: "int",
               nullable: false,
             },
           ],
@@ -768,6 +796,11 @@ export default {
               type: "integer",
               nullable: true,
             },
+            {
+              name: "ended_by_block",
+              type: "text",
+              nullable: true,
+            },
           ],
           indexes: [
             {
@@ -783,6 +816,11 @@ export default {
             {
               name: "idx_mcp__connections_client_key",
               columns: ["client_key"],
+              unique: false,
+            },
+            {
+              name: "idx_mcp__connections_ended_by_block_user_id_1hxryu2",
+              columns: ["ended_by_block", "user_id"],
               unique: false,
             },
           ],
@@ -834,11 +872,6 @@ export default {
             },
             {
               name: "blocked_at",
-              type: "integer",
-              nullable: false,
-            },
-            {
-              name: "people_disconnected",
               type: "integer",
               nullable: false,
             },

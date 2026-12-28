@@ -136,6 +136,7 @@ type ConnectionsColumns = {
   readonly pickedUpAt: ColumnBuilder<Date, true, false>;
   readonly endsAt: ColumnBuilder<Date, true, false>;
   readonly endedAt: ColumnBuilder<Date, true, false>;
+  readonly endedByBlock: ColumnBuilder<string, true, false>;
 };
 
 /**
@@ -160,6 +161,8 @@ type ConnectionsColumns = {
  * - `pickedUpAt` is when the app got its first tokens, and `endsAt` when they
  *   end whatever their use. Both null until then.
  * - `endedAt` is when this site ended it; null while it stands.
+ * - `endedByBlock` is the `mcp__blocked_apps` row that ended it; null when
+ *   something else did. No key: unblocking the app deletes that row.
  */
 export const connections: TableDefinition<"connections", ConnectionsColumns> =
   defineTable<"connections", ConnectionsColumns>(
@@ -180,6 +183,7 @@ export const connections: TableDefinition<"connections", ConnectionsColumns> =
       pickedUpAt: col.timestamp({ nullable: true }),
       endsAt: col.timestamp({ nullable: true }),
       endedAt: col.timestamp({ nullable: true }),
+      endedByBlock: col.varchar(36, { nullable: true }),
     },
     {
       indexes: [
@@ -188,6 +192,8 @@ export const connections: TableDefinition<"connections", ConnectionsColumns> =
         { columns: ["userId", "clientKey"] },
         // An app's connections, whoever's they are.
         { columns: ["clientKey"] },
+        // The people a block disconnected, counted from the index alone.
+        { columns: ["endedByBlock", "userId"] },
       ],
       foreignKeys: [
         {
@@ -210,7 +216,6 @@ type BlockedAppsColumns = {
   readonly host: ColumnBuilder<string, true, false>;
   readonly blockedBy: ColumnBuilder<string, true, false>;
   readonly blockedAt: ColumnBuilder<Date, false, false>;
-  readonly peopleDisconnected: ColumnBuilder<number, false, false>;
 };
 
 /**
@@ -222,7 +227,9 @@ type BlockedAppsColumns = {
  *   is shown by stand whatever becomes of the app's own row.
  * - `name` and `host` are the app's as they were when it was blocked.
  * - `blockedBy` is who blocked it; null once their account is deleted.
- * - `peopleDisconnected` is how many people lost a connection by it.
+ *
+ * How many people lost a connection by it isn't kept here: it is counted from
+ * the connections that name it.
  */
 export const blockedApps: TableDefinition<"blocked_apps", BlockedAppsColumns> =
   defineTable<"blocked_apps", BlockedAppsColumns>(
@@ -235,7 +242,6 @@ export const blockedApps: TableDefinition<"blocked_apps", BlockedAppsColumns> =
       host: col.varchar(255, { nullable: true }),
       blockedBy: col.varchar(ACCOUNT_ID, { nullable: true }),
       blockedAt: col.timestamp(),
-      peopleDisconnected: col.integer(),
     },
     {
       indexes: [
