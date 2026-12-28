@@ -23,6 +23,10 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import {
   afterAll,
   afterEach,
@@ -40,6 +44,7 @@ import {
   pluginField,
   text,
 } from "../../../config";
+import { createAdapter } from "../../../database/factory";
 import { Nextly } from "../../../direct-api/nextly";
 import type { PluginFieldValidateArgs } from "../../../plugins/contributions";
 import { definePlugin } from "../../../plugins/plugin-context";
@@ -49,7 +54,10 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { forgetCompanionReadiness } from "../../i18n/runtime/companion-readiness";
+import {
+  cachedCompanionReadiness,
+  forgetCompanionReadiness,
+} from "../../i18n/runtime/companion-readiness";
 import { FieldGroupMutationService } from "../services/field-group-mutation-service";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
 
@@ -369,3 +377,110 @@ describe.each(getConfiguredTestDialects())(
     });
   }
 );
+
+/**
+ * A field cleared inside an instance the update keeps, on a cold worker: one
+ * database file, two boots. The first places a translated field group two
+ * levels down and stores one; the second no longer places it, so only its
+ * stored rows lead to it, and this worker holds no verdict for its companion.
+ * Clearing the field above it, inside a kept instance, takes it.
+ *
+ * Runs on SQLite alone: the fixture needs one database file across two boots.
+ */
+describe("a field cleared inside a kept instance, found before its transaction", () => {
+  let t: TestNextly | undefined;
+  let dir: string | undefined;
+  let previousDialect: string | undefined;
+
+  afterEach(async () => {
+    await t?.destroy();
+    t = undefined;
+    if (previousDialect === undefined) delete process.env.DB_DIALECT;
+    else process.env.DB_DIALECT = previousDialect;
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+
+  async function boot(dbPath: string, placesTile: boolean) {
+    await t?.destroy();
+    // The dialect a supplied adapter boots under is the caller's to name.
+    process.env.DB_DIALECT = "sqlite";
+    const adapter = await createAdapter({
+      type: "sqlite",
+      url: `file:${dbPath}`,
+    } as Parameters<typeof createAdapter>[0]);
+    t = await createTestNextly({
+      adapter,
+      plugins: [guardPlugin],
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+      fieldGroups: [
+        defineFieldGroup({
+          slug: "coldtile",
+          localized: true,
+          fields: [text({ name: "caption", localized: true }), guard()],
+        }),
+        defineFieldGroup({
+          slug: "colddeck",
+          fields: [
+            text({ name: "title" }),
+            ...(placesTile
+              ? [fieldGroup({ name: "tile", component: "coldtile" })]
+              : []),
+          ],
+        }),
+        defineFieldGroup({
+          slug: "coldwrap",
+          fields: [
+            text({ name: "label" }),
+            fieldGroup({ name: "deck", component: "colddeck" }),
+          ],
+        }),
+      ],
+      collections: [
+        defineCollection({
+          slug: "coldpages",
+          fields: [
+            text({ name: "title" }),
+            fieldGroup({ name: "wrap", component: "coldwrap" }),
+          ],
+        }),
+      ],
+    } as never);
+    return t;
+  }
+
+  it("takes a stored descendant of the cleared field as a top-level clear does", async () => {
+    previousDialect = process.env.DB_DIALECT;
+    dir = mkdtempSync(join(tmpdir(), "nested-clear-"));
+    const dbPath = join(dir, "nextly.db");
+    await boot(dbPath, true);
+    const { item } = await new Nextly({ overrideAccess: true }).create({
+      collection: "coldpages",
+      data: {
+        title: "Home",
+        wrap: {
+          label: "w",
+          deck: { title: "d", tile: { caption: "c", guard: "free" } },
+        },
+      },
+    } as never);
+    const id = String((item as Doc).id);
+
+    const cold = await boot(dbPath, false);
+    // Cold for the tile: nothing this worker has resolved names its companion.
+    forgetCompanionReadiness(cold.adapter, "fg_coldtile_locales");
+    expect(
+      cachedCompanionReadiness(cold.adapter, "fg_coldtile_locales")
+    ).toBeUndefined();
+
+    const said = await outcome(
+      new Nextly({ overrideAccess: true }).update({
+        collection: "coldpages",
+        id,
+        data: { wrap: { label: "w2", deck: null }, _overwrite: true },
+      } as never)
+    );
+    expect(said).toBe("saved");
+    expect(await cold.adapter.select("fg_coldtile", {})).toEqual([]);
+  }, 120_000);
+});

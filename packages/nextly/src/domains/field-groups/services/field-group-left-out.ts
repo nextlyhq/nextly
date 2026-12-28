@@ -1,7 +1,8 @@
 /**
  * The stored field-group instances a host write takes away: those a list or a
  * dynamic zone it sends leaves out, each with its field group, for the write
- * to judge as removing what they hold (`dropped-container-fields`).
+ * to judge as removing what they hold (`dropped-container-fields`); and those
+ * it keeps, with what it sends for each, where it may take more a level down.
  *
  * @module domains/field-groups/services/field-group-left-out
  */
@@ -25,6 +26,23 @@ export interface RemovedInstance {
   readonly row: ComponentRow;
   /** The table the instance is stored in, which its own field groups name as their parent. */
   readonly tableName: string;
+}
+
+/**
+ * A stored instance a host write keeps, with what it sends for it: a level of
+ * its own, whose field groups the write may clear or reduce in turn.
+ */
+export interface KeptInstance {
+  readonly storedId: string;
+  /** The table the instance is stored in, which its own field groups name as their parent. */
+  readonly tableName: string;
+  readonly fields: FieldConfig[];
+  readonly sent: Record<string, unknown>;
+}
+
+/** Whether `value` is an instance as a write sends one: an object. */
+function isInstance(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** The stored rows of `existing` that the instances a write sends leave out. */
@@ -58,6 +76,29 @@ export function listLeftOut(
   }));
 }
 
+/** The instances of one field group's list that a write keeps: by their id. */
+export function listKept(
+  existing: readonly ComponentRow[],
+  instances: readonly unknown[],
+  list: { fields: FieldConfig[]; tableName: string }
+): KeptInstance[] {
+  const stored = new Set(existing.map(row => String(row.id)));
+  return instances.flatMap(instance =>
+    isInstance(instance) &&
+    typeof instance.id === "string" &&
+    stored.has(instance.id)
+      ? [
+          {
+            storedId: instance.id,
+            tableName: list.tableName,
+            fields: list.fields,
+            sent: instance,
+          },
+        ]
+      : []
+  );
+}
+
 /**
  * The id of the stored instance a sent one of a dynamic zone keeps, as the
  * zone's save decides it: the one its id names, where its type is stored in
@@ -88,8 +129,37 @@ function zoneKeptId(
 }
 
 /**
+ * The stored instances of a dynamic zone a write keeps (`zoneKeptId`), each
+ * with what it sends for it and its field group's fields. `holdsOne` for a
+ * zone holding one instance, not a list of them.
+ */
+export function zoneKept(
+  existing: ReadonlyMap<string, { row: ComponentRow; tableName: string }>,
+  metas: ReadonlyMap<string, DynamicFieldGroupRecord>,
+  instances: readonly unknown[],
+  holdsOne = false
+): KeptInstance[] {
+  return instances.flatMap(instance => {
+    const storedId = zoneKeptId(existing, metas, instance, holdsOne);
+    const type = readFieldGroupType(instance);
+    const meta = type === undefined ? undefined : metas.get(type);
+    if (storedId === undefined || meta === undefined || !isInstance(instance)) {
+      return [];
+    }
+    return [
+      {
+        storedId,
+        tableName: meta.tableName,
+        fields: meta.fields,
+        sent: instance,
+      },
+    ];
+  });
+}
+
+/**
  * The instances of a dynamic zone, across its field groups' tables, that a
- * write leaves out: every stored one no sent instance keeps (`zoneKeptId`).
+ * write leaves out: every stored one no sent instance keeps (`zoneKept`).
  * `holdsOne` for a zone holding one instance, not a list of them.
  */
 export function zoneLeftOut(
@@ -99,10 +169,9 @@ export function zoneLeftOut(
   holdsOne = false
 ): RemovedInstance[] {
   const stored = [...existing.values()];
-  const kept = instances.flatMap(instance => {
-    const id = zoneKeptId(existing, metas, instance, holdsOne);
-    return id === undefined ? [] : [{ id }];
-  });
+  const kept = zoneKept(existing, metas, instances, holdsOne).map(
+    ({ storedId }) => ({ id: storedId })
+  );
   return rowsLeftOut(
     stored.map(entry => entry.row),
     kept

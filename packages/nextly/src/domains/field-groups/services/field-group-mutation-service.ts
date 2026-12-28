@@ -160,8 +160,11 @@ import { readFieldGroupType } from "../storage/field-group-type-key";
 import {
   idsByTable,
   instancesBySlug,
+  listKept,
   listLeftOut,
+  zoneKept,
   zoneLeftOut,
+  type KeptInstance,
   type RemovedInstance,
   type StoredLanguage,
 } from "./field-group-left-out";
@@ -814,6 +817,30 @@ function newWriteScope(
     placements: [],
     placementEntities: [],
     ...connection,
+  };
+}
+
+/**
+ * What a write takes of one field-group field's stored instances, and those
+ * it keeps, each a level whose own field groups it may take from in turn.
+ */
+interface LevelChange {
+  removed: RemovedInstance[];
+  kept: KeptInstance[];
+}
+
+/** A kept instance as a level of the removal discovery: its own fields, as sent. */
+function keptLevel(kept: KeptInstance): {
+  parentId: string;
+  parentTable: string;
+  fields: FieldConfig[];
+  data: Record<string, unknown>;
+} {
+  return {
+    parentId: kept.storedId,
+    parentTable: kept.tableName,
+    fields: kept.fields,
+    data: kept.sent,
   };
 }
 
@@ -1905,15 +1932,14 @@ export class FieldGroupMutationService extends BaseService {
   }
 
   /**
-   * The stored instances this payload's top level takes: each field-group
-   * field the payload names is read against the rows its parent holds — a
-   * cleared field by every row it holds, a zone or a repeatable by the rows
-   * its sent value leaves out. Removals a level down are not discovered
-   * here: an instance the payload keeps is rewritten, not removed, and the
-   * components its fields can hold are warmed by the payload walk
-   * (`preflightLocalizedLevel`); what remains — a stored descendant of a
-   * removed instance — is collected by the depth walk beneath
-   * (`removedSlugsBeneath`).
+   * The stored instances this payload takes, at every level it writes: each
+   * field-group field the payload names is read against the rows its parent
+   * holds — a cleared field by every row it holds, a zone or a repeatable by
+   * the rows its sent value leaves out — and each instance it keeps is read
+   * the same way a level down, with what it sends for it, as the write
+   * inside the transaction clears and reduces its fields. What remains — a
+   * stored descendant of a removed instance — is collected by the depth walk
+   * beneath (`removedSlugsBeneath`).
    */
   private async removedInstancesOf(params: {
     parentId: string;
@@ -1929,32 +1955,82 @@ export class FieldGroupMutationService extends BaseService {
     for (const field of this.storedFieldGroupFields(params.fields)) {
       const value = params.data[field.name];
       if (value === undefined) continue;
-      removed.push(...(await this.fieldRemovalsOf(field, value, parent)));
+      const change = await this.fieldRemovalsOf(field, value, parent);
+      removed.push(...change.removed);
+      for (const kept of change.kept) {
+        removed.push(...(await this.removedInstancesOf(keptLevel(kept))));
+      }
     }
     return removed;
   }
 
   /**
-   * What one field the payload names takes from its parent: a cleared field
-   * takes every row it holds, a zone or a repeatable the rows its sent value
-   * leaves out, and a single-instance or virtual field nothing — a value
-   * sent for one replaces the only row it could have taken.
+   * What one field the payload names takes from its parent, and the stored
+   * instances it keeps: a cleared field takes every row it holds, a zone or
+   * a repeatable the rows its sent value leaves out, and a single-instance
+   * field nothing — a value sent for one is written onto the only row it
+   * holds, which it keeps. A virtual field takes nothing.
    */
   private async fieldRemovalsOf(
     field: FieldGroupFieldConfig,
     value: unknown,
     parent: { parentId: string; parentTable: string }
-  ): Promise<RemovedInstance[]> {
+  ): Promise<LevelChange> {
     if (value === null) {
-      return this.instancesHeldBy(field, parent, undefined);
+      return {
+        removed: await this.instancesHeldBy(field, parent, undefined),
+        kept: [],
+      };
     }
     if (field.components && field.components.length > 0) {
       const sent = resolveZoneInstances(field, value);
       return this.zoneRemovalsOf(field, sent, parent);
     }
-    if (!field.component || !field.repeatable) return [];
+    if (!field.component) return { removed: [], kept: [] };
+    if (!field.repeatable) {
+      return {
+        removed: [],
+        kept: await this.oneKept(field, field.component, value, parent),
+      };
+    }
     const sent = Array.isArray(value) ? value : [value];
     return this.listRemovalsOf(field, field.component, sent, parent);
+  }
+
+  /**
+   * The stored instance a field holding one keeps, whatever id the value
+   * sent for it names (`saveSingleComponentInTx`): read only where that value
+   * sends something for a field group of its own, the only way it could take
+   * anything a level down.
+   */
+  private async oneKept(
+    field: FieldGroupFieldConfig,
+    componentSlug: string,
+    value: unknown,
+    parent: { parentId: string; parentTable: string }
+  ): Promise<KeptInstance[]> {
+    if (!isPlainObject(value)) return [];
+    const meta = await this.registryService.getComponent(componentSlug);
+    const writesBeneath = this.storedFieldGroupFields(meta.fields).some(
+      inner => value[inner.name] !== undefined
+    );
+    if (!writesBeneath) return [];
+    const [row] = await this.getExistingInstances(
+      meta.tableName,
+      parent.parentId,
+      parent.parentTable,
+      field.name
+    );
+    return row === undefined
+      ? []
+      : [
+          {
+            storedId: String(row.id),
+            tableName: meta.tableName,
+            fields: meta.fields,
+            sent: value,
+          },
+        ];
   }
 
   /**
@@ -1967,7 +2043,7 @@ export class FieldGroupMutationService extends BaseService {
     field: FieldGroupFieldConfig,
     sent: ComponentInstanceData[],
     parent: { parentId: string; parentTable: string }
-  ): Promise<RemovedInstance[]> {
+  ): Promise<LevelChange> {
     const existingByTable = new Map<string, ComponentRow[]>();
     const metaCache = new Map<string, DynamicFieldGroupRecord>();
     for (const slug of field.components ?? []) {
@@ -1986,24 +2062,24 @@ export class FieldGroupMutationService extends BaseService {
         // write as it always was; the discovery here only warms.
       }
     }
-    return zoneLeftOut(
-      storedById(existingByTable),
-      metaCache,
-      sent,
-      field.repeatable !== true
-    );
+    const stored = storedById(existingByTable);
+    const holdsOne = field.repeatable !== true;
+    return {
+      removed: zoneLeftOut(stored, metaCache, sent, holdsOne),
+      kept: zoneKept(stored, metaCache, sent, holdsOne),
+    };
   }
 
   /**
-   * The rows a repeatable field's sent value leaves out: the rows its parent
-   * holds, read against the instances sent.
+   * The rows a repeatable field's sent value leaves out, and those it keeps:
+   * the rows its parent holds, read against the instances sent.
    */
   private async listRemovalsOf(
     field: FieldGroupFieldConfig,
     componentSlug: string,
     componentData: readonly unknown[],
     parent: { parentId: string; parentTable: string }
-  ): Promise<RemovedInstance[]> {
+  ): Promise<LevelChange> {
     const meta = await this.registryService.getComponent(componentSlug);
     const existing = await this.getExistingInstances(
       meta.tableName,
@@ -2011,11 +2087,15 @@ export class FieldGroupMutationService extends BaseService {
       parent.parentTable,
       field.name
     );
-    return listLeftOut(existing, componentData, {
+    const list = {
       slug: meta.slug,
       fields: meta.fields,
       tableName: meta.tableName,
-    });
+    };
+    return {
+      removed: listLeftOut(existing, componentData, list),
+      kept: listKept(existing, componentData, list),
+    };
   }
 
   /**
