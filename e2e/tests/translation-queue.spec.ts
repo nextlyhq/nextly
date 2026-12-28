@@ -94,20 +94,24 @@ function fieldButton(page: Page, title: string, field: string) {
 function filterButton(page: Page, filter: string) {
   return page
     .getByRole("group", { name: "Show" })
-    .getByRole("button", { name: new RegExp(`^${escaped(filter)}(, |$)`) });
+    .getByRole("button", { name: new RegExp(`^${escaped(filter)}( |$)`) });
 }
 
-/** A filter's count as the bar says it, or undefined where it shows none. */
+/**
+ * A filter's count as the bar shows it ("9", or "500+" for a floor), or
+ * undefined where it shows none.
+ */
 async function filterCount(
   page: Page,
   filter: string
 ): Promise<{ count: number; exact: boolean } | undefined> {
-  const name =
-    (await filterButton(page, filter).getAttribute("aria-label")) ?? "";
-  const parts = /, (at least )?(\d+)$/.exec(name);
+  const shown = await filterButton(page, filter)
+    .locator('[class*="tabular-nums"]')
+    .allInnerTexts();
+  const parts = /^(\d+)(\+)?$/.exec(shown[0]?.trim() ?? "");
   return parts === null
     ? undefined
-    : { count: Number(parts[2]), exact: parts[1] === undefined };
+    : { count: Number(parts[1]), exact: parts[2] === undefined };
 }
 
 /**

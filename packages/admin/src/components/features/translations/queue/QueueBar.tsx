@@ -89,16 +89,27 @@ export function QueueBar({
               size="sm"
               variant={value === work ? "default" : "outline"}
               aria-pressed={value === work}
-              // The count is said with its filter, a floor as a floor, so a
-              // screen reader never hears a total that was not counted.
-              aria-label={
-                count === undefined ? undefined : `${label}, ${count.spoken}`
-              }
               onClick={() => onWork(value)}
             >
               {label}
               {count === undefined ? null : (
-                <span className="ml-1.5 tabular-nums">{count.text}</span>
+                <>
+                  {" "}
+                  {/* Shown as the number ("500+" for a floor) and said in
+                      words where they differ, so a screen reader never hears a
+                      total that was not counted, and the name it hears still
+                      holds the words on the button. */}
+                  {count.text === count.spoken ? (
+                    <span className="tabular-nums">{count.text}</span>
+                  ) : (
+                    <>
+                      <span aria-hidden="true" className="tabular-nums">
+                        {count.text}
+                      </span>
+                      <span className="sr-only">{count.spoken}</span>
+                    </>
+                  )}
+                </>
               )}
             </Button>
           );

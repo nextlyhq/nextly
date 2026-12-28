@@ -121,14 +121,16 @@ describe("the queue's bar", () => {
     const onWork = vi.fn();
     draw({ all: 4, missing: 3, outOfDate: 1, exact: true }, onWork);
     const filters = screen.getByRole("group", { name: "Show" });
-    const all = within(filters).getByRole("button", { name: "All, 4" });
+    const all = within(filters).getByRole("button", { name: "All 4" });
     expect(all).toHaveAttribute("aria-pressed", "true");
-    expect(all).toHaveTextContent("All4");
+    // Named by the words it shows, as a person who says what they see would
+    // name it: no label of its own over them.
+    expect(all).not.toHaveAttribute("aria-label");
     expect(
-      within(filters).getByRole("button", { name: "Missing, 3" })
+      within(filters).getByRole("button", { name: "Missing 3" })
     ).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(
-      within(filters).getByRole("button", { name: "Out of date, 1" })
+      within(filters).getByRole("button", { name: "Out of date 1" })
     );
     expect(onWork).toHaveBeenCalledWith("outOfDate");
   });
@@ -136,13 +138,17 @@ describe("the queue's bar", () => {
   it("says a count it could not finish as a floor, never as a total", () => {
     draw({ all: 500, missing: 500, outOfDate: 0, exact: false });
     const missing = screen.getByRole("button", {
-      name: "Missing, at least 500",
+      name: "Missing at least 500",
     });
-    expect(missing).toHaveTextContent("Missing500+");
+    expect(within(missing).getByText("500+")).toHaveAttribute(
+      "aria-hidden",
+      "true"
+    );
     // Not finished is not nothing: a floor of none is still said as a floor.
-    expect(
-      screen.getByRole("button", { name: "Out of date, at least 0" })
-    ).toHaveTextContent("0+");
+    const outOfDate = screen.getByRole("button", {
+      name: "Out of date at least 0",
+    });
+    expect(within(outOfDate).getByText("0+")).toBeTruthy();
   });
 
   it("shows no number where the answer carries no counts", () => {
