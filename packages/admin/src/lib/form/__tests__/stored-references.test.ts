@@ -673,6 +673,116 @@ describe("a stored link held as the object it names", () => {
   });
 });
 
+describe("a stored pair that holds the entry it names", () => {
+  // A link that may name several collections, in a field group: a waiting
+  // change can hold the entry itself as the pair's `value`.
+  const fields = [
+    f({
+      name: "card",
+      type: "fieldGroup",
+      fieldGroup: "card",
+      componentFields: [
+        f({
+          name: "target",
+          type: "relationship",
+          relationTo: ["pages", "notes"],
+        }),
+        f({
+          name: "related",
+          type: "relationship",
+          relationTo: ["pages", "notes"],
+          hasMany: true,
+        }),
+      ],
+    }),
+  ];
+  const card = (values: Record<string, unknown>) => ({ card: values });
+  const pair = (relationTo: string, value: unknown) => ({ relationTo, value });
+  const storedA = { id: "a", title: "An earlier title" };
+  const rowA = pair("pages", pageA);
+
+  it.each([
+    ["the id", "a"],
+    ["the entry", storedA],
+  ])("reads both reads as one version where it holds %s", (_, held) => {
+    expect(
+      populatedAmongStored(
+        fields,
+        card({ target: rowA, related: [rowA, pair("notes", { id: "a" })] }),
+        card({
+          target: pair("pages", held),
+          related: [pair("pages", held), pair("notes", "a")],
+        })
+      )
+    ).toBe(true);
+  });
+
+  it("still tells another entry, and the same id in another collection, for another version", () => {
+    for (const row of [pair("pages", pageC), pair("notes", { id: "a" })]) {
+      expect(
+        populatedAmongStored(
+          fields,
+          card({ target: row }),
+          card({ target: pair("pages", storedA) })
+        )
+      ).toBe(false);
+      expect(
+        populatedAmongStored(
+          fields,
+          card({ related: [rowA, row] }),
+          card({ related: [pair("pages", storedA)] })
+        )
+      ).toBe(false);
+    }
+  });
+
+  it("keeps the row the read gave, not the stored entry", () => {
+    expect(
+      withStoredReferences(
+        fields,
+        card({ target: rowA, related: [rowA] }),
+        card({
+          target: pair("pages", storedA),
+          related: [pair("pages", storedA)],
+        })
+      )
+    ).toEqual(card({ target: rowA, related: [rowA] }));
+  });
+
+  it("puts a placeholder where the read gave no row, written back as the pair with its id", () => {
+    const merged = withStoredReferences(
+      fields,
+      card({ target: null, related: [rowA] }),
+      card({
+        target: pair("notes", { id: "n", title: "Hidden" }),
+        related: [
+          pair("notes", { id: "a", title: "Hidden" }),
+          pair("pages", storedA),
+        ],
+      })
+    );
+    expect(merged).toEqual(
+      card({
+        target: pairPlaceholder("notes", "n"),
+        related: [pairPlaceholder("notes", "a"), rowA],
+      })
+    );
+    expect(withoutPlaceholders(fields, merged)).toEqual(
+      card({
+        target: pair("notes", "n"),
+        related: [pair("notes", "a"), rowA],
+      })
+    );
+  });
+
+  it("takes an entry with no id for no link, and leaves it as it is", () => {
+    const unnamed = pair("pages", { title: "No id" });
+    const read = card({ target: unnamed, related: [unnamed] });
+    expect(populatedAmongStored(fields, read, read)).toBe(true);
+    expect(withStoredReferences(fields, read, read)).toEqual(read);
+  });
+});
+
 describe("withoutPasswords", () => {
   const code = { name: "code", type: "password" };
   const place = { name: "place", type: "text" };
