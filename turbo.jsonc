@@ -106,7 +106,7 @@
     "scripts/tsc-cli.mjs",
     "scripts/tsc.mjs",
     "scripts/vitest-dom-setup.ts",
-    "scripts/vitest-module-cache.mjs",
+    "scripts/vitest-module-cache.mjs"
   ],
 
   // Runtime env vars referenced from package source (not build-time inputs).
@@ -219,7 +219,7 @@
     "NEXTLY_DISABLE_HMR", // nextly HMR listener: opt-out escape hatch
     "NEXTLY_HMR_URL_OVERRIDE", // nextly HMR listener: custom URL for proxy setups
     "NEXTLY_GENERATED_FILES_WRITE", // checkAdminComponents: 0 or false stops the running app rewriting generated files
-    "NEXTLY_BUILD_SCHEMA_VERSION", // nextly production start: the build's newest migration, which withNextly sets
+    "NEXTLY_BUILD_SCHEMA_VERSION" // nextly production start: the build's newest migration, which withNextly sets
   ],
 
   "tasks": {
@@ -266,10 +266,10 @@
         "!**/*.spec.{ts,tsx,mts,cts}",
         "!**/*.test-d.ts",
         "!**/__tests__/**",
-        "!**/*.md",
+        "!**/*.md"
       ],
       "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
-      "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"],
+      "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"]
     },
 
     // create-nextly-app#build - the one build that copies files from OUTSIDE
@@ -294,10 +294,10 @@
         "$TURBO_DEFAULT$",
         ".env*",
         "$TURBO_ROOT$/templates/**",
-        "$TURBO_ROOT$/skills/**",
+        "$TURBO_ROOT$/skills/**"
       ],
       "outputs": ["dist/**", "templates/**", "skills/**"],
-      "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"],
+      "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"]
     },
 
     // ==================== TYPE CHECKING ====================
@@ -424,7 +424,7 @@
       // hope: no tsconfig in this repository includes Markdown, and nothing
       // imports it, so it cannot enter a TypeScript program.
       "inputs": ["$TURBO_DEFAULT$", "!**/*.md"],
-      "outputs": ["**/*.tsbuildinfo"], // TypeScript incremental cache
+      "outputs": ["**/*.tsbuildinfo"] // TypeScript incremental cache
     },
 
     // ==================== DEVELOPMENT TASKS ====================
@@ -449,7 +449,7 @@
     "dev": {
       "cache": false, // Never cache dev servers (always start fresh)
       "persistent": true, // Long-running process (dev server stays alive)
-      "dependsOn": ["^build"], // Build workspace dependencies first
+      "dependsOn": ["^build"] // Build workspace dependencies first
     },
 
     // ==================== CODE QUALITY TASKS ====================
@@ -469,7 +469,7 @@
     // This task is for manual formatting or CI checks
     "format": {
       "cache": false, // Always run (formatting is fast anyway)
-      "inputs": ["**/*.{ts,tsx,js,jsx,json,md}"],
+      "inputs": ["**/*.{ts,tsx,js,jsx,json,md}"]
     },
 
     // ==================== TESTING TASKS ====================
@@ -498,7 +498,7 @@
     // time so nothing else in the workspace is compiling while it measures.
     "bench": {
       "dependsOn": ["^build"],
-      "cache": false,
+      "cache": false
     },
     // The declaration build the ui package's published-surface guard reads.
     //
@@ -527,9 +527,9 @@
         // change there that no listed file accompanies would otherwise leave
         // the hash unmoved, replay the cached output, and let the surface suite
         // pass against declarations produced by the previous derivation.
-        "scripts/**/*.{ts,mts,cts,js,mjs,cjs}",
+        "scripts/**/*.{ts,mts,cts,js,mjs,cjs}"
       ],
-      "outputs": ["node_modules/.cache/surface-declarations/**"],
+      "outputs": ["node_modules/.cache/surface-declarations/**"]
     },
 
     "test": {
@@ -579,10 +579,10 @@
         // classification leaves the cache key untouched, so CI replays the previous pass
         // precisely when the source of truth those guards read has changed.
         "scripts/**",
-        "tsdown*.config.ts",
+        "tsdown*.config.ts"
       ],
       "outputs": ["coverage/**"], // Coverage reports
-      "cache": true, // Cache test results (only re-run if inputs change)
+      "cache": true // Cache test results (only re-run if inputs change)
     },
 
     // create-nextly-app#test - the one package whose tests read files OUTSIDE it.
@@ -612,7 +612,7 @@
         "^build",
         "build:surface-declarations",
         "nextly#build",
-        "@nextlyhq/plugin-sdk#build",
+        "@nextlyhq/plugin-sdk#build"
       ],
       // The repo-root `skills/` is read by the bundle test, and the coding-agents
       // docs page by the test that holds it to the update command the CLI
@@ -623,10 +623,10 @@
         "$TURBO_ROOT$/skills/**",
         "$TURBO_ROOT$/docs/guides/coding-agents.mdx",
         "$TURBO_ROOT$/packages/nextly/src/**",
-        "$TURBO_ROOT$/packages/plugin-sdk/src/**",
+        "$TURBO_ROOT$/packages/plugin-sdk/src/**"
       ],
       "outputs": ["coverage/**"],
-      "cache": true,
+      "cache": true
     },
 
     // test:integration - Run integration tests against real DBs (F18).
@@ -642,7 +642,7 @@
         "src/**/*.{ts,tsx}",
         "src/**/*.integration.test.{ts,tsx}",
         "vitest.integration.config.ts",
-        "tsconfig.json",
+        "tsconfig.json"
       ],
       "outputs": [],
       "cache": false,
@@ -653,7 +653,7 @@
         "TEST_POSTGRES_URL",
         "TEST_PGBOUNCER_URL",
         "TEST_MYSQL_URL",
-        "TEST_SQLITE_URL",
+        "TEST_SQLITE_URL"
       ],
       // How many workers run nextly's integration files. Passed through
       // rather than hashed: the worker count changes how long a run takes,
@@ -662,7 +662,7 @@
       // for comparing two commits (src/__tests__/mutation-trace.integration.test.ts).
       // Passed through for the same reason: it says where the trace goes, not
       // what any test checks.
-      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS", "NEXTLY_TRACE_OUT"],
+      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS", "NEXTLY_TRACE_OUT"]
     },
 
     // test:e2e - Drive the admin in a real browser (see e2e/README.md)
@@ -716,8 +716,8 @@
         "E2E_PRODUCTION_PREBUILT",
         "E2E_SERVER",
         "E2E_SETUP_PORT",
-        "GITHUB_STEP_SUMMARY",
-      ],
+        "GITHUB_STEP_SUMMARY"
+      ]
     },
 
     // test:coverage - Generate and display code coverage report
@@ -731,7 +731,7 @@
       // reaches that suite with nothing to read.
       "dependsOn": ["^build", "build:surface-declarations"],
       "outputs": ["coverage/**"],
-      "cache": true,
+      "cache": true
     },
 
     // test:ui - Open Vitest UI for interactive test development
@@ -749,7 +749,7 @@
     // Access: http://localhost:51204 (default Vitest UI port)
     "test:ui": {
       "cache": false, // Never cache UI (always open fresh)
-      "persistent": true, // Long-running dev tool
+      "persistent": true // Long-running dev tool
     },
 
     // test:watch - Run tests in watch mode (auto-rerun on changes)
@@ -765,7 +765,7 @@
     //   - persistent: true = Stays running until Ctrl+C
     "test:watch": {
       "cache": false, // Watch mode doesn't use Turbo cache
-      "persistent": true, // Long-running dev tool
+      "persistent": true // Long-running dev tool
     },
 
     // ==================== UTILITY TASKS ====================
@@ -794,7 +794,7 @@
     //   - .tsbuildinfo files (TypeScript incremental cache)
     "clean": {
       "dependsOn": ["^clean"], // Clean dependencies first
-      "cache": false, // Never cache (destructive operation)
-    },
-  },
+      "cache": false // Never cache (destructive operation)
+    }
+  }
 }
