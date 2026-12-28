@@ -7,13 +7,16 @@
  *   the environment files, so a slug it takes from `.env` is a command.
  * - A word core or a plugin leads with is theirs, and the collection of that name is reached under
  *   `content`. A command core has runs nothing of the project's.
+ * - `NEXTLY_SITE` set only in the project's `.env` names no site for these commands either.
  * - Where the configuration can't be loaded, or `--config` names a file that isn't there, the
  *   message is the one any command that loads it prints, with no stack trace, and the word is
  *   still refused as unknown.
  *
  * What separates a correct program from a plausible broken one: a configuration run before the
- * environment files are read, or for a command that needs none of it; a collection that hides
- * core's command; and a failed load told as its own kind of error, or as the unknown word alone.
+ * environment files are read, or for a command that needs none of it; environment files read a
+ * second time for the command itself, after which a variable they set passes for one of the
+ * process environment's, and may name a live site; a collection that hides core's command; and a
+ * failed load told as its own kind of error, or as the unknown word alone.
  */
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,6 +24,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { configRuns, contentProject } from "./helpers/content-project";
+import { startFixtureSite } from "./helpers/fixture-site";
 import { NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
 /** `jobs` is a word of core's, and `notes` one the plugin's command leads with. */
@@ -143,6 +147,45 @@ describe("a word that already leads a command", () => {
       expect(run.stdout).toContain(`Usage: nextly content ${slug} list `);
     },
     NEXTLY_RUN_TIMEOUT
+  );
+});
+
+describe("a site named only in the project's .env", () => {
+  it(
+    "is not reached by a collection's command, and keeps no name from a suggestion",
+    async () => {
+      const site = await startFixtureSite();
+      try {
+        writeFileSync(
+          join(project, "nextly.sites.json"),
+          JSON.stringify({
+            sites: { live: { url: site.url, issuer: site.url } },
+          })
+        );
+        writeFileSync(join(project, ".env"), "NEXTLY_SITE=live\n");
+        // No database is set, so the run on this machine ends there.
+        const run = await nextly("posts", "list");
+        expect(run.status).toBe(1);
+        expect(run.stderr).not.toContain("unknown command");
+        expect(run.stderr).not.toContain("saved site");
+        const misspelt = await nextly("post", "list");
+        expect(misspelt.stderr).toContain("(Did you mean posts?)");
+        expect(site.requests).toEqual([]);
+
+        // The control: exported, the variable reaches the site.
+        await runNextly(["posts", "list"], project, {
+          DATABASE_URL: undefined,
+          DB_DIALECT: undefined,
+          NEXTLY_SITE: "live",
+        });
+        expect(site.requests.map(request => request.path)).toContain(
+          "/admin/api/command/discovery"
+        );
+      } finally {
+        await site.close();
+      }
+    },
+    3 * NEXTLY_RUN_TIMEOUT
   );
 });
 
