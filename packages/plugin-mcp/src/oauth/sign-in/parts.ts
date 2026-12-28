@@ -45,12 +45,6 @@ export interface NewConnection {
   readonly resource: string;
 }
 
-/** A connection that still stands, and the person it acts for. */
-interface StandingConnection {
-  readonly connectionId: string;
-  readonly userId: string;
-}
-
 /** Keeps the record of connections. */
 export interface ConnectionRecorder {
   /**
@@ -82,21 +76,24 @@ export interface ConnectionRecorder {
     endsAt: Date
   ): Promise<void>;
   /**
-   * Note that a connection's pass has been ended. True for the one call that
-   * noted it, however many end the same connection at the same moment; false
-   * when it was noted already, or there is no such record.
+   * Note that a connection's pass has been ended, and by which block of its
+   * app, where one did. What is noted first stands.
    */
-  ended(ctx: PluginRouteContext, connectionId: string): Promise<boolean>;
+  ended(
+    ctx: PluginRouteContext,
+    connectionId: string,
+    blockId?: string
+  ): Promise<void>;
   /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
   /**
-   * The connections that still stand of the app with this client ID, whoever's
-   * they are.
+   * The ids of the connections that still stand of the app with this client
+   * ID, whoever's they are.
    */
   connectionsOf(
     ctx: PluginRouteContext,
     clientId: string
-  ): Promise<readonly StandingConnection[]>;
+  ): Promise<readonly string[]>;
 }
 
 /** Everything sign-in is served with. */

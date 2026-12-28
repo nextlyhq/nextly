@@ -40,11 +40,12 @@ import {
 import { endConnection, type SignInServing } from "../oauth/sign-in/serving";
 
 import {
-  addDisconnected,
   blockApp,
   blockById,
+  counted,
   liftBlock,
   listBlockedApps,
+  type BlockedApp,
 } from "./blocked-apps";
 
 /** The audit kinds the routes write. */
@@ -80,22 +81,19 @@ const BLOCK_BODY = z.strictObject({
 const BLOCK_ID = z.string().min(1).max(36);
 
 /**
- * End every connection of the app that can be ended: one that can't doesn't
- * keep the rest. Answers how many people lost one by this call, and how many
- * are left.
+ * End every connection of the blocked app that can be ended, in the name of
+ * its block: one that can't doesn't keep the rest. Answers how many are left.
  */
 async function endAll(
   ctx: PluginRouteContext,
   serving: SignInServing,
-  clientId: string
-): Promise<{ people: number; left: number }> {
-  const people = new Set<string>();
+  app: BlockedApp
+): Promise<number> {
   let left = 0;
-  const standing = await serving.parts.recorder.connectionsOf(ctx, clientId);
-  for (const { connectionId, userId } of standing) {
+  const { recorder } = serving.parts;
+  for (const connectionId of await recorder.connectionsOf(ctx, app.clientId)) {
     try {
-      // Another block of the app may be ending the same ones: each counts once.
-      if (await endConnection(ctx, serving, connectionId)) people.add(userId);
+      await endConnection(ctx, serving, connectionId, app.id);
     } catch (error) {
       left += 1;
       ctx.logger.error("A blocked AI app's connection can't be ended", {
@@ -105,7 +103,7 @@ async function endAll(
       });
     }
   }
-  return { people: people.size, left };
+  return left;
 }
 
 /** The routes, under the MCP endpoint's `path`, where apps can sign in. */
@@ -164,17 +162,13 @@ export function blockedAppsRoutes(
             metadata: clientFacts(app),
           });
         }
-        const { people, left } = await endAll(ctx, serving, clientId);
-        if (people > 0) await addDisconnected(ctx.db, app.id, people);
+        const left = await endAll(ctx, serving, app);
+        const [answer] = await counted(ctx.db, [app]);
         return respondMutation(
           left === 0
             ? "The app is blocked."
             : "The app is blocked, but not every connection could be ended. Block it again to end the rest.",
-          {
-            ...app,
-            peopleDisconnected: app.peopleDisconnected + people,
-            connectionsLeft: left,
-          },
+          { ...answer, connectionsLeft: left },
           { status: created ? 201 : 200 }
         );
       },
@@ -191,8 +185,7 @@ export function blockedAppsRoutes(
         const app = id.success ? await blockById(ctx.db, id.data) : null;
         if (app === null) throw NextlyError.notFound();
         // One that blocking couldn't end would work again without the block.
-        const { left } = await endAll(ctx, serving, app.clientId);
-        if (left > 0) {
+        if ((await endAll(ctx, serving, app)) > 0) {
           throw NextlyError.conflict({
             message:
               "The app stays blocked: not every connection it had could be ended. Try again in a few minutes.",

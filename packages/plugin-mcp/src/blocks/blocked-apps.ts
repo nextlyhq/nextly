@@ -6,16 +6,17 @@
  * @module blocks/blocked-apps
  */
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { desc, eq, increment } from "@nextlyhq/plugin-sdk/db";
+import { desc, eq } from "@nextlyhq/plugin-sdk/db";
 import { isUniqueViolation, type InferRow } from "@nextlyhq/plugin-sdk/schema";
 
+import { peopleDisconnected } from "../connections/recorder";
 import { clientKeyOf } from "../oauth/registry";
 import type { Page } from "../oauth/route-help";
 import { apps, blockedApps, connections } from "../schema/tables";
 
 type Db = PluginContext["db"];
 
-/** An app the site blocks, as the routes answer it. */
+/** An app the site blocks. */
 export interface BlockedApp {
   readonly id: string;
   readonly clientId: string;
@@ -25,8 +26,6 @@ export interface BlockedApp {
   /** Who blocked it; null once their account is deleted. */
   readonly blockedBy: string | null;
   readonly blockedAt: Date;
-  /** How many people lost a connection by it. */
-  readonly peopleDisconnected: number;
 }
 
 /** A row as the block it is. */
@@ -108,7 +107,6 @@ export async function blockApp(
         host: named.host,
         blockedBy,
         blockedAt: new Date(),
-        peopleDisconnected: 0,
       });
       return { app: blockedAppOf(row), created: true };
     } catch (error) {
@@ -120,29 +118,41 @@ export async function blockApp(
   }
 }
 
-/** Add to how many people the block with `id` disconnected. */
-export async function addDisconnected(
-  db: Db,
-  id: string,
-  people: number
-): Promise<void> {
-  const table = db.table(blockedApps);
-  await db
-    .update(blockedApps, { peopleDisconnected: increment(people) })
-    .where(eq(table.id, id));
-}
-
 /** Lift the block with `id`. False when it was lifted already. */
 export async function liftBlock(db: Db, id: string): Promise<boolean> {
   const table = db.table(blockedApps);
   return (await db.delete(blockedApps).where(eq(table.id, id))) > 0;
 }
 
+/** A block as the routes answer it. */
+export interface CountedBlock extends BlockedApp {
+  /**
+   * How many different people lost a connection by it, of those who still
+   * have an account.
+   */
+  readonly peopleDisconnected: number;
+}
+
+/** These blocks with how many people each disconnected, in one read. */
+export async function counted(
+  db: Db,
+  blocks: readonly BlockedApp[]
+): Promise<CountedBlock[]> {
+  const people = await peopleDisconnected(
+    db,
+    blocks.map(app => app.id)
+  );
+  return blocks.map(app => ({
+    ...app,
+    peopleDisconnected: people.get(app.id) ?? 0,
+  }));
+}
+
 /** One page of the blocked apps, newest first; the id settles a tie. */
 export async function listBlockedApps(
   db: Db,
   { page, limit }: Page
-): Promise<{ items: BlockedApp[]; total: number }> {
+): Promise<{ items: CountedBlock[]; total: number }> {
   const table = db.table(blockedApps);
   const [rows, total] = await Promise.all([
     db
@@ -153,5 +163,5 @@ export async function listBlockedApps(
       .all(),
     db.select(blockedApps).count(),
   ]);
-  return { items: rows.map(blockedAppOf), total };
+  return { items: await counted(db, rows.map(blockedAppOf)), total };
 }

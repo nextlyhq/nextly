@@ -55,6 +55,7 @@ const CONNECTIONS_COLUMNS = [
   "created_at",
   "details_hash",
   "ended_at",
+  "ended_by_block",
   "ends_at",
   "id",
   "level",
@@ -71,7 +72,6 @@ const BLOCKED_APPS_COLUMNS = [
   "host",
   "id",
   "name",
-  "people_disconnected",
 ];
 
 type Adapter = Awaited<ReturnType<typeof createAdapter>>;
