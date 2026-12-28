@@ -112,20 +112,36 @@ function zoneKeptId(
   instance: unknown,
   holdsOne: boolean
 ): string | undefined {
-  if (typeof instance !== "object" || instance === null) return undefined;
-  const type = readFieldGroupType(instance);
-  const tableName = type === undefined ? undefined : metas.get(type)?.tableName;
+  if (!isInstance(instance)) return undefined;
+  const tableName = zoneTableOf(metas, instance);
   if (tableName === undefined) return undefined;
-  const sent = instance as { id?: unknown };
-  if (holdsOne && namesNoInstance(sent)) {
-    // The last of its table, as `nameStoredInstance` names it.
-    return [...existing]
-      .filter(([, entry]) => entry.tableName === tableName)
-      .map(([id]) => id)
-      .pop();
+  if (holdsOne && namesNoInstance(instance)) {
+    return lastStoredIn(existing, tableName);
   }
-  const entry = typeof sent.id === "string" ? existing.get(sent.id) : undefined;
-  return entry?.tableName === tableName ? (sent.id as string) : undefined;
+  const id = instance.id;
+  return typeof id === "string" && existing.get(id)?.tableName === tableName
+    ? id
+    : undefined;
+}
+
+/** The table a zone's instance is stored in, by the field group it names. */
+function zoneTableOf(
+  metas: ReadonlyMap<string, DynamicFieldGroupRecord>,
+  instance: Record<string, unknown>
+): string | undefined {
+  const type = readFieldGroupType(instance);
+  return type === undefined ? undefined : metas.get(type)?.tableName;
+}
+
+/** The last stored instance of `tableName`, as `nameStoredInstance` names one sent under no id. */
+function lastStoredIn(
+  existing: ReadonlyMap<string, { row: ComponentRow; tableName: string }>,
+  tableName: string
+): string | undefined {
+  return [...existing]
+    .filter(([, entry]) => entry.tableName === tableName)
+    .map(([id]) => id)
+    .pop();
 }
 
 /**

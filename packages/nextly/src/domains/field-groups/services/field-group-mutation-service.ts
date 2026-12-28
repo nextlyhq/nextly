@@ -1832,21 +1832,38 @@ export class FieldGroupMutationService extends BaseService {
     { companionTableName: string; readiness: CompanionReadiness } | undefined
   > {
     const meta = await this.registryService.getComponentBySlug(slug);
-    if (!meta || !storesPerLanguage(meta)) return undefined;
-    const schema = buildCompanionSchema({
-      slug: meta.slug,
-      tableName: meta.tableName,
-      fields: meta.fields as { name: string; type: string }[],
-      dialect: this.adapter.dialect,
-      status: false,
-    });
-    if (!schema) return undefined;
-    const readiness = await resolveCompanionReadiness(this.adapter, {
+    const schema = meta ? this.companionSchemaOf(meta) : undefined;
+    if (!meta || !schema) return undefined;
+    const readiness = await this.resolveReadinessOf(meta, schema);
+    return { companionTableName: schema.companionTableName, readiness };
+  }
+
+  /** A field group's companion schema, or none where it keeps no companion: not kept per language. */
+  private companionSchemaOf(
+    meta: DynamicFieldGroupRecord
+  ): NonNullable<ReturnType<typeof buildCompanionSchema>> | undefined {
+    if (!storesPerLanguage(meta)) return undefined;
+    return (
+      buildCompanionSchema({
+        slug: meta.slug,
+        tableName: meta.tableName,
+        fields: meta.fields as { name: string; type: string }[],
+        dialect: this.adapter.dialect,
+        status: false,
+      }) ?? undefined
+    );
+  }
+
+  /** {@link resolveCompanionReadiness} for a field group's companion, on the pool. */
+  private resolveReadinessOf(
+    meta: DynamicFieldGroupRecord,
+    schema: NonNullable<ReturnType<typeof buildCompanionSchema>>
+  ): Promise<CompanionReadiness> {
+    return resolveCompanionReadiness(this.adapter, {
       companionTableName: schema.companionTableName,
       mainTableName: meta.tableName,
       localizedColumns: schema.localizedFields.map(f => f.column),
     });
-    return { companionTableName: schema.companionTableName, readiness };
   }
 
   async saveComponentDataInTransaction(
@@ -4557,14 +4574,7 @@ export class FieldGroupMutationService extends BaseService {
     const scope = writeScope.getStore();
     if (!scope || !this.localization) return undefined;
     const meta = await this.registryService.getComponent(slug, scope.executor);
-    if (!storesPerLanguage(meta)) return undefined;
-    const schema = buildCompanionSchema({
-      slug: meta.slug,
-      tableName: meta.tableName,
-      fields: meta.fields as { name: string; type: string }[],
-      dialect: this.adapter.dialect,
-      status: false,
-    });
+    const schema = this.companionSchemaOf(meta);
     if (!schema) return undefined;
     // Before its migration the companion is not there, and a translated
     // container is still on the instance's own row. Off a transaction the
@@ -4573,11 +4583,7 @@ export class FieldGroupMutationService extends BaseService {
     // opening it.
     const readiness =
       scope.executor === undefined
-        ? await resolveCompanionReadiness(this.adapter, {
-            companionTableName: schema.companionTableName,
-            mainTableName: meta.tableName,
-            localizedColumns: schema.localizedFields.map(f => f.column),
-          })
+        ? await this.resolveReadinessOf(meta, schema)
         : cachedCompanionReadiness(this.adapter, schema.companionTableName);
     if (readiness !== "ready") return undefined;
     return { scope, schema };
@@ -4917,14 +4923,7 @@ export class FieldGroupMutationService extends BaseService {
       return false;
     }
     const meta = await this.registryService.getComponent(slug, scope.executor);
-    if (!storesPerLanguage(meta)) return false;
-    const schema = buildCompanionSchema({
-      slug: meta.slug,
-      tableName: meta.tableName,
-      fields: meta.fields as { name: string; type: string }[],
-      dialect: this.adapter.dialect,
-      status: false,
-    });
+    const schema = this.companionSchemaOf(meta);
     if (!schema) return false;
     return (
       cachedCompanionReadiness(this.adapter, schema.companionTableName) ===
