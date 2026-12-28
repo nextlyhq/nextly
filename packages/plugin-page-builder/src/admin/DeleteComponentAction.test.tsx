@@ -7,7 +7,8 @@
  * store's list, whose tools draw the dialog for the row chosen.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useSyncExternalStore, type JSX, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ComponentDeleteResult } from "../component-delete/contract";
 
@@ -20,6 +21,13 @@ interface RowAction {
 }
 
 const rowActions: { target: string; action: RowAction }[] = [];
+/**
+ * The lists drawn from the registry, told of each registration at once, as
+ * the admin's registry tells its subscribed lists: a registration made while
+ * a list is on screen updates that list.
+ */
+const registryListeners = new Set<() => void>();
+let registryVersion = 0;
 /** The bodies the route was sent. */
 const sent: unknown[] = [];
 
@@ -53,6 +61,8 @@ vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
   usePluginRouteMutation: () => ({}),
   registerRowAction: (target: string, action: RowAction) => {
     rowActions.push({ target, action });
+    registryVersion += 1;
+    for (const listener of registryListeners) listener();
   },
   // The plugin's options as the browser gets them: a host's own store.
   usePluginClientConfig: () => ({ componentStore: "site-components-store" }),
@@ -188,5 +198,78 @@ describe("on the Components list", () => {
       action?.onSelect({ id: "c1", title: "Hero banner" });
     });
     expect(await screen.findByText("Hero banner")).toBeTruthy();
+  });
+});
+
+/**
+ * A list as the admin draws one: its row actions read from the registry it
+ * subscribes to, each named in the row's menu.
+ */
+function SubscribedList({ target }: { readonly target: string }): JSX.Element {
+  useSyncExternalStore(
+    listener => {
+      registryListeners.add(listener);
+      return () => {
+        registryListeners.delete(listener);
+      };
+    },
+    () => registryVersion
+  );
+  const labels = rowActions
+    .filter(entry => entry.target === target)
+    .map(entry => entry.action.id);
+  return (
+    <ul aria-label="Row actions">
+      {labels.map(id => (
+        <li key={id}>{id}</li>
+      ))}
+    </ul>
+  );
+}
+
+/** The list's page: the tools above, once drawn, and the list. */
+function ListPage({
+  tools,
+  target,
+}: {
+  readonly tools: ReactNode;
+  readonly target: string;
+}): JSX.Element {
+  return (
+    <>
+      {tools}
+      <SubscribedList target={target} />
+    </>
+  );
+}
+
+describe("beside a list already on screen", () => {
+  const errors = vi.spyOn(console, "error");
+  afterEach(() => {
+    errors.mockClear();
+  });
+
+  it("registers the row action after rendering, so the list on screen updates without a render-phase update", () => {
+    // The tools are fetched when first drawn, so the list is on screen, and
+    // subscribed, before they render.
+    const page = render(<ListPage tools={null} target="late-components" />);
+    expect(screen.queryByText("page-builder-delete-component")).toBeNull();
+    page.rerender(
+      <ListPage
+        tools={<ComponentListTools collectionSlug="late-components" />}
+        target="late-components"
+      />
+    );
+    const renderPhaseUpdates = errors.mock.calls.filter(call =>
+      call.some(
+        part =>
+          typeof part === "string" && part.includes("Cannot update a component")
+      )
+    );
+    expect(renderPhaseUpdates).toEqual([]);
+    expect(
+      rowActions.filter(entry => entry.target === "late-components")
+    ).toHaveLength(1);
+    expect(screen.getByText("page-builder-delete-component")).toBeTruthy();
   });
 });

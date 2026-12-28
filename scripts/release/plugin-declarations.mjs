@@ -5,7 +5,8 @@
 // `>=<version>`. The SEO, Page Builder and AI plugins read their definition's
 // ranges from the declaration, so a floor left at the last release would make
 // the published plugin refuse nothing it should, and fail its own declaration
-// test in the Version PR.
+// test in the Version PR. A companion of Nextly's own (`nextly.companions`) is
+// pinned to that package's version exactly, the copy the plugin depends on.
 //
 // So the floor is not edited by hand. The version step stamps every
 // publishable plugin's declaration with its version (`stamp`), rebuilds the
@@ -103,7 +104,25 @@ function releaseRanges(pkg, versions, fixedFloor) {
       });
     }
   }
-  return ranges;
+  return [...ranges, ...companionRanges(pkg, versions)];
+}
+
+/**
+ * Each companion of Nextly's own a declaration names, with the version it
+ * must be. A companion is installed beside the plugin for the site to import
+ * (the Page Builder's renderer), so it must be the copy the plugin's own
+ * dependency names: that package's version exactly, never a floor, or a newer
+ * one would be installed beside it and the two would not share state.
+ */
+function companionRanges(pkg, versions) {
+  return Object.entries(pkg.nextly.companions ?? {})
+    .filter(([name]) => name.startsWith(NEXTLY_SCOPE))
+    .map(([name, range]) => ({
+      field: `nextly.companions.${name}`,
+      path: ["companions", name],
+      range,
+      wants: versions.get(name) ?? pkg.version,
+    }));
 }
 
 /** Every workspace package's version, by name. */

@@ -52,8 +52,10 @@ import {
   tokenIdentity,
   tokenLabelIssue,
   usableNamedClasses,
+  usableWordStyles,
   validateFontFace,
   validateStyleValues,
+  wordStylesIssues,
   type BreakpointDef,
   type BreakpointSet,
   type FontFaceDef,
@@ -239,7 +241,7 @@ function readStoredToken(
     ? { token }
     : {
         token,
-        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap or any.`,
+        issue: `tokens[${index}] has a purpose that cannot be used: it must be padding, margin, gap, any or width.`,
       };
 }
 
@@ -373,6 +375,20 @@ const SETTING_READERS: readonly ((
       issues: read.issues,
     };
   },
+  // Style by style, by the engine's own rule: a refused style is left out
+  // and the others are kept, so one bad style never takes the rest off a
+  // page; a save is refused on any.
+  ({ wordStyles }) => {
+    if (wordStyles === undefined) return NOTHING;
+    return {
+      kept: Array.isArray(wordStyles)
+        ? { wordStyles: usableWordStyles(wordStyles) }
+        : {},
+      issues: wordStylesIssues(wordStyles).map(
+        issue => `Word styles: ${issue.message}`
+      ),
+    };
+  },
 ];
 
 /** The token set's site-wide settings, as stored, and why any is refused. */
@@ -385,7 +401,9 @@ function storedSettingsOf(raw: Record<string, unknown>): {
   for (const read of SETTING_READERS.map(reader => reader(raw))) {
     Object.assign(value, read.kept);
     if (read.issue !== undefined) issues.push(read.issue);
-    issues.push(...(read.issues ?? []));
+    // One at a time: a reader's report is site data's, of any length, and a
+    // spread of a long one overflows the call stack.
+    for (const issue of read.issues ?? []) issues.push(issue);
   }
   return { value, issues };
 }
@@ -421,7 +439,7 @@ export function checkStoredTokens(
   });
 
   const settings = storedSettingsOf(raw);
-  issues.push(...settings.issues);
+  for (const issue of settings.issues) issues.push(issue);
   const set: SiteTokenSet = { tokens, ...settings.value };
   issues.push(...tokenEmissionIssues(set, policy));
   return { value: set, issues };

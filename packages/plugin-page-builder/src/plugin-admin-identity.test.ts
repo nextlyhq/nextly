@@ -8,11 +8,17 @@
  * "Forms" — a difference nothing type-checks and no other test observes,
  * because both branches produce a perfectly valid string.
  */
+import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 import { describe, expect, it } from "vitest";
 
 import { pageBuilder } from "./plugin";
 
 describe("page-builder admin identity", () => {
+  it("names only icons the admin draws, for the rail and every menu item", () => {
+    // A name the admin's icon set lacks is drawn as its fallback, silently.
+    expect(iconsTheAdminCannotDraw(pageBuilder())).toEqual([]);
+  });
+
   it("names itself rather than falling back to the package specifier", () => {
     const plugin = pageBuilder();
 

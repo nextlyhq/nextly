@@ -12,8 +12,8 @@
 
 import type { ElementType, JSX } from "react";
 
-import * as Icons from "@admin/components/icons";
 import { Database } from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
 import { Link } from "@admin/components/ui/link";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
 import { contentIcon } from "@admin/lib/content-icons";
@@ -28,11 +28,9 @@ import { groupFoldKey, useContentFolds } from "./lib/content-folds";
 import { isContentSection, type ContentSection } from "./lib/content-rail";
 import { RailEntry } from "./RailColumn";
 import { getFilteredMenuItems } from "./sidebar-types";
-import { SidebarSearch } from "./SidebarSearch";
+import { PaletteSearchBox } from "./SidebarSearch";
 
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "./index";
-
-const ICONS = Icons as unknown as Record<string, ElementType>;
 
 /** The admin's own rail entries, whose icons it draws itself. */
 const CORE_RAIL_ICONS = new Map<string, ElementType>(
@@ -42,7 +40,9 @@ const CORE_RAIL_ICONS = new Map<string, ElementType>(
 /** The icon of a remembered entry: the admin's own, or the one it named. */
 function iconOf(id: string, named: string | undefined): ElementType {
   return (
-    CORE_RAIL_ICONS.get(id) ?? (named ? ICONS[named] : undefined) ?? Database
+    CORE_RAIL_ICONS.get(id) ??
+    (named ? iconByName(named) : undefined) ??
+    Database
   );
 }
 
@@ -168,13 +168,8 @@ export function RememberedContentBody({
   const folds = useContentFolds();
   return (
     <div className="space-y-4 px-4 py-6" data-testid="remembered-content">
-      <SidebarSearch
-        placeholder="Search content"
-        label="Search content"
-        value=""
-        onChange={() => {}}
-        disabled
-      />
+      {/* The panel's box, drawn where the panel draws it and not usable yet. */}
+      <PaletteSearchBox disabled />
       <nav aria-label="Content" className="space-y-4">
         {menu.parts.collections && menu.collections.length > 0 ? (
           <ContentFold

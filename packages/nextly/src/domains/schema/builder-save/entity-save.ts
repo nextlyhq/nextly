@@ -14,7 +14,6 @@
  * @module domains/schema/builder-save/entity-save
  */
 import type { UiSchemaEntity } from "../../../schemas/_zod/ui-schema";
-import { loadUiSchema } from "../ui-schema/loader";
 
 import {
   checkSaveHistory,
@@ -23,6 +22,7 @@ import {
   type CollectionSaveDeps,
   type CollectionSaveResult,
 } from "./collection-save";
+import { definitionBeforeSave } from "./definition-before";
 import type { StoppedChange } from "./stopped-save";
 
 // Kept in a module of its own, so a service can tell whether it has a writer
@@ -30,7 +30,7 @@ import type { StoppedChange } from "./stopped-save";
 export { entitySaveDeps } from "./entity-save-deps";
 
 /**
- * The entity as the definition file lists it, or as the registry stored it
+ * The entity as the definition file lists it (`definitionBeforeSave`), or as the registry stored it
  * (`stored`) where the file does not list it yet: what a change or a delete
  * starts from.
  */
@@ -40,10 +40,7 @@ export async function previousEntity(
   slug: string,
   stored: UiSchemaEntity
 ): Promise<UiSchemaEntity> {
-  const definition = await loadUiSchema({
-    projectRoot: deps.projectRoot,
-    uiSchemaFile: deps.config.db.uiSchemaFile,
-  });
+  const definition = await definitionBeforeSave(deps);
   const listed = kind === "single" ? definition.singles : definition.components;
   return listed.find(entity => entity.slug === slug) ?? stored;
 }

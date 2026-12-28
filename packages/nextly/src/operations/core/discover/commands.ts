@@ -396,8 +396,12 @@ export const commandsListOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async (_context, input) => {
-    const { document, groupAliases } = await projectCatalogue(process.cwd());
+  run: async (context, input) => {
+    // The project's commands, by the configuration file `--config` names where one is named.
+    const { document, groupAliases } = await projectCatalogue(
+      process.cwd(),
+      context.configPath
+    );
     return narrowedDocument(document, input, groupAliases);
   },
   text: document => commandsText(document),

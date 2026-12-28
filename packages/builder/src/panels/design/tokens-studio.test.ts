@@ -571,7 +571,7 @@ describe("variables, grouped as the Design panel shows them", () => {
       "Spacing",
       "Radius",
       "Shadows",
-      "Content width",
+      "Widths",
       "Other values",
     ]);
     // A font sits with the type, and only what belongs to no other group is
@@ -579,7 +579,8 @@ describe("variables, grouped as the Design panel shows them", () => {
     expect(grouped()).toEqual({
       colours: ["Brand"],
       type: ["Body", "Loose"],
-      fonts: ["Body"],
+      // The built-in body font, named as the Type tab names it.
+      fonts: ["Body font"],
       spacing: ["Space 4"],
       radius: ["Card"],
       shadows: ["Card"],

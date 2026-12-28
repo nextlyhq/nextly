@@ -47,11 +47,19 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
   pinned: Set<string>;
   isPinned: (itemId: string) => boolean;
   togglePin: (itemId: string) => void;
+  /**
+   * Whether the stored pins have been read: they are read after the first
+   * render, so before then none reads as pinned. A reader that decides by
+   * the pins (where Content lands) waits for this.
+   */
+  isLoaded: boolean;
 } {
   const [pinned, setPinned] = React.useState<Set<string>>(new Set());
+  const [isLoaded, setIsLoaded] = React.useState(false);
 
   React.useEffect(() => {
     setPinned(new Set(loadPinnedItems(storageKey)));
+    setIsLoaded(true);
   }, [storageKey]);
 
   const togglePin = React.useCallback(
@@ -80,5 +88,6 @@ export function useSidebarPins({ storageKey }: UseSidebarPinsOptions): {
     pinned,
     isPinned,
     togglePin,
+    isLoaded,
   };
 }

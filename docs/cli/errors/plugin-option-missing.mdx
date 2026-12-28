@@ -7,18 +7,19 @@ description: "A plugin asks for options at install, and `nextly plugins add` was
 
 A plugin asks for options at install, and `nextly plugins add` was given none for some of them with no one at the terminal to ask.
 
-The plugin's declaration lists options its install needs, such as the site's production address, and some were not given with `--option`. In a terminal the command asks for each one; in a script, in CI or with `--non-interactive` there is no one to ask. The configuration was not changed.
+The plugin's declaration lists options its install needs, such as the site's production address, and some of the required ones were not given with `--option`. An option the declaration marks `required: false` is never refused: left out, nothing is written for it. In a terminal the command asks for each required one before anything is installed; in a script, in CI or with `--non-interactive` there is no one to ask, so it refuses before anything is installed, and `--dry-run` shows the same refusal in its plan. The configuration was not changed.
 
 ## Fix
 
-- Give each option on the command line: `nextly plugins add <package> --option <name>=<value>`.
+- Run the command the message names. It repeats the options you gave and adds each missing one as `--option <name>=<value>`; the message also shows the line it writes into `nextly.config.ts`.
 - Or run the command in a terminal and answer the questions.
+- The plugin's README says what each option takes.
 
 ## Example
 
 ```text
 ✗ "@acme/seo" needs siteUrl to be installed.
   Why:  siteUrl: The site's production address. The configuration was not changed.
-  Next: Run the command again with --option siteUrl=<value>, or in a terminal to be asked.
+  Next: Run `nextly plugins add @acme/seo --option siteUrl=<value>`, which writes `seoPlugin({ siteUrl: "<value>" })` into nextly.config.ts, or run it in a terminal to be asked. The plugin's README says what each option takes.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-option-missing  (PLUGIN_OPTION_MISSING)
 ```

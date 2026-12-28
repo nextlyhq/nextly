@@ -1,0 +1,24 @@
+---
+title: AI_VISION_UNSUPPORTED
+description: "A key test found that the model the vision role names didn't name the colour of a tiny image it was sent: it doesn't take images in, or ignored the image."
+---
+
+## Cause
+
+A key test found that the model the vision role names didn't name the colour of a tiny image it was sent: it doesn't take images in, or ignored the image.
+
+The vision role's tasks show a model an image and read what it says of it. So the key test sends the model a 16 by 16 image of one colour, red, and asks for its colour. A model that sees the image names it ("Red.", "The colour is red"); an answer that doesn't, a refusal or another colour, means the model didn't see it. Models that answer in text alone, and some run on your own machine, take an image in without looking at it.
+
+## Fix
+
+- Choose a model for the vision role that takes images in, in **Settings › AI** or in `ai({ roles })`.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ The model "llama3.2" didn't name the colour of the tiny image it was sent, so it may not see images. The "vision" role needs a model that takes images in: choose one in Settings › AI or in ai({ roles }).
+  Why:  The vision role's tasks show a model an image and read what it says of it, so the key test sends the model a tiny one-colour image and asks its colour. An answer that doesn't name the colour, a refusal or another colour, is one from a model that didn't see the image, so a task on the role would describe an image it never saw.
+  Next: Choose a model for the vision role that takes images in, in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-vision-unsupported  (AI_VISION_UNSUPPORTED)
+```

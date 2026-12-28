@@ -386,6 +386,7 @@
 }
 
 .nx-shared-styles__editor > .nx-vars-editor__body {
+  position: relative;
   min-height: 0;
   overflow-y: auto;
 }

@@ -34,6 +34,9 @@ import { dispatchCollections } from "../../../dispatcher/handlers/collection-dis
 import { NextlyError } from "../../../errors/nextly-error";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import { definePlugin } from "../../../plugins/plugin-context";
+import { col } from "../../schema/extension/dsl";
+import { readDepartedPlugins } from "../../schema/ownership/recorded-plugins";
+import { SchemaOwnersRepository } from "../../schema/ownership/schema-owners-repository";
 import {
   createTestNextly,
   type TestDialect,
@@ -810,6 +813,120 @@ describeEachDialect("deleting a collection something depends on", dialect => {
     expect(await markerState(t)).toEqual(before);
     expect(await tagsState(t, false)).toEqual(INTACT);
   }, 120_000);
+
+  it("prunes a plugin's collection its next version no longer declares, with the hidden column and index the same plugin added to its table", async () => {
+    // The plugin that declares TAGS adds the column and index to it too: they are its own, and go
+    // with its collection once the plugin, still configured, stops declaring it. Another owner's
+    // on the same table refuses (the case above).
+    const plugin = "@t/dep-tags-and-marker";
+    current = await createTestNextly({
+      dialect,
+      plugins: [
+        definePlugin({
+          name: plugin,
+          version: "1.0.0",
+          nextly: ">=0.0.0",
+          contributes: {
+            collections: [plainTags],
+            schema: {
+              extend: [
+                ({ schema }) => {
+                  schema.extendTable(TAGS_TABLE, {
+                    columns: {
+                      [MARKER_COLUMN]: col.shortText({ nullable: true }),
+                    },
+                    indexes: [{ columns: [MARKER_COLUMN] }],
+                  });
+                },
+              ],
+            },
+          },
+        }),
+      ],
+    });
+    await current.nextly.create({ collection: TAGS, data: { label: "kept" } });
+    // The controls: the column and index are there, recorded as the plugin's; and with the plugin
+    // taken out of the configuration, the prune keeps its collection, as every road keeps a
+    // departed plugin's data.
+    expect((await markerState(current)).indexes).toHaveLength(1);
+    const departed = await pruneConfigured(current, new Set());
+    expect([...departed.dropped]).toEqual([]);
+    expect(await current.adapter.tableExists(TAGS_TABLE)).toBe(true);
+
+    // Still configured, in a version that no longer declares the collection.
+    const result = await pruneConfigured(current, new Set([plugin]));
+
+    expect([...result.dropped]).toEqual([TAGS]);
+    expect(await current.adapter.tableExists(TAGS_TABLE)).toBe(false);
+    expect(await registryOf(current).getCollectionBySlug(TAGS)).toBeNull();
+  }, 120_000);
+
+  it("refuses pruning a plugin's collection where the record names another owner for a part the plugin also declares", async () => {
+    // The plugin declares the column on its collection's table, but the owner record names another
+    // plugin for it, as when that one added it first: the record's owner is not the plugin's to drop.
+    const plugin = "@t/dep-tags-and-marker";
+    current = await createTestNextly({
+      dialect,
+      plugins: [
+        definePlugin({
+          name: plugin,
+          version: "1.0.0",
+          nextly: ">=0.0.0",
+          contributes: {
+            collections: [plainTags],
+            schema: {
+              extend: [
+                ({ schema }) => {
+                  schema.extendTable(TAGS_TABLE, {
+                    columns: {
+                      [MARKER_COLUMN]: col.shortText({ nullable: true }),
+                    },
+                  });
+                },
+              ],
+            },
+          },
+        }),
+      ],
+    });
+    const owners = new SchemaOwnersRepository(
+      current.adapter.getDrizzle(),
+      dialect
+    );
+    const marker = (await owners.read([TAGS_TABLE])).find(
+      row => row.elementKind === "column" && row.elementName === MARKER_COLUMN
+    );
+    // The control: the push recorded the column as the plugin's.
+    expect(marker?.ownerId).toBe(plugin);
+    await owners.upsert([{ ...marker!, ownerId: "@t/other-marker" }]);
+
+    const refused = await pruneConfigured(current, new Set([plugin])).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(NextlyError.is(refused), String(refused)).toBe(true);
+    expect((refused as NextlyError).publicMessage).toContain("@t/other-marker");
+    expect(await current.adapter.tableExists(TAGS_TABLE)).toBe(true);
+  }, 120_000);
+
+  /** `nextly prune` with the configuration listing `configured`, which declares no collection. */
+  const pruneConfigured = (t: TestNextly, configured: ReadonlySet<string>) =>
+    runPrune({
+      registry: registryOf(t),
+      adapter: t.adapter,
+      currentSlugs: [],
+      lock: pruneUnderSchemaLock(t.adapter),
+      approve: () => Promise.resolve(true),
+      extensionSchema: () => Promise.resolve(getActiveExtensionSchema(dialect)),
+      // Which plugins left, read from the database as the command reads it.
+      departedPlugins: () =>
+        readDepartedPlugins({
+          adapter: t.adapter as never,
+          dialect,
+          configured,
+        }),
+    });
 
   it("prunes orphans that point only at each other, dropping every one", async () => {
     // Each points at the other, so whichever is dropped first still has a

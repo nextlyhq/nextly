@@ -61,6 +61,11 @@ export function pluginOfSource(
     : undefined;
 }
 
+/** The registry source that names `plugin` (`plugin:<name>`): what `pluginOfSource` reads back. */
+export function sourceOfPlugin(plugin: string): `plugin:${string}` {
+  return `${PLUGIN_SOURCE_PREFIX}${plugin}`;
+}
+
 const PLUGIN_SOURCE_PREFIX = "plugin:";
 
 /**

@@ -67,6 +67,8 @@ import { participatingOwners } from "../domains/public-addresses/participants";
 import { publishRetentionPolicies } from "../domains/retention/published-policies";
 import {
   clearActiveExtensionSchema,
+  getActiveConfiguredPlugins,
+  setActiveConfiguredPlugins,
   setActiveExtensionSchema,
 } from "../domains/schema/extension/active-schema";
 import { getActiveExtensionSchema } from "../domains/schema/extension/build-extension-schema";
@@ -100,7 +102,10 @@ import {
   keptScopeFields,
 } from "../domains/schema/pipeline/kept-scope-fields";
 import { RealPreCleanupExecutor } from "../domains/schema/pipeline/pre-cleanup/executor";
-import { ttyRequiredDetail } from "../domains/schema/pipeline/prompt-dispatcher/errors";
+import {
+  ttyRequiredDetail,
+  ttyRequiredRenames,
+} from "../domains/schema/pipeline/prompt-dispatcher/errors";
 import { PushSchemaPipeline } from "../domains/schema/pipeline/pushschema-pipeline";
 import type {
   MigrationJournal,
@@ -207,6 +212,10 @@ import { planFieldGroupReload } from "./field-group-reload-plan";
 import { clearLiveSnapshots, setLiveSnapshot } from "./schema-snapshot-cache";
 import { bootSeedingFollows } from "./seed-permissions";
 import { rewrittenSlugs, unwrittenSlugs } from "./sync-outcome";
+import {
+  strandedDropReason,
+  underscoredColumnHint,
+} from "./underscored-single-columns";
 
 // Service-resolver shape. Defaulted to the real getService at runtime;
 // tests inject a lighter-weight resolver to avoid pulling DI internals.
@@ -1908,7 +1917,10 @@ function advancedEntities<Entity extends { slug?: string }>(
  * the rest of the apply. Most reloads ask nothing, and the prompt brings the
  * CLI's prompt and error reporting with it.
  */
-function terminalPromptDispatcher(): PromptDispatcher {
+function terminalPromptDispatcher(
+  /** What a drop's listing says of a column (`strandedDropReason`): the reload's own Singles'. */
+  dropReason?: (table: string, column: string) => string | undefined
+): PromptDispatcher {
   let loaded: Promise<PromptDispatcher> | undefined;
   return {
     async dispatch(args) {
@@ -1920,11 +1932,43 @@ function terminalPromptDispatcher(): PromptDispatcher {
         ({ ClackTerminalPromptDispatcher }) =>
           new ClackTerminalPromptDispatcher(undefined, {
             asksAboutTypeChanges: false,
+            dropReason,
           })
       );
       return (await loaded).dispatch(args);
     },
   };
+}
+
+/**
+ * The dispatcher a reload hands its push when the caller gives none: the terminal's, told of the
+ * reloaded configuration's Singles, so a drop of one's column an earlier release made under the
+ * wrong name is named as such wherever the push asks or refuses for its consent
+ * (`strandedDropReason`). A Single without a slug names no table, so it is left out; a reload
+ * with no configuration in hand tells it of none.
+ */
+function reloadPromptDispatcher(
+  config:
+    | {
+        singles?: readonly {
+          slug?: string;
+          dbName?: string;
+          fields?: unknown[];
+          status?: boolean;
+          localized?: boolean;
+        }[];
+      }
+    | undefined,
+  dialect: SupportedDialect
+): PromptDispatcher {
+  return terminalPromptDispatcher(
+    strandedDropReason(
+      (config?.singles ?? []).flatMap(single =>
+        single.slug === undefined ? [] : [{ ...single, slug: single.slug }]
+      ),
+      dialect
+    )
+  );
 }
 
 /** What a reload is asked with. */
@@ -2116,6 +2160,12 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     "../domains/notices/notice-kinds"
   );
   const noticeKinds = stagePluginNoticeKinds();
+  // The plugins' emails to the site's owners, held the same way: sent and
+  // listed in Settings by them only once the reload lands.
+  const { stageSuperAdminEmails } = await import(
+    "../plugins/validate-super-admin-emails"
+  );
+  const ownerEmails = stageSuperAdminEmails();
   let loaded = false;
   let landed = false;
   try {
@@ -2128,6 +2178,7 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
           auditKinds.commit();
           auditFilters.commit();
           noticeKinds.commit();
+          ownerEmails.commit();
         },
         configLoaded: () => {
           loaded = true;
@@ -2141,6 +2192,7 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     auditKinds.abandon();
     auditFilters.abandon();
     noticeKinds.abandon();
+    ownerEmails.abandon();
   }
   // A start's reload that read a configuration and did not land left some of
   // it behind its declaration (an apply deferred or failed, a sync that
@@ -2639,7 +2691,10 @@ async function applyReloadHolding(
   // same undo when the reload does not land: a refused reload keeps the
   // previous config, and its tables are what the database still has.
   const previousExtensionSchema = getActiveExtensionSchema(dialect);
+  // The plugins the previous configuration lists, published with its schema, put back with it.
+  const previousConfiguredPlugins = getActiveConfiguredPlugins();
   reloadUndo.push(() => {
+    setActiveConfiguredPlugins(previousConfiguredPlugins);
     if (previousExtensionSchema) {
       setActiveExtensionSchema(dialect, previousExtensionSchema);
     } else {
@@ -3610,7 +3665,9 @@ async function applyReloadHolding(
   // pipeline/index.ts) so we can thread MySQL databaseName + the
   // resolved adapter into the F3 PushSchemaPipeline at this site.
   // F8 will collapse both seams into the unified pipeline.
-  const promptDispatcher = opts?.dispatcher ?? terminalPromptDispatcher();
+  // The terminal's, told of this reload's Singles, unless the caller gives one.
+  const promptDispatcher =
+    opts?.dispatcher ?? reloadPromptDispatcher(newConfig, dialect);
   const apply = createApplyDesiredSchema({
     applyPipeline: (desiredArg, sourceArg, channelArg) => {
       const pipeline = new PushSchemaPipeline({
@@ -4236,7 +4293,7 @@ async function applyReloadHolding(
       const detail = ttyRequiredDetail(applyResult.error.message);
       consoleLogger.warn(
         `\n[Nextly] Schema change needs your confirmation:\n` +
-          `  ${detail}\n\n` +
+          `  ${detail}\n${underscoredRenameHints(applyResult.error.details)}\n` +
           `Renames + drops auto-apply only when you confirm them.\n` +
           `To apply, run one of:\n` +
           `  • pnpm nextly db:sync         (prompts in this terminal)\n` +
@@ -4252,6 +4309,26 @@ async function applyReloadHolding(
       );
     }
   }
+}
+
+/**
+ * The lines the "needs your confirmation" message prints beneath the refusal's detail: one for each
+ * rename of a Single's column an earlier release named with a leading underscore
+ * (`underscoredColumnHint`), each ending in a newline, or nothing. Asked of the pairs the refusal
+ * carries (`ttyRequiredRenames`), every one of them, rather than read back from its text, which
+ * lists three.
+ */
+function underscoredRenameHints(details: unknown): string {
+  return ttyRequiredRenames(details)
+    .flatMap(rename => {
+      const hint = underscoredColumnHint({
+        table: rename.tableName,
+        expected: rename.toColumn,
+        standing: rename.fromColumn,
+      });
+      return hint === undefined ? [] : [`  ${hint}\n`];
+    })
+    .join("");
 }
 
 /**

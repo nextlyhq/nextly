@@ -50,11 +50,53 @@ import type {
 } from "../pushschema-pipeline-interfaces";
 import type { TypeChangeEvent } from "../resolution/types";
 
-import { PromptCancelledError, TTYRequiredError } from "./errors";
+import {
+  PromptCancelledError,
+  type RefusedRename,
+  TTYRequiredError,
+} from "./errors";
 
 // Re-export so callers that want to catch these errors can import from the
 // dispatcher module they already depend on.
 export { PromptCancelledError, TTYRequiredError };
+
+/**
+ * A rename candidate as a refusal without a terminal carries it: every pair, not only the three
+ * its text lists, for a caller that words the refusal its own way (the development start names a
+ * Single's column an earlier release named with a leading underscore).
+ */
+function refusedRename({
+  tableName,
+  fromColumn,
+  toColumn,
+}: RenameCandidate): RefusedRename {
+  return { tableName, fromColumn, toColumn };
+}
+
+/**
+ * A column drop as the data-loss judgement lists it: the column and its non-empty values, and
+ * what the caller knows of it (`dropReason`) and what else it takes (`goesWith`) as its reason,
+ * where either says anything.
+ */
+function dropDeletion(
+  drop: DestructiveDropEvent,
+  dropReason:
+    | ((table: string, column: string) => string | undefined)
+    | undefined
+): Deletion {
+  // What else the drop takes (`goesWith`), named beside the column it goes with, after what the
+  // caller knows of the column.
+  const reason = [dropReason?.(drop.tableName, drop.columnName), drop.goesWith]
+    .filter((said): said is string => said !== undefined)
+    .join("; ");
+  return {
+    kind: "column",
+    table: drop.tableName,
+    column: drop.columnName,
+    count: nonEmptyValuesOf(drop),
+    ...(reason === "" ? {} : { reason }),
+  };
+}
 
 /**
  * The drops the rename candidates leave in the plan: each candidate's source
@@ -75,7 +117,13 @@ function keptDrops(
   for (const c of candidates) {
     const key = `${c.tableName}::${c.fromColumn}`;
     if (renamed.has(key) || kept.has(key)) continue;
-    kept.set(key, { kind: "column", table: c.tableName, column: c.fromColumn });
+    kept.set(key, {
+      kind: "column",
+      table: c.tableName,
+      column: c.fromColumn,
+      // What else the drop takes, named beside the column it goes with.
+      ...(c.goesWith === undefined ? {} : { reason: c.goesWith }),
+    });
   }
   const answered: Deletion[] = [];
   const unasked: Deletion[] = [];
@@ -209,7 +257,15 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
   constructor(
     private readonly print: (line: string) => void = line =>
       consoleLogger.warn(line),
-    private readonly options: { asksAboutTypeChanges?: boolean } = {}
+    private readonly options: {
+      asksAboutTypeChanges?: boolean;
+      /**
+       * What the caller knows of a column a drop would delete, printed beside it in the listing
+       * and the refusal (a Deletion's `reason`): the development push names a Single's column an
+       * earlier release made under the wrong name (`strandedDropReason`). Undefined says nothing.
+       */
+      dropReason?: (table: string, column: string) => string | undefined;
+    } = {}
   ) {}
 
   /**
@@ -266,12 +322,7 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
     const named = consent.given !== null && consent.given.targets !== "all";
     const verdict = await judgeDataLoss({
       deletions: [
-        ...drops.map(drop => ({
-          kind: "column" as const,
-          table: drop.tableName,
-          column: drop.columnName,
-          count: nonEmptyValuesOf(drop),
-        })),
+        ...drops.map(drop => dropDeletion(drop, this.options.dropReason)),
         ...chosen,
       ],
       consent,
@@ -431,7 +482,12 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
         total > SAMPLE_SIZE ? `, +${total - SAMPLE_SIZE} more` : "";
       const renameSample = candidates
         .slice(0, SAMPLE_SIZE)
-        .map(c => `${c.fromColumn} -> ${c.toColumn} on ${c.tableName}`)
+        .map(
+          c =>
+            `${c.fromColumn} -> ${c.toColumn} on ${c.tableName}` +
+            // Answered "drop and add", the pair takes more than the column: said here too.
+            (c.goesWith === undefined ? "" : ` (dropping it ${c.goesWith})`)
+        )
         .join(", ");
       const eventSample = events
         .slice(0, SAMPLE_SIZE)
@@ -470,7 +526,8 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
       throw new TTYRequiredError(
         // Multi-line so log readers can scan rename vs event sections
         // separately without an arbitrary semicolon-join.
-        `Schema change needs confirmation.\n${parts.join("\n")}`
+        `Schema change needs confirmation.\n${parts.join("\n")}`,
+        candidates.map(refusedRename)
       );
     }
 
@@ -706,7 +763,10 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
       }));
       selectOptions.push({
         value: "drop_and_add",
-        label: `Drop ${first.fromColumn} and add new column(s) (data lost)`,
+        label:
+          `Drop ${first.fromColumn} and add new column(s) (data lost` +
+          // What else the drop takes, named before it is chosen.
+          (first.goesWith === undefined ? ")" : `; ${first.goesWith})`),
       });
 
       // Default to a rename that PRESERVES the values before one that merely

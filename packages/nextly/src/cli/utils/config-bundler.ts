@@ -74,7 +74,7 @@ const opaqueImport = new Function("path", "return import(path)") as (
  * path starting with `/`, and a package name can hold no `:` or `\`, so no
  * package is read as a file.
  */
-function compiledIntoBundle(specifier: string): boolean {
+export function compiledIntoBundle(specifier: string): boolean {
   return specifier.startsWith(".") || win32.isAbsolute(specifier);
 }
 

@@ -129,6 +129,46 @@ describe("validateExternalUrl", () => {
       validateExternalUrl("https://[::ffff:10.0.0.1]/")
     ).rejects.toBeInstanceOf(ExternalUrlError);
   });
+
+  // Each IPv6 form that reaches an internal address, as a literal and as an
+  // address DNS answers with. Every one is refused by the plugin egress rules
+  // (plugins/runtime/address-rules.ts); the outbound validator uses the same
+  // list, so a webhook or an email attachment can't reach what a plugin can't.
+  describe.each([
+    ["well-known NAT64 carrying loopback", "64:ff9b::7f00:1"],
+    ["well-known NAT64 carrying a private address", "64:ff9b::a00:1"],
+    ["local-use NAT64 (64:ff9b:1::/48)", "64:ff9b:1::a00:1"],
+    ["6to4 carrying loopback", "2002:7f00:1::"],
+    ["6to4 carrying a private address", "2002:a00:1::1"],
+    ["site-local (fec0::/10)", "fec0::1"],
+    ["IPv4-compatible loopback", "::7f00:1"],
+    ["IPv4-compatible private address", "::a00:1"],
+  ])("an IPv6 address in %s", (_name, address) => {
+    it("is refused as a literal", async () => {
+      await expect(
+        validateExternalUrl(`https://[${address}]/`)
+      ).rejects.toBeInstanceOf(ExternalUrlError);
+    });
+
+    it("is refused when DNS answers with it", async () => {
+      vi.doMock("node:dns/promises", () => ({
+        lookup: vi.fn(async () => [{ address, family: 6 }]),
+      }));
+      try {
+        await expect(
+          validateExternalUrl("https://internal.example.test/")
+        ).rejects.toBeInstanceOf(ExternalUrlError);
+      } finally {
+        vi.doUnmock("node:dns/promises");
+      }
+    });
+  });
+
+  it("accepts a public IPv6 literal under 6to4's neighbour, so the list stays narrow", async () => {
+    // 2001:4860:4860::8888 is a public resolver; nothing above refuses it.
+    const result = await validateExternalUrl("https://[2001:4860:4860::8888]/");
+    expect(result.family).toBe(6);
+  });
 });
 
 // ---------------------------------------------------------------------------

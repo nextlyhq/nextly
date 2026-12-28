@@ -7,7 +7,10 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { reportKeptPluginEntities } from "../kept-plugin-entities";
+import {
+  reportKeptPluginEntities,
+  reportPruneKeptCollections,
+} from "../kept-plugin-entities";
 
 function said(
   kind: Parameters<typeof reportKeptPluginEntities>[0],
@@ -66,5 +69,69 @@ describe("the entities a departed plugin leaves", () => {
       expect(lines, kind).not.toContain("migrate:create");
       expect(lines, kind).not.toContain("prune");
     }
+  });
+});
+
+/** What `nextly prune` says of `kept`, with the configuration declaring `declared`. */
+function pruneSaid(
+  kept: Parameters<typeof reportPruneKeptCollections>[0],
+  declared: string[] = []
+): string[] {
+  const lines: string[] = [];
+  const say = (line: string) => {
+    lines.push(line);
+  };
+  reportPruneKeptCollections(
+    kept,
+    declared.map(slug => ({ slug })),
+    { newline: () => {}, info: say, item: say }
+  );
+  return lines;
+}
+
+describe("the collections nextly prune keeps for a plugin no longer in the config", () => {
+  it("names one whose plugin is already uninstalled as staying until its data is dropped, with no uninstall to run", () => {
+    const lines = pruneSaid([
+      { slug: "events", plugin: "@acme/events", uninstalled: true },
+    ]);
+
+    expect(lines).toEqual([
+      "1 collection(s) kept, contributed by a plugin already uninstalled and no longer in your config:",
+      "events (@acme/events)",
+      "A full plugin uninstall leaves them in place, since the app's migrations made them, and the migration history still carries them. Removing a departed plugin's data is a step of its own, which `nextly plugins remove --data` will take once it ships; until then they stay.",
+    ]);
+    expect(lines.join(" ")).not.toContain("nextly plugins uninstall");
+    expect(lines.join(" ")).not.toContain("add the plugin back");
+  });
+
+  it("names the add-back-then-uninstall way for one whose plugin is not uninstalled, and that alone", () => {
+    const lines = pruneSaid(
+      [
+        { slug: "forms", plugin: "@acme/forms", uninstalled: false },
+        { slug: "events", plugin: "@acme/events", uninstalled: true },
+        { slug: "declared", plugin: "@acme/gone", uninstalled: true },
+      ],
+      ["declared"]
+    );
+
+    expect(lines.slice(0, 4)).toEqual([
+      "1 collection(s) kept, contributed by a plugin and no longer in your config:",
+      "forms (@acme/forms)",
+      "nextly prune leaves them as they are, and no other command removes them. To remove a plugin's data, add the plugin back to your config, then run:",
+      '"nextly plugins uninstall @acme/forms"',
+    ]);
+    // The uninstalled plugin is named once, in its own lines, and never with an uninstall to run.
+    expect(lines.slice(4)).toEqual([
+      "1 collection(s) kept, contributed by a plugin already uninstalled and no longer in your config:",
+      "events (@acme/events)",
+      expect.stringContaining("`nextly plugins remove --data`"),
+    ]);
+    expect(lines.join(" ")).not.toContain(
+      "nextly plugins uninstall @acme/events"
+    );
+  });
+
+  it("say nothing where none is kept", () => {
+    expect(pruneSaid([])).toEqual([]);
   });
 });

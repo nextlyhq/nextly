@@ -36,7 +36,7 @@ function declaredIn(selector: string): Set<string> {
   return names;
 }
 
-const SEO = { appearance: { icon: "Search" } };
+const SEO = { appearance: { icon: "Globe" } };
 
 function tileOf(tint?: string) {
   const { container } = render(
@@ -102,7 +102,7 @@ describe("PluginTile", () => {
 
   it("holds the plugin's own glyph, and is flat: no border, shadow or gradient", () => {
     const tile = tileOf("blue");
-    expect(tile.querySelector(".lucide-search")).not.toBeNull();
+    expect(tile.querySelector(".lucide-globe")).not.toBeNull();
     expect(tile.className).not.toMatch(/\b(border|shadow|ring|bg-gradient)/);
     expect(tile.style.backgroundImage).toBe("");
     // Decorative: the plugin's name sits beside it.

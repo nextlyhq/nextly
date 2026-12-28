@@ -1,11 +1,11 @@
 /**
  * The collections and Singles the sidebar lists, in the order it lists them.
  *
- * One hook per kind, read by the list that draws it and by the Content panel,
- * which counts matches in the part that isn't showing. Computing those counts
- * separately would be a second answer to "what does the sidebar list for this
- * search", and the two would drift: a dot saying Singles has matches over a
- * Singles list showing none.
+ * One hook per kind, read by every place that lists them: the Content panel,
+ * where a click on Content lands, and the command palette's results. A second
+ * filter or order in any of them would be a second answer to "what does the
+ * sidebar list", and they would drift: the palette offering what the panel
+ * leaves out, or Content landing on a list the panel does not show.
  *
  * @module hooks/useSidebarContentLists
  */
@@ -35,7 +35,7 @@ export function useSidebarCollectionPins(): ReturnType<typeof useSidebarPins> {
   return useSidebarPins({ storageKey: PINNED_COLLECTIONS_STORAGE_KEY });
 }
 
-/** The collections the sidebar lists, before any search, with their pins. */
+/** The collections the sidebar lists, with their pins. */
 export function useSidebarCollectionList() {
   const { capabilities } = useCurrentUserPermissions();
   // The reader's content types, whole, from the one read every listing place
@@ -46,8 +46,8 @@ export function useSidebarCollectionList() {
   const groups = useContentMenuGroups();
   const pins = useSidebarCollectionPins();
 
-  // The filter and sort the Content overview's tables read too, so the
-  // panel and the overview list the same collections in the same order.
+  // The filter and sort Content's landing reads too, so the panel and where
+  // Content lands agree on the same collections in the same order.
   const items: ApiCollection[] = getSidebarCollectionsForLanding(
     query.data ?? [],
     {
@@ -61,8 +61,8 @@ export function useSidebarCollectionList() {
     items,
     data: query.data,
     isLoading: query.isLoading,
-    // The read answers every collection at once, so once it has arrived a
-    // search that matched nothing may say so.
+    // The read answers every collection at once, so once it has arrived an
+    // empty list is the whole answer, and a reader may say there are none.
     isComplete: query.data !== undefined,
     error: query.error,
     retry: () => void query.refetch(),
@@ -72,8 +72,8 @@ export function useSidebarCollectionList() {
 }
 
 /**
- * Every collection the Content panel lists: for the Content overview and the
- * palette, which list them all. The same read, filter and order as the
+ * Every collection the Content panel lists: for where Content lands and the
+ * palette, which read them all. The same read, filter and order as the
  * panel's list.
  */
 export function useEveryListedCollection() {
@@ -89,19 +89,22 @@ export function useEveryListedCollection() {
     }),
     // One read of every collection: once it settles the list is whole.
     isLoading: query.isLoading,
+    // Whether an answer is in hand, whatever the reader may read of it: a
+    // reader of Singles alone has an empty list that is still the answer.
+    hasArrived: query.data !== undefined,
     error: query.error,
     retry: () => void query.refetch(),
   };
 }
 
-/** The Singles the sidebar lists, before any search, with their pins. */
+/** The Singles the sidebar lists, with their pins. */
 export function useSidebarSingleList({
   enabled = true,
 }: {
   /**
-   * Whether to ask for them at all. A reader that only needs Singles once a
-   * search asks for them leaves this off until then; an answer another reader
-   * already asked for is still read from the cache.
+   * Whether to ask for them at all. The Content panel asks only where the
+   * reader may read a Single; an answer another reader already asked for is
+   * still read from the cache.
    */
   enabled?: boolean;
 } = {}) {
@@ -112,7 +115,7 @@ export function useSidebarSingleList({
   const { capabilities } = useCurrentUserPermissions();
   const pins = useSidebarPins({ storageKey: PINNED_SINGLES_STORAGE_KEY });
 
-  // The filter and sort the Content overview's Singles table reads too.
+  // The filter and sort Content's landing reads too.
   const items = getSidebarSinglesForLanding(query.data ?? [], {
     groups: groups.data ?? [],
     capabilities,
@@ -122,8 +125,8 @@ export function useSidebarSingleList({
   return {
     items,
     isLoading: query.isLoading,
-    // Whether the whole list has arrived: a search that matched nothing may
-    // only say so once it has.
+    // Whether the whole list has arrived: a reader may only say there are no
+    // Singles once it has.
     isComplete: enabled && query.data !== undefined,
     // Whether the list is in this tab's cache, asked for by this reader or
     // another: what the device remembers of the list waits for this.
@@ -134,5 +137,7 @@ export function useSidebarSingleList({
     retry: () => void query.refetch(),
     isPinned: pins.isPinned,
     togglePin: pins.togglePin,
+    // Whether the stored pins are read, for a reader deciding by them.
+    pinsLoaded: pins.isLoaded,
   };
 }

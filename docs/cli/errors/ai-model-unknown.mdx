@@ -1,0 +1,24 @@
+---
+title: AI_MODEL_UNKNOWN
+description: "A key test found an AI provider that doesn't know the model a role names: the name is mistyped, or the model was retired."
+---
+
+## Cause
+
+A key test found an AI provider that doesn't know the model a role names: the name is mistyped, or the model was retired.
+
+The provider accepted the key and answered that it has no model of the name the role gives: a typo, a model the provider retired, or a name from another provider.
+
+## Fix
+
+- Check the model's name for the role in **Settings › AI**, or in `ai({ roles })` in your Nextly config.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ "openai" doesn't know the model "gpt-6.2-sool" the "writer" role names. Check the model's name in Settings › AI or in ai({ roles }).
+  Why:  The provider took the key and answered that it has no model of that name (a 404, or its own code for an unknown model). Every task on the role would fail the same way.
+  Next: Check the model's name for the role in Settings › AI or in `ai({ roles })`, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-unknown  (AI_MODEL_UNKNOWN)
+```

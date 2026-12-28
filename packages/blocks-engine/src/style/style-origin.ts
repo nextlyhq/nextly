@@ -89,11 +89,12 @@ export interface StyleQuery {
  * compete and specificity decides between them.
  *
  * Within one reach, `classes` before `types`, because a type never outranks a
- * class however many of it there are. The default tiers are anchored to a
- * SINGLE page-root class with the rest of the selector inside `:where()`, where
- * a descendant and its pseudo-classes contribute nothing — so a block default's
- * `a:hover` must not count as heavier than a node's own `a`, which is what
- * counting pseudo-classes alone made it.
+ * class however many of it there are. A block type's defaults are anchored to
+ * a SINGLE page-root class with the rest of the selector inside `:where()`,
+ * where a descendant and its pseudo-classes contribute nothing — so a block
+ * default's `a:hover` must not count as heavier than a node's own `a`, which
+ * is what counting pseudo-classes alone made it. The element baseline wraps
+ * the page root too and weighs its element alone.
  *
  * Derived from what the compiler emits rather than parsed out of a selector:
  * the anchor is a property of the ORIGIN, and the two live in one package so
@@ -106,9 +107,10 @@ function weightOf(entry: StyleTraceEntry): readonly [number, number, number] {
     // adds nothing, which is the whole point of the wrapper.
     // The page root's own text (Site text's Body) lands on the root, so a
     // block reads it by inheritance, on the single root class: below the
-    // page's values, which are written on the doubled one.
+    // page's values, which are written on the doubled one. Every other
+    // element's rule wraps the root too and weighs the bare element alone.
     case "element":
-      return origin.tag === SITE_TEXT_ROOT ? [INHERITED, 1, 0] : [DIRECT, 1, 0];
+      return origin.tag === SITE_TEXT_ROOT ? [INHERITED, 1, 0] : [DIRECT, 0, 1];
     case "blockType":
       return [DIRECT, 1, 0];
     case "page":
@@ -203,6 +205,25 @@ function classReaches(
 }
 
 /**
+ * Whether an element-tier rule lands on the node: the page root's text on
+ * every node, any other on a node rendering that element, a Site text row a
+ * text style replaces on one wearing none of the site's text styles, and the
+ * rule written in that row's place on one wearing any of them.
+ */
+function elementReaches(
+  origin: Extract<StyleTraceEntry["origin"], { kind: "element" }>,
+  subject: Pick<StyleSubject, "tag" | "classIds">
+): boolean {
+  if (origin.tag === SITE_TEXT_ROOT) return true;
+  if (subject.tag === undefined || origin.tag !== subject.tag) return false;
+  const applied = subject.classIds ?? [];
+  if (origin.ifWearing !== undefined) {
+    return origin.ifWearing.some(id => applied.includes(id));
+  }
+  return !(origin.unlessWearing ?? []).some(id => applied.includes(id));
+}
+
+/**
  * Whether an entry's origin reaches this node directly.
  *
  * Directly means the selector lands on the node's own element: its own rules, a class it applies,
@@ -240,10 +261,7 @@ function reachesNode(entry: StyleTraceEntry, subject: StyleSubject): boolean {
     //
     // The page root's own text is the exception: every node sits under it.
     case "element":
-      return (
-        origin.tag === SITE_TEXT_ROOT ||
-        (subject.tag !== undefined && origin.tag === subject.tag)
-      );
+      return elementReaches(origin, subject);
   }
 }
 

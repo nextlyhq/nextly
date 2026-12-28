@@ -20,6 +20,7 @@ import { type BlockDefinition, defineBlock } from "@nextlyhq/blocks-engine";
 import type { ReactElement } from "react";
 
 import type { BlockRenderArgs, PageContext, ResolvedIcon } from "../context";
+import { drawLink } from "../link-element";
 
 import { MEDIA } from "./categories";
 import {
@@ -172,14 +173,15 @@ export async function renderIcon({
   }
   // A link is named by the label, or by the icon's own name when the author
   // gave none: a link with no name is announced only as "link".
-  return (
-    <a
-      className={className}
-      {...link}
-      aria-label={label === "" ? iconSpokenName(resolved.name) : label}
-    >
-      {renderIconSvg(resolved)}
-    </a>
+  // A page of the site moves without a reload where the route turned it on.
+  return drawLink(
+    ctx.link,
+    {
+      className,
+      ...link,
+      "aria-label": label === "" ? iconSpokenName(resolved.name) : label,
+    },
+    renderIconSvg(resolved)
   );
 }
 

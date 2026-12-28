@@ -1697,8 +1697,20 @@ describe("which containers it actually draws a control on", () => {
       `[${NODE_ID_ATTRIBUTE}="clipper"]`
     );
     if (animated === null) throw new Error("no element for clipper");
+    // The re-measure waits for the next frame, so a block whose transition
+    // restarts on every measurement cannot keep the thread; the frame is
+    // held here and run by hand.
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => {
+      frames.push(run);
+      return frames.length;
+    });
     act(() => {
       animated.dispatchEvent(new Event("transitionend", { bubbles: true }));
+    });
+    expect(drawnAt("Clipped box")).toEqual(["40px", "78px", "320px", "44px"]);
+    act(() => {
+      for (const run of frames.splice(0)) run(0);
     });
 
     expect(drawnAt("Clipped box")).toEqual(["40px", "178px", "320px", "44px"]);

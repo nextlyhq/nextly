@@ -226,3 +226,89 @@ describe("a container's search snippets switch", () => {
     }
   );
 });
+
+describe("a container's Arrange, as the canvas reads the block", () => {
+  /** A block's Arrange entries, its rows placed as the canvas draws a div. */
+  const arrangeOf = async (
+    node: Partial<BlockNode> & { type: string },
+    options: { shared?: boolean; folded?: boolean } = {}
+  ) => {
+    const { arrangeEntries } = await import("./settings-entries");
+    const { inspectStyle } = await import("./style-inspector/style-inspector");
+    const { arrangeCssProperties } = await import(
+      "./style-inspector/css-properties"
+    );
+    const document = pageWith(node);
+    const sections =
+      inspectStyle(
+        document,
+        "a",
+        options.folded === false
+          ? undefined
+          : ({
+              cascade: { trace: [], subject: { nodeId: "a", tag: "div" } },
+            } as never)
+      )?.sections ?? [];
+    const drawn = arrangeCssProperties(sections, {
+      blockType: options.shared === true ? undefined : node.type,
+    }).sections;
+    return { entries: arrangeEntries(drawn, sections, node.type), drawn };
+  };
+  const box = (styles?: Record<string, string>) =>
+    ({
+      type: "core/box",
+      props: { as: "div" },
+      ...(styles === undefined ? {} : { styles: { base: { base: styles } } }),
+      slots: { children: [] },
+    }) as never;
+
+  it("is found in Layout by its name, its ways and its rows' names", async () => {
+    const { entries } = await arrangeOf(box());
+    for (const word of ["arrange", "row", "grid", "align", "spread"]) {
+      expect(
+        entries.some(
+          entry =>
+            entry.id === "arrange" &&
+            entry.section === "layout" &&
+            entryMatches(entry, word)
+        ),
+        word
+      ).toBe(true);
+    }
+    // Found by its words, not by every word.
+    expect(entries.some(entry => entryMatches(entry, "opacity"))).toBe(false);
+  });
+
+  it("is not listed for a Columns row, which lays out by its tiles, even while a shared style is edited", async () => {
+    const columns = {
+      type: "core/columns",
+      props: { as: "div" },
+      slots: { children: [] },
+    } as never;
+    for (const shared of [false, true]) {
+      const { entries, drawn } = await arrangeOf(columns, {
+        shared,
+        folded: false,
+      });
+      // The positive control: its Layout does offer a display, so only the
+      // block's own type keeps Arrange out.
+      expect(
+        drawn.some(section =>
+          section.properties.some(
+            each => each.property === "display" && each.offered
+          )
+        ),
+        `shared ${String(shared)}`
+      ).toBe(true);
+      expect(entries, `shared ${String(shared)}`).toEqual([]);
+    }
+  });
+
+  it("counts as set where the block stores a way of its own, and not for a gap alone, which its Gap row counts", async () => {
+    const set = async (styles?: Record<string, string>) =>
+      (await arrangeOf(box(styles), { folded: false })).entries[0]?.set;
+    expect(await set({ display: "flex", flexDirection: "row" })).toBe(true);
+    expect(await set()).toBe(false);
+    expect(await set({ gap: "12px" })).toBe(false);
+  });
+});

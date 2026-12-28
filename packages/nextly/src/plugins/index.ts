@@ -181,6 +181,8 @@ export type {
   PluginNavSection,
   PluginAdminPanel,
   PluginPanelGroup,
+  PluginSettingsGroup,
+  PluginSettingsPage,
   PluginItemCount,
   PluginHeaderContributions,
   PluginHeaderSlotContributions,

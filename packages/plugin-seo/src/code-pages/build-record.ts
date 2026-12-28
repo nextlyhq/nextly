@@ -244,6 +244,22 @@ function recordedIn(ctx: PluginContext): Set<string> {
   return builds;
 }
 
+/**
+ * The pages this process has recorded, by database, as the keys their rows
+ * are kept under: so each page is recorded once per build process.
+ */
+const pagesRecorded = new WeakMap<object, Set<string>>();
+
+/** The pages recorded in `ctx`'s database by this process. */
+function pagesRecordedIn(ctx: PluginContext): Set<string> {
+  let pages = pagesRecorded.get(ctx.db);
+  if (pages === undefined) {
+    pages = new Set();
+    pagesRecorded.set(ctx.db, pages);
+  }
+  return pages;
+}
+
 /** Whether a failed record was warned of already: once says it for the build. */
 let failureWarned = false;
 
@@ -262,26 +278,38 @@ export async function recordBuiltPage(
 ): Promise<void> {
   const buildId = buildIdIn(buildDir);
   if (buildId === undefined) return;
+  // A page's head and its structured data each record it: the second
+  // record, and any later render of the page by this process, changes
+  // nothing, so it sends nothing.
+  const pages = pagesRecordedIn(ctx);
+  const pageKey = keyOf(buildId, path);
+  if (pages.has(pageKey)) return;
   try {
     const addresses: RecordedAddress[] = [{ path, declared: false }];
     const recorded = recordedIn(ctx);
-    const first = !recorded.has(buildId);
-    if (first) {
-      for (const each of declaredAddresses(buildDir)) {
-        addresses.push({
-          path: each.path,
-          ...(each.srcRoute === null ? {} : { route: each.srcRoute }),
-          declared: true,
-        });
-      }
+    if (recorded.has(buildId)) {
+      // One statement for each page after the first: the insert itself,
+      // with no read before it. A row already held, recorded by another
+      // worker or a build retried, refuses it, which changes nothing.
+      await insertNew(ctx, [rowOf(buildId, addresses[0])]);
+      pages.add(pageKey);
+      return;
+    }
+    // The first page this process records for the build: every address a
+    // route declared through `seoStaticParams` too.
+    for (const each of declaredAddresses(buildDir)) {
+      addresses.push({
+        path: each.path,
+        ...(each.srcRoute === null ? {} : { route: each.srcRoute }),
+        declared: true,
+      });
     }
     // The page's own address first: a declared one of the same address
     // then changes nothing.
     await recordBuildAddresses(ctx, buildId, addresses);
-    if (first) {
-      recorded.add(buildId);
-      await dropOldBuilds(ctx, buildId);
-    }
+    pages.add(pageKey);
+    recorded.add(buildId);
+    await dropOldBuilds(ctx, buildId);
   } catch (error) {
     if (failureWarned) return;
     failureWarned = true;

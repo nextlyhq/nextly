@@ -16,6 +16,8 @@ import { serializeCollection } from "../../domains/schema/services/code-generato
 import { NextlyError } from "../../errors/nextly-error";
 import type { DynamicCollectionRecord } from "../../schemas/dynamic-collections/types";
 import { CollectionRegistryService } from "../../services/collections/collection-registry-service";
+// The one answer to whether a statement was refused for the login's rights.
+import { refusedForRights } from "../../shared/lib/write-refusal";
 import { CliError } from "../errors/cli-error";
 import { toCliError } from "../errors/from-thrown";
 import {
@@ -139,53 +141,6 @@ async function registryWriteMakingTheLock<T>(
     }
     return registryWriteLocked(args, false, work);
   }
-}
-
-/**
- * The codes a database refuses a statement with for the role's rights: PostgreSQL's
- * `insufficient_privilege`, and MySQL's table, database and global access refusals, by name and
- * by number. SQLite has no roles, so nothing it raises is among them.
- */
-const RIGHTS_REFUSALS: ReadonlySet<string> = new Set([
-  "42501",
-  "ER_TABLEACCESS_DENIED_ERROR",
-  "ER_DBACCESS_DENIED_ERROR",
-  "ER_SPECIFIC_ACCESS_DENIED_ERROR",
-  "1142",
-  "1044",
-  "1227",
-]);
-
-/**
- * Whether `error`, or an error it was raised from, is the database refusing the role a statement.
- * Read through the cause chain, since the adapter and the lock wrap the driver's own error, and
- * through the code a converted database error keeps (`dbCode`).
- */
-function refusedForRights(error: unknown): boolean {
-  let at: unknown = error;
-  for (
-    let depth = 0;
-    depth < 8 && typeof at === "object" && at !== null;
-    depth++
-  ) {
-    if (carriesRightsRefusal(at)) return true;
-    at = (at as { cause?: unknown }).cause;
-  }
-  return false;
-}
-
-/** Whether one error in the chain names a refusal for the role's rights. */
-function carriesRightsRefusal(error: object): boolean {
-  const { code, errno, logContext } = error as {
-    code?: unknown;
-    errno?: unknown;
-    logContext?: { dbCode?: unknown };
-  };
-  return [code, errno, logContext?.dbCode].some(
-    value =>
-      (typeof value === "string" || typeof value === "number") &&
-      RIGHTS_REFUSALS.has(String(value))
-  );
 }
 
 /**

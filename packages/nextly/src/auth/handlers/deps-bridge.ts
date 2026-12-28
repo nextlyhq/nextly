@@ -49,6 +49,11 @@ import {
 } from "../../shared/lib/run-adapter-transaction";
 import type { AuthUser } from "../../types/auth";
 import { readProxyTrustSettings } from "../../utils/proxy-trust";
+import {
+  createCliCredentialService,
+  type CliCredentialService,
+} from "../cli-credentials/service";
+import { cliCredentialStore } from "../cli-credentials/store";
 import { passwordCredentialDeps } from "../credentials/credential-deps";
 import { verifyCredentials } from "../credentials/verify-credentials";
 import { validatePasswordStrength } from "../password";
@@ -75,7 +80,14 @@ import type { SetupHandlerDeps } from "./setup";
 
 /** The router's dependencies as Nextly builds them: always with a setup token store. */
 export type BridgedAuthRouterDeps = AuthRouterDeps &
-  Required<Pick<AuthRouterDeps, "setupToken">>;
+  Required<Pick<AuthRouterDeps, "setupToken">> & {
+    /**
+     * The token service AI-app passes are issued from, for
+     * `ctx.auth.aiAppPasses`: built per call over the container's adapter
+     * and the site's secret, so a rotated secret applies at once.
+     */
+    aiAppCredentials: () => CliCredentialService;
+  };
 
 /**
  * Build AuthRouterDeps from the DI container services.
@@ -97,6 +109,7 @@ export function buildAuthRouterDeps(
     | "challengeTokenTTL"
     | "maxChallengeAttempts"
     | "authUi"
+    | "aiAppCredentials"
   > = {
     // The password sign-in's lookup, attempt counting and limits — shared
     // with the Direct API's `login`, so the two count and refuse alike.
@@ -636,6 +649,11 @@ export function buildAuthRouterDeps(
     challengeTokenTTL: 300,
     maxChallengeAttempts: 5,
     authUi: aggregateAuthUi(config?.plugins ?? []),
+    aiAppCredentials: () =>
+      createCliCredentialService({
+        store: cliCredentialStore(getService("adapter")),
+        secret: env.NEXTLY_SECRET || "",
+      }),
   };
 }
 

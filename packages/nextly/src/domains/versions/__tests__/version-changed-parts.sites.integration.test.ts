@@ -177,6 +177,9 @@ async function publishedPost(): Promise<string> {
 /** A banner post with a Spanish component; published when `live`. */
 async function bannerPost(live: boolean): Promise<string> {
   const id = await create(BANNERED, "en", {
+    // Titled, as publishing refuses an untitled entry: these cases read what
+    // a version changed, not the title rule.
+    title: "A post",
     views: 1,
     banner: { words: "hello" },
     status: live ? "published" : "draft",

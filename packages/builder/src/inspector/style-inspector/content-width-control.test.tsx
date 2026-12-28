@@ -194,6 +194,15 @@ describe("the line under the buttons", () => {
     }
   );
 
+  it("says a site's width written in rem in px, as the Design panel does", () => {
+    mount([node("s", "core/section", { contained: true })], "s", {
+      tokens: siteTokens("72rem"),
+    });
+    expect(line()).toBe(
+      "Boxed to 1152px · site default · Change for this section"
+    );
+  });
+
   it("says the content runs edge to edge once Full width is chosen", () => {
     mount([node("b", "core/box", { contained: false })], "b");
     // Selected, Full width in force is not explained under the buttons.

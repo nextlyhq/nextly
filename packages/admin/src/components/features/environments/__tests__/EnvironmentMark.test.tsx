@@ -14,9 +14,23 @@
  *   "Environment:", which opens the details.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 
 const fetched = vi.hoisted(() => ({ answer: undefined as unknown }));
 const reader = vi.hoisted(() => ({ known: true, maySettings: true }));
@@ -39,7 +53,14 @@ vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
   useGeneralSettings: () => ({ data: { applicationName: "Harbor Café" } }),
 }));
 
+import {
+  recallLayout,
+  rememberLayout,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
+
 import { EnvironmentMark } from "../EnvironmentMark";
+import { BAR_LABEL_PART } from "../useHeldSite";
 
 // The drawn mark is its own lazily loaded module: loaded once here, so the
 // first test's wait is for the answer, not for the module's first transform.
@@ -358,4 +379,84 @@ describe("the environment mark", () => {
       }
     }
   );
+});
+
+describe("the Live label's room in the bar, before it is drawn", () => {
+  /** An answer that has not come. */
+  const waiting = new Promise<never>(() => {});
+  const room = () => document.querySelector<HTMLElement>("header > span");
+
+  // What the tests before drew is forgotten.
+  beforeEach(() => {
+    window.localStorage.clear();
+    resetDeviceMemoryForTests();
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is held for a plain Live label on a production build never opened here", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    drawMark(waiting);
+    expect(room()?.style.minWidth).toBe("61px");
+  });
+
+  it("is not held on a development server, which is local", () => {
+    vi.stubEnv("NODE_ENV", "development");
+    drawMark(waiting);
+    expect(room()).toBeNull();
+  });
+
+  it("is as wide as the label was last drawn here, and none where none showed", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    rememberLayout(BAR_LABEL_PART, 118);
+    drawMark(waiting);
+    expect(room()?.style.minWidth).toBe("118px");
+    cleanup();
+
+    rememberLayout(BAR_LABEL_PART, 0);
+    drawMark(waiting);
+    expect(room()).toBeNull();
+  });
+
+  it("is gone once the label is drawn, and the label's width is kept", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const measured = vi
+      .spyOn(HTMLButtonElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 97.6, 26));
+    drawMark(calm("production", "Main"));
+    expect(
+      await screen.findByRole("button", {
+        name: "Environment: Live Main. Open details",
+      })
+    ).toBeVisible();
+    expect(room()).toBeNull();
+    await waitFor(() => expect(recallLayout(BAR_LABEL_PART)).toBe(98));
+    measured.mockRestore();
+  });
+
+  it("is gone on staging, which shows no label, and none is kept for next time", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    drawMark(calm("staging"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    expect(room()).toBeNull();
+    await waitFor(() => expect(recallLayout(BAR_LABEL_PART)).toBe(0));
+  });
+
+  it("keeps the width it has while the label's bar is hidden", async () => {
+    rememberLayout(BAR_LABEL_PART, 118);
+    // Nothing has a size in this environment, as in a bar that isn't shown.
+    drawMark(calm("production"));
+    await screen.findByRole("button", {
+      name: "Environment: Live. Open details",
+    });
+    expect(recallLayout(BAR_LABEL_PART)).toBe(118);
+  });
+
+  it("is let go when the answer can't be had", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const refused = Promise.reject(new Error("no answer"));
+    refused.catch(() => {});
+    drawMark(refused);
+    expect(room()).not.toBeNull();
+    await waitFor(() => expect(room()).toBeNull());
+  });
 });

@@ -405,6 +405,79 @@ export interface PluginPageStartupRead {
 }
 
 /**
+ * @experimental A group of the admin's Settings menu that a plugin hosts pages
+ * in (`contributes.admin.settingsGroups`): a heading in the menu, and the
+ * segment after `/admin/settings/` in each of its pages' addresses.
+ *
+ * Groups are joined by `id`. Where core's Settings menu already has a group
+ * of that id, the plugin's pages are listed after core's own destinations in
+ * it, under core's heading and in core's place; where another plugin declared
+ * the same id first, its heading and place are used. So a plugin declares
+ * every group it hosts pages in, and keeps working, unchanged, when core or
+ * another plugin later adds a group of the same id.
+ *
+ * An id the admin's own Settings addresses already use, such as `email`, is
+ * not hosted: its pages would sit at the address of a core page.
+ */
+export interface PluginSettingsGroup {
+  /**
+   * Lower-case letters, digits and single dashes, starting with a letter, as
+   * `"ai"`: the address segment, and what a page's `group` names.
+   */
+  id: string;
+  /** The heading drawn above the group's pages in the Settings menu. */
+  label: string;
+  /**
+   * The id of the Settings group this one follows: one of core's (`"site"`,
+   * `"people"`, `"developers"`) or another hosted group. Absent, or naming a
+   * group the menu does not have, it follows the last of core's groups.
+   */
+  after?: string;
+}
+
+/**
+ * @experimental A page a plugin hosts in the admin's Settings
+ * (`contributes.admin.settingsPages`), at `/admin/settings/<group>/<path>`.
+ *
+ * It is drawn as core's settings pages are: listed in the Settings menu under
+ * its group, in the trail as Settings, then the group, then the page's
+ * `label`, inside the Settings panel, the rail's Settings entry and the phone
+ * menu alike. The host draws the trail, so the page draws none of its own: it
+ * draws its title and content, inside a `PageFrame` of its own or, with none,
+ * the one the host gives it.
+ *
+ * The menu link and the page are one declaration, so a reader is offered the
+ * link exactly when `requiredPermission` lets them open the page.
+ */
+export interface PluginSettingsPage {
+  /** The `id` of one of this plugin's own `settingsGroups`. */
+  group: string;
+  /**
+   * The page's segment after its group, in the same form as a group's `id`:
+   * `"models"` is `/admin/settings/<group>/models`. No two pages, of this
+   * plugin or any other, may share an address.
+   */
+  path: string;
+  /** The page's name in the Settings menu and the last step of its trail. */
+  label: string;
+  /** Component rendered for this page. */
+  component: ComponentPath;
+  /** Lucide icon name beside the menu item (resolved client-side). */
+  icon?: string;
+  /**
+   * Sort order among the group's plugin pages; lower comes first. Default
+   * 100. Core's own destinations in a group always come first.
+   */
+  order?: number;
+  /**
+   * The permission needed to see the menu item and open the page: one, or a
+   * list of which any one is enough. An empty list or an empty text stops the
+   * start: leave the field out for a page every signed-in user may open.
+   */
+  requiredPermission?: PermissionSlug | readonly PermissionSlug[];
+}
+
+/**
  * @public Per-collection admin view overrides + injection points,
  * keyed by the (resolved) collection slug. Each maps to the collection-level
  * `admin.components` resolution the admin already performs.
@@ -932,6 +1005,16 @@ export interface PluginAdminContributions {
   pages?: PluginAdminPage[];
   /** Plugin settings UI rendered at `/admin/plugins/<slug>`. */
   settings?: { component: ComponentPath };
+  /**
+   * @experimental Groups of the admin's Settings menu this plugin hosts pages
+   * in. See `PluginSettingsGroup`.
+   */
+  settingsGroups?: PluginSettingsGroup[];
+  /**
+   * @experimental Pages this plugin hosts in the admin's Settings, each in one
+   * of its own `settingsGroups`. See `PluginSettingsPage`.
+   */
+  settingsPages?: PluginSettingsPage[];
   /** Per-collection view overrides + injection points, keyed by slug. */
   views?: Record<string, PluginCollectionView>;
   /**

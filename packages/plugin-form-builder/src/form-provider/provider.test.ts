@@ -443,20 +443,30 @@ describe("the forms plugin as a provider", () => {
         },
       }
     );
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       script?: unknown;
       fields: { name: string; kind: string; provider?: unknown }[];
     };
     expect(described.script).toEqual({
       module: `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`,
       reason:
-        "Draws the form's bot check and its browser token, uploads its files as they are picked, and orders and counts its choices.",
+        "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
     });
     expect(described.fields.at(-1)).toEqual({
       name: "cf-turnstile-response",
       label: "Bot check",
       kind: "hidden",
-      provider: { "forms-bot-check": "turnstile", "forms-site-key": "site-1" },
+      // The page leaves the script an empty room after the field to draw in.
+      scriptRoom: true,
+      provider: {
+        "forms-bot-check": "turnstile",
+        "forms-site-key": "site-1",
+        // What the script says when the check can't finish, in the page's
+        // language (the built-in English here).
+        "forms-bot-check-failed":
+          "The spam check couldn't finish, so nothing was sent. Try again.",
+        "forms-bot-check-retry": "Try again",
+      },
     });
     // The secret never reaches the description.
     expect(JSON.stringify(described)).not.toContain("secret");
@@ -466,7 +476,7 @@ describe("the forms plugin as a provider", () => {
     const { forms } = provider([
       { ...CONTACT, settings: { oneResponse: "browser" } },
     ]);
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       script?: { module: string };
       fields: { name: string; kind: string; provider?: unknown }[];
     };
@@ -491,7 +501,7 @@ describe("the forms plugin as a provider", () => {
         ],
       },
     ]);
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       script?: { module: string };
       fields: { name: string; kind: string; provider?: unknown }[];
     };
@@ -511,9 +521,37 @@ describe("the forms plugin as a provider", () => {
       "forms-upload": "/admin/api/forms/contact/upload",
       "forms-max-size": String(cv.maxSize),
       "forms-max-files": String(cv.maxFiles),
+      // The plugin's own limit, as the field sets none.
+      "forms-size-message":
+        "This file is too large. Please choose one up to 10 MB.",
     });
     expect(cv.maxSize).toBeGreaterThan(0);
     expect(cv.maxFiles).toBeGreaterThan(1);
+  });
+
+  it("gives a file field the words the server refuses a larger file with, naming its limit in the page's language", async () => {
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          {
+            type: "file",
+            name: "cv",
+            label: "CV",
+            maxFileSize: 4 * 1024 * 1024,
+          },
+        ],
+      },
+    ]);
+    const described = (await forms.describe("f1", {
+      ...PUBLIC,
+      locale: "fr",
+    })) as unknown as {
+      fields: { name: string; provider?: Record<string, string> }[];
+    };
+    expect(described.fields[0]?.provider?.["forms-size-message"]).toBe(
+      "Ce fichier est trop volumineux. Veuillez choisir un fichier de 4 MB maximum."
+    );
   });
 
   it("leaves a file field plain, with no script, where the site cannot keep visitors' files private", async () => {
@@ -530,7 +568,7 @@ describe("the forms plugin as a provider", () => {
       {},
       { files: undefined }
     );
-    const described = (await forms.describe("f1", PUBLIC)) as {
+    const described = (await forms.describe("f1", PUBLIC)) as unknown as {
       fields: { name: string; provider?: Record<string, string> }[];
     };
     // Posted with the form, which says in plain words why it refuses it.
@@ -583,6 +621,37 @@ describe("a native post, accepted", () => {
         },
       }
     ),
+  });
+
+  it("refuses a file larger than its field takes, naming the limit in the post's language", async () => {
+    const FOUR_MB = 4 * 1024 * 1024;
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          { type: "file", name: "cv", label: "CV", maxFileSize: FOUR_MB },
+        ],
+      },
+    ]);
+    const big = new File([new Uint8Array(FOUR_MB + 1)], "cv.pdf", {
+      type: "application/pdf",
+    });
+    const result = await forms.accept("f1", {
+      ...post([]),
+      files: new Map([["cv", [big]]]),
+      locale: "it",
+    });
+    expect(result).toEqual({
+      kind: "invalid",
+      issues: [
+        {
+          field: "cv",
+          message:
+            "Questo file è troppo grande. Seleziona un file fino a 4 MB.",
+        },
+      ],
+    });
+    expect(submitForm).not.toHaveBeenCalled();
   });
 
   it("is handed to submitForm as the JSON address hands it, as the public", async () => {
@@ -656,6 +725,166 @@ describe("a native post, accepted", () => {
     expect(submitForm.mock.calls[0]?.[0].data).toMatchObject({
       email: "a@b.co",
       source: "website",
+    });
+  });
+
+  it("keeps a fixed hidden field's own value, whatever a post sends for it", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "source",
+            label: "Source",
+            defaultValue: "website",
+          },
+        ],
+      },
+    ]);
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["source", ["forged"]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data).toMatchObject({
+      source: "website",
+    });
+  });
+
+  it("sends nothing for a fixed hidden field with no value, whatever a post sends for it", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          { type: "hidden", name: "source", label: "Source" },
+        ],
+      },
+    ]);
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["source", ["forged"]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data).not.toHaveProperty("source");
+  });
+
+  it("cuts a filled value at whole characters, never inside one", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "campaign",
+            label: "Campaign",
+            prefill: { source: "query", param: "utm_campaign" },
+          },
+        ],
+      },
+    ]);
+    // 1,999 letters, then emoji: each is two UTF-16 units, one character.
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["campaign", [`${"x".repeat(1999)}${"😀".repeat(3)}`]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data.campaign).toBe(
+      `${"x".repeat(1999)}😀`
+    );
+  });
+
+  it("takes what the page filled into a hidden field filled from the page, its own value where it filled none", async () => {
+    submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "campaign",
+            label: "Campaign",
+            defaultValue: "none",
+            prefill: { source: "query", param: "utm_campaign" },
+          },
+        ],
+      },
+    ]);
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["campaign", ["spring-sale"]],
+      ])
+    );
+    await forms.accept("f1", post([["email", ["a@b.co"]]]));
+    // A value past the most a filled field keeps is cut to it.
+    await forms.accept(
+      "f1",
+      post([
+        ["email", ["a@b.co"]],
+        ["campaign", ["x".repeat(5000)]],
+      ])
+    );
+    expect(submitForm.mock.calls[0]?.[0].data).toMatchObject({
+      campaign: "spring-sale",
+    });
+    expect(submitForm.mock.calls[1]?.[0].data).toMatchObject({
+      campaign: "none",
+    });
+    expect(submitForm.mock.calls[2]?.[0].data.campaign).toBe("x".repeat(2000));
+  });
+
+  it("describes a hidden field filled from the page, with the script that fills it", async () => {
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          ...CONTACT.fields,
+          {
+            type: "hidden",
+            name: "campaign",
+            label: "Campaign",
+            prefill: { source: "query", param: "utm_campaign" },
+          },
+          {
+            type: "hidden",
+            name: "page",
+            label: "Page",
+            prefill: { source: "path" },
+          },
+        ],
+      },
+    ]);
+    const described = await forms.describe("f1", PUBLIC);
+    if (!("fields" in described)) throw new Error("the form is described");
+    expect(described.script?.module).toBe(
+      `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`
+    );
+    expect(described.fields.find(f => f.name === "campaign")).toEqual({
+      name: "campaign",
+      label: "Campaign",
+      kind: "hidden",
+      provider: {
+        "forms-prefill": "query",
+        "forms-prefill-param": "utm_campaign",
+      },
+    });
+    expect(described.fields.find(f => f.name === "page")?.provider).toEqual({
+      "forms-prefill": "path",
     });
   });
 

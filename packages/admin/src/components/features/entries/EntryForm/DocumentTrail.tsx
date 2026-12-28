@@ -1,9 +1,10 @@
 "use client";
 
 /**
- * The trail an open document puts in the admin's top bar: Content, then its
- * collection's list or Singles, then the document. A collection a plugin
- * lists in its own menu entry starts at that entry instead, as its list does.
+ * The trail an open document puts in the admin's top bar, by the one trail
+ * model: Content, then the group the Content menu lists it under, then an
+ * entry's list, then the document. A collection a plugin lists in its own
+ * menu entry starts at that entry instead, as its list does.
  *
  * Built here, by the editor, rather than by the top bar from the route: the
  * editor is what knows the collection's labels and the title as it is typed,
@@ -15,17 +16,13 @@
 import { readableTitleText } from "nextly/config";
 import { useWatch, type Control } from "react-hook-form";
 
-import {
-  useHeaderTrail,
-  type HeaderTrailValue,
-} from "@admin/components/layout/header/HeaderTrail";
+import { useHeaderTrail } from "@admin/components/layout/header/HeaderTrail";
 import { buildRoute, ROUTES } from "@admin/constants/routes";
-import { useCollectionTrailRoot } from "@admin/hooks/useCollectionTrailRoot";
 import { labelInSentence } from "@admin/lib/collection-label";
 import {
-  trailStartSteps,
-  type TrailRoot,
-} from "@admin/lib/navigation/collection-trail-root";
+  useContentTrail,
+  type TrailPlace,
+} from "@admin/lib/navigation/content-trail";
 
 import { UNTITLED } from "../entry-title";
 
@@ -42,51 +39,40 @@ type DocumentTrailInput =
     }
   | {
       kind: "single";
-      /** The Single's own label, said where its title is empty. */
+      /** The Single's slug, which places it in the Content menu. */
+      slug: string;
+      /** The Single's own name, the trail's last step. */
       label: string;
       title: unknown;
     };
 
 /**
- * The trail for a document.
- *
- * "Content" leads to the Content overview, and a Single's "Singles" to the
- * overview's Singles table. A document being created
- * is called "New <singular>" whatever has been typed, since it is not that
- * document yet; one with no readable title is "Untitled", as its title field
- * says.
+ * Where a document sits, for the one trail model (`useContentTrail`): an
+ * entry under its list, a Single by its own name. A document being created is
+ * called "New <singular>" whatever has been typed, since it is not that
+ * document yet; an entry with no readable title is "Untitled", as its title
+ * field says. A Single is named as itself, as the menu names it, whatever its
+ * title field holds.
  */
-function documentTrail(
-  input: DocumentTrailInput,
-  root: TrailRoot | undefined
-): HeaderTrailValue {
-  const title = readableTitleText(input.title);
+function placeOf(input: DocumentTrailInput): TrailPlace {
   if (input.kind === "single") {
     return {
-      steps: [
-        { label: "Content", href: ROUTES.CONTENT },
-        { label: "Singles", href: ROUTES.SINGLES },
-      ],
-      current: title ?? (input.label || UNTITLED),
+      kind: "single",
+      single: input.slug,
+      label: input.label || UNTITLED,
     };
   }
   return {
-    steps: [
-      ...trailStartSteps(root, input.pluralLabel, {
-        label: "Content",
-        href: ROUTES.CONTENT,
-      }),
-      {
-        label: input.pluralLabel,
-        href: buildRoute(ROUTES.COLLECTION_ENTRIES, {
-          slug: input.collectionSlug,
-        }),
-      },
-    ],
-    current:
+    kind: "entry",
+    collection: input.collectionSlug,
+    plural: input.pluralLabel,
+    listHref: buildRoute(ROUTES.COLLECTION_ENTRIES, {
+      slug: input.collectionSlug,
+    }),
+    title:
       input.mode === "create"
         ? `New ${labelInSentence(input.singularLabel)}`
-        : (title ?? UNTITLED),
+        : (readableTitleText(input.title) ?? UNTITLED),
   };
 }
 
@@ -114,9 +100,11 @@ export function DocumentTrail({
   ...input
 }: DocumentTrailProps): null {
   const title: unknown = useWatch({ control, name: titleName });
-  const root = useCollectionTrailRoot(
-    input.kind === "entry" ? input.collectionSlug : undefined
-  );
-  useHeaderTrail({ ...documentTrail({ ...input, title }, root), compact });
+  const trail = useContentTrail(placeOf({ ...input, title }));
+  useHeaderTrail({
+    steps: trail.steps.map(step => ({ ...step })),
+    current: trail.current,
+    compact,
+  });
   return null;
 }

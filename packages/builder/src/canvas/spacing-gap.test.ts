@@ -120,6 +120,9 @@ function styleInBox(
   return {
     display: "block",
     writingMode: "horizontal-tb",
+    fontSize: block.style.fontSize,
+    lineHeight: block.style.lineHeight,
+    fontFamily: block.style.fontFamily,
     marginTop: block.hasAttribute("data-own") ? "4px" : taken,
     transitionDuration: moves ? "0.2s" : "0s",
   };
@@ -142,7 +145,11 @@ interface BoxDrawing {
  */
 function boxDrawn(
   boxDisplay: string,
-  { gap = "16px", transition = false } = {}
+  {
+    gap = "16px",
+    transition = false,
+    rowGap,
+  }: { gap?: string; transition?: boolean; rowGap?: string } = {}
 ) {
   document.body.innerHTML = `
     <div ${NODE_ID_ATTRIBUTE}="box" class="${CHILD_GAP_CLASS}">
@@ -157,7 +164,9 @@ function boxDrawn(
       return {
         ...style,
         display: boxDisplay,
-        rowGap: gap,
+        // The Box's CSS gap, which is the space its blocks sit apart by only
+        // where the Box's own layout writes the two as one.
+        rowGap: rowGap ?? gap,
       } as CSSStyleDeclaration;
     }
     if (element.tagName !== "P") return style;
@@ -176,8 +185,18 @@ describe("whose space a block's top margin is", () => {
   it("is the container's gap, or the block's own margin that overrides it, in block flow", () => {
     const [first, second, third] = boxDrawn("block");
     expect(gapReadingOf(first)).toEqual({ kind: "none" });
-    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
-    expect(gapReadingOf(third)).toEqual({ kind: "own", ownerId: "box" });
+    // With the gap's size, the length the block sits apart by, or would
+    // without its own margin.
+    expect(gapReadingOf(second)).toEqual({
+      kind: "gap",
+      ownerId: "box",
+      size: "16px",
+    });
+    expect(gapReadingOf(third)).toEqual({
+      kind: "own",
+      ownerId: "box",
+      size: "16px",
+    });
     // The marker is put back after each reading.
     expect(
       document
@@ -188,11 +207,11 @@ describe("whose space a block's top margin is", () => {
 
   it("is the gap for a block whose margin has a transition, which is left as it was", () => {
     const [, second] = boxDrawn("block", { transition: true });
-    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
+    expect(gapReadingOf(second)).toMatchObject({ kind: "gap", ownerId: "box" });
     expect(second.hasAttribute("style")).toBe(false);
 
     second.setAttribute("style", "color: red");
-    expect(gapReadingOf(second)).toEqual({ kind: "gap", ownerId: "box" });
+    expect(gapReadingOf(second)).toMatchObject({ kind: "gap", ownerId: "box" });
     expect(second.getAttribute("style")).toBe("color: red");
   });
 
@@ -219,9 +238,90 @@ describe("whose space a block's top margin is", () => {
     expect(gapReadingOf(third)).toEqual({ kind: "none" });
   });
 
+  it("reads the gap's size from the space the blocks sit apart by, not the container's CSS gap", () => {
+    // A Grid with a 32px gap that becomes a Stack on this device: the 32px
+    // belongs to the grid, and its blocks in flow sit 20px apart.
+    const [, second, third] = boxDrawn("block", {
+      gap: "20px",
+      rowGap: "32px",
+    });
+    expect(gapReadingOf(second)).toMatchObject({ kind: "gap", size: "20px" });
+    expect(gapReadingOf(third)).toMatchObject({ kind: "own", size: "20px" });
+  });
+
+  it("is the block's own over a gap in flow where the container's CSS gap is zero", () => {
+    // A Grid with no gap that becomes a Stack spaced by its type's default.
+    const [, , third] = boxDrawn("block", { gap: "20px", rowGap: "0px" });
+    expect(gapReadingOf(third)).toMatchObject({ kind: "own", size: "20px" });
+  });
+
+  it("leaves the size unsaid where no block beside it shows the gap", () => {
+    const [, second, third] = boxDrawn("block", {
+      gap: "20px",
+      rowGap: "32px",
+    });
+    second.remove();
+    expect(gapReadingOf(third)).toEqual({
+      kind: "own",
+      ownerId: "box",
+      size: undefined,
+    });
+  });
+
+  it("leaves the size unsaid where a block beside it may show another length, as an em gap does", () => {
+    const [, second, third] = boxDrawn("block", {
+      gap: "20px",
+      rowGap: "32px",
+    });
+    (second as HTMLElement).style.fontSize = "40px";
+    (third as HTMLElement).style.fontSize = "16px";
+    expect(gapReadingOf(third)).toMatchObject({ kind: "own", size: undefined });
+  });
+
+  it("leaves the size unsaid at another font size even where it equals the container's CSS gap", () => {
+    // A 1em gap on a container whose font is 20px: the container's CSS gap
+    // and a 20px neighbour's margin both read 20px, but the gap this block's
+    // own margin overrides is 40px, at its own 40px font.
+    const [, second, third] = boxDrawn("block", {
+      gap: "20px",
+      rowGap: "20px",
+    });
+    (second as HTMLElement).style.fontSize = "20px";
+    (third as HTMLElement).style.fontSize = "40px";
+    expect(gapReadingOf(third)).toEqual({
+      kind: "own",
+      ownerId: "box",
+      size: undefined,
+    });
+  });
+
+  it("leaves the size unsaid beside a block at the same font size with another line height or font", () => {
+    // A gap in `lh` is a length of the line height, and one in `ch` or `ex`
+    // a length of the font, so each is another length on each block.
+    for (const [name, beside, own] of [
+      ["lineHeight", "20px", "32px"],
+      ["fontFamily", "serif", "monospace"],
+    ] as const) {
+      const [, second, third] = boxDrawn("block", { gap: "20px" });
+      (second as HTMLElement).style.fontSize = "16px";
+      (third as HTMLElement).style.fontSize = "16px";
+      (second as HTMLElement).style[name] = beside;
+      (third as HTMLElement).style[name] = own;
+      expect(gapReadingOf(third)).toMatchObject({
+        kind: "own",
+        size: undefined,
+      });
+      vi.restoreAllMocks();
+    }
+  });
+
   it("is the block's own where the gap is a small length, not zero", () => {
     const [, , third] = boxDrawn("block", { gap: "0.5%" });
-    expect(gapReadingOf(third)).toEqual({ kind: "own", ownerId: "box" });
+    expect(gapReadingOf(third)).toEqual({
+      kind: "own",
+      ownerId: "box",
+      size: "0.5%",
+    });
   });
 
   it("overrides nothing once the container lays its blocks out flex", () => {

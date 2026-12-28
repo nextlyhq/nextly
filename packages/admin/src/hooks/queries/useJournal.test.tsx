@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { QUERY_STALE_TIME } from "@admin/constants/query";
-import { journalApi } from "@admin/services/journalApi";
+import { journalApi, type JournalRow } from "@admin/services/journalApi";
 
 import { useJournal } from "./useJournal";
 
@@ -67,6 +67,45 @@ describe("useJournal", () => {
     window.dispatchEvent(new Event("focus"));
 
     await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    page.unmount();
+  });
+
+  it("asks for the page after the last change shown by its time and its id", async () => {
+    // Two changes written in the same millisecond: the time alone cannot say
+    // which of them the next page starts after.
+    const change = (id: string): JournalRow => ({
+      id,
+      source: "code",
+      event: "db_sync",
+      status: "success",
+      scope: null,
+      appliedBy: null,
+      startedAt: "2026-04-29T18:00:00.002Z",
+      endedAt: null,
+      durationMs: null,
+      errorCode: null,
+      errorMessage: null,
+    });
+    list.mockReset();
+    list
+      .mockResolvedValueOnce({
+        rows: [change("change-b"), change("change-a")],
+        hasMore: true,
+      })
+      .mockResolvedValueOnce({ rows: [], hasMore: false });
+
+    const page = mount(adminClient());
+    await waitFor(() => expect(page.result.current.isSuccess).toBe(true));
+    expect(list).toHaveBeenLastCalledWith({ limit: 20 });
+
+    await page.result.current.fetchNextPage();
+
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    expect(list).toHaveBeenLastCalledWith({
+      limit: 20,
+      before: "2026-04-29T18:00:00.002Z",
+      beforeId: "change-a",
+    });
     page.unmount();
   });
 });

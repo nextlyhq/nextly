@@ -86,7 +86,8 @@ s3Storage({
 - **You don't need it on your own machine.** With no storage plugin, Nextly stores uploads on local disk in `.nextly/uploads/`. That disk does not last on a serverless host, which is when this package is needed.
 - **Set `publicUrl` for anything but Amazon S3.** Without it, file URLs point at Amazon S3. Use the bucket's path-style address (`{endpoint}/{bucket}`), the server's website endpoint, or a CDN in front of either.
 - **Objects are uploaded `private` by default.** For a file's URL to load in a browser, the bucket must allow anonymous reads (a bucket policy granting `s3:GetObject`), or set `acl: "public-read"` where the bucket allows it. R2 ignores ACLs: set public access in its dashboard.
-- **`clientUploads` sends the bytes straight to the bucket.** Nextly checks the file's name, type and size before it signs the URL, and the URL binds the type, the exact size and `cacheControl`. Nextly never sees the bytes, so their content is not checked. SVGs always take the standard upload. A bucket CORS rule that lists its allowed headers must allow `content-type` and `cache-control`.
+- **`clientUploads` sends the bytes straight to the bucket**, for uploads your own code makes through the upload-URL endpoint. Nextly checks the file's name, type and size before it signs the URL, and the URL binds the type, the exact size and `cacheControl`. Nextly never sees the bytes, so their content is not checked. SVGs always take the standard upload. A bucket CORS rule that lists its allowed headers must allow `content-type` and `cache-control`.
+- **The admin's uploads take the standard upload**, through Nextly, with `clientUploads` or without. On a host that limits a request's body (Vercel: about 4.5 MB), the admin states that limit and refuses a larger file before sending it.
 - **Switching storage moves nothing.** Files uploaded before stay where they were, and their stored URLs still point there.
 
 ## Documentation

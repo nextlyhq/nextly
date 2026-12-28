@@ -293,7 +293,7 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("deletes the account with its sessions, voids its links, tells other plugins and emails the address", async () => {
-      const { deps, core, mail, emitted, id } = await boot();
+      const { deps, core, mail, emitted, recorded, id } = await boot();
       await signedIn(deps);
       const token = await resetLink(core, id);
 
@@ -313,6 +313,8 @@ describe.each(getConfiguredTestDialects())(
           payload: { accountId: id },
         },
       ]);
+      // And recorded as the durable event, with the deletion.
+      expect(recorded).toEqual(emitted);
       expect(mail.ofKind("account-deleted")).toEqual([
         { kind: "account-deleted", accountId: id, to: ADDRESS },
       ]);

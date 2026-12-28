@@ -122,6 +122,29 @@ describe("normalizeValidationIssues", () => {
     ).toEqual([{ path: "name", code: undefined, message: " Need it. " }]);
   });
 });
+describe("an issue's language", () => {
+  it("is kept where the server names one, and absent where it does not", () => {
+    expect(
+      normalizeValidationIssues([
+        {
+          path: "price",
+          code: "SHARED_EDITS_PENDING",
+          message: "m",
+          locale: "fr",
+        },
+        { path: "name", message: "m" },
+      ])
+    ).toEqual([
+      {
+        path: "price",
+        code: "SHARED_EDITS_PENDING",
+        message: "m",
+        locale: "fr",
+      },
+      { path: "name", code: undefined, message: "m", locale: undefined },
+    ]);
+  });
+});
 
 describe("validationIssues", () => {
   it("hands back what the server said, field by field", () => {
@@ -283,6 +306,21 @@ describe("apiErrorMessage", () => {
       expect(apiErrorMessage(err, "Try that again.")).toBe(
         "A role needs a name."
       );
+    });
+  });
+
+  // A host can refuse a request before the server runs, in plain text: Vercel
+  // answers a body over its limit with `413 FUNCTION_PAYLOAD_TOO_LARGE`. It is
+  // the server's own "request too large", so it reads as the server's code.
+  describe("a 413 the host answers in plain text", () => {
+    it("reads as the server's PAYLOAD_TOO_LARGE, not an unexpected answer", () => {
+      const err = parseApiError(null, 413);
+
+      expect(err).toMatchObject({
+        status: 413,
+        code: "PAYLOAD_TOO_LARGE",
+        message: "The request is too large.",
+      });
     });
   });
 });

@@ -256,3 +256,147 @@ export function pluginRegistrationEdit(
   ]);
   return { kind: "edit", after };
 }
+
+/**
+ * The options an entry gives as plain values, those it gives otherwise
+ * (`all` for a call it can't read), and, of those, each read straight from
+ * an environment variable (`process.env.NAME`), by the variable's name.
+ */
+type GivenOptions = {
+  values: Record<string, string>;
+  unread: string[] | "all";
+  fromEnv: Record<string, string>;
+};
+
+/** An entry that gives no options. */
+const NOTHING_READ: GivenOptions = { values: {}, unread: [], fromEnv: {} };
+
+/** Whether `node` is `process.env`, written as a plain member. */
+function isProcessEnv(node: { type: string }): boolean {
+  if (node.type !== "MemberExpression") return false;
+  const member = node as Extract<
+    Extract<
+      ObjectExpression["properties"][number],
+      { type: "ObjectProperty" }
+    >["value"],
+    { type: "MemberExpression" }
+  >;
+  return (
+    !member.computed &&
+    member.object.type === "Identifier" &&
+    member.object.name === "process" &&
+    member.property.type === "Identifier" &&
+    member.property.name === "env"
+  );
+}
+
+/** The variable a value reads as `process.env.NAME` or `process.env["NAME"]`; nothing for any other. */
+function envVariable(
+  property: ObjectExpression["properties"][number]
+): string | undefined {
+  if (property.type !== "ObjectProperty") return undefined;
+  const { value } = property;
+  if (value.type !== "MemberExpression" || !isProcessEnv(value.object)) {
+    return undefined;
+  }
+  const key = value.property;
+  if (!value.computed) return key.type === "Identifier" ? key.name : undefined;
+  return key.type === "StringLiteral" ? key.value : undefined;
+}
+
+/** A property's name, written as a name or a string; nothing for a computed or spread one. */
+function propertyName(
+  property: ObjectExpression["properties"][number]
+): string | undefined {
+  if (property.type !== "ObjectProperty" || property.computed) return undefined;
+  if (property.key.type === "Identifier") return property.key.name;
+  return property.key.type === "StringLiteral" ? property.key.value : undefined;
+}
+
+/** A property's value where it is a plain string: a string literal, or a template with no parts. */
+function plainString(
+  property: ObjectExpression["properties"][number]
+): string | undefined {
+  if (property.type !== "ObjectProperty") return undefined;
+  const { value } = property;
+  if (value.type === "StringLiteral") return value.value;
+  if (value.type === "TemplateLiteral" && value.expressions.length === 0) {
+    return value.quasis[0]?.value.cooked ?? undefined;
+  }
+  return undefined;
+}
+
+/** What one object literal of options gives, property by property. */
+function givenIn(options: ObjectExpression): GivenOptions {
+  const values: Record<string, string> = {};
+  const unread: string[] = [];
+  const fromEnv: Record<string, string> = {};
+  for (const property of options.properties) {
+    const name = propertyName(property);
+    if (name === undefined) return { ...NOTHING_READ, unread: "all" };
+    const value = plainString(property);
+    if (value !== undefined) {
+      values[name] = value;
+      continue;
+    }
+    unread.push(name);
+    const variable = envVariable(property);
+    if (variable !== undefined) fromEnv[name] = variable;
+  }
+  return { values, unread, fromEnv };
+}
+
+/** What an entry of the list gives: nothing for a value or an empty call, else its one object literal. */
+function givenBy(entry: ArrayValue["elements"][number]): GivenOptions {
+  if (entry?.type !== "CallExpression") return NOTHING_READ;
+  const [first, ...rest] = entry.arguments;
+  if (first === undefined) return NOTHING_READ;
+  return first.type === "ObjectExpression" && rest.length === 0
+    ? givenIn(first)
+    : { ...NOTHING_READ, unread: "all" };
+}
+
+/** Every local name the file binds `exportName` to, or any value import from the package where it is undefined. */
+function boundNames(
+  program: Program,
+  packageName: string,
+  exportName: string | undefined
+): string[] {
+  const imports = packageImports(program, packageName);
+  if (exportName !== undefined) return bindingsOf(imports, exportName);
+  return imports.flatMap(declaration =>
+    declaration.specifiers
+      .filter(binding => binding.type !== "ImportNamespaceSpecifier")
+      .map(binding => binding.local.name)
+  );
+}
+
+/**
+ * The options a listed plugin's entry gives, as written: `seo({ siteUrl:
+ * "https://example.com" })` gives `siteUrl`. A value other than a plain
+ * string (a variable, an expression, a template with parts) is named in
+ * `unread`, and so is every option where the entry is a call given anything
+ * but one object literal. Nothing where the file can't be read or does not
+ * list the plugin. `exportName` undefined takes any value import from the
+ * package.
+ */
+export function listedOptions(input: {
+  text: string;
+  parser: ConfigParser;
+  packageName: string;
+  exportName: string | undefined;
+}): ({ local: string } & GivenOptions) | undefined {
+  const program = readProgram(input.text, input.parser);
+  if ("unread" in program) return undefined;
+  const root = rootObject(program, "defineConfig");
+  const list = root === undefined ? undefined : member(root, "plugins");
+  if (list?.type !== "ArrayExpression") return undefined;
+  const bound = boundNames(program, input.packageName, input.exportName);
+  for (const entry of list.elements) {
+    const local = entryBinding(entry);
+    if (local !== null && bound.includes(local)) {
+      return { local, ...givenBy(entry) };
+    }
+  }
+  return undefined;
+}

@@ -41,6 +41,12 @@ its approval; see [Workflows: Events](/docs/workflows#events)), `release.schedul
 subscribe to, with the plugin or `core` that declares it, to anyone who may read, create or update
 webhooks.
 
+An entry's or a Single's event carries the document's fields in `data`, and its earlier values in
+`previous`, whoever may read them: a field's read rule (`access.read`) doesn't keep it out of a
+webhook. Password fields and fields marked hidden (`hidden`, or `admin.hidden`) are left out, at any
+depth. To keep another field out, mark it hidden, which also takes it off the admin's forms, or turn
+webhooks off for its collection or Single with `webhooks: false`.
+
 A plugin declares its own types in `contributes.webhookEvents`, each in its namespace (its admin slug
 and a dot):
 

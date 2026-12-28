@@ -22,10 +22,9 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "../ai/ai-contract";
-import { superAdmins } from "../auth/api-key-expiry-alerts";
 import type { EmailService } from "../email/services/email-service";
 import { escapeHtml } from "../email/services/template-engine";
-import { activeStaffAddresses } from "../email/staff-addresses";
+import { ownerAddresses } from "../email/staff-addresses";
 
 /** The Activity log in the admin, as a path. */
 const ACTIVITY_LOG_ADMIN_PATH = "/admin/settings/activity-log";
@@ -106,8 +105,15 @@ function whoLine(changer: OwnerEmailChanger): string {
   return `Changed by: ${name || email || "an account that no longer exists"}`;
 }
 
-/** The site as the email names it: its name, else its host, else none. */
-function siteName(site: OwnerEmailSite): string {
+/**
+ * The site as an owners' email names it: its name, else its host, else none.
+ * Shared by every email core sends the owners, a plugin's included.
+ *
+ * @experimental
+ */
+export function ownerEmailSiteName(
+  site: Pick<OwnerEmailSite, "name" | "origin">
+): string {
   const named = site.name?.trim();
   if (named) return named;
   if (site.origin !== null) {
@@ -136,7 +142,7 @@ export function aiAccessChangedMessage(
 ): OwnerEmailMessage {
   const from = AI_ACCESS_LEVEL_LABELS[change.from];
   const to = AI_ACCESS_LEVEL_LABELS[change.to];
-  const named = siteName(site);
+  const named = ownerEmailSiteName(site);
   const heading = `AI access on ${named} changed from ${from} to ${to}`;
   const paragraphs = [
     whoLine(changer),
@@ -201,10 +207,8 @@ export async function ownerEmailAudience(
   adapter: DrizzleAdapter,
   userId: string
 ): Promise<OwnerEmailAudience> {
-  const owners = await activeStaffAddresses(
-    adapter,
-    await superAdmins(adapter)
-  );
+  // The site's owners as every owners' email reads them.
+  const owners = await ownerAddresses(adapter);
   const [row] = await adapter.select<{ name: unknown; email: unknown }>(
     "users",
     {

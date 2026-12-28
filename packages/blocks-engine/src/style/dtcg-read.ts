@@ -77,7 +77,7 @@ function statedShown(
   const purpose = takenOrSaid(
     own.purpose,
     isTokenPurpose,
-    `"${name}" says it is for something other than padding, margin, gap or any, so that was ignored.`,
+    `"${name}" says it is for something other than padding, margin, gap, any or width, so that was ignored.`,
     issues
   );
   const fluid = takenOrSaid(

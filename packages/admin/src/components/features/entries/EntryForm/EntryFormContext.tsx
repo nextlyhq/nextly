@@ -152,6 +152,12 @@ export interface EntryFormContextValue {
    * autosave setting. Absent where the surface did not say.
    */
   keepsRecoveryPoints?: boolean;
+  /**
+   * The version the editor's edits began from, as its own recording reads
+   * it, for a field that records its own recovery points. Absent where the
+   * surface did not say.
+   */
+  recordingVersion?: () => string | undefined;
 }
 
 /**
@@ -340,6 +346,12 @@ export interface EntryFormContextProviderProps {
   keepsRecoveryPoints?: boolean;
 
   /**
+   * The version the editor's edits began from, so a field recording its own
+   * recovery points records it too: see `useDocumentRecordingVersion`.
+   */
+  recordingVersion?: () => string | undefined;
+
+  /**
    * Child components.
    */
   children: ReactNode;
@@ -385,6 +397,7 @@ export function EntryFormContextProvider({
   share,
   fields,
   keepsRecoveryPoints,
+  recordingVersion,
   children,
 }: EntryFormContextProviderProps): JSX.Element {
   /*
@@ -443,6 +456,7 @@ export function EntryFormContextProvider({
       ...(fields === undefined ? {} : { fields }),
       // Spread for the same reason: absent means the editor did not say.
       ...(keepsRecoveryPoints === undefined ? {} : { keepsRecoveryPoints }),
+      ...(recordingVersion === undefined ? {} : { recordingVersion }),
     }),
     [
       entryId,
@@ -458,6 +472,7 @@ export function EntryFormContextProvider({
       shared,
       fields,
       keepsRecoveryPoints,
+      recordingVersion,
     ]
   );
 
@@ -587,6 +602,21 @@ export function useDocumentIdentity(): DocumentIdentity | null {
  */
 export function useDocumentKeepsRecoveryPoints(): boolean {
   return useContext(EntryFormContext)?.keepsRecoveryPoints !== false;
+}
+
+/**
+ * The version the surrounding editor's edits began from, read when a
+ * recording is made, or undefined where the editor did not say.
+ *
+ * A recovery point restored later is saved as edits made from this version,
+ * so a copy recorded over an older version is refused as a conflict rather
+ * than stored over newer work. The editor's own recording carries it; a field
+ * recording its own state (the Page Builder's canvas) carries it through this.
+ */
+export function useDocumentRecordingVersion():
+  | (() => string | undefined)
+  | undefined {
+  return useContext(EntryFormContext)?.recordingVersion;
 }
 
 /**

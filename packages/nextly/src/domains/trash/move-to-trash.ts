@@ -16,25 +16,35 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import type { RequestActor } from "../../auth/request-actor";
 import { lockingReads } from "../../database/locking-reads";
 import { getService } from "../../di/service-access";
-import { TRASH_TABLE } from "../../schemas/trash";
-import {
-  entriesDeletedWith,
-  entryDeletesOthers,
-} from "../collections/services/entry-still-referenced";
+import type { RevalidationIntent } from "../../revalidation/types";
+import { TRASH_TABLE, type KeptRow } from "../../schemas/trash";
+import { mergeIntents } from "../data/held-effects/held-writes";
 import type { FieldGroupRegistryService } from "../field-groups/services/field-group-registry-service";
 import type { SupportedDialect } from "../schema/services/runtime-schema-generator";
+import {
+  sweepDeletedDocument,
+  type DashboardTables,
+} from "../versions/entity-teardown";
+import { VersionsRepository } from "../versions/versions-repository";
 import { sanitizedChange } from "../webhooks/envelope";
 import {
   sensitiveFieldPaths,
   type SensitiveFieldSource,
 } from "../webhooks/sensitive-fields";
+import { removeDeletedDocumentReviewStates } from "../workflows/review-state-cleanup";
 
+import { captureDeletedWith } from "./capture-deleted-with";
 import { captureEntry, type CapturedField } from "./capture-entry";
 import { fieldHasReadRule } from "./field-read-rule";
+import { idChunks } from "./id-chunks";
+import { keptColumn } from "./kept-values";
+import { requiredTargets } from "./put-back-order";
+import { referrerIntents, registryLookup } from "./referrers";
+import { idFolding, idHeld, relationColumnsOf } from "./restore-relations";
 import { trashActorColumns } from "./trash-actor";
 
 /** How long an item stays in the trash before it leaves for good. */
-const TRASH_KEEP_DAYS = 30;
+export const TRASH_KEEP_DAYS = 30;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -77,12 +87,90 @@ export interface MoveEntryToTrashInput {
   actorName?: string | null;
   /** When it was deleted; now unless a test fixes the clock. */
   now?: Date;
+  /**
+   * Whether the caller may delete `entryIds` of `collection`, each in the
+   * languages it holds, asked of the entries the delete takes as they are
+   * found: one it may not delete is refused before anything is written
+   * (`captureDeletedWith`). Left out for trusted code, which is not asked.
+   */
+  mayDeleteWith?: (
+    collection: string,
+    entryIds: readonly string[]
+  ) => Promise<boolean>;
 }
 
 /** Whether the entry went to the trash, and its record's id when it did. */
 export type MoveEntryToTrashResult =
-  | { trashed: true; trashId: string }
+  | {
+      trashed: true;
+      trashId: string;
+      /**
+       * The cached reads of the entries the delete takes with it, for the
+       * delete to drop once it commits, as it drops the entry's own.
+       */
+      deletedWithRevalidation?: RevalidationIntent;
+      /**
+       * The entries the delete takes with it, for the delete to sweep as it
+       * sweeps the entry (`sweepTaken`) once its own row is gone.
+       */
+      taken: TakenEntry[];
+    }
   | { trashed: false };
+
+/** An entry a delete took with it: its collection, its id, and its field-group rows by table. */
+export interface TakenEntry {
+  collection: string;
+  entryId: string;
+  groupRows: { table: string; ids: string[] }[];
+}
+
+/**
+ * Sweeps each entry a delete took with it as the delete sweeps the entry: its
+ * field-group rows (nothing deletes them through a key, and a unique value in
+ * one would stay taken), its unpublished versions (working drafts and
+ * recovery points, which no prune of durable versions reaches), its version
+ * pins and markers, readers' dashboard pins
+ * of it, its record of the media it used (`sweepDeletedDocument`), its
+ * review state, and its translation records (`forgetTranslations`), so no
+ * list, count, stage or unique value holds an entry that is gone, and no
+ * deleted text outlives the trash record. Each is kept in the record and put
+ * back by a restore, but for translation suggestions, which the delete of an
+ * entry forgets too. Called once the delete's own row is gone, beside the
+ * entry's own sweep, so a delete refused after the copy leaves them all.
+ */
+export async function sweepTaken(
+  tx: TransactionContext,
+  taken: readonly TakenEntry[],
+  tables: DashboardTables,
+  /**
+   * Removes what is recorded of an entry's translations on `tx`: the delete's
+   * own teardown of the entry, handed in so the two are one.
+   */
+  forgetTranslations: (collection: string, entryId: string) => Promise<void>
+): Promise<void> {
+  for (const each of taken) {
+    // Exactly the rows kept for it, by id.
+    for (const { table, ids } of each.groupRows) {
+      for (const part of idChunks(ids)) {
+        await tx.delete(table, {
+          and: [{ column: "id", op: "IN", value: part }],
+        });
+      }
+    }
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: each.collection,
+      entryId: each.entryId,
+    };
+    // Its unpublished versions, as the delete removes the entry's own.
+    const versions = new VersionsRepository(tx);
+    await versions.deleteAllWorkingDrafts(ref);
+    await versions.deleteAutosaves(ref);
+    await sweepDeletedDocument(tx, ref, tables);
+    await removeDeletedDocumentReviewStates(tx, ref);
+    await forgetTranslations(each.collection, each.entryId);
+  }
+}
 
 let warnedNoTrash = false;
 
@@ -92,9 +180,10 @@ let warnedNoTrash = false;
  * with a read rule of its own is passed over: the list is shown to whoever
  * may read the collection, and the rule cannot be judged for a row that is
  * gone. The field is kept, so a list judges the label again under the
- * field's rules as they are when it is read.
+ * field's rules as they are when it is read. Exported for a restore's
+ * refusal, which names an entry by the same rule a list does.
  */
-function trashLabelOf(
+export function trashLabelOf(
   collection: string,
   document: Record<string, unknown>,
   fields: readonly CapturedField[]
@@ -116,8 +205,10 @@ function trashLabelOf(
  * Copy every row of `input.entryId` into a trash record on `tx`, before the
  * delete removes them. Answers `trashed: false`, with nothing written, where
  * the database has no trash table yet, and where the entry's row is not there.
- * Throws a conflict, with nothing written, where the delete would also delete
- * other entries linked to this one (`entryDeletesOthers`).
+ * The entries the delete takes with it, through relations the database deletes
+ * with their target, are kept in the same record (`captureDeletedWith`);
+ * where the caller may not delete one of their collections
+ * (`input.mayDeleteWith`), the delete is refused, with nothing written.
  */
 export async function moveEntryToTrash(
   tx: TransactionContext,
@@ -137,23 +228,6 @@ export async function moveEntryToTrash(
     }
     return { trashed: false };
   }
-  // A delete that would take other entries with it, through a relationship
-  // that deletes its entries with the one they point at, is refused before
-  // anything is copied: the trash keeps this entry alone, so the others could
-  // not come back with it. The delete's transaction has locked the entry's
-  // row, so an entry linked to it meanwhile waits and is counted.
-  const taken = await entriesDeletedWith(
-    tx.getDrizzle(),
-    db.getCapabilities().dialect,
-    input.tableName,
-    input.entryId
-  );
-  if (taken.length > 0) {
-    throw entryDeletesOthers(taken, {
-      collection: input.collection,
-      entryId: input.entryId,
-    });
-  }
   // Every field group's table and definition, read on the delete's
   // transaction as the delete's own walk reads the tables.
   const registry: FieldGroupRegistryService = getService(
@@ -163,20 +237,75 @@ export async function moveEntryToTrash(
   // The rows as they stand now, which the delete removes: on MySQL a plain
   // read answers from the transaction's first snapshot, and would keep an
   // older copy than the one deleted if a save committed since.
-  const captured = await captureEntry(
-    lockingReads(tx, db.getCapabilities().dialect),
+  const reads = lockingReads(tx, db.getCapabilities().dialect);
+  const captured = await captureEntry(reads, {
+    collection: input.collection,
+    tableName: input.tableName,
+    entryId: input.entryId,
+    fields: input.fields,
+    fieldGroupTables: fieldGroups.map(group => group.tableName),
+    fieldGroups,
+    tableExists: table => db.tableExistsThrough(tx, table),
+    dialect: db.getCapabilities().dialect,
+  });
+  if (captured === undefined) return { trashed: false };
+  // What the delete takes with the entry, through relations the database
+  // deletes with their target, kept whole beside it, so one restore brings
+  // them all back. Read before anything is removed; refused, before then,
+  // where it is more than the trash keeps whole.
+  const own = captured.tables.find(kept => kept.table === input.tableName);
+  // The id as the row stores it, not as the delete was asked: where the
+  // database compares ids without case (MySQL), the walk finds rows by their
+  // stored spelling and would otherwise take the entry for one of the entries
+  // deleted with it, and a restore would not know a relation to it for one
+  // to the group.
+  const entryId = storedId(own) ?? input.entryId;
+  const { members: deletedWith, revalidation } = await captureDeletedWith(
+    tx,
+    reads,
     {
-      collection: input.collection,
       tableName: input.tableName,
-      entryId: input.entryId,
-      fields: input.fields,
+      entryId,
+      slug: input.collection,
+      // What the entry's own required relations name, which a restore puts
+      // back before it.
+      needs: requiredTargets(
+        own,
+        relationColumnsOf(
+          { tableName: input.tableName, fields: input.fields },
+          []
+        ),
+        idFolding(db.getCapabilities().dialect)
+      ),
+    },
+    {
       fieldGroupTables: fieldGroups.map(group => group.tableName),
       fieldGroups,
       tableExists: table => db.tableExistsThrough(tx, table),
       dialect: db.getCapabilities().dialect,
+      // Each other collection it reaches is asked as it is found, before any
+      // of its entries is read or named.
+      ...(input.mayDeleteWith === undefined
+        ? {}
+        : { mayDeleteWith: input.mayDeleteWith }),
     }
   );
-  if (captured === undefined) return { trashed: false };
+  // Every other entry whose reference to the entry, or to one deleted with
+  // it, the delete clears or removes: its cached reads drop with the
+  // delete's, once it commits. Read through the delete's own transaction, as
+  // current rows like the capture's: a link committed after a MySQL
+  // transaction's snapshot is one the capture found, and the entry holding it
+  // must be judged on the same rows, registry included.
+  const referrers = await referrerIntents(
+    reads,
+    [
+      ...(captured.incoming ?? []),
+      ...deletedWith.flatMap(member => member.stored.incoming ?? []),
+    ],
+    await registryLookup(reads, table => db.tableExistsThrough(tx, table))
+  );
+  const dropped = mergeIntents([revalidation, ...referrers]);
+  const groupTables = new Set(fieldGroups.map(group => group.tableName));
   const trashedAt = input.now ?? new Date();
   const trashId = randomUUID();
   // Hidden and password values left out, as every delivery leaves them out:
@@ -191,10 +320,11 @@ export async function moveEntryToTrash(
     kind: "entry",
     scopeSlug: input.collection,
     collectionId: input.collectionId ?? null,
-    itemId: input.entryId,
+    itemId: entryId,
     label: labelled?.label ?? null,
     stored: {
       ...captured,
+      ...(deletedWith.length === 0 ? {} : { deletedWith }),
       ...(input.collectionId === undefined
         ? {}
         : { collectionId: input.collectionId }),
@@ -209,7 +339,32 @@ export async function moveEntryToTrash(
     trashedAt,
     purgeAt: new Date(trashedAt.getTime() + TRASH_KEEP_DAYS * DAY_MS),
   });
-  return { trashed: true, trashId };
+  return {
+    trashed: true,
+    trashId,
+    ...(dropped === undefined ? {} : { deletedWithRevalidation: dropped }),
+    taken: deletedWith.map(member => ({
+      collection: member.collection,
+      entryId: member.entryId,
+      groupRows: member.stored.tables
+        .filter(kept => groupTables.has(kept.table))
+        .map(kept => ({
+          table: kept.table,
+          ids: kept.rows.flatMap(row => {
+            const id = idHeld(keptColumn(row, "id"));
+            return id === undefined ? [] : [id];
+          }),
+        })),
+    })),
+  };
+}
+
+/** The id an entry's own kept row stores, as text. */
+function storedId(
+  own: { rows: readonly KeptRow[] } | undefined
+): string | undefined {
+  const row = own?.rows.at(0);
+  return row === undefined ? undefined : idHeld(keptColumn(row, "id"));
 }
 
 /**

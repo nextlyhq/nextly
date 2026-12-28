@@ -149,14 +149,19 @@ describe("the name each route gives its screen", () => {
     expect(nameOf(ROUTES.SINGLE_EDIT, { single: ABOUT })).toBe("About Us");
   });
 
-  it("names a plugin page by its sidebar label, and by its path without one", () => {
+  it("names a plugin page by its sidebar label, and by its plugin's name without one", () => {
     clearPluginPages();
     registerPluginPage({ slug: "acme-forms", path: "inbox", component: "x" });
     registerPluginPage({ slug: "acme-forms", path: "archive", component: "y" });
     const plugins = [
       {
         name: "acme-forms",
+        appearance: { label: "Acme Forms" },
         collections: [],
+        pages: [
+          { path: "/inbox", component: "x" },
+          { path: "/archive", component: "y" },
+        ],
         menu: [
           {
             label: "Forms",
@@ -178,10 +183,28 @@ describe("the name each route gives its screen", () => {
         plugins,
       })
     ).toBe("Inbox");
+    // No menu entry links to it (a plugin's landing page, often): it is
+    // called what the plugin is called, as its rail item and heading are,
+    // never its address.
     expect(
       resolveScreenName(archive.screenName, {
         pathname: "/admin/plugins/acme-forms/archive",
         plugins,
+      })
+    ).toBe("Acme Forms");
+    // A plugin with no sidebar label is called by its name.
+    expect(
+      resolveScreenName(archive.screenName, {
+        pathname: "/admin/plugins/acme-forms/archive/",
+        plugins: plugins.map(
+          ({ appearance: _appearance, ...plugin }) => plugin
+        ),
+      })
+    ).toBe("acme-forms");
+    // Only while the plugin list hasn't come does the address stand in.
+    expect(
+      resolveScreenName(archive.screenName, {
+        pathname: "/admin/plugins/acme-forms/archive",
       })
     ).toBe("/admin/plugins/acme-forms/archive");
     clearPluginPages();

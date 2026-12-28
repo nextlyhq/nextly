@@ -77,6 +77,27 @@ describe("a batch's stored relations", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  // A reader that wants only the components (the defaults a publish's check fills) shares the
+  // batch's component read, and never fills its many-to-many read: filled with nothing, it would
+  // read every document's links as empty for whoever asks for them next.
+  it("give a reader of the components alone no hold on the links", async () => {
+    const load = countingLoad();
+    const batch = new GoingLiveRelationsBatch(["a", "b"]);
+
+    expect(
+      await batch.readComponents("a", undefined, {
+        components: load.components,
+      })
+    ).toEqual({ hero: { heading: "a:-" } });
+    expect(await batch.read("b", undefined, load)).toEqual({
+      components: { hero: { heading: "b:-" } },
+      manyToMany: { tags: ["b"] },
+    });
+    // One component read for both, and the links read by the reader that asked for them.
+    expect(load.components).toHaveBeenCalledTimes(1);
+    expect(load.manyToMany).toHaveBeenCalledTimes(1);
+  });
+
   it("are read alone for a document outside the batch", async () => {
     const load = countingLoad();
     const batch = new GoingLiveRelationsBatch(["a"]);

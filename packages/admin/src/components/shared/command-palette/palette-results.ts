@@ -17,10 +17,7 @@ import {
   splitPluginUserMenuItems,
   type PluginUserMenuEntry,
 } from "@admin/components/layout/header/header-visibility";
-import {
-  canAccessApiKeys,
-  canAccessWebhooks,
-} from "@admin/components/layout/sidebar/lib/has-settings-section";
+import { settingsNavAccess } from "@admin/components/layout/sidebar/lib/has-settings-section";
 import { mayOpen } from "@admin/components/layout/sidebar/lib/resolve-settings-landing";
 import {
   SETTINGS_NAV,
@@ -52,8 +49,13 @@ export interface PaletteSources {
   /** The collections this reader may create entries in. */
   creatable: readonly ApiCollection[];
   hasPermission: (slug: string) => boolean;
+  /** Whether the reader is one of the site's owners, for owners-only pages. */
+  isSuperAdmin: boolean;
   plugins: PluginMetadata[] | undefined;
-  /** Whether the site shows the Builders (`admin.branding.showBuilder`). */
+  /**
+   * Whether the Builders are for this reader: the site shows the builder, and
+   * the server lets the reader change the schema (`mayUseBuilders`).
+   */
   showBuilder: boolean;
 }
 
@@ -101,7 +103,7 @@ export interface PaletteResults {
 
 /**
  * The Builders pages, as the Builders panel lists them. Who may see them is
- * the panel's rule too: shown unless the site turns the builder off.
+ * the rail's rule too: the builder on, and a reader who may change the schema.
  */
 const BUILDER_PAGES: readonly { id: string; label: string; href: string }[] = [
   { id: "collections", label: "Collections", href: ROUTES.BUILDER_COLLECTIONS },
@@ -146,7 +148,10 @@ export function paletteResults(
         href: ROUTES.DASHBOARD,
         keywords: ["home", "overview"],
       },
-      ...settingsPages(hasPermission, nav),
+      ...settingsPages(
+        settingsNavAccess(hasPermission, sources.isSuperAdmin),
+        nav
+      ),
       // Every one the reader may open, a settings manager's included: the
       // palette is where a page is searched for by name, whatever other way
       // to it the menus give.
@@ -257,10 +262,10 @@ function withUniqueValues(results: PaletteResults): PaletteResults {
  * Settings rows, so a sequence never leads where the palette would not.
  */
 export function openableSettingsHrefs(
-  hasPermission: (slug: string) => boolean,
+  access: SettingsNavAccess,
   nav: readonly SettingsNavGroup[] = SETTINGS_NAV
 ): Set<string> {
-  return new Set(settingsPages(hasPermission, nav).map(page => page.href));
+  return new Set(settingsPages(access, nav).map(page => page.href));
 }
 
 /**
@@ -268,14 +273,9 @@ export function openableSettingsHrefs(
  * panel's own visibility rule, then the route's grant where it asks more.
  */
 function settingsPages(
-  hasPermission: (slug: string) => boolean,
+  access: SettingsNavAccess,
   nav: readonly SettingsNavGroup[]
 ): PaletteLinkRow[] {
-  const access: SettingsNavAccess = {
-    hasPermission,
-    canAccessApiKeys: canAccessApiKeys(hasPermission),
-    canAccessWebhooks: canAccessWebhooks(hasPermission),
-  };
   return visibleSettingsNav(access, nav).flatMap(group =>
     group.items
       .filter(item => mayOpen(item, access))

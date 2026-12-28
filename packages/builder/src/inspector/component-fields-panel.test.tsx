@@ -568,3 +568,98 @@ describe("the component's fields, with nothing selected", () => {
     ).not.toBeNull();
   });
 });
+
+describe("a visibility property's default", () => {
+  const withShowCard = (shown?: boolean) =>
+    component({
+      exposed: [
+        {
+          id: "title",
+          label: "Title",
+          nodeId: "c1",
+          propPath: "title",
+          type: "text",
+        },
+        {
+          id: "show-card",
+          label: "Show card",
+          nodeId: "c1",
+          propPath: "visibility",
+          type: "visibility",
+          ...(shown === undefined ? {} : { shown }),
+        },
+      ],
+    });
+
+  const shownBox = () =>
+    screen.getByRole("checkbox", { name: "Shown by default: Show card" });
+
+  it("is a ticked box on the property's row, and on no other kind's", () => {
+    mount(withShowCard(), null);
+    const list = screen.getByRole("region", { name: "Properties" });
+    expect(
+      within(list)
+        .getAllByRole("checkbox")
+        .map(box => box.ariaLabel)
+    ).toEqual(["Shown by default: Show card"]);
+    expect(shownBox().getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("hides the block by default when unticked, and stores shown again as nothing", () => {
+    const editor = mount(withShowCard(), null);
+    fireEvent.click(shownBox());
+    expect(fields(editor())[1]).toEqual({
+      id: "show-card",
+      label: "Show card",
+      nodeId: "c1",
+      propPath: "visibility",
+      type: "visibility",
+      shown: false,
+    });
+    expect(shownBox().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(shownBox());
+    expect(fields(editor())[1]).not.toHaveProperty("shown");
+  });
+
+  it("is undone in one step", () => {
+    const editor = mount(withShowCard(false), null);
+    fireEvent.click(shownBox());
+    expect(fields(editor())[1]).not.toHaveProperty("shown");
+    act(() => editor().undo());
+    expect(fields(editor())[1]).toMatchObject({ shown: false });
+  });
+
+  it("reads the block's default, so a second field hiding the block unticks both", () => {
+    const base = withShowCard();
+    mount(
+      {
+        ...base,
+        exposed: [
+          ...(base.exposed ?? []),
+          {
+            id: "card-off",
+            label: "Card off",
+            nodeId: "c1",
+            propPath: "visibility",
+            type: "visibility",
+            shown: false,
+          },
+        ],
+      },
+      null
+    );
+    expect(shownBox().getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen
+        .getByRole("checkbox", { name: "Shown by default: Card off" })
+        .getAttribute("aria-checked")
+    ).toBe("false");
+  });
+
+  it("is offered on the block's Shown row too, once each page may hide it", () => {
+    const editor = mount(withShowCard(), "c1");
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Advanced" }));
+    fireEvent.click(shownBox());
+    expect(fields(editor())[1]).toMatchObject({ shown: false });
+  });
+});

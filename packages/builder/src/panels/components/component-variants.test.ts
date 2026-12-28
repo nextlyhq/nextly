@@ -9,7 +9,9 @@
  */
 import {
   COMPONENT_INSTANCE_TYPE,
+  DEFAULT_LIMITS,
   DOCUMENT_FORMAT_VERSION,
+  applyOp,
   type BlockNode,
   type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
@@ -23,6 +25,7 @@ import {
   deleteVariant,
   nextVariantName,
   renameVariant,
+  resetVariantValue,
   setVariantValue,
   valuesSummary,
   variantChoiceOf,
@@ -76,10 +79,76 @@ function recording(
           ops.push(op);
           return component;
         },
+        documentNow: () => component,
       },
     },
   };
 }
+
+/** An editor whose apply is the engine's, holding the document it reaches. */
+function editing(start: ComponentDocument): {
+  context: VariantEditContext;
+  now: () => ComponentDocument;
+} {
+  let held = start;
+  return {
+    now: () => held,
+    context: {
+      component: start,
+      taken: [],
+      editor: {
+        limits: DEFAULT_LIMITS,
+        apply: op => {
+          held = applyOp(held, op).document as ComponentDocument;
+          return held;
+        },
+        documentNow: () => held,
+      },
+    },
+  };
+}
+
+describe("a variant edit planned from a copy of the component older than the editor's", () => {
+  /*
+   * A variant edit is one op replacing the whole variant list. A panel that
+   * had not drawn since (the inspector keeps a hidden tab mounted, undrawn, so
+   * a name typed there survives) planned it from the copy it last drew, and
+   * every variant added or value set since was dropped.
+   */
+  const start = card({ a: { label: "A", overrides: {} } });
+
+  it("keeps a variant added and a value set since, when a name is committed", () => {
+    const { context, now } = editing(start);
+    const added = addVariant(context, "B");
+    const b = added.applied ? added.id : "";
+    expect(setVariantValue(context, "a", "title", "Sale").applied).toBe(true);
+
+    // The name typed for A, committed from the copy drawn before either.
+    expect(renameVariant(context, "a", "Promo").applied).toBe(true);
+
+    expect(now().variants).toEqual({
+      a: { label: "Promo", overrides: { title: "Sale" } },
+      [b]: { label: "B", overrides: {} },
+    });
+  });
+
+  it("keeps what changed since, when a variant is deleted or a value reset", () => {
+    const { context, now } = editing(start);
+    const b = addVariant(context, "B");
+    const c = addVariant(context, "C");
+    const [bId, cId] = [b, c].map(made => (made.applied ? made.id : ""));
+    expect(setVariantValue(context, cId ?? "", "title", "Big").applied).toBe(
+      true
+    );
+    expect(resetVariantValue(context, cId ?? "", "title").applied).toBe(true);
+    expect(deleteVariant(context, "a").applied).toBe(true);
+
+    expect(now().variants).toEqual({
+      [bId ?? ""]: { label: "B", overrides: {} },
+      [cId ?? ""]: { label: "C", overrides: {} },
+    });
+  });
+});
 
 describe("editing a component's variants", () => {
   it("writes an addition as one envelope op, never naming a seen key", () => {

@@ -87,7 +87,20 @@ Each limit decides what "unavailable" means for its own request (core's own: [ab
 
 ## When a store does not answer
 
-Every store call, to any store, is answered within **2 seconds**. A call that takes longer, or a store that fails, is answered as unavailable, as when the store cannot be reached. A call past its deadline may still be running in the store, so at most 64 calls run at once: past that, a call is answered as unavailable at once, until the store catches up. With a store of your own, monitor it: while it is down, the limits built on it cannot count, and core's sign-in is refused.
+Every store call, to any store, is answered within **5 seconds** by default. A call that takes longer, or a store that fails, is answered as unavailable, as when the store cannot be reached. A call past its deadline may still be running in the store, so at most 64 calls run at once: past that, a call is answered as unavailable at once, until the store catches up. With a store of your own, monitor it: while it is down, the limits built on it cannot count, and core's sign-in is refused.
+
+The time covers the whole call, not one query. On the database store, one count is a transaction of several statements, and a count that opens its connection (on Vercel, where the pool keeps none open between requests) or is the first in a new process also pays for the connection and a recount of the store's entries: about 20 round trips. Five seconds is enough for a database in another region with round trips up to about 150 ms: measured with 150 ms added to every round trip, such a count took about 3.2 seconds, before TLS adds a round trip or two. Concurrent attempts on one key wait for each other, since each holds its row for its whole transaction. Further away, raise `rateLimit.storeTimeoutMs`; better, [keep your functions in the database's region](/docs/guides/deployment#keep-functions-in-the-databases-region).
+
+`rateLimit.storeTimeoutMs` sets another time, in milliseconds, up to a minute:
+
+```ts title="nextly.config.ts"
+rateLimit: {
+  store: "database",
+  storeTimeoutMs: 8000,
+}
+```
+
+It applies to every limit on the store, an app's store of the earlier contract included. A longer time changes only how long a request waits for a store that is not answering; what each limit does then stays the same: sign-in is refused, never let through uncounted.
 
 ## Your own store
 

@@ -30,7 +30,10 @@ import { assertPluginFieldDeclarations } from "../../../shared/lib/assert-plugin
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import type { JudgedEntity } from "../migrate-create/addresses";
 import { toMinimalEntities } from "../migrate-create/config-entities";
-import type { EntitySettingsRecord } from "../migrate-create/entity-settings";
+import {
+  settingsOf,
+  type EntitySettingsRecord,
+} from "../migrate-create/entity-settings";
 import type { MinimalConfigEntity } from "../migrate-create/generate";
 import {
   resolveCollectionTableName,
@@ -45,6 +48,10 @@ import {
   type BuilderEntityKind,
   mergeUiEntities,
 } from "./merge";
+import {
+  entriesWithUnsaidSettings,
+  type KeptSettings,
+} from "./unsaid-settings";
 
 /** Each kind as a sentence names it. */
 const KIND_WORD: Record<BuilderEntityKind, string> = {
@@ -173,6 +180,59 @@ export async function readBuilderDefinitions(
     definitionFile,
     codeCollectionSlugs: config.collections.map(c => c.slug),
   };
+}
+
+/**
+ * The definitions with the settings the file leaves out that the newest snapshot records
+ * (`unsaid-settings`), and what was kept of each entity: the one reading `migrate:create`,
+ * `migrate:check`, `nextly migrate` and a start that runs migrations compare and write from, so
+ * none of them takes a setting the file merely does not mention for one somebody cleared.
+ *
+ * `judged` is the entity a Builder save writes: its entry is what the save decided, whole.
+ */
+export function definitionsWithUnsaidSettings(
+  definitions: BuilderDefinitions,
+  recorded: EntitySettingsRecord | undefined,
+  judged?: JudgedEntity
+): { definitions: BuilderDefinitions; kept: KeptSettings[] } {
+  const { entries, kept } = entriesWithUnsaidSettings(
+    definitions.surviving,
+    recorded,
+    judged
+  );
+  const { merged } = definitions;
+  return {
+    kept,
+    definitions: {
+      ...definitions,
+      surviving: entries,
+      merged: {
+        collections: withSettingsOf(merged.collections, entries.collections),
+        singles: withSettingsOf(merged.singles, entries.singles),
+        components: withSettingsOf(merged.components, entries.components),
+      },
+    },
+  };
+}
+
+/** `merged` with each Builder entity's settings taken from its entry of `entries`. */
+function withSettingsOf(
+  merged: readonly MinimalConfigEntity[],
+  entries: readonly UiSchemaEntity[]
+): MinimalConfigEntity[] {
+  const bySlug = new Map(entries.map(entry => [entry.slug, entry]));
+  return merged.map(entity => {
+    const entry = bySlug.get(entity.slug);
+    return entry === undefined || entity.settings?.source !== "builder"
+      ? entity
+      : {
+          ...entity,
+          settings: {
+            ...entity.settings,
+            settings: settingsOf(entry, "builder"),
+          },
+        };
+  });
 }
 
 /**

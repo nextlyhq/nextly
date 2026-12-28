@@ -35,6 +35,7 @@ export {
   Baseline, // Rich text editor: text color
   Bell, // Collection Settings: icon picker
   Bookmark, // Collection Settings: icon picker
+  Bot, // Plugin appearance: an agent, as @nextlyhq/plugin-mcp declares
   BookOpen, // Plugin detail: docs link
   Bold, // Rich text editor
   Box,
@@ -57,6 +58,7 @@ export {
   Circle, // useFields: radio
   Clipboard, // Collection Settings: icon picker
   Component, // Plugin appearance: the icon @nextlyhq/plugin-page-builder declares
+  Contact, // Plugin menu: an address card, as @nextlyhq/plugin-accounts declares
   Clock, // useFields: time picker
   Cloud, // SaveStateIndicator: unsaved changes
   ChevronDownSquare, // Rich text editor: collapsible
@@ -89,7 +91,7 @@ export {
   FolderPlus,
   Github,
   Gift, // Collection Settings: icon picker
-  Globe, // Collection Settings: icon picker
+  Globe, // Collection Settings: icon picker; plugin appearance: @nextlyhq/plugin-seo
   GalleryHorizontalEnd, // Rich text editor: gallery
   Grid3x3,
   GripVertical,
@@ -103,6 +105,7 @@ export {
   Highlighter, // Rich text editor: text highlight
   HelpCircle,
   History, // Entry header: version history
+  Hourglass, // Approval page: a request that ran out of time
   Home,
   Image,
   Inbox, // Collection Settings: icon picker
@@ -121,6 +124,7 @@ export {
   Link2, // useFields: relation
   List, // useFields: select
   ListOrdered, // Rich text editor
+  ListTodo, // Settings › Background Jobs: a queue of work done and to do
   Loader2,
   Lock, // useFields: password
   LogOut,
@@ -151,6 +155,7 @@ export {
   PanelsTopLeft, // Plugin appearance: the icon @nextlyhq/plugin-page-builder declares
   Paperclip, // Email Template editor: default attachments
   Pencil, // Collection Settings: icon picker
+  PencilRuler, // Rail: the Builders item, where the content model is drawn up
   Pilcrow, // Rich text editor: paragraph block type
   Phone, // Collection Settings: icon picker
   Play, // APIPlayground: execute request button

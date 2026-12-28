@@ -13,7 +13,6 @@ export {
 } from "./DashboardSkeleton";
 export { DynamicCollectionNav } from "./DynamicCollectionNav";
 export { DynamicSingleNav } from "./DynamicSingleNav";
-export { MobileSidebarDrawer } from "./MobileSidebarDrawer";
 export { ResponsiveHeader } from "./ResponsiveHeader";
 export { SidebarNavigation } from "./SidebarNavigation";
 export { SidebarUserFooter } from "./SidebarUserFooter";

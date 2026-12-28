@@ -8,6 +8,8 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { superAdmins } from "../auth/api-key-expiry-alerts";
+
 /** Ids per statement: SQLite's lowest per-statement parameter limit is 999. */
 const ID_CHUNK = 500;
 
@@ -37,4 +39,17 @@ export async function activeStaffAddresses(
     }
   }
   return found;
+}
+
+/**
+ * The site's owners, as every email core sends to them reads them: each
+ * active super admin (`superAdmins`) with an address (`activeStaffAddresses`).
+ * The one answer to "who are the owners, and where do they get email", shared
+ * by core's own owners' email about AI access and a plugin's email to the
+ * owners, so the two can never reach different people.
+ */
+export async function ownerAddresses(
+  adapter: DrizzleAdapter
+): Promise<Array<{ id: string; email: string }>> {
+  return activeStaffAddresses(adapter, await superAdmins(adapter));
 }

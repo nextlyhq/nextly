@@ -13,7 +13,7 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import {
   CURRENT_USER_CAPABILITIES_KEY,
-  askAccessAgain,
+  askAccessAgainInPlace,
 } from "./current-user-access";
 import { fieldGroupKeys } from "./queries/useFieldGroups";
 
@@ -28,6 +28,10 @@ export function invalidateContentCaches(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({ queryKey: fieldGroupKeys.all() });
   // What the user may do with each collection and Single is answered per
   // entity, so one just added or removed is missing from that answer, or
-  // still in it, until it is asked again.
-  askAccessAgain(queryClient, CURRENT_USER_CAPABILITIES_KEY);
+  // still in it, until it is asked again. Asked in place: a schema change is
+  // not news about this user's access, and an answer marked invalid counts as
+  // none, so the open screen's guard would take it away while it is asked,
+  // unmounting an editor mid-edit (its open popover, the field being typed
+  // in) on every change another tab, a code-first edit or a deploy makes.
+  askAccessAgainInPlace(queryClient, CURRENT_USER_CAPABILITIES_KEY);
 }

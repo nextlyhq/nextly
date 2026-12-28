@@ -77,12 +77,16 @@ vi.mock("./site-parts-client", async importOriginal => ({
 }));
 
 let wordColoursRead: SiteWordColours | undefined;
+let wordColoursFetching = false;
+let wordColoursError: Error | null = null;
 const rereadWordColours = vi.fn();
 const savedWordColours =
   vi.fn<(allowed: boolean) => Promise<SiteWordColours>>();
 vi.mock("./word-colours-client", () => ({
   useSavedWordColours: () => ({
     data: wordColoursRead,
+    fetching: wordColoursFetching,
+    error: wordColoursError,
     refetch: rereadWordColours,
   }),
   saveCustomWordColours: (allowed: boolean) => savedWordColours(allowed),
@@ -122,6 +126,8 @@ beforeEach(() => {
   }));
   rereadWordColours.mockReset();
   wordColoursRead = undefined;
+  wordColoursFetching = false;
+  wordColoursError = null;
 });
 afterEach(cleanup);
 
@@ -338,6 +344,54 @@ describe("the switch for colors on words that are not the site's", () => {
     expect(save).toHaveProperty("disabled", true);
     // Then whatever is read next, such as someone else's change.
     wordColoursRead = { customWordColours: false };
+    page.rerender(<GeneralTab />);
+    expect(isOn()).toBe("false");
+  });
+
+  it("shows what is stored once it is read again, though the read keeps the same object", async () => {
+    // Someone else stored off again before the read: it comes back equal to
+    // the one before, and the read keeps the very same object.
+    const before = { customWordColours: false };
+    wordColoursRead = before;
+    const page = render(<GeneralTab />);
+    await userEvent.click(theSwitch());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith("Settings saved.")
+    );
+    expect(rereadWordColours).toHaveBeenCalledTimes(1);
+    expect(isOn()).toBe("true");
+    wordColoursFetching = true;
+    page.rerender(<GeneralTab />);
+    // Still on its way: the save's own answer.
+    expect(isOn()).toBe("true");
+    wordColoursFetching = false;
+    page.rerender(<GeneralTab />);
+    expect(wordColoursRead).toBe(before);
+    expect(isOn()).toBe("false");
+  });
+
+  it("stays as saved where the read after the save fails, until one succeeds", async () => {
+    // A failed read keeps its last answer: the one from before the save.
+    wordColoursRead = { customWordColours: false };
+    const page = render(<GeneralTab />);
+    await userEvent.click(theSwitch());
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith("Settings saved.")
+    );
+    wordColoursFetching = true;
+    page.rerender(<GeneralTab />);
+    wordColoursFetching = false;
+    wordColoursError = new Error("The site did not answer.");
+    page.rerender(<GeneralTab />);
+    expect(isOn()).toBe("true");
+    // The next read succeeds, and finds off stored again.
+    wordColoursFetching = true;
+    page.rerender(<GeneralTab />);
+    expect(isOn()).toBe("true");
+    wordColoursFetching = false;
+    wordColoursError = null;
     page.rerender(<GeneralTab />);
     expect(isOn()).toBe("false");
   });

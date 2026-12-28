@@ -192,6 +192,7 @@ function life(over: Partial<DocumentLifecycle> = {}): DocumentLifecycle {
     hasStatus: true,
     draftsEnabled: true,
     canPublish: true,
+    publishAccessKnown: true,
     status: "published",
     hasWorkingDraft: false,
     everPublished: true,
@@ -324,6 +325,10 @@ describe("the Publish button, first match wins", () => {
   it("is shown only where the collection keeps drafts and the person may publish", () => {
     expect(publishShown(life())).toBe(true);
     expect(publishShown(life({ canPublish: false }))).toBe(false);
+    // Not known yet whether the person may: Publish holds its place.
+    expect(
+      publishShown(life({ canPublish: false, publishAccessKnown: false }))
+    ).toBe(true);
     // Without drafts, saving a live page publishes it, so Save leads alone;
     // a page not yet live keeps its way to go live.
     expect(publishShown(life({ draftsEnabled: false }))).toBe(false);

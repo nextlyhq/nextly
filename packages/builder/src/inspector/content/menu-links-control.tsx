@@ -15,7 +15,11 @@
  * A picked page's row says where the page stands, from one read of every
  * picked page (`menu-pages.ts`): "Page not found · Pick another page" for
  * one that is gone or that this person can't open, "Not published · hidden
- * on the site" for a draft. Open, a row holds its Label, whose placeholder
+ * on the site" for a draft, "No link · left out of the menu on the site"
+ * for a link with nowhere to go (no picked page and no address), and "No
+ * label · left out of the menu on the site" for a link with no words to be
+ * drawn with (no label, and no picked page's title to stand in), each of
+ * which the canvas, drawing what the site draws, leaves out too. Open, a row holds its Label, whose placeholder
  * is the page's title (left empty, the title shows, and follows a rename),
  * its Link, and on a top link to a page "Add its sub-pages", which copies the
  * pages under its address in as sub-links, once.
@@ -52,7 +56,7 @@ import { OPEN_ITEM_EVENT } from "../asked-setting";
 import { FieldRow } from "../field-row";
 import type { EditableProp } from "../inspector";
 
-import type { ContentControlProps } from "./content-services";
+import type { ContentControlProps, SitePage } from "./content-services";
 import { LinkGroupField, LinkPicker } from "./link-control";
 import { linkGroupOf, type LinkPick } from "./link-group";
 import {
@@ -61,7 +65,10 @@ import {
   addSubPages,
   canHoldSubLinks,
   canMoveIntoDropdownAbove,
+  drawnOnPage,
+  drawsNoWords,
   duplicateLink,
+  goesNowhere,
   editLink,
   linksOf,
   moveIntoDropdownAbove,
@@ -96,6 +103,12 @@ export const MENU_LINKS_WORDS = {
   pageNotFound: "Page not found",
   pickAnother: "Pick another page",
   notPublished: "Not published · hidden on the site",
+  noLabel: "No label · left out of the menu on the site",
+  writeLabel: "Write a label",
+  noLink: "No link · left out of the menu on the site",
+  addALink: "Add a link",
+  labelFromPage: "Left empty, the page's title is shown.",
+  labelNeeded: "Left empty, the link is left out of the menu on the site.",
   page: "Page",
   dropHelp: "Drag to reorder, or press the up and down arrow keys.",
 } as const;
@@ -103,18 +116,48 @@ export const MENU_LINKS_WORDS = {
 /** The item an ask names for "Add link", as a row is named by its id. */
 export const ADD_LINK_ITEM = "add-link";
 
-/** What a link's row says of where its picked page stands. */
-type PageStanding = "missing" | "unpublished" | undefined;
+/**
+ * What a link's row says of it: its picked page gone or a draft, nowhere
+ * to go, or no words to be drawn with, in the page check's order.
+ */
+type PageStanding =
+  | "missing"
+  | "unpublished"
+  | "unlinked"
+  | "unlabelled"
+  | undefined;
 
-/** Where a link's picked page stands, from one read of every picked page. */
-function standingOf(link: MenuLink, pages: PickedPagesState): PageStanding {
+/** The link's picked page as read: `null` gone, `undefined` unread or none. */
+function pickedOf(
+  link: MenuLink,
+  pages: PickedPagesState
+): SitePage | null | undefined {
   if (pages.kind !== "ready") return undefined;
   if (link.entryCollection === undefined || link.entryId === undefined)
     return undefined;
-  const page = pages.pages.get(refKey(link.entryCollection, link.entryId));
-  if (page === undefined) return undefined;
+  return pages.pages.get(refKey(link.entryCollection, link.entryId));
+}
+
+/**
+ * Where a link stands, from one read of every picked page: a typed link's
+ * words are known without it, a picked page's only once it is read.
+ */
+function standingOf(
+  link: MenuLink,
+  pages: PickedPagesState,
+  top: boolean
+): PageStanding {
+  const page = pickedOf(link, pages);
   if (page === null) return "missing";
-  return page.published ? undefined : "unpublished";
+  if (page !== undefined && !page.published) return "unpublished";
+  // A top link opens its dropdown where a sub-link of it is drawn, as the
+  // block draws it (a typed address standing in for a page that's gone
+  // included).
+  const opensDropdown =
+    top &&
+    link.children.some(child => drawnOnPage(child, pickedOf(child, pages)));
+  if (goesNowhere(link, opensDropdown)) return "unlinked";
+  return drawsNoWords(link, page) ? "unlabelled" : undefined;
 }
 
 /** The picked page's title, where it was read. */
@@ -122,13 +165,7 @@ function pageTitleOf(
   link: MenuLink,
   pages: PickedPagesState
 ): string | undefined {
-  if (pages.kind !== "ready") return undefined;
-  if (link.entryCollection === undefined || link.entryId === undefined)
-    return undefined;
-  return (
-    pages.pages.get(refKey(link.entryCollection, link.entryId))?.title ??
-    undefined
-  );
+  return pickedOf(link, pages)?.title ?? undefined;
 }
 
 /** What a row is called: its label, its page's title, or its address. */
@@ -252,7 +289,7 @@ function LinkRow({
   const row = React.useRef<HTMLLIElement>(null);
   const editor = `${shared.controlId}-${link.id}-editor`;
   const title = rowTitleOf(link, pages);
-  const standing = standingOf(link, pages);
+  const standing = standingOf(link, pages, parent === undefined);
   const isOpen = open === link.id;
   const [menuOpen, setMenuOpen] = React.useState(false);
   const top = parent === undefined;
@@ -337,7 +374,14 @@ function LinkRow({
           onClick={() => setOpen(isOpen ? null : link.id)}
         >
           <span className="nx-form-fields__label">{title}</span>
-          <span className="nx-form-fields__type">
+          {/* Cut short where it is long (`menu-links.css`), so the whole
+              address is its tooltip. */}
+          <span
+            className="nx-form-fields__type"
+            {...(link.entryId === undefined && link.href !== undefined
+              ? { title: link.href }
+              : {})}
+          >
             {link.entryId !== undefined
               ? MENU_LINKS_WORDS.page
               : (link.href ?? "")}
@@ -417,7 +461,7 @@ function LinkRow({
       </div>
       <Standing
         standing={standing}
-        onPickAnother={() => setOpen(link.id)}
+        onOpenRow={() => setOpen(link.id)}
         rowId={link.id}
       />
       {isOpen ? (
@@ -446,35 +490,45 @@ function LinkRow({
   );
 }
 
-/** What a row says of its picked page: gone, or a draft. */
+/**
+ * What a row says of its link: its picked page gone, or a draft, nowhere to
+ * go, or no words to be drawn with. All but a draft end with the fix, which
+ * opens the row.
+ */
 function Standing({
   standing,
-  onPickAnother,
+  onOpenRow,
   rowId,
 }: {
   standing: PageStanding;
-  onPickAnother: () => void;
+  onOpenRow: () => void;
   rowId: string;
 }): React.JSX.Element | null {
   if (standing === undefined) return null;
+  if (standing === "unpublished") {
+    return (
+      <p className="nx-menu-links__standing" data-standing={standing}>
+        {MENU_LINKS_WORDS.notPublished}
+      </p>
+    );
+  }
+  const [said, fix] = {
+    missing: [MENU_LINKS_WORDS.pageNotFound, MENU_LINKS_WORDS.pickAnother],
+    unlinked: [MENU_LINKS_WORDS.noLink, MENU_LINKS_WORDS.addALink],
+    unlabelled: [MENU_LINKS_WORDS.noLabel, MENU_LINKS_WORDS.writeLabel],
+  }[standing];
   return (
     <p className="nx-menu-links__standing" data-standing={standing}>
-      {standing === "missing" ? (
-        <>
-          {MENU_LINKS_WORDS.pageNotFound}
-          <span aria-hidden="true"> · </span>
-          <button
-            type="button"
-            className="nx-menu-links__pick-another"
-            data-row={rowId}
-            onClick={onPickAnother}
-          >
-            {MENU_LINKS_WORDS.pickAnother}
-          </button>
-        </>
-      ) : (
-        MENU_LINKS_WORDS.notPublished
-      )}
+      {said}
+      <span aria-hidden="true"> · </span>
+      <button
+        type="button"
+        className="nx-menu-links__pick-another"
+        data-row={rowId}
+        onClick={onOpenRow}
+      >
+        {fix}
+      </button>
     </p>
   );
 }
@@ -567,8 +621,13 @@ function LinkEditor({
           describedBy={hintId}
           onCommit={label => write(editLink(latest(), link.id, { label }))}
         />
+        {/* What an empty label does, by the row's own answer: a picked
+            page's title stands in; a typed link, or a page with no title,
+            has nothing to stand in, so it is left out. */}
         <p className="nx-inspector__note" id={hintId}>
-          Left empty, the page&apos;s title is shown.
+          {drawsNoWords({ ...link, label: "" }, page)
+            ? MENU_LINKS_WORDS.labelNeeded
+            : MENU_LINKS_WORDS.labelFromPage}
         </p>
       </FieldRow>
       {group === undefined ? null : (

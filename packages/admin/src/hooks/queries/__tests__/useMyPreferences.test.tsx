@@ -20,6 +20,7 @@ import {
   isCancelledError,
   QueryClient,
   QueryClientProvider,
+  useQueryClient,
 } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -35,6 +36,7 @@ import {
 
 import {
   confirmLabels,
+  deviceMemorySession,
   forgetPerson,
   resetDeviceMemoryForTests,
 } from "@admin/lib/device-memory/device-memory";
@@ -56,6 +58,9 @@ import {
   preferencesFromStartup,
   useChangeMyPreferences,
   useDrawnPreferences,
+  noteAnswerDrawn,
+  useChangeAwaitingAnswer,
+  useHasDrawnAnAnswer,
   useKeepLastListOf,
   useMyPreferences,
 } from "../useMyPreferences";
@@ -276,6 +281,13 @@ describe("lastListOfHref", () => {
   it.each([
     ["/admin/collections/posts", "collection:posts"],
     ["/admin/singles/home", "single:home"],
+    // A Single opened in its own view, as the panel's link opens a Homepage in
+    // the Page Builder: still that Single, its query left out.
+    ["/admin/singles/homepage/builder?field=layout", "single:homepage"],
+    // The Schema Builder's page for a Single, and anything deeper than one
+    // view, are not the Single as the panel opens it.
+    ["/admin/builder/singles/homepage", null],
+    ["/admin/singles/homepage/builder/extra", null],
     ["/admin/content/waiting", "view:waiting"],
     ["/admin/collections/posts?page=2&sort=title", "collection:posts"],
     ["/admin/collections/posts/create", null],
@@ -710,6 +722,25 @@ describe("another person confirmed with no sign-out between", () => {
   });
 });
 
+describe("whether the page has drawn an answer, read by a component", () => {
+  it("draws the component again once one is drawn, whatever the query reports", () => {
+    const view = renderHook(
+      () => ({ answered: useHasDrawnAnAnswer(), client: useQueryClient() }),
+      { wrapper }
+    );
+    expect(view.result.current.answered).toBe(false);
+
+    // Drawn with no change to the query at all: an answer the same as the
+    // change already on screen keeps the query's data, so a component told
+    // only by the query would not be drawn again. Fails against reading the
+    // flag during render alone.
+    act(() => {
+      noteAnswerDrawn(view.result.current.client, deviceMemorySession());
+    });
+    expect(view.result.current.answered).toBe(true);
+  });
+});
+
 describe("a change made while the first read is on its way", () => {
   /** The read, the change and the drawn state, the read not yet answered. */
   async function renderBeforeRead() {
@@ -724,6 +755,119 @@ describe("a change made while the first read is on its way", () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
     return view;
   }
+
+  it("is awaited until its answer, or the read after its refusal, settles", async () => {
+    // Before any answer of the server's is drawn, what the page draws is
+    // the device's copy with the change on it. Content waits for the answer
+    // rather than deciding on that copy; the page says when one is coming.
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    const answered = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answered.promise);
+    const view = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    expect(view.result.current.awaiting).toBe(false);
+
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    expect(view.result.current.awaiting).toBe(true);
+
+    await act(async () => {
+      answered.resolve({
+        item: { ...SERVER, contentLastList: "collection:posts" },
+      });
+      await answered.promise;
+    });
+    await settle();
+    // Fails against never saying the change is answered: Content would
+    // wait for good.
+    expect(view.result.current.awaiting).toBe(false);
+
+    // The control: once an answer is drawn, a further change is not awaited,
+    // since what the page draws is already the server's.
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    act(() => {
+      view.result.current.change({ editorPanel: "folded" });
+    });
+    expect(view.result.current.awaiting).toBe(false);
+  });
+
+  it("is awaited through the read after its refusal, and no longer once that read fails too", async () => {
+    api.get.mockReturnValueOnce(new Promise(() => {}));
+    const fresh = deferred<MyPreferences>();
+    api.get.mockReturnValueOnce(fresh.promise);
+    api.patch.mockRejectedValueOnce(new Error("refused"));
+    const view = renderHook(
+      () => ({
+        preferences: useMyPreferences(),
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    await settle();
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+    // Refused, with the read that brings the person's preferences still on
+    // its way: still awaited. Fails against ending the wait at the refusal.
+    expect(view.result.current.awaiting).toBe(true);
+
+    await act(async () => {
+      fresh.reject(new Error("offline"));
+      await fresh.promise.catch(() => undefined);
+    });
+    await settle();
+    // Both failed: nothing is on its way, and Content opens its fallback.
+    expect(view.result.current.awaiting).toBe(false);
+  });
+
+  it("is not awaited once the session it was made in ends, by them or by whoever signs in next", async () => {
+    // The change's answer never comes: a session ending with it on its way
+    // must not leave the next person's Content waiting on it for good.
+    api.get.mockReturnValue(new Promise(() => {}));
+    api.patch.mockReturnValue(new Promise(() => {}));
+    const view = renderHook(
+      () => ({
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+        preferences: useMyPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1));
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    expect(view.result.current.awaiting).toBe(true);
+
+    // Signed out, the change still on its way. Fails against counting the
+    // change for the page rather than for the session it was made in.
+    act(() => {
+      forgetPerson();
+    });
+    expect(view.result.current.awaiting).toBe(false);
+    act(() => {
+      confirmLabels(labelsFor("user-b"));
+    });
+    expect(view.result.current.awaiting).toBe(false);
+
+    // The control: a change the next person makes is awaited for them.
+    act(() => {
+      view.result.current.change({ editorPanel: "folded" });
+    });
+    expect(view.result.current.awaiting).toBe(true);
+  });
 
   it("settles the preferences in error when neither its answer nor a read since came, until a later answer", async () => {
     api.get
@@ -756,6 +900,53 @@ describe("a change made while the first read is on its way", () => {
     });
     await waitFor(() => expect(result.current.preferences.isError).toBe(false));
     expect(result.current.drawn()).toEqual({ ...SERVER, editorPanel: "open" });
+  });
+
+  it("sends the next person's first change at once, behind no request of the last person's", async () => {
+    api.get.mockReturnValue(new Promise(() => {}));
+    // The last person's change is never answered.
+    api.patch.mockReturnValueOnce(new Promise(() => {}));
+    const answered = deferred<{ item: MyPreferences }>();
+    api.patch.mockReturnValueOnce(answered.promise);
+    const view = renderHook(
+      () => ({
+        change: useChangeMyPreferences(),
+        awaiting: useChangeAwaitingAnswer(),
+        preferences: useMyPreferences(),
+      }),
+      { wrapper }
+    );
+    await waitFor(() => expect(api.get).toHaveBeenCalled());
+    act(() => {
+      view.result.current.change({ contentLastList: "collection:posts" });
+    });
+    await settle();
+    expect(api.patch).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      forgetPerson();
+    });
+    act(() => {
+      confirmLabels(labelsFor("user-b"));
+    });
+    act(() => {
+      view.result.current.change({ editorPanel: "folded" });
+    });
+    await settle();
+    // Fails against one queue for the page: the next person's change would
+    // wait behind the request that never comes back, and Content with it.
+    expect(api.patch).toHaveBeenCalledTimes(2);
+    expect(api.patch).toHaveBeenLastCalledWith(MY_PREFERENCES_PATH, {
+      editorPanel: "folded",
+    });
+
+    await act(async () => {
+      answered.resolve({ item: { ...SERVER, editorPanel: "folded" } });
+      await answered.promise;
+    });
+    await settle();
+    // Answered: nothing of theirs is on its way, and Content settles.
+    expect(view.result.current.awaiting).toBe(false);
   });
 
   it("is not drawn away when that read answers after it", async () => {

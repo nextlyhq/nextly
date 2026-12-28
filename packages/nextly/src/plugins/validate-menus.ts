@@ -4,7 +4,9 @@
  * - a collection-backed menu item naming a collection its plugin does not
  *   contribute;
  * - a menu item or page whose `requiredPermission` is neither a permission
- *   slug nor a list of at least one.
+ *   slug nor a list of at least one;
+ * - a page hosted in Settings that cannot be hosted
+ *   (`validatePluginSettingsPages`).
  *
  * A `collection` that no contribution matches is not a cosmetic slip. The
  * serializer derives the item's destination and its read permission from that
@@ -35,6 +37,7 @@ import type { PluginMenuItem } from "./admin-contributions";
 import { pluginCollectionSlugs } from "./plugin-admin-meta";
 import type { PluginDefinition } from "./plugin-context";
 import { resolutionError } from "./resolution-error";
+import { validatePluginSettingsPages } from "./validate-settings-pages";
 
 /** Every item in a menu tree, parents and children alike. */
 function flatten(items: readonly PluginMenuItem[]): PluginMenuItem[] {
@@ -74,6 +77,10 @@ function refuseUnusablePermissions(plugin: PluginDefinition): void {
       what: `an admin page ("${page.path}")`,
       required: page.requiredPermission,
     })),
+    ...(admin?.settingsPages ?? []).map(page => ({
+      what: `a settings page ("${page.path}")`,
+      required: page.requiredPermission,
+    })),
   ];
   for (const { what, required } of declared) {
     const problem = permissionProblem(required);
@@ -87,6 +94,10 @@ function refuseUnusablePermissions(plugin: PluginDefinition): void {
 }
 
 export function validatePluginMenus(plugins: PluginDefinition[]): void {
+  // The pages plugins host in Settings are menu links and pages in one
+  // declaration, so they are checked wherever menus and pages are: at boot
+  // and before admin metadata is built.
+  validatePluginSettingsPages(plugins);
   for (const plugin of plugins) {
     refuseUnusablePermissions(plugin);
     const menu = plugin.contributes?.admin?.menu;

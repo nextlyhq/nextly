@@ -116,6 +116,9 @@ export async function runWidgetLoad<W extends AnyWidget>(
       method: "POST",
       headers: {
         cookie: `nextly_session=${token}`,
+        // The admin's own origin, as the dashboard's page names it: a write
+        // the session makes from nowhere the site accepts is refused.
+        origin: "http://localhost",
         "content-type": "application/json",
       },
       body: JSON.stringify({

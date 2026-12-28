@@ -137,6 +137,39 @@ describe("stamping the plugins' declarations with the release", () => {
     expect(read("plugin-accounts").nextly).toBeUndefined();
   });
 
+  it("pins each companion of Nextly's own to exactly the version being cut, and leaves another's range", async () => {
+    repository();
+    // The Page Builder brings its renderer beside it, which must be the copy
+    // its own dependency names: the same version, never a range.
+    const pages = read("plugin-page-builder");
+    plugin("plugin-page-builder", {
+      ...pages,
+      nextly: {
+        ...pages.nextly,
+        companions: {
+          "@nextlyhq/blocks-react": "0.0.2-alpha.88",
+          "@acme/icons": "^1.0.0",
+        },
+      },
+    });
+    plugin("blocks-react", {
+      name: "@nextlyhq/blocks-react",
+      version: "0.0.2-alpha.89",
+    });
+
+    expect(declarationMismatches(base, { fixedFloor: FIXED })).toContainEqual({
+      path: "packages/plugin-page-builder/package.json",
+      field: "nextly.companions.@nextlyhq/blocks-react",
+      range: "0.0.2-alpha.88",
+      wants: "0.0.2-alpha.89",
+    });
+    await stampPluginDeclarations(base, { fixedFloor: FIXED });
+    expect(read("plugin-page-builder").nextly.companions).toEqual({
+      "@nextlyhq/blocks-react": "0.0.2-alpha.89",
+      "@acme/icons": "^1.0.0",
+    });
+  });
+
   it("rebuilds the catalogue from the stamped declarations", async () => {
     repository();
     await stampPluginDeclarations(base, { fixedFloor: FIXED });

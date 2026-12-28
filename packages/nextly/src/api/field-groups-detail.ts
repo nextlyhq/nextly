@@ -26,6 +26,7 @@ import { withFieldGroupCopiesJudged } from "../domains/field-groups/field-group-
 import type { FieldGroupMetadataService } from "../domains/field-groups/services/field-group-metadata-service";
 import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { FieldDefinition } from "../schemas/dynamic-collections";
 import type { FieldGroupRegistryService } from "../services/field-groups/field-group-registry-service";
 import { requireBuilderEnabled } from "../shared/builder-access";
@@ -129,7 +130,7 @@ export const GET = withErrorHandler(
  * `logContext`) if the component is locked (code-first components cannot be
  * modified via API).
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("update-component");
@@ -158,7 +159,7 @@ export const PATCH = withErrorHandler(
     }
 
     if (body.fields !== undefined) {
-      // Same rules as the ui-schema.json mirror (see api/fields-payload). A field name the field
+      // Same rules as ui-schema.json has (see api/fields-payload). A field name the field
       // group already holds keeps working whatever its case; one this save creates is the
       // Builder's own.
       const stored = await (await getComponentRegistry()).getComponent(slug);
@@ -182,7 +183,7 @@ export const PATCH = withErrorHandler(
           description: expect(body, "description", "string"),
           admin: expect(body, "admin", "object"),
           // Already validated in shape by `assertValidFieldsPayload` above, which is the same check the
-          // ui-schema mirror applies; the cast carries that result across the untyped body boundary.
+          // definition file has; the cast carries that result across the untyped body boundary.
           fields: body.fields as FieldDefinition[] | undefined,
           localized: expect(body, "localized", "boolean"),
           source: "ui",
@@ -193,6 +194,9 @@ export const PATCH = withErrorHandler(
   }
 );
 
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);
+
 /**
  * DELETE handler for removing a component.
  *
@@ -200,7 +204,7 @@ export const PATCH = withErrorHandler(
  * components authorization. The registry returns 403 if the component is
  * locked, or 409 if it is referenced by other entities.
  */
-export const DELETE = withErrorHandler(
+const handleDelete = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("delete-component");
@@ -217,3 +221,6 @@ export const DELETE = withErrorHandler(
     return new Response(null, { status: 204 });
   }
 );
+
+/** `handleDelete`, asked the session-write checks first (`claimedWrite`). */
+export const DELETE = claimedWrite(handleDelete);

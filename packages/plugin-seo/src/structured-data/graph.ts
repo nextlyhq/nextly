@@ -44,6 +44,14 @@ import {
   type StructuredDataDetail,
   type StructuredDataTypeKey,
 } from "./catalog";
+import {
+  businessTypeOf,
+  geoOf,
+  openingHoursOf,
+  openingHoursProperties,
+  postalAddressOf,
+  telephoneOf,
+} from "./local-business";
 import { absolute, linksOf, node } from "./node-parts";
 import { peopleOf, personEntryNode, type People } from "./people";
 import type {
@@ -55,6 +63,7 @@ import type {
 import {
   dateOf,
   heldUnread,
+  holdsUnnamed,
   isRecord,
   declaredFields,
   keepsDayAlone,
@@ -92,12 +101,23 @@ export interface StructuredDataProblem {
   /**
    * Where it is fixed: on the page (`content`, the field is empty), in the
    * content type's mapping (`mapping`, no field holds it), by the route
-   * (`route`, it reads the relationship holding it without the entry it
-   * names, as at `depth: 0`), in the SEO settings (`settings`, the site's
-   * address), or by saving or publishing the page (`save`, the field is one
-   * of the entry's own dates, which Nextly sets and nobody types).
+   * (`route`, it reads only an id nothing else can read), in the read rule
+   * of the page's own field (`field`, no visitor may read the link), in the
+   * entry the page links to (`access`, no visitor may read it), by asking
+   * again (`retry`, reading the entry failed), in the SEO
+   * settings (`settings`, the site's address), or by saving or publishing the
+   * page (`save`, the field is one of the entry's own dates, which Nextly sets
+   * and nobody types).
    */
-  fix: "content" | "mapping" | "route" | "settings" | "save";
+  fix:
+    | "content"
+    | "mapping"
+    | "route"
+    | "field"
+    | "access"
+    | "retry"
+    | "settings"
+    | "save";
   /** The page's field the detail is read from, where one is. */
   field?: string;
 }
@@ -191,28 +211,13 @@ function availabilityOf(value: unknown): string | undefined {
   return known === undefined ? undefined : `https://schema.org/${known}`;
 }
 
-/** A street address as structured data states it, from text or a group. */
-function postalAddressOf(value: unknown): StructuredDataNode | undefined {
-  if (isRecord(value)) {
-    const parts = node({
-      "@type": "PostalAddress",
-      streetAddress: textOf(value.streetAddress) ?? textOf(value.street),
-      addressLocality: textOf(value.addressLocality) ?? textOf(value.city),
-      addressRegion: textOf(value.addressRegion) ?? textOf(value.region),
-      postalCode: textOf(value.postalCode),
-      addressCountry: textOf(value.addressCountry) ?? textOf(value.country),
-    });
-    return parts.streetAddress === undefined ? undefined : parts;
-  }
-  const street = textOf(value);
-  return street === undefined
-    ? undefined
-    : { "@type": "PostalAddress", streetAddress: street };
-}
-
 /** Where an event is held: a place's name and street address. */
 function placeOf(value: unknown): StructuredDataNode | undefined {
   if (isRecord(value)) {
+    // A relationship to several collections holds `{ relationTo, value }`.
+    if (typeof value.relationTo === "string" && isRecord(value.value)) {
+      return placeOf(value.value);
+    }
     const name = textOf(value.name) ?? textOf(value.title);
     const address = postalAddressOf(value.address ?? value);
     return name === undefined || address === undefined
@@ -222,15 +227,6 @@ function placeOf(value: unknown): StructuredDataNode | undefined {
   // Text alone is a name or an address, never both: a venue is stated only
   // where the page gives its name and its address apart.
   return undefined;
-}
-
-/** Opening hours as text (`Mo-Fr 09:00-17:00`), one or several. */
-function openingHoursOf(value: unknown): Json | undefined {
-  if (Array.isArray(value)) {
-    const hours = value.map(textOf).filter(each => each !== undefined);
-    return hours.length > 0 ? hours : undefined;
-  }
-  return textOf(value);
 }
 
 /**
@@ -448,9 +444,8 @@ function defaultAuthorNode(
 
 /**
  * The page's author: the person it names, or, where it names nobody at all,
- * whom the site credits instead. A page naming an author the route read
- * without its entry is not credited to anyone else: that is the route's to
- * fix, and the problem says so.
+ * whom the site credits instead. A page naming an author no visitor may read
+ * is not credited to anyone else: the problem says so.
  */
 const authorRead: DetailReader = async (facts, read) => {
   const named = await personRead(facts, read);
@@ -599,9 +594,15 @@ const DETAIL_READERS: Readonly<Record<StructuredDataDetail, DetailReader>> = {
   ratingCount: valueRead(countOf),
   currency: valueRead(currencyOf),
   availability: valueRead(availabilityOf),
-  location: valueRead(placeOf),
+  location: async (facts, read) =>
+    (await holdsUnnamed(facts.ctx, facts.input, read))
+      ? undefined
+      : placeOf(read.value),
   streetAddress: valueRead(postalAddressOf),
   openingHours: valueRead(openingHoursOf),
+  telephone: valueRead(telephoneOf),
+  geo: valueRead(geoOf),
+  businessType: valueRead(businessTypeOf),
   videoFile: (facts, read) => fileOf(read.value, facts.origin),
   itemType: valueRead(itemTypeOf),
   operatingSystem: valueRead(textOf),
@@ -618,10 +619,9 @@ const DETAIL_READERS: Readonly<Record<StructuredDataDetail, DetailReader>> = {
 };
 
 /**
- * Where a missing detail is fixed: the page's field to fill in, the route
- * where the page holds it in a relationship the route did not read, or the
- * mapping where no field holds it. The share image is the page's own, so it
- * is filled in on the page.
+ * Where a missing detail is fixed: the page's field to fill in, what keeps
+ * visitors from what it holds (`heldUnread`), or the mapping where no field
+ * holds it. The share image is the page's own, so it is filled in on the page.
  */
 async function fixFor(
   facts: PageFacts,
@@ -632,7 +632,7 @@ async function fixFor(
     return detail === "image" ? "content" : "mapping";
   const ownDate = await entryDateFix(facts, detail, read.field, read.value);
   if (ownDate !== undefined) return ownDate;
-  return (await heldUnread(facts.ctx, facts.input, read)) ? "route" : "content";
+  return (await heldUnread(facts.ctx, facts.input, detail, read)) ?? "content";
 }
 
 /**
@@ -909,6 +909,7 @@ const articleFields: SubjectFields = (details, page, links) => ({
 const SUBJECT_FIELDS: Partial<Record<StructuredDataTypeKey, SubjectFields>> = {
   article: articleFields,
   blogPosting: articleFields,
+  newsArticle: articleFields,
   techArticle: articleFields,
   product: (details, page) => ({
     name: page.subjectName,
@@ -966,13 +967,26 @@ const SUBJECT_FIELDS: Partial<Record<StructuredDataTypeKey, SubjectFields>> = {
       ...scaleOfRating(details),
     },
   }),
+  // Its kind of business, such as `AutoDealer`, is its type where given.
   localBusiness: (details, page) => ({
+    ...(details.businessType === undefined
+      ? {}
+      : { "@type": details.businessType }),
     name: page.subjectName,
     description: page.description,
     image: details.image,
     url: page.url,
     address: details.streetAddress,
-    openingHours: details.openingHours,
+    telephone: details.telephone,
+    geo: details.geo,
+    ...openingHoursProperties(details.openingHours),
+  }),
+  service: (details, page, links) => ({
+    name: page.subjectName,
+    description: page.description,
+    url: page.url,
+    image: details.image,
+    provider: ref(links.publisher),
   }),
 };
 
@@ -1547,6 +1561,21 @@ function decidedType(
   });
   const automatic = automaticType(document, hints, offered);
   return { ...chosenType({ document }, rule, offered, automatic), offered };
+}
+
+/**
+ * The type a page is described as and the fields its details are mapped to,
+ * asked before its head is worked out, so as a page search engines may list.
+ */
+export function mappedTypeOf(
+  input: PageMetadataInput,
+  rules: StructuredDataRules
+): { type: StructuredDataTypeKey; mapping: DetailMapping } {
+  const { key, document } = pageOf(input);
+  const rule = rules.types[key];
+  const hints = input.structuredDataHints ?? {};
+  const { type } = decidedType(document, hints, rule, {});
+  return { type, mapping: rule?.details?.[type] ?? {} };
 }
 
 /**

@@ -145,10 +145,20 @@ export async function assertPluginSchemaVersionsUsable(args: {
   /** Whether the ledger table exists, asked only when reading it fails. */
   ledgerExists: () => Promise<boolean>;
   production: boolean;
+  /**
+   * Whether this start applies the plugins' modules after this check, on a
+   * database it set up itself: a development start with its schema apply on,
+   * on a database that held no table when it began. No plugin can have
+   * applied a module before then, so every one reads as behind by
+   * construction, and the apply that follows brings each to its version.
+   * Nothing is said outside production; production judges as ever.
+   */
+  modulesApplyAfterThisCheck?: boolean;
   warn: (message: string) => void;
   /** See {@link assertSchemaVersionUsable}. */
   consentRefusal?: ConsentRefusal;
 }): Promise<void> {
+  if (!args.production && args.modulesApplyAfterThisCheck === true) return;
   let ledger: SchemaEventRow[] = [];
   try {
     ledger = await args.readLedger();

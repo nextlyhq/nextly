@@ -26,6 +26,9 @@ export const ROUTES = {
   // browser `nextly login` opens, and by the code `nextly login --device` shows.
   CLI_SIGN_IN: "/admin/cli-sign-in",
   CLI_SIGN_IN_CODE: "/admin/cli-sign-in/code",
+  // Where a person approves or refuses what an agent, or their own command
+  // line, asked to do on the site (experimental): the link a held run prints.
+  APPROVAL: "/admin/approvals/[id]",
 
   // Media routes
   MEDIA: "/admin/media",
@@ -67,9 +70,10 @@ export const ROUTES = {
   // page is registered here.
   BUILDER_SCHEMA_CHANGES: "/admin/builder/schema-changes",
 
-  // The Content overview: every collection and Single the reader may open, in
-  // two tables. The rail's Content item and the Content panel's title lead
-  // here; COLLECTIONS and SINGLES below show one table each.
+  // Content's own address: it sends the reader where a click on Content lands
+  // (the list, Single or View they last opened, or the panel's first item),
+  // or says there is nothing they can open. COLLECTIONS and SINGLES below
+  // lead to the same place.
   CONTENT: "/admin/content",
   // What waits for the reader's review across every collection and Single a workflow holds: the
   // Content panel's first link where a workflow holds any content.
@@ -78,8 +82,8 @@ export const ROUTES = {
   // ============================================================
   // Section landing pages.
   //
-  // /admin/collections and /admin/singles are the Content overview with
-  // one kind's table. Field groups have no content surface, so
+  // /admin/collections and /admin/singles lead where a click on Content
+  // lands, as /admin/content does. Field groups have no content surface, so
   // /admin/field-groups is a static redirect to /admin/builder/field-groups.
   // ============================================================
   COLLECTIONS: "/admin/collections",
@@ -189,6 +193,9 @@ export const ROUTES = {
   // Activity log: every row of the activity and security records the reader
   // may see, newest first, with its filters kept in the address.
   SETTINGS_ACTIVITY_LOG: "/admin/settings/activity-log",
+  // Plugin emails: the emails plugins may send the site's owners, each
+  // turned off or on by an owner. Owners only.
+  SETTINGS_PLUGIN_EMAILS: "/admin/settings/plugin-emails",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

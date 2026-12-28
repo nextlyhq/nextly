@@ -63,7 +63,8 @@ describe("the media picker's drop area", () => {
     expect(api.uploadMedia).toHaveBeenCalledWith(
       files[0],
       expect.any(Function),
-      "f1"
+      "f1",
+      undefined
     );
 
     for (let answered = 0; answered < 4; answered += 1) {

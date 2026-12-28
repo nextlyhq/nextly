@@ -1,3 +1,4 @@
+import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
@@ -1144,5 +1145,45 @@ describe("ctx.security.sealed on a context built without a plugin", () => {
     });
     expect(() => ctx.security.sealed.seal("sk-1", ["k"])).toThrow(refusal);
     expect(() => ctx.security.sealed.open("v2:x", ["k"])).toThrow(refusal);
+  });
+});
+
+/**
+ * `ctx.db.withTransactionBounds` is the same per-async-context scope as
+ * `withTransactionBounds` from `nextly`: two of a plugin's flows running at
+ * once, with different bounds, each open their transactions with their own.
+ */
+describe("ctx.db.withTransactionBounds", () => {
+  /** The bounds a transaction opening here would take, read as the adapter reads them. */
+  function boundsHere(): unknown {
+    const reader = (
+      DrizzleAdapter.prototype as unknown as {
+        transactionBounds(this: unknown): unknown;
+      }
+    ).transactionBounds;
+    return reader.call({ boundsScope: { getStore: () => undefined } });
+  }
+
+  it("keeps each overlapping flow's bounds to itself", async () => {
+    const { ctx } = makeCtx();
+    const turn = () => new Promise<void>(resolve => setTimeout(resolve, 5));
+    const flow = (bounds: { idleMs?: number; lockWaitMs?: number }) =>
+      ctx.db.withTransactionBounds(bounds, async () => {
+        const seen: unknown[] = [];
+        for (let step = 0; step < 3; step += 1) {
+          await turn();
+          seen.push(boundsHere());
+        }
+        return seen;
+      });
+    const [passes, optedOut] = await Promise.all([
+      flow({ idleMs: 5_000, lockWaitMs: 10_000 }),
+      flow({ idleMs: 0 }),
+    ]);
+    // Before services are registered, as during a start: only what each named.
+    expect(passes).toEqual(
+      Array(3).fill({ idleMs: 5_000, lockWaitMs: 10_000 })
+    );
+    expect(optedOut).toEqual(Array(3).fill({ idleMs: 0 }));
   });
 });

@@ -1,0 +1,24 @@
+---
+title: AI_SETUP_KEY_SHAPE
+description: "`nextly ai setup` was given a key with characters an environment file can't hold safely, or of a length no key has, so nothing was written."
+---
+
+## Cause
+
+`nextly ai setup` was given a key with characters an environment file can't hold safely, or of a length no key has, so nothing was written.
+
+A key is written as one line, `NAME=value`, which Next.js reads with variable expansion. A space, a quote, a `#`, a `$` or a line break would change what is read, so a key holding one is refused. Every provider's keys are letters, digits and `._~+/=:-`, between 8 and 1,000 characters.
+
+## Fix
+
+- Copy the key again from the provider's dashboard, with nothing before or after it.
+- Run `nextly ai setup` again.
+
+## Example
+
+```text
+✗ The key given for OPENAI_API_KEY has characters an environment file can't hold safely, or a length no key has, so nothing was written.
+  Why:  A key is written as one line, `NAME=value`, which Next.js reads with variable expansion: a space, a quote, a `#`, a `$` or a line break would change what is read. Every provider's keys are letters, digits and `._~+/=:-`.
+  Next: Copy the key again from the provider's dashboard, with nothing before or after it, and run `nextly ai setup` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-shape  (AI_SETUP_KEY_SHAPE)
+```

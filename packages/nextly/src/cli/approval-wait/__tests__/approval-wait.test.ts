@@ -6,6 +6,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
+import { API_KEYS_OPERATIONS } from "../../../operations/core/api-keys";
 import type { SiteFetch } from "../../commands/login-site";
 import type { ReachedSite } from "../../door-client/site-run";
 import type { ApprovalState } from "../../render/json-document";
@@ -15,6 +16,7 @@ import {
   followApproval,
   followsHeldRun,
   heldLines,
+  operationItemText,
   qrLines,
   type FollowFacts,
 } from "../index";
@@ -513,5 +515,71 @@ describe("reading a request the site describes at length", () => {
     const read = await approvalOnSite(site, "ncc_token", "req-1", fetch);
 
     expect(read.summary).toBe(long.slice(0, 500));
+  });
+});
+
+/**
+ * A followed request for an API key, ended ran: the follow says, in the operation's own words,
+ * which key was made and who holds it, and never anything that is the key. What separates this
+ * from a plausible broken follow: the result read through the operation's output, which keeps only
+ * its declared fields, so a field the site sent beyond them (a key, should one ever be stored) is
+ * never printed; and the fixed line where the command line has no words of its own (the control).
+ */
+describe("following a request for an API key", () => {
+  const request = API_KEYS_OPERATIONS.find(op => op.id === "api-keys.request");
+  if (request === undefined) throw new Error("api-keys.request is not listed");
+  const SECRET = "nx_live_abcdefgh_ThisIsTheSecretPartOfTheKey000000000";
+  const ran = view("ran", {
+    result: [
+      {
+        operation: request.id,
+        status: "done",
+        exitCode: 0,
+        result: {
+          id: "key-1",
+          prefix: "nx_ab12",
+          name: "Deploy bot",
+          holder: "Sara Malik",
+          key: SECRET,
+        },
+      },
+    ],
+  });
+
+  it("says which key was made and who holds it, and never the key", async () => {
+    const lines: string[] = [];
+    const { fetch } = siteAnswering([ran]);
+    const followed = await followHeldRun(site, HELD, [], {
+      fetch,
+      write: line => lines.push(line),
+      open: () => Promise.resolve(false),
+      qr: () => Promise.resolve([]),
+      pause: noPause,
+      signal: new AbortController().signal,
+      itemText: operationItemText(request),
+    });
+
+    expect(followed).toEqual({ exitCode: 0, state: "ran", errors: [] });
+    expect(lines.slice(-2)).toEqual([
+      "Approved, and it ran.",
+      "API key 'Deploy bot' (prefix nx_ab12) was made. Sara Malik holds it and will add it where the agent runs.",
+    ]);
+    expect(lines.join("\n")).not.toContain(SECRET);
+    expect(JSON.stringify(followed)).not.toContain(SECRET);
+  });
+
+  it("prints the fixed line alone where it has no words for the operation (control)", async () => {
+    const lines: string[] = [];
+    const { fetch } = siteAnswering([ran]);
+    await followHeldRun(site, HELD, [], {
+      fetch,
+      write: line => lines.push(line),
+      open: () => Promise.resolve(false),
+      qr: () => Promise.resolve([]),
+      pause: noPause,
+      signal: new AbortController().signal,
+    });
+
+    expect(lines.at(-1)).toBe("Approved, and it ran.");
   });
 });

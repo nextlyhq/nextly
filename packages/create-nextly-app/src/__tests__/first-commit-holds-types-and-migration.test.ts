@@ -136,6 +136,8 @@ describe.skipIf(!NEXTLY_BUILT && !process.env.CI)(
         ]);
         const types = await readFile(path.join(project, TYPES_FILE), "utf-8");
         expect(types).toContain("export interface Posts");
+        // A schema with a collection has types to show: no word of minimal ones.
+        expect(said()).not.toContain("minimal for now");
         const migrations = (
           await readdir(path.join(project, MIGRATIONS))
         ).filter(file => file.endsWith(".sql"));
@@ -165,6 +167,10 @@ describe.skipIf(!NEXTLY_BUILT && !process.env.CI)(
         "pnpm exec nextly generate:types",
         "pnpm exec nextly migrate:create initial",
       ]);
+      // Its schema is empty, so the closing message says why the types are
+      // minimal and how they fill in.
+      expect(said()).toContain("Your generated types are minimal for now");
+      expect(said()).toContain("pnpm exec nextly generate:types");
       expect(migrateCheck(project)).toBe(0);
       expect(git(["rev-list", "--count", "HEAD"], project)).toBe("1");
       expect(

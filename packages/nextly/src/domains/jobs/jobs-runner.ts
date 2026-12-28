@@ -76,6 +76,12 @@ export interface RunJobsPassOptions {
  * being a duplicate the moment the row goes terminal: `finalize` clears
  * `dedupe_key` for precisely this reason, so the next trigger queues a fresh
  * sweep instead of finding the key held forever by a job that has been and gone.
+ *
+ * A sweep that runs out of attempts does NOT go terminal: it becomes Stuck,
+ * stays `pending` and keeps the key, so every later pass finds it and queues
+ * nothing, and it is tried on its slow schedule until it works. Before, the
+ * key was released on the last failure and each pass queued a fresh sweep
+ * with a fresh budget, which failed and alerted again every few passes.
  */
 export function sweepDedupeKey(slug: string): string {
   return `${SWEEP_KEY_PREFIX}${slug}`;
@@ -190,6 +196,7 @@ export function runJobNow(
     confirmStart: (id, runnerId, now, leaseMs) =>
       repository.confirmStart(id, runnerId, now, leaseMs),
     cancelBeforeStart: input => repository.cancelBeforeStart(input),
+    forgetReport: input => repository.forgetReport(input),
   };
   return runJobs(passDeps(adapter, registry, store, options));
 }
@@ -201,6 +208,15 @@ export function runJobNow(
  * then runs it through {@link runJobNow}. When another runner is already
  * running it, `claimed` is 0 and nothing ran here; that runner, or the next
  * pass, does the work.
+ *
+ * A row that is not due is not run either: one waiting out a retry's back-off,
+ * and a Stuck one waiting for its next slow try. Callers kick a sweep after
+ * their own writes (page-builder's bindings report does, up to once a second
+ * per process), so running a Stuck sweep on each kick would turn its hourly
+ * try into a retry storm against whatever is broken. So a kick finds the
+ * Stuck row by its key, queues nothing, runs nothing, and leaves its Stuck
+ * mark and its record of what was reported as they were; the next slow try,
+ * or a person's "Retry now", runs it.
  */
 export async function runSweepNow(
   adapter: JobsPassDatabase,

@@ -1,0 +1,120 @@
+---
+title: Transactions and their time limits
+description: Every save Nextly runs through REST, the admin, plugin routes and the Direct API is held to two time limits on PostgreSQL. What they are, how to change them, and how to lift them around work that keeps a transaction open on purpose.
+---
+
+A save runs inside a database transaction and takes its content's locks there. Every later save of the same content waits for them. When the process doing a save stops part way, for example a serverless instance paused after its response, its transaction stays open and keeps those locks, and the saves behind it wait until its connection ends.
+
+So Nextly holds every transaction it opens through REST, the admin, plugin routes and the Direct API to two limits, which the database enforces. That covers every way such work opens one: a save, a core service or repository, and a plugin's `ctx.db` and `ctx.db.raw` handles alike.
+
+| Limit        | Default | What happens past it                                                                                                                                                                                                                   |
+| ------------ | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idleMs`     | 30 s    | The database ends a transaction that no statement has run on for this long, and rolls it back. The save answers `503`: "This save took too long and was cancelled. Nothing was saved. Try again." Only time between statements counts. |
+| `lockWaitMs` | 40 s    | A statement waiting for another transaction's lock gives up. The save answers `DATABASE_BUSY` with a retry hint.                                                                                                                       |
+
+A slow save that keeps sending statements is never cut, and a script that runs for an hour is not cut either: each limit applies to one transaction, not to the code calling Nextly.
+
+- **PostgreSQL** enforces both, per transaction, through a connection pooler too.
+- **MySQL** enforces the lock wait, in whole seconds. It has no limit for an idle open transaction; set the server's or the role's `wait_timeout` to end a stopped one.
+- **SQLite** has neither.
+
+The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and are not held to these limits.
+
+<Callout type="info">
+  The limits are new in this release. A save of yours that waits on something
+  slow inside its transaction for over 30 seconds, such as an in-transaction
+  hook that calls another service, is now ended where it used to finish. Lift
+  the idle limit around that work, as below, or change the default.
+</Callout>
+
+## Change the defaults
+
+Set `db.transactionBounds` in `nextly.config.ts`. Values are whole milliseconds, from `0` to `2147483647`, and `0` turns a limit off; on PostgreSQL that also lifts a timeout set on the database role. A value outside that range fails Nextly's start, naming the setting. See [`db.transactionBounds`](/docs/configuration/nextly-config#dbtransactionbounds).
+
+```ts title="nextly.config.ts"
+import { defineConfig } from "nextly/config";
+
+export default defineConfig({
+  db: {
+    transactionBounds: { idleMs: 60_000, lockWaitMs: 90_000 },
+  },
+  // ...
+});
+```
+
+Keep `lockWaitMs` longer than `idleMs`. Then a save queued behind a stopped one goes through once the database ends that one, instead of failing first.
+
+## Lift or change them around your own work
+
+`withTransactionBounds(bounds, work)` runs `work` with every transaction it opens held to `bounds` instead of the site's values: a Direct API call, a service it reaches, the hooks the save runs.
+
+- Name only what changes. A limit you leave out keeps the site's value.
+- `0` turns a limit off for that work. On PostgreSQL that also lifts a timeout set on the database role. On MySQL, `lockWaitMs: 0` leaves the connection's own setting.
+- Called inside a transaction that is already open, such as from an in-transaction hook, it holds that transaction to what you name from then until it ends. That holds for a tighter bound too: named inside a save's transaction, even by work the save starts without waiting for it, it applies to that save for the rest of it.
+- What you name wins over the site's values and over the request's. A call inside another `withTransactionBounds` replaces only what it names.
+
+Both forms below use the same function. It is experimental.
+
+### Per call
+
+Wrap the one call whose transaction is meant to stay open:
+
+```ts
+import { getNextly, withTransactionBounds } from "nextly";
+
+import config from "../../nextly.config";
+
+export async function markPaid(id: string) {
+  const nextly = await getNextly({ config });
+
+  // This order's in-transaction hook waits on the payment service.
+  await withTransactionBounds({ idleMs: 0 }, () =>
+    nextly.update({ collection: "orders", id, data: { status: "paid" } })
+  );
+}
+```
+
+### Per entry
+
+Wrap the body of a job handler, a script or a start-up task, and every transaction it opens takes the bounds:
+
+```ts title="src/jobs/import-catalogue.ts"
+import { defineJob, getNextly, withTransactionBounds } from "nextly";
+
+import config from "../../nextly.config";
+
+export const importCatalogue = defineJob({
+  slug: "import-catalogue",
+  handler: () =>
+    withTransactionBounds({ idleMs: 0, lockWaitMs: 120_000 }, async () => {
+      const nextly = await getNextly({ config });
+      // Every save here may sit idle between statements, and may wait up to
+      // two minutes for a lock.
+      // ...
+    }),
+});
+```
+
+### In a plugin
+
+A plugin uses `ctx.db.withTransactionBounds`, typed in `@nextlyhq/plugin-sdk` (`PluginDatabase`, `PluginTransactionBounds`). It is the same scope, run on the plugin's database:
+
+```ts
+await ctx.db.withTransactionBounds({ idleMs: 0 }, () =>
+  ctx.services.collections.withTransaction(async tx => {
+    // ...
+  })
+);
+```
+
+An in-transaction hook that waits on a slow service opts its save's transaction out from inside the hook:
+
+```ts
+ctx.hooks.onInTransaction("orders", async write => {
+  await ctx.db.withTransactionBounds({ idleMs: 0 }, async () => {
+    await paymentService.confirm(write.data);
+  });
+});
+```
+
+It also tightens the limits for work a request starts and does not await, which a serverless platform may freeze once the response is sent: for example `{ lockWaitMs: 2_000, idleMs: 5_000 }`. Expect such work to fail now and then, and try it again later.

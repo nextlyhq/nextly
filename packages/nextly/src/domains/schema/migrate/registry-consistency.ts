@@ -411,7 +411,7 @@ async function withRowsBehindSnapshot(
 /**
  * The migrations a command compares the registry rows with
  * (`findRegistryDisagreements`'s `migrations`): the app's folder, and the
- * ledger's answer to whether each is applied, asked once per file. None
+ * ledger's answer to whether each is applied, from one read of it. None
  * where a live sync keeps the rows in step with the code as it is edited
  * (`next dev`): there a row differs from the newest applied migration by
  * design until the next `migrate:create`, and `nextly migrate` leaves it.
@@ -422,18 +422,14 @@ export function migrationsToCompare(
   dir: string
 ): { dir: string; isApplied: IsAppliedFn } | undefined {
   if (configWatchAllowed()) return undefined;
-  const events = new SchemaEventsRepository(adapter.getDrizzle(), dialect);
-  const answers = new Map<string, Promise<boolean>>();
+  // One read of the ledger answers every file asked about (`appliedFileReader`), and keeps
+  // answering from it, as the comparison records nothing in the ledger.
   return {
     dir,
-    isApplied: filename => {
-      let answer = answers.get(filename);
-      if (answer === undefined) {
-        answer = events.isFileApplied(filename);
-        answers.set(filename, answer);
-      }
-      return answer;
-    },
+    isApplied: new SchemaEventsRepository(
+      adapter.getDrizzle(),
+      dialect
+    ).appliedFileReader(),
   };
 }
 

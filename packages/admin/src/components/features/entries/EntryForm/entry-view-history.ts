@@ -63,8 +63,11 @@ export interface EntryViewHistoryFacts {
   mayEdit: boolean;
   /** The collection was removed from code: its writes are refused. */
   writesRefused: boolean;
-  /** The form expects the next copy read to be the author's own change. */
-  expectOwnChange: () => void;
+  /**
+   * The form expects the copy at the version the change made to be the
+   * author's own.
+   */
+  expectOwnChange: (made: string) => void;
   /** The entry as last read, whose version (`_rev`) a restore waits for. */
   entry: Readonly<Record<string, unknown>> | null | undefined;
 }
@@ -77,10 +80,15 @@ export function useEntryViewHistory(
   const slug = collection.name;
   // The restored draft is read back as the author's own: their form takes it
   // in, rather than saying someone else changed the entry.
-  const takeOwnChange = useCallback(async () => {
-    expectOwnChange();
-    await refreshAfterEntryChange(queryClient, slug, entryId);
-  }, [expectOwnChange, queryClient, slug, entryId]);
+  const takeOwnChange = useCallback(
+    async (made?: string) => {
+      // Only by the version it made: with none answered, the copy read back
+      // is judged as anyone's, and a save over it is refused, not guessed.
+      if (made !== undefined) expectOwnChange(made);
+      await refreshAfterEntryChange(queryClient, slug, entryId);
+    },
+    [expectOwnChange, queryClient, slug, entryId]
+  );
   const scope = useMemo(
     () =>
       entryId === "" ? null : { kind: "collection" as const, slug, entryId },
@@ -110,6 +118,8 @@ export interface SingleViewHistoryFacts {
   mayEdit: boolean;
   /** The Single was removed from code: its writes are refused. */
   writesRefused: boolean;
+  /** The form expects the copy at the version the change made to be its own. */
+  expectOwnChange: (made: string) => void;
   /** The Single's document as last read, whose version (`_rev`) a restore waits for. */
   document: Readonly<Record<string, unknown>> | null | undefined;
 }
@@ -118,17 +128,20 @@ export interface SingleViewHistoryFacts {
  * A Single's history as its document view places it. A Single has one
  * document, addressed by its slug, so the history is read at the Single's own
  * address; the restored draft is read back as the Single's update reads it,
- * and the form takes in the new version as it takes any other.
+ * as the author's own change.
  */
 export function useSingleViewHistory(
   facts: SingleViewHistoryFacts
 ): DocumentViewHistoryInput {
   const queryClient = useQueryClient();
-  const { single, documentId } = facts;
+  const { single, documentId, expectOwnChange } = facts;
   const slug = single.slug;
   const takeOwnChange = useCallback(
-    () => refreshAfterSingleDocumentChange(queryClient, slug),
-    [queryClient, slug]
+    (made?: string) => {
+      if (made !== undefined) expectOwnChange(made);
+      return refreshAfterSingleDocumentChange(queryClient, slug);
+    },
+    [expectOwnChange, queryClient, slug]
   );
   const scope = useMemo(
     () =>
@@ -151,7 +164,7 @@ export function useSingleViewHistory(
 function viewHistory(
   scope: VersionScope | null,
   slug: string,
-  takeOwnChange: () => Promise<void>,
+  takeOwnChange: (made?: string) => Promise<void>,
   facts: ViewHistoryFacts
 ): DocumentViewHistoryInput {
   const { schema } = facts;

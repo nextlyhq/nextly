@@ -30,6 +30,9 @@ import {
   pluginAddAccessDiffers,
   pluginAddConsentNameDiffers,
 } from "../../errors/areas/plugins";
+import { CliError } from "../../errors/cli-error";
+import { forTerminal } from "../../errors/messages";
+import { onCliErrorReported } from "../../errors/report";
 
 import {
   accessDifferences,
@@ -106,12 +109,51 @@ export class HealthCheckFailed extends Error {
  * A step's code that ended the process (`process.exit`), as the commands the
  * steps reuse do on a failure. Caught as the step's failure, so the way back
  * still runs; the run then ends with the same code.
+ *
+ * `reported` is the error that code printed before it exited (a reused command
+ * prints its error and exits, so the exit alone says nothing of why): the
+ * run's own summary and its `--json` document name it, not only the code.
  */
 class StepEndedRun extends Error {
-  constructor(readonly code: number) {
-    super(`It ended with exit code ${code}, after the error printed above.`);
+  constructor(
+    readonly code: number,
+    readonly reported?: CliError
+  ) {
+    super(
+      reported === undefined
+        ? `It ended with exit code ${code}.`
+        : `${reported.what} ${reported.why}`
+    );
     this.name = "StepEndedRun";
   }
+}
+
+/**
+ * The errors a step printed and that became its failure, as `failureOf` redacted them: the
+ * command prints each once, where the step printed it, and not again when the run ends on it.
+ */
+const printedByStep = new WeakSet<CliError>();
+
+/** Whether `error` is one a step already printed, which the run ends on without printing again. */
+export function wasPrintedByStep(error: unknown): boolean {
+  return error instanceof CliError && printedByStep.has(error);
+}
+
+/**
+ * `error` with its words as a terminal may show them (`forTerminal`): the run's summary and its
+ * `--json` document repeat them, and a reused command's error can quote a database address or a
+ * path from the configuration it read.
+ */
+function redacted(error: CliError): CliError {
+  return new CliError(
+    error.code,
+    {
+      what: forTerminal(error.what),
+      why: forTerminal(error.why),
+      next: forTerminal(error.next),
+    },
+    error
+  );
 }
 
 /** The exit code of an interrupt: 128 + SIGINT. */
@@ -149,6 +191,11 @@ function holdRun(): ApplyGuard {
   let stopped = false;
   let endStep: ((error: Error) => void) | undefined;
   let stopsAtOnce = false;
+  // The error the step under way printed last, which an exit after it ends the step with.
+  let reported: CliError | undefined;
+  const stopListening = onCliErrorReported(error => {
+    reported = error;
+  });
   const onSignal = (): void => {
     stopped = true;
     if (stopsAtOnce) endStep?.(new ApplyStopped());
@@ -170,7 +217,10 @@ function holdRun(): ApplyGuard {
     });
   };
   process.exit = (code?: string | number | null): never => {
-    const ended = new StepEndedRun(Number(code ?? process.exitCode ?? 0));
+    const ended = new StepEndedRun(
+      Number(code ?? process.exitCode ?? 0),
+      reported
+    );
     endStep?.(ended);
     throw ended;
   };
@@ -184,6 +234,9 @@ function holdRun(): ApplyGuard {
         endStep = reject;
       });
       stopsAtOnce = atOnce;
+      // Each step starts with nothing printed: an error a step before it
+      // printed is not this one's.
+      reported = undefined;
       try {
         return await Promise.race([work(), ended]);
       } finally {
@@ -193,9 +246,15 @@ function holdRun(): ApplyGuard {
     },
     release() {
       for (const signal of STOP_SIGNALS) process.off(signal, onSignal);
+      stopListening();
       putBack();
     },
   };
+}
+
+/** A failure's reason, with what the person does when `node_modules` could not be installed again. */
+export function reinstallFailedReason(reason: string): string {
+  return `${reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`;
 }
 
 /** A failure's reason, in words. */
@@ -259,11 +318,22 @@ function failureOf(
     };
   }
   const ended = error instanceof StepEndedRun && error.code !== 0;
+  // A reused command that printed its error and exited fails the step with that error.
+  const reported =
+    error instanceof StepEndedRun && error.reported !== undefined
+      ? redacted(error.reported)
+      : undefined;
+  if (reported !== undefined) printedByStep.add(reported);
   return {
     step,
-    reason: reasonOf(error),
+    // With its code, so a reader of the result alone can look it up.
+    reason: forTerminal(
+      reported === undefined
+        ? reasonOf(error)
+        : `${reasonOf(reported)} (${reported.code})`
+    ),
     exitCode: ended ? error.code : 1,
-    error,
+    error: reported ?? error,
   };
 }
 
@@ -379,7 +449,7 @@ async function finish(
       failedStep: failure.step,
       reason:
         reinstall === "failed"
-          ? `${failure.reason} node_modules could not be installed again from the restored lockfile: run your package manager's install.`
+          ? reinstallFailedReason(failure.reason)
           : failure.reason,
       packages: [],
       health,

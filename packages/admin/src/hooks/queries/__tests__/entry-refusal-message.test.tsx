@@ -1,6 +1,6 @@
 /**
  * A refused write is reported in the server's own words, on each of the three
- * entry write hooks.
+ * entry write hooks, and one the server never answered in the admin's.
  *
  * The server's refusal already says what was refused, in the site's words
  * ("You can't delete this post."). A toast that puts its own words in front of
@@ -49,6 +49,7 @@ vi.mock("@admin/components/ui/toaster", () => ({
   },
 }));
 
+import { SERVER_UNREACHED } from "@admin/lib/api/no-answer";
 import { parseApiError } from "@admin/lib/api/parseApiError";
 
 import { useCreateEntry } from "../useCreateEntry";
@@ -120,5 +121,20 @@ describe.each(HOOKS)("$name, refused", ({ spy, use, invoke, message }) => {
 
     await waitFor(() => expect(errorSpy).toHaveBeenCalledOnce());
     expect(errorSpy.mock.calls[0]?.[0]).toBe(message);
+  });
+
+  it("says the server couldn't be reached, not the browser's own words", async () => {
+    spy.mockRejectedValue(new TypeError("Failed to fetch"));
+    const client = new QueryClient({
+      defaultOptions: { mutations: { retry: false } },
+    });
+
+    const { result } = renderHook(() => use(), {
+      wrapper: makeWrapper(client),
+    });
+    await expect(invoke(result.current)).rejects.toThrow();
+
+    await waitFor(() => expect(errorSpy).toHaveBeenCalledOnce());
+    expect(errorSpy.mock.calls[0]?.[0]).toBe(SERVER_UNREACHED);
   });
 });

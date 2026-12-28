@@ -39,6 +39,7 @@ import { STARTER_DESIGN_VALUES } from "../site-style-starter";
 import { SITE_STYLE_SLUG } from "../site-style-storage";
 
 import { grant, person, sessionOf } from "./transfer-harness";
+import { keyScope } from "./key-scope";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -571,7 +572,7 @@ describe.each(getConfiguredTestDialects())(
             collectionName: "pages",
             entryId: id,
             userId: owner,
-            authenticatedScope: { actorType: "apiKey", permissions },
+            authenticatedScope: keyScope(permissions),
           },
           { content: page(text("t1"), text("t2", "")), _overwrite: true }
         );

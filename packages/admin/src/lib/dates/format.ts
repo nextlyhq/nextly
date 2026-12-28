@@ -161,7 +161,13 @@ function buildConfiguredTimeString(
   }).format(date);
 }
 
-function parseDateInput(value: string | number | Date): Date | null {
+/**
+ * A stored time as a `Date`, or null: a time without a zone (ISO, or the
+ * `YYYY-MM-DD HH:MM:SS` a MySQL column returns) is read as UTC, as the
+ * server writes it. Exported so a list that writes a time and groups it by
+ * day reads both from the same instant.
+ */
+export function parseDateInput(value: string | number | Date): Date | null {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value;
   }
@@ -207,6 +213,46 @@ export function getGlobalDateTimeConfig(): GlobalDateTimeConfig {
   return activeConfig;
 }
 
+/**
+ * The zone the admin shows a time in: `explicit` where the platform can
+ * format in it, else the settings' zone, else the browser's. The one answer
+ * every formatter here asks, so a time and the day it is grouped under are
+ * read in the same zone.
+ */
+export function displayTimezone(explicit?: string): string | undefined {
+  if (isValidTimezone(explicit)) return explicit;
+  if (isValidTimezone(activeConfig.timezone)) return activeConfig.timezone;
+  return resolveLocalTimezone();
+}
+
+/**
+ * The calendar day `value` falls on in the admin's display zone
+ * ({@link displayTimezone}), as `YYYY-MM-DD`, or null for a value that is not
+ * a time. What a list grouped by day keys its days by, so an entry shown at
+ * 7:55 PM on the 23rd is grouped under the 23rd whatever zone the browser
+ * runs in.
+ */
+export function displayCalendarDay(
+  value: string | number | Date
+): string | null {
+  const parsed = parseDateInput(value);
+  if (!parsed) return null;
+  // Numeric parts in a fixed locale, so the key is the same digits whatever
+  // the admin's own locale writes them as.
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: displayTimezone(),
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(parsed);
+  const part = (type: Intl.DateTimeFormatPartTypes) =>
+    parts.find(p => p.type === type)?.value;
+  const year = part("year");
+  const month = part("month");
+  const day = part("day");
+  return year && month && day ? `${year}-${month}-${day}` : null;
+}
+
 export function formatGlobalDateTime(
   value: string | number | Date | null | undefined,
   options: GlobalFormatDateOptions = {},
@@ -222,11 +268,9 @@ export function formatGlobalDateTime(
 
   const { locale: localeFromOptions, ...intlOptions } = options;
   const locale = localeFromOptions ?? activeConfig.locale ?? "en-US";
-  const explicitTimezone = isValidTimezone(intlOptions.timeZone)
-    ? intlOptions.timeZone
-    : undefined;
-  const timezone =
-    explicitTimezone ?? configuredTimezone ?? resolveLocalTimezone();
+  // Explicit, then the settings' zone, then the browser's: the same answer
+  // the History panel groups its days by.
+  const timezone = displayTimezone(intlOptions.timeZone);
 
   const hasDate = hasAnyOptions(intlOptions, DATE_OPTION_KEYS);
   const hasTime = hasAnyOptions(intlOptions, TIME_OPTION_KEYS);

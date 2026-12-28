@@ -44,7 +44,7 @@ describe("parseUiSchema", () => {
     // The builder's upload editor deliberately collects no relationTo (the
     // runtime always targets the media library), so the manifest must
     // accept the builder's default output or every builder upload field
-    // fails the mirror write while the DB apply succeeds.
+    // fails its save.
     const r = parseUiSchema({
       collections: [
         { slug: "pages", fields: [{ name: "hero", type: "upload" }] },

@@ -3,11 +3,10 @@
  *
  * Every writer of collection/single/component field definitions — the
  * dispatcher preview/apply methods and the standalone schema routes —
- * validates with the SAME rules that gate the `ui-schema.json` mirror
- * (`uiSchemaFieldSchema`). One validator for both writers is what keeps
- * the DB and the committed manifest from ever disagreeing about what a
- * legal field is: a payload that applied to the DB but failed the mirror
- * write would silently diverge the git-facing schema from the database.
+ * validates with the SAME rules that gate `ui-schema.json`
+ * (`uiSchemaFieldSchema`). One validator for both is what keeps the DB and
+ * the committed manifest from ever disagreeing about what a legal field is:
+ * a payload the DB took and the file refuses would fail a save half way.
  *
  * Validation-only by design: the original payload is persisted, not the
  * parsed copy, so builder-specific passthrough keys survive untouched. That is
@@ -50,7 +49,7 @@ const fieldsArraySchema = z.array(uiSchemaFieldSchema);
  * check a field with the options already removed and store the ones it never
  * saw.
  *
- * Exported for the writers that do NOT mirror into `ui-schema.json`: the direct
+ * Exported for the writers that do NOT ask the rules of `ui-schema.json`: the direct
  * create/update dispatcher handlers persist to the registry and run DDL, and
  * each already enforces its own field-name and shape rules. Those rules are not
  * the manifest's — the config validator accepts camelCase names the manifest

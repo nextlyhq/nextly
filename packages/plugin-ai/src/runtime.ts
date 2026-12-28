@@ -79,7 +79,11 @@ export interface AIRuntime {
    */
   call<T>(
     role: AIModelRole,
-    call: (target: RoleTarget) => Promise<T>
+    call: (target: RoleTarget) => Promise<T>,
+    // The role as already resolved, where the caller checked something
+    // against it (a budget): the model checked is then the one asked, though
+    // the role was saved again since. Resolved afresh when not given.
+    resolved?: ResolvedRole
   ): Promise<Answered<T>>;
   /** The runner in use. */
   readonly runner: AIRunner;
@@ -182,8 +186,8 @@ export function createAIRuntime(
       return resolved;
     },
     target: async role => build(role, await runtime.role(role)),
-    call: async (role, call) => {
-      const resolved = await runtime.role(role);
+    call: async (role, call, given) => {
+      const resolved = given ?? (await runtime.role(role));
       return withFallback(
         resolved,
         async target => call(await build(role, target)),

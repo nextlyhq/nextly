@@ -1,9 +1,13 @@
 /**
- * The package's migration, applied by the command a deployment runs:
- * `nextly migrate` in a scratch project that configures the package, on a
- * SQLite file. A development start creates a plugin's tables from its
- * definition instead, so the start-up suite shows the tables, not the
- * migration; this shows the migration.
+ * The package's migration, applied by the commands a deployment runs, in the
+ * order the install guide gives them: `nextly migrate:create` in a scratch
+ * project that configures the package, which writes the app's migration for
+ * the collection the package contributes (its instructions), then `nextly
+ * migrate`, which applies it and the package's own modules, on a SQLite file.
+ * `migrate` alone refuses while the configuration holds a collection no
+ * migration records, and changes nothing. A development start creates a
+ * plugin's tables from its definition instead, so the start-up suite shows
+ * the tables, not the migration; this shows the migration.
  *
  * SQLite only: the command and the reads after it must reach the same
  * database, and a file is the one this test can make and remove without a
@@ -55,13 +59,25 @@ describe("the AI package's migration, by nextly migrate", () => {
       delete environment["DB_DIALECT"];
       delete environment["NEXTLY_AI"];
 
-      const { stdout } = await run(
-        join(packageRoot, "node_modules/.bin/nextly"),
-        ["migrate"],
-        { cwd: scratch, env: environment, timeout: 120_000 }
+      const nextly = (...args: string[]) =>
+        run(join(packageRoot, "node_modules/.bin/nextly"), args, {
+          cwd: scratch,
+          env: environment,
+          timeout: 120_000,
+        });
+      // The app's migration first, which holds the instructions collection's
+      // table (`instructions/migration.integration.test.ts` shows its table).
+      const created = await nextly(
+        "migrate:create",
+        "--name",
+        "initial",
+        "--non-interactive"
       );
-      // One module for the first tables, one for the keys table.
-      expect(stdout).toContain("Plugin migrations: 2 applied");
+      expect(created.stdout).toContain("Created migration");
+      const { stdout } = await nextly("migrate");
+      // One module for the first tables, one for the keys table, one for
+      // the spend counters.
+      expect(stdout).toContain("Plugin migrations: 3 applied");
 
       // Read the file the command wrote, through an adapter of this test's own.
       const adapter = createSqliteAdapter({ url: database });

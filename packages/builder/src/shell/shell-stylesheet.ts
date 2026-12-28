@@ -38,9 +38,15 @@ const OWN_STYLESHEET_TOKEN = "--nx-builder-surface";
  * panels and the Inspector are the panel surface around the canvas's grey
  * well, divided from it by the resize handle's single line. One class, so the
  * two sides cannot drift apart.
+ *
+ * Positioned, so what a row hides for screen readers alone (an absolute 1px
+ * box) is placed in the panel and scrolls with its row. Placed in the editor's
+ * frame instead, it made the frame as tall as the whole list, and scrolling a
+ * row into view moved the top bar off the screen with nothing to bring it
+ * back.
  */
 export const SIDE_PANEL_CLASS =
-  "bg-[color:var(--nx-builder-panel)] h-full overflow-auto";
+  "bg-[color:var(--nx-builder-panel)] relative h-full overflow-auto";
 
 /**
  * The resize handles between a side panel and the canvas: their 1px line in

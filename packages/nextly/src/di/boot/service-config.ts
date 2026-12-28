@@ -167,6 +167,12 @@ export interface NextlyServiceConfig {
      * than from any environment variable.
      */
     postgres?: { schema?: string };
+    /**
+     * Forwarded with the whole block: what every transaction opened through
+     * REST, the admin, plugin routes and the Direct API is held to
+     * (`database/transaction-bounds`).
+     */
+    transactionBounds?: { idleMs?: number; lockWaitMs?: number };
   };
 
   /**
@@ -448,6 +454,13 @@ export interface RegisterServicesOptions {
    * @experimental
    */
   mode?: RegistrationMode;
+  /**
+   * Started only to run plugin hooks (`StartPurpose`), by a command that tears the site down
+   * as soon as they return. Left out, the start is for serving, or for `next build` inside one.
+   *
+   * @experimental
+   */
+  forPluginHooks?: boolean;
   /**
    * Whether the plugins' `onReady` waits for the development start's schema
    * apply (`runBootTimeApplyIfDev`), which the caller runs right after this

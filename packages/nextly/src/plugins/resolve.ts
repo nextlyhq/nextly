@@ -65,6 +65,10 @@ import { validatePluginNames } from "./validate-names";
 import { collectPluginNoticeKinds } from "./validate-notice-kinds";
 import { validatePluginSlugs } from "./validate-slugs";
 import { validatePluginStartupReads } from "./validate-startup-reads";
+import {
+  collectSuperAdminEmails,
+  publishSuperAdminEmails,
+} from "./validate-super-admin-emails";
 import { validatePluginVersions } from "./validate-versions";
 
 export interface ResolvePluginsOptions {
@@ -242,6 +246,11 @@ export function assertPluginManifests(plugins: PluginDefinition[]): void {
   // fail each record call long after. What passes is the only way a plugin's
   // kind becomes known: there is no other door.
   publishPluginNoticeKinds(collectPluginNoticeKinds(plugins));
+  // Emails to the site's owners, checked and kept as Inbox kinds are: an
+  // event of the wrong shape, declared twice, without its words, with a
+  // `perDay` out of bounds or one too many would otherwise boot and fail each
+  // send long after. What passes is all `ctx.notify` sends by.
+  publishSuperAdminEmails(collectSuperAdminEmails(plugins));
   // Admin places, checked as hook points are: a place in another plugin's
   // namespace or core's, or one declared twice, would otherwise surface as a
   // contribution rendered in the wrong place or nowhere. Last, so two plugins

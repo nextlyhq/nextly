@@ -34,7 +34,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 import {
   type AuthSession,
@@ -249,6 +249,77 @@ export function onAnswerDrawn(listener: () => void): () => void {
 }
 
 /**
+ * How many changes each page has sent whose answer, or the read after a
+ * refusal, is still on its way: per query cache, as the drawn answer is, and
+ * per device-memory session the change was made in.
+ *
+ * 🔴 Counted by session, so a session that ends while a change is on its way
+ * leaves nothing awaited for the next: that change's answer is about someone
+ * who has left and is never drawn, and the person signed in next would
+ * otherwise wait on it, for good where it never comes.
+ */
+const changesOnTheirWay = new WeakMap<QueryClient, Map<number, number>>();
+
+function noteChangeOnItsWay(
+  queryClient: QueryClient,
+  session: number,
+  delta: 1 | -1
+): void {
+  const bySession = changesOnTheirWay.get(queryClient) ?? new Map();
+  const count = (bySession.get(session) ?? 0) + delta;
+  if (count > 0) bySession.set(session, count);
+  else bySession.delete(session);
+  changesOnTheirWay.set(queryClient, bySession);
+  for (const listener of [...answerListeners]) listener();
+}
+
+/**
+ * Whether a change made in this session is on its way while no answer of the
+ * server's is drawn for it: what the page draws is then the device's copy
+ * with the change on it, and the change's answer, or the read after its
+ * refusal, brings the person's own preferences. Once none is on its way, an
+ * answer is drawn, or the session has moved on, false.
+ */
+function changeAwaitingAnswer(queryClient: QueryClient): boolean {
+  return (
+    !hasDrawnAnAnswer(queryClient) &&
+    (changesOnTheirWay.get(queryClient)?.get(deviceMemorySession()) ?? 0) > 0
+  );
+}
+
+/** Who is told when a change's wait may have ended: an answer, or a session moving. */
+function onChangeAwaitingMoves(listener: () => void): () => void {
+  const stopAnswers = onAnswerDrawn(listener);
+  const stopSessions = onDeviceMemoryChange(listener);
+  return () => {
+    stopAnswers();
+    stopSessions();
+  };
+}
+
+/**
+ * `changeAwaitingAnswer` for a component, drawn again as a change sets out,
+ * settles, an answer is drawn, or the session moves.
+ */
+export function useChangeAwaitingAnswer(): boolean {
+  const queryClient = useQueryClient();
+  const read = () => changeAwaitingAnswer(queryClient);
+  return useSyncExternalStore(onChangeAwaitingMoves, read, read);
+}
+
+/**
+ * `hasDrawnAnAnswer` for a component, which is drawn again once an answer is
+ * drawn. Reading the flag alone is not enough: an answer the same as the
+ * change already on screen keeps the query's data as it was, so nothing the
+ * query reports changes and no reader of it is drawn again.
+ */
+export function useHasDrawnAnAnswer(): boolean {
+  const queryClient = useQueryClient();
+  const read = () => hasDrawnAnAnswer(queryClient);
+  return useSyncExternalStore(onAnswerDrawn, read, read);
+}
+
+/**
  * The query clients this page drew the person's preferences in, since their
  * session last moved; and the session and count of ended sessions last seen.
  */
@@ -404,15 +475,19 @@ function sendChange(queryClient: QueryClient, change: MyPreferencesChange) {
   );
   const mine = ++sent;
   const session = deviceMemorySession();
-  void loadSending().then(
-    module => module.sendDrawnChange(queryClient, change, mine, session),
-    () => {
-      // Not loaded (the admin was updated, or the network dropped): the
-      // change stays drawn and is not kept, as a refused one, and where no
-      // answer of the server's is drawn, the preferences were never read.
-      notePreferencesUnread(queryClient, mine, session);
-    }
-  );
+  noteChangeOnItsWay(queryClient, session, 1);
+  void loadSending()
+    .then(
+      module => module.sendDrawnChange(queryClient, change, mine, session),
+      () => {
+        // Not loaded (the admin was updated, or the network dropped): the
+        // change stays drawn and is not kept, as a refused one, and where no
+        // answer of the server's is drawn, the preferences were never read.
+        notePreferencesUnread(queryClient, mine, session);
+      }
+    )
+    // Settled however it went: answered, refused and read again, or neither.
+    .finally(() => noteChangeOnItsWay(queryClient, session, -1));
 }
 
 /** Change some of the person's preferences; never waits, never throws. */

@@ -22,6 +22,7 @@ import {
   siteWith,
   transport,
 } from "./fixtures";
+import { NOTHING_RECORDED } from "../steps/usage";
 
 const TASK = altTextTask();
 
@@ -51,7 +52,7 @@ async function runWith(
     },
     usage: record => {
       records.push(record);
-      return Promise.resolve();
+      return Promise.resolve(NOTHING_RECORDED);
     },
   };
   const { checkAnswer: _core, ...request } = requestFor(TASK);

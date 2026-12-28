@@ -16,6 +16,8 @@
 import { sessionMayPerform } from "../../auth/access/route-gate-adapters";
 import { apiKeyScopeFrom } from "../../auth/authenticated-scope";
 import type { AuthContext } from "../../auth/middleware";
+import { container } from "../../di/container";
+import { agentKeyRefusalNow } from "../../domains/agent-access/caller/agent-key-access";
 import {
   apiKeyPermissionsFor,
   type ApiKeyOperation,
@@ -29,6 +31,7 @@ import {
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
 } from "../../domains/auth/system-write-policy";
+import type { MetaService } from "../../domains/meta/services/meta-service";
 import { NextlyError } from "../../errors/nextly-error";
 import { rethrowIfRuleCouldNotRun } from "../../errors/rule-could-not-run";
 import { consoleLogger } from "../../shared/types";
@@ -471,6 +474,16 @@ export function createAccessNamespace(ctx: NextlyContext): AccessNamespace {
       try {
         const auth = await ctx.apiKeyService.authenticateApiKey(args.rawKey);
         if (!auth) return { valid: false };
+        // A key marked as an agent's is not valid while AI access is Off, as
+        // REST authentication refuses it then: one key, one answer.
+        if (
+          auth.forAgent &&
+          (await agentKeyRefusalNow(
+            container.get<MetaService>("metaService")
+          )) !== null
+        ) {
+          return { valid: false };
+        }
 
         // Resolved as REST authentication resolves a key, so the actor below
         // is the scope a request on this key is judged by.
@@ -489,6 +502,7 @@ export function createAccessNamespace(ctx: NextlyContext): AccessNamespace {
           permissions: resolved.grants.map(grant => grant.slug),
           roles: resolved.roles,
           expiresAt: meta?.expiresAt ?? null,
+          forAgent: auth.forAgent,
           // Made with the key's id, so the scope records the key it came
           // from, as a REST request's does: a call naming a key beside it,
           // as an AI run does by `apiKeyId`, is held to this key.

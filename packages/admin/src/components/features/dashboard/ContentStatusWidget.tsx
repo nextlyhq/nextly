@@ -11,7 +11,9 @@ import type React from "react";
 import { RingChart } from "@admin/components/shared/charts/RingChart";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { useDashboardStats } from "@admin/hooks/queries/useDashboardStats";
+import { builderLinkFor } from "@admin/lib/permissions/authorization";
 
 function StatusItem({
   label,
@@ -69,6 +71,28 @@ function LoadingSkeleton() {
 const PUBLISHED_MARK = "var(--nx-success-solid)";
 const DRAFT_MARK = "var(--nx-muted-foreground)";
 
+/**
+ * The way to start the first collection, offered only to a reader who may
+ * open the Collections screen (`builderLinkFor`); it refuses anyone else.
+ * Its own component, so the widget asks the workspace answer only here.
+ */
+function LaunchInitialEntry(): React.ReactElement | null {
+  const href = builderLinkFor(useBranding(), ROUTES.BUILDER_COLLECTIONS);
+  if (href === undefined) return null;
+  // In the text colour: the primary token is a fill a brand may set to any
+  // colour, and small text drawn in it can fall under AA. Underlined at rest,
+  // so it reads as a link.
+  return (
+    <Link
+      href={href}
+      className="text-xs font-black uppercase tracking-[0.2em] text-foreground underline underline-offset-2 group flex items-center justify-center gap-2"
+    >
+      Launch Initial Entry{" "}
+      <ChevronRight className="h-3 w-3 group-hover:translate-x-1 transition-transform" />
+    </Link>
+  );
+}
+
 export const ContentStatusWidget: React.FC = () => {
   const { data, isLoading, error } = useDashboardStats();
 
@@ -117,16 +141,7 @@ export const ContentStatusWidget: React.FC = () => {
               <p className="text-sm font-bold text-foreground">
                 No active content detected
               </p>
-              {/* In the text colour: the primary token is a fill a brand may
-                  set to any colour, and small text drawn in it can fall
-                  under AA. Underlined at rest, so it reads as a link. */}
-              <Link
-                href={ROUTES.BUILDER_COLLECTIONS}
-                className="text-xs font-black uppercase tracking-[0.2em] text-foreground underline underline-offset-2 group flex items-center justify-center gap-2"
-              >
-                Launch Initial Entry{" "}
-                <ChevronRight className="h-3 w-3 group-hover:translate-x-1 transition-transform" />
-              </Link>
+              <LaunchInitialEntry />
             </div>
           </div>
         ) : (

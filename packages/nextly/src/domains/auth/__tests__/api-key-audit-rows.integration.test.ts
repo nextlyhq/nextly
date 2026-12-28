@@ -37,6 +37,7 @@ import {
 } from "../../audit/__tests__/security-rows-fixture";
 import { apiKeyPermissionSlugsFor } from "../api-key-policy";
 import type { ApiKeyService } from "../services/api-key-service";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 const KEY_KINDS = [
   "api-key-created",
@@ -207,10 +208,12 @@ describe.each(getConfiguredTestDialects())(
       ]);
       expect(revoked.status, await revoked.clone().text()).toBe(200);
 
+      // An ordinary key: each row says it is not an agent's.
       const key = {
         apiKeyId: id,
         tokenType: "read-only",
         expiresAt: created.doc.expiresAt,
+        forAgent: false,
       };
       expect(created.doc.expiresAt).not.toBeNull();
       const rows = await keyRows();
@@ -292,6 +295,7 @@ describe.each(getConfiguredTestDialects())(
             tokenType: "role-based",
             roleId: role,
             expiresAt: null,
+            forAgent: false,
           },
         },
       ]);
@@ -578,6 +582,11 @@ describe.each(getConfiguredTestDialects())(
           permissions: (["create", "update", "delete"] as const).flatMap(
             operation => apiKeyPermissionSlugsFor(operation)
           ),
+          grants: grantsNamed(
+            (["create", "update", "delete"] as const).flatMap(operation =>
+              apiKeyPermissionSlugsFor(operation)
+            )
+          ),
         },
         overrideAccess: false,
       };
@@ -660,6 +669,7 @@ describe.each(getConfiguredTestDialects())(
         actor: {
           actorType: "apiKey",
           permissions: apiKeyPermissionSlugsFor("update"),
+          grants: grantsNamed(apiKeyPermissionSlugsFor("update")),
         },
       }).update({
         id: made.doc.id,

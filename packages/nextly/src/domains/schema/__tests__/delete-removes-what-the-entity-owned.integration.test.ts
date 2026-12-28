@@ -207,6 +207,11 @@ const PROBES: Record<EntityOwnedData, (owner: Owner) => Promise<number>> = {
       targetType: owner.kind,
       targetSlug: owner.slug,
     }),
+  recentItems: owner =>
+    rowsIn("nextly_recent_items", {
+      targetType: owner.kind === "collection" ? "entry" : owner.kind,
+      targetSlug: owner.slug,
+    }),
   mediaUsage: owner =>
     rowsIn("nextly_media_usage", {
       subjectKind: owner.kind,
@@ -331,6 +336,16 @@ const SEEDS: Partial<Record<EntityOwnedData, (owner: Owner) => Promise<void>>> =
         targetSlug: owner.slug,
         entryId: owner.kind === "collection" ? owner.entryId : "",
         pinnedAt: new Date(),
+      });
+    },
+    recentItems: async owner => {
+      await t().adapter.insert("nextly_recent_items", {
+        id: randomUUID(),
+        userId: ANA.id,
+        targetType: owner.kind === "collection" ? "entry" : owner.kind,
+        targetSlug: owner.slug,
+        entryId: owner.kind === "collection" ? owner.entryId : "",
+        openedAt: new Date(),
       });
     },
     mediaUsage: async owner => {

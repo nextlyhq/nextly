@@ -70,7 +70,7 @@ import {
 import { readsHeldDraft } from "@admin/lib/held-draft";
 import { FieldTypeCompanions } from "@admin/lib/plugins/field-type-companions";
 import { cn } from "@admin/lib/utils";
-import { entryApi } from "@admin/services/entryApi";
+import { entryApi, entryKeys } from "@admin/services/entryApi";
 import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
 
 import {
@@ -93,6 +93,12 @@ import { ReviewChanges } from "../review/ReviewChanges";
 import { ReviewStatusLine } from "../review/ReviewStatusLine";
 import { StepRefusalNote } from "../review/StepRefusalNote";
 import { useEditorReview } from "../review/useEditorReview";
+import type { SharedDiscardOffer } from "../shared-changes/shared-changes-copy";
+import {
+  SharedChangesConfirm,
+  SharedChangesNote,
+} from "../shared-changes/SharedChangesNote";
+import { useSharedChangesNote } from "../shared-changes/useSharedChangesNote";
 import { TranslationPanes } from "../TranslationMode/TranslationPanes";
 import { useTranslationSource } from "../TranslationMode/useTranslationSource";
 import { useEntryLocaleContext } from "../useEntryLocaleContext";
@@ -287,6 +293,16 @@ export interface EntryFormProps {
    */
   documentBanner?: ReactNode;
   /**
+   * A request to discard the shared changes of the language being edited,
+   * from a publish refused over them: each new number opens the confirmation.
+   */
+  discardSharedChangesAsked?: number;
+  /**
+   * Told what the status line offers for the language's shared changes, so
+   * the publish dialog offers the same; see `useSharedChangesNote`.
+   */
+  onSharedDiscardOffer?: (offer: SharedDiscardOffer | undefined) => void;
+  /**
    * @experimental A plugin's document view to draw in place of the form body,
    * when the route names one. Standalone only: an embedded editor has no
    * address for a view to live at.
@@ -428,6 +444,8 @@ export function EntryForm({
   onViewApi,
   documentActions,
   documentBanner,
+  discardSharedChangesAsked,
+  onSharedDiscardOffer,
   documentView,
   shownCopy,
   smartPublish,
@@ -494,9 +512,12 @@ export function EntryForm({
     recovering,
     isDirty,
     versionConflict,
+    conflictSettled,
+    viewVersion,
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom,
+    isOwnWrite,
     adoptRecoveredVersion,
     holdForVersionChange,
     releaseVersionHold,
@@ -874,6 +895,9 @@ export function EntryForm({
     // when someone else changes the entry. Only where the editor can load the
     // latest copy: one that cannot would say it shows what it does not.
     version: latest ? versionStartedFrom : undefined,
+    // The author's own save, which a beat can name before the save answers, is
+    // never told as someone else's change.
+    ownWrite: isOwnWrite,
   });
   // Drawn whole: the outline stays until the claim says who holds the entry
   // and the parts' started reads are in, briefly at most, so a colleague's
@@ -1099,6 +1123,8 @@ export function EntryForm({
       // The language the form shows: a point recorded in another is never
       // taken for the document.
       locale: locale ?? null,
+      // What the offer counts the fields it would empty by.
+      fields: declaredFields,
       savedCount,
       // A save of restored edits is judged by the version they began from.
       onRestored: adoptRecoveredVersion,
@@ -1117,6 +1143,38 @@ export function EntryForm({
   // The page builder's own store included, which the form's values do not
   // hold: what someone else's change is judged against.
   lock.now.hasUnsavedWork = hasUnsavedWork;
+
+  // The shared changes this language's pending change holds, as the editor's
+  // read says, and their discard: put back, then the entry read again. The
+  // discard changes the entry, so it is held as the editor's other writes are,
+  // a past version on screen included. Unsaved work is the form's and its
+  // fields' own (the page builder's store), as the guard judges it.
+  const sharedChangesNote = useSharedChangesNote({
+    asked: discardSharedChangesAsked,
+    onOffer: onSharedDiscardOffer,
+    document: mode === "edit" ? entry : null,
+    language: editingLanguage,
+    // Judged in the language on screen, which the discard names (`editsHeld` holds it where that
+    // language's update is refused), as the editor's own saves are.
+    mayDiscard: !editsHeld && !lock.readOnly,
+    unsaved: hasUnsavedWork,
+    discard: {
+      scope: entry?.id
+        ? {
+            kind: "collection",
+            slug: collection.name,
+            entryId: String(entry.id),
+          }
+        : null,
+      locale,
+      queryKey: entryKeys.detail(collection.name, String(entry?.id ?? "")),
+      version: versionStartedFrom,
+      fields: allFields,
+      // Counted as a save, as a recovery's rewrite is: the discard moves no
+      // timestamp the preview reads, so the pane reloads on the count.
+      onDiscarded: () => setSavedCount(n => n + 1),
+    },
+  });
 
   const autosave = useDocumentAutosave({
     scope: autosaveScope,
@@ -1341,6 +1399,7 @@ export function EntryForm({
     // Includes work a field holds, so Save is offered for it — and Mod+S,
     // which runs Save — while the page builder holds the change.
     isDirty: hasUnsavedWork,
+    conflictSettled,
     entry,
     collectionSlug: collection.name,
     locale,
@@ -1413,7 +1472,11 @@ export function EntryForm({
             )
           : null
       }
-      onLoadCurrent={() => lock.now.keepEditsAndLoad()}
+      // A document view may keep its own copy, so it goes first, handing over
+      // what it holds, and is drawn again on the version loaded.
+      onLoadCurrent={
+        documentView ? lock.loadCurrent : () => lock.now.keepEditsAndLoad()
+      }
       onSaveAnyway={saveAnyway}
     />
   );
@@ -1700,6 +1763,10 @@ export function EntryForm({
             workflowSlug={review.workflow?.slug ?? null}
             className={DOCUMENT_COLUMN_INSET}
           />
+          <SharedChangesNote
+            {...sharedChangesNote.note}
+            className={DOCUMENT_COLUMN_INSET}
+          />
           {savedEntryId === "" ? null : (
             <ReviewChanges
               scope={{
@@ -1868,6 +1935,9 @@ above). */}
                   // So a field recording its own state, the Page Builder's
                   // canvas, stays quiet where the editor's recording does.
                   keepsRecoveryPoints={keepsRecoveryPoints}
+                  // And records the version its edits began from, as the
+                  // editor's own recording does.
+                  recordingVersion={versionStartedFrom}
                   // Only where a takeover can happen. The embedded branch renders
                   // the whole body in a modal and hides nothing, so a panel there
                   // would offer a second copy of fields already on screen.
@@ -1955,6 +2025,7 @@ above). */}
                             target={{ collectionSlug, entryId: savedEntryId }}
                             form={form}
                             lock={lock}
+                            version={viewVersion}
                             recovery={recovery}
                             viewingVersion={viewingVersion}
                             recovering={recovering}
@@ -2132,6 +2203,10 @@ above). */}
         </EntryLocaleProvider>
         {conflictDialog}
         {review.dialog}
+        {/* Beside the other dialogs rather than with the note: a document view
+            mounts the field column only once its Details is shown, and a
+            publish refused over shared changes opens this from anywhere. */}
+        <SharedChangesConfirm {...sharedChangesNote.confirm} />
       </UnsavedWorkProvider>
     </UnsavedChangesGuard>
   );

@@ -1,8 +1,9 @@
 /*
  * A container's Arrange and Align in the Style tab: Stack, Row or Grid with
  * the CSS each writes and the rows each offers, and the 3×3 Align's nine
- * named points. Imported right after the inspector's field rows
- * (`inspector-fields.css`), where these rules were written.
+ * named points. Imported right after the inspector's field rows and settings
+ * (`inspector-fields.css`, `inspector-settings.css`), where these rules were
+ * written.
  */
 
 /*

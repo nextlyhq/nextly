@@ -4,8 +4,8 @@
  * Collection Builder — Edit Page
  *
  * Loads a collection, maps it onto the shared builder state, and owns the save
- * pipeline: preview the schema change, branch on its classification, apply, and
- * mirror the result into the committable ui-schema.json.
+ * pipeline: preview the schema change, branch on its classification, and apply.
+ * The server's save writes the committable ui-schema.json and the migration.
  *
  * Everything the three builder kinds draw identically — the toolbar, the field
  * list and its drag context, the overlays, the schema-change confirmation —
@@ -54,11 +54,7 @@ import {
   useFieldGroupsFirst,
 } from "@admin/hooks/useFieldGroupsFirst";
 import { useSchemaChangeConfirmation } from "@admin/hooks/useSchemaChangeConfirmation";
-import {
-  displayLabel,
-  mirrorSchemaFile,
-  useSchemaSave,
-} from "@admin/hooks/useSchemaSave";
+import { displayLabel, useSchemaSave } from "@admin/hooks/useSchemaSave";
 import {
   type SettingsWriteHandlers,
   useSettingsBeforeApply,
@@ -69,7 +65,6 @@ import { collectionCreatePayload } from "@admin/lib/builder/create-request";
 import { draftMovesOf } from "@admin/lib/builder/draft-moves";
 import { collectionNameFormSchema } from "@admin/lib/builder/name-form-schemas";
 import { draftRenamesOf } from "@admin/lib/builder/rename-answers";
-import { collectionEntityFromSettings } from "@admin/lib/builder/settings-to-manifest";
 import { hasPageBuilderField } from "@admin/lib/builder/starting-field";
 import {
   removeUnsavedEntity,
@@ -80,7 +75,6 @@ import { collectionSettingsUpdate } from "@admin/lib/builder/update-request";
 import type { z } from "@admin/lib/forms/form-zod";
 import { COLLECTION_BUILDER_CONFIG } from "@admin/pages/dashboard/collections/builder/builder-config";
 import { schemaApi } from "@admin/services/schemaApi";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 // Two import statements are intentional. With isolatedModules + esbuild,
 // merging these into a single `import { type FieldDefinition,
 // getCollectionFields }` block has historically been collapsed by
@@ -124,7 +118,8 @@ function collectionSettings(
     pluralName: plural,
     slug: slug ?? "",
     description: collection.description || "",
-    icon: collection.admin?.icon || "Database",
+    // As stored: what is drawn for a collection without one is not its own.
+    icon: collection.admin?.icon ?? "",
     // The Draft/Published flag; false for collections written before the
     // column existed. `admin.group` / `admin.order` are deliberately absent:
     // the server still honours them from code-first config, and round-tripping
@@ -304,33 +299,9 @@ export default function CollectionBuilderEditPage({
     fellBack: Boolean(collection?.workflowFallback),
     settingChanges: pending.settingChanges,
     workflowAfter: settings?.workflow,
+    pinFields,
     write: writeSettings,
   });
-
-  // The schema landed. The apply carries fields only, so a save that also
-  // changed the settings would otherwise clear the dirty badge while the
-  // registry still held the old values — they are persisted here, WITHOUT
-  // `fields`, so no second migration is generated for a schema already applied.
-  const onSchemaApplied = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!slug) return;
-      pinFields();
-      if (!settings) return;
-
-      // The settings the apply does not carry, unless they were written before it; the mirror
-      // waits for them, as it keeps the workflow the file holds.
-      await afterApply();
-
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeCollection(
-            collectionEntityFromSettings(slug, settings, fieldDefinitions)
-          ),
-        "Schema applied to the database"
-      );
-    },
-    [slug, settings, pinFields, afterApply]
-  );
 
   // Save settings and labels (no schema changes path). Stored hooks are not
   // sent: the Builder shows them read-only, and an update without `hooks`
@@ -358,16 +329,6 @@ export default function CollectionBuilderEditPage({
             // Landed: the groups this editor's picker made that no field uses go.
             groupsFirst.letGoUnused();
             pinFields();
-            // Mirror the settings change (notably Draft/Published) into the
-            // committable ui-schema.json. Not awaited: the mutation callback
-            // stays synchronous, and the mirror is best-effort anyway.
-            void mirrorSchemaFile(
-              () =>
-                schemaFileApi.writeCollection(
-                  collectionEntityFromSettings(slug, settings, fieldDefinitions)
-                ),
-              "Collection updated"
-            );
           },
           onError: err => {
             const errorObj = err as { message?: string };
@@ -407,23 +368,12 @@ export default function CollectionBuilderEditPage({
     [settings, entitySlug, createCollection]
   );
 
-  // Created: the file mirror follows the create, as a saved collection's
-  // follows its apply, and this tab lets the unsaved collection go, so the
-  // editor reads the server's from now on.
-  const onCreated = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!settings) return;
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeCollection(
-            collectionEntityFromSettings(entitySlug, settings, fieldDefinitions)
-          ),
-        "Collection created"
-      );
-      removeUnsavedEntity("collection", entitySlug);
-    },
-    [settings, entitySlug]
-  );
+  // Created: this tab lets the unsaved collection go, so the editor reads the
+  // server's from now on.
+  const onCreated = useCallback(() => {
+    if (!settings) return;
+    removeUnsavedEntity("collection", entitySlug);
+  }, [settings, entitySlug]);
 
   // i18n: preview and apply carry the same toggle, so the resolutions the user
   // is asked for match the DDL that actually runs.
@@ -437,7 +387,8 @@ export default function CollectionBuilderEditPage({
     confirmation,
     // Judged against the fields as last saved, so a draft that changes a
     // saved field's storage level is refused before it can lose values.
-    getValidatedFields: () => getValidatedFields(pending.saved),
+    getValidatedFields: () =>
+      getValidatedFields(pending.saved, pending.savedBuiltIns),
     // Its renames of saved fields are the save's to answer, as renames.
     pendingChanges: pending.changes,
     preview: (fields, hints) =>
@@ -469,7 +420,7 @@ export default function CollectionBuilderEditPage({
       );
     },
     onNoChanges: saveSettingsOnly,
-    onApplied: unsaved ? onCreated : onSchemaApplied,
+    onApplied: unsaved ? onCreated : afterApply,
     previewedWith: { localized },
     // Each changed setting is reviewed with the save, and a save of the
     // settings alone is reviewed too.

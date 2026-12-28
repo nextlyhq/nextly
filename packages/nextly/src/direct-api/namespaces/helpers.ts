@@ -658,7 +658,9 @@ export function createErrorFromResult(result: ServiceResultLike): NextlyError {
   // dropped on the way through the public envelope. The converter chains the
   // original back on as `cause` by reading it off the envelope, and the spread
   // below is what carries it there — it is an enumerable own property, so it
-  // survives into the object handed over.
+  // survives into the object handed over. The converter also copies the
+  // original's `logContext` under the keys given here, since a cause reaches
+  // the log as its name, message and stack only.
   return errorFromServiceEnvelope(result, {
     // The service's own text, kept for the operator. A code-less failure now
     // answers with a generic sentence, because its message may be a raw

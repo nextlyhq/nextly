@@ -121,3 +121,19 @@ export function FixtureReplacement({ entry }: PlaceProps): JSX.Element {
     </section>
   );
 }
+
+/** The page the fixture hosts in Settings: its title and a line, as a page there draws them. */
+export function FixtureSettingsPage(): JSX.Element {
+  return (
+    <section
+      role="region"
+      aria-label="Fixture settings page"
+      className="grid gap-2 p-6"
+    >
+      <h1 className="text-xl font-semibold text-foreground">Fixture page</h1>
+      <p className="text-sm text-muted-foreground">
+        Fixture page, hosted in Settings by the contributions fixture.
+      </p>
+    </section>
+  );
+}

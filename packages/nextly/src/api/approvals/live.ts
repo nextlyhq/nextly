@@ -11,7 +11,10 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import type { VerifiedCliCredential } from "../../auth/cli-credentials/service";
+import {
+  verifiedOf,
+  type VerifiedCliCredential,
+} from "../../auth/cli-credentials/service";
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { getService } from "../../di";
 import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
@@ -22,11 +25,13 @@ import type {
 } from "../../domains/agent-access/approvals/run-approved";
 import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
 import type { PolicyEnvironment } from "../../domains/agent-access/policy/policy";
+import { isApprovalPlace } from "../../domains/audit/attribution";
 import { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import type { MetaService } from "../../domains/meta/services/meta-service";
 import { NextlyError } from "../../errors/nextly-error";
 import type { OperationList } from "../../operations/list";
 import type { OperationRunRecord } from "../../operations/long/runs";
+import type { OperationRunCredential } from "../../operations/run/activity";
 import type { CommandDoorCaller } from "../command-door/authenticate";
 import {
   approvedRunApprovals,
@@ -68,7 +73,10 @@ export interface ApprovedRunSite {
   adapter: DrizzleAdapter;
   meta: Pick<MetaService, "getEntry">;
   operations: () => Promise<OperationList>;
-  actorFor: (caller: CommandDoorCaller) => Promise<CommandDoorActor>;
+  actorFor: (
+    caller: CommandDoorCaller,
+    approval?: OperationRunCredential["approval"]
+  ) => Promise<CommandDoorActor>;
   siteState: Pick<CommandDoorSiteReads, "environment">;
   runs: () => OperationRunRecord;
 }
@@ -87,14 +95,26 @@ async function credentialOf(
       logContext: { reason: "approval-caller-gone", id: request.id },
     });
   }
+  // The same mapping the door uses, so a held request's caller carries every
+  // field a verified credential has.
+  return verifiedOf(row);
+}
+
+/**
+ * The approval a request's run is made under, as its Activity rows name it:
+ * the request, the person who approved it and where. None for a request with
+ * no recorded approval, or one decided at a place no row records.
+ */
+function approvalOf(
+  request: ApprovalRequestRow
+): OperationRunCredential["approval"] {
+  const { decidedBy, decidedVia } = request;
+  if (decidedBy === null || !isApprovalPlace(decidedVia)) return undefined;
   return {
-    credentialId: row.id,
-    purpose: row.purpose,
-    userId: row.userId,
-    familyId: row.familyId,
-    parentId: row.parentId,
-    agentName: row.agentName,
-    machine: row.machine,
+    requestId: request.id,
+    approvedBy: decidedBy,
+    via: decidedVia,
+    decision: "approved",
   };
 }
 
@@ -114,8 +134,13 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
     runs: site.runs,
     longRuns: () => approvalLongRuns(site.runs),
     async callerFor(request): Promise<ApprovedRunCaller> {
+      // The credential recorded on the request, whose standing its approval
+      // recorded: the run acts as it, and its rows name the approval.
       const credential = await credentialOf(site.adapter, request);
-      const actor = await site.actorFor({ kind: "cli", credential });
+      const actor = await site.actorFor(
+        { kind: "cli", credential },
+        approvalOf(request)
+      );
       const { level, lockedBy } = await effectiveAIAccessLevel(site.meta);
       let environment: PolicyEnvironment;
       try {
@@ -127,6 +152,8 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
         caller: actor.caller,
         site: actor.site,
         activity: actor.activity,
+        // The person's keys, made under this request's approval, for an item that hands one over.
+        ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
         // Only the plans this request's approval covers go ahead past the page.
         approval: approvedRunApprovals(
           actor.credential,

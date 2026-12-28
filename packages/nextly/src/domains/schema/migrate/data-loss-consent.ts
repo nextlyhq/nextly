@@ -132,6 +132,11 @@ export type Deletion =
        * empty value over each. `count` counts its NULLs.
        */
       madeNotNull?: true;
+      /**
+       * The change drops the column outright, rather than rewriting its values (a type change, a
+       * key's SET NULL). What stands on the column alone goes with a dropped column only.
+       */
+      dropped?: true;
     }
   | {
       kind: "rows";

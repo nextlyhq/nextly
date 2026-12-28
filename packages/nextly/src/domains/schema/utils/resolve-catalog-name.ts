@@ -109,16 +109,47 @@ export type IdentifierCaseServer =
 export function identifierCaseRules(
   server: IdentifierCaseServer
 ): IdentifierCaseRules {
-  if (server.dialect === "postgresql") {
-    return { tables: "preserve", columns: "preserve" };
+  const columns = elementNameCase(server.dialect);
+  if (server.dialect === "mysql") {
+    return {
+      tables: server.lowerCaseTableNames === 0 ? "preserve" : "fold-unicode",
+      columns,
+    };
   }
-  if (server.dialect === "sqlite") {
-    return { tables: "fold-ascii", columns: "fold-ascii" };
-  }
-  return {
-    tables: server.lowerCaseTableNames === 0 ? "preserve" : "fold-unicode",
-    columns: "fold-unicode",
-  };
+  return { tables: columns, columns };
+}
+
+/**
+ * How a server compares the names of a table's elements: its columns, indexes, foreign keys and
+ * checks. Unlike MySQL's table names, these follow no server setting:
+ *
+ * - **Postgres** preserves them: Nextly quotes every identifier, so `idx_stamp` and `idx_Stamp`
+ *   are two indexes.
+ * - **SQLite** folds `A`-`Z` only, so `idx_STAMP` is `idx_stamp` there while `idx_Ä` and `idx_ä`
+ *   are two indexes.
+ * - **MySQL** compares column and index names without case on every server, across the character
+ *   set, as its identifier collation does. The owner registry relies on the same: its key on
+ *   MySQL compares element names under a case-insensitive collation, so it refuses a second row
+ *   for `idx_STAMP` beside one for `idx_stamp`.
+ */
+function elementNameCase(
+  dialect: IdentifierCaseServer["dialect"]
+): IdentifierCase {
+  if (dialect === "postgresql") return "preserve";
+  return dialect === "sqlite" ? "fold-ascii" : "fold-unicode";
+}
+
+/**
+ * An element's name as its server compares it (`elementNameCase`): two names with one key name
+ * one element there. The one answer to whether two element names are the same, for a lookup keyed
+ * by name as well as for a comparison.
+ */
+export function elementNameKey(
+  dialect: IdentifierCaseServer["dialect"],
+  name: string
+): string {
+  const mode = elementNameCase(dialect);
+  return mode === "preserve" ? name : foldName(name, mode);
 }
 
 /**

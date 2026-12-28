@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { createMediaHandlers } from "../../../api/media-handlers";
 import {
   defineCollection,
@@ -33,6 +34,9 @@ import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
 import { ServiceContainer } from "../../../services/index";
 import { seedPlainAuthor } from "../../releases/__tests__/helpers/live-author";
 import { listMediaUsagePage } from "../usage/media-usage-store";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 
@@ -207,6 +211,30 @@ describe.each(getConfiguredTestDialects())(
               }),
             ],
           }),
+          // The same two fields laid out in a group with no name, as the Schema
+          // Builder saves one: a plain object, since `defineCollection` asks
+          // every field for a name.
+          {
+            slug: "useslaidout",
+            labels: { singular: "Page", plural: "Pages" },
+            fields: [
+              text({ name: "title" }),
+              {
+                type: "group",
+                fields: [
+                  upload({ name: "image", relationTo: "media" }),
+                  upload({
+                    name: "privateImage",
+                    relationTo: "media",
+                    access: {
+                      read: ({ permissions }) =>
+                        permissions.includes("read-private-images"),
+                    },
+                  }),
+                ],
+              },
+            ],
+          } as unknown as ReturnType<typeof defineCollection>,
         ],
       });
       await t.adapter.insert("media", {
@@ -257,6 +285,40 @@ describe.each(getConfiguredTestDialects())(
 
     afterAll(async () => {
       await t?.destroy();
+    });
+
+    it("names a field inside a group with no name, and never one the reader may not read", async () => {
+      const id = randomUUID();
+      const url = `/uploads/2026/12/uses-laid-${id.slice(0, 8)}.png`;
+      await t.adapter.insert("media", {
+        id,
+        filename: url.slice("/uploads/".length),
+        originalFilename: "laid.png",
+        mimeType: "image/png",
+        size: 1,
+        url,
+        uploadedAt: new Date(),
+        updatedAt: new Date(),
+      });
+      const created = await t
+        .getService("collectionsHandler")
+        .createEntry(
+          { collectionName: "useslaidout", overrideAccess: true },
+          { title: "Laid out", image: id, privateImage: id }
+        );
+      const key = await keyWith(t, ["read-media", "read-useslaidout"]);
+
+      const { status, json: body } = await usageOf(key, id);
+
+      expect(status).toBe(200);
+      expect(body.items).toEqual([
+        expect.objectContaining({
+          slug: "useslaidout",
+          documentId: String((created.data as { id?: unknown }).id),
+          fields: [expect.objectContaining({ path: "image" })],
+        }),
+      ]);
+      expect(JSON.stringify(body)).not.toContain("privateImage");
     });
 
     it("lists every document using the item, with its fields and languages", async () => {

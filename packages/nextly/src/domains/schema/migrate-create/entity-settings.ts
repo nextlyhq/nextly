@@ -392,6 +392,23 @@ function entityChanges(
   ];
 }
 
+/**
+ * What to do besides writing a migration where a change takes a setting off a field that stays, or
+ * undefined where none does. A definition file an earlier release wrote can have lost a field's
+ * options (a number's `integer`, say) with nobody changing them. They are named rather than kept,
+ * since an option may decide the field's column, so the reader is told the way back as well.
+ */
+export function lostFieldSettingsAdvice(
+  changes: readonly EntitySettingsChange[]
+): string | undefined {
+  const lost = changes.some(({ changes: named }) =>
+    named.some(change => /^fields\..+ \(cleared\)$/.test(change))
+  );
+  return lost
+    ? "If nobody removed the field settings named as cleared, write no migration: put each back where the field is declared, with the value the newest snapshot in the migrations folder's `meta` records."
+    : undefined;
+}
+
 /** `posts: description, admin.group`, with the kind named for a non-collection. */
 export function describeSettingsChange(change: EntitySettingsChange): string {
   const who =

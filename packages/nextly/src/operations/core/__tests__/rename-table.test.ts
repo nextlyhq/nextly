@@ -27,6 +27,7 @@ const RENAME_TABLE: readonly {
   // New commands: their names are the ones they start with.
   { today: "commands", becomes: "commands", operation: "commands.list" },
   { today: "info", becomes: "info", operation: "info" },
+  { today: "completion", becomes: "completion", operation: "completion" },
   ...["add", "list", "remove"].map(verb => ({
     today: `sites ${verb}`,
     becomes: `sites ${verb}`,
@@ -49,12 +50,26 @@ const RENAME_TABLE: readonly {
     becomes: `approvals ${verb}`,
     operation: `approvals.${verb}`,
   })),
+  // New with the operation list, on a site's door alone: an agent asks for a
+  // key, so it has no older name to answer to.
+  {
+    today: "api-keys request",
+    becomes: "api-keys request",
+    operation: "api-keys.request",
+  },
   // New with the list, so its name today is the name it keeps.
   {
     today: "plugins search",
     becomes: "plugins search",
     operation: "plugins.search",
   },
+  // Kept under the names they have today, now run from the list.
+  ...["list", "info"].map(verb => ({
+    today: `plugins ${verb}`,
+    becomes: `plugins ${verb}`,
+    operation: `plugins.${verb}`,
+  })),
+  { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

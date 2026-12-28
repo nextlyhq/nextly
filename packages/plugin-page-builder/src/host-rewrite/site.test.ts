@@ -58,6 +58,7 @@ vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
 }));
 
 import {
+  documentHosts,
   siteCopiesWriter,
   singleToWalk,
   siteHostReader,
@@ -789,5 +790,44 @@ describe("the site's default header and footer, outside the walk", () => {
         reason: "unreadable",
       }),
     ]);
+  });
+});
+
+describe("one document's hosts, asked by its address", () => {
+  it("are none for an entry of a collection the site no longer has", async () => {
+    // A document marked for the bindings report outlives its collection when
+    // the collection is removed or renamed. Asked for its hosts, the registry
+    // answers not found; that is a document with nothing to judge, as a Single
+    // the site no longer lists already is, not a failure of every jobs pass
+    // that comes after it.
+    const site = siteWith({ fields: [{ type: "blocks", name: "content" }] });
+    const hosts = await documentHosts(
+      {
+        ...site,
+        resolveCollection: async () => {
+          throw NextlyError.notFound();
+        },
+      },
+      { kind: "collection", slug: "gone", id: "x" }
+    );
+    expect(hosts).toEqual([]);
+  });
+
+  it("still fails for any other trouble reading the collection", async () => {
+    // Only a collection that is gone means a document with nothing: a read
+    // that failed for another reason says nothing about the document, and
+    // answering none would drop its rows from the report.
+    const site = siteWith({ fields: [{ type: "blocks", name: "content" }] });
+    await expect(
+      documentHosts(
+        {
+          ...site,
+          resolveCollection: async () => {
+            throw new Error("the database is away");
+          },
+        },
+        { kind: "collection", slug: "notes", id: "n1" }
+      )
+    ).rejects.toThrow("the database is away");
   });
 });

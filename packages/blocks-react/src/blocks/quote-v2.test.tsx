@@ -284,7 +284,7 @@ describe("a Quote's block styles", () => {
     // CONTROL: a quote's line on every blockquote, which the quotation inside
     // the figure would also draw, beside the figure's own.
     expect(css).toMatch(
-      /:where\(blockquote\) \{[^}]*border-inline-start-width: 4px/
+      /:where\(\.nx-pb-page\) blockquote \{[^}]*border-inline-start-width: 4px/
     );
     const quotation = /<blockquote class="([^"]+)"/.exec(html)?.[1] ?? "";
     expect(quotation).not.toBe("");

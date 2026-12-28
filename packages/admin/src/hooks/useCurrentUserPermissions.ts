@@ -356,6 +356,13 @@ function entityPermission(
 /** Where an answer the hook asks for stands. */
 type AnswerState = {
   isLoading: boolean;
+  /**
+   * Whether the answer failed and is being asked again: a failure kept while
+   * it is retried is not yet the answer, which `isLoading` does not say.
+   * Read from the request's state only once a request has failed, so a
+   * reader is not re-drawn each time a request merely goes out.
+   */
+  retrying: boolean;
   error: Error | null;
   /**
    * Whether a current answer is in hand. A failed first request leaves it
@@ -400,6 +407,13 @@ type CurrentUserPermissions = AnswerState & {
    * included, and any other slug from the permission list.
    */
   can: (permission: string) => boolean;
+  /**
+   * Whether an answer that decides `permission` is in hand, so `can`'s
+   * `false` is a refusal rather than "not known yet": false while it is
+   * first asked, after a change invalidated it, while another language's is
+   * kept on screen, and after a failed first request.
+   */
+  knows: (permission: string) => boolean;
 };
 
 /**
@@ -615,6 +629,34 @@ function latestPassed(ends: readonly number[], now: number): number | null {
   return passed.length === 0 ? null : Math.max(...passed);
 }
 
+/** The slice of a query's result an answer's state is read from. */
+type AnswerQuery = Pick<
+  UseQueryResult<{ askedAt?: number }>,
+  "data" | "error" | "isFetching" | "isPending" | "isPlaceholderData"
+>;
+
+/**
+ * Whether the answer is still being waited on: before the first one, and
+ * while one that no longer holds is refreshed or not yet asked again, until a
+ * current one or an error arrives. Neither the old answer nor its absence is
+ * a decision to show.
+ */
+function isLoadingOf(query: AnswerQuery, unusable: boolean): boolean {
+  return (
+    query.isPending || (unusable && (query.isFetching || query.error === null))
+  );
+}
+
+/**
+ * Whether a failed answer is being asked again. `isFetching` is read only
+ * behind a failure: reading it subscribes the reader to every request's start
+ * and end, which re-drew the whole admin frame on each change of screen for
+ * an answer that did not change.
+ */
+function retryingOf(query: AnswerQuery): boolean {
+  return query.error !== null && query.isFetching;
+}
+
 /**
  * Where one query's answer stands, once it may no longer hold: an answer that
  * arrived before `endedAt`, the end of the role assignment it was given for,
@@ -622,22 +664,15 @@ function latestPassed(ends: readonly number[], now: number): number | null {
  * assignments or the schema has `invalidated`, until a newer one arrives.
  */
 function answerState(
-  query: Pick<
-    UseQueryResult<{ askedAt?: number }>,
-    "data" | "error" | "isFetching" | "isPending" | "isPlaceholderData"
-  >,
+  query: AnswerQuery,
   endedAt: number | null,
   invalidated: boolean
 ): AnswerState {
   const unusable =
     invalidated || (endedAt !== null && askedAtOf(query.data) < endedAt);
   return {
-    // An answer that no longer holds is waited on until a current one or an
-    // error arrives, before as well as during its refresh: neither the old
-    // answer nor its absence is a decision to show.
-    isLoading:
-      query.isPending ||
-      (unusable && (query.isFetching || query.error === null)),
+    isLoading: isLoadingOf(query, unusable),
+    retrying: retryingOf(query),
     error: query.error,
     hasAnswer:
       query.data !== undefined && !unusable && !query.isPlaceholderData,
@@ -991,6 +1026,12 @@ export function useCurrentUserPermissions(): CurrentUserPermissions {
       : answer.data?.isSuperAdmin === true;
   };
 
+  // Which answer `can` reads for a slug, in hand or not.
+  const knows = (permission: string): boolean =>
+    entityPermission(permission) === null
+      ? permissionsState.hasAnswer
+      : content.hasAnswer;
+
   return {
     capabilities,
     permissions,
@@ -998,6 +1039,7 @@ export function useCurrentUserPermissions(): CurrentUserPermissions {
     isSuperAdmin,
     ...permissionsState,
     content,
+    knows,
     retry: (): void => {
       void refetch();
       void refetchAnswer();

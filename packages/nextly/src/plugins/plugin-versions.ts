@@ -416,6 +416,7 @@ async function discardTrusted(
         entryId: ref.entryId,
         locale,
         actor: SYSTEM_ACTOR,
+        overrideAccess: true,
         version,
       });
   }
@@ -425,6 +426,7 @@ async function discardTrusted(
       entryId: ref.entryId,
       locale,
       actor: SYSTEM_ACTOR,
+      overrideAccess: true,
       version,
     });
   }

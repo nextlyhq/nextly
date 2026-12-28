@@ -1,5 +1,9 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import { AI_MODEL_ROLES, type AIModelRole } from "nextly/ai-contract";
+import {
+  AI_KEY_VARIABLE_PATTERN,
+  AI_MODEL_ROLES,
+  type AIModelRole,
+} from "nextly/ai-contract";
 import { z } from "zod";
 
 import { checkRoleModel } from "./roles/models";
@@ -25,6 +29,23 @@ export const AI_PROVIDER_KINDS = [
 export type AIProviderKind = (typeof AI_PROVIDER_KINDS)[number];
 
 /**
+ * @experimental The kinds named by their kind alone, a key being all they need: the ones
+ * `ai({ provider })` takes. Azure, Bedrock and an OpenAI-compatible service
+ * also need an address or a name, so they are listed in `providers`.
+ */
+export type AIShorthandProviderKind = Extract<
+  AIProviderKind,
+  "openai" | "anthropic" | "google" | "mistral" | "gateway"
+>;
+
+// The same kinds as a list, for the options' schema; typed by the union
+// above, so a kind the union doesn't have fails the type check here.
+const SHORTHAND_PROVIDER_KINDS: readonly [
+  AIShorthandProviderKind,
+  ...AIShorthandProviderKind[],
+] = ["openai", "anthropic", "google", "mistral", "gateway"];
+
+/**
  * A provider's id is how a role names it, so it reads as a word: lowercase
  * letters, digits and dashes, starting with a letter.
  */
@@ -39,7 +60,8 @@ const PROVIDER_ID = z
  */
 const ENV_NAME = z
   .string()
-  .regex(/^[A-Z_][A-Z0-9_]*$/, "an environment variable's name");
+  // Core's one rule for the name, which core's status reads it with too.
+  .regex(AI_KEY_VARIABLE_PATTERN, "an environment variable's name");
 
 /**
  * Variables holding the site's own secrets. A provider handed one as its key
@@ -170,7 +192,7 @@ interface ProviderCommon {
 /** @experimental One provider the site may call, as `ai({ providers })` takes it. */
 export type AIProviderOptions =
   | (ProviderCommon & {
-      kind: "openai" | "anthropic" | "google" | "mistral" | "gateway";
+      kind: AIShorthandProviderKind;
       /** Where to call it, when not the kind's usual address. */
       baseURL?: string;
     })
@@ -292,11 +314,36 @@ const ROLE_MODEL = z.strictObject({
   fallback: z.strictObject(MODEL_TARGET).optional(),
 });
 
-const OPTIONS = z.strictObject({
-  providers: z.array(PROVIDER).min(1, "name at least one provider"),
-  roles: z.partialRecord(z.enum(AI_MODEL_ROLES), ROLE_MODEL).optional(),
-  storedKeys: z.boolean().optional(),
-});
+// `providers` left out, and `ai()` with no options at all, is the plugin added
+// with no provider yet (as `nextly plugins add` writes it): the site starts
+// and AI stays off until one is named. A list given empty is refused, since
+// writing one out and leaving it bare reads as a mistake, not a choice.
+const OPTIONS = z
+  .strictObject({
+    // One plain value is all an install option can write, so this is how
+    // `nextly plugins add @nextlyhq/plugin-ai --option provider=openai` names
+    // a provider; a kind that needs more than its name is pointed at
+    // `providers`, where it can say the rest.
+    provider: z
+      .enum(SHORTHAND_PROVIDER_KINDS, {
+        error: issue =>
+          typeof issue.input === "string" &&
+          (AI_PROVIDER_KINDS as readonly string[]).includes(issue.input)
+            ? `${issue.input} needs more than its kind; name it as providers: [{ kind: "${issue.input}", ... }] instead`
+            : `provider takes one of ${SHORTHAND_PROVIDER_KINDS.join(", ")}`,
+      })
+      .optional(),
+    providers: z
+      .array(PROVIDER)
+      .min(
+        1,
+        "name at least one provider, or leave providers out until you have one"
+      )
+      .optional(),
+    roles: z.partialRecord(z.enum(AI_MODEL_ROLES), ROLE_MODEL).optional(),
+    storedKeys: z.boolean().optional(),
+  })
+  .optional();
 
 /** @experimental One provider's model: which provider, and the model's name there. */
 export interface AIModelTarget {
@@ -318,8 +365,20 @@ export interface AIRoleModel extends AIModelTarget {
 
 /** @experimental What `ai(...)` takes in the config's `plugins` list. */
 export interface AIOptions {
-  /** The providers the site may call; requests go to these and nowhere else. */
-  providers: AIProviderOptions[];
+  /**
+   * One provider named by its kind alone, with its key read from the kind's
+   * usual variable: `provider: "openai"` reads as
+   * `providers: [{ kind: "openai" }]`. It is what
+   * `nextly plugins add @nextlyhq/plugin-ai --option provider=openai` writes.
+   * Give `provider` or `providers`, not both.
+   */
+  provider?: AIShorthandProviderKind;
+  /**
+   * The providers the site may call; requests go to these and nowhere else.
+   * Left out, the plugin is added but not set up: the site starts, AI is off
+   * and every run is refused until a provider is named here.
+   */
+  providers?: AIProviderOptions[];
   /**
    * Which provider's model serves each role. A role set here is shown as
    * "set in config" and can't be changed in the AI settings; a role left out
@@ -369,7 +428,21 @@ export function resolveOptions(options: unknown): ResolvedOptions {
       },
     });
   }
-  const providers = parsed.data.providers.map(provider => ({
+  const shorthand = parsed.data?.provider;
+  if (shorthand !== undefined && parsed.data?.providers !== undefined) {
+    throw invalid(
+      "ai-provider-and-providers",
+      `give provider or providers, not both: provider: "${shorthand}" is a short way to write providers: [{ kind: "${shorthand}" }]`,
+      { provider: shorthand }
+    );
+  }
+  // The shorthand becomes the list it stands for here, the one place, so
+  // everything past this reads providers alone.
+  const listed: AIProviderOptions[] =
+    shorthand === undefined
+      ? (parsed.data?.providers ?? [])
+      : [{ kind: shorthand }];
+  const providers = listed.map(provider => ({
     ...provider,
     id: provider.id ?? provider.kind,
   }));
@@ -384,7 +457,7 @@ export function resolveOptions(options: unknown): ResolvedOptions {
     }
     ids.add(provider.id);
   }
-  const roles = parsed.data.roles ?? {};
+  const roles = parsed.data?.roles ?? {};
   const kindOf = new Map(
     providers.map(provider => [provider.id, provider.kind])
   );
@@ -392,8 +465,26 @@ export function resolveOptions(options: unknown): ResolvedOptions {
     const model = roles[role];
     if (model !== undefined) checkConfigRole(role, model, kindOf);
   }
-  return { providers, roles, storedKeys: parsed.data.storedKeys ?? true };
+  return { providers, roles, storedKeys: parsed.data?.storedKeys ?? true };
 }
+
+/**
+ * Whether the plugin is set up: the config names at least one provider. Until
+ * it does, no role can have a model (a role names a configured provider), so
+ * every run is refused before anything is sent, and the plugin declares no
+ * outbound host and needs no transport.
+ */
+export function isSetUp(options: ResolvedOptions): boolean {
+  return options.providers.length > 0;
+}
+
+/**
+ * What the plugin says while it is not set up: in the log at each start, and
+ * in the AI settings. Names what to add and where, since waiting won't change it.
+ */
+export const NOT_SET_UP_NOTE: string =
+  "@nextlyhq/plugin-ai is added but not set up: no provider is named, so AI is off and every AI run is refused. " +
+  'Name one in ai({ providers: [{ kind: "openai" }] }) in nextly.config.ts and set its key; see https://nextlyhq.com/docs/ai.';
 
 /**
  * Refuses a role the config maps wrongly: to a provider it doesn't

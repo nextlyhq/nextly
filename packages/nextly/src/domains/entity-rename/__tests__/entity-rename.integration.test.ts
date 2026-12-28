@@ -451,6 +451,16 @@ async function seedHistory(
     entryId: kind === "collection" ? entryId : "",
     pinnedAt: now,
   });
+  // A person's record of having opened the document: an entry's is kind
+  // "entry", a Single's names its slug alone.
+  await adapter.insert("nextly_recent_items", {
+    id: randomUUID(),
+    userId: ANA.id,
+    targetType: kind === "collection" ? "entry" : "single",
+    targetSlug: slug,
+    entryId: kind === "collection" ? entryId : "",
+    openedAt: now,
+  });
   // A use of a media item by the document, recorded against its slug: a
   // Single's names its slug alone.
   const mediaId = randomUUID();

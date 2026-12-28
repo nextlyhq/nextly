@@ -14,20 +14,29 @@
  * tried again the next time the answer is counted, each minute; until it
  * arrives no mark is drawn.
  *
+ * The bar's label stands before everything else in the bar, so until it is
+ * drawn its room is held, as wide as this person last saw it in this browser
+ * (none where they last saw none), and the bar does not move when it arrives.
+ *
  * @module components/features/environments/EnvironmentMark
  */
 
 import type React from "react";
 
+import { recallLayout } from "@admin/lib/device-memory/device-memory";
 import { retryableModule } from "@admin/lib/retryable-module";
 
 import { isRecord } from "../dashboard/answer-guards";
 
 import { LoadedWithAnswer } from "./LoadedWithAnswer";
-import { useHeldRoute } from "./useHeldSite";
+import { BAR_LABEL_PART, useHeldRoute } from "./useHeldSite";
 
-/** The answer as it came: every site draws a mark of some kind. */
-const wholeAnswer = (answer: unknown): unknown => answer;
+/**
+ * The room held for a label this person never saw in this browser: as wide as
+ * "Live" alone on a production build, and none on a development server, which
+ * is local.
+ */
+const firstGuessPx = () => (process.env.NODE_ENV === "production" ? 61 : 0);
 
 /** The mark's own code, fetched once there is an answer to draw. */
 const markView = retryableModule(() => import("./EnvironmentMarkView"));
@@ -47,13 +56,19 @@ export function EnvironmentMark({
   place: "strip" | "bar";
   asked?: boolean;
 }): React.JSX.Element | null {
-  const { data, dataUpdatedAt } = useHeldRoute(asked, wholeAnswer);
-  if (!isRecord(data)) return null;
+  const { data, dataUpdatedAt, isError } = useHeldRoute(asked);
+  const width =
+    place === "bar" &&
+    !isError &&
+    (recallLayout(BAR_LABEL_PART) ?? firstGuessPx());
+  const room = width ? <span style={{ minWidth: width }} /> : null;
+  if (!isRecord(data)) return room;
   return (
     <LoadedWithAnswer
       module={markView}
       what="The environment mark's code"
       countedAt={dataUpdatedAt}
+      waiting={room}
     >
       {view => <view.EnvironmentMarkView place={place} answer={data} />}
     </LoadedWithAnswer>

@@ -30,6 +30,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { DOCUMENT_LOCK_TABLE } from "../../../schemas/document-lock";
+import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import type { ContentEventSubject } from "../../content-events/record";
 import {
   acquireDocumentLock,
@@ -190,6 +191,58 @@ function watched(adapter: TestNextly["adapter"]) {
     },
   });
   return { adapter: proxy, transactions, pool };
+}
+
+/** The error each server ends a transaction with that lost a deadlock. */
+const DEADLOCK_OF = {
+  postgresql: { code: "40P01" },
+  mysql: { code: "ER_LOCK_DEADLOCK", errno: 1213 },
+} as const;
+
+/**
+ * The adapter, its first transaction lost to a deadlock once its work is
+ * done: the real transaction runs, writes and is rolled back, and what the
+ * adapter makes of that is its own.
+ */
+function losingTheFirstTry(
+  adapter: TestNextly["adapter"],
+  dialect: keyof typeof DEADLOCK_OF
+) {
+  const count = { tries: 0 };
+  const proxy = new Proxy(adapter, {
+    get(target, prop) {
+      if (prop === "transaction") {
+        return <T>(
+          work: (ctx: TransactionContext) => Promise<T>,
+          options?: TransactionOptions
+        ): Promise<T> =>
+          target.transaction(async ctx => {
+            count.tries += 1;
+            const result = await work(ctx);
+            if (count.tries === 1) {
+              throw Object.assign(
+                new Error("deadlock found"),
+                DEADLOCK_OF[dialect]
+              );
+            }
+            return result;
+          }, options);
+      }
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { adapter: proxy, count };
+}
+
+/** Every For-you item stored that tells of a takeover. */
+function storedTakeoverNotices(t: TestNextly) {
+  return t.adapter.select<{ userId: string }>(NOTICES_TABLE, {
+    columns: ["userId"],
+    where: {
+      and: [{ column: "kind", op: "=", value: "document-lock.taken-over" }],
+    },
+  });
 }
 
 /**
@@ -374,3 +427,48 @@ describe.each(getConfiguredTestDialects())(
     }, 120_000);
   }
 );
+
+// SQLite runs one writer at a time, so it has no deadlock to run again.
+describe.each(
+  getConfiguredTestDialects().filter(dialect => dialect !== "sqlite")
+)("a claim that loses a deadlock (integration, %s)", dialect => {
+  it("takes the document over at the next try, and tells of it once", async () => {
+    const t = await boot(dialect);
+    const { ref, subject } = await post(t);
+    await claim(t, ref, ADA);
+
+    const lost = losingTheFirstTry(t.adapter, dialect);
+    const taken = await acquireDocumentLock(
+      lost.adapter,
+      ref,
+      claimant(GRACE),
+      { takeover: true }
+    );
+
+    expect(lost.count.tries).toBe(2);
+    expect(taken.status).toBe("acquired");
+    if (taken.status !== "acquired") throw new Error("unreachable");
+    // The claim that stands is the one the caller was handed.
+    expect(
+      (await renewDocumentLock(t.adapter, ref, taken.claimToken)).status
+    ).toBe("renewed");
+    // The try that was rolled back left neither an event nor an item.
+    const events = (await historyOf(t, subject)).filter(
+      event => event.kind === "taken-over"
+    );
+    expect(events).toHaveLength(1);
+    expect(await storedTakeoverNotices(t)).toEqual([{ userId: ADA.id }]);
+  }, 120_000);
+
+  it("renews the holder's claim at the next try", async () => {
+    const t = await boot(dialect);
+    const { ref } = await post(t);
+    const token = await claim(t, ref, ADA);
+
+    const lost = losingTheFirstTry(t.adapter, dialect);
+    const beat = await renewDocumentLock(lost.adapter, ref, token);
+
+    expect(lost.count.tries).toBe(2);
+    expect(beat.status).toBe("renewed");
+  }, 120_000);
+});

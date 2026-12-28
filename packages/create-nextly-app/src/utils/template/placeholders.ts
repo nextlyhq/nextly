@@ -7,6 +7,7 @@ import path from "path";
 
 import fs from "fs-extra";
 
+import { MIGRATIONS_DIR } from "../../lib/project-paths";
 import type { DatabaseConfig } from "../../types";
 
 // ============================================================
@@ -36,14 +37,19 @@ const TEXT_EXTENSIONS = new Set([
  */
 export function buildPlaceholderMap(options: {
   database?: DatabaseConfig;
+  /** The new project's name → fills `{{projectName}}` (its pages' titles). */
+  projectName?: string;
   /** Plugin package name → fills `{{pluginName}}` (plugin template, D44). */
   pluginName?: string;
   /** Plugin's `nextly` compat range → fills `{{nextlyRange}}` (D44). */
   nextlyRange?: string;
 }): Record<string, string> {
-  const { database, pluginName, nextlyRange } = options;
+  const { database, projectName, pluginName, nextlyRange } = options;
 
-  const map: Record<string, string> = {};
+  // Where migrations are written, from the one place the scaffold states it,
+  // so the agent guide names the folder the project really has.
+  const map: Record<string, string> = { "{{migrationsDir}}": MIGRATIONS_DIR };
+  if (projectName) map["{{projectName}}"] = projectName;
   if (database) {
     map["{{databaseDialect}}"] = database.type;
     // The token fills only .env.example, which a project commits, so it is the

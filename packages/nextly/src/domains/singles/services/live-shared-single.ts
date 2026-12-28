@@ -15,15 +15,17 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
+import type { FieldGroupFieldConfig } from "../../../collections/fields/types/component";
 import type { DynamicSingleRecord } from "../../../schemas/dynamic-singles/types";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
 import { addressableFields } from "../../../shared/addressable-fields";
 import { convertTimestampsToCamelCase } from "../../../shared/lib/case-conversion";
 import { storedAtThisLevel } from "../../../shared/lib/field-level-registry";
+import { withDecimalsByValue } from "../../field-groups/decimals-by-value";
+import { instanceHeld } from "../../field-groups/one-instance";
 import { readComponentSubtrees } from "../../field-groups/read-component-subtrees";
 import { fieldGroupSlugList } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import { isFieldLocalized } from "../../i18n/classify-fields";
 import { populateCompanionFields } from "../../i18n/companion-join";
 import { perLanguageFieldNames } from "../../i18n/per-language-fields";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
@@ -31,6 +33,14 @@ import {
   cachedCompanionReadiness,
   type ReadinessScope,
 } from "../../i18n/runtime/companion-readiness";
+import {
+  sharedStructureShape,
+  splitSharedStructure,
+} from "../../i18n/shared-structure";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../../i18n/translated-as-stored";
 import {
   asIdSet,
   sharedFieldNames,
@@ -226,6 +236,9 @@ export async function sharedComparison(args: {
   isComponentLocalized: (slug: string) => Promise<boolean>;
   unordered?: readonly string[];
 }): Promise<SharedComparison> {
+  // The fields stored at the document's own level, those laid out in a group with no name among
+  // them: each is a value of the document as a top-level field is.
+  const fields = addressableFields(args.fields) as unknown as FieldConfig[];
   const asked = new Map<string, Promise<boolean>>();
   const isLocalized = (slug: string): Promise<boolean> => {
     let answer = asked.get(slug);
@@ -239,7 +252,7 @@ export async function sharedComparison(args: {
   const fieldsOf = (slug: string) =>
     Promise.resolve(args.componentFields.get(slug) ?? null);
   const perLanguage = await perLanguageFieldNames(
-    args.fields,
+    fields,
     args.translated,
     isLocalized,
     fieldsOf
@@ -247,14 +260,19 @@ export async function sharedComparison(args: {
   const views = new Map<string, (value: unknown) => unknown>();
   const byHand = new Set<string>();
   const excluded = new Set(args.translated);
-  for (const field of args.fields) {
+  for (const field of fields) {
     if (!field.name || args.translated.has(field.name)) continue;
-    if (!perLanguage.has(field.name) || !isFieldGroupField(field)) continue;
+    if (!isFieldGroupField(field)) continue;
+    if (!perLanguage.has(field.name)) {
+      // Compared whole: one instance is the same given in a list or by itself.
+      if (!field.repeatable) views.set(field.name, instanceHeld);
+      continue;
+    }
     // Compared even with no shared sub-fields: its instances are shared, and
     // a publish writes the change's set of them over everyone's.
     views.set(
       field.name,
-      await componentView(fieldGroupSlugList(field), {
+      await componentView(field, {
         componentFields: args.componentFields,
         isLocalized,
         fieldsOf,
@@ -265,10 +283,39 @@ export async function sharedComparison(args: {
   }
   for (const name of args.unordered ?? []) views.set(name, asIdSet);
   return {
-    shared: sharedFieldNames(args.fields, excluded, args.document),
-    views,
+    shared: sharedFieldNames(fields, excluded, args.document),
+    // The same decimal written another way is the same shared value, and so is a checkbox kept
+    // as 1 or 0 where another copy keeps it as true or false.
+    views: withCheckboxesByValue(
+      withDecimalsByValue(views, fields, args.componentFields),
+      fields
+    ),
     byHand,
   };
+}
+
+/**
+ * The views a document's shared fields are compared through, with each top-level checkbox read as
+ * the yes or no it stands for: a store or a snapshot may keep it as 1 or 0, another copy as true or
+ * false, and the two are the same value.
+ */
+function withCheckboxesByValue(
+  views: SharedViews,
+  fields: readonly FieldConfig[]
+): SharedViews {
+  const all = new Map(views);
+  const asBoolean = (value: unknown): unknown =>
+    value === 1 || value === "1"
+      ? true
+      : value === 0 || value === "0"
+        ? false
+        : value;
+  for (const field of fields) {
+    if (!field.name || field.type !== "checkbox") continue;
+    const then = views.get(field.name);
+    all.set(field.name, then ? value => then(asBoolean(value)) : asBoolean);
+  }
+  return all;
 }
 
 /**
@@ -292,7 +339,8 @@ interface SharedProjection {
 
 /**
  * A component value as its shared parts, instance by instance: each instance's type, in order, and
- * its shared sub-fields. Not its row id, which a publish rewrites.
+ * its shared sub-fields. Not its row id, which a publish rewrites. A field that holds one instance
+ * is compared by that one, whether it is given in a list, as a read gives it, or by itself.
  *
  * A sub-field is shared when the component is kept whole, or when a translated component marks it
  * shared. A component placed directly in it that holds values per language is a sub-field of the
@@ -300,9 +348,10 @@ interface SharedProjection {
  * whole, since what it holds in one language is not another's to compare.
  */
 async function componentView(
-  slugs: readonly string[],
+  field: FieldGroupFieldConfig,
   projection: SharedProjection
 ): Promise<(value: unknown) => unknown> {
+  const slugs = fieldGroupSlugList(field);
   const kept = new Map<
     string,
     Map<string, ((value: unknown) => unknown) | null>
@@ -328,14 +377,16 @@ async function componentView(
       ),
     };
   };
-  return value =>
-    Array.isArray(value) ? value.map(instance) : instance(value);
+  return value => {
+    const held = field.repeatable ? value : instanceHeld(value);
+    return Array.isArray(held) ? held.map(instance) : instance(held);
+  };
 }
 
 /**
  * One component type's shared sub-fields, each with the view it is compared through: none for one
- * compared whole, and the shared-parts view of a component placed in it that holds values per
- * language. Empty when none.
+ * compared whole, the shared-parts view of a component placed in it that holds values per language,
+ * and the structure alone of a group or a repeater with text inside it. Empty when none.
  */
 async function sharedSubFields(
   slug: string,
@@ -344,12 +395,16 @@ async function sharedSubFields(
   const shared = new Map<string, ((value: unknown) => unknown) | null>();
   const translated = await projection.isLocalized(slug);
   const open = new Set([...projection.open, slug]);
-  for (const sub of storedOnInstance(
-    projection.componentFields.get(slug) ?? []
-  )) {
+  const own = projection.componentFields.get(slug) ?? [];
+  // Translated whole as the component's translations table keeps them (`translatedAsStored`): a
+  // sub-field laid out in a group with no name is stored on the instance's shared row.
+  const translatedWhole = translated
+    ? translatedAsStored(translationColumnsOf(own), own).whole
+    : new Set<string>();
+  for (const sub of storedOnInstance(own)) {
     const name = sub.name;
     if (!name) continue;
-    if (translated && isFieldLocalized({ ...sub, name }, true)) continue;
+    if (translatedWhole.has(name)) continue;
     const perLanguage =
       isFieldGroupField(sub) &&
       !fieldGroupSlugList(sub).some(inner => open.has(inner)) &&
@@ -364,11 +419,28 @@ async function sharedSubFields(
     shared.set(
       name,
       perLanguage
-        ? await componentView(fieldGroupSlugList(sub), { ...projection, open })
-        : null
+        ? await componentView(sub, { ...projection, open })
+        : sharedPartView(sub, translated, projection.componentFields)
     );
   }
   return shared;
+}
+
+/**
+ * The view a shared sub-field that holds no instances per language is compared through, or `null`
+ * for one compared as it is. Text inside a group or a repeater of a translated component belongs
+ * to a language, so one language's copy never differs by it: its rows and shared values alone are
+ * compared, as the shared part of a change holds them.
+ */
+function sharedPartView(
+  field: FieldConfig,
+  translated: boolean,
+  componentFields: ReadonlyMap<string, FieldConfig[]>
+): ((value: unknown) => unknown) | null {
+  if (isFieldGroupField(field)) return field.repeatable ? null : instanceHeld;
+  if (!translated) return null;
+  const shape = sharedStructureShape(field, slug => componentFields.get(slug));
+  return shape && (value => splitSharedStructure(value, shape).structure);
 }
 
 // Which fields hold values per language is one question with one answer, and

@@ -28,6 +28,7 @@
  */
 import {
   createElement,
+  Fragment,
   type CSSProperties,
   type ReactElement,
   type ReactNode,
@@ -500,6 +501,12 @@ export const FORM_CHOICE_CSS: string = [
 
 /** The key the choice rules are hoisted under, once per page. */
 export const FORM_CHOICE_STYLE_KEY = "nx-form-choices";
+
+/**
+ * The empty element after a hidden field that asks for one
+ * (`FormFieldDrawing.scriptRoom`), where the provider's script draws.
+ */
+const SCRIPT_ROOM_ATTRIBUTE = "data-nx-form-script-room";
 
 /** A `data-*` name a provider may write: lower case words, never ours. */
 const PROVIDER_DATA = /^[a-z][a-z0-9-]{0,40}$/;
@@ -1067,14 +1074,29 @@ function control(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
 function drawField(field: FormFieldDrawing, args: FieldDrawArgs): ReactElement {
   const { id, partClass } = args;
   if (field.kind === "hidden") {
-    return (
+    // No `value` of React's: a provider's script fills it in the browser (a
+    // browser token, a value read from the page), and a value React owned
+    // would be set back to empty whenever React drew the form again (a
+    // router refresh), so the send would go without it. It starts empty.
+    const input = (
       <input
         key={id}
         type="hidden"
         name={field.name}
-        value=""
         {...providerData(field)}
       />
+    );
+    if (field.scriptRoom !== true) return input;
+    // The room the provider's script draws in (`FormFieldDrawing.scriptRoom`):
+    // drawn empty, and its inside is the script's, never hydrated.
+    return (
+      <Fragment key={id}>
+        {input}
+        <div
+          {...{ [SCRIPT_ROOM_ATTRIBUTE]: "" }}
+          dangerouslySetInnerHTML={{ __html: "" }}
+        />
+      </Fragment>
     );
   }
   if (drawsChoices(field)) return drawChoices(field, args);

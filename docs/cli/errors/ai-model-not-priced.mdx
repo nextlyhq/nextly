@@ -1,0 +1,24 @@
+---
+title: AI_MODEL_NOT_PRICED
+description: "A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model."
+---
+
+## Cause
+
+A monthly AI budget applies to an AI task, and a model its role may call has no price, so its cost couldn't be estimated and it was refused before anything was read or sent to a model.
+
+A budget is checked against each run's estimated cost, which needs the price per million tokens of the role's model, and of its fallback where it has one. `@nextlyhq/plugin-ai` ships a dated price list for the OpenAI, Anthropic, Google and Mistral models it names. A model the list doesn't name, an Azure, Bedrock or AI Gateway deployment, and a model on an OpenAI-compatible service, such as one run locally with Ollama, have no price until the owner gives them one. Without a budget, no price is needed and such a run goes ahead; its ledger row then records no cost.
+
+## Fix
+
+- Give the model a price through the AI settings' `PUT /prices` route, in US dollars per million tokens. A local model can be given a price of zero. See [AI usage, budgets and prices](/docs/ai/usage).
+- Run the task again.
+
+## Example
+
+```text
+✗ The AI task "@acme/seo/meta-description" wasn't run: a monthly AI budget applies to it, and the model "llama3.2" on the AI provider "ollama" has no price, so its cost can't be estimated. Give the model a price in the AI settings (a local model can be given a price of zero). Nothing was read or sent to a model.
+  Why:  A budget is checked against each run's estimated cost, which needs the model's price per million tokens. The AI package ships prices for the models of OpenAI, Anthropic, Google and Mistral it lists; a model it doesn't list, a deployment's own name, or a model run locally has none until the owner gives it one.
+  Next: Give the model a price in Settings › AI (a local model can be given a price of zero), then run the task again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-model-not-priced  (AI_MODEL_NOT_PRICED)
+```

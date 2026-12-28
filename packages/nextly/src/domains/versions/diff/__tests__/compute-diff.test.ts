@@ -479,6 +479,30 @@ describe("computeVersionDiff — no false positives", () => {
   });
 });
 
+describe("computeVersionDiff — decimals", () => {
+  const weight = [field({ name: "weight", type: "number", dbType: "decimal" })];
+  const between = (before: unknown, after: unknown) =>
+    computeVersionDiff({ weight: before }, { weight: after }, weight);
+
+  it("calls the same number written another way no change", () => {
+    for (const other of ["1.25", 1.25, "1.250000"]) {
+      expect(between("1.2500", other).hasChanges, String(other)).toBe(false);
+    }
+  });
+
+  it("calls a change in a long decimal's last digit a change, and shows both", () => {
+    const [before, after] = [
+      "1234567890123456.123456",
+      "1234567890123456.123457",
+    ];
+    expect(Number(before)).toBe(Number(after));
+    expect(between(before, after)).toMatchObject({
+      hasChanges: true,
+      fields: [{ name: "weight", status: "changed", before, after }],
+    });
+  });
+});
+
 describe("computeVersionDiff — never leaks a password", () => {
   it("omits a top-level password even when its stored value changed", () => {
     const fields = [

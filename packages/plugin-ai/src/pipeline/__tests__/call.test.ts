@@ -25,6 +25,7 @@ import {
   siteWith,
   transport,
 } from "./fixtures";
+import { NOTHING_RECORDED } from "../steps/usage";
 
 const TASK = altTextTask();
 const LIMIT_MS = 40;
@@ -47,7 +48,7 @@ function runOver(
       },
       usage: record => {
         records.push(record);
-        return Promise.resolve();
+        return Promise.resolve(NOTHING_RECORDED);
       },
     },
   }).run(requestFor(TASK));

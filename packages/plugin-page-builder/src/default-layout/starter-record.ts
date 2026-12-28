@@ -17,7 +17,9 @@
  * a site that deleted its starter on purpose never gets it back. It names the
  * set the starter was made for, so a run that finds a claim on a site whose
  * settings record no seed can tell another run still finishing (its set is
- * there) from a seed that was lost (it is not).
+ * there) from a seed that was lost (it is not). A fresh site's starter is made
+ * for no set: it starts as the site's default header and footer
+ * (`fresh-start`), and its record names no set.
  *
  * ## The fingerprint
  *
@@ -56,9 +58,15 @@ export type StarterComponents = { readonly [A in StarterArea]: StarterPart };
 
 /** What is recorded: the starter components, and the set made for them. */
 export interface StarterRecord extends StarterComponents {
-  /** The id of the set the seed made to hold them. */
-  readonly set: string;
+  /**
+   * The id of the set the seed made to hold them, or null for a starter made
+   * as the site's default header and footer, in no set (`fresh-start`).
+   */
+  readonly set: string | null;
 }
+
+/** How the row spells a record's absent set: a word no id is. */
+const NO_SET = "-";
 
 /** The recorded starter, and when it was claimed (null when unknown). */
 export interface StarterClaim {
@@ -101,10 +109,10 @@ export function starterFingerprint(document: unknown): string {
     .slice(0, FINGERPRINT_DIGITS);
 }
 
-/** The record as the row stores it: five words, the set first. */
+/** The record as the row stores it: five words, the set (or `-`) first. */
 export function encodeStarterRecord(record: StarterRecord): string {
   return [
-    record.set,
+    record.set ?? NO_SET,
     record.header.id,
     record.header.fingerprint,
     record.footer.id,
@@ -124,7 +132,7 @@ export function decodeStarterRecord(value: string): StarterRecord | null {
     string,
   ];
   return {
-    set,
+    set: set === NO_SET ? null : set,
     header: { id: headerId, fingerprint: headerPrint },
     footer: { id: footerId, fingerprint: footerPrint },
   };

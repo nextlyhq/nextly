@@ -62,6 +62,11 @@ interface SharedTable {
   reason: string;
   kindColumn: string;
   slugColumn: string;
+  /**
+   * The kind the table stores for an entity of `kind`, where it is not the
+   * entity's own: a recent item of a collection's entry is kind "entry".
+   */
+  kindValue?: (kind: string) => string;
   /** Narrows the rows further: the versions table's autosaves alone. */
   only?: (dialect: SupportedDialect) => SQL;
 }
@@ -120,6 +125,13 @@ const SHARED_TABLES: readonly SharedTable[] = [
     reason: "its readers' dashboard pins",
     kindColumn: "target_type",
     slugColumn: "target_slug",
+  },
+  {
+    table: "nextly_recent_items",
+    reason: "its readers' records of having opened it",
+    kindColumn: "target_type",
+    slugColumn: "target_slug",
+    kindValue: kind => (kind === "collection" ? "entry" : kind),
   },
   {
     table: "nextly_media_usage",
@@ -424,7 +436,7 @@ function entityWhere(
 ): SQL {
   return sql.join(
     [
-      sql`${sql.identifier(shared.kindColumn)} = ${entity.kind}`,
+      sql`${sql.identifier(shared.kindColumn)} = ${shared.kindValue?.(entity.kind) ?? entity.kind}`,
       sql`${sql.identifier(shared.slugColumn)} = ${entity.slug}`,
       ...(shared.only === undefined ? [] : [shared.only(reader.dialect)]),
     ],

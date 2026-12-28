@@ -1935,9 +1935,13 @@ async function adoptionFor(
     return null;
   }
   const dialect = deps.adapter.getCapabilities().dialect;
-  const live = (
-    await introspectLiveSnapshot(deps.adapter.getDrizzle(), dialect, [table])
-  ).tables.find(t => t.name === table);
+  // Without what other owners built there (`liveTable`): a plugin's recorded column or index is
+  // not the app's to bring up to date, and read as part of the table it would be offered for
+  // removal as something an earlier version left. No snapshot describes this table, so none of
+  // those elements is one its history has.
+  const live = (await liveTable(deps, table)).tables.find(
+    t => t.name === table
+  );
   if (live === undefined) return null;
   const kind = kindOf(save);
   const inputs = await appMigrationInputs({
@@ -2782,8 +2786,6 @@ function withEntity(
         type: "upsert",
         kind: kind.manifest,
         entity,
-        // The Builder's own save, which judged the workflow it names before writing it.
-        ownsWorkflowKeys: true,
       });
 }
 
@@ -3560,6 +3562,9 @@ async function generateFor(
       Promise.resolve(renamesOf(candidates, args.save.renamedFields ?? [])),
     // Every file's deletions, in run order, judged before any is written: a column or table the
     // save removes takes with it no element another owner built there (`removed-elements.ts`).
+    // An index of a plugin no longer in the configuration that stands on a removed column alone goes
+    // with it (`removed-elements.ts`), dropped first where the history does not hold it
+    // (`going-index-drops.ts`); the save's own review asked about the column.
     judgeDeletions: deletions =>
       refuseRemovingOthersElements({
         deletions,

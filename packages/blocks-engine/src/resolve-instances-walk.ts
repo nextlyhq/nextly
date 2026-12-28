@@ -124,7 +124,14 @@ function inlineNode(
   // stored claim on one reaches no reader whether or not it was cleared here.
   // Reported as unchanged rather than as a stripped node, which keeps the
   // identity signal below meaning what it says.
-  if (isConditionGated(own)) return null;
+  //
+  // Except for a reader that decides conditions. There the gated node is not
+  // dropped but judged — against the entry, or against each item of the list
+  // it sits in — and drawn, children and all, wherever it passes. Skipping it
+  // left an instance under it unexpanded, and a box that passed then drew a
+  // block of no registered type: a hidden placeholder where the component
+  // belonged. The node keeps its own gate, so the reader still decides it.
+  if (isConditionGated(own) && !run.carryConditions) return null;
   const slots = own.slots;
   if (!isPlainRecord(slots)) return own === node ? null : [own];
   const next = inlineHostSlots(slots, run, scope, depth);

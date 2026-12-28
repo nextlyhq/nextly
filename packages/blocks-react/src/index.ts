@@ -99,6 +99,9 @@ export {
 // A Form's picked form, by the rule the block draws with, for the editor's
 // panel, canvas notice and page checks. `@experimental`.
 export { pickedForm } from "./blocks/form";
+// The event a Form sends once a send is accepted, for a site's analytics to
+// hook, and a listener for it that a React effect can stop. `@experimental`.
+export { FORM_SENT_EVENT, onFormSent, type FormSentDetail } from "./form-sent";
 // A Menu's stored links as the page reads them, for the editor's panel and
 // page checks to read and write the same links, ids and one level of
 // dropdowns; and the name a link's label goes by on the canvas, which the
@@ -160,6 +163,8 @@ export type { PageRendererProps } from "./page-renderer";
  * @experimental
  */
 export type { ImageCopies, ImageCopy } from "./image-slot";
+// The link component a page's context may carry (`PageContext.link`).
+export type { LinkComponent, LinkComponentProps } from "./link-element";
 export { pageStyleTrace } from "./page-style-trace";
 export type { PageStyleCascade, PageStyleTraceInput } from "./page-style-trace";
 
@@ -180,6 +185,8 @@ export type {
   SiteTokenSet,
   TokenKind,
   TokenPurpose,
+  // The site's word styles, which `SiteTokenSet.wordStyles` holds.
+  WordStyle,
 } from "@nextlyhq/blocks-engine";
 
 /**
@@ -259,6 +266,10 @@ export {
   writtenLinkName,
   type StretchedLinkNaming,
 } from "./blocks/stretched-link";
+
+// Whether a block scrolls, by its own styles and the site's, which the editor asks to say that a
+// click on one inside a linked card doesn't open the card's link.
+export { scrollingOn } from "./scrolling-blocks";
 
 export { BlockBoundary, BlockList } from "./block-boundary";
 // `NODE_ID_ATTRIBUTE` is published deliberately: an editor hit-testing on the

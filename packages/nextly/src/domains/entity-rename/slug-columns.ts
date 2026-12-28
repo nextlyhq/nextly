@@ -476,6 +476,18 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow",
   },
   {
+    // Each person's record of the entity's entries, or the Single, they
+    // opened last. A record follows its item, so Recent keeps it under the
+    // new name. An entry's record is kind "entry", not "collection".
+    table: "nextly_recent_items",
+    slugColumn: "target_slug",
+    kind: {
+      column: "target_type",
+      values: { collection: ["entry"], single: ["single"] },
+    },
+    onRename: "follow",
+  },
+  {
     // Where each translated value of the entity's documents came from. A row
     // follows its document, so a renamed entity keeps what it knew about its
     // translations.

@@ -7,7 +7,9 @@
  * and otherwise to the simple form's "Send to" address, server to server.
  * The visitor comes back to the same cacheable page with the outcome in the
  * address's fragment, and a CSS `:target` rule shows the answer
- * (`form-draw.tsx`). The block itself ships no script.
+ * (`form-draw.tsx`). None of that needs a script; the block's small client
+ * part only answers a send in place and sends the form's event once a send
+ * is accepted (`nextly:form-sent`, `form-sent.ts`).
  *
  * **Two modes, one drawing.** With a provider's form picked (`form`), the
  * block draws the provider's description of it; with none, its own fields.
@@ -30,7 +32,7 @@ import type { ReactElement } from "react";
 
 // The package's own client entry, by its published name, so the bundle keeps
 // it a module of its own whose `"use client"` a host's bundler honors.
-import { SendingForm } from "@nextlyhq/blocks-react/form-state";
+import { FormSentSignal, SendingForm } from "@nextlyhq/blocks-react/form-state";
 
 import type {
   BlockRenderArgs,
@@ -39,6 +41,7 @@ import type {
   FormReference,
   PageContext,
 } from "../context";
+import type { FormSentDetail } from "../form-sent";
 
 import { INTERACTIVE } from "./categories";
 import {
@@ -227,6 +230,26 @@ interface FormSpec {
   readonly pictures?: ChoicePictures;
   /** The words the block writes itself; English where absent. */
   readonly words?: FormWordsDrawn;
+  /** The provider's form it is drawn from; none for the block's own fields. */
+  readonly form?: FormReference;
+}
+
+/**
+ * What the form's event says once a send is accepted: the block, the list
+ * entry's copy, and the picked form. Never an answer.
+ */
+function sentDetail(
+  spec: FormSpec,
+  nodeId: string,
+  item: string | undefined
+): FormSentDetail {
+  return {
+    block: nodeId,
+    ...(item === undefined ? {} : { item }),
+    ...(spec.form === undefined
+      ? {}
+      : { form: { provider: spec.form.provider, ref: spec.form.ref } }),
+  };
 }
 
 /**
@@ -321,6 +344,7 @@ function drawForm(
     ctx.itemPosition === undefined ? node.id : `${node.id}-${ctx.itemPosition}`;
   const blockWords = spec.words ?? FORM_WORDS;
   const onPage = pageSend(ctx, spec);
+  const sent = sentDetail(spec, node.id, ctx.itemPosition);
   const fields = drawFieldRows(spec.fields, {
     stem,
     partClass,
@@ -384,6 +408,11 @@ function drawForm(
     return (
       <form {...formMarks} {...attributes}>
         {inside}
+        {/* Only where the form has somewhere to post, and never on the
+            editor's canvas, which draws the form but sends nothing. */}
+        {ctx.forms === undefined || ctx.canvas === true ? null : (
+          <FormSentSignal stem={stem} sent={sent} />
+        )}
       </form>
     );
   }
@@ -395,6 +424,7 @@ function drawForm(
       page={onPage.page}
       stem={stem}
       attributes={formMarks}
+      {...(ctx.canvas === true ? {} : { sent })}
       summary={{
         className: partClass("message"),
         heading: blockWords.invalid,
@@ -512,6 +542,7 @@ async function renderPicked(
       submitText: words(drawing.submitText, "Send"),
       sentMessage: providerSentMessage(props, drawing, drawnWords.sent),
       words: drawnWords,
+      form: picked,
       multipart: drawing.encoding === "multipart",
       ...(drawing.script === undefined ? {} : { script: drawing.script }),
       pictures: await readChoicePictures(drawing.fields, args),
@@ -760,11 +791,12 @@ export const form: BlockDefinition<FormProps, PageContext> = defineBlock({
   },
   // Its fields and its button are interactive, and it is a form.
   contentModel: () => ({ is: ["flow", "form", "interactive"] }),
-  // A small client part, where the page takes the form's post itself
-  // (`SendingForm`): every form still works with no script.
+  // A small client part: the page taking the form's post itself
+  // (`SendingForm`), and the event an accepted send sends
+  // (`FormSentSignal`). Every form still works with no script.
   island: {
     reason:
-      "Sends without leaving the page, and draws a refused send's answers and reasons in place. Works without JavaScript too.",
+      "Sends without leaving the page, draws a refused send's answers and reasons in place, and tells the page's analytics once a send is accepted. Works without JavaScript too.",
   },
   render: renderForm,
 });

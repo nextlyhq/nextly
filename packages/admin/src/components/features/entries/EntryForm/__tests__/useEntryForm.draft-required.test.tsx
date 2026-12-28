@@ -104,4 +104,24 @@ describe("useEntryForm and a required field a draft leaves empty", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(outcome).toMatchObject({ ok: false, reason: "invalid" });
   });
+
+  it("so is a Publish after a saved draft was saved again, whose answer leaves the empty field out", async () => {
+    update.mockResolvedValue({ item: { id: "g1", title: "Second" } });
+    const draft = { id: "g1", title: "Draft", summary: null, status: "draft" };
+    const { result } = renderHook(() =>
+      useEntryForm({ collection, mode: "edit", entry: draft })
+    );
+    act(() => {
+      result.current.form.setValue("title", "Second", { shouldDirty: true });
+    });
+    await act(async () => {
+      await result.current.handleSubmit(undefined, "save-draft");
+    });
+    let outcome: unknown;
+    await act(async () => {
+      outcome = await result.current.handleSubmit(undefined, "publish");
+    });
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(outcome).toMatchObject({ ok: false, reason: "invalid" });
+  });
 });

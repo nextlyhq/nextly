@@ -53,7 +53,11 @@ import type { Command } from "commander";
 
 import type { FieldGroupNaming } from "../../domains/field-groups/services/field-group-storage-names";
 import { refuseWhileSaveLeftPartWay } from "../../domains/schema/builder-save/save-in-progress";
-import { buildExtensionSchema } from "../../domains/schema/extension/build-extension-schema";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
+import {
+  buildExtensionSchema,
+  type ExtensionSchema,
+} from "../../domains/schema/extension/build-extension-schema";
 import type { SchemaContribution } from "../../domains/schema/extension/run-hooks";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import {
@@ -100,6 +104,7 @@ import {
   publishHeld,
 } from "../../domains/schema/migrate-create/writer-hold";
 import { formatWrittenFiles } from "../../domains/schema/migrate-create/written-files";
+import type { GoingWithColumn } from "../../domains/schema/ownership/going-indexes";
 import type {
   ContributedElements,
   TableSpec,
@@ -743,9 +748,13 @@ async function within<T>(
 async function refuseRemovingOthersElementsIn(
   deletions: readonly Deletion[],
   dialect: SupportedDialect,
-  logger: CommandContext["logger"]
-): Promise<void> {
-  if (!deletions.some(deletion => deletion.core !== true)) return;
+  logger: CommandContext["logger"],
+  /** What this run compiled of the configuration: what each owner declares. None where nothing declares a schema. */
+  extensionSchema: ExtensionSchema | undefined,
+  /** The plugins the configuration lists, whatever each declares (`configuredPluginNames`). */
+  configuredPlugins: ReadonlySet<string>
+): Promise<GoingWithColumn[]> {
+  if (!deletions.some(deletion => deletion.core !== true)) return [];
   const opened = await openDryRunAdapter({ dialect }).catch(
     (error: unknown): MissingDatabase => ({
       missing: error instanceof Error ? error.message : String(error),
@@ -755,12 +764,12 @@ async function refuseRemovingOthersElementsIn(
     logger.warn(
       `What this migration removes was not checked against what other owners built on its tables, because no database could be read (${opened.missing}). \`nextly migrate\` checks it before running the file.`
     );
-    return;
+    return [];
   }
   try {
     const { databaseRemovedElementsSources, refuseRemovingOthersElements } =
       await import("../../domains/schema/ownership/removed-elements");
-    await refuseRemovingOthersElements({
+    return await refuseRemovingOthersElements({
       deletions,
       dialect,
       entity: "The migration",
@@ -768,7 +777,11 @@ async function refuseRemovingOthersElementsIn(
       // it treats it.
       sources: databaseRemovedElementsSources(
         opened as unknown as DrizzleAdapter,
-        dialect
+        dialect,
+        {
+          extensionSchema: () => Promise.resolve(extensionSchema ?? null),
+          configuredPlugins,
+        }
       ),
       // The code-first change has the fields' columns: each column names its field.
       fieldOf: (_table, column) => column,
@@ -1167,17 +1180,34 @@ export async function runMigrateCreate(
         judgeDeletions: async deletions => {
           // What the change removes takes no element another owner built there, judged before
           // the consent is asked for and before anything is written.
-          await refuseRemovingOthersElementsIn(deletions, dialect, logger);
-          return judgeMigrationDeletions(deletions, {
-            consent,
+          // An index of a plugin no longer in the configuration that goes with a removed column is
+          // named in the consent, with the column.
+          const going = await refuseRemovingOthersElementsIn(
+            deletions,
             dialect,
-            dryRun: options.dryRun === true,
-            approved: options.approvedDeletions ?? [],
             logger,
-            counted: listed => {
-              counted = listed;
-            },
-          });
+            inputs.appStream.extensionSchema,
+            configuredPluginNames(configResult.config.plugins ?? [])
+          );
+          const { withIndexesGoingWith } = await import(
+            "../../domains/schema/ownership/going-indexes"
+          );
+          // The file drops each of those indexes that its history does not record, before the
+          // column (`going-index-drops.ts`).
+          await judgeMigrationDeletions(
+            withIndexesGoingWith(deletions, going),
+            {
+              consent,
+              dialect,
+              dryRun: options.dryRun === true,
+              approved: options.approvedDeletions ?? [],
+              logger,
+              counted: listed => {
+                counted = listed;
+              },
+            }
+          );
+          return going;
         },
       });
     } catch (error) {

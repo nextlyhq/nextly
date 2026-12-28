@@ -17,6 +17,7 @@
  *
  * @module menu-link-edits
  */
+import { isLinkableUrl } from "@nextlyhq/blocks-engine";
 import { menuLinksOf, type MenuLink } from "@nextlyhq/blocks-react";
 
 import { moved } from "./form-fields-control";
@@ -369,6 +370,67 @@ export function subPagesOf(
 /** One key for a picked page, by collection and id. */
 export function refKey(collection: string, id: string): string {
   return `${collection}\u0000${id}`;
+}
+
+/**
+ * Whether a link has nowhere to go, so the page leaves it out of the menu
+ * whatever its label: no picked page and no address the Menu block follows
+ * (none, or one it refuses, such as `javascript:`). A top link whose
+ * dropdown is drawn opens it by its label without one, so it is never said
+ * to; one whose every sub-link is left out is left out with them.
+ * `opensDropdown` is whether the link is a top link with at least one
+ * sub-link drawn ({@link drawnOnPage}).
+ * The one answer the Links row and the page check both give.
+ */
+export function goesNowhere(link: MenuLink, opensDropdown: boolean): boolean {
+  // A top link with a sub-link drawn opens it by its label, address or not.
+  if (opensDropdown) return false;
+  // A picked page goes to its address; one that is gone is said apart.
+  if (link.entryId !== undefined) return false;
+  return !isLinkableUrl(link.href);
+}
+
+/**
+ * Whether a link is drawn on the published page, as the Menu block decides:
+ * it needs somewhere to go and words to show. A picked page visitors can
+ * read goes to its address and lends its title to an empty label; one that
+ * is gone or not published goes nowhere, so only a typed address (one the
+ * block follows) and a typed label stand in. `picked` is the picked page as
+ * read: `null` gone, `undefined` unread, which counts as drawn. The one rule
+ * the Links row and the page checks judge a sub-link's dropdown and a
+ * menu's name by.
+ */
+export function drawnOnPage(
+  link: MenuLink,
+  picked:
+    | { readonly title: string; readonly published: boolean }
+    | null
+    | undefined
+): boolean {
+  const typed = isLinkableUrl(link.href) && link.label !== "";
+  if (link.entryCollection === undefined || link.entryId === undefined) {
+    return typed;
+  }
+  if (picked === undefined) return true;
+  if (picked === null || !picked.published) return typed;
+  return link.label !== "" || picked.title.trim() !== "";
+}
+
+/**
+ * Whether a link has no words to be drawn with, so the page leaves it out
+ * of the menu: no label of its own, and no picked page's title to stand in,
+ * as the Menu block draws it. `picked` is the picked page as read: `null`
+ * for one that is gone, `undefined` while unread. A picked page not read yet
+ * may have a title, so nothing is said of it. The one answer the Links row
+ * and the page check both give, so the two never disagree.
+ */
+export function drawsNoWords(
+  link: MenuLink,
+  picked: { readonly title: string } | null | undefined
+): boolean {
+  if (link.label !== "") return false;
+  if (link.entryId !== undefined && picked === undefined) return false;
+  return (picked?.title.trim() ?? "") === "";
 }
 
 /**

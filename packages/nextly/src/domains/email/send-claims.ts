@@ -71,6 +71,16 @@ export function pluginKeyScope(pluginName: string | undefined): string {
 }
 
 /**
+ * The scope core queues a plugin's email to the site's owners in: core's
+ * own, one per plugin, and never the plugin's `plugin:<name>`, so none of
+ * the plugin's own reads or observers of its queued emails (which carry each
+ * email's key and recipients) can see the owners it reached.
+ */
+export function pluginOwnerEmailScope(pluginName: string): string {
+  return `owner-email:${pluginName}`;
+}
+
+/**
  * `service` as `scope` sends through it: every key it is given is scoped to
  * that caller, and, given `fileCollections`, it attaches private files only
  * from those collections. A service without `scopedTo`, such as a test's

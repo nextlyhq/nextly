@@ -9,7 +9,9 @@ Some work has to happen before a page is served, whatever the page is: sending a
 
 ## Wire the Proxy once
 
-The site's `proxy.ts`, beside its `app` folder, hands each request to Nextly:
+The site's `proxy.ts`, beside its `app` folder, hands each request to Nextly. Adding the
+SEO plugin with `nextly plugins add @nextlyhq/plugin-seo` writes this file as `src/proxy.ts`
+when the project has none:
 
 ```ts
 // src/proxy.ts

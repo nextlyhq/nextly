@@ -42,6 +42,17 @@ const rootPlugin = definePlugin({
         handler: () => new Response("User-agent: *\nAllow: /\n"),
       },
       {
+        // A site's generated file, which `withNextly` forwards under `/_site/`.
+        method: "GET",
+        path: "/_site/:file",
+        mount: "root",
+        public: true,
+        handler: (_req: Request, ctx: { params: Record<string, string> }) =>
+          new Response(`/* ${ctx.params.file ?? ""} */`, {
+            headers: { "content-type": "text/css" },
+          }),
+      },
+      {
         method: "GET",
         path: "/collections",
         mount: "root",
@@ -77,6 +88,14 @@ describe("a root-mounted plugin route", () => {
     const res = await get(["robots.txt"]);
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("User-agent: *\nAllow: /\n");
+  });
+
+  it("answers a site file under /_site/, the address withNextly forwards it to", async () => {
+    handle = await createTestNextly({ plugins: [rootPlugin] });
+    const res = await get(["_site", "fonts.abc123.css"]);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("text/css");
+    expect(await res.text()).toBe("/* fonts.abc123.css */");
   });
 
   it("does NOT answer a path core serves", async () => {

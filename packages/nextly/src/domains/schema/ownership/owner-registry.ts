@@ -84,6 +84,20 @@ export interface OwnerRegistry {
 }
 
 /**
+ * Whether the plugin's own migration modules carry the table or element a row names: its stream is
+ * the plugin's. What a plugin adds to a collection's, Single's, field group's or core table rides
+ * the app's migrations instead (`ownerRowsToRecord`), so no module of the plugin, and no DOWN, makes
+ * or drops it, and no version of the plugin's describes it. The one reading of that, for every
+ * reader that asks what a plugin's own modules account for.
+ */
+export function carriedByPlugin(
+  row: Pick<OwnerRecord, "migratedBy">,
+  pluginName: string
+): boolean {
+  return row.migratedBy === `plugin:${pluginName}`;
+}
+
+/**
  * The composite identity an owner row is keyed by: its table, element kind
  * and element name. A table-level row and an element row on the same table
  * are different claims.
@@ -134,6 +148,26 @@ export const ELEMENT_NOUNS: Record<
 };
 
 /**
+ * What a claim by `row` on what `from` already owns is told with, wherever it is refused or left
+ * unwritten: the table for a table-level row, or the column, index, foreign key or check on it.
+ */
+export function ownerChangeMessage(
+  row: Pick<
+    OwnerRecord,
+    "tableName" | "elementKind" | "elementName" | "ownerId"
+  >,
+  from: string
+): string {
+  const kind = row.elementKind ?? "table";
+  const noun = kind === "table" ? "table" : ELEMENT_NOUNS[kind];
+  const what =
+    kind === "table"
+      ? `The table "${row.tableName}"`
+      : `The ${noun} "${row.elementName ?? ""}" on the table "${row.tableName}"`;
+  return `${what} is recorded as belonging to "${from}", so "${row.ownerId}" cannot take it over. If "${from}" was removed and its ${noun} is meant to pass to "${row.ownerId}", delete "${from}"'s rows from nextly_schema_owners first.`;
+}
+
+/**
  * The refusal for `row` claiming what `from` already owns, naming what is
  * claimed: the table for a table-level row, or the column, index, foreign
  * key or check on it for an element row.
@@ -146,13 +180,8 @@ function ownerChangeRefusal(
   from: string
 ): NextlyError {
   const kind = row.elementKind ?? "table";
-  const noun = kind === "table" ? "table" : ELEMENT_NOUNS[kind];
-  const what =
-    kind === "table"
-      ? `The table "${row.tableName}"`
-      : `The ${noun} "${row.elementName ?? ""}" on the table "${row.tableName}"`;
   return NextlyError.conflict({
-    message: `${what} is recorded as belonging to "${from}", so "${row.ownerId}" cannot take it over. If "${from}" was removed and its ${noun} is meant to pass to "${row.ownerId}", delete "${from}"'s rows from nextly_schema_owners first.`,
+    message: ownerChangeMessage(row, from),
     logContext: {
       reason:
         kind === "table"

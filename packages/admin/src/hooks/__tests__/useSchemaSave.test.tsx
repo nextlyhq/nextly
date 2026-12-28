@@ -18,7 +18,6 @@ import type {
 import type { FieldDefinition } from "@admin/types/collection";
 
 import {
-  mirrorSchemaFile,
   useSchemaSave,
   type SchemaApplyOutcome,
   type UseSchemaSaveOptions,
@@ -244,16 +243,6 @@ describe("a refusal's reasons", () => {
 
     await waitFor(() => expect(confirmation.endApply).toHaveBeenCalledTimes(1));
     expect(stopRestart).toHaveBeenCalledWith(false, REASON);
-  });
-
-  it("names the reason ui-schema.json could not be written", async () => {
-    await mirrorSchemaFile(
-      () => Promise.reject(refusal()),
-      "Collection updated"
-    );
-    expect(toastWarning).toHaveBeenCalledWith(
-      `Collection updated, but ui-schema.json could not be updated: ${REASON}.`
-    );
   });
 
   it("names the reason a follow-up step was refused", async () => {

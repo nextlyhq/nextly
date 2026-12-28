@@ -179,11 +179,13 @@ const seen: {
   preview: TemplatePreview | undefined;
   previewed: PreviewedEntry | undefined;
   collection: PreviewedCollection | undefined;
+  bindings: ReturnType<typeof useCanvasBindings> | undefined;
 } = {
   renders: 0,
   preview: undefined,
   previewed: undefined,
   collection: undefined,
+  bindings: undefined,
 };
 
 /**
@@ -193,7 +195,7 @@ const seen: {
 function Canvas(): null {
   const drawn = useDrawnTemplate(TEMPLATE);
   const trees = useMemo(() => [drawn], [drawn]);
-  useCanvasBindings(trees, undefined);
+  seen.bindings = useCanvasBindings(trees, undefined);
   seen.renders += 1;
   seen.preview = useTemplatePreviewState();
   seen.previewed = usePreviewedEntry();
@@ -229,6 +231,7 @@ beforeEach(() => {
   seen.preview = undefined;
   seen.previewed = undefined;
   seen.collection = undefined;
+  seen.bindings = undefined;
   listPreviewEntries.mockReset();
   readPreviewEntry.mockReset();
   writePluginRoute.mockReset();
@@ -248,9 +251,15 @@ afterEach(cleanup);
 describe("a template holding Entry content, previewed with an entry", () => {
   it("reads each route once and settles on the entry, in the collection's words", async () => {
     render(<Editor />);
-    await waitFor(() =>
-      expect(seen.previewed).toMatchObject({ kind: "entry", id: "a1" })
-    );
+    // Named once the canvas holds its bindings' answer. The entry is named a
+    // render before that too: its own read has answered, and the canvas has
+    // not asked yet what the entry's Body binds. It then reads as loading
+    // until the canvas's answer, so a wait for the name alone can end there,
+    // with renders still to come.
+    await waitFor(() => {
+      expect(seen.bindings?.entry).toMatchObject(BINDINGS.entry);
+      expect(seen.previewed).toMatchObject({ kind: "entry", id: "a1" });
+    });
 
     // A few more ticks of the clock: an ask that changes with its own
     // answer goes on rendering and asking through them.

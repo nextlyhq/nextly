@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { NO_FIELD_GROUPS, type FieldGroupReach } from "../password-fields";
 import {
   assignRepeaterRowIds,
+  heldRowIdsOf,
   reachesRepeaterField,
 } from "../repeater-row-ids";
 
@@ -34,7 +35,9 @@ function rowsOf(data: Record<string, unknown>, name = "lines"): Row[] {
 describe("assignRepeaterRowIds", () => {
   it("keeps an id the writer sent", () => {
     const data = { lines: [{ id: "a", label: "x" }] };
-    assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, counter());
+    assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, {
+      newId: counter(),
+    });
     expect(rowsOf(data)[0]?.id).toBe("a");
   });
 
@@ -62,7 +65,9 @@ describe("assignRepeaterRowIds", () => {
         { lines: [] },
       ],
     };
-    assignRepeaterRowIds(data, undefined, authored, NO_FIELD_GROUPS, counter());
+    assignRepeaterRowIds(data, undefined, authored, NO_FIELD_GROUPS, {
+      newId: counter(),
+    });
     const codes = rowsOf(data, "codes");
     expect(codes.map(row => row.id)).toEqual([7, 7, undefined]);
     // What a row holds is still given ids.
@@ -93,17 +98,23 @@ describe("assignRepeaterRowIds", () => {
       ],
     };
     const data = { lines: [{ meta: { id: "y" } }, { meta: { id: "x" } }] };
-    assignRepeaterRowIds(data, stored, tagged, NO_FIELD_GROUPS, counter());
+    assignRepeaterRowIds(data, stored, tagged, NO_FIELD_GROUPS, {
+      newId: counter(),
+    });
     expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "new-2"]);
     // Unswapped, each keeps its own.
     const same = { lines: [{ meta: { id: "x" } }, { meta: { id: "y" } }] };
-    assignRepeaterRowIds(same, stored, tagged, NO_FIELD_GROUPS, counter());
+    assignRepeaterRowIds(same, stored, tagged, NO_FIELD_GROUPS, {
+      newId: counter(),
+    });
     expect(rowsOf(same).map(row => row.id)).toEqual(["a", "b"]);
   });
 
   it("gives a fresh id to every row without one on a create", () => {
     const data = { lines: [{ label: "x" }, { label: "y" }] };
-    assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, counter());
+    assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, {
+      newId: counter(),
+    });
     expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "new-2"]);
   });
 
@@ -119,7 +130,7 @@ describe("assignRepeaterRowIds", () => {
       { lines: [{ id: "a", label: "x" }] },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(rowsOf(data).map(row => row.id)).toEqual(["a", "new-1"]);
   });
@@ -136,7 +147,7 @@ describe("assignRepeaterRowIds", () => {
       },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(rowsOf(data).map(row => row.id)).toEqual(["a", "b"]);
   });
@@ -155,7 +166,7 @@ describe("assignRepeaterRowIds", () => {
       },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(rowsOf(data)).toEqual([
       { id: "new-1", label: "y" },
@@ -180,7 +191,7 @@ describe("assignRepeaterRowIds", () => {
       },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(rowsOf(data).map(row => row.id)).toEqual(["b", "a"]);
   });
@@ -192,7 +203,7 @@ describe("assignRepeaterRowIds", () => {
       { lines: [{ id: "a", label: "x" }] },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(rowsOf(data)[0]?.id).toBe("new-1");
   });
@@ -206,9 +217,283 @@ describe("assignRepeaterRowIds", () => {
       { lines: [{ id: "a", label: "x" }] },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "new-2"]);
+  });
+
+  it("refuses a row whose id holds half of a surrogate pair, naming the row", () => {
+    const data = { lines: [{ id: "\ud800x", label: "x" }] };
+    expect(() =>
+      assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, {
+        newId: counter(),
+      })
+    ).toThrow(
+      expect.objectContaining({
+        code: "VALIDATION_ERROR",
+        publicData: {
+          errors: [
+            expect.objectContaining({
+              code: "ROW_ID_INVALID",
+              path: "lines[0]",
+            }),
+          ],
+        },
+      })
+    );
+  });
+
+  it("keeps a stored row's id holding half of a surrogate pair, sent back as it was read", () => {
+    // The system's own id, saved before such ids were refused: refusing it would block every save,
+    // publish and restore of the entry.
+    const data = { lines: [{ id: "\ud800x", label: "edited" }] };
+    assignRepeaterRowIds(
+      data,
+      { lines: [{ id: "\ud800x", label: "x" }] },
+      LINES,
+      NO_FIELD_GROUPS,
+      { newId: counter() }
+    );
+    expect(rowsOf(data)[0]?.id).toBe("\ud800x");
+  });
+
+  it("refuses such an id the stored list does not carry, naming the row", () => {
+    const data = { lines: [{ id: "ok" }, { id: "\udc00", label: "x" }] };
+    expect(() =>
+      assignRepeaterRowIds(
+        data,
+        { lines: [{ id: "ok" }, { id: "\ud800x" }] },
+        LINES,
+        NO_FIELD_GROUPS,
+        { newId: counter() }
+      )
+    ).toThrow(
+      expect.objectContaining({
+        publicData: {
+          errors: [
+            expect.objectContaining({
+              code: "ROW_ID_INVALID",
+              path: "lines[1]",
+            }),
+          ],
+        },
+      })
+    );
+  });
+
+  it("refuses a new id holding a control character, and keeps a stored one", () => {
+    for (const id of [
+      "a\u0000a",
+      "tab\there",
+      "bell\u0007",
+      "del\u007F",
+      "c1\u0085",
+    ]) {
+      expect(() =>
+        assignRepeaterRowIds(
+          { lines: [{ id, label: "x" }] },
+          { lines: [{ id: "other", label: "x" }] },
+          LINES,
+          NO_FIELD_GROUPS,
+          { newId: counter() }
+        )
+      ).toThrow(
+        expect.objectContaining({
+          publicData: {
+            errors: [
+              expect.objectContaining({
+                code: "ROW_ID_INVALID",
+                path: "lines[0]",
+              }),
+            ],
+          },
+        })
+      );
+      const kept = { lines: [{ id, label: "edited" }] };
+      assignRepeaterRowIds(
+        kept,
+        { lines: [{ id, label: "x" }] },
+        LINES,
+        NO_FIELD_GROUPS,
+        { newId: counter() }
+      );
+      expect(rowsOf(kept)[0]?.id).toBe(id);
+    }
+  });
+
+  it("keeps a stored such id the list at the row's place does not hold, as one held elsewhere in the value", () => {
+    // Rows that declare their own `id` pair by place, so reordering them puts a nested row beside
+    // another parent's stored list; a parent without an id that gets a fresh one loses its own.
+    const authored = [
+      {
+        name: "codes",
+        type: "repeater",
+        fields: [
+          { name: "id", type: "number" },
+          {
+            name: "lines",
+            type: "repeater",
+            fields: [{ name: "label", type: "text" }],
+          },
+        ],
+      },
+    ];
+    const data = {
+      codes: [
+        { id: 2, lines: [] },
+        { id: 1, lines: [{ id: "x\u0007", label: "kept" }] },
+      ],
+    };
+    assignRepeaterRowIds(
+      data,
+      {
+        codes: [
+          { id: 1, lines: [{ id: "x\u0007", label: "kept" }] },
+          { id: 2, lines: [] },
+        ],
+      },
+      authored,
+      NO_FIELD_GROUPS,
+      { newId: counter() }
+    );
+    expect(
+      (data.codes[1] as { lines: Array<{ id: unknown }> }).lines[0]?.id
+    ).toBe("x\u0007");
+    const nested = [
+      {
+        name: "lines",
+        type: "repeater",
+        fields: [
+          {
+            name: "items",
+            type: "repeater",
+            fields: [{ name: "text", type: "text" }],
+          },
+        ],
+      },
+    ];
+    const value = { lines: [{ items: [{ id: "bad\u0001", text: "one" }] }] };
+    assignRepeaterRowIds(
+      value,
+      { lines: [{ items: [{ id: "bad\u0001", text: "one" }] }] },
+      nested,
+      NO_FIELD_GROUPS,
+      { newId: counter() }
+    );
+    expect(
+      (value.lines[0] as { items: Array<{ id: unknown }> }).items[0]?.id
+    ).toBe("bad\u0001");
+  });
+
+  it("keeps such an id a held change being published carries (`alsoHeld`), its field groups' rows too", () => {
+    // A field group placed on the document is held inline in the held change: its rows count.
+    const box = [
+      {
+        name: "lines",
+        type: "repeater",
+        fields: [{ name: "label", type: "text" }],
+      },
+    ];
+    const fields = [
+      ...LINES,
+      { name: "box", type: "component", component: "box" },
+    ];
+    const held = heldRowIdsOf(
+      { lines: [], box: { id: "instance", lines: [{ id: "y\u0007" }] } },
+      fields,
+      slug => (slug === "box" ? box : undefined)
+    );
+    const data = { lines: [{ id: "y\u0007", label: "held" }] };
+    assignRepeaterRowIds(data, { lines: [] }, LINES, NO_FIELD_GROUPS, {
+      newId: counter(),
+      alsoHeld: held,
+    });
+    expect(rowsOf(data)[0]?.id).toBe("y\u0007");
+  });
+
+  it("refuses such an id a JSON value or a text holds, which no row of the stored value carries", () => {
+    // Content, not a row: a writer may put any `id` in it, so it vouches for no row's id.
+    const fields = [
+      ...LINES,
+      { name: "payload", type: "json" },
+      { name: "note", type: "text" },
+    ];
+    for (const stored of [
+      { lines: [], payload: { rows: [{ id: "x\u0007" }] } },
+      { lines: [], note: JSON.stringify({ id: "x\u0007" }) },
+    ]) {
+      expect(() =>
+        assignRepeaterRowIds(
+          { lines: [{ id: "x\u0007", label: "new" }] },
+          stored,
+          fields,
+          NO_FIELD_GROUPS,
+          { newId: counter() }
+        )
+      ).toThrow(
+        expect.objectContaining({
+          publicData: {
+            errors: [
+              expect.objectContaining({
+                code: "ROW_ID_INVALID",
+                path: "lines[0]",
+              }),
+            ],
+          },
+        })
+      );
+    }
+  });
+
+  it("gives such an id a fresh one in a copy (`renew`), and leaves a JSON value's as it is", () => {
+    const fields = [...LINES, { name: "payload", type: "json" }];
+    const data = {
+      lines: [
+        { id: "x\u0007", label: "copied" },
+        { id: "ok", label: "kept" },
+      ],
+      payload: [{ id: "x\u0007" }],
+    };
+    assignRepeaterRowIds(data, undefined, fields, NO_FIELD_GROUPS, {
+      newId: counter(),
+      malformedIds: "renew",
+    });
+    expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "ok"]);
+    expect(data.payload).toEqual([{ id: "x\u0007" }]);
+  });
+
+  it("keeps every such id on a restore or a field rewrite", () => {
+    const data = { lines: [{ id: "\ud800x", label: "x" }] };
+    assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, {
+      newId: counter(),
+      malformedIds: "keep",
+    });
+    expect(rowsOf(data)[0]?.id).toBe("\ud800x");
+  });
+
+  it("asks only of rows: a JSON value's list holding such an id is the JSON's own", () => {
+    const fields = [...LINES, { name: "payload", type: "json" }];
+    const data = { payload: [{ id: "\ud800x" }], lines: [{ label: "x" }] };
+    assignRepeaterRowIds(data, undefined, fields, NO_FIELD_GROUPS, {
+      newId: counter(),
+    });
+    expect(data.payload).toEqual([{ id: "\ud800x" }]);
+  });
+
+  it("names the row inside a group's repeater by its path", () => {
+    const fields = [{ name: "box", type: "group", fields: LINES }];
+    const data = { box: { lines: [{ id: "\ud800x" }] } };
+    expect(() =>
+      assignRepeaterRowIds(data, undefined, fields, NO_FIELD_GROUPS, {
+        newId: counter(),
+      })
+    ).toThrow(
+      expect.objectContaining({
+        publicData: {
+          errors: [expect.objectContaining({ path: "box.lines[0]" })],
+        },
+      })
+    );
   });
 
   it("never gives one stored id to two rows", () => {
@@ -220,7 +505,7 @@ describe("assignRepeaterRowIds", () => {
       { lines: [{ id: "a", label: "x" }] },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     const ids = rowsOf(data).map(row => row.id);
     expect(ids).toEqual(["new-1", "a"]);
@@ -234,7 +519,9 @@ describe("assignRepeaterRowIds", () => {
         { id: 7, label: "y" },
       ],
     };
-    assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, counter());
+    assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, {
+      newId: counter(),
+    });
     expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "new-2"]);
   });
 
@@ -252,7 +539,7 @@ describe("assignRepeaterRowIds", () => {
       },
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(typeof data.lines).toBe("string");
     expect(JSON.parse(data.lines as string)).toEqual([
@@ -269,7 +556,7 @@ describe("assignRepeaterRowIds", () => {
       stored,
       LINES,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(stored).toEqual(before);
   });
@@ -310,7 +597,7 @@ describe("assignRepeaterRowIds", () => {
       },
       fields,
       NO_FIELD_GROUPS,
-      counter()
+      { newId: counter() }
     );
     expect(rowsOf(data.box as Record<string, unknown>)).toEqual([
       { id: "a", label: "x" },
@@ -351,7 +638,9 @@ describe("assignRepeaterRowIds", () => {
       const data = {
         lines: [{ label: "x", items: [{ text: "one" }, { text: "two" }] }],
       };
-      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, counter());
+      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, {
+        newId: counter(),
+      });
       expect(data).toEqual(STORED);
     });
 
@@ -367,7 +656,9 @@ describe("assignRepeaterRowIds", () => {
           },
         ],
       };
-      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, counter());
+      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, {
+        newId: counter(),
+      });
       expect(rowsOf(data)[0]?.items).toEqual([
         { id: "i1", text: "one" },
         { id: "new-1", text: "two, edited" },
@@ -382,7 +673,9 @@ describe("assignRepeaterRowIds", () => {
           { label: "x", items: [{ text: "one" }, { text: "two, edited" }] },
         ],
       };
-      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, counter());
+      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, {
+        newId: counter(),
+      });
       expect(data.lines[0]).toEqual({
         id: "new-1",
         label: "x",
@@ -402,7 +695,9 @@ describe("assignRepeaterRowIds", () => {
           },
         ],
       };
-      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, counter());
+      assignRepeaterRowIds(data, STORED, NESTED, NO_FIELD_GROUPS, {
+        newId: counter(),
+      });
       expect(data.lines[0]).toEqual({
         id: "new-1",
         label: "x, edited",
@@ -444,7 +739,7 @@ describe("assignRepeaterRowIds", () => {
         { box: { card: { title: "t", links: [{ id: "l1", url: "/a" }] } } },
         fields,
         reach,
-        counter()
+        { newId: counter() }
       );
       const card = (data.box as Record<string, unknown>).card as Record<
         string,
@@ -488,7 +783,7 @@ describe("assignRepeaterRowIds", () => {
         },
         rowsWithCards,
         reach,
-        counter()
+        { newId: counter() }
       );
       const [row] = rowsOf(data);
       expect(row?.id).toBe("row-1");
@@ -502,7 +797,9 @@ describe("assignRepeaterRowIds", () => {
       const data: Record<string, unknown> = {
         card: { title: "t", links: [{ url: "/a" }] },
       };
-      assignRepeaterRowIds(data, undefined, direct, reach, counter());
+      assignRepeaterRowIds(data, undefined, direct, reach, {
+        newId: counter(),
+      });
       expect((data.card as Record<string, unknown>).links).toEqual([
         { url: "/a" },
       ]);
@@ -512,7 +809,9 @@ describe("assignRepeaterRowIds", () => {
       const data: Record<string, unknown> = {
         box: { card: { title: "t", links: [{ url: "/a" }] } },
       };
-      assignRepeaterRowIds(data, undefined, fields, NO_FIELD_GROUPS, counter());
+      assignRepeaterRowIds(data, undefined, fields, NO_FIELD_GROUPS, {
+        newId: counter(),
+      });
       expect(
         ((data.box as Record<string, unknown>).card as Record<string, unknown>)
           .links

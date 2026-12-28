@@ -62,7 +62,6 @@ import { BuilderPopoverContent } from "../../popups/builder-popover";
 import { ChoiceList, type ChoiceGroup } from "../../shared/choice-list";
 import { ChromeTooltip } from "../../shared/chrome-tooltip";
 import {
-  isContentWidth,
   variableFor,
   variableLabel,
   variablesFor,
@@ -85,6 +84,7 @@ import {
   type DesignTab,
   type VariableGroup,
 } from "./tokens-studio";
+import { isWidth } from "./widths";
 
 /**
  * Opens the Design panel at one of its tabs, for the "Manage in Design ›"
@@ -110,12 +110,11 @@ const SAVED_GROUP_KINDS: Readonly<Record<VariableGroup, string>> = {
 /**
  * What one saved value is, in the words the button is named with: its Design
  * group's, told apart where a group holds two kinds (a line height among the
- * type sizes, a weight among the fonts), and a site's own content width as a
- * width.
+ * type sizes, a weight among the fonts).
  */
 function savedKindOfOne(variable: SiteVariable): string {
   const { kinds } = SAVED_VALUES_WORDS;
-  if (isContentWidth(variable)) return kinds.content;
+  if (isWidth(variable)) return kinds.content;
   if (lengthFamilyOf(variable) === "line-height") return kinds.lineHeights;
   if (variable.kind === "fontWeight") return kinds.weights;
   return SAVED_GROUP_KINDS[variableGroupOf(variable)];
@@ -231,7 +230,7 @@ const GROUP_KIND_WORDS: Readonly<Record<VariableGroup, string>> = {
   spacing: "Spacing",
   radius: "Radius",
   shadows: "Shadow",
-  content: "Size",
+  content: "Width",
   other: "Size",
 };
 

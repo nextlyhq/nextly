@@ -465,7 +465,14 @@ describe.each(getConfiguredTestDialects())(
       expect(columns.dc_notes_locales).toContain("headline");
       const created = await t.nextly.create({
         collection: "notes",
-        data: { headline: "Published", views: 1, status: "published" },
+        // Titled, as publishing refuses an untitled entry: this case reads
+        // the translatable fields back, not the title rule.
+        data: {
+          title: "A note",
+          headline: "Published",
+          views: 1,
+          status: "published",
+        },
       });
       const id = (created.item as { id: string }).id;
 

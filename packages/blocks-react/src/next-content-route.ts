@@ -51,6 +51,7 @@ import type {
   ContentTemplate,
   ContentPageConfig,
 } from "./next-page-config";
+import { GRANTED_DRAFT_KEY } from "./next-read-sources";
 import { publicReaderFor, readerFor as readerOf } from "./next-readers";
 
 /**
@@ -117,6 +118,96 @@ function listPageSegments(
   page: number
 ): readonly string[] {
   return page <= 1 ? segments : [...segments, LIST_PAGE_SEGMENT, String(page)];
+}
+
+/** A content route's draft gate, as a function. */
+type DraftDecision = Extract<
+  NonNullable<ContentRouteConfig<ReactElement>["draft"]>,
+  (...args: never[]) => unknown
+>;
+
+/** A draft gate's grant that names one document. */
+type NamedGrant = Extract<
+  Awaited<ReturnType<DraftDecision>>,
+  { entryId: string }
+>;
+
+/**
+ * The grant a draft gate answered, where it names one document, or null.
+ * Read as runtime input: the gate is a site's code, and its declared type is
+ * no guarantee. An id that is empty names nothing and grants nothing.
+ */
+function grantedEntryOf(grant: unknown): NamedGrant | null {
+  if (typeof grant !== "object" || grant === null) return null;
+  const { entryId, readAs, at } = grant as Record<string, unknown>;
+  if (typeof entryId !== "string" || entryId === "") return null;
+  return {
+    entryId,
+    ...(typeof readAs === "object" && readAs !== null
+      ? { readAs: readAs as NonNullable<NamedGrant["readAs"]> }
+      : {}),
+    ...(typeof at === "string" ? { at } : {}),
+  };
+}
+
+/**
+ * A site-relative path spelled as the route spells an address
+ * (`slugToPath`): each segment decoded once and encoded once, no trailing
+ * slash, no query or fragment, the root as `/`. Null for no path.
+ */
+function addressOf(path: string): string | null {
+  const bare = path.split(/[?#]/)[0] ?? "";
+  if (!bare.startsWith("/")) return null;
+  const segments: string[] = [];
+  for (const segment of bare.split("/")) {
+    if (segment === "") continue;
+    try {
+      segments.push(decodeURIComponent(segment));
+    } catch {
+      return null;
+    }
+  }
+  return slugToPath(segments.join("/"));
+}
+
+/**
+ * A granted draft as the route draws it: marked, so the template's bindings
+ * read this entry's own fields from it, as the person who shared it may read
+ * them, rather than from the published row. Only this entry: everything else
+ * the template reads stays published.
+ */
+function grantedDraft(entry: ContentEntry | null): ContentEntry | null {
+  return entry === null ? null : { ...entry, [GRANTED_DRAFT_KEY]: true };
+}
+
+/**
+ * An entry as its design draws it: the design's document under a key no
+ * field can take, and what a form on the page posts back with (the entry,
+ * and `returnTo`, its own address as this route serves it).
+ */
+function drawnEntry(
+  collection: string,
+  id: string,
+  entry: ContentEntry,
+  template: { readonly document: unknown },
+  returnTo: string
+): ContentEntry {
+  return {
+    ...entry,
+    [TEMPLATE_DOCUMENT_KEY]: template.document,
+    // The entry drawn by its design: a form on the design, or in the
+    // entry's own blocks the design draws, posts naming the entry, which
+    // the receiver draws as this page does.
+    [FORM_DOCUMENT_KEY]: {
+      collection,
+      id,
+      field: "",
+      design: true,
+      // The entry's own address as this route serves it, its mount
+      // included, which a visitor sending a form comes back to.
+      returnTo,
+    },
+  };
 }
 
 /**
@@ -505,11 +596,16 @@ export function buildContentRoute(
   /**
    * Whether the pages route's draft gate grants this path to the request: a
    * page's working draft holds no address, so a preview of one reaches the
-   * pages route only through its gate.
+   * pages route only through its gate. A grant naming one page is taken only
+   * where it answers this path ({@link grantAnswersPath}): the gate names its
+   * link's page whatever path it is asked about, and taking that as this
+   * path's page served every path of the site as the previewed page for as
+   * long as the preview lasted, a published post's included.
    */
   async function draftGranted(
-    slug: string,
-    locale: string | undefined
+    segments: readonly string[],
+    language: RequestLanguage,
+    holder: ContentAddressHolder | null
   ): Promise<boolean> {
     const decision = pages.draft;
     if (decision === undefined || decision === false) return false;
@@ -521,20 +617,191 @@ export function buildContentRoute(
     for (const collection of pageCollections) {
       const grant = await decision({
         collection,
-        slug,
-        ...(locale === undefined ? {} : { locale }),
+        slug: segments.join("/"),
+        ...(language.locale === undefined ? {} : { locale: language.locale }),
       });
+      if (grant === true) return true;
+      const named = grantedEntryOf(grant);
       if (
-        grant === true ||
-        (typeof grant === "object" &&
-          grant !== null &&
-          typeof grant.entryId === "string" &&
-          grant.entryId !== "")
+        named !== null &&
+        (await grantAnswersPath(named, collection, segments, language, holder))
       ) {
         return true;
       }
     }
     return false;
+  }
+
+  /**
+   * Whether a grant naming one document answers this path: the path holds
+   * that document, or its working draft is served here (`at`, where its
+   * preview link sends its holder). A grant that says no path, from a site's
+   * own gate, is taken only where no document holds the path, as before, so
+   * it never takes over another document's address.
+   */
+  async function grantAnswersPath(
+    grant: NamedGrant,
+    collection: string,
+    segments: readonly string[],
+    language: RequestLanguage,
+    holder: ContentAddressHolder | null
+  ): Promise<boolean> {
+    if (
+      holder !== null &&
+      holder.collection === collection &&
+      holder.id === grant.entryId
+    ) {
+      return true;
+    }
+    if (grant.at === undefined) return holder === null;
+    return await isThisPath(grant.at, segments, language);
+  }
+
+  /**
+   * Whether `at`, a site-relative path, names the path this request is for,
+   * read the way the route spells an address: without a trailing slash,
+   * query or fragment, each segment encoded once, with or without the
+   * language prefix the route serves it under.
+   */
+  async function isThisPath(
+    at: string,
+    segments: readonly string[],
+    language: RequestLanguage
+  ): Promise<boolean> {
+    const granted = addressOf(at);
+    if (granted === null) return false;
+    const own = pathOf(segments);
+    const served = await servedAddress(own, language);
+    return [own, served].some(path => addressOf(path) === granted);
+  }
+
+  /**
+   * A draft-mode request for a path a collection's entry is served at,
+   * granted by the same gate for that entry: its working draft, drawn with
+   * the design serving it, read as the person who shared it. Only the entry
+   * the grant names, and only at the path its draft is served at; null for
+   * every other request, which is served as published.
+   */
+  async function entryDraftAnswer(
+    segments: readonly string[],
+    language: RequestLanguage,
+    holder: ContentAddressHolder | null
+  ): Promise<ContentAnswer | null> {
+    const decision = pages.draft;
+    if (typeof decision !== "function") return null;
+    if (isPublic && !(await isDraftModeRequest())) return null;
+    for (const collection of await entryCollectionsFor(holder)) {
+      const grant = await entryGrantHere(
+        decision,
+        collection,
+        segments,
+        language,
+        holder
+      );
+      if (grant === null) continue;
+      // Placed as the published entry is, so its list's pages route alike:
+      // the path's holder where it holds the entry (its address or its
+      // list's space), else the address its draft is served at.
+      const target = holder ?? {
+        collection,
+        id: grant.entryId,
+        kind: "address" as const,
+      };
+      const place = entryPlaceOf(segments, target);
+      if (place === null) return null;
+      return await entryAnswer(target, place, language, async () =>
+        grantedDraft(await entryDraftOf(collection, grant, language.locale))
+      );
+    }
+    return null;
+  }
+
+  /**
+   * The collections whose entries a draft may be served for at a path: those
+   * the site's templates draw, and the collection of the entry holding the
+   * path, which a route that lists none still knows. Never a page's.
+   */
+  async function entryCollectionsFor(
+    holder: ContentAddressHolder | null
+  ): Promise<string[]> {
+    const listed = (await config.addressCollections?.()) ?? [];
+    const held = holder === null ? [] : [holder.collection];
+    return [...new Set([...listed, ...held])].filter(
+      collection => !pageCollections.has(collection)
+    );
+  }
+
+  /**
+   * The grant the gate answers for `collection` at this path, where it names
+   * one entry and that entry is this path's: the path holds it (its address,
+   * or its list's later pages), or its draft is served here (`at`). A grant
+   * that says no path draws an entry only where the path holds it, so it
+   * never draws an entry's draft anywhere else.
+   */
+  async function entryGrantHere(
+    decision: DraftDecision,
+    collection: string,
+    segments: readonly string[],
+    language: RequestLanguage,
+    holder: ContentAddressHolder | null
+  ): Promise<NamedGrant | null> {
+    const grant = grantedEntryOf(
+      await decision({
+        collection,
+        slug: segments.join("/"),
+        ...(language.locale === undefined ? {} : { locale: language.locale }),
+      })
+    );
+    if (grant === null) return null;
+    const holdsIt =
+      holder !== null &&
+      holder.collection === collection &&
+      holder.id === grant.entryId;
+    if (holdsIt) return grant;
+    if (holder !== null || grant.at === undefined) return null;
+    return (await isThisPath(grant.at, segments, language)) ? grant : null;
+  }
+
+  /**
+   * The working draft of the entry a grant names, read as the pages route
+   * reads a granted page (`resolveContent`, by the granted id, trusted for
+   * the row and judged field by field as the person who shared it), or null
+   * where it is gone or has no slug to read it by.
+   */
+  async function entryDraftOf(
+    collection: string,
+    grant: NamedGrant,
+    locale: string | undefined
+  ): Promise<ContentEntry | null> {
+    const route = entryRouteOf(collection);
+    const slugField = route.slugField ?? "slug";
+    const nextly = readerOf(pages);
+    // The draft's own slug, which the read below confirms the entry by.
+    const row: Record<string, unknown> | null = await nextly.findByID({
+      collection,
+      id: grant.entryId,
+      draft: true,
+      status: "all",
+      depth: 0,
+      overrideAccess: true,
+      ...(locale === undefined ? {} : { locale }),
+    });
+    const slug = row?.[slugField];
+    if (typeof slug !== "string") return null;
+    return await resolveContent(collection, slug, {
+      nextly,
+      slugField,
+      ...(locale === undefined ? {} : { locale }),
+      draft: true,
+      entryId: grant.entryId,
+      depth: route.depth ?? 0,
+      overrideAccess: true,
+      callerOverrideAccess: false,
+      trustedCollections: [collection],
+      ...(grant.readAs === undefined
+        ? {}
+        : { draftFieldAccessAs: grant.readAs }),
+    });
   }
 
   /**
@@ -559,7 +826,6 @@ export function buildContentRoute(
     segments: readonly string[],
     language: RequestLanguage
   ): Promise<ContentAnswer | null> {
-    const slug = segments.join("/");
     // The address store's own answer to which paths it holds, asked of the
     // whole path a visitor requested, mount included: a reserved path, or a
     // segment URL resolution removes, is never looked up.
@@ -570,12 +836,15 @@ export function buildContentRoute(
     }
     const holder = await holderOf(pathOf(segments), language.locale);
     if (holder !== null && pageCollections.has(holder.collection)) {
-      return await pageAnswer(holder, slug, language);
+      return await pageAnswer(holder, segments, language);
     }
     // A page's draft holds no address, so a preview of one is asked of the
     // pages route's gate before any other holder is served: the preview
     // shows the page, and its publish is what a clash refuses.
-    if (await draftGranted(slug, language.locale)) return { kind: "page" };
+    if (await draftGranted(segments, language, holder)) return { kind: "page" };
+    // An entry's draft its preview link grants, at the path it is served at.
+    const draft = await entryDraftAnswer(segments, language, holder);
+    if (draft !== null) return draft;
     if (holder === null) return await firstListPage(segments, language);
     const place = entryPlaceOf(segments, holder);
     return place === null ? null : await entryAnswer(holder, place, language);
@@ -606,13 +875,13 @@ export function buildContentRoute(
    */
   async function pageAnswer(
     holder: ContentAddressHolder,
-    slug: string,
+    segments: readonly string[],
     language: RequestLanguage
   ): Promise<ContentAnswer> {
     // Answered by the same read that found the holder, so a page's own
     // address costs no second lookup to learn it is not the homepage's.
     if (holder.home !== true || mountPath !== "") return { kind: "page" };
-    if (await draftGranted(slug, language.locale)) return { kind: "page" };
+    if (await draftGranted(segments, language, holder)) return { kind: "page" };
     return {
       kind: "redirect",
       path: await servedAddress(pathOf([]), language),
@@ -671,7 +940,9 @@ export function buildContentRoute(
   async function entryAnswer(
     holder: ContentAddressHolder,
     place: ListPlace,
-    language: RequestLanguage
+    language: RequestLanguage,
+    readEntry: () => Promise<ContentEntry | null> = async () =>
+      await publicRead(holder.collection, holder.id, undefined, language.locale)
   ): Promise<ContentAnswer | null> {
     const template = await designOf(
       holder.collection,
@@ -683,12 +954,7 @@ export function buildContentRoute(
     // one does, so the answer never tells a visitor what access hides. Any
     // other failure throws: answered as not found, a fault would be cached as
     // a missing page.
-    const entry = await publicRead(
-      holder.collection,
-      holder.id,
-      undefined,
-      language.locale
-    ).catch((error: unknown) => {
+    const entry = await readEntry().catch((error: unknown) => {
       if (isReadRefusal(error)) return null;
       throw error;
     });
@@ -702,22 +968,13 @@ export function buildContentRoute(
     // The entry's own address in the request's language, which its list's
     // later pages extend.
     const first = await servedAddress(pathOf(place.segments), language);
-    const drawn = {
-      ...entry,
-      [TEMPLATE_DOCUMENT_KEY]: template.document,
-      // The entry drawn by its design: a form on the design, or in the
-      // entry's own blocks the design draws, posts naming the entry, which
-      // the receiver draws as this page does.
-      [FORM_DOCUMENT_KEY]: {
-        collection: holder.collection,
-        id: holder.id,
-        field: "",
-        design: true,
-        // The entry's own address as this route serves it, its mount
-        // included, which a visitor sending a form comes back to.
-        returnTo: first,
-      },
-    };
+    const drawn = drawnEntry(
+      holder.collection,
+      holder.id,
+      entry,
+      template,
+      first
+    );
     // The addresses of the entry's list pages, as this route serves them, so
     // the list's links name exactly the pages the store gives the entry, and
     // none while it gives the entry none: the list is then drawn unpaged.

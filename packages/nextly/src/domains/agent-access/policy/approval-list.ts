@@ -171,8 +171,10 @@ export const APPROVAL_LIST: readonly ApprovalListRow[] = deepFreeze([
   {
     group: "people-roles-and-keys",
     action: "Creating, widening or deleting an API key",
-    placed: [],
-    pending: ["keys.create", "keys.update", "keys.revoke"],
+    // An agent's request for a new key. It waits for the page on every site,
+    // not only the live one, since it is page-only.
+    placed: ["api-keys.request"],
+    pending: ["keys.update", "keys.revoke"],
   },
   // Data leaving the site, and security.
   {

@@ -5,6 +5,9 @@
  * - a route with no `generateStaticParams`, whose pages render on demand,
  *   is listed in the sitemap from the params the site states, without any
  *   of its pages having rendered, and params missing a part list nothing;
+ * - a route whose pages the build prerendered from `generateStaticParams`,
+ *   not wrapped in `seoStaticParams`, is listed from the params the site
+ *   states too, without its pages' heads read through `seoMetadata`;
  * - a page built in code is copied from the Markdown the site states for
  *   its route, with the plugin's front matter, and never rendered to make
  *   it, whether the build or the options named the page.
@@ -51,6 +54,32 @@ writeFileSync(
 );
 writeFileSync(join(BUILD, "BUILD_ID"), "stated-build\n");
 
+/**
+ * A production build of a shop whose product route has
+ * `generateStaticParams`, not wrapped in `seoStaticParams`: its prerender
+ * manifest names the products, as a build shipped whole does.
+ */
+const PRERENDERED = mkdtempSync(join(tmpdir(), "seo-stated-prerendered-"));
+mkdirSync(join(PRERENDERED, "server"), { recursive: true });
+writeFileSync(
+  join(PRERENDERED, "server/app-paths-manifest.json"),
+  JSON.stringify({
+    "/(site)/shop/[slug]/page": "app/(site)/shop/[slug]/page.js",
+  })
+);
+writeFileSync(
+  join(PRERENDERED, "prerender-manifest.json"),
+  JSON.stringify({
+    version: 4,
+    routes: {
+      "/shop/anvil": { srcRoute: "/shop/[slug]" },
+      "/shop/rocket-skates": { srcRoute: "/shop/[slug]" },
+      "/shop/sold-out": { srcRoute: "/shop/[slug]" },
+    },
+  })
+);
+writeFileSync(join(PRERENDERED, "BUILD_ID"), "prerendered-build\n");
+
 let current: TestNextly | undefined;
 
 afterEach(async () => {
@@ -62,6 +91,7 @@ afterEach(async () => {
 
 afterAll(() => {
   rmSync(BUILD, { recursive: true, force: true });
+  rmSync(PRERENDERED, { recursive: true, force: true });
 });
 
 /**
@@ -209,6 +239,47 @@ describe.each(getConfiguredTestDialects())(
       expect((await ask("/guides/launch.md")).type).not.toBe(
         "text/markdown; charset=utf-8"
       );
+    });
+  }
+);
+
+describe.each(getConfiguredTestDialects())(
+  "prerendered pages stated in codeAddresses (%s)",
+  dialect => {
+    it("lists the pages the options state of a route the build prerendered, none of them read through seoMetadata", async () => {
+      current = await createTestNextly({
+        dialect,
+        seedPublic: true,
+        plugins: [
+          seoPlugin({
+            collections: [],
+            baseUrl: SITE,
+            nextBuildDir: PRERENDERED,
+            // The products on sale; the build also prerendered one sold out,
+            // which the site no longer states.
+            codeAddresses: {
+              "/shop/[slug]": () => [
+                { slug: "anvil" },
+                { slug: "rocket-skates" },
+              ],
+            },
+          }),
+        ],
+      });
+      await lastCatchUp();
+      await current.nextly.updateSingle({
+        slug: SEO_SETTINGS_SLUG,
+        data: { _overwrite: true, productionAddresses: [SITE] },
+      });
+
+      const products = (await listed()).filter(loc =>
+        loc.startsWith(`${SITE}/shop`)
+      );
+
+      expect(products.sort()).toEqual([
+        `${SITE}/shop/anvil`,
+        `${SITE}/shop/rocket-skates`,
+      ]);
     });
   }
 );

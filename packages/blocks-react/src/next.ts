@@ -58,6 +58,8 @@ export type {
   ContentPageConfig,
 } from "./next-page-config";
 export type { BlocksLayoutsProvider } from "./next-layouts";
+// How a soft link prefetches (`BlocksPageConfig.linkPrefetch`).
+export type { LinkPrefetch } from "./next-link";
 export type { BindingSourcesArgs } from "./next-read-sources";
 export { readBindingSources } from "./next-read-sources";
 export {
@@ -69,6 +71,18 @@ export {
   createPublicContentPage,
 } from "./next-page-factories";
 export { designMetadataFor } from "./next-content-route";
+// The site frame: the site's header, footer, variables, fonts and CSS around
+// a page written in code. `@experimental` until it has served a site's
+// account, search and shop pages in production.
+export {
+  createSiteFrame,
+  type SiteFrameProps,
+  type SiteFramePart,
+} from "./next-site-frame";
+// The site's fonts as their own stylesheet, for the route that serves it
+// (`BlocksPageConfig.fontsStylesheet`).
+export { siteFontsSheet } from "./next-blocks-route";
+export type { SkipLinkLabel } from "./page-landmarks";
 export { routeSiteStyles } from "./route-site-styles";
 
 /**

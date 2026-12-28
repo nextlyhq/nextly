@@ -4,7 +4,9 @@
  * template given the first-party form builder, which declares nothing and is
  * registered by the plugin definition it exports; and the blog template
  * given a plugin that declares a function asking for the site's production
- * address, refused without it and registered with it. In each, the command
+ * address, refused without it and registered with it; and the blank
+ * template given the first-party AI plugin with no options, which it writes
+ * as `ai()`, added but not set up. In each, the command
  * leaves the config registering the plugin, the build installing it, and the
  * database recording it installed, which a production start requires.
  *
@@ -41,6 +43,7 @@ const LINKED = [
   ["nextly", "packages/nextly"],
   ["@nextlyhq/adapter-sqlite", "packages/adapter-sqlite"],
   ["@nextlyhq/plugin-form-builder", "packages/plugin-form-builder"],
+  ["@nextlyhq/plugin-ai", "packages/plugin-ai"],
   ["@nextlyhq/plugin-sdk", "packages/plugin-sdk"],
 ] as const;
 
@@ -176,6 +179,43 @@ describe("nextly plugins add in sites made from the templates", () => {
       expect(recordedInstalls(root).join("\n")).toContain(
         "@nextlyhq/plugin-form-builder"
       );
+    },
+    NEXTLY_RUN_TIMEOUT * 3
+  );
+
+  it(
+    "adds the AI plugin with no options to the blank template's site, and the site starts with it",
+    async () => {
+      const root = join(base, "ai");
+      await site(
+        root,
+        join(TEMPLATES, "blank/nextly.config.ts"),
+        "nextly migrate && next build"
+      );
+      const migrated = await nextly(["migrate"], root);
+      expect(migrated.status, migrated.stderr).toBe(0);
+
+      // The add loads the config with the plugin in it and starts the site
+      // to check its health, so a plugin that refused to be made with no
+      // options would put every file back and end the run here.
+      const added = await nextly(
+        ["plugins", "add", "@nextlyhq/plugin-ai", "--skip-install"],
+        root
+      );
+      expect(added.status, added.stdout + added.stderr).toBe(0);
+      const config = await readFile(join(root, "nextly.config.ts"), "utf8");
+      expect(config).toContain(`import { ai } from "@nextlyhq/plugin-ai";`);
+      expect(config).toContain("plugins: [ai()],");
+      expect(recordedInstalls(root).join("\n")).toContain(
+        "@nextlyhq/plugin-ai"
+      );
+
+      // A fresh process loads the config as the run left it and starts.
+      const info = await nextly(
+        ["plugins", "info", "@nextlyhq/plugin-ai"],
+        root
+      );
+      expect(info.status, info.stdout + info.stderr).toBe(0);
     },
     NEXTLY_RUN_TIMEOUT * 3
   );

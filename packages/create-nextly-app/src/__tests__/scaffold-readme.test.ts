@@ -107,7 +107,7 @@ describe("a new app project's README", () => {
     const readme = await scaffold("blank");
     expect(readme).toContain("`nextly.config.ts`");
     expect(readme).toContain("`.env`");
-    // The page builder's pages need a route the project adds itself.
+    // Where the page builder's pages are served from, and how the route works.
     expect(readme).toContain(
       "https://nextlyhq.com/docs/page-builder#render-the-pages"
     );

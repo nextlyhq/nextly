@@ -117,7 +117,7 @@ export interface HoldRequest {
  *
  * @experimental
  */
-export interface ApprovalDecision {
+export interface ApprovalRequestDecision {
   readonly approve: boolean;
   /** The person deciding: only the person the request is for may. */
   readonly by: string;
@@ -225,12 +225,26 @@ export class ApprovalRequests {
    * Record a run held for its person's approval, and changes nothing else;
    * or, when the same caller holds the same plan already, that request.
    *
-   * @throws NextlyError (`INVALID_INPUT`) for a request holding nothing.
+   * @throws NextlyError (`INVALID_INPUT`) for a request holding nothing, or
+   *   holding an operation that hands a secret over beside any other.
    */
   async hold(input: HoldRequest): Promise<ApprovalRequestRow> {
     if (input.items.length === 0) {
       throw NextlyError.invalidInput({
         message: "An approval request holds at least one operation.",
+      });
+    }
+    // A run that hands a secret over is the request's only item, whichever
+    // way it was asked for: the secret then answers one decision on one
+    // operation, and such a request never runs as a long plan's data run.
+    if (
+      input.items.length !== 1 &&
+      input.items.some(item => item.handsOver === true)
+    ) {
+      throw NextlyError.invalidInput({
+        message:
+          "An approval request holding an operation that hands a secret over holds that operation alone.",
+        logContext: { reason: "approval-hands-over-with-others" },
       });
     }
     const dedupeKey = dedupeKeyOf(input.caller, input.items);
@@ -270,6 +284,19 @@ export class ApprovalRequests {
       reason: "state",
       message: "The approval request changed while it was made. Ask again.",
     });
+  }
+
+  /**
+   * The request as stored, or null, with nothing written: not settled, so a
+   * reader that has not yet decided it may act on the request (the approval
+   * page, before it knows the request is the signed-in person's) records no
+   * expiry by reading it. Its view still derives the state the clock gives
+   * (`stateWordAt`).
+   */
+  // Reached through the runner's dependencies (`api/approvals/page-routes`).
+  // fallow-ignore-next-line unused-class-member
+  peek(id: string): Promise<ApprovalRequestRow | null> {
+    return this.repo.get(id);
   }
 
   /** The request, as it reads now (a waiting one past its hour as expired), or null. */
@@ -380,7 +407,7 @@ export class ApprovalRequests {
    */
   async decide(
     id: string,
-    decision: ApprovalDecision
+    decision: ApprovalRequestDecision
   ): Promise<{ decided: boolean; request: ApprovalRequestRow }> {
     const row = await this.get(id);
     if (row === null || row.personId !== decision.by) {

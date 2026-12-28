@@ -140,6 +140,10 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
   },
+  OPERATION_PAGE_ONLY: {
+    cause:
+      "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
+  },
   APPROVAL_REQUESTS_NEED_SIGN_IN: {
     cause:
       "The command reads or withdraws the approval requests of a command-line sign-in and its agent passes, and was asked for with neither, such as with an API key, so it was refused before anything was read or changed.",
@@ -300,6 +304,19 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
 }
 
 /**
+ * A run of `command`, an act that runs only once approved on the approval page, asked to run any
+ * other way: straight through a door, or as a step of a long plan's background run. The approval
+ * page's decision is the one way it runs, on every site.
+ */
+export function operationPageOnly(command: readonly string[]): CliError {
+  return new CliError("OPERATION_PAGE_ONLY", {
+    what: `\`${commandLine(command)}\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.`,
+    why: "Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.",
+    next: "Run it through the site's command door with `--site <name>`, so it is held for the approval page, then approve it there.",
+  });
+}
+
+/**
  * A run of `command`, which reads or withdraws the caller's own approval requests, asked for with
  * no command-line sign-in to hold them to: an API key, or a door that knows no sign-in.
  */
@@ -310,6 +327,19 @@ export function approvalRequestsNeedSignIn(
     what: `\`${commandLine(command)}\` reads the approval requests made through your command-line sign-in and its agent passes, and this call came with neither. Nothing was read or changed.`,
     why: "An approval request belongs to the sign-in it was made through; an API key makes none, so it has none to read or withdraw.",
     next: "Sign in to the site with `nextly login <url>`, then run it with `--site <name>`.",
+  });
+}
+
+/**
+ * A run of `command`, which asks for a new API key through an approval request, asked for with
+ * neither a command-line sign-in nor one of its agent passes: an API key, an agent's or not. Under
+ * the approval requests' own code, since only that sign-in and its passes make one.
+ */
+export function apiKeysNeedSignIn(command: readonly string[]): CliError {
+  return new CliError("APPROVAL_REQUESTS_NEED_SIGN_IN", {
+    what: `\`${commandLine(command)}\` asks for a new API key through an approval request, which only a command-line sign-in or one of its agent passes can make, and this call came with neither. Nothing was asked for or made.`,
+    why: "An API key never makes another key: an agent pass asks for one, and its person makes it on the approval page.",
+    next: "Ask with an agent pass from `nextly login <url>`, or make the key yourself in the admin, under API keys.",
   });
 }
 

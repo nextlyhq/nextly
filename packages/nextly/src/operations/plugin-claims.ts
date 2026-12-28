@@ -11,6 +11,11 @@
  */
 import CORE_COMMAND_WORDS from "../cli/core-command-words.json";
 import { isCoreNoun } from "../cli/render/names";
+import {
+  AI_CAPABILITY,
+  AI_COMMAND_NOUN,
+  AI_CORE_COMMAND_VERBS,
+} from "../domains/ai/ai-contract";
 
 import type { OperationDefinition } from "./definition";
 
@@ -25,6 +30,48 @@ import type { OperationDefinition } from "./definition";
 export interface PluginOwnership {
   readonly collections: readonly string[];
   readonly permissions: readonly string[];
+  /**
+   * The capabilities the plugin declares it provides (`provides`), which
+   * open the core noun a capability's contract keeps for its provider.
+   * @experimental
+   */
+  readonly provides?: readonly string[];
+}
+
+/**
+ * The core nouns a capability's contract keeps for the plugin that provides
+ * it, each with the verbs core keeps for its own commands under it. Only
+ * these: a plugin never claims any other core noun.
+ */
+const CAPABILITY_NOUNS: ReadonlyMap<
+  string,
+  { readonly capability: string; readonly coreVerbs: readonly string[] }
+> = new Map([
+  [
+    AI_COMMAND_NOUN,
+    { capability: AI_CAPABILITY, coreVerbs: AI_CORE_COMMAND_VERBS },
+  ],
+]);
+
+/**
+ * Why `words` under a capability's noun are refused for `plugin`, null where
+ * they are its to claim, or undefined where `words` lead with no such noun.
+ * The provider adds verbs of its own under the noun, never one core keeps.
+ */
+function capabilityNounProblem(
+  plugin: PluginClaims,
+  words: readonly string[],
+  what: "command" | "old name"
+): string | null | undefined {
+  const kept = CAPABILITY_NOUNS.get(nounOf(words));
+  if (kept === undefined) return undefined;
+  if (!(plugin.owns.provides ?? []).includes(kept.capability)) {
+    return undefined;
+  }
+  if (words.length < 2 || kept.coreVerbs.includes(words[1])) {
+    return `its ${what} ${typed(words)} is one of core's own commands under "${nounOf(words)}"; add a verb of its own`;
+  }
+  return null;
 }
 
 /** One plugin's operations, with what it owns. */
@@ -123,6 +170,9 @@ function claimProblem(
   if (standsAlone(words)) {
     return `its ${what} ${typed(words)} is one word, which only core's top-level verbs are; put it under the plugin's own noun`;
   }
+  // A core noun kept for a capability's provider, which this plugin is.
+  const kept = capabilityNounProblem(plugin, words, what);
+  if (kept !== undefined) return kept ?? undefined;
   const noun = nounOf(words);
   if (isCore(noun)) {
     return `its ${what} ${typed(words)} leads with "${noun}", one of core's nouns; a plugin's commands go under a noun of its own`;

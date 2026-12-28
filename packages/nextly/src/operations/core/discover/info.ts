@@ -203,9 +203,10 @@ export const infoOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async () => {
+  run: async context => {
     const folder = process.cwd();
-    const project = await loadProjectConfig(folder);
+    // The configuration file `--config` names, where one is named.
+    const project = await loadProjectConfig(folder, context.configPath);
     const manager =
       project === undefined
         ? null

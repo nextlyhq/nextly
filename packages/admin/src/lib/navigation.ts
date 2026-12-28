@@ -1,7 +1,9 @@
 /**
- * Resolve a route path to an admin-prefixed path.
+ * Resolve a route path to an admin-prefixed path: the address every forward
+ * opens. Exported so a check of where a link leads (the Single a plugin link
+ * opens) reads it the way the forward does.
  */
-function toAdminPath(path: string): string {
+export function toAdminPath(path: string): string {
   return path.startsWith("/admin")
     ? path
     : `/admin${path.startsWith("/") ? path : `/${path}`}`;

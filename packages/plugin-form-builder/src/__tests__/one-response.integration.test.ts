@@ -349,7 +349,7 @@ describe.each(getConfiguredTestDialects())(
       await expect(
         nextly.update({
           collection: "form-submissions",
-          id: elsewhere.item.id,
+          id: elsewhere.item.id as string,
           data: { form: formId, _overwrite: true },
         })
       ).rejects.toMatchObject({ code: "DUPLICATE" });

@@ -33,6 +33,7 @@ import {
   type AITaskRef,
 } from "../ai-contract";
 import { recordAITasks } from "../ai-task-list";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** The permissions the stub provider declares, as the AI package will. */
 const DECLARED = {
@@ -485,6 +486,7 @@ export function describeAIContract(dialect: TestDialect): void {
           const keyScope = {
             actorType: "apiKey" as const,
             permissions: ["read-posts"],
+            grants: grantsNamed(["read-posts"]),
             roles: [],
           };
           // A run with a key scope names its key, so one naming none is
@@ -686,6 +688,16 @@ export function describeAIContract(dialect: TestDialect): void {
               startedBy: "bulk",
               jobId: "job-server-1",
             });
+          });
+
+          it("passes a request for a new result on to the provider as asked, and nothing when not asked", async () => {
+            const writer = await personWith(t, "ai-fresh", WRITES);
+            await t.nextly.ai.run({ ...altText(writer), fresh: true });
+            expect(ai.asked.at(-1)?.fresh).toBe(true);
+            await t.nextly.ai.run(altText(writer));
+            expect(ai.asked.at(-1)).not.toHaveProperty("fresh");
+            await t.nextly.ai.run({ ...altText(writer), fresh: false });
+            expect(ai.asked.at(-1)).not.toHaveProperty("fresh");
           });
 
           it("keeps a person's bulk claim with its job id", async () => {

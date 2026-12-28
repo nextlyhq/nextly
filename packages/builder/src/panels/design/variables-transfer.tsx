@@ -68,6 +68,7 @@ import { sharedStyleName } from "../../styles/shared-style-library";
 
 import { colourGroups } from "./colour-groups";
 import { FontChoicesContext, type FontChoices } from "./font-family-field";
+import { useDarkRemoval } from "./import-dark-values";
 import {
   PasteColoursItem,
   usePasteColours,
@@ -366,7 +367,7 @@ export function useVariablesTransfer({
   const apply = (
     choices: ReadonlyMap<string, ConflictChoice>,
     ungroupedInto: string | undefined,
-    dropStarters: boolean
+    ticked: { starters: boolean; taken: (ready: ReadyPlan) => ReadyPlan }
   ): void => {
     if (plan === null) return;
     setPlan(null);
@@ -377,17 +378,18 @@ export function useVariablesTransfer({
     }
     const options = ungroupedInto === undefined ? {} : { ungroupedInto };
     const { starter } = latest.current;
-    // Ticked in the preview: the starter values go with the same change.
+    // Ticked in the preview: the starter values go with the same change,
+    // and `taken` leaves out the dark values a changed color would keep.
     const result =
-      dropStarters && plan.without !== undefined && starter !== undefined
+      ticked.starters && plan.without !== undefined && starter !== undefined
         ? applyWithoutStarters(
-            plan.without,
+            ticked.taken(plan.without),
             into,
             choices,
             options,
             starter.values
           )
-        : applyImport(plan.plan, into, choices, options);
+        : applyImport(ticked.taken(plan.plan), into, choices, options);
     if (!result.ok) {
       refuse(result.error, result.skipped);
       return;
@@ -732,7 +734,7 @@ function ImportPreview({
   onApply: (
     choices: ReadonlyMap<string, ConflictChoice>,
     ungroupedInto: string | undefined,
-    dropStarters: boolean
+    ticked: { starters: boolean; taken: (ready: ReadyPlan) => ReadyPlan }
   ) => void;
   catalogue?: ImportCatalogue;
 }): React.JSX.Element {
@@ -741,8 +743,10 @@ function ImportPreview({
   );
   // Unticked until the author says: removing is never the default.
   const [dropStarters, setDropStarters] = React.useState(false);
-  // Ticked, the preview shows what the import does without them.
-  const plan = dropStarters && without !== undefined ? without : whole;
+  // Ticked, the preview shows what the import does without them, and
+  // without the dark values a changed color would keep where that is ticked.
+  const darks = useDarkRemoval(whole, dropStarters ? without : undefined);
+  const { plan } = darks;
   // Where the colors without a group go, once the author has said; a new
   // group's name while it is being typed.
   const colours = useImportColours(plan, groups, startGroup);
@@ -852,6 +856,7 @@ function ImportPreview({
               </ul>
             </section>
           )}
+          {darks.offer}
           {without !== undefined ? (
             <StarterRemovalOffer
               checked={dropStarters}
@@ -888,7 +893,12 @@ function ImportPreview({
           <Button
             type="button"
             disabled={!colours.ready}
-            onClick={() => onApply(choices, colours.into, dropStarters)}
+            onClick={() =>
+              onApply(choices, colours.into, {
+                starters: dropStarters,
+                taken: darks.taken,
+              })
+            }
           >
             Import
           </Button>

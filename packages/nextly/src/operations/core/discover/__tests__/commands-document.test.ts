@@ -263,6 +263,7 @@ describe("a site's command door", () => {
       "approvals.list",
       "approvals.get",
       "approvals.reject",
+      "api-keys.request",
       "pages.export",
       "pages.import",
       "pages.schedule",

@@ -30,6 +30,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -94,6 +95,7 @@ import { useEntryFieldsLayout } from "./EntryFormContext";
 import { FieldRevealScope, type FieldReveal } from "./field-reveal";
 import { FormErrorSummary } from "./FormErrorSummary";
 import { MissingDocumentViewComponent } from "./MissingDocumentViewComponent";
+import { useOpenViewCopy } from "./open-view-copy";
 import {
   RecoveryOfferProvider,
   useRecoveryOfferHost,
@@ -101,6 +103,7 @@ import {
 } from "./RecoveryOfferContext";
 import type { KeepOutcome, PendingRecovery } from "./useDocumentActionBindings";
 import type { DocumentLockSurface } from "./useDocumentLockSurface";
+import type { VersionConflictState } from "./useVersionConflict";
 import { useDocumentViewRestore } from "./view-version-restore";
 
 export {
@@ -153,8 +156,16 @@ export interface DocumentViewBodyProps {
   target: DocumentViewTarget;
   /** The editor's own form: what the view writes is what the editor saves. */
   form: UseFormReturn<Record<string, unknown>>;
-  /** The editor's own claim on the document. */
-  lock: DocumentLockSurface;
+  /**
+   * The editor's own claim on the document, and whether the current version
+   * is replacing the copy on screen: the view is away while it does.
+   */
+  lock: DocumentLockSurface & { readonly loadingCurrent: boolean };
+  /** The version the editor's saves name, which is the view's copy's. */
+  version: Pick<
+    VersionConflictState,
+    "viewOpened" | "awaitingRead" | "documents"
+  >;
   /** The editor's own recovery state. */
   recovery: UseAutosaveRecoveryResult;
   /** The past version on screen, which withholds the recovery offer. */
@@ -181,7 +192,7 @@ export type DocumentViewHistoryInput = Omit<
   "unsaved" | "restoreAsDraft" | "writesHeld" | "children"
 > & {
   /** Read the document back as the author's own change, after a restore. */
-  takeOwnChange: () => Promise<void>;
+  takeOwnChange: (made?: string) => Promise<void>;
   /** The document's version (`_rev`) as the editor last read it. */
   readVersion: string | undefined;
 };
@@ -687,16 +698,20 @@ function valueAtPath(record: Record<string, unknown>, path: string): unknown {
 /** The offer as Save can keep it, while it is `offered`; else null. */
 function useKeepableOffer(
   keep: PendingRecovery["restoreChecked"],
-  dismiss: () => void,
   offered: boolean
 ): PendingRecovery | null {
   return useMemo(
-    () => (offered ? { restoreChecked: keep, dismiss } : null),
-    [offered, keep, dismiss]
+    () => (offered ? { restoreChecked: keep } : null),
+    [offered, keep]
   );
 }
 
-/** The offer the save chip may make, as the banner would make it. */
+/**
+ * The offer the save chip may make, as the banner would make it: and Save with
+ * it, which keeps the changes the chip offers. None for changes that would
+ * empty fields, so the banner above the view makes that offer, with how many,
+ * and only Restore takes them in.
+ */
 function useChipRecoveryOffer(
   recovery: UseAutosaveRecoveryResult,
   viewingVersion: ViewedVersion | null
@@ -705,7 +720,7 @@ function useChipRecoveryOffer(
   const { restore, dismiss, discard } = recovery;
   return useMemo(
     () =>
-      offer === null
+      offer === null || offer.emptiedFields !== undefined
         ? null
         : {
             savedAt: offer.savedAt,
@@ -813,8 +828,10 @@ function ViewArea({
   withdrawn,
   generation,
   reloads,
+  documents,
   component,
   viewProps,
+  copy,
 }: {
   editing: ViewFieldResolution<FieldConfig>;
   refusal: ViewFieldRefusal | null;
@@ -822,8 +839,11 @@ function ViewArea({
   /** The recovery restores and the version restores, each drawing it afresh. */
   generation: string;
   reloads: number;
+  /** The documents and languages the form moved to, each drawing it afresh. */
+  documents: number;
   component: string;
   viewProps: DocumentViewProps;
+  copy: OpenViewCopyArgs;
 }): React.JSX.Element | null {
   if (editing.kind === "choose") {
     return <DocumentViewFieldChooser candidates={editing.candidates} />;
@@ -845,8 +865,34 @@ function ViewArea({
   }
   if (withdrawn) return null;
   return (
+    <OpenView
+      key={`${generation}:${reloads}:${documents}`}
+      copy={copy}
+      component={component}
+      viewProps={viewProps}
+    />
+  );
+}
+
+/** What ties the version a save names to the view: see `useOpenViewCopy`. */
+type OpenViewCopyArgs = Parameters<typeof useOpenViewCopy>;
+
+/**
+ * The view itself, mounted afresh for each copy it is to read, which the
+ * version a save names follows from then on.
+ */
+function OpenView({
+  copy,
+  component,
+  viewProps,
+}: {
+  copy: OpenViewCopyArgs;
+  component: string;
+  viewProps: DocumentViewProps;
+}): React.JSX.Element {
+  useOpenViewCopy(...copy);
+  return (
     <PluginSlot
-      key={`${generation}:${reloads}`}
       path={component}
       props={viewProps}
       fallback={<MissingDocumentViewComponent path={component} />}
@@ -855,14 +901,53 @@ function ViewArea({
 }
 
 /**
+ * Drops what a view handed over as the form moved to another document or
+ * language: as it closes it gives back its unsaved copy of the document left,
+ * which by then would land in the one moved to. Whether to leave that work was
+ * asked before the move.
+ */
+function useCopyLeftBehind(
+  form: UseFormReturn<Record<string, unknown>>,
+  documents: number
+): void {
+  const shown = useRef(documents);
+  // After the view left has closed and before the next can be typed in.
+  useLayoutEffect(() => {
+    if (shown.current === documents) return;
+    shown.current = documents;
+    form.reset();
+  }, [form, documents]);
+}
+
+/**
+ * Whether the view is away for a load of the current version, and for the one
+ * commit after it: the form takes the version read in an effect of the commit
+ * that brings it, and a view drawn in that commit would read the copy from
+ * before.
+ */
+function useAwayForLoad(
+  lock: DocumentViewBodyProps["lock"],
+  version: DocumentViewBodyProps["version"]
+): boolean {
+  const loading = lock.loadingCurrent || version.awaitingRead;
+  const [away, setAway] = useState(loading);
+  useEffect(() => {
+    setAway(loading);
+  }, [loading]);
+  return loading || away;
+}
+
+/**
  * What a view is told about the field it edits: its declaration, where it sits
  * in the form now, its address, where it sits in words, and for a field in a
  * repeater's row, how to find that row again in any copy of the values.
  */
 function fieldViewProps(
-  editing: Extract<ViewFieldResolution<FieldConfig>, { kind: "field" }>,
+  editing: ViewFieldResolution<FieldConfig>,
   pathIn: FieldPathIn | undefined
 ): Partial<DocumentViewProps> {
+  // Nothing where the view edits no one field, or the question is open.
+  if (editing.kind !== "field") return {};
   return {
     field: editing.declaration,
     fieldPath: editing.formPath ?? editing.name,
@@ -900,12 +985,15 @@ function ViewHistory({
   writesHeld,
   form,
   recovery,
+  away,
   area,
 }: {
   history: DocumentViewHistoryInput | undefined;
   writesHeld: boolean;
   form: UseFormReturn<Record<string, unknown>>;
   recovery: { withdrawn: boolean; generation: number };
+  /** The current version is replacing the copy the view reads. */
+  away: boolean;
   /** What fills the view's area, apart from whether it is away. */
   area: Omit<Parameters<typeof ViewArea>[0], "withdrawn" | "generation">;
 }): JSX.Element {
@@ -929,7 +1017,7 @@ function ViewHistory({
   const drawn = (
     <ViewArea
       {...area}
-      withdrawn={recovery.withdrawn || restore.withdrawn}
+      withdrawn={recovery.withdrawn || restore.withdrawn || away}
       generation={`${recovery.generation}:${restore.generation}`}
     />
   );
@@ -947,6 +1035,30 @@ function ViewHistory({
   );
 }
 
+/** The recovery offer above the view, unless the view's own save chip makes it. */
+function UnclaimedRecoveryOffer({
+  claimed,
+  ...offer
+}: {
+  claimed: boolean;
+} & Pick<
+  Parameters<typeof LiveDocumentRecoveryOffer>[0],
+  "recovery" | "viewingVersion"
+>): JSX.Element | null {
+  if (claimed) return null;
+  return <LiveDocumentRecoveryOffer {...offer} className="mx-6 mt-3" />;
+}
+
+/** What happens to the view between two copies of its document; whether it is away. */
+function useViewBetweenCopies(
+  form: UseFormReturn<Record<string, unknown>>,
+  lock: DocumentViewBodyProps["lock"],
+  version: DocumentViewBodyProps["version"]
+): boolean {
+  useCopyLeftBehind(form, version.documents);
+  return useAwayForLoad(lock, version);
+}
+
 export function DocumentViewBody({
   view,
   target,
@@ -957,7 +1069,9 @@ export function DocumentViewBody({
   fields,
   recovering = false,
   banner,
+  version,
 }: DocumentViewBodyProps): JSX.Element {
+  const away = useViewBetweenCopies(form, lock, version);
   /*
    * The view takes the window, less the primary rail. `canExit` is false
    * because this body renders no way back of its own — the view is handed
@@ -1000,11 +1114,7 @@ export function DocumentViewBody({
   // then). A view that leaves the offer to the banner has its Save wait for
   // an edit, as the entry page's does.
   useOfferPendingRecovery(
-    useKeepableOffer(
-      offered.keep,
-      offered.recovery.dismiss,
-      recoveryOffer.value.offer !== null
-    )
+    useKeepableOffer(offered.keep, recoveryOffer.value.offer !== null)
   );
 
   const { errors, submitCount } = form.formState;
@@ -1014,7 +1124,7 @@ export function DocumentViewBody({
     readOnly: lock.readOnly,
     ...lastingReadOnly(lock),
     exit,
-    ...(editing.kind === "field" ? fieldViewProps(editing, pathIn) : {}),
+    ...fieldViewProps(editing, pathIn),
   };
 
   return (
@@ -1044,13 +1154,11 @@ export function DocumentViewBody({
               onRetry={lock.retryLoad}
               onChoose={lock.answerChange}
             />
-            {recoveryOffer.claimed ? null : (
-              <LiveDocumentRecoveryOffer
-                recovery={offered.recovery}
-                viewingVersion={viewingVersion}
-                className="mx-6 mt-3"
-              />
-            )}
+            <UnclaimedRecoveryOffer
+              claimed={recoveryOffer.claimed}
+              recovery={offered.recovery}
+              viewingVersion={viewingVersion}
+            />
             <FormErrorSummary
               errors={errors}
               submitCount={submitCount}
@@ -1074,10 +1182,13 @@ export function DocumentViewBody({
                     writesHeld={lock.actionsDisabled}
                     form={form}
                     recovery={offered}
+                    away={away}
                     area={{
+                      copy: [version, form, pathIn, lock.held],
                       editing,
                       refusal,
                       reloads: lock.reloads,
+                      documents: version.documents,
                       component: view.component,
                       viewProps,
                     }}

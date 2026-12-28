@@ -39,7 +39,9 @@ import * as containerRootModule from "./blocks/container-root";
 import * as stretchedLinkModule from "./blocks/stretched-link";
 import * as componentSourceModule from "./component-source";
 import * as contextModule from "./context";
+import * as formSentModule from "./form-sent";
 import * as imageSlotModule from "./image-slot";
+import * as linkElementModule from "./link-element";
 import * as listCollectionsModule from "./list-collections";
 import * as outlineModule from "./outline";
 import * as richTextModule from "./rich-text";
@@ -54,6 +56,7 @@ import * as prepareModule from "./prepare-document";
 import * as readPageModule from "./read-page";
 import * as resolverModule from "./resolver";
 import * as sanitizeModule from "./sanitize";
+import * as scrollingBlocksModule from "./scrolling-blocks";
 import * as sharedStyleInputsModule from "./shared-style-inputs";
 import * as stylesModule from "./styles";
 import * as visibilityModule from "./visibility";
@@ -161,7 +164,10 @@ const SOURCE_MODULES: ReadonlyArray<{
     // The empty box's attribute is public, so the editor's canvas finds the
     // box by the name the block writes. The block itself is published from
     // the blocks entry; its render and its poster document are its own.
-    internal: ["embed", "posterDocument", "renderEmbed"],
+    // `playerFrame` is the block's player frame, shared with the video rich
+    // text draws so both carry one grant; it is this package's frame-trust
+    // rule, not offered outside it.
+    internal: ["embed", "playerFrame", "posterDocument", "renderEmbed"],
   },
   {
     name: "blocks/heading-anchors",
@@ -229,6 +235,28 @@ const SOURCE_MODULES: ReadonlyArray<{
     ],
   },
   {
+    name: "scrolling-blocks",
+    module: scrollingBlocksModule,
+    // Whether a block scrolls is public, for the editor's note under a linked
+    // card; the mark and the pass that puts it on are the renderer's own.
+    internal: ["SCROLLS_CLASS", "withScrollingMarked"],
+  },
+  {
+    name: "form-sent",
+    module: formSentModule,
+    // The event's name and the call that listens for it are public, for a
+    // site's own script. Sending it is the Form block's alone.
+    internal: ["dispatchFormSent"],
+  },
+  {
+    name: "link-element",
+    module: linkElementModule,
+    // The entry publishes only the link component's types, for a host
+    // drawing pages with its own. Which links move softly, and drawing them,
+    // are the blocks' own.
+    internal: ["drawLink", "softNavigable"],
+  },
+  {
     name: "image-slot",
     module: imageSlotModule,
     // The entry publishes only the copy types a host's `imageCopies` option
@@ -242,6 +270,9 @@ const SOURCE_MODULES: ReadonlyArray<{
       "narrowForColumns",
       "narrowForOwnSize",
       "narrowToWidth",
+      "imageBaseShaped",
+      "narrowToHeight",
+      "ownHeightAlone",
       "rootImageSlot",
       "siteSizesBlocks",
       "sizesFor",
@@ -739,6 +770,9 @@ describe("the root entry", () => {
       "ENTRY_CONTENT_NOTE_ATTRIBUTE",
       // The most fields a simple form draws, for the editor to add no more.
       "FORM_MAX_FIELDS",
+      // The name of the event a Form sends once a visitor's send is accepted,
+      // public so a site's own script listens by the name the block sends.
+      "FORM_SENT_EVENT",
       "INSTANCE_ATTRIBUTE",
       // The action a collection list's note offers on the editor's canvas,
       // public so the canvas acts on the name the renderer writes.
@@ -863,6 +897,9 @@ describe("the root entry", () => {
       "offeredSiteBlocks",
       // The one reading of the site's forms service an instance offers.
       "offeredSiteForms",
+      // Added deliberately: a site's script hears every accepted send with one
+      // call, such as an analytics conversion.
+      "onFormSent",
       "pageBindingRun",
       // Added deliberately: the page outline, the one reading of which
       // headings a page draws, for the editor's page checks to judge them by.
@@ -892,6 +929,7 @@ describe("the root entry", () => {
       // A stored document made sound to walk, as the renderer makes it: public
       // so the editor judges conditions on the tree the renderer draws.
       "sanitizeDocument",
+      "scrollingOn",
       "sharedStyleInputs",
       // The mark a site-bound value carries, read by the routes.
       "siteCopyOf",
@@ -1141,6 +1179,9 @@ describe("the next entry", () => {
       "createPublicContentPage",
       "createPublicSinglePage",
       "createSinglePage",
+      // Added deliberately: the site frame, the site's header and footer
+      // around a page written in code, drawn by the route's own drawing.
+      "createSiteFrame",
       // Added deliberately: what a page's design says about it, asked
       // outside a route by the route's own derivation, so a check or an
       // admin screen reads the values the published page is answered with.
@@ -1153,6 +1194,9 @@ describe("the next entry", () => {
       // built-in screen sizes where the site states none, so the editor's
       // canvas can be checked against the published page's own answer.
       "routeSiteStyles",
+      // Added deliberately: the site's fonts as their own stylesheet, so the
+      // route serving it gives the same bytes and name a published page links.
+      "siteFontsSheet",
     ]);
   });
 });

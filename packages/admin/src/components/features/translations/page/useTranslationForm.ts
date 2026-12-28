@@ -33,7 +33,7 @@ import { drawnFieldPath } from "@admin/hooks/queries/drawn-field-path";
 import { reviewKeys } from "@admin/hooks/queries/useReviewState";
 import { useUpdateSingleDocument } from "@admin/hooks/queries/useSingles";
 import { useUpdateEntry } from "@admin/hooks/queries/useUpdateEntry";
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { failureWords } from "@admin/lib/api/no-answer";
 import { staleVersionOf } from "@admin/lib/document-version";
 import {
   parseServerErrors,
@@ -284,7 +284,7 @@ export function useTranslationForm({
   });
   const { isDirty, isSubmitting } = form.formState;
   const restore = useFormRestore(form);
-  const version = useVersionConflict();
+  const version = useVersionConflict(() => form.getValues());
   const { send, isPending } = useSendTranslation(document, target.code);
 
   // A newer read replaces a form nobody has written in. One being written in
@@ -333,7 +333,7 @@ export function useTranslationForm({
     if (placed.handled) return;
     toast.error(
       placed.toastMessage ??
-        apiErrorMessage(error, `${target.label} couldn't be saved.`)
+        failureWords(error, `${target.label} couldn't be saved.`)
     );
   };
 
@@ -478,9 +478,7 @@ export function useTranslationForm({
         sent
       );
     } catch (error) {
-      version.failed(
-        apiErrorMessage(error, `${target.label} couldn't be saved.`)
-      );
+      version.failed(failureWords(error, `${target.label} couldn't be saved.`));
       throw error;
     }
   };

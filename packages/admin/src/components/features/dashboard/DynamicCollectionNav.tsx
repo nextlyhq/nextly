@@ -22,6 +22,7 @@ import { collectionSidebarGroup } from "@admin/lib/content-groups";
 import { contentIcon } from "@admin/lib/content-icons";
 import {
   collectionDisplayName,
+  pinnedFirst,
   searchSidebarCollections,
 } from "@admin/lib/sidebar-landing";
 import { cn } from "@admin/lib/utils";
@@ -56,17 +57,6 @@ interface DynamicCollectionNavProps {
  */
 function CollectionSkeleton() {
   return <PanelGhostRows as="li" />;
-}
-
-/**
- * The rows with the reader's pinned ones first, each part keeping its order:
- * a pin lifts a row to the top of its list, as the sidebar's own order does.
- */
-export function pinnedFirst<T>(
-  rows: readonly T[],
-  isPinned: (row: T) => boolean
-): T[] {
-  return [...rows.filter(isPinned), ...rows.filter(row => !isPinned(row))];
 }
 
 /**

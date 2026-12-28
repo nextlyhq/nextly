@@ -145,6 +145,18 @@ export function menuItemsMatching(
 export function firstMenuLink(
   items: readonly PluginMenuItemMeta[]
 ): string | undefined {
-  const [first] = items;
-  return first?.children?.[0]?.to ?? first?.to;
+  return menuLinks(items.slice(0, 1))[0];
+}
+
+/**
+ * Every address `items` link to, in the order the menu draws them: a branch's
+ * children, since a branch is a button that opens them rather than a link to
+ * its own address; any other item's own address. `firstMenuLink` is its first.
+ */
+export function menuLinks(items: readonly PluginMenuItemMeta[]): string[] {
+  return items.flatMap(item =>
+    item.children !== undefined && item.children.length > 0
+      ? item.children.map(child => child.to)
+      : [item.to]
+  );
 }

@@ -25,6 +25,7 @@ import {
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { LOCK } from "./support/locks";
+import { replaceWords } from "./support/rich-field";
 import {
   component as sitePart,
   partComponent,
@@ -266,10 +267,12 @@ test("goes to the page's header choice in the right panel, keeping what was bein
   const words = `Typed and not left ${STAMP}`;
 
   await clickBlock(page, "body");
-  await page
-    .getByRole("complementary", { name: "Right panel" })
-    .getByRole("textbox", { name: "Text", exact: true })
-    .fill(words);
+  await replaceWords(
+    page
+      .getByRole("complementary", { name: "Right panel" })
+      .getByRole("textbox", { name: "Text", exact: true }),
+    words
+  );
   await changeInPageSettings(page, "header");
 
   // The page chooses its header in its own row, which the notice lands on.

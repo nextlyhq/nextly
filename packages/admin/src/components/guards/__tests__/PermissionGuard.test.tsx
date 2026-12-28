@@ -585,3 +585,62 @@ describe("PermissionGuard", () => {
     );
   });
 });
+
+describe("PermissionGuard for an owners-only route", () => {
+  /** A reader holding `slugs`, an owner or not. */
+  const reader = (slugs: string[] | "every", isSuperAdmin: boolean) => {
+    mockPermissions.mockReturnValue({
+      hasPermission: (slug: string) =>
+        slugs === "every" || slugs.includes(slug),
+      canAccessCollection: () => slugs === "every",
+      isSuperAdmin,
+      isLoading: false,
+      hasAnswer: true,
+      error: null,
+      content: {
+        isLoading: false,
+        hasAnswer: true,
+        error: null,
+        isPlaceholder: false,
+      },
+      retry: vi.fn(),
+    } as unknown as ReturnType<typeof useCurrentUserPermissions>);
+  };
+
+  const opens = () => {
+    const { unmount } = render(
+      <PermissionGuard requiredPermission={[]} superAdminOnly>
+        <Page />
+      </PermissionGuard>
+    );
+    const opened = screen.queryByText("the page") !== null;
+    unmount();
+    return opened;
+  };
+
+  it("opens for an owner", () => {
+    reader([], true);
+    expect(opens()).toBe(true);
+  });
+
+  it("refuses an editor, and an admin holding every grant who is not an owner, in place", () => {
+    reader(["read-settings", "read-posts", "update-posts"], false);
+    expect(opens()).toBe(false);
+    reader("every", false);
+    expect(opens()).toBe(false);
+    expect(pageRendered).not.toHaveBeenCalled();
+    expect(mockNavigateTo).not.toHaveBeenCalled();
+  });
+
+  it("is the owner check alone: the same reader opens a route asking a grant they hold", () => {
+    // The control: the admin refused above is let into a route that asks a
+    // grant, so the refusal is the owners-only rule and nothing else.
+    reader("every", false);
+    render(
+      <PermissionGuard requiredPermission="read-settings">
+        <Page />
+      </PermissionGuard>
+    );
+    expect(screen.getByText("the page")).toBeTruthy();
+  });
+});

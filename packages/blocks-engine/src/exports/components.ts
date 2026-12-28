@@ -70,6 +70,10 @@ export {
   // own value. Two implementations of that order agree until a variant rule
   // changes in one of them.
   instanceExposure,
+  // The blocks a component hides where a placement chooses nothing. Published
+  // because the component's own canvas draws them anyway and marks them, and
+  // the resolver hides them: the same reading of the same field.
+  hiddenByDefault,
   // A component's own tree as one of its variants draws it, ids kept, for
   // the editor's canvas to preview the variant open in the component's view.
   variantPreview,
@@ -216,6 +220,7 @@ export {
   planRemoveExposedSlot,
   planRemoveExposure,
   planRenameExposure,
+  planSetExposureShown,
   planRetargetExposure,
   VISIBILITY_PROP_PATH,
 } from "../exposure-planners";

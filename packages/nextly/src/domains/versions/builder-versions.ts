@@ -93,7 +93,8 @@ export function storedBuilderVersions(
 export function builderVersionsOnSave(
   sent: {
     versions?: boolean;
-    // As sent: coerced by `coerceBuilderMaxPerDoc`, and refused here without the switch.
+    // As sent: coerced by `coerceBuilderMaxPerDoc`, and refused here without the switch. Null is
+    // the default asked for; absent says nothing, and leaves the cap as stored.
     versionsMaxPerDoc?: unknown;
     workflow?: string | null;
   },
@@ -121,7 +122,7 @@ export function builderVersionsOnSave(
   // would stop the switch from turning history off on a Draft/Published entity.
   return resolveBuilderVersions(
     sent.versions ?? kept !== null,
-    sent.versions !== undefined
+    sent.versions !== undefined && sent.versionsMaxPerDoc !== undefined
       ? coerceBuilderMaxPerDoc(sent.versionsMaxPerDoc)
       : kept?.maxPerDoc,
     sent.workflow !== undefined ? sent.workflow : stored.workflow,

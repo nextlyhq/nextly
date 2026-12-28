@@ -1,7 +1,7 @@
 /**
  * Dashboard REST Handler Functions
  *
- * Read-only endpoints for the admin dashboard and the Content overview:
+ * Read-only endpoints for the admin dashboard and every collection's figures:
  *
  *   GET /api/dashboard/stats          to aggregated content stats
  *   GET /api/dashboard/recent-entries to last edited entries across collections
@@ -297,7 +297,7 @@ export const getDashboardActivity = withErrorHandler(async (req: Request) => {
 });
 
 /**
- * The Content overview's address takes no query parameters: one it does not
+ * This address takes no query parameters: one it does not
  * know is refused rather than ignored, so a caller relying on a filter that
  * does nothing is told so.
  */
@@ -311,15 +311,15 @@ const CONTENT_OVERVIEW_QUERY = z.object({}).strict();
  * filter, `null` without the Draft / Published lifecycle), whether the caller
  * may create in it, and its last edit; a Single's last edit and whether the
  * caller may update it; both with who made the last change where the activity
- * trail names them. The admin's Content overview draws its tables from it, so
- * it asks once rather than once per row.
+ * trail names them, so a caller listing them all asks once rather than once
+ * per row.
  *
  * Every figure is the caller's own, built as the content source builds a row
  * (`DashboardService.getContentOverview`): the counts through the
  * access-enforced count, in the database.
  *
- * Body shape: `{ rows }`, unpaged: the overview lists every collection and
- * Single, which the registries bound, so there is no page to ask for.
+ * Body shape: `{ rows }`, unpaged: it lists every collection and Single,
+ * which the registries bound, so there is no page to ask for.
  */
 export const getDashboardContent = withErrorHandler(async (req: Request) => {
   const auth = await requireAuthentication(req);

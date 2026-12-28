@@ -9,6 +9,7 @@
  */
 @layer components {
   :where([data-nx-popup="held"]) {
+    position: relative;
     max-height: var(--radix-popover-content-available-height, 100vh);
     max-width: var(--radix-popover-content-available-width, 100vw);
     overflow: auto;

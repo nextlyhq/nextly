@@ -121,12 +121,23 @@ runs:
         newer=$(printf '%s\n' "$runs" | jq -r --argjson me "$THIS_RUN" --arg sha "$THIS_SHA" \
           'select(.n > $me and .sha != $sha)
            | select(.status != "completed" or .conclusion == "success" or .conclusion == "failure")
-           | .sha' | head -1)
+           | "\(.id) \(.sha)"' | head -1)
 
         if [ -n "$newer" ]; then
+          newer_id=${newer%% *}
+          newer_sha=${newer#* }
           echo "superseded=true" >> "$GITHUB_OUTPUT"
           echo "last_tested_sha=" >> "$GITHUB_OUTPUT"
-          echo "::notice::superseded: $newer already has a newer run of $WORKFLOW on $branch; skipping"
+          # A warning and a job summary, not a notice: the skipped jobs pass the
+          # gate, so the run reads green, and this is where a reader learns that
+          # nothing was tested here and which run answers for the commit instead.
+          echo "::warning title=Superseded; nothing tested here::superseded by run $newer_id at $newer_sha; nothing tested here"
+          {
+            echo "### Superseded: nothing tested here"
+            echo ""
+            echo "A newer push to \`$branch\` already has a run of \`$WORKFLOW\`, so this run skipped its jobs: whatever it concludes, it tested nothing."
+            echo "The covering run is [$newer_id]($GITHUB_SERVER_URL/$REPO/actions/runs/$newer_id), at \`$newer_sha\`."
+          } >> "$GITHUB_STEP_SUMMARY"
           exit 0
         fi
 

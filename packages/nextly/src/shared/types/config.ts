@@ -40,6 +40,7 @@ import type {
 import type { AnyJobDefinition } from "../../domains/jobs/job-registry";
 import {
   resolveStoreSetting,
+  resolveStoreTimeoutSetting,
   type LimitStoreSelection,
   type RateLimitStoreSetting,
 } from "../../domains/limits/limit-store-setting";
@@ -247,6 +248,32 @@ export interface DatabaseConfig {
    * ```
    */
   rawSqlPlugins?: readonly string[];
+
+  /**
+   * @experimental The bounds every transaction opened through REST, the
+   * admin, plugin routes and the Direct API is held to, in milliseconds; 0
+   * turns one off. PostgreSQL enforces both, per
+   * transaction. MySQL bounds the lock wait (`innodb_lock_wait_timeout`, in
+   * whole seconds) and has no idle bound; SQLite runs as without them.
+   *
+   * - `idleMs`: the database ends a transaction no statement has run on for
+   *   this long, and rolls it back, so a save whose process stopped part way
+   *   never keeps holding its collection's locks. The save answers "cancelled,
+   *   nothing was saved". Only time between statements counts.
+   * - `lockWaitMs`: a statement waiting for another save's lock fails after
+   *   this long, answered busy with a retry hint. Keep it longer than
+   *   `idleMs`, so a save queued behind a stopped one goes through once the
+   *   database ends that one.
+   *
+   * The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and
+   * are not held to them.
+   *
+   * @default { idleMs: 30000, lockWaitMs: 40000 }
+   */
+  transactionBounds?: {
+    idleMs?: number;
+    lockWaitMs?: number;
+  };
 }
 
 // ============================================================
@@ -319,6 +346,17 @@ export interface RateLimitingConfig {
    * @experimental
    */
   maxEntries?: number;
+
+  /**
+   * How long one call to the limit store may take, in milliseconds, before
+   * it is answered as unavailable, and each limit decides as it does while
+   * its store is away: core's sign-in is refused, the API let through
+   * uncounted. Sized for a database in another region by default; at most a
+   * minute.
+   *
+   * @default 5000
+   */
+  storeTimeoutMs?: number;
 
   /**
    * Function to generate a unique key for rate limiting.
@@ -399,6 +437,8 @@ export interface SanitizedRateLimitingConfig {
   singleInstance?: boolean;
   /** The most live entries the selected store holds; its default when absent. */
   maxEntries?: number;
+  /** How long a limit store call may take; the default when absent. */
+  storeTimeoutMs?: number;
   /** Function to generate a unique key for rate limiting (optional) */
   keyGenerator?: (request: Request) => string;
   /** Function to skip rate limiting for certain requests (optional) */
@@ -537,6 +577,13 @@ export interface SecurityConfig {
     json?: string | number;
     multipart?: string | number;
     fileSize?: string | number;
+    /**
+     * The largest request body the host lets through, which the admin states
+     * and checks before an upload, lowering `fileSize` where it is smaller.
+     * On Vercel (where `VERCEL=1` is set) it is 4.5 MB without this; set it
+     * for a plan or a proxy with another limit.
+     */
+    requestBody?: string | number;
     fileCount?: number;
     fieldCount?: number;
     fieldSize?: string | number;
@@ -999,6 +1046,27 @@ export interface AuthConfig {
   loginPlugins?: readonly string[];
 
   /**
+   * @experimental Plugins allowed to issue AI-app passes, by name.
+   *
+   * A plugin that declares `capabilities.auth.aiAppPasses` opens a door for
+   * AI apps with `ctx.auth.aiAppPasses`: each pass it begins lets an AI app
+   * act for the person who connects it, with that person's roles. Declaring
+   * it is not enough: the app lists the plugin here too, and an enabled
+   * plugin that declares it without being listed refuses the boot, naming
+   * the line to add.
+   *
+   * Not a sandbox, as for `loginPlugins`: the listing keeps the grant in the
+   * app's code review, so a plugin update cannot add it quietly.
+   *
+   * @default []
+   * @example
+   * ```ts
+   * auth: { aiAppPassPlugins: ["@nextlyhq/plugin-mcp"] }
+   * ```
+   */
+  aiAppPassPlugins?: readonly string[];
+
+  /**
    * Your own password hasher, for every account password: creating an
    * account, setting, changing and resetting one, an invite, the first
    * password, and every sign-in. Without one, core hashes with bcrypt.
@@ -1041,6 +1109,12 @@ export interface SanitizedAuthConfig {
    * sanitization always fills it, defaulting to `[]`.
    */
   loginPlugins?: readonly string[];
+  /**
+   * @experimental Plugins allowed to issue AI-app passes
+   * (`auth.aiAppPassPlugins`). Optional here so a consumer's existing `auth`
+   * object stays assignable; sanitization always fills it, defaulting to `[]`.
+   */
+  aiAppPassPlugins?: readonly string[];
   /** The app's password hasher (`auth.passwordHasher`), when it brings one. */
   passwordHasher?: PasswordHasher;
 }
@@ -1053,6 +1127,7 @@ export const DEFAULT_AUTH_CONFIG: SanitizedAuthConfig = {
   allowRegistration: false,
   minPasswordLength: 8,
   loginPlugins: [],
+  aiAppPassPlugins: [],
 };
 
 // ============================================================
@@ -1314,7 +1389,11 @@ export interface SanitizedNextlyConfig {
   typescript: Required<TypeScriptConfig>;
 
   /** Database configuration with defaults applied. */
-  db: Required<DatabaseConfig>;
+  // Every setting filled, except the transaction bounds: a type a consumer
+  // may build by hand stays as it was before they were added, and
+  // `sanitizeConfig` still fills them.
+  db: Required<Omit<DatabaseConfig, "transactionBounds">> &
+    Pick<DatabaseConfig, "transactionBounds">;
 
   /**
    * Rate limiting configuration.
@@ -1449,6 +1528,9 @@ export const DEFAULT_DB_CONFIG: Required<DatabaseConfig> = {
   // migration; it bounds only how long a run that died keeps the lock.
   migrateLockTtlSeconds: 120,
   rawSqlPlugins: [],
+  // An empty object: each bound absent takes its default in
+  // `database/transaction-bounds`, which is the one place the defaults live.
+  transactionBounds: {},
 };
 
 /**
@@ -1827,6 +1909,9 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     ...rateLimitStores(config.rateLimit?.store),
     singleInstance: config.rateLimit?.singleInstance === true,
     maxEntries: rateLimitMaxEntries(config.rateLimit?.maxEntries),
+    storeTimeoutMs: resolveStoreTimeoutSetting(
+      config.rateLimit?.storeTimeoutMs
+    ),
     keyGenerator: config.rateLimit?.keyGenerator,
     skip: config.rateLimit?.skip,
     collections: config.rateLimit?.collections,
@@ -1890,6 +1975,8 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // grants from here, and plugin code that could add a name to this list
       // would grant itself on the next read.
       rawSqlPlugins: Object.freeze([...(config.db?.rawSqlPlugins ?? [])]),
+      // As the app set it; the defaults are filled where the bounds are read.
+      transactionBounds: { ...config.db?.transactionBounds },
     },
     rateLimit,
     apiKeys,
@@ -1911,6 +1998,10 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // the app's login grants from here, and plugin code that could add a
       // name to this list would grant itself on the next read.
       loginPlugins: Object.freeze([...(config.auth?.loginPlugins ?? [])]),
+      // The AI-app pass listing, copied and frozen for the same reason.
+      aiAppPassPlugins: Object.freeze([
+        ...(config.auth?.aiAppPassPlugins ?? []),
+      ]),
       // Passed through as given: its contract is asserted where the services
       // register it, the one place every start path meets.
       ...(config.auth?.passwordHasher

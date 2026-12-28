@@ -209,15 +209,26 @@ export function deviceName(option: DeviceOption): string {
 }
 
 /**
- * A device button's own name and tooltip, and its item in the menu: its
- * screen size, then the width the canvas previews it at, "Tablet · up to
- * 1024px · previewed at 820px". The surfaces that list screen sizes rather
- * than preview them (Settings) use {@link deviceName}.
+ * What a device's item in the menu says beside its name, in the muted words
+ * a menu item's detail takes: its range, then the width the canvas previews
+ * it at, "up to 575px · previewed at 390px". The one place those parts are
+ * joined: {@link deviceTip} is this after the device's label.
+ */
+function deviceDetail(option: DeviceOption): string {
+  return option.previewAt === undefined
+    ? option.range
+    : describeDevicePreview(option.range, option.previewAt);
+}
+
+/**
+ * A device button's own name and tooltip, and its item's name in the menu:
+ * its label, then {@link deviceDetail}, "Tablet · up to 1024px · previewed
+ * at 820px", joined as a screen size is ({@link deviceName}, its label and
+ * range). The surfaces that list screen sizes rather than preview them
+ * (Settings) use {@link deviceName}.
  */
 function deviceTip(option: DeviceOption): string {
-  return option.previewAt === undefined
-    ? deviceName(option)
-    : describeDevicePreview(deviceName(option), option.previewAt);
+  return describeScreenSize(option.label, deviceDetail(option));
 }
 
 /** Why the devices cannot be chosen yet, for a gate that is not open. */
@@ -341,7 +352,9 @@ function MoreDevices({
     // Not modal, as the zoom menu: a modal menu hides the focusable editor
     // around it from assistive technology (axe: aria-hidden-focus).
     <DropdownMenu modal={false} open={open && ready} onOpenChange={setOpen}>
-      <ChromeTooltip content={trigger.tip} disabled={!ready}>
+      {/* Not shown while its menu is open: a tooltip beside the menu reads
+          as a second popup, and the menu says each device itself. */}
+      <ChromeTooltip content={trigger.tip} disabled={!ready || open}>
         <DropdownMenuTrigger
           disabled={!ready}
           aria-label={trigger.name}
@@ -363,9 +376,27 @@ function MoreDevices({
             if (ready) onSelect(id);
           }}
         >
+          {/* Each device as a choice, as its button draws it: its glyph and
+              name, its range set apart in the muted detail a menu item
+              takes. One device alone drawn as a line of the tooltip's words
+              read as a tooltip, not as something to choose. Named in full,
+              as its button is; typed ahead by its name. */}
           {devices.map(device => (
-            <DropdownMenuRadioItem key={device.id} value={device.id}>
-              {deviceTip(device)}
+            <DropdownMenuRadioItem
+              key={device.id}
+              value={device.id}
+              aria-label={deviceTip(device)}
+              textValue={device.label}
+              className="gap-2"
+            >
+              <DeviceGlyph device={device} />
+              <span data-device-name="">{device.label}</span>
+              <span
+                data-device-range=""
+                className="text-xs text-muted-foreground"
+              >
+                {deviceDetail(device)}
+              </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

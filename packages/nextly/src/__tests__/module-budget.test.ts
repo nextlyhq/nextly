@@ -26,7 +26,53 @@ import {
   moduleWithKey,
   shortestPath,
   tableFileDialect,
+  unreadableShape,
 } from "./module-budget-reporter";
+
+describe("unreadableShape", () => {
+  const recordsOf = (record: unknown, version = 2) => ({
+    version,
+    projects: {
+      nextly: { modules: ["src/a.ts"], files: { "a.test.ts": record } },
+    },
+  });
+
+  it("reads the records as Vitest writes them: when, and the modules loaded", () => {
+    expect(unreadableShape(recordsOf({ at: 1, deps: [0] }))).toBeUndefined();
+  });
+
+  it("names another shape as that, not as a file without a record", () => {
+    expect(unreadableShape(recordsOf([0]))).toContain(
+      'Vitest\'s record has another shape: the one of a.test.ts lists no modules under "deps"'
+    );
+    expect(unreadableShape(recordsOf({ at: 1, deps: [0] }, 3))).toContain(
+      "Vitest's record has another shape: version 3, and this reads version 2"
+    );
+    expect(unreadableShape(null)).toContain("another shape");
+  });
+
+  it("names missing or empty-valued maps as another shape, not as a crash", () => {
+    expect(unreadableShape({ version: 2 })).toContain(
+      'it lists no projects under "projects"'
+    );
+    expect(
+      unreadableShape({ version: 2, projects: { nextly: null } })
+    ).toContain('the project nextly lists no files under "files"');
+    expect(
+      unreadableShape({ version: 2, projects: { nextly: { modules: [] } } })
+    ).toContain('the project nextly lists no files under "files"');
+  });
+
+  it("reads empty maps, so a missing file is named as one without a record", () => {
+    expect(unreadableShape({ version: 2, projects: {} })).toBeUndefined();
+    expect(
+      unreadableShape({
+        version: 2,
+        projects: { nextly: { modules: [], files: {} } },
+      })
+    ).toBeUndefined();
+  });
+});
 
 describe("measure", () => {
   it("counts a file as heavy only past the line, not at it", () => {

@@ -58,6 +58,14 @@ export type CommandKind =
  */
 export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   add: "setup",
+  ai: "setup",
+  // Writes the site's AI settings as the person, who must hold "Manage AI settings"; the package
+  // and the env file it adds first are project work, done by `nextly plugins add` and itself.
+  "ai setup": "person",
+  // Reads the site's AI state as the person; its settings part needs "Manage AI settings".
+  "ai status": "person",
+  // Sends requests to the site's AI providers as the person, who must hold "Manage AI settings".
+  "ai test": "person",
   build: "setup",
   codemods: "setup",
   "codemods run": "setup",
@@ -76,6 +84,10 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   // keychain and read no database here.
   login: "setup",
   logout: "setup",
+  // The local MCP server: before any administrator exists it serves only the setup tool, as no
+  // one; once one does, every call acts as the person and is held to their permissions by the run
+  // path.
+  mcp: "setup",
   media: "setup",
   // Moves files in the project folder and reads no database.
   "media move-uploads": "setup",
@@ -93,22 +105,28 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "migrate:resolve": "setup",
   "migrate:status": "setup",
   "permissions:cleanup": "super-admin",
+  // Sends a plan to a saved site through its command door alone, where the site's own rules judge
+  // the person; it reads no database here. A group that only leads to it is setup too.
+  plan: "setup",
+  "plan run": "setup",
   plugins: "setup",
   "plugins add": "setup",
-  "plugins info": "setup",
   "plugins install": "setup",
-  "plugins list": "setup",
   "plugins uninstall": "setup",
+  // Moves an added plugin to a newer version through the same steps as `plugins add`.
+  "plugins update": "setup",
   prune: "super-admin",
   "repair-columns": "setup",
   "setup-token": "setup",
+  // `setup-token` under its new name, and the group that leads to it.
+  setup: "setup",
+  "setup token": "setup",
   // A group that only leads to its commands, each of which works on the site's deleted entries
   // as the person, held to what REST would let them see, restore and empty.
   trash: "setup",
   "trash empty": "person",
   "trash list": "person",
   "trash restore": "person",
-  upgrade: "setup",
   // Makes the first administrator, so it runs before one exists; a group that only leads to it is
   // setup too.
   users: "setup",

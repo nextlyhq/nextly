@@ -71,6 +71,27 @@ describe("useLanguageAddressRedirect", () => {
     expect(here()).toBe("/admin/translations/singles/banner?locale=ar");
   });
 
+  it.each([
+    ["an entry", POST.document, PAGE],
+    [
+      "a Single",
+      { kind: "single", slug: "banner" } as const,
+      "/admin/translations/singles/banner",
+    ],
+  ])(
+    "keeps the source of %s while the editor is still drawn at the page's address",
+    (_, document, page) => {
+      open("?locale=es&translate=ar", { document });
+      expect(here()).toBe(`${page}?locale=es&source=ar`);
+      // What the router says of every move. The editor hears it too, for as
+      // long as it stays drawn.
+      act(() => {
+        window.dispatchEvent(new Event("locationchange"));
+      });
+      expect(here()).toBe(`${page}?locale=es&source=ar`);
+    }
+  );
+
   it("stands in for the old address, so Back does not land on it", () => {
     const before = window.history.length;
     open("?locale=es");

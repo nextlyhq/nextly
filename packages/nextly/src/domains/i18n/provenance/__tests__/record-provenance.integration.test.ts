@@ -1051,6 +1051,9 @@ describe.each(getConfiguredTestDialects())(
         collection: "playlists",
         locale: "en",
         data: {
+          // Titled, as publishing refuses an untitled entry: this case reads
+          // the rows' records, not the title rule.
+          title: "A playlist",
           tracks: [
             { id: "a", label: "One" },
             { id: "b", label: "Two" },

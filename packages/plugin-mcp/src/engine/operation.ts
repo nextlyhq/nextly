@@ -101,6 +101,12 @@ export interface AgentOperation {
   readonly long?: boolean;
   /** Old tool names it still answers to, unlisted. */
   readonly toolNameAliases?: readonly ToolNameAlias[];
+  /**
+   * The input fields that carry a secret, such as a provider's key. A chat
+   * keeps what was said in it, so the adapter serves no tool for an
+   * operation that names any, whatever its chat mark says.
+   */
+  readonly secretInputs?: readonly { readonly field: string }[];
 }
 
 /** How far a background run has got, as its record says. */

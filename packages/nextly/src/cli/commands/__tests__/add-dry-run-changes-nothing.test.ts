@@ -131,7 +131,7 @@ describe("nextly add --dry-run", () => {
       // installs again from the restored lockfile.
       const real = await runNextly(["add", "@acme/q", "--yes"], cwd, env);
       expect(readFileSync(join(cwd, "pnpm-ran.txt"), "utf8")).toBe(
-        "add @acme/q@1.0.0\ninstall --no-frozen-lockfile\n"
+        "add --save-exact @acme/q@1.0.0\ninstall --no-frozen-lockfile\n"
       );
       expect(real.status).toBe(1);
       expect(real.stderr + real.stdout).toContain(

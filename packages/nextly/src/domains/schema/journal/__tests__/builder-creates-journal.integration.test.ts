@@ -217,6 +217,9 @@ async function signInOwner(): Promise<void> {
   );
   session = {
     cookie: `nextly_session=${token}`,
+    // The admin's own origin, as its pages name it: a write the session
+    // makes from nowhere the site accepts is refused before it runs.
+    origin: "http://localhost",
     "content-type": "application/json",
   };
 }

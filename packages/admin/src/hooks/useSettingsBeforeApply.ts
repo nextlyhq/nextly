@@ -50,6 +50,8 @@ export interface UseSettingsBeforeApplyOptions {
   settingChanges: readonly SettingChange[];
   /** The workflow the entity names once the save lands, `null` for none. */
   workflowAfter: string | null | undefined;
+  /** Takes the fields as saved, so the page no longer shows them as a change. */
+  pinFields: () => void;
   /** The page's settings write, without fields, answering through `handlers` once it settles. */
   write: (handlers: SettingsWriteHandlers) => void;
 }
@@ -62,10 +64,10 @@ export interface UseSettingsBeforeApplyReturn {
    */
   beforeApply: () => Promise<void>;
   /**
-   * Run once the apply lands: the settings write the apply does not carry, unless this save made
-   * it before the apply. A refused write is told as one, since the schema stands applied. Settles
-   * once the write does, landed or refused, so the definition file's mirror, which keeps the
-   * workflow the file holds, starts only after the write that names a new one.
+   * Run once the apply lands: the fields are pinned as saved, then the settings the apply does not
+   * carry are written, unless this save wrote them before it. They go WITHOUT `fields`, so no
+   * second migration is generated for a schema already applied. A refused write is told as one,
+   * since the schema stands applied. Settles once the write does, landed or refused.
    */
   afterApply: () => Promise<void>;
 }
@@ -74,6 +76,7 @@ export function useSettingsBeforeApply({
   fellBack,
   settingChanges,
   workflowAfter,
+  pinFields,
   write,
 }: UseSettingsBeforeApplyOptions): UseSettingsBeforeApplyReturn {
   // Set by each save's `beforeApply`, so a save after one whose apply failed starts unset.
@@ -104,6 +107,7 @@ export function useSettingsBeforeApply({
   }, [fellBack, settingChanges, workflowAfter, write]);
 
   const afterApply = useCallback(async () => {
+    pinFields();
     if (landed.current) return;
     await new Promise<void>(settled =>
       write({
@@ -119,7 +123,7 @@ export function useSettingsBeforeApply({
         },
       })
     );
-  }, [write]);
+  }, [pinFields, write]);
 
   return { beforeApply, afterApply };
 }

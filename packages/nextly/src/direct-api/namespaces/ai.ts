@@ -25,11 +25,13 @@ import {
 import type { AuthContext } from "../../auth/middleware";
 import type {
   AIAgent,
+  AIKeyTestReport,
   AIRunTarget,
   AIStatus,
   AITaskStatus,
   AIUsageListener,
 } from "../../domains/ai/ai-contract";
+import { testAIKeys, type AIKeyTestArgs } from "../../domains/ai/ai-key-test";
 import type {
   AICaller,
   AIEmbedArgs,
@@ -37,6 +39,7 @@ import type {
   AIRunArgs,
   AIRunOutput,
 } from "../../domains/ai/ai-service";
+import { withAISettings } from "../../domains/ai/ai-settings-summary";
 import { onAIUsage } from "../../domains/ai/ai-usage-events";
 import { aiService } from "../../domains/ai/ai-wiring";
 import { NextlyError } from "../../errors/nextly-error";
@@ -124,6 +127,14 @@ export interface AICallerArgs {
 /** @experimental What a status is asked about: who, and optionally which content. */
 export interface AIStatusArgs extends AICallerArgs {
   target?: AIRunTarget;
+  /**
+   * @experimental Also answer the AI settings in summary (`settings`), for a
+   * caller who may manage them: each provider and where its key comes from,
+   * each role's model, the budgets and this month's spend. Read from config
+   * and the site's records: nothing is sent and nothing is spent. Left out
+   * for anyone else, and where AI is not configured.
+   */
+  settings?: boolean;
 }
 
 /** @experimental `nextly.ai.*`. */
@@ -160,6 +171,14 @@ export interface AINamespace {
    * "Use AI" and "Run bulk AI jobs", both the person's own.
    */
   checkBulkJob(args?: AICallerArgs): Promise<void>;
+  /**
+   * @experimental Test the site's AI keys: each configured provider's key and
+   * each role's model, with the smallest request that proves it, reported in
+   * plain words. Needs "Manage AI settings", the person's own; refused, with
+   * nothing sent, otherwise. `startedBy` is attribution only, as for
+   * {@link AINamespace.run}.
+   */
+  test(args?: AICallerArgs & AIKeyTestArgs): Promise<AIKeyTestReport>;
   /**
    * Hear every AI run's usage event, inside this process. Returns the
    * function that stops it.
@@ -261,8 +280,14 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
   }
 
   return {
-    status: async args =>
-      aiService().status(callerOf(args), { target: args?.target }),
+    status: async args => {
+      const status = await aiService().status(callerOf(args), {
+        target: args?.target,
+      });
+      // Only when asked: a summary reads the AI package's records, which
+      // the plain status, read on every admin screen, has no need of.
+      return args?.settings === true ? withAISettings(status) : status;
+    },
     tasks: async args =>
       (await aiService().status(callerOf(args), { target: args?.target }))
         .tasks,
@@ -276,6 +301,8 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         // derives what the run records, as attribution and never authority.
         startedBy: args.startedBy,
         jobId: args.jobId,
+        // Passed on as asked; core acts on it nowhere.
+        fresh: args.fresh,
       }),
     stream: async args =>
       aiService().stream(await modelCallerOf(args), {
@@ -287,6 +314,8 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         // derives what the run records, as attribution and never authority.
         startedBy: args.startedBy,
         jobId: args.jobId,
+        // Passed on as asked; core acts on it nowhere.
+        fresh: args.fresh,
       }),
     embed: async args =>
       aiService().embed(await modelCallerOf(args), {
@@ -294,6 +323,10 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         agent: args.agent ?? null,
       }),
     checkBulkJob: async args => aiService().checkBulkJob(callerOf(args)),
+    // Made as a run's caller is, since a test sends to models too; core's
+    // key test holds the permission check every door shares.
+    test: async (args = {}) =>
+      testAIKeys(await modelCallerOf(args), { startedBy: args.startedBy }),
     onUsage: listener => onAIUsage(listener),
   };
 }

@@ -401,6 +401,13 @@ const PLACEMENT_VALUE_CODES: Readonly<Record<PlacementValueProblem, string>> = {
   "unknown-style": "PLACEMENT_STYLE_UNKNOWN",
 };
 
+/**
+ * The way out for a person editing the page, whose form has nothing to take
+ * such a value out with: the page builder takes it off as it saves.
+ */
+const OPEN_IN_BUILDER =
+  "If you edit this page in the admin, open it in the page builder and save it there.";
+
 /** Nothing: what a style value is first judged against, to find any at all. */
 const NO_STYLES: readonly NamedClass[] = [];
 
@@ -497,7 +504,12 @@ async function judgePlacementValues(args: {
     limits
   );
   for (const issue of issues) {
-    report.add(PLACEMENT_VALUE_CODES[issue.problem], issue.message);
+    report.add(
+      PLACEMENT_VALUE_CODES[issue.problem],
+      issue.problem === "unknown-field"
+        ? `${issue.message} ${OPEN_IN_BUILDER}`
+        : issue.message
+    );
   }
 }
 

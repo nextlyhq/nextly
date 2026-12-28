@@ -13,6 +13,10 @@
  * A lock that cannot be read is the same question unanswered: with `--check` it ends 1 at
  * whichever read meets it, since a check that cannot tell must not pass; the listing warns once
  * and goes on.
+ *
+ * With `--schema` the tables are compared with the declared schema between the ledger and the
+ * second lock read, so a run that takes the lock while they are read ends the check 1, not 2 from
+ * tables it was changing; and a comparison that cannot read the database ends it 1 too.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,7 +41,27 @@ const readings = vi.hoisted(() => ({
   queue: [] as unknown[],
   calls: 0,
   order: [] as string[],
+  /** Set, the schema comparison fails as a database it cannot read would make it. */
+  schemaFails: false,
 }));
+
+// The real comparison, its call marked in the order; failing where the test asks it to.
+vi.mock("../migrate-status-schema", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../migrate-status-schema")>();
+  return {
+    ...actual,
+    compareWithDeclaredSchema: async (
+      ...args: Parameters<typeof actual.compareWithDeclaredSchema>
+    ) => {
+      readings.order.push("schema");
+      if (readings.schemaFails) {
+        throw new Error("the catalog could not be read");
+      }
+      return actual.compareWithDeclaredSchema(...args);
+    },
+  };
+});
 
 vi.mock(
   "../../../domains/schema/pipeline/schema-lock",
@@ -125,6 +149,7 @@ beforeEach(() => {
   readings.queue = [];
   readings.calls = 0;
   readings.order = [];
+  readings.schemaFails = false;
 });
 
 afterEach(() => {
@@ -133,8 +158,14 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** `nextly migrate:status`, with `--check` where asked: its exit code and what it said. */
-async function status(check: boolean): Promise<{ code: number; said: string }> {
+/**
+ * `nextly migrate:status`, with `--check` where asked and `--schema` where asked: its exit code and
+ * what it said.
+ */
+async function status(
+  check: boolean,
+  schema = false
+): Promise<{ code: number; said: string }> {
   const said: string[] = [];
   const capture = (message: unknown) => {
     said.push(String(message));
@@ -160,7 +191,7 @@ async function status(check: boolean): Promise<{ code: number; said: string }> {
     throw new Error(`exit ${String(code)}`);
   });
   try {
-    await runMigrateStatus({ check, cwd: dir }, context);
+    await runMigrateStatus({ check, schema, cwd: dir }, context);
     return { code: Number(process.exitCode ?? 0), said: said.join("\n") };
   } catch (error) {
     const match = /^exit (\d+)$/.exec((error as Error).message);
@@ -249,5 +280,43 @@ describe("a lock taken while migrate:status reads the ledger", () => {
     expect(ran.said).toContain(
       "Every migration in the folder is applied here, and none changed since."
     );
+  });
+});
+
+describe("a lock taken while migrate:status --schema reads the tables", () => {
+  it("with --check: exit 1 naming the holder, not 2 for the tables it was changing", async () => {
+    readings.queue = [FREE, HELD];
+
+    const ran = await status(true, true);
+
+    // The tables are read after the ledger and before the second lock read, which saw the run.
+    expect(readings.order).toEqual(["lock", "ledger", "schema", "lock"]);
+    expect(ran.code).toBe(1);
+    expect(ran.said).toContain("A migration is in progress");
+    expect(ran.said).toContain("(NEXTLY_MIGRATE_LOCK_BUSY)");
+  });
+
+  it("free at both reads, on a database with none of Nextly's tables: exit 2 (the control)", async () => {
+    readings.queue = [FREE, FREE];
+
+    const ran = await status(true, true);
+
+    expect(readings.order).toEqual(["lock", "ledger", "schema", "lock"]);
+    expect(ran.code).toBe(2);
+    expect(ran.said).toContain("Tables and Declared Schema");
+  });
+
+  it("with --check, the tables cannot be read: exit 1, could not tell", async () => {
+    readings.queue = [FREE, FREE];
+    readings.schemaFails = true;
+
+    const ran = await status(true, true);
+
+    expect(ran.code).toBe(1);
+    expect(ran.said).toContain(
+      "Could not compare the database's tables with the declared schema."
+    );
+    expect(ran.said).toContain("the catalog could not be read");
+    expect(ran.said).toContain("(SCHEMA_COMPARISON_FAILED)");
   });
 });

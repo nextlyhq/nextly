@@ -32,6 +32,7 @@ import {
 import { block, clickBlock, pressSave } from "./canvas/editor-driver";
 import { gotoAdmin, type Theme } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import {
   PAGE_EDITOR_PERMISSIONS,
   signInAsLimitedUser,
@@ -182,16 +183,6 @@ async function paintText(page: Page): Promise<void> {
   await color.fill("#1155cc");
   await color.press("Enter");
   await expect(await block(page, TEXT_ID)).toHaveCSS("color", BLUE);
-}
-
-/** The write of one entry, and not the other requests under its path. */
-function entryWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
 }
 
 /** The text block's stored styles, read back through the entries API. */
@@ -475,11 +466,7 @@ test.describe("Settings", () => {
       const saved = entryWrite(page, id);
       await pressSave(page);
       await saved;
-      const published = entryWrite(page, id);
-      await page
-        .getByRole("button", { name: "Publish changes", exact: true })
-        .click();
-      await published;
+      await publishFromBar(page, id);
 
       // The published page: blue at that width, and not at a desktop one.
       const visitor = await page.context().newPage();

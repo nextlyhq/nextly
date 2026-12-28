@@ -2,7 +2,8 @@
  * A field group's settings changed in the same save as a field reach the
  * server: the schema apply carries the fields, and a settings write follows it
  * with every setting the modal changed (its name, description, icon and
- * category). Drawn with the real restart provider and fetcher; only the
+ * category), and no icon where nobody chose one. Drawn with the real restart
+ * provider and fetcher; only the
  * settings write is observed, as the mutation the page calls.
  */
 import { Toaster } from "@nextlyhq/ui";
@@ -61,10 +62,6 @@ vi.mock(
     FieldGroupUsedBy: () => null,
   })
 );
-
-vi.mock("@admin/services/schemaFileApi", () => ({
-  schemaFileApi: { writeFieldGroup: vi.fn(async () => undefined) },
-}));
 
 const PREVIEW = {
   hasChanges: true,
@@ -183,9 +180,8 @@ describe("a field group's settings saved with a field change", () => {
     await user.type(name, "Banner");
     await user.type(within(settings).getByLabelText("Description"), "Top");
     await user.click(
-      // The icon picker, named by the icon it holds (a field group's
-      // default, "Puzzle").
-      within(settings).getByRole("button", { name: "Puzzle" })
+      // The icon picker, which holds none yet.
+      within(settings).getByRole("button", { name: "Select icon..." })
     );
     await user.type(screen.getByPlaceholderText(/search icons/i), "Star");
     await user.click(screen.getByTitle("Star"));
@@ -205,11 +201,38 @@ describe("a field group's settings saved with a field change", () => {
       expect.objectContaining({
         label: "Banner",
         description: "Top",
-        admin: expect.objectContaining({ icon: "Star", category: "Layout" }),
+        // The category stays as it is stored, so it is not sent.
+        admin: { icon: "Star" },
       })
     );
     // The fields went with the apply; this write carries settings only.
     expect(updates).not.toHaveProperty("fields");
+  });
+
+  it("sends no icon where nobody chose one, and no category nobody changed", async () => {
+    const user = userEvent.setup();
+    render(
+      <RestartProvider>
+        <FieldGroupBuilderEditPage params={{ slug: "hero" }} />
+        <Toaster />
+      </RestartProvider>
+    );
+
+    (await screen.findByTestId("field-row-heading")).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Duplicate" })
+    );
+    await user.click(screen.getByRole("button", { name: /^save/i }));
+    const review = await screen.findByRole("alertdialog");
+    await user.click(
+      within(review).getByRole("button", { name: /apply and restart/i })
+    );
+
+    await waitFor(() => expect(updateFieldGroup).toHaveBeenCalledTimes(1));
+    expect(updateFieldGroup.mock.calls[0][0].updates).not.toHaveProperty(
+      "admin"
+    );
   });
 });
 

@@ -13,6 +13,7 @@ import { basename, join } from "node:path";
 
 import { expect, it, vi } from "vitest";
 
+import { createMysqlUser } from "../../../__tests__/helpers/mysql-user";
 import { createAdapter } from "../../../database/factory";
 import {
   recordStoppedRuns,
@@ -427,20 +428,22 @@ describeEachDialect("a removal in code, however its run stops", dialect => {
   /** `run`, as a MySQL account that may do everything a migration does and lock no table. */
   async function withoutLockTables<T>(run: () => Promise<T>): Promise<T> {
     const own = process.env.DATABASE_URL!;
-    const url = new URL(own);
-    const database = url.pathname.replace(/^\//, "");
+    const database = new URL(own).pathname.replace(/^\//, "");
     const user = `${database.slice(-20)}_nolock`;
-    url.username = user;
-    url.password = "nolock";
     await project.adapter.executeQuery(`DROP USER IF EXISTS '${user}'@'%'`);
-    await project.adapter.executeQuery(
-      `CREATE USER '${user}'@'%' IDENTIFIED BY 'nolock'`
+    const url = await createMysqlUser(
+      statement => project.adapter.executeQuery(statement),
+      own,
+      {
+        name: user,
+        password: "nolock",
+        grants: [
+          `SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, TRIGGER, CREATE VIEW, SHOW VIEW, CREATE TEMPORARY TABLES ON \`${database}\`.*`,
+        ],
+      }
     );
     try {
-      await project.adapter.executeQuery(
-        `GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, REFERENCES, INDEX, ALTER, TRIGGER, CREATE VIEW, SHOW VIEW, CREATE TEMPORARY TABLES ON \`${database}\`.* TO '${user}'@'%'`
-      );
-      process.env.DATABASE_URL = url.toString();
+      process.env.DATABASE_URL = url;
       _resetEnvCache();
       return await run();
     } finally {

@@ -106,6 +106,8 @@ export default defineCollection({
 });
 ```
 
+Its required fields apply once the instance holds something. An instance nobody filled in counts as none, so saving the document isn't refused for it: that means each field is blank, unticked, or at its declared default, which is how the admin seeds a new one and how entries saved before the field group was added receive it. Each field is held to its own default, so a box declared ticked that someone unticked counts as a value. To require the field group itself, so its required fields always apply, set `required: true` on the `fieldGroup()` field. A repeatable field group's rows are always judged, since someone added each one.
+
 ### Dynamic zone (multiple field group types)
 
 Let editors choose from several field group types, which suits flexible page builders:
@@ -190,6 +192,8 @@ export default defineFieldGroup({
 ```
 
 ## Groups with no name
+
+For now the config needs a `name` for every group; support for groups without one, as described here, is coming.
 
 A `group` with no `name` only lays a field group's form out. The data fields inside it are stored on the instance's own row, as columns of the field group's table, exactly as the fields beside the group are. A field group placed inside such a group keeps its instances in its own table, as one placed beside it does.
 

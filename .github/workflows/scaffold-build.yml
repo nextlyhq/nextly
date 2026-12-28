@@ -41,6 +41,9 @@ on:
       - "packages/create-nextly-app/**"
       - ".github/workflows/scaffold-build.yml"
       - ".github/actions/serve-workspace-packages/**"
+      # The first-deploy check its `first-deploy` legs run, so a change to what they judge is
+      # tested by them before it merges.
+      - "scripts/scaffold-first-deploy-check*.mjs"
 
 permissions:
   contents: read
@@ -584,7 +587,7 @@ jobs:
             console.log("added is-odd", deps["is-odd"]);
           '
 
-  # A project's FIRST DEPLOY: which database does its build script migrate?
+  # A project's FIRST DEPLOY: which database does its build script migrate, and what did it build?
   #
   # A host often builds with NODE_ENV unset. The CLI steps of a scaffold's build script run
   # before `next build`, and a CLI step given no mode takes it from NODE_ENV, so with it unset
@@ -595,13 +598,20 @@ jobs:
   # build rather than in the script's text.
   #
   # Each leg scaffolds a project, points `.env.development` and `.env.production` at two
-  # different, empty databases, runs the build script with NODE_ENV unset, and then looks in
-  # both: the template's tables, and the plugin's where the config registers one, must be in
-  # the production database and none may be in the development one. The `.env` the scaffold
-  # wrote names a third database, so a step that read neither mode's file fails too.
+  # different, empty databases, runs the build script with NODE_ENV unset, and then runs
+  # `scripts/scaffold-first-deploy-check.mjs` in the project. It asks the project's own
+  # packages: the development database holds no table; every migration, the plugins' too, is
+  # applied to the production database; the live schema there equals the schema the project,
+  # its plugins and Nextly declare, element by element; every registered plugin is ready, as
+  # a production boot judges it; and each collection and Single takes a write through the
+  # Direct API and reads it back. The `.env` the scaffold wrote names a third database, so a
+  # step that read neither mode's file fails too.
   #
-  # The `blank` start, whose script runs `nextly migrate`, crossed with all three dialects,
-  # since each reads its connection differently.
+  # Two starts, crossed with all three dialects, since each reads its connection differently:
+  # `blank`, which registers no plugin, and `website`, whose default features (Page Builder,
+  # SEO and Forms) the scaffold adds through `nextly plugins add`, so the check covers real
+  # collections, Singles and plugin tables. No start ships a search-index builder today; the
+  # check asks for one only where a project has `scripts/build-search-index.mjs`.
   #
   # A job of its own rather than more legs above: PostgreSQL and MySQL legs need live servers,
   # and the legs above should not pay for containers they never use. Not run by the nightly
@@ -611,11 +621,11 @@ jobs:
     name: First deploy (${{ matrix.start }}, ${{ matrix.database }})
     if: ${{ !inputs.versions }}
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        start: [blank]
+        start: [blank, website]
         database: [postgresql, mysql, sqlite]
 
     # Only the leg's own server starts: an image that evaluates to an empty string starts no
@@ -704,8 +714,12 @@ jobs:
           mkdir -p /tmp/first-deploy
           cd /tmp/first-deploy
           tarball=$(ls /tmp/nextly-pack/*.tgz | head -1)
+          # A server database is named with `--database-url`, so the Website start's features
+          # are added there by `nextly plugins add` during the scaffold, as for a user who gave
+          # one; without it the scaffold only names the commands.
           case "${{ matrix.start }}" in
             blank) args="--template blank" ;;
+            website) args="--start website" ;;
             *) echo "unknown start '${{ matrix.start }}'"; exit 1 ;;
           esac
           case "${{ matrix.database }}" in
@@ -739,52 +753,18 @@ jobs:
           cd /tmp/first-deploy/scaffolded-app
           NEXTLY_TELEMETRY_DISABLED=1 env -u NODE_ENV npm run build
 
-      - name: Check the tables are in the production database and none in the development one
+      # Each check names what it found. The plugins each start must register are named here,
+      # apart from the scaffold under test: Website's default features (Page Builder, SEO and
+      # Forms), and none for Blank. A start that lost one feature, or gained one, fails.
+      - name: Check what the first deploy built
         shell: bash
         run: |
           cd /tmp/first-deploy/scaffolded-app
-          tables() {
-            case "${{ matrix.database }}" in
-              postgresql)
-                docker exec "${{ job.services.postgres.id }}" psql -U postgres -d "$1" -v ON_ERROR_STOP=1 -tA \
-                  -c "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1"
-                ;;
-              mysql)
-                docker exec -e MYSQL_PWD=nextly "${{ job.services.mysql.id }}" mysql -uroot -N \
-                  -e "SELECT table_name FROM information_schema.tables WHERE table_schema = '$1' ORDER BY 1"
-                ;;
-              sqlite)
-                # A file the build never opened has no tables, and is not created by asking.
-                [ -e "data/$1.db" ] || return 0
-                node --no-warnings -e '
-                  const { DatabaseSync } = require("node:sqlite");
-                  const db = new DatabaseSync(process.argv[1], { readOnly: true });
-                  const rows = db.prepare(
-                    "SELECT name FROM sqlite_master WHERE type = '"'table'"' AND name NOT LIKE '"'sqlite_%'"' ORDER BY name"
-                  ).all();
-                  for (const row of rows) console.log(row.name);
-                ' "data/$1.db"
-                ;;
-            esac
-          }
-          prod=$(tables nextly_prod) || { echo "could not read the production database"; exit 1; }
-          dev=$(tables nextly_dev) || { echo "could not read the development database"; exit 1; }
-          echo "production database: $(echo "$prod" | grep -c . || true) tables"
-          echo "$prod" | sed 's/^/  /'
-          echo "development database: $(echo "$dev" | grep -c . || true) tables"
-          echo "$dev" | sed 's/^/  /'
-
-          if [ -n "$dev" ]; then
-            echo "the build created tables in the DEVELOPMENT database"
-            exit 1
-          fi
-          expect() {
-            echo "$prod" | grep -qE "$1" || {
-              echo "no table matching $1 in the production database: $2"
-              exit 1
-            }
-          }
-          expect '^nextly_schema_events$' "nextly migrate recorded nothing there"
+          case "${{ matrix.start }}" in
+            website) plugins=@nextlyhq/plugin-page-builder,@nextlyhq/plugin-seo,@nextlyhq/plugin-form-builder ;;
+            *) plugins=none ;;
+          esac
+          NEXTLY_TELEMETRY_DISABLED=1 node "$GITHUB_WORKSPACE/scripts/scaffold-first-deploy-check.mjs" --plugins "$plugins"
 
   # The same first deploy on Windows, where npm runs a package's scripts through cmd.exe, so
   # the build script's `&&` chain and each step's `--mode production` are read by cmd rather
