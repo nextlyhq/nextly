@@ -149,9 +149,10 @@ async function recorded(t: TestNextly, slug: string): Promise<number> {
 
 /**
  * A plugin's transaction that reads a note through a core service, waits while `meanwhile` commits
- * on another connection, then makes `then`. What `then` is refused with is caught inside, so the
- * transaction commits and anything the refused save left would be stored. Answers "saved" or the
- * refusal.
+ * on another connection, then makes `then`. What `then` is refused with is caught inside: on
+ * PostgreSQL the transaction then commits, and anything the refused save left would be stored; on
+ * MySQL a save that fails inside a transaction ends it, and the transaction is refused with the
+ * same error. Answers "saved" or the refusal.
  */
 async function inAPluginsTransaction(
   { t, ctx, note }: { t: TestNextly; ctx: PluginContext; note: string },
@@ -191,7 +192,7 @@ async function inAPluginsTransaction(
   await Promise.race([isOpen, done]);
   await meanwhile();
   release();
-  return done;
+  return done.catch((error: unknown) => error);
 }
 
 /** The refusal of an overwrite whose Single another writer saved: 409, and to be made again. */
