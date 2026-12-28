@@ -15,9 +15,10 @@ import {
   resolveSettingsLanding,
 } from "../lib/resolve-settings-landing";
 import {
-  SETTINGS_NAV,
+  AI_TURNED_OFF_LINE,
   canOpenHostedSettings,
-  settingsNavWithHosted,
+  settingsNavFor,
+  settingsNavWithHosted as placeHosted,
   visibleSettingsNav,
   type SettingsNavAccess,
 } from "../lib/settings-nav";
@@ -63,6 +64,15 @@ function hosted(
     })),
   };
 }
+
+/**
+ * Core's panel with no AI group of its own, so "ai" below stands for any new
+ * group a plugin brings. Core's group and the pages joining it are the last
+ * block's.
+ */
+const WITHOUT_AI = settingsNavFor(undefined);
+const settingsNavWithHosted = (pages: ReturnType<typeof hosted>) =>
+  placeHosted(pages, WITHOUT_AI);
 
 const groupIds = (nav: readonly { id: string }[]) => nav.map(group => group.id);
 
@@ -156,18 +166,18 @@ describe("settingsNavWithHosted", () => {
       )
     );
     const people = nav.find(group => group.id === "people");
-    const core = SETTINGS_NAV.find(group => group.id === "people");
+    const core = WITHOUT_AI.find(group => group.id === "people");
     expect(people?.items.map(item => item.label)).toEqual([
       ...(core?.items.map(item => item.label) ?? []),
       "Teams",
     ]);
     // Core's own groups are otherwise unchanged.
-    expect(nav).toHaveLength(SETTINGS_NAV.length);
+    expect(nav).toHaveLength(WITHOUT_AI.length);
   });
 
   it("leaves core's panel as it is when no plugin hosts a page", () => {
     expect(settingsNavWithHosted({ groups: [], pages: [] })).toEqual(
-      SETTINGS_NAV.map(group => ({ ...group, items: [...group.items] }))
+      WITHOUT_AI.map(group => ({ ...group, items: [...group.items] }))
     );
   });
 });
@@ -345,5 +355,55 @@ describe("the rail's Settings entry", () => {
         pluginItems: [],
       })
     ).toEqual({ href: "/admin/settings", pluginReachable: false });
+  });
+});
+
+describe("the pages the AI plugins host, with core's AI access page", () => {
+  const plugins = hosted(
+    [{ id: "ai", label: "AI", after: "people" }],
+    [
+      {
+        group: "ai",
+        path: "models",
+        label: "Models",
+        requiredPermission: "manage-ai",
+      },
+    ]
+  );
+  const on = placeHosted(plugins, settingsNavFor(false));
+
+  it("join core's one group, after Access", () => {
+    expect(groupIds(on)).toEqual(["site", "people", "ai", "developers"]);
+    expect(on[2].items.map(item => item.label)).toEqual(["Access", "Models"]);
+  });
+
+  it("leave Access to a reader who may open none of them", () => {
+    const seen = visibleSettingsNav(holding(), on).flatMap(g => g.items);
+    expect(seen.map(item => item.label)).toEqual(["Access"]);
+  });
+
+  it("are not listed while AI is turned off, whichever plugin hosts them: one line stands there", () => {
+    const off = placeHosted(plugins, settingsNavFor(true));
+    expect(groupIds(off)).toEqual(["site", "people", "ai", "developers"]);
+    expect(off[2]).toMatchObject({ items: [], absent: AI_TURNED_OFF_LINE });
+    expect(openableSettingsHrefs(everyone, off)).not.toContain(
+      "/admin/settings/ai/models"
+    );
+  });
+
+  it("bring a reader who holds nothing into Settings, onto Access, while AI is on alone", () => {
+    const entry = (nav: ReturnType<typeof settingsNavFor>) =>
+      resolveSettingsEntry({
+        access: holding(),
+        nav,
+        hosted: plugins,
+        coreReachable: false,
+        pluginItems: [{ label: "Report", to: "/admin/plugins/acme/report" }],
+      }).href;
+    expect(entry(on)).toBe("/admin/settings/ai/access");
+    // The control: with AI off, only the plugin's menu item is theirs.
+    expect(entry(placeHosted(plugins, settingsNavFor(true)))).toBe(
+      "/admin/plugins/acme/report"
+    );
   });
 });

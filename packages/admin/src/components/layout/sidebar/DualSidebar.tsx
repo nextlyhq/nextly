@@ -69,6 +69,7 @@ import { resolveItemHref as resolveItemHrefHelper } from "./lib/resolve-item-hre
 import { resolveActiveSection } from "./lib/resolve-section";
 import { resolveSettingsEntry } from "./lib/resolve-settings-landing";
 import { resolveStandaloneLabel } from "./lib/resolve-standalone-label";
+import { settingsOpenToEveryone } from "./lib/settings-nav";
 import {
   railAnswersIn,
   railAnswersPending,
@@ -393,6 +394,7 @@ export function DualSidebar({
     isPending: hasPermissionDataPending,
     hasPermission,
     hasPluginItem: settingsEntry.pluginReachable,
+    openToEveryone: settingsOpenToEveryone(settingsNav),
   });
   const hasBuildersSection = builders.shown;
 
