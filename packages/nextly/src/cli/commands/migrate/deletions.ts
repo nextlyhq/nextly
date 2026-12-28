@@ -49,6 +49,7 @@ import {
 } from "../../../domains/schema/migrate/rename-preflight";
 import { splitSqlStatements } from "../../../domains/schema/migrate/split-sql";
 import type { SettingsEntityKind } from "../../../domains/schema/migrate-create/entity-settings";
+import { fileDeletionsNamingGoingIndexes } from "../../../domains/schema/ownership/going-index-consent";
 import type { KeptPluginElement } from "../../../domains/schema/ownership/recorded-plugins";
 import { readingOthersElements } from "../../../domains/schema/ownership/removed-elements";
 import { readDdlEventTriggers } from "../../../domains/schema/pipeline/live-table-facts";
@@ -236,9 +237,23 @@ export async function judgeFileDeletions(
     true
   )) {
     const source = deletionSource(unit.label, unit.text);
-    for (const deletion of deletions) {
-      sources.set(withDropReason(deletion, reasonOf), source);
-    }
+    // A drop of a declared Single's column an earlier release misnamed says why first. Then an
+    // app file's removed column names the departed plugins' indexes it takes; a plugin module's
+    // deletions are its own plugin's (`going-index-consent.ts`).
+    const reasoned = deletions.map(deletion =>
+      withDropReason(deletion, reasonOf)
+    );
+    const named = fileUnits.includes(unit)
+      ? await fileDeletionsNamingGoingIndexes({
+          deletions: reasoned,
+          label: unit.label,
+          db: deps.db,
+          dialect: deps.dialect,
+          extensionSchema: deps.extensionSchema ?? null,
+          configuredPlugins: deps.declaredPlugins,
+        })
+      : reasoned;
+    for (const deletion of named) sources.set(deletion, source);
   }
   // A refusal, or a no at the terminal (`DATA_LOSS_DECLINED`, exit 1),
   // throws before anything changes.

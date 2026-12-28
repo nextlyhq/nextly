@@ -4,7 +4,7 @@
  * neither it nor any other plugin has items in the Plugins panel, whatever
  * its placement.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AdminBranding, PluginMetadata } from "@admin/types/branding";
@@ -155,5 +155,15 @@ describe("the Plugins panel beside a standalone Page Builder", () => {
     expect(
       screen.getByRole("link", { name: /installed plugins/i })
     ).toBeDefined();
+  });
+});
+
+describe("the Plugins panel", () => {
+  it("is a navigation landmark of its own name, holding every destination", () => {
+    renderPluginsPanel([SEO]);
+    const panel = screen.getByRole("navigation", { name: "Plugins" });
+    const links = within(panel).getAllByRole("link");
+    expect(links).toEqual(screen.getAllByRole("link"));
+    expect(links.map(link => link.textContent)).toContain("Browse plugins");
   });
 });

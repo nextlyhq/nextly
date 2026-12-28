@@ -19,6 +19,7 @@ import {
   type FieldRuleCaller,
   fieldRuleAllows,
   fieldRuleTarget,
+  ruleAllowsWithoutRow,
 } from "./field-rules";
 import {
   type EntityKind,
@@ -149,7 +150,7 @@ function restoreReadAccessEvidence(
 async function applyReadAccessRec(
   entry: Record<string, unknown>,
   fns: Record<string, FieldFunctions>,
-  ctx: FieldRuleCaller,
+  ctx: FieldRuleCaller & { withoutRow?: boolean },
   redactions: ReadAccessRedactions,
   restoredByRow: RestoredByRow
 ): Promise<void> {
@@ -180,7 +181,9 @@ async function applyReadAccessRec(
     }
     const fn = fieldFns.access?.read;
     if (!fn) continue;
-    const allowed = await fieldRuleAllows(fn, "read", ctx, snapshot, name);
+    const allowed = ctx.withoutRow
+      ? await ruleAllowsWithoutRow(fn, "read", ctx, name)
+      : await fieldRuleAllows(fn, "read", ctx, snapshot, name);
     if (!allowed) denied.push(name);
   }
   // Record what stays removed for the next pass to restore as evidence. A prior
@@ -243,6 +246,8 @@ export async function applyFieldReadAccess(
      * resolver; see {@link VisitorGrantsLoader}.
      */
     visitor?: VisitorGrantsLoader;
+    /** `entry` is text kept without its row: see {@link ruleAllowsWithoutRow}. */
+    withoutRow?: boolean;
   },
   redactions?: ReadAccessRedactions
 ): Promise<void> {
@@ -264,7 +269,11 @@ export async function applyFieldReadAccess(
     fns,
     {
       user: opts.user,
-      id: typeof opts.entry.id === "string" ? opts.entry.id : undefined,
+      id:
+        typeof opts.entry.id === "string" && !opts.withoutRow
+          ? opts.entry.id
+          : undefined,
+      withoutRow: opts.withoutRow,
       target: fieldRuleTarget(opts.kind, opts.slug),
       // An unauthenticated read still runs the rules — this path, unlike the
       // write one, does not bail without a user — so the resolver is handed the

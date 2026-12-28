@@ -21,10 +21,12 @@ import {
   resetMocks,
   type TestMocks,
 } from "./helpers/test-setup";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 const UPDATE_ONLY_KEY: AuthenticatedScope = {
   actorType: "apiKey",
   permissions: ["update-posts"],
+  grants: grantsNamed(["update-posts"]),
 };
 
 describe("Direct API access-options forwarding", () => {

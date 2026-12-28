@@ -40,6 +40,8 @@ import {
   splitSqlStatements,
   statementRefusals,
 } from "../../../domains/schema/migrate/split-sql";
+import { runFileHistories } from "../../../domains/schema/ownership/going-indexes";
+import { judgeIndexDrops } from "../../../domains/schema/ownership/index-drop-targets";
 import { forceUnlock } from "../../../domains/schema/pipeline/locks";
 import {
   fileTypeChangeRefusals,
@@ -212,6 +214,13 @@ export async function previewMigrate(args: {
     args,
     logger,
     pendingModules.length > 0
+  );
+  // The indexes the files drop by a name the history does not record, looked up as a run does.
+  await previewIndexDrops(
+    listed.map(({ file }) => file),
+    pendingFiles,
+    { db, dialect, metaDir: resolve(args.migrationsDir, "meta") },
+    logger
   );
   // The field type changes of the first change a real run applies, judged as the run judges them:
   // only the first, since nothing before a later one is run here. Behind pending plugin modules,
@@ -561,6 +570,40 @@ function previewPendingFile(
   // (`MIGRATION_NOT_PROVEN`); one that finds it at neither end refuses it for drift. Neither is
   // previewed: both depend on where the live schema stands.
   logger.info(`    UP, as written in the file:\n${m.upSql.trim()}`);
+}
+
+/**
+ * Each older unique index a real run would drop on this database, and each file it would refuse
+ * because a name the file drops is anything else here: the run's own look (`judgeIndexDrops`).
+ */
+async function previewIndexDrops(
+  files: readonly ParsedMigration[],
+  pending: readonly ParsedMigration[],
+  args: { db: unknown; dialect: SupportedDialect; metaDir: string },
+  logger: Pick<CommandContext["logger"], "info">
+): Promise<void> {
+  const { db, dialect } = args;
+  const histories = await runFileHistories(
+    files,
+    new Set(pending),
+    name => loadTargetSnapshot(args.metaDir, name),
+    dialect,
+    m => splitSqlStatements(m.upSql, dialect, m)
+  );
+  for (const m of pending) {
+    const { refusal, notices } = await judgeIndexDrops({
+      db,
+      dialect,
+      entity: `Migration ${m.name}.sql`,
+      drops: histories.get(m)?.drops ?? [],
+    });
+    for (const notice of notices) {
+      logger.info(`  ⚠ ${m.name}.sql ${notice}.`);
+    }
+    if (refusal !== undefined) {
+      logger.info(`  ✖ a real run would refuse ${refusal.publicMessage}`);
+    }
+  }
 }
 
 /**
