@@ -27,6 +27,10 @@
  * - A change whose owners' email cannot be queued is undone whole: no level,
  *   no activity row and no queued email are left, on the real transaction.
  *
+ * - Who may connect AI apps is read and changed under the same path by a
+ *   person who manages AI access alone, who gets the site's role names; a
+ *   person who may only read settings gets nothing of it.
+ *
  * Every refusal is also checked against the stored record, the rows and the
  * emails, so a refusal that came after the write fails here rather than
  * passing on its status.
@@ -49,11 +53,13 @@ import {
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
 import { seedRolePresets } from "../../database/seeders/role-presets";
+import { AI_APP_CONNECTORS_DEFAULT } from "../../domains/ai/ai-contract";
 import { forgetAILock, recordAILock } from "../../domains/ai/ai-switch";
 import type {
   ApiKeyService,
   ApiKeyTokenType,
 } from "../../domains/auth/services/api-key-service";
+import { PUBLIC_ROLE_SLUG } from "../../domains/auth/services/public-role";
 import { recordAIAccessChange } from "../../domains/command-door/ai-access-activity";
 import { AI_ACCESS_META_KEY } from "../../domains/command-door/ai-access-level";
 import {
@@ -64,6 +70,7 @@ import {
   changeAIAccess,
   type AIAccessChangeDeps,
 } from "../../domains/command-door/ai-access-setting";
+import { AI_APP_CONNECTORS_META_KEY } from "../../domains/command-door/ai-app-connectors";
 import { defineEmailProvider } from "../../domains/email/provider-definition";
 import type { EmailService } from "../../domains/email/services/email-service";
 import type { EmailProviderAdapter } from "../../domains/email/types";
@@ -127,9 +134,10 @@ async function rest(
   method: "GET" | "PATCH",
   headers: Headers,
   body?: unknown,
-  origin: string = ORIGIN
+  origin: string = ORIGIN,
+  path: string[] = ["ai-access"]
 ): Promise<Answer> {
-  const req = new Request(`${ORIGIN}/api/ai-access`, {
+  const req = new Request(`${ORIGIN}/api/${path.join("/")}`, {
     method,
     headers: {
       origin,
@@ -139,7 +147,7 @@ async function rest(
     ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
   });
   const res = await createDynamicHandlers()[method](req, {
-    params: Promise.resolve({ params: ["ai-access"] }),
+    params: Promise.resolve({ params: path }),
   });
   const text = await res.text();
   let parsed: Record<string, unknown> = {};
@@ -412,6 +420,7 @@ for (const dialect of getConfiguredTestDialects()) {
     beforeEach(async () => {
       bootWith(undefined);
       await meta.delete(AI_ACCESS_META_KEY);
+      await meta.delete(AI_APP_CONNECTORS_META_KEY);
       sent.length = 0;
     });
 
@@ -803,6 +812,144 @@ for (const dialect of getConfiguredTestDialects()) {
         );
         expect(sentTo()).toEqual([owner.email, secondOwner.email].sort());
       }
+    });
+
+    describe("who may connect AI apps", () => {
+      const who = (
+        method: "GET" | "PATCH",
+        headers: Headers,
+        body?: unknown,
+        origin?: string
+      ) =>
+        rest(method, headers, body, origin, ["ai-access", "who-may-connect"]);
+      const storedWho = async () =>
+        (await meta.getEntry(AI_APP_CONNECTORS_META_KEY)).present;
+      const toSuperAdmins = { version: null, to: { who: "super-admins" } };
+
+      it("names the site's own roles a fresh site leaves out, to a person who manages AI access", async () => {
+        const answer = await who("GET", steward.headers);
+        expect(answer.status, answer.text).toBe(200);
+        expect(answer.body).toMatchObject({
+          choice: { who: "default" },
+          version: null,
+          changedAt: null,
+        });
+        const names = (key: "roles" | "leftOut") =>
+          (answer.body[key] as { name: string }[]).map(({ name }) => name);
+        expect(names("leftOut")).toEqual(
+          AI_APP_CONNECTORS_DEFAULT.letsIn({ isSystem: false })
+            ? []
+            : ["aa-reader", "aa-steward"]
+        );
+        expect(names("roles")).toEqual(
+          expect.arrayContaining(["Admin", "Editor", "aa-reader"])
+        );
+        expect(names("roles")).not.toContain("Public");
+      });
+
+      it.each([
+        ["a person who may only read settings", () => settingsReader.headers],
+        ["a person with the Admin preset role", () => admin.headers],
+        [
+          "an API key whose role holds Manage AI access",
+          () => ({ authorization: `Bearer ${stewardKey}` }),
+        ],
+        [
+          "an owner's full-access key",
+          () => ({ authorization: `Bearer ${ownerKey}` }),
+        ],
+      ])(
+        "is neither read nor changed by %s",
+        async (_name, headers: () => Headers) => {
+          const read = await who("GET", headers());
+          expect(read.status).toBe(403);
+          expect(read.text).not.toContain("aa-steward");
+          expect((await who("PATCH", headers(), toSuperAdmins)).status).toBe(
+            403
+          );
+          expect(await storedWho()).toBe(false);
+          expect(sent).toEqual([]);
+        }
+      );
+
+      it("is not changed from another site's page", async () => {
+        const answer = await who(
+          "PATCH",
+          owner.headers,
+          toSuperAdmins,
+          "https://elsewhere.example"
+        );
+        expect(answer.status).toBe(403);
+        expect(errorOf(answer).code).toBe("CSRF_FAILED");
+        expect(await storedWho()).toBe(false);
+      });
+
+      it("moves to a chosen role: stored, one row with its id, one email per active owner with its name", async () => {
+        const before = await accessRows();
+        const answer = await who("PATCH", owner.headers, {
+          version: null,
+          to: { who: "chosen", roleIds: [steward.roleId] },
+        });
+        expect(answer.status, answer.text).toBe(200);
+        expect(answer.body.message).toBe(
+          "Who may connect AI apps changed to Chosen roles (aa-steward)."
+        );
+        const row = await rowAddedSince(before);
+        expect(row).toMatchObject({
+          userId: owner.id,
+          entryId: "who-may-connect",
+          entryTitle: "Who may connect AI apps",
+        });
+        expect(factsOf(row)).toEqual({
+          setting: "who-may-connect",
+          from: "default",
+          to: "chosen",
+          fromRoles: [],
+          toRoles: [steward.roleId],
+          changedFields: ["who-may-connect"],
+        });
+        expect(sentTo()).toEqual([owner.email, secondOwner.email].sort());
+        expect(sent[0]?.subject).toContain("Chosen roles (aa-steward)");
+      });
+
+      it("refuses the Public role, and nothing moves", async () => {
+        // The built-in role visitors are judged by, as a start makes it.
+        const now = new Date();
+        await t.adapter.insert("roles", {
+          id: "aa-public",
+          name: "Public",
+          slug: PUBLIC_ROLE_SLUG,
+          level: 0,
+          isSystem: true,
+          createdAt: now,
+          updatedAt: now,
+        });
+        const answer = await who("PATCH", owner.headers, {
+          version: null,
+          to: { who: "chosen", roleIds: ["aa-public"] },
+        });
+        expect(answer.status).toBe(400);
+        expect(await storedWho()).toBe(false);
+      });
+
+      it("lands exactly one of two changes sent at once, the other refused", async () => {
+        for (let round = 0; round < 4; round++) {
+          await meta.delete(AI_APP_CONNECTORS_META_KEY);
+          const before = (await accessRows()).length;
+          const answers = await Promise.all([
+            who("PATCH", owner.headers, toSuperAdmins),
+            who("PATCH", secondOwner.headers, {
+              version: null,
+              to: { who: "chosen", roleIds: [steward.roleId] },
+            }),
+          ]);
+          expect(
+            answers.map(answer => answer.status).sort(),
+            `round ${round}: ${answers.map(answer => answer.text).join(" | ")}`
+          ).toEqual([200, 409]);
+          expect(await accessRows()).toHaveLength(before + 1);
+        }
+      });
     });
 
     it("answers a verb it does not serve as not allowed", async () => {

@@ -5,7 +5,8 @@
  * site may not have yet) and a link to the Activity log; no network
  * address; every value escaped in the HTML; a one-line subject. Queued once
  * per owner on the change's transaction, under a key made from the change
- * and the owner.
+ * and the owner. A change of who may connect AI apps is told the same way,
+ * naming the setting and no screen.
  */
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { describe, expect, it, vi } from "vitest";
@@ -13,6 +14,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { EmailService } from "../../email/services/email-service";
 import {
   aiAccessChangedMessage,
+  aiAppConnectorsChangedMessage,
   queueOwnerEmails,
 } from "../ai-access-owner-email";
 
@@ -172,5 +174,52 @@ describe("the owners' email about a change of AI access", () => {
         idempotencyKey: "ai-access:c1:o2",
       }),
     ]);
+  });
+});
+
+describe("the owners' email about a change of who may connect AI apps", () => {
+  it("says who, from what, to what and when, and names no screen to change it on", () => {
+    const message = aiAppConnectorsChangedMessage(
+      {
+        from: "Built-in roles",
+        to: "Chosen roles (Editor, Support)",
+        at: AT,
+      },
+      CHANGER,
+      { ...SITE, timezone: null }
+    );
+    expect(message.subject).toBe(
+      "Who may connect AI apps changed to Chosen roles (Editor, Support) on Acme"
+    );
+    expect(message.plainText).toBe(
+      [
+        "Who may connect AI apps on Acme changed from Built-in roles to Chosen roles (Editor, Support)",
+        "Changed by: Ayesha Khan (ayesha@example.com)",
+        "From: Built-in roles",
+        "To: Chosen roles (Editor, Support)",
+        "When: 13 Dec 2026, 18:31 UTC",
+        "Site: Acme",
+        "If you didn’t expect this change, have someone who manages AI access set it back, and check the Activity log for what happened.",
+        "Open the Activity log: https://acme.example/admin/settings/activity-log",
+        "You get this because you’re an owner of Acme. Every owner gets an email for every change of AI access.",
+      ].join("\n\n")
+    );
+  });
+
+  it("keeps a role's name from passing for a line or a tag of the email's own", () => {
+    const message = aiAppConnectorsChangedMessage(
+      {
+        from: "Built-in roles",
+        to: "Chosen roles (<b>x</b>\n\nTo: Off)",
+        at: AT,
+      },
+      CHANGER,
+      SITE
+    );
+    expect(message.html).not.toContain("<b>");
+    expect(message.plainText).toContain(
+      "To: Chosen roles (<b>x</b> To: Off)\n"
+    );
+    expect(message.subject).not.toContain("\n");
   });
 });

@@ -45,11 +45,22 @@ export interface OwnerEmailChanger {
   email: string | null;
 }
 
-/** One change, as the email reports it. */
+/** One change of the level, as the email reports it. */
 export interface OwnerEmailChange {
   from: AIAccessLevel;
   to: AIAccessLevel;
   at: Date;
+}
+
+/** One change of any AI setting, in the words the email says it with. */
+interface WordedChange {
+  /** The setting, starting a sentence: "AI access". */
+  setting: string;
+  from: string;
+  to: string;
+  at: Date;
+  /** What an owner who did not expect it does to put it back. */
+  undo: string;
 }
 
 /** The email, in both forms. */
@@ -140,17 +151,59 @@ export function aiAccessChangedMessage(
   changer: OwnerEmailChanger,
   site: OwnerEmailSite
 ): OwnerEmailMessage {
-  const from = AI_ACCESS_LEVEL_LABELS[change.from];
-  const to = AI_ACCESS_LEVEL_LABELS[change.to];
+  return settingChangedMessage(
+    {
+      setting: "AI access",
+      from: AI_ACCESS_LEVEL_LABELS[change.from],
+      to: AI_ACCESS_LEVEL_LABELS[change.to],
+      at: change.at,
+      undo: "set it back in Settings › AI › Access in your admin",
+    },
+    changer,
+    site
+  );
+}
+
+/**
+ * The same email for a change of who may connect AI apps, `from` and `to` in
+ * words, roles by name.
+ *
+ * @experimental
+ */
+export function aiAppConnectorsChangedMessage(
+  change: Pick<WordedChange, "from" | "to" | "at">,
+  changer: OwnerEmailChanger,
+  site: OwnerEmailSite
+): OwnerEmailMessage {
+  return settingChangedMessage(
+    {
+      ...change,
+      from: oneLine(change.from) ?? "",
+      to: oneLine(change.to) ?? "",
+      setting: "Who may connect AI apps",
+      undo: "have someone who manages AI access set it back",
+    },
+    changer,
+    site
+  );
+}
+
+/** The email's words for one change of any AI setting. */
+function settingChangedMessage(
+  change: WordedChange,
+  changer: OwnerEmailChanger,
+  site: OwnerEmailSite
+): OwnerEmailMessage {
+  const { setting, from, to } = change;
   const named = ownerEmailSiteName(site);
-  const heading = `AI access on ${named} changed from ${from} to ${to}`;
+  const heading = `${setting} on ${named} changed from ${from} to ${to}`;
   const paragraphs = [
     whoLine(changer),
     `From: ${from}`,
     `To: ${to}`,
     whenLine(change.at, site.timezone),
     `Site: ${named}`,
-    "If you didn’t expect this change, set it back in Settings › AI › Access in your admin, and check the Activity log for what happened.",
+    `If you didn’t expect this change, ${change.undo}, and check the Activity log for what happened.`,
   ];
   const links =
     site.origin === null
@@ -178,7 +231,7 @@ export function aiAccessChangedMessage(
     footer,
   ].join("\n\n");
   // One line: a site name carrying a line break must not become a header.
-  const subject = `AI access changed to ${to} on ${named}`
+  const subject = `${setting} changed to ${to} on ${named}`
     .replace(/\s+/g, " ")
     .trim();
   return { subject, html, plainText };
@@ -226,7 +279,7 @@ export async function ownerEmailAudience(
 }
 
 /**
- * Queue one email per owner about `change`, in `tx`, the change's own
+ * Queue one email per owner about a change of the level, in `tx`, the change's own
  * transaction. Each is sent under a key made from the change and the owner,
  * so however often its attempt runs, the provider is asked once per owner.
  *
@@ -241,19 +294,36 @@ export async function queueOwnerEmails(
     site: OwnerEmailSite;
   }
 ): Promise<void> {
-  const message = aiAccessChangedMessage(
-    input.change,
-    input.audience.changer,
-    input.site
-  );
-  for (const owner of input.audience.owners) {
+  await queueOwnersMessage(email, tx, {
+    message: aiAccessChangedMessage(
+      input.change,
+      input.audience.changer,
+      input.site
+    ),
+    owners: input.audience.owners,
+    changeId: input.change.changeId,
+  });
+}
+
+/** Queue `message` to every owner, in the change's transaction. */
+export async function queueOwnersMessage(
+  email: EmailService,
+  tx: TransactionContext,
+  input: {
+    message: OwnerEmailMessage;
+    owners: OwnerEmailAudience["owners"];
+    changeId: string;
+  }
+): Promise<void> {
+  const { message, changeId } = input;
+  for (const owner of input.owners) {
     await email.queueInCoreTransaction(tx, {
       to: owner.email,
       subject: message.subject,
       html: message.html,
       plainText: message.plainText,
       person: { kind: "staff", id: owner.id },
-      idempotencyKey: `ai-access:${input.change.changeId}:${owner.id}`,
+      idempotencyKey: `ai-access:${changeId}:${owner.id}`,
     });
   }
 }
