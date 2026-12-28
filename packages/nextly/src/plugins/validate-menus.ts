@@ -93,6 +93,40 @@ function refuseUnusablePermissions(plugin: PluginDefinition): void {
   }
 }
 
+/**
+ * Refuses `forbidsFraming` where nothing would keep it: on a page hosted in
+ * Settings, whose address the headers against framing are not sent for, and as
+ * any value but `true`, which a config in JavaScript can hold. Ignored, the
+ * page would open and look right, and its author would believe it covered.
+ */
+function refuseUnkeptFramingPromise(plugin: PluginDefinition): void {
+  const admin = plugin.contributes?.admin;
+  const refuse = (what: string, why: string) => {
+    throw resolutionError(
+      "admin-page-framing-unkept",
+      `Plugin "${plugin.name}" has ${what} whose forbidsFraming ${why}.`,
+      { plugin: plugin.name }
+    );
+  };
+  for (const page of admin?.pages ?? []) {
+    const declared: unknown = page.forbidsFraming;
+    if (declared !== undefined && declared !== true) {
+      refuse(
+        `an admin page ("${page.path}")`,
+        "is not `true`: set it to `true`, or leave it out"
+      );
+    }
+  }
+  for (const page of admin?.settingsPages ?? []) {
+    if ("forbidsFraming" in page) {
+      refuse(
+        `a settings page ("${page.path}")`,
+        "can't be kept there: declare the page under `contributes.admin.pages`"
+      );
+    }
+  }
+}
+
 export function validatePluginMenus(plugins: PluginDefinition[]): void {
   // The pages plugins host in Settings are menu links and pages in one
   // declaration, so they are checked wherever menus and pages are: at boot
@@ -100,6 +134,7 @@ export function validatePluginMenus(plugins: PluginDefinition[]): void {
   validatePluginSettingsPages(plugins);
   for (const plugin of plugins) {
     refuseUnusablePermissions(plugin);
+    refuseUnkeptFramingPromise(plugin);
     const menu = plugin.contributes?.admin?.menu;
     if (!menu || menu.length === 0) continue;
 

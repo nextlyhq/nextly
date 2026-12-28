@@ -5,7 +5,9 @@
  * (`nextlyUploadHeaders`, which `withNextly` adds), and a
  * `frame-ancestors` policy only where the site sets `adminFrameAncestors`.
  * The rule comes first, so the site's own rules for either header override
- * it. Read through Next.js's own matcher and condition check, so a rule
+ * it, but on the pages nobody may frame, under `/admin/alone/`: those carry
+ * `frame-ancestors 'none'` and `X-Frame-Options: DENY` whatever the site's
+ * other rules say, with the site's own policy kept beside. Read through Next.js's own matcher and condition check, so a rule
  * counts as applying exactly where Next.js would apply it; the site's own
  * pages and the API handler are checked to carry nothing new.
  */
@@ -244,6 +246,149 @@ describe("the admin's pages against framing", () => {
           )
         ).not.toThrow();
       }
+    } finally {
+      exit.mockRestore();
+    }
+  });
+});
+
+describe("the pages nobody may frame", () => {
+  const ALONE = "/admin/alone/acme-connect/allow";
+  const UNFRAMED = {
+    "Content-Security-Policy": "frame-ancestors 'none'",
+    "X-Frame-Options": "DENY",
+  };
+  const policy = (source: string, value: string, has?: Condition[]) => ({
+    source,
+    headers: [{ key: "Content-Security-Policy", value }],
+    ...(has === undefined ? {} : { has }),
+  });
+
+  it("are sent both refusals, however their address is spelled, whatever the admin's other pages allow", async () => {
+    for (const adminFrameAncestors of [
+      undefined,
+      "'self' https://preview.example.com",
+      false,
+    ] as const) {
+      const options = { adminFrameAncestors };
+      for (const rules of [
+        nextlyUploadHeaders(options),
+        await wrappedRules({}, options),
+      ]) {
+        for (const path of [
+          ALONE,
+          "/admin/alone/acme-connect/a/b",
+          "/%61dmin/%61lone/acme-connect/allow",
+          "/admin%2Falone%2Facme-connect%2Fallow",
+        ]) {
+          expect(sentFor(rules, path), path).toEqual(UNFRAMED);
+        }
+      }
+    }
+  });
+
+  it("are the pages under the kept address alone", () => {
+    for (const path of [
+      ...ADMIN_PAGES,
+      "/admin/alone",
+      "/admin/alones/acme-connect/allow",
+      "/admin/plugins/alone/allow",
+    ]) {
+      expect(sentFor(nextlyUploadHeaders(), path), path).toEqual(REFUSED);
+    }
+    expect(sentFor(nextlyUploadHeaders(), "/alone/a/b")).toEqual({});
+  });
+
+  it.each([
+    "/:path*",
+    "/(.*)",
+    "/((?!_next|favicon.ico).*)",
+    "/admin/:path*",
+    "/admin/:section(alone|settings)/:rest*",
+    ALONE,
+  ])(
+    "keep a site's own policy whole, the refusal beside it, where its rule is %s",
+    async source => {
+      const site = "default-src 'self' https://cdn.example.com:443; img-src *";
+      const rules = await wrappedRules({
+        headers: async () => [policy(source, site)],
+      });
+      expect(sentFor(rules, ALONE)).toEqual({
+        "Content-Security-Policy": `${site}, frame-ancestors 'none'`,
+        "X-Frame-Options": "DENY",
+      });
+      // Every other page the rule matches is sent the site's policy as it is.
+      if (source !== ALONE) {
+        expect(
+          sentFor(rules, "/admin/settings")["Content-Security-Policy"]
+        ).toBe(site);
+      }
+    }
+  );
+
+  it("are refused beside a site's policy that lets its own pages frame the admin, and its X-Frame-Options", async () => {
+    const rules = await wrappedRules({
+      headers: async () => [
+        {
+          source: "/admin/:path*",
+          headers: [
+            { key: "content-security-policy", value: "frame-ancestors 'self'" },
+            { key: "x-frame-options", value: "SAMEORIGIN" },
+          ],
+        },
+      ],
+    });
+    // Two policies are both enforced, so the stricter one decides.
+    expect(sentFor(rules, ALONE)).toMatchObject({
+      "content-security-policy":
+        "frame-ancestors 'self', frame-ancestors 'none'",
+      "x-frame-options": "DENY",
+    });
+    expect(sentFor(rules, "/admin/settings")).toMatchObject({
+      "content-security-policy": "frame-ancestors 'self'",
+      "x-frame-options": "SAMEORIGIN",
+    });
+  });
+
+  it("follow the site's own rules in order and by their conditions", async () => {
+    const rules = await wrappedRules({
+      headers: async () => [
+        policy("/:path*", "default-src 'self'"),
+        policy("/admin/:path*", "default-src 'none'", [
+          { type: "header", key: "x-strict" },
+        ]),
+      ],
+    });
+    expect(sentFor(rules, ALONE)["Content-Security-Policy"]).toBe(
+      "default-src 'self', frame-ancestors 'none'"
+    );
+    expect(
+      sentFor(rules, ALONE, { "x-strict": "1" })["Content-Security-Policy"]
+    ).toBe("default-src 'none', frame-ancestors 'none'");
+  });
+
+  it("are not touched by a site's rule for other pages, which gets no copy", async () => {
+    const about = policy("/about", "default-src 'self'");
+    const rules = await wrappedRules({ headers: async () => [about] });
+    expect(sentFor(rules, ALONE)).toEqual(UNFRAMED);
+    expect(sentFor(rules, "/about")).toEqual({
+      "Content-Security-Policy": "default-src 'self'",
+    });
+  });
+
+  it("have rules Next.js accepts, the narrowed ones included", async () => {
+    const exit = vi.spyOn(process, "exit").mockImplementation(code => {
+      throw new Error(`process.exit(${String(code)})`);
+    });
+    try {
+      const rules = await wrappedRules({
+        headers: async () => [
+          policy("/((?!_next).*)", "default-src 'self'"),
+          policy("/admin/:path*", "default-src 'self'"),
+        ],
+      });
+      expect(rules.length).toBeGreaterThan(5);
+      expect(() => checkCustomRoutes(rules, "header")).not.toThrow();
     } finally {
       exit.mockRestore();
     }

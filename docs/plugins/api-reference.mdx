@@ -74,7 +74,7 @@ interface PluginContributions {
   dashboard?: DashboardContribution; // @experimental: { widgets?, suggest?, alternatives?, attention? } — see Dashboard widgets below
   admin?: {
     menu?: PluginMenuItem[]; // { label, to, icon?, order?, requiredPermission? (one, or a list: any one is enough), children? }
-    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads? }
+    pages?: PluginAdminPage[]; // { path, component, requiredPermission? (one, or a list: any one is enough), startupReads?, forbidsFraming? }
     settings?: { component: ComponentPath };
     settingsGroups?: PluginSettingsGroup[]; // @experimental: { id, label, after? }, groups of the Settings menu you host pages in
     settingsPages?: PluginSettingsPage[]; // @experimental: { group, path, label, component, icon?, order?, requiredPermission? }, at /admin/settings/<group>/<path>

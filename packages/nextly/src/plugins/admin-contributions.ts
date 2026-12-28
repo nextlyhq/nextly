@@ -370,6 +370,18 @@ export interface PluginAdminPage {
    */
   section?: PluginNavSection;
   /**
+   * @experimental Set where no other site, and no page of this one, may show
+   * the page in a frame: a page whose one button hands something over, which
+   * a page laid over it could have a person press unseen. The page is then
+   * served at `/admin/alone/<slug>/<path>` rather than under
+   * `/admin/plugins/`, the address `nextly/next` sends
+   * `frame-ancestors 'none'` and `X-Frame-Options: DENY` for.
+   *
+   * For a page under `pages` alone: one hosted in Settings that declares it
+   * stops the start, as its address carries no such headers.
+   */
+  forbidsFraming?: true;
+  /**
    * @experimental The reads of this plugin's own routes the page makes as it
    * opens, each named as the page's `usePluginRoute` names it (`path`, and
    * `mount` where the route is mounted at the root). Where this page is the
