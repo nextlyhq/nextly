@@ -69,7 +69,7 @@ describe("the word-style choices", () => {
     // long as it may grow then leaves the dialog within the screen: at
     // 768px, 358px of page, 154px of list and 216px of rows make 728px.
     const open = ruleBody(
-      ".nx-rich-text-editor:has(.nx-rich-text-editor__choices.nx-word-style-choices) .nx-rich-text-editor__page"
+      "[data-word-styles-open] ~ .nx-rich-text-editor__page"
     );
     const room =
       /--nx-rich-text-editor-page-room:\s*max\(\s*[\d.]+rem\s*,\s*calc\(\s*([\d.]+)vh\s*-\s*([\d.]+)rem\s*\)\s*\)/.exec(

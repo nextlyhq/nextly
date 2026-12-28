@@ -445,6 +445,8 @@ function FullEditorToolbar({
       aria-orientation="horizontal"
       aria-label={FORMAT_BAR_WORDS.bar}
       className="nx-rich-text-editor__toolbar"
+      // While the list is open the page, after the toolbar, gives it room.
+      data-word-styles-open={styling && session !== null ? "" : undefined}
       onKeyDown={onKeyDown}
     >
       {actions.map((action, index) => (

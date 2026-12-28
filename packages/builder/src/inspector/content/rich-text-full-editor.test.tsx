@@ -362,10 +362,22 @@ describe("the full editor", () => {
         wordStyles: ["accent"],
       });
     });
+    const toolbar = screen.getByRole("toolbar");
+    expect(toolbar.hasAttribute("data-word-styles-open")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Word style" }));
+    // Marked while the list is open, ahead of the page, which the stylesheet
+    // holds lower then so the dialog's buttons stay on screen.
+    expect(toolbar.hasAttribute("data-word-styles-open")).toBe(true);
+    const page = document.querySelector(".nx-rich-text-editor__page");
+    expect(page?.parentElement).toBe(toolbar.parentElement);
+    expect(
+      page !== null &&
+        toolbar.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^None/ }));
     expect(editor.sessions[0]?.wordStyle).toHaveBeenCalledWith(null);
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(toolbar.hasAttribute("data-word-styles-open")).toBe(false);
   });
 
   it("offers no word styles where the editor has no verb for them", async () => {

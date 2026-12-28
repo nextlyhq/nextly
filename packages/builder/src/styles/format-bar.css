@@ -427,10 +427,10 @@
  * and Cancel below it. So the page is held to the screen less the list's
  * fifth and 16rem of rows, which leaves room for a note too: at 768px,
  * 358px of page, 154px of list and 216px of rows make 728px, with Done and
- * Cancel on screen. It scrolls past that, as it always does.
+ * Cancel on screen. It scrolls past that, as it always does. The toolbar is
+ * marked while its list is open, and the page comes after it.
  */
-.nx-rich-text-editor:has(.nx-rich-text-editor__choices.nx-word-style-choices)
-  .nx-rich-text-editor__page {
+[data-word-styles-open] ~ .nx-rich-text-editor__page {
   --nx-rich-text-editor-page-room: max(6rem, calc(80vh - 16rem));
   min-height: min(50vh, var(--nx-rich-text-editor-page-room));
   max-height: var(--nx-rich-text-editor-page-room);
