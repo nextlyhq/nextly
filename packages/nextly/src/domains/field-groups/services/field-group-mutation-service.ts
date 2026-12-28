@@ -124,6 +124,7 @@ import {
   cachedCompanionReadiness,
   companionNotReadyMessage,
   resolveCompanionReadiness,
+  type CompanionReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
@@ -324,6 +325,16 @@ export interface SaveComponentDataParams {
   heldRowIds?: () => ReadonlySet<string>;
 
   /**
+   * The companions of what this write removes that its preflight found not there yet, the values
+   * still on their field groups' own tables (`pre-migration`), as
+   * {@link FieldGroupMutationService.assertLocalizedFieldGroupsWritable} answers them. That verdict
+   * is never remembered, and inside the transaction it can't be asked, so the write is handed it:
+   * a removal of such a field group is judged from its own rows, which hold every language it has.
+   * A companion named nowhere is one this write never judged, and its removal is refused.
+   */
+  preMigrationCompanions?: ReadonlySet<string>;
+
+  /**
    * The write of the part every language shares, on its own: each instance's
    * shared values and its structures are stored, and no language's text. A
    * text this write holds, or leaves out, inside a group or a repeater says
@@ -521,6 +532,8 @@ interface WriteScope {
   malformedIds?: MalformedRowIds;
   /** See {@link SaveComponentDataParams.heldRowIds}. */
   heldRowIds?: () => ReadonlySet<string>;
+  /** See {@link SaveComponentDataParams.preMigrationCompanions}. */
+  preMigrationCompanions?: ReadonlySet<string>;
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
   /** See {@link SaveComponentDataParams.givenIds}. */
@@ -777,6 +790,7 @@ function newWriteScope(
     | "exact"
     | "malformedIds"
     | "heldRowIds"
+    | "preMigrationCompanions"
     | "sharedPartAlone"
     | "givenIds"
     | "languageGoesWith"
@@ -1666,21 +1680,26 @@ export class FieldGroupMutationService extends BaseService {
    * no current definition places is reached only through stored rows, and inside the transaction
    * there is no asking. A create has no stored entity yet and so removes nothing; the warm-only
    * callers pass neither.
+   *
+   * Answers the companions of what the write removes found not there yet, their values still on
+   * their field groups' own tables: a verdict never remembered, so the caller hands it to the write
+   * in its transaction (`SaveComponentDataParams.preMigrationCompanions`). None where it removes
+   * nothing.
    */
   async assertLocalizedFieldGroupsWritable(
     params: Pick<SaveComponentDataParams, "fields" | "data" | "locale"> &
       Partial<Pick<SaveComponentDataParams, "parentId" | "parentTable">>
-  ): Promise<void> {
-    if (!this.localization) return;
+  ): Promise<ReadonlySet<string>> {
+    if (!this.localization) return new Set();
     await this.preflightLocalizedLevel(params.fields, params.data, {
       locale: params.locale,
       warmed: new Set(),
       judged: new Set(),
     });
     if (params.parentId === undefined || params.parentTable === undefined) {
-      return;
+      return new Set();
     }
-    await this.warmRemovalReadiness({
+    return this.warmRemovalReadiness({
       parentId: params.parentId,
       parentTable: params.parentTable,
       fields: params.fields,
@@ -1776,10 +1795,17 @@ export class FieldGroupMutationService extends BaseService {
    * Warming only: the caller decides what an unusable companion means, and for a type this write
    * does not touch the answer is simply "nothing to do". What matters is that the verdict exists
    * before a transaction opens, because inside one it can only be read.
+   *
+   * Answers the companion and its verdict, or nothing for a field group with no companion to be
+   * ready.
    */
-  private async resolveComponentReadiness(slug: string): Promise<void> {
+  private async resolveComponentReadiness(
+    slug: string
+  ): Promise<
+    { companionTableName: string; readiness: CompanionReadiness } | undefined
+  > {
     const meta = await this.registryService.getComponentBySlug(slug);
-    if (!meta || !storesPerLanguage(meta)) return;
+    if (!meta || !storesPerLanguage(meta)) return undefined;
     const schema = buildCompanionSchema({
       slug: meta.slug,
       tableName: meta.tableName,
@@ -1787,12 +1813,13 @@ export class FieldGroupMutationService extends BaseService {
       dialect: this.adapter.dialect,
       status: false,
     });
-    if (!schema) return;
-    await resolveCompanionReadiness(this.adapter, {
+    if (!schema) return undefined;
+    const readiness = await resolveCompanionReadiness(this.adapter, {
       companionTableName: schema.companionTableName,
       mainTableName: meta.tableName,
       localizedColumns: schema.localizedFields.map(f => f.column),
     });
+    return { companionTableName: schema.companionTableName, readiness };
   }
 
   async saveComponentDataInTransaction(
@@ -1821,6 +1848,7 @@ export class FieldGroupMutationService extends BaseService {
       exact: params.exact === true,
       malformedIds: params.malformedIds,
       heldRowIds: params.heldRowIds,
+      preMigrationCompanions: params.preMigrationCompanions,
       sharedPartAlone: params.sharedPartAlone === true,
       ...(params.givenIds === undefined ? {} : { givenIds: params.givenIds }),
       languageGoesWith: params.languageGoesWith !== false,
@@ -1853,18 +1881,27 @@ export class FieldGroupMutationService extends BaseService {
    * ({@link assertLocalizedFieldGroupsWritable}): every read here borrows a
    * connection from the pool, and taken while the caller's transaction is
    * open they would wait for the one connection it holds.
+   *
+   * Answers the companions found not there yet, their values on their field
+   * groups' own tables (`pre-migration`): see
+   * `SaveComponentDataParams.preMigrationCompanions`.
    */
   private async warmRemovalReadiness(params: {
     parentId: string;
     parentTable: string;
     fields: FieldConfig[];
     data: Record<string, unknown>;
-  }): Promise<void> {
+  }): Promise<ReadonlySet<string>> {
+    const preMigration = new Set<string>();
     const removed = await this.removedInstancesOf(params);
-    if (removed.length === 0) return;
+    if (removed.length === 0) return preMigration;
     for (const slug of await this.removedSlugsBeneath(removed)) {
-      await this.resolveComponentReadiness(slug);
+      const resolved = await this.resolveComponentReadiness(slug);
+      if (resolved?.readiness === "pre-migration") {
+        preMigration.add(resolved.companionTableName);
+      }
     }
+    return preMigration;
   }
 
   /**
@@ -4787,7 +4824,10 @@ export class FieldGroupMutationService extends BaseService {
    * transaction opens, in the caller's preflight
    * (`assertLocalizedFieldGroupsWritable`); one missing here is an unmigrated
    * companion, or a stored descendant a pre-transaction discovery did not
-   * reach — either way its translations are not passed by unjudged.
+   * reach — either way its translations are not passed by unjudged. One the
+   * preflight found not there yet, its values on the field group's own table,
+   * is handed to the write (`preMigrationCompanions`): all it holds is on the
+   * rows the removal reads, so it is judged from them.
    */
   private async translationsUnjudgedInTransaction(
     slug: string
@@ -4808,7 +4848,8 @@ export class FieldGroupMutationService extends BaseService {
     if (!schema) return false;
     return (
       cachedCompanionReadiness(this.adapter, schema.companionTableName) ===
-      undefined
+        undefined &&
+      scope.preMigrationCompanions?.has(schema.companionTableName) !== true
     );
   }
 

@@ -49,6 +49,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { forgetCompanionReadiness } from "../../i18n/runtime/companion-readiness";
 import { FieldGroupMutationService } from "../services/field-group-mutation-service";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
 
@@ -251,6 +252,7 @@ describe.each(getConfiguredTestDialects())(
   "what a removal judges, as its write takes it (%s)",
   (dialect: TestDialect) => {
     let t: TestNextly | undefined;
+    const q = (id: string) => (dialect === "mysql" ? `\`${id}\`` : `"${id}"`);
 
     afterEach(async () => {
       await t?.destroy();
@@ -332,6 +334,38 @@ describe.each(getConfiguredTestDialects())(
       expect(after.map(each => [each.id, each.heading])).toEqual([
         [before!.id, "two"],
       ]);
+    });
+
+    /**
+     * An entry holding `one`, its field group's companion then gone and its
+     * translated column on its own table, as before the companion's
+     * migration: the values a removal takes are all on that table.
+     */
+    async function beforeItsCompanion(one: Doc): Promise<string> {
+      const handle = await boot();
+      await handle.adapter.executeQuery(
+        `ALTER TABLE ${q("fg_fallnote")} ADD COLUMN ${q("heading")} text`
+      );
+      const id = await made({ one });
+      const companion = "fg_fallnote_locales";
+      await handle.adapter.executeQuery(`DROP TABLE IF EXISTS ${q(companion)}`);
+      forgetCompanionReadiness(handle.adapter, companion);
+      return id;
+    }
+
+    it("judges a removal from the field group's own table where its companion is not there yet", async () => {
+      const id = await beforeItsCompanion({ heading: "Hello", guard: "free" });
+
+      expect(await update(id, { one: null })).toBe("saved");
+      expect((await read(id)).one ?? null).toBeNull();
+    });
+
+    it("refuses such a removal by what the field group's own table holds", async () => {
+      const id = await beforeItsCompanion({ heading: "Hello", guard: "kept" });
+
+      const said = await update(id, { one: null });
+      expect(said).toContain("A kept guard may not be dropped");
+      expect(((await read(id)).one as Doc).guard).toBe("kept");
     });
   }
 );

@@ -5145,14 +5145,16 @@ export class SingleMutationService extends BaseService {
       // on the pool, with the companions of everything they take resolved beside
       // the payload's own — the write inside the transaction can only read their
       // verdicts, never settle them. A first write holds no stored document, so
-      // the discovery reads nothing there.
-      await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
-        fields: fieldConfigs,
-        data: componentFieldData,
-        locale: options.locale,
-        parentId: String(documentId),
-        parentTable: singleMeta.tableName,
-      });
+      // the discovery reads nothing there. A companion found not there yet is
+      // answered, since that verdict is never remembered: the write is handed it.
+      const preMigrationCompanions =
+        await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
+          fields: fieldConfigs,
+          data: componentFieldData,
+          locale: options.locale,
+          parentId: String(documentId),
+          parentTable: singleMeta.tableName,
+        });
 
       // The in-transaction handlers, asked once for this save: the same set
       // decides whether the documents are assembled and which handlers run,
@@ -7128,6 +7130,7 @@ export class SingleMutationService extends BaseService {
             // Single's own rows: never refused for one (`restorePolicyOf`).
             malformedIds: restorePolicyOf(options.sourceVersionNo),
             heldRowIds,
+            preMigrationCompanions,
             // The Single's write, on its transaction, so a field inside an
             // instance that reads the library judges it as the Single's own.
             // Its language and top-level payload go with it, so such a field

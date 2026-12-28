@@ -18052,6 +18052,8 @@ export class CollectionMutationService extends BaseService {
       malformedIds?: "refuse" | "keep";
       /** See `SaveComponentDataParams.heldRowIds`: a publish of a held change. */
       heldRowIds?: () => ReadonlySet<string>;
+      /** See `SaveComponentDataParams.preMigrationCompanions`: an update's preflight's answer. */
+      preMigrationCompanions?: ReadonlySet<string>;
       /** See `SaveComponentDataParams.givenIds`: a publish's writes alone. */
       givenIds?: Map<string, string>;
       manyToManyData: Record<string, string[]>;
@@ -18083,6 +18085,7 @@ export class CollectionMutationService extends BaseService {
         ...(args.sharedPartAlone ? { sharedPartAlone: true } : {}),
         malformedIds: args.malformedIds,
         heldRowIds: args.heldRowIds,
+        preMigrationCompanions: args.preMigrationCompanions,
         ...(args.givenIds === undefined ? {} : { givenIds: args.givenIds }),
         // A component instance is validated by its own pass inside the
         // field-group service, so the request has to travel with it for a
@@ -21827,14 +21830,16 @@ export class CollectionMutationService extends BaseService {
       // entry besides, so the removals the payload would make are discovered here
       // too, on the pool, with the companions of everything they take resolved
       // beside the payload's own — the write inside the transaction can only read
-      // their verdicts, never settle them.
-      await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
-        fields: fields as unknown as FieldConfig[],
-        data: componentFieldData,
-        locale: params.locale,
-        parentId: params.entryId,
-        parentTable: tableName,
-      });
+      // their verdicts, never settle them. A companion found not there yet is
+      // answered, since that verdict is never remembered: the write is handed it.
+      const preMigrationCompanions =
+        await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
+          fields: fields as unknown as FieldConfig[],
+          data: componentFieldData,
+          locale: params.locale,
+          parentId: params.entryId,
+          parentTable: tableName,
+        });
       // The version-conflict retry re-runs the closure on a version_no conflict,
       // and the promote fold inside it rebinds these payloads (and sets the
       // pending-draft document). Capture the caller's own shaped input so each
@@ -23137,6 +23142,7 @@ export class CollectionMutationService extends BaseService {
               // A version restore writes the row ids the version holds, in instances too.
               malformedIds: restorePolicyOf(params.sourceVersionNo),
               heldRowIds,
+              preMigrationCompanions,
               // A held change published in one language: a new instance keeps
               // the id the change gave it where it is free, so a language
               // published later finds its held text under it.
