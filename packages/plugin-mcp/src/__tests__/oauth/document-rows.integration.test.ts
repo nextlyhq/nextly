@@ -3,7 +3,7 @@
  * which stay, what stands without its row, and what sets it off.
  */
 import type { JobDefinition } from "@nextlyhq/plugin-sdk";
-import { eq, gte } from "@nextlyhq/plugin-sdk/db";
+import { eq } from "@nextlyhq/plugin-sdk/db";
 import { getConfiguredTestDialects } from "@nextlyhq/plugin-sdk/testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -13,7 +13,6 @@ import {
   forgetUnusedApps,
   KEEP_DAYS,
   MAX_DOCUMENTS,
-  type Place,
 } from "../../oauth/document-rows";
 import { clientKeyOf } from "../../oauth/registry";
 import { apps, connections } from "../../schema/tables";
@@ -112,8 +111,8 @@ async function unusedButLooked(install: SignInInstall): Promise<string> {
   return waiting;
 }
 
-const forget = (install: SignInInstall, deadline = soon(), from?: Place) =>
-  forgetUnusedApps(install.ctx.db, new Date(), deadline, from);
+const forget = (install: SignInInstall, deadline = soon()) =>
+  forgetUnusedApps(install.ctx.db, new Date(), deadline);
 
 /** A connection of the owner's to each of these apps, which may stand. */
 async function connectedTo(
@@ -133,12 +132,6 @@ async function connectedTo(
       createdAt: new Date(),
     }))
   );
-}
-
-/** The ids of the rows, in the order a run looks at them. */
-async function idsInOrder(install: SignInInstall): Promise<string[]> {
-  const rows = await install.ctx.db.select(apps).all();
-  return rows.map(row => row.id).sort();
 }
 
 /** Let the app's row look last fetched, connected and first met `days` ago. */
@@ -179,7 +172,7 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
       null,
       ago((KEEP_DAYS - 1) * DAY)
     );
-    expect(await forget(install)).toBeNull();
+    expect(await forget(install)).toBe(true);
     expect(await left(install)).toEqual([
       clientOf("new-refused"),
       clientOf("newer"),
@@ -272,118 +265,115 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     });
   });
 
-  it(`above ${MAX_DOCUMENTS} make room, the ones known longest first, and never one in use or just fetched`, async () => {
+  it(`are kept while they are among the ${MAX_DOCUMENTS} met last; older ones go, but none in use`, async () => {
     const install = await bootSignIn(dialect);
     await connected(install);
-    // The oldest of all, and in use.
+    // Met before all the others, and in use.
     await fetchedDaysAgo(install, 2);
-    const older = Array.from({ length: MAX_DOCUMENTS }, (_, n) => clientOf(n));
-    await known(install, older, ago(DAY));
-    await known(install, [clientOf("x"), clientOf("y")], ago(MINUTE));
+    const others = Array.from({ length: MAX_DOCUMENTS }, (_, n) => clientOf(n));
+    await known(install, others, ago(DAY));
+    expect(await forget(install)).toBe(true);
+    expect(await left(install)).toHaveLength(MAX_DOCUMENTS + 1);
 
-    // 1,003 in all: the three known longest that may go.
-    expect(await forget(install)).toBeNull();
+    await known(install, [clientOf("x"), clientOf("y")], ago(DAY));
+    expect(await forget(install)).toBe(true);
     const rest = await left(install);
-    expect(rest).toHaveLength(MAX_DOCUMENTS);
-    expect(older.filter(id => !rest.includes(id))).toEqual(older.slice(0, 3));
+    expect(rest).toHaveLength(MAX_DOCUMENTS + 1);
+    expect(rest).toContain(CLIENT_ID);
+    expect(others.filter(id => !rest.includes(id))).toEqual(others.slice(0, 2));
 
-    // Everything just fetched: over the limit for now, and nothing goes.
-    await known(install, [clientOf("z")], ago(MINUTE));
+    // Older than the newest ones, but a sign-in may be under way for each.
     await install.ctx.db
       .update(apps, { metadataFetchedAt: ago(MINUTE) })
       .where(eq(install.ctx.db.table(apps).kind, "metadata-document"));
-    // Just met, though no copy of its details is kept.
-    await known(install, [clientOf("refused")], null, ago(MINUTE));
+    await known(install, [clientOf("z")], ago(MINUTE));
     await forget(install);
     expect(await left(install)).toHaveLength(MAX_DOCUMENTS + 2);
   });
 
-  it("that are due count towards what is over the limit", async () => {
+  it("older than those met last wait an hour after they were met, also with no copy kept", async () => {
     const install = await bootSignIn(dialect);
-    const due = [clientOf("due-1"), clientOf("due-2")];
-    await known(install, due, ago((KEEP_DAYS + 1) * DAY));
-    const others = Array.from({ length: MAX_DOCUMENTS + 1 }, (_, n) =>
-      clientOf(n)
-    );
+    await known(install, [clientOf("refused")], null, ago(MINUTE));
+    const others = Array.from({ length: MAX_DOCUMENTS }, (_, n) => clientOf(n));
     await known(install, others, ago(DAY));
-    // Three over: the two that are due, and one more.
+    await forget(install);
+    expect(await left(install)).toHaveLength(MAX_DOCUMENTS + 1);
+  });
+
+  it("count among those met last with no copy kept of their details", async () => {
+    const install = await bootSignIn(dialect);
+    const others = Array.from({ length: MAX_DOCUMENTS }, (_, n) => clientOf(n));
+    await known(install, others, ago(DAY));
+    await known(install, [clientOf("refused")], null, ago(DAY));
     await forget(install);
     const rest = await left(install);
     expect(rest).toHaveLength(MAX_DOCUMENTS);
-    expect([...due, ...others].filter(id => !rest.includes(id))).toEqual([
-      ...due,
-      clientOf(0),
-    ]);
+    expect(rest).not.toContain(clientOf(0));
   });
 
-  it("that are due go first, and the others only if there are too many without them", async () => {
+  it.each([MAX_DOCUMENTS - 1, MAX_DOCUMENTS])(
+    "are none for their number while there are %i",
+    async count => {
+      const install = await bootSignIn(dialect);
+      await known(
+        install,
+        Array.from({ length: count }, (_, n) => clientOf(n)),
+        ago(DAY)
+      );
+      expect(await forget(install)).toBe(true);
+      expect(await left(install)).toHaveLength(count);
+    }
+  );
+
+  it("that are due take no place among those met last, so no other goes for them", async () => {
     const install = await bootSignIn(dialect);
-    // Known longest, and not due.
     const others = Array.from({ length: MAX_DOCUMENTS }, (_, n) => clientOf(n));
     await known(install, others, ago(DAY));
     const due = Array.from({ length: 100 }, (_, n) => clientOf(`due-${n}`));
     await known(install, due, ago((KEEP_DAYS + 1) * DAY));
-    expect(await forget(install)).toBeNull();
+    expect(await forget(install)).toBe(true);
     expect(await left(install)).toEqual([...others].sort());
   });
 
-  it("above the limit go on from where a run stopped, counted again", async () => {
+  it("are the same ones for two runs at once", async () => {
     const install = await bootSignIn(dialect);
+    const all = Array.from({ length: MAX_DOCUMENTS + 200 }, (_, n) =>
+      clientOf(n)
+    );
+    await known(install, all, ago(DAY));
+    // Neither deletes before both have read what to delete.
+    let bothRead = () => {};
+    const both = new Promise<void>(resolve => (bothRead = resolve));
+    let reading = 0;
     const { db } = install.ctx;
-    const others = Array.from({ length: MAX_DOCUMENTS + 150 }, (_, n) =>
-      clientOf(n)
-    );
-    await known(install, others, ago(DAY));
-    const ids = await idsInOrder(install);
-    const stopAtOnce = ago(MINUTE);
-
-    // Nothing is due: it stops between the two passes.
-    const between = await forget(install, stopAtOnce);
-    expect(between).toEqual({ pass: "surplus", after: "" });
-    expect(await left(install)).toHaveLength(others.length);
-    const within = await forget(install, stopAtOnce, between ?? undefined);
-    expect(within).toEqual({ pass: "surplus", after: ids[99] });
-    expect(await idsInOrder(install)).toEqual(ids.slice(100));
-
-    // 50 are over still. 30 go otherwise, and so only 20 more.
-    await db
-      .delete(apps)
-      .where(gte(db.table(apps).id, ids[others.length - 30] ?? ""));
-    expect(await forget(install, soon(), within ?? undefined)).toBeNull();
-    expect(await idsInOrder(install)).toEqual(
-      ids.slice(120, others.length - 30)
-    );
+    const remove = db.delete.bind(db);
+    vi.spyOn(db, "delete").mockImplementation(definition => ({
+      where: async condition => {
+        reading += 1;
+        if (reading === 2) bothRead();
+        await both;
+        return remove(definition).where(condition);
+      },
+    }));
+    await Promise.all([forget(install), forget(install)]);
+    expect(reading).toBeGreaterThanOrEqual(2);
+    expect(await left(install)).toEqual(all.slice(200).sort());
   });
 
-  it("above the limit are the ones known longest that nobody uses", async () => {
-    const install = await bootSignIn(dialect);
-    const others = Array.from({ length: MAX_DOCUMENTS + 60 }, (_, n) =>
-      clientOf(n)
-    );
-    await known(install, others, ago(DAY));
-    // More than a page of the oldest are in use, and one is not.
-    const [free, ...used] = others.slice(0, 121);
-    await connectedTo(install, used);
-    expect(await forget(install)).toBeNull();
-    const rest = new Set(await left(install));
-    expect(others.filter(id => !rest.has(id))).toEqual([
-      free,
-      ...others.slice(121, 180),
-    ]);
-  });
-
-  it("look past a whole page still in use, and stop at the deadline with more to do", async () => {
+  it("are reached past any number in use, a page before the deadline is asked", async () => {
     const install = await bootSignIn(dialect);
     const old = ago((KEEP_DAYS + 1) * DAY);
-    const used = Array.from({ length: 100 }, (_, n) => clientOf(`used-${n}`));
+    const used = Array.from({ length: 150 }, (_, n) => clientOf(`used-${n}`));
     await known(install, used, old);
-    await known(install, [clientOf("unused")], old);
+    await known(
+      install,
+      Array.from({ length: 120 }, (_, n) => clientOf(n)),
+      old
+    );
     await connectedTo(install, used);
-    const ids = await idsInOrder(install);
-    const stopped = await forget(install, ago(MINUTE));
-    expect(stopped).toEqual({ pass: "due", after: ids[99] });
-    expect(await left(install)).toHaveLength(101);
-    expect(await forget(install, soon(), stopped ?? undefined)).toBeNull();
+    expect(await forget(install, ago(MINUTE))).toBe(false);
+    expect(await left(install)).toHaveLength(150 + 20);
+    expect(await forget(install, ago(MINUTE))).toBe(true);
     expect(await left(install)).toEqual([...used].sort());
   });
 
@@ -438,43 +428,53 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     const deletes = beforeDelete(install, async () => {
       code = appAnswer(await allow(install, waiting)).code ?? "";
     });
-    expect(await forget(install)).toBeNull();
+    expect(await forget(install)).toBe(true);
     expect(deletes()).toBe(1);
     expect(await left(install)).toEqual([CLIENT_ID]);
+    // Written on the row itself, for a delete that began before the connection
+    // was recorded and can't see it.
+    const [app] = await install.ctx.db.select(apps).all();
+    const connectedAt = app?.lastConnectedAt?.getTime() ?? 0;
+    expect(Date.now() - connectedAt).toBeLessThan(MINUTE);
     expect((await exchange(install, code)).status).toBe(200);
   });
 
-  it("deleted while an app's pass is being made take the connection back, and the app gets no code", async () => {
+  it("deleted just before the connection is recorded take it back, and the app gets no code", async () => {
     const install = await bootSignIn(dialect);
     const waiting = await unusedButLooked(install);
-    // The run reads the row as unused, then waits to delete it until the pass
-    // is made; the sign-in goes on once the row is gone.
-    let passMade = () => {};
-    const made = new Promise<void>(resolve => (passMade = resolve));
-    let read = () => {};
-    const wasRead = new Promise<void>(resolve => (read = resolve));
+    // The run finds the row unused, then waits to delete it until a sign-in
+    // has checked the app; the sign-in goes on once the row is gone.
+    let checked = () => {};
+    const wasChecked = new Promise<void>(resolve => (checked = resolve));
+    let found = () => {};
+    const wasFound = new Promise<void>(resolve => (found = resolve));
     beforeDelete(install, async () => {
-      read();
-      await made;
+      found();
+      await wasChecked;
     });
     const run = forget(install);
-    await wasRead;
-    const { auth } = install.ctx;
+    await wasFound;
+    const { recorder } = install;
+    const record = recorder.record.bind(recorder);
+    vi.spyOn(recorder, "record").mockImplementation(async (ctx, connection) => {
+      checked();
+      await run;
+      expect(await left(install)).toEqual([]);
+      await record(ctx, connection);
+    });
     let code = "";
+    const { auth } = install.ctx;
     auth.aiAppPasses = {
       ...install.passes,
       beginConsent: async (request, input) => {
         const consent = await install.passes.beginConsent(request, input);
         if (consent.ok) code = consent.grantCode;
-        passMade();
-        await run;
         return consent;
       },
     };
     const answer = await allow(install, waiting);
     expect(codeOf(answer)).toBe("MCP_SIGN_IN_APP_UNKNOWN");
-    expect(await left(install)).toEqual([]);
-    expect(install.recorder.discarded).toHaveLength(1);
+    expect(recorder.discarded).toHaveLength(1);
     expect(code).not.toBe("");
     const pass = await install.passes.issue(code, {
       clientId: CLIENT_ID,
@@ -513,7 +513,7 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     const old = Array.from({ length: 150 }, (_, n) => clientOf(n));
     await known(install, old, ago((KEEP_DAYS + 1) * DAY));
     const deletes = beforeDelete(install, async () => {});
-    expect(await forget(install)).toBeNull();
+    expect(await forget(install)).toBe(true);
     expect(await left(install)).toEqual([]);
     expect(deletes()).toBe(2);
   });
@@ -532,43 +532,32 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     expect(await connectedAt(ago(70 * MINUTE))).toBe(0);
   });
 
-  it("are forgotten by the nightly job, and what it has no time for by the next, from where it stopped", async () => {
+  it("are forgotten by the nightly job, and what it has no time for by the next", async () => {
     const install = await bootSignIn(dialect);
     const many = Array.from({ length: 101 }, (_, n) => clientOf(n));
     await known(install, many, ago((KEEP_DAYS + 1) * DAY));
-    const run = (job: JobDefinition, input: object, deadline: Date) =>
-      job.handler(
-        input as Parameters<JobDefinition["handler"]>[0],
-        { now: new Date(), deadline } as Parameters<JobDefinition["handler"]>[1]
-      );
+    const run = (job: JobDefinition, deadline: Date) =>
+      job.handler({}, { now: new Date(), deadline } as Parameters<
+        JobDefinition["handler"]
+      >[1]);
     const job = forgetJob(() => install.ctx);
-    /** What the runs queued so far go on from. */
-    const queued = async () => {
-      const rows = await install.handle.adapter.select<{ input: unknown }>(
-        "nextly_jobs",
-        { where: { and: [{ column: "slug", op: "=", value: job.slug }] } }
-      );
-      return rows.map(({ input }) =>
-        typeof input === "string" ? (JSON.parse(input) as unknown) : input
-      );
-    };
-    const ids = await idsInOrder(install);
-    await run(job, {}, ago(MINUTE));
+    const queued = async () =>
+      (
+        await install.handle.adapter.select("nextly_jobs", {
+          where: { and: [{ column: "slug", op: "=", value: job.slug }] },
+        })
+      ).length;
+    await run(job, ago(MINUTE));
     expect(await left(install)).toHaveLength(1);
-    expect(await queued()).toEqual([{ pass: "due", after: ids[99] }]);
-
-    // One from the last id on finds nothing, wherever the rest are.
-    await run(job, { pass: "due", after: ids[100] }, soon());
-    expect(await left(install)).toHaveLength(1);
-    await run(job, { pass: "due", after: ids[99] }, soon());
+    expect(await queued()).toBe(1);
+    await run(job, ago(MINUTE));
     expect(await left(install)).toEqual([]);
-    expect(await queued()).toHaveLength(1);
+    expect(await queued()).toBe(1);
 
     // Before the plugin has started, a run fails and is tried again.
     await expect(
       run(
         forgetJob(() => null),
-        {},
         soon()
       )
     ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });

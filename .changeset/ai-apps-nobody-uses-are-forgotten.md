@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The MCP plugin forgets AI apps nobody uses (`@experimental`): the row of an app that publishes its own details goes 30 days after the site last read them, and above 1,000 such apps the ones known longest go sooner. An app someone's connection may still need stays, as does every app added by hand, and a block stands without the app's row. It runs each night as a background job and after a sign-in reads an app's details. It comes with AI app sign-in, which isn't served in this version, so nothing changes for a site.
+The MCP plugin forgets AI apps nobody uses (`@experimental`): the row of an app that publishes its own details goes 30 days after the site last read them, or sooner once 1,000 others have been met after it. An app someone's connection may still need stays, so the table can hold more than that, and so does every app added by hand. A block stands without the app's row. It runs each night as a background job and after a sign-in reads an app's details. It comes with AI app sign-in, which isn't served in this version, so nothing changes for a site.
