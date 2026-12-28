@@ -484,3 +484,144 @@ describe("a field cleared inside a kept instance, found before its transaction",
     expect(await cold.adapter.select("fg_coldtile", {})).toEqual([]);
   }, 120_000);
 });
+
+/**
+ * A list or zone update keeping every stored instance, each sending its
+ * shared repeater whose judging field is kept per language: each kept
+ * instance's drops are judged in every language it is stored in, so the
+ * update reads their translations, and reads them once for the whole list or
+ * zone, not once per instance.
+ */
+describe.each(getConfiguredTestDialects())(
+  "a list's or a zone's kept instances' translations, read together (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly | undefined;
+    const COMPANION = "fg_slidenote_locales";
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      await t?.destroy();
+      t = undefined;
+    });
+
+    /**
+     * The reads of the companion asked by parent ids (`IN`) while `write`
+     * runs: on the adapter, which a transaction's own reads are forwarded to,
+     * so a read on the pool and one on the write's transaction are each seen
+     * once.
+     */
+    async function companionReadsOf(
+      handle: TestNextly,
+      write: () => Promise<unknown>
+    ): Promise<number> {
+      let reads = 0;
+      const adapter = handle.adapter as unknown as Record<string, Method>;
+      const select = adapter.select.bind(handle.adapter);
+      vi.spyOn(adapter, "select").mockImplementation((...args: unknown[]) => {
+        if (
+          args[0] === COMPANION &&
+          JSON.stringify(args[1] ?? {}).includes('"op":"IN"')
+        ) {
+          reads++;
+        }
+        return select(...args);
+      });
+      await write();
+      return reads;
+    }
+
+    it.each(["many", "zone"])(
+      "reads the translations of every instance %s keeps in one read",
+      async (field: string) => {
+        t = await createTestNextly({
+          ...(dialect === "sqlite" ? {} : { dialect }),
+          plugins: [guardPlugin],
+          localization: { locales: ["en", "de"], defaultLocale: "en" },
+          fieldGroups: [
+            defineFieldGroup({
+              slug: "slidenote",
+              localized: true,
+              fields: [
+                text({ name: "heading" }),
+                {
+                  // Shared by every language, its guard kept per language.
+                  name: "slides",
+                  type: "repeater",
+                  fields: [
+                    pluginField({
+                      name: "guard",
+                      type: "removal-guard",
+                      localized: true,
+                    }),
+                  ],
+                } as never,
+              ],
+            }),
+          ],
+          collections: [
+            defineCollection({
+              slug: "slidepages",
+              fields: [
+                text({ name: "title" }),
+                fieldGroup({
+                  name: "many",
+                  component: "slidenote",
+                  repeatable: true,
+                }),
+                fieldGroup({
+                  name: "zone",
+                  components: ["slidenote"],
+                  repeatable: true,
+                }),
+              ],
+            }),
+          ],
+        } as never);
+        const trusted = new Nextly({ overrideAccess: true });
+        const note = (heading: string) => {
+          const instance: Doc = { heading, slides: [{ guard: "free" }] };
+          if (field === "zone") writeFieldGroupType(instance, "slidenote");
+          return instance;
+        };
+        const { item } = await trusted.create({
+          collection: "slidepages",
+          data: { title: "Home", [field]: [note("a"), note("b"), note("c")] },
+        } as never);
+        const id = String((item as Doc).id);
+        const before = (await trusted.findByID({
+          collection: "slidepages",
+          id,
+          depth: 1,
+        } as never)) as Doc;
+        const kept = before[field] as Doc[];
+        expect(kept).toHaveLength(3);
+
+        const reads = await companionReadsOf(t, () =>
+          trusted.update({
+            collection: "slidepages",
+            id,
+            data: {
+              [field]: kept.map(each => ({
+                ...each,
+                heading: `${each.heading}2`,
+              })),
+              _overwrite: true,
+            },
+          } as never)
+        );
+
+        expect(reads).toBe(1);
+        const after = (await trusted.findByID({
+          collection: "slidepages",
+          id,
+          depth: 1,
+        } as never)) as Doc;
+        expect((after[field] as Doc[]).map(each => each.heading)).toEqual([
+          "a2",
+          "b2",
+          "c2",
+        ]);
+      }
+    );
+  }
+);

@@ -160,8 +160,10 @@ import { readFieldGroupType } from "../storage/field-group-type-key";
 import {
   idsByTable,
   instancesBySlug,
+  keptIdsOf,
   listKept,
   listLeftOut,
+  storedBySlug,
   zoneKept,
   zoneLeftOut,
   type KeptInstance,
@@ -549,6 +551,20 @@ interface WriteScope {
    * field group's update rules as well as its create rules (`asUnderReplacement`).
    */
   underReplacement?: boolean;
+  /**
+   * The instances the list or zone being saved keeps, by field group: their
+   * translations are read together, once, the first time one of them is
+   * judged against the languages it is stored in (`translationsOf`).
+   */
+  keptTranslations?: Map<string, KeptTranslations>;
+}
+
+/** A list's or a zone's kept instances of one field group; see `WriteScope.keptTranslations`. */
+interface KeptTranslations {
+  /** Those not judged yet. */
+  pending: Set<string>;
+  /** Their companion rows by instance, once the first of them asked. */
+  read?: Map<string, Record<string, unknown>[]>;
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
@@ -2888,6 +2904,8 @@ export class FieldGroupMutationService extends BaseService {
       return;
     }
 
+    // Put back however the save ends; see `holdKeptTranslations`.
+    let releaseKept = () => {};
     try {
       const componentMeta =
         await this.registryService.getComponent(componentSlug);
@@ -2907,14 +2925,16 @@ export class FieldGroupMutationService extends BaseService {
       refuseRepeatedInstanceIds(instances, fieldName);
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
-      await this.refuseRemovedInstances(
-        params.write,
-        listLeftOut(existing, instances, {
-          slug: componentSlug,
-          fields: componentFields,
-          tableName,
-        }),
-        req
+      const leftOut = listLeftOut(existing, instances, {
+        slug: componentSlug,
+        fields: componentFields,
+        tableName,
+      });
+      await this.refuseRemovedInstances(params.write, leftOut, req);
+      // The instances it keeps: their translations are read together as
+      // each is judged.
+      releaseKept = holdKeptTranslations(
+        keptIdsOf(new Map([[componentMeta.slug, existing]]), leftOut)
       );
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
@@ -2994,6 +3014,8 @@ export class FieldGroupMutationService extends BaseService {
       });
     } catch (error) {
       throw await this.saveFailure(error);
+    } finally {
+      releaseKept();
     }
   }
 
@@ -3035,6 +3057,8 @@ export class FieldGroupMutationService extends BaseService {
       return;
     }
 
+    // Put back however the save ends; see `holdKeptTranslations`.
+    let releaseKept = () => {};
     try {
       // On the transaction's own connection, as in the single-instance save.
       const componentMeta = await this.registryService.getComponent(
@@ -3058,15 +3082,16 @@ export class FieldGroupMutationService extends BaseService {
       refuseRepeatedInstanceIds(instances, fieldName);
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
-      await this.refuseRemovedInstances(
-        params.write,
-        listLeftOut(existing, instances, {
-          slug: componentSlug,
-          fields: componentFields,
-          tableName,
-        }),
-        req,
-        tx
+      const leftOut = listLeftOut(existing, instances, {
+        slug: componentSlug,
+        fields: componentFields,
+        tableName,
+      });
+      await this.refuseRemovedInstances(params.write, leftOut, req, tx);
+      // The instances it keeps: their translations are read together as
+      // each is judged.
+      releaseKept = holdKeptTranslations(
+        keptIdsOf(new Map([[componentMeta.slug, existing]]), leftOut)
       );
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
@@ -3178,6 +3203,8 @@ export class FieldGroupMutationService extends BaseService {
       );
     } catch (error) {
       throw this.mappedFailure(error);
+    } finally {
+      releaseKept();
     }
   }
 
@@ -3221,6 +3248,8 @@ export class FieldGroupMutationService extends BaseService {
       return;
     }
 
+    // Put back however the save ends; see `holdKeptTranslations`.
+    let releaseKept = () => {};
     try {
       const existingByTable = new Map<string, ComponentRow[]>();
       const metaCache = new Map<string, DynamicFieldGroupRecord>();
@@ -3254,15 +3283,17 @@ export class FieldGroupMutationService extends BaseService {
       const globalExistingMap = storedById(existingByTable);
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
-      await this.refuseRemovedInstances(
-        params.write,
-        zoneLeftOut(
-          globalExistingMap,
-          metaCache,
-          instances,
-          field.repeatable !== true
-        ),
-        req
+      const leftOut = zoneLeftOut(
+        globalExistingMap,
+        metaCache,
+        instances,
+        field.repeatable !== true
+      );
+      await this.refuseRemovedInstances(params.write, leftOut, req);
+      // The instances it keeps: their translations are read together as
+      // each is judged.
+      releaseKept = holdKeptTranslations(
+        keptIdsOf(storedBySlug(metaCache, existingByTable), leftOut)
       );
 
       const incomingIds = new Set<string>();
@@ -3357,6 +3388,8 @@ export class FieldGroupMutationService extends BaseService {
       });
     } catch (error) {
       throw await this.saveFailure(error);
+    } finally {
+      releaseKept();
     }
   }
 
@@ -3401,6 +3434,8 @@ export class FieldGroupMutationService extends BaseService {
       return;
     }
 
+    // Put back however the save ends; see `holdKeptTranslations`.
+    let releaseKept = () => {};
     try {
       const existingByTable = new Map<string, ComponentRow[]>();
       const metaCache = new Map<string, DynamicFieldGroupRecord>();
@@ -3446,16 +3481,17 @@ export class FieldGroupMutationService extends BaseService {
       const globalExistingMap = storedById(existingByTable);
       // The instances the write leaves out, judged before anything is
       // written, so a refused removal stores nothing.
-      await this.refuseRemovedInstances(
-        params.write,
-        zoneLeftOut(
-          globalExistingMap,
-          metaCache,
-          instances,
-          field.repeatable !== true
-        ),
-        req,
-        tx
+      const leftOut = zoneLeftOut(
+        globalExistingMap,
+        metaCache,
+        instances,
+        field.repeatable !== true
+      );
+      await this.refuseRemovedInstances(params.write, leftOut, req, tx);
+      // The instances it keeps: their translations are read together as
+      // each is judged.
+      releaseKept = holdKeptTranslations(
+        keptIdsOf(storedBySlug(metaCache, existingByTable), leftOut)
       );
 
       const incomingIds = new Set<string>();
@@ -3581,6 +3617,8 @@ export class FieldGroupMutationService extends BaseService {
       );
     } catch (error) {
       throw this.mappedFailure(error);
+    } finally {
+      releaseKept();
     }
   }
 
@@ -4976,8 +5014,9 @@ export class FieldGroupMutationService extends BaseService {
       return new Map(ids.map(id => [id, [{ values: own(id) }]]));
     }
     const { scope, schema } = companion;
-    const byParent = await companionRowsOf(
+    const byParent = await translationsOf(
       scope,
+      slug,
       schema.companionTableName,
       ids
     );
@@ -5692,6 +5731,59 @@ async function companionRowsOf(
     }
   }
   return byParent;
+}
+
+/**
+ * The companion rows of `ids`, by instance, as {@link companionRowsOf} reads
+ * them: where every one is a kept instance of the list or zone being saved
+ * and not judged yet (`holdKeptTranslations`), read once for all of those
+ * still to be judged, and each handed its own rows once; read for `ids` alone
+ * otherwise. So a list keeping N instances reads their translations in one
+ * read, not one each.
+ */
+async function translationsOf(
+  scope: WriteScope,
+  slug: string,
+  table: string,
+  ids: readonly string[]
+): Promise<Map<string, Record<string, unknown>[]>> {
+  const kept = scope.keptTranslations?.get(slug);
+  if (
+    kept === undefined ||
+    ids.length === 0 ||
+    !ids.every(id => kept.pending.has(id))
+  ) {
+    return companionRowsOf(scope, table, ids);
+  }
+  kept.read ??= await companionRowsOf(scope, table, [...kept.pending]);
+  const read = kept.read;
+  for (const id of ids) kept.pending.delete(id);
+  return new Map(ids.map(id => [id, read.get(id) ?? []]));
+}
+
+/**
+ * Notes on the write's scope the instances a list or zone keeps, by field
+ * group (`keptIdsOf`), so their translations are read together
+ * (`translationsOf`), and returns what puts back what was noted before: a
+ * save of the same field group nested in one of them notes its own and
+ * restores these.
+ */
+function holdKeptTranslations(
+  kept: ReadonlyMap<string, readonly string[]>
+): () => void {
+  const scope = writeScope.getStore();
+  if (scope === undefined || kept.size === 0) return () => {};
+  const held = (scope.keptTranslations ??= new Map());
+  const previous = new Map(
+    [...kept.keys()].map(slug => [slug, held.get(slug)] as const)
+  );
+  for (const [slug, ids] of kept) held.set(slug, { pending: new Set(ids) });
+  return () => {
+    for (const [slug, was] of previous) {
+      if (was === undefined) held.delete(slug);
+      else held.set(slug, was);
+    }
+  };
 }
 
 /**

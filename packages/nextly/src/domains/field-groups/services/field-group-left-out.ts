@@ -232,3 +232,34 @@ export function instancesBySlug(
   }
   return bySlug;
 }
+
+/** A zone's stored rows by field group (`metaCache`), from its rows by table. */
+export function storedBySlug(
+  metaCache: ReadonlyMap<string, DynamicFieldGroupRecord>,
+  byTable: ReadonlyMap<string, readonly ComponentRow[]>
+): Map<string, readonly ComponentRow[]> {
+  return new Map(
+    [...metaCache.values()].map(
+      meta => [meta.slug, byTable.get(meta.tableName) ?? []] as const
+    )
+  );
+}
+
+/**
+ * The stored instances a list or zone keeps, by field group: each field
+ * group's stored rows (`stored`, by slug) the write does not leave out
+ * (`leftOut`). A field group keeping one instance or none is not named: one
+ * kept instance is read on its own as it is.
+ */
+export function keptIdsOf(
+  stored: ReadonlyMap<string, readonly ComponentRow[]>,
+  leftOut: readonly RemovedInstance[]
+): Map<string, string[]> {
+  const gone = new Set(leftOut.map(each => String(each.row.id)));
+  const kept = new Map<string, string[]>();
+  for (const [slug, rows] of stored) {
+    const ids = rows.map(row => String(row.id)).filter(id => !gone.has(id));
+    if (ids.length > 1) kept.set(slug, ids);
+  }
+  return kept;
+}
