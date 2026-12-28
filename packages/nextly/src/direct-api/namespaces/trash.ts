@@ -32,13 +32,7 @@ import type {
 } from "../types/shared";
 
 import type { NextlyContext } from "./context";
-import {
-  accessOptions,
-  directApiActor,
-  mergeConfig,
-  runAsCaller,
-  suppliedByCall,
-} from "./helpers";
+import { callAccess, directApiActor, runAsCaller } from "./helpers";
 
 /** What `trash.list` takes. */
 export type TrashListArgs = DirectAPIConfig & {
@@ -124,9 +118,7 @@ function callerOf(
   defaultConfig: DirectAPIConfig,
   args: DirectAPIConfig
 ): TrashCaller {
-  const access = accessOptions(
-    mergeConfig(defaultConfig, suppliedByCall(args))
-  );
+  const access = callAccess(defaultConfig, args);
   const actor = directApiActor(defaultConfig, args);
   return {
     ...(actor === undefined ? {} : { actor }),
