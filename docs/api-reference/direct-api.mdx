@@ -988,6 +988,8 @@ The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`) an
 
 A super-admin passes. An API key (`actor`) is judged by its own grants. A checked call that names no `user` is refused with `AUTH_REQUIRED`, and every refusal comes before anything is written.
 
+In a request an API key makes, a call that isn't trusted, which is the default, and names the key's owner as its `user` is made with that key, and judged by the key's grants. This holds for collections and Singles and for every namespace that checks its caller. A call for another person passes an `actor` (`authenticatedScope` with `apiKeyId` for `nextly.releases`), or is trusted where your own code decides who may do this; without either it is refused with `FORBIDDEN`. A call that names nobody is a signed-out visitor's.
+
 `nextly.webhooks` reads endpoints only: `list()` answers every endpoint on one page as `{ items, meta }`, and `get({ id })` one endpoint or `null`, each in the shape `GET /admin/api/webhooks` answers, with its `failing` mark and `switchedOff` record and never a secret. With `overrideAccess: false` each asks of its `user` `read-webhooks` or `update-webhooks`, as the REST routes do; see [Webhooks](/docs/webhooks#an-endpoint-that-keeps-failing).
 
 The full TypeScript surface is generated from [`packages/nextly/src/direct-api/namespaces/`](https://github.com/nextlyhq/nextly/tree/main/packages/nextly/src/direct-api/namespaces).

@@ -64,17 +64,32 @@ function tooLarge(limit: number, words: VisitorWords): NextlyError {
   return refusal("file", "SIZE_EXCEEDED", tooLargeMessage(limit, words));
 }
 
+/** The site's default language, or none where it can't be read. */
+async function defaultLanguageOf(
+  ctx: PluginRouteContext
+): Promise<string | undefined> {
+  try {
+    return await ctx.publicAddresses.defaultLanguage();
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * The visitor's words, in the language `?locale=` names on the upload URL,
- * as the submit route reads it: the author's saved words, then the site's,
- * then the plugin's. A URL naming none reads as English.
+ * The visitor's words, in the language `?locale=` names on the upload URL
+ * (the page's, which its form's upload address carries), as the submit
+ * route reads it: the author's saved words, then the site's, then the
+ * plugin's. A URL naming none reads in the site's default language, as a
+ * page in it is drawn.
  */
 async function visitorWordsOf(
   req: Request,
   ctx: PluginRouteContext,
   config: ResolvedFormBuilderConfig
 ): Promise<VisitorWords> {
-  const locale = new URL(req.url).searchParams.get("locale") || undefined;
+  const locale =
+    new URL(req.url).searchParams.get("locale") ||
+    (await defaultLanguageOf(ctx));
   return visitorWordsFor(locale, config.words, await savedWordsReader(ctx)());
 }
 
