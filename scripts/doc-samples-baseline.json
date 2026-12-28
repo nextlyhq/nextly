@@ -205,8 +205,12 @@
       "compiled": 6
     },
     "docs/notices/index.mdx": {
-      "samples": 4,
-      "compiled": 4
+      "samples": 1,
+      "compiled": 1
+    },
+    "docs/notices/plugins.mdx": {
+      "samples": 3,
+      "compiled": 3
     },
     "docs/page-builder/code-and-admin-settings.mdx": {
       "samples": 1,
@@ -708,7 +712,7 @@
       "reader-file @fddb2a0b3a14 error TS2307: Cannot find module './jobs/send-digest' or its corresponding type declarations.": 1
     },
     "docs/notices/index.mdx": {
-      "reader-file @fad1e5e0c182 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file @6984fea3ebc4 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/page-builder/contributed-blocks.mdx": {
       "reader-file @1a1b4221555b error TS2307: Cannot find module './blocks' or its corresponding type declarations.": 1,

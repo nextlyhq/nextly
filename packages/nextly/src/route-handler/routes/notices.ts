@@ -11,10 +11,10 @@ import type { ParsedRoute } from "./parsed-route";
  *
  *   GET  /api/notices        → getNotices
  *   GET  /api/notices/count  → getNoticeCount
- *   GET  /api/notices/kinds  → getNoticeKinds (experimental)
- *   GET    /api/notices/settings → getNoticeSettings (experimental)
- *   PATCH  /api/notices/settings → updateNoticeSetting (experimental)
- *   DELETE /api/notices/settings → resetNoticeSettings (experimental)
+ *   GET  /api/notices/kinds  → getNoticeKinds
+ *   GET    /api/notices/settings → getNoticeSettings
+ *   PATCH  /api/notices/settings → updateNoticeSetting
+ *   DELETE /api/notices/settings → resetNoticeSettings
  *   POST /api/notices/read   → markNoticesRead
  *   POST /api/notices/unread → markNoticesUnread
  *   POST /api/notices/done   → markNoticesDone
