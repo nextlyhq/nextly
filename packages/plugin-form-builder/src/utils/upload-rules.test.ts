@@ -5,6 +5,7 @@ import {
   fileMatchesAccept,
   fileIdsOf,
   safeUploadName,
+  tooLargeMessage,
   uploadLimitOf,
 } from "./upload-rules";
 
@@ -103,6 +104,30 @@ describe("safeUploadName", () => {
     const named = safeUploadName(`${"a".repeat(300)}.pdf`);
     expect(named).toHaveLength(200);
     expect(named.endsWith(".pdf")).toBe(true);
+  });
+});
+
+describe("tooLargeMessage", () => {
+  it("names the limit rounded down, never more than the field takes", () => {
+    // 4.77 MB: "4.8 MB" would promise a file the field refuses.
+    expect(tooLargeMessage(5_000_000)).toBe(
+      "This file is too large. Please choose one up to 4.7 MB."
+    );
+    expect(tooLargeMessage(1535)).toBe(
+      "This file is too large. Please choose one up to 1 KB."
+    );
+  });
+
+  it("names a limit on a unit's boundary as it is", () => {
+    expect(tooLargeMessage(4 * 1024 * 1024)).toBe(
+      "This file is too large. Please choose one up to 4 MB."
+    );
+    expect(tooLargeMessage(512 * 1024)).toBe(
+      "This file is too large. Please choose one up to 512 KB."
+    );
+    expect(tooLargeMessage(900)).toBe(
+      "This file is too large. Please choose one up to 900 bytes."
+    );
   });
 });
 

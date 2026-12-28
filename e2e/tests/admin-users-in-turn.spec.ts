@@ -7,7 +7,7 @@
  * checked of the server is that each person is sent the very same page, and
  * that nothing of either person is in it. The greeting and navigation then
  * check that the per-person answers the page draws from are not shared. Asked in turn
- * (the super-admin, a reader of posts, then the super-admin again), so an
+ * (the super-admin, a reader of tags, then the super-admin again), so an
  * answer kept from either person would show up on the other's next load.
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
@@ -29,7 +29,9 @@ test.beforeAll(async ({ browser, playwright }, testInfo) => {
     baseURL,
     storageState: await fileAccount(baseURL, testInfo),
   });
-  reader = await signInAsLimitedUser(browser, admin, baseURL, ["read-posts"]);
+  // Not a reader of posts: the fixture plugin hosts a Settings page for those,
+  // so they are offered Settings.
+  reader = await signInAsLimitedUser(browser, admin, baseURL, ["read-tags"]);
 });
 
 test.afterAll(async () => {
