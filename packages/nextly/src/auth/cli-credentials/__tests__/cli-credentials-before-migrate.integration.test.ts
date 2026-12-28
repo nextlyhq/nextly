@@ -3,8 +3,8 @@
  * brought up to this release, on every dialect.
  *
  * The table is built as a fresh site builds it, then put back in the shape
- * the release before left it: `nextly_cli_credentials` without the seven
- * columns AI-app passes added, nor the unique index on the connection. On it,
+ * an earlier release left it: `nextly_cli_credentials` without the nine
+ * columns only AI-app passes use, nor the unique index on the connection. On it,
  * through the real credential service and store, a person signs in; a
  * sign-in made before the upgrade renews and makes an agent pass; both are
  * let in at the command door; and both are listed among the person's devices
@@ -21,7 +21,13 @@
  * tests' servers reads the earlier shape itself, through an adapter of its
  * own over the same database, as a server process of its own would.
  *
- * Last, a table lacking a column outside the seven, `revoked_at`, refuses
+ * A table lacking only `ceiling` and `issued_by`, as the release that first
+ * made AI-app passes left it, answers the same: the command line works, an
+ * AI-app pass is neither made nor read, and once the columns are added a pass
+ * from before them is refused while its connection can be ended, and a new
+ * one stands.
+ *
+ * Last, a table lacking a column outside the nine, `revoked_at`, refuses
  * every statement with the `nextly migrate` error rather than reading it as
  * null, and one lacking only `scope` neither reads an AI-app pass from it
  * nor makes one, even one whose door gave no scope.
@@ -32,7 +38,15 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { getColumns } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest";
 
 import { authenticateAtCommandDoor } from "../../../api/command-door/authenticate";
 import { getDialectTables } from "../../../database/index";
@@ -59,7 +73,12 @@ import {
 } from "../service";
 import { cliCredentialStore, type CliCredentialStore } from "../store";
 
-import { CLIENT as AI_APP_CLIENT, EXCHANGE } from "./ai-app-client";
+import {
+  askedBy,
+  CLIENT as AI_APP_CLIENT,
+  EXCHANGE,
+  PLUGIN,
+} from "./ai-app-client";
 
 const SECRET = "an-integration-secret-of-plenty-of-characters";
 const PERSON = {
@@ -68,7 +87,7 @@ const PERSON = {
 };
 const AUDIENCE = "http://localhost/admin/api/mcp";
 
-/** The columns AI-app passes added, which the release before did not have. */
+/** The columns only AI-app passes use, which an earlier release did not have. */
 const ADDED_COLUMNS = [
   "connection_id",
   "allowed_by_roles",
@@ -77,7 +96,11 @@ const ADDED_COLUMNS = [
   "redirect_uri",
   "code_challenge",
   "scope",
+  "ceiling",
+  "issued_by",
 ];
+/** Those the release that first made AI-app passes did not have. */
+const LATEST_COLUMNS = ["ceiling", "issued_by"];
 /** The unique index on the connection, added with its column. */
 const ADDED_INDEX = "ncc_connection_id_unique";
 
@@ -199,21 +222,23 @@ describeEachDialect(
       expect(earlier).toContain("refresh_token_hash");
     };
 
-    /**
-     * The columns and the index added back, as `nextly migrate` adds them:
-     * each column in the type the dialect's declared table gives it.
-     */
-    const addColumnsBack = async (): Promise<void> => {
+    /** Columns added, each in the type the dialect's declared table gives it. */
+    const addColumns = async (names: readonly string[]): Promise<void> => {
       const declared = Object.values(
         getColumns(getDialectTables(dialect).nextlyCliCredentials)
       );
-      for (const name of ADDED_COLUMNS) {
+      for (const name of names) {
         const column = declared.find(candidate => candidate.name === name);
         if (column === undefined) throw new Error(`no column ${name}`);
         await current.adapter.executeQuery(
           `ALTER TABLE ${CLI_CREDENTIALS_TABLE} ADD COLUMN ${name} ${column.getSQLType()}`
         );
       }
+    };
+
+    /** The columns and the index added back, as `nextly migrate` adds them. */
+    const addColumnsBack = async (): Promise<void> => {
+      await addColumns(ADDED_COLUMNS);
       await current.adapter.executeQuery(
         `CREATE UNIQUE INDEX ${ADDED_INDEX} ON ${CLI_CREDENTIALS_TABLE} (connection_id)`
       );
@@ -255,6 +280,8 @@ describeEachDialect(
         redirect_uri: AI_APP_CLIENT.redirectUri,
         code_challenge: AI_APP_CLIENT.codeChallenge,
         scope: AI_APP_CLIENT.scope,
+        ceiling: JSON.stringify(AI_APP_CLIENT.ceiling),
+        issued_by: PLUGIN,
       };
       await storeAsWritten(
         Object.fromEntries(
@@ -341,6 +368,7 @@ describeEachDialect(
           audience: null,
           clientId: null,
           scope: null,
+          ceiling: null,
         },
       };
     };
@@ -519,6 +547,7 @@ describeEachDialect(
           appName: "An AI app",
           audience: AUDIENCE,
           ...AI_APP_CLIENT,
+          issuedBy: PLUGIN,
           sessionEpoch,
         })
       );
@@ -528,7 +557,7 @@ describeEachDialect(
         service.endAiAppConnection(
           "before-migrate-connection",
           "connection-revoked",
-          [AUDIENCE]
+          askedBy(AUDIENCE)
         )
       ).resolves.toBeUndefined();
     });
@@ -611,13 +640,14 @@ describeEachDialect(
           appName: "An AI app",
           audience: AUDIENCE,
           ...AI_APP_CLIENT,
+          issuedBy: PLUGIN,
           sessionEpoch,
         });
         if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
         const tokens = await withService.issueAiAppPass(
           consent.grantCode,
           EXCHANGE,
-          [AUDIENCE]
+          askedBy(AUDIENCE)
         );
         expect(tokens).toMatchObject({
           ok: true,
@@ -627,7 +657,7 @@ describeEachDialect(
         await withService.endAiAppConnection(
           "after-migrate-connection",
           "connection-revoked",
-          [AUDIENCE]
+          askedBy(AUDIENCE)
         );
         expect(await revocationOf(consent.credentialId)).toMatchObject({
           revokedReason: "connection-revoked",
@@ -671,12 +701,137 @@ describeEachDialect(
         await runningService.endAiAppConnection(
           "stored-elsewhere",
           "connection-revoked",
-          [AUDIENCE]
+          askedBy(AUDIENCE)
         );
 
         const revoked = await revocationOf(pass);
         expect(revoked?.revokedReason).toBe("connection-revoked");
         expect(revoked?.revokedAt).not.toBeNull();
+      });
+    });
+
+    describe("without ceiling and issued_by alone", () => {
+      let clockAt = 0;
+      let runningStore: CliCredentialStore;
+      let runningService: CliCredentialService;
+
+      beforeEach(async () => {
+        if (!(await liveColumns()).has("connection_id")) {
+          await addColumnsBack();
+        }
+        for (const column of LATEST_COLUMNS) {
+          await current.adapter.executeQuery(
+            `ALTER TABLE ${CLI_CREDENTIALS_TABLE} DROP COLUMN ${column}`
+          );
+        }
+        const earlier = await liveColumns();
+        for (const column of LATEST_COLUMNS) {
+          expect(earlier).not.toContain(column);
+        }
+        expect(earlier).toContain("scope");
+        clockAt = Date.now();
+        // A server that reads the table in this shape, and keeps running.
+        runningStore = cliCredentialStore(asAnotherServer(current.adapter), {
+          now: () => clockAt,
+        });
+        runningService = createCliCredentialService({
+          store: runningStore,
+          secret: SECRET,
+        });
+      });
+
+      afterEach(async () => {
+        const now = await liveColumns();
+        await addColumns(LATEST_COLUMNS.filter(column => !now.has(column)));
+      });
+
+      const consentTo = (connectionId: string) =>
+        runningService.beginAiAppConsent({
+          userId: PERSON.id,
+          connectionId,
+          appName: "An AI app",
+          audience: AUDIENCE,
+          ...AI_APP_CLIENT,
+          issuedBy: PLUGIN,
+          sessionEpoch,
+        });
+
+      it("signs in, makes an agent pass and lists both, and refuses an AI-app pass, naming nextly migrate", async () => {
+        const made = await runningService.signIn({
+          userId: PERSON.id,
+          machine: "laptop",
+        });
+        if (!made.ok) throw new Error(`sign-in refused: ${made.reason}`);
+        const signIn = await runningService.verify(made.accessToken, "command");
+        if (!signIn.ok) throw new Error(`not let in: ${signIn.reason}`);
+        const issued = await runningService.issueAgentPass({
+          from: signIn.credential,
+          agentName: "an agent",
+          machine: null,
+        });
+        if (!issued.ok) throw new Error(`pass refused: ${issued.reason}`);
+        const both = [made.credentialId, issued.credentialId].sort();
+        expect(
+          (await runningService.listFor(PERSON.id))
+            .map(held => held.credentialId)
+            .sort()
+        ).toEqual(both);
+
+        await refusedForMigrate(consentTo("before-ceiling"));
+        expect(await storedIds()).toEqual(both);
+      });
+
+      it("reads the columns within a minute of their adding: a pass from before them is refused and can be ended, and a new one stands", async () => {
+        const before = await aiAppPassStoredElsewhere(
+          "from-before",
+          LATEST_COLUMNS
+        );
+        expect(await runningStore.find([before])).toEqual([]);
+
+        await addColumns(LATEST_COLUMNS);
+        clockAt += 60_001;
+
+        expect(await runningStore.find([before])).toMatchObject([
+          { id: before, ceiling: null, issuedBy: null },
+        ]);
+        const token = (
+          await signAccessTokenWithExpiry(
+            { sub: PERSON.id, cid: before, aud: AUDIENCE },
+            SECRET,
+            CLI_CREDENTIAL_LIFETIMES.accessTokenSeconds,
+            tokenPurposeOf("ai-app-pass"),
+            Date.now() + CLI_CREDENTIAL_LIFETIMES.signInAbsoluteMs
+          )
+        ).token;
+        const asked = { audience: AUDIENCE, plugin: PLUGIN };
+        expect(await runningService.verifyAiAppPass(token, asked)).toEqual({
+          ok: false,
+          reason: "invalid",
+        });
+        expect(await revocationOf(before)).toMatchObject({ revokedAt: null });
+        await runningService.endAiAppConnection(
+          "from-before",
+          "connection-revoked",
+          askedBy(AUDIENCE)
+        );
+        expect(await revocationOf(before)).toMatchObject({
+          revokedReason: "connection-revoked",
+        });
+
+        const consent = await consentTo("from-after");
+        if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+        const tokens = await runningService.issueAiAppPass(
+          consent.grantCode,
+          EXCHANGE,
+          askedBy(AUDIENCE)
+        );
+        if (!tokens.ok) throw new Error(`exchange refused: ${tokens.reason}`);
+        expect(
+          await runningService.verifyAiAppPass(tokens.accessToken, asked)
+        ).toMatchObject({
+          ok: true,
+          credential: { ceiling: AI_APP_CLIENT.ceiling },
+        });
       });
     });
 
@@ -716,6 +871,7 @@ describeEachDialect(
             appName: "An AI app",
             audience: AUDIENCE,
             ...AI_APP_CLIENT,
+            issuedBy: PLUGIN,
             scope: null,
             sessionEpoch,
           })
@@ -725,7 +881,7 @@ describeEachDialect(
     });
 
     // Last: the table is left without `revoked_at`.
-    describe("without revoked_at, a column outside the seven", () => {
+    describe("without revoked_at, a column outside the nine", () => {
       let refusingStore: CliCredentialStore;
       let refusingService: CliCredentialService;
 
@@ -764,7 +920,7 @@ describeEachDialect(
           refusingService.endAiAppConnection(
             "a-connection",
             "connection-revoked",
-            [AUDIENCE]
+            askedBy(AUDIENCE)
           )
         );
         expect(await storedIds()).toEqual([signIn.id, pass.id].sort());

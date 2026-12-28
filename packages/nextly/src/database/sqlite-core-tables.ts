@@ -988,7 +988,9 @@ export function generateSqliteCoreTableStatements(): string[] {
       "client_id" TEXT,
       "redirect_uri" TEXT,
       "code_challenge" TEXT,
-      "scope" TEXT
+      "scope" TEXT,
+      "ceiling" TEXT,
+      "issued_by" TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS "ncc_user_id_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("user_id")`,

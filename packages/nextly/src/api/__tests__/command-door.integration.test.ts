@@ -38,8 +38,10 @@ import {
 } from "vitest";
 
 import {
+  askedBy,
   CLIENT as AI_APP_CLIENT,
   EXCHANGE as AI_APP_EXCHANGE,
+  PLUGIN,
 } from "../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../auth/cli-credentials/service";
 import {
@@ -186,6 +188,7 @@ for (const dialect of getConfiguredTestDialects()) {
         appName: "An AI app",
         audience: `${SITE}/admin/api/mcp`,
         ...AI_APP_CLIENT,
+        issuedBy: PLUGIN,
         // The person's epoch as it stands, as their admin session carries it.
         sessionEpoch: (await credentials.sessionEpochOf(rootId)) ?? -1,
       });
@@ -193,15 +196,15 @@ for (const dialect of getConfiguredTestDialects()) {
       const aiApp = await credentials.issueAiAppPass(
         consent.grantCode,
         AI_APP_EXCHANGE,
-        [`${SITE}/admin/api/mcp`]
+        askedBy(`${SITE}/admin/api/mcp`)
       );
       if (!aiApp.ok) throw new Error(`AI-app pass refused: ${aiApp.reason}`);
       aiAppPass = aiApp.accessToken;
       // The control for the refusals below: the AI apps' door takes it.
-      const atItsDoor = await credentials.verifyAiAppPass(
-        aiAppPass,
-        `${SITE}/admin/api/mcp`
-      );
+      const atItsDoor = await credentials.verifyAiAppPass(aiAppPass, {
+        audience: `${SITE}/admin/api/mcp`,
+        plugin: PLUGIN,
+      });
       if (!atItsDoor.ok) {
         throw new Error(`AI-app pass unverified: ${atItsDoor.reason}`);
       }

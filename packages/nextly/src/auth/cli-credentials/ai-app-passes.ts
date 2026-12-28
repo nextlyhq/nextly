@@ -8,7 +8,8 @@
  * only from the person's own signed-in admin session, on a POST that passes
  * the admin's cross-site check, for an audience the plugin registered, and
  * is then exchanged by the one-use code that consent handed out, by the
- * client it was for, with its PKCE verifier.
+ * client it was for, with its PKCE verifier. Each pass records the plugin
+ * that began it and what the person allowed, and answers to no other plugin.
  *
  * Only a plugin that declares `capabilities.auth.aiAppPasses` is given these
  * calls (`plugins/plugin-auth-provider`).
@@ -18,9 +19,11 @@
  */
 import { NextlyError } from "../../errors/nextly-error";
 
+import type { AiAppCeiling } from "./ai-app-ceiling";
 import {
   fitsByteColumn,
   type AiAppConsent,
+  type AiAppPassAsker,
   type AiAppPassTokens,
   type CliCredentialRefusal,
   type CliCredentialService,
@@ -63,6 +66,8 @@ export interface CheckedAiAppPass {
   clientId: string;
   /** What the person allowed, in the door's own words, or null. */
   scope: string | null;
+  /** What the person allowed, as `beginConsent` was given it. */
+  ceiling: AiAppCeiling;
 }
 
 /**
@@ -111,6 +116,17 @@ export interface AiAppPasses {
    * base64url characters). `scope` is what the person allowed, in the door's
    * own words, kept for it and read back by `check` and `rotate`.
    *
+   * `ceiling` is what the person allowed in core's terms, read back by
+   * `check`: the level, `read` or `draft`, and, when they named any, the only
+   * collections the app may work in, as 1 to 500 slugs, each once. Anything
+   * else in it, an unknown key included, is refused as `invalid`, so a limit
+   * core does not know is never dropped.
+   *
+   * The pass is this plugin's: no other plugin can exchange, check, renew,
+   * end or revoke it, even one that registers the same audience at a later
+   * start. A plugin whose name is longer than 255 UTF-8 bytes cannot begin
+   * one, and is refused as `invalid`.
+   *
    * Answers the one-use code the app exchanges with {@link AiAppPasses.issue}
    * within 10 minutes. A connection id that already has a pass is refused.
    */
@@ -124,6 +140,7 @@ export interface AiAppPasses {
       redirectUri: string;
       codeChallenge: string;
       scope?: string | null;
+      ceiling: AiAppCeiling;
     }
   ): Promise<AiAppPassResult<AiAppConsent>>;
   /**
@@ -144,7 +161,9 @@ export interface AiAppPasses {
    * sessions ended since the consent, and still holds every role they held
    * then. Read from the database on every call. A token for another
    * audience, or none, is refused as invalid like any other, and so is any
-   * token asked about for an audience this plugin did not register.
+   * token asked about for an audience this plugin did not register, one of a
+   * pass another plugin issued, and one of a pass that records no issuer or
+   * no ceiling: its person connects the app again.
    */
   check(
     accessToken: string,
@@ -162,8 +181,9 @@ export interface AiAppPasses {
   /**
    * End every token of a connection now, as when the person or an owner
    * revokes it: from its next call, each is refused. Only a connection whose
-   * pass is for an audience this plugin registered; any other changes
-   * nothing, as an unknown one does.
+   * pass this plugin issued, for an audience it registered; any other changes
+   * nothing, as an unknown one does. A pass that records no issuer, which is
+   * refused everywhere, is ended by the plugin that registered its audience.
    */
   end(input: { connectionId: string }): Promise<void>;
   /**
@@ -171,9 +191,9 @@ export interface AiAppPasses {
    * token, a refresh token or a one-use code of one of this site's AI-app
    * passes, end its connection as {@link AiAppPasses.end} does. Anything else
    * (an unknown value, an expired token, another kind of credential, a pass
-   * for an audience another plugin registered) changes nothing and answers
-   * the same, so the endpoint can answer 200 whatever it was given and reveal
-   * nothing.
+   * another plugin issued or whose audience it registered) changes nothing
+   * and answers the same, so the endpoint can answer 200 whatever it was
+   * given and reveal nothing.
    */
   revoke(token: string): Promise<void>;
 }
@@ -353,6 +373,11 @@ function doorAudience(path: string, origin: string): string {
 
 /** `ctx.auth.aiAppPasses` over the token service. */
 export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
+  /** This plugin as the token service judges it, with its audiences as now. */
+  const asker = (): AiAppPassAsker => ({
+    plugin: deps.plugin,
+    audiences: deps.audiences().heldBy(deps.plugin),
+  });
   return Object.freeze<AiAppPasses>({
     registerAudience(path) {
       const origin = deps.siteOrigin();
@@ -393,14 +418,16 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
         redirectUri: input.redirectUri,
         codeChallenge: input.codeChallenge,
         scope: input.scope ?? null,
+        ceiling: input.ceiling,
+        // Named by core from the boot's own record, never by the plugin.
+        issuedBy: deps.plugin,
       });
     },
 
     issue(grantCode, input) {
-      // Only a code for one of this plugin's audiences, as for `check`.
-      return deps
-        .credentials()
-        .issueAiAppPass(grantCode, input, deps.audiences().heldBy(deps.plugin));
+      // Only a code of a pass this plugin issued for one of its audiences, as
+      // for `check`.
+      return deps.credentials().issueAiAppPass(grantCode, input, asker());
     },
 
     async check(accessToken, { audience }) {
@@ -411,17 +438,19 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       }
       const verified = await deps
         .credentials()
-        .verifyAiAppPass(accessToken, audience);
+        .verifyAiAppPass(accessToken, { audience, plugin: deps.plugin });
       if (!verified.ok) return verified;
       const { credential, expiresAt } = verified;
       if (
         credential.purpose !== "ai-app-pass" ||
         credential.connectionId === null ||
         credential.audience === null ||
-        credential.clientId === null
+        credential.clientId === null ||
+        credential.ceiling === null
       ) {
         // The AI apps' door accepts no other purpose, and every AI-app pass
-        // names its connection; anything else is a fault, never a caller.
+        // accepted names its connection and ceiling; anything else is a
+        // fault, never a caller.
         throw NextlyError.internal({
           logContext: { reason: "ai-app-pass-without-connection" },
         });
@@ -437,39 +466,28 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
           expiresAt,
           clientId: credential.clientId,
           scope: credential.scope,
+          ceiling: credential.ceiling,
         },
       };
     },
 
     rotate(refreshToken, input) {
       // As `issue`: another plugin's refresh token is refused, ending nothing.
-      return deps
-        .credentials()
-        .renewAiAppPass(
-          refreshToken,
-          input,
-          deps.audiences().heldBy(deps.plugin)
-        );
+      return deps.credentials().renewAiAppPass(refreshToken, input, asker());
     },
 
     async end({ connectionId }) {
-      // Only a connection whose pass is for an audience this plugin serves:
-      // another plugin's connection changes nothing, as an unknown one does.
+      // Only a connection whose pass this plugin issued, for an audience it
+      // serves: another plugin's connection changes nothing, as an unknown one does.
       await deps
         .credentials()
-        .endAiAppConnection(
-          connectionId,
-          "connection-revoked",
-          deps.audiences().heldBy(deps.plugin)
-        );
+        .endAiAppConnection(connectionId, "connection-revoked", asker());
     },
 
     async revoke(token) {
       // As `end`: another plugin's token changes nothing and answers the
       // same, so the revocation endpoint learns nothing from it.
-      await deps
-        .credentials()
-        .revokeAiAppToken(token, deps.audiences().heldBy(deps.plugin));
+      await deps.credentials().revokeAiAppToken(token, asker());
     },
   });
 }

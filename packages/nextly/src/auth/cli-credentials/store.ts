@@ -16,7 +16,11 @@
  * @module auth/cli-credentials/store
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import type { SelectOptions } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SelectOptions,
+  WhereClause,
+  WhereCondition,
+} from "@nextlyhq/adapter-drizzle/types";
 import { getColumns, sql } from "drizzle-orm";
 
 import { getDialectTables } from "../../database/index";
@@ -29,6 +33,7 @@ import {
   type SessionStanding,
 } from "../session/session-standing";
 
+import { storedAiAppCeiling, type AiAppCeiling } from "./ai-app-ceiling";
 import {
   isCliCredentialPurpose,
   type CliCredentialDoor,
@@ -114,6 +119,18 @@ export interface CliCredentialRow {
    * on every other credential.
    */
   scope: string | null;
+  /**
+   * What the person allowed an AI-app pass: the level and the collections.
+   * Null on every other credential, and on an AI-app pass whose row holds
+   * none or one that cannot be read, which the service refuses.
+   */
+  ceiling: AiAppCeiling | null;
+  /**
+   * The plugin that began an AI-app pass, by its boot-time name: no other
+   * plugin may check, renew or end it. Null on every other credential, and
+   * on an AI-app pass whose row holds none, which the service refuses.
+   */
+  issuedBy: string | null;
 }
 
 /** A renewal's write: the replacement token's hash, at the next generation. */
@@ -175,13 +192,19 @@ export interface CliCredentialStore {
    * End every credential not ended yet that matches: one credential by its
    * id, a whole family by its sign-in's id, everything issued for an AI-app
    * connection (with `audienceIn`, only a pass consented for one of those
-   * audiences, decided in the same write), or everything a person holds.
+   * audiences, and with `issuedBy`, only a pass that plugin issued or one that
+   * names no issuer, both decided in the same write), or everything a person
+   * holds.
    */
   revoke(
     match:
       | { id: string }
       | { familyId: string }
-      | { connectionId: string; audienceIn?: readonly string[] }
+      | {
+          connectionId: string;
+          audienceIn?: readonly string[];
+          issuedBy?: string;
+        }
       | { userId: string },
     at: number,
     reason: CliCredentialRevokeReason
@@ -213,6 +236,8 @@ const COLUMNS = [
   "redirectUri",
   "codeChallenge",
   "scope",
+  "ceiling",
+  "issuedBy",
 ] as const satisfies readonly (keyof CliCredentialRow)[];
 
 /** One of the table's columns, by the name the store reads it under. */
@@ -222,9 +247,9 @@ type CliCredentialColumn = (typeof COLUMNS)[number];
 type RawRow = Partial<Record<CliCredentialColumn, unknown>>;
 
 /**
- * The only columns the table may lack: the seven AI-app passes added, which
- * a database `nextly migrate` has not yet brought up to this release does
- * not have. Any other column missing refuses every statement, naming
+ * The only columns the table may lack: the nine only an AI-app pass uses,
+ * which a database `nextly migrate` has not yet brought up to this release
+ * may not have. Any other column missing refuses every statement, naming
  * `nextly migrate` ({@link notMigratedFor}), since reading it as null could
  * let a credential through: a missing `revoked_at` would read as "not
  * revoked", a missing `idle_ends_at` as "no idle end".
@@ -242,6 +267,9 @@ type RawRow = Partial<Record<CliCredentialColumn, unknown>>;
  *   cannot refuse it: an AI-app pass is neither made nor read on a table
  *   lacking any listed column instead ({@link listedColumnsNeededBy}), and
  *   is never read as one whose door gave no scope.
+ * - `ceiling` and `issuedBy`: null and unused on a CLI sign-in and an agent
+ *   pass; the service refuses an AI-app pass without either. The row itself
+ *   is still read, so its connection stays taken and can still be ended.
  */
 const OPTIONAL_COLUMNS: readonly CliCredentialColumn[] = [
   "connectionId",
@@ -251,6 +279,8 @@ const OPTIONAL_COLUMNS: readonly CliCredentialColumn[] = [
   "redirectUri",
   "codeChallenge",
   "scope",
+  "ceiling",
+  "issuedBy",
 ];
 
 /** The columns no statement runs without, derived from the optional ones. */
@@ -389,8 +419,23 @@ type RevokeMatch = Parameters<CliCredentialStore["revoke"]>[0];
 
 /** One condition of a revocation's match, on one of the store's columns. */
 type RevokeCondition =
-  | { column: CliCredentialColumn; op: "="; value: string }
+  | {
+      column: CliCredentialColumn;
+      op: "=";
+      value: string;
+      /** Whether a row holding nothing in the column matches too. */
+      orNull?: true;
+    }
   | { column: CliCredentialColumn; op: "IN"; value: string[] };
+
+/** A condition of a revocation's match, as the adapter takes it. */
+function whereOf(condition: RevokeCondition): WhereCondition | WhereClause {
+  const { column, op, value } = condition;
+  const matches = { column, op, value };
+  return condition.op === "=" && condition.orNull === true
+    ? { or: [matches, { column, op: "IS NULL" }] }
+    : matches;
+}
 
 /**
  * The conditions a revocation's match filters on, beside the row not being
@@ -415,6 +460,19 @@ function revokeMatching(match: RevokeMatch): RevokeCondition[] {
             column: "audience" as const,
             op: "IN" as const,
             value: [...match.audienceIn],
+          },
+        ]),
+    // And only a pass that plugin issued, since another plugin may hold the
+    // audience at a later start, or one that names no issuer: that one is
+    // refused everywhere already, so ending it takes nothing from any plugin.
+    ...(match.issuedBy === undefined
+      ? []
+      : [
+          {
+            column: "issuedBy" as const,
+            op: "=" as const,
+            value: match.issuedBy,
+            orNull: true as const,
           },
         ]),
   ];
@@ -479,8 +537,9 @@ function text(value: unknown): string | null {
 
 /**
  * A column kept as bytes on MySQL, so it compares exactly there (the
- * connection id and the audience): MySQL hands it back as bytes, the other
- * dialects as text. Both read as the same text, decoded as UTF-8.
+ * connection id, the audience and the issuing plugin): MySQL hands it back as
+ * bytes, the other dialects as text. Both read as the same text, decoded as
+ * UTF-8.
  */
 function exactText(value: unknown): string | null {
   if (typeof value === "string") return value;
@@ -594,15 +653,18 @@ function rowFrom(
     redirectUri,
     codeChallenge,
     scope: text(raw.scope),
+    ceiling: storedAiAppCeiling(raw.ceiling),
+    issuedBy: exactText(raw.issuedBy),
   };
 }
 
-/** A row as it is written: the roles as their JSON text. */
+/** A row as it is written: the roles and the ceiling as their JSON text. */
 function writtenRow(row: CliCredentialRow): Record<string, unknown> {
   return {
     ...row,
     allowedByRoles:
       row.allowedByRoles === null ? null : JSON.stringify(row.allowedByRoles),
+    ceiling: row.ceiling === null ? null : JSON.stringify(row.ceiling),
   };
 }
 
@@ -816,15 +878,21 @@ export function cliCredentialStore(
       if ("connectionId" in match && match.audienceIn?.length === 0) return;
       const matching = revokeMatching(match);
       const filtered = matching.map(condition => condition.column);
-      // A table without a column the match filters on, such as the
-      // connection on a database not yet migrated, holds no row it matches.
+      // On a table without a column the match filters on, such as the
+      // connection on a database not yet migrated, nothing is ended: no
+      // AI-app pass is read from it either, so every one is refused there.
       // Read as the table is now, not as kept: a server running when
       // `nextly migrate` adds the column must still end what it matches.
       if (lacksAny(await liveColumns(filtered), filtered)) return;
       await adapter.updateCount(
         CLI_CREDENTIALS_TABLE,
         { revokedAt: at, revokedReason: reason },
-        { and: [...matching, { column: "revokedAt", op: "IS NULL" }] }
+        {
+          and: [
+            ...matching.map(whereOf),
+            { column: "revokedAt", op: "IS NULL" },
+          ],
+        }
       );
     },
   };

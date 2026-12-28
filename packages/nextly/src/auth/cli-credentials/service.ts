@@ -29,6 +29,9 @@
  *   after the consent. A code or refresh token presented again ends every
  *   credential of the connection. The pass also records the roles the person
  *   held when they consented, and stands only while they hold every one.
+ *   It records what the person allowed (its ceiling) and the plugin that
+ *   began it: a pass without either is refused, and only that plugin may
+ *   exchange, check, renew or end it.
  *
  * Nothing here decides what the caller may do: the door that verifies a
  * token resolves its person and runs every check as that person.
@@ -40,10 +43,12 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { decodeProtectedHeader } from "jose";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { getNextlyLogger } from "../../observability/logger";
 import { isUniqueViolation } from "../../shared/lib/unique-violation";
 import { signAccessTokenWithExpiry } from "../jwt/sign";
 import { verifyToken } from "../jwt/verify";
 
+import { aiAppCeilingFrom, type AiAppCeiling } from "./ai-app-ceiling";
 import {
   CLI_CREDENTIAL_LIFETIMES,
   doorOf,
@@ -149,6 +154,20 @@ export interface VerifiedCliCredential {
   clientId: string | null;
   /** What the person allowed an AI-app pass, in its door's words; or null. */
   scope: string | null;
+  /** What the person allowed an AI-app pass, in core's terms; null otherwise. */
+  ceiling: AiAppCeiling | null;
+}
+
+/**
+ * The plugin asking about an AI-app pass: its boot-time name, and the
+ * audiences it registered at this boot. A pass answers to it only when the
+ * plugin issued it and holds its audience: the name alone would let a plugin
+ * act on a pass for a door it no longer serves, and the audience alone would
+ * hand a pass to whichever plugin registers that address next.
+ */
+export interface AiAppPassAsker {
+  plugin: string;
+  audiences: readonly string[];
 }
 
 /** One credential a person holds, as the list of their devices shows it. */
@@ -219,11 +238,12 @@ export interface CliCredentialService {
   /**
    * Accept an AI-app pass's access token at the AI apps' door that serves
    * `audience`: `verify` at that door, and the token must have been signed
-   * for that audience. Answers when the token expires too.
+   * for that audience, for a pass `plugin` issued. Answers when the token
+   * expires too.
    */
   verifyAiAppPass(
     accessToken: string,
-    audience: string
+    asked: { audience: string; plugin: string }
   ): Promise<
     CliCredentialResult<{ credential: VerifiedCliCredential; expiresAt: Date }>
   >;
@@ -284,6 +304,16 @@ export interface CliCredentialService {
     /** What the person allowed, in the door's own words, at most 1024 characters. */
     scope: string | null;
     /**
+     * What the person allowed, in core's terms. Judged and put in canonical
+     * form here, and refused as `invalid` when it is not a ceiling.
+     */
+    ceiling: AiAppCeiling;
+    /**
+     * The plugin beginning the pass, by its boot-time name, at most 255 UTF-8
+     * bytes: the only one the pass answers to afterwards.
+     */
+    issuedBy: string;
+    /**
      * The session epoch the person's admin session was signed at, read from
      * its verified token. Required, so no caller can found a pass on a
      * session without it: a session cut off on another instance is still
@@ -302,10 +332,10 @@ export interface CliCredentialService {
     grantCode: string,
     binding: { codeVerifier: string; clientId: string; redirectUri: string },
     /**
-     * The audiences the calling plugin registered: a code for a pass of any
-     * other audience is refused as unknown, and ends nothing.
+     * The calling plugin: a code for a pass it did not issue, or of an
+     * audience it did not register, is refused as unknown, and ends nothing.
      */
-    audiences: readonly string[]
+    asker: AiAppPassAsker
   ): Promise<CliCredentialResult<AiAppPassTokens>>;
   /**
    * Replace an AI-app pass's refresh token and issue a new access token, for
@@ -316,27 +346,29 @@ export interface CliCredentialService {
     refreshToken: string,
     binding: { clientId: string },
     /** As for {@link CliCredentialService.issueAiAppPass}. */
-    audiences: readonly string[]
+    asker: AiAppPassAsker
   ): Promise<CliCredentialResult<AiAppPassTokens>>;
   /**
    * End every credential issued for an AI-app connection now, recording
-   * `reason`: from its next call, each is refused. Only a pass consented for
-   * one of `audiences`, the ones the calling plugin registered: another
-   * plugin's connection changes nothing.
+   * `reason`: from its next call, each is refused. Only a pass the calling
+   * plugin issued, consented for an audience it registered: another plugin's
+   * connection changes nothing. A pass that names no issuer, which no plugin
+   * can use, is ended for the plugin that holds its audience.
    */
   endAiAppConnection(
     connectionId: string,
     reason: CliCredentialRevokeReason,
-    audiences: readonly string[]
+    asker: AiAppPassAsker
   ): Promise<void>;
   /**
    * End the connection of an AI-app pass by one of its own tokens: an access
    * token, a refresh token or its one-use code, one this site issued for a
-   * pass consented for one of `audiences`. Any other value, an expired token,
-   * one of another purpose or a pass for another audience changes nothing and
-   * answers the same, so a caller learns nothing from it.
+   * pass {@link CliCredentialService.endAiAppConnection} would end for the
+   * calling plugin. Any other value, an expired token, one of another purpose
+   * or another plugin's pass changes nothing and answers the same, so a caller
+   * learns nothing from it.
    */
-  revokeAiAppToken(token: string, audiences: readonly string[]): Promise<void>;
+  revokeAiAppToken(token: string, asker: AiAppPassAsker): Promise<void>;
   /** End every credential a person holds, sign-ins and passes alike. */
   revokeAllFor(
     userId: string,
@@ -434,24 +466,44 @@ async function readAccessToken(
 }
 
 /**
- * Why an access token is refused for the audience a door serves, or null
- * when it is the one: an AI-app pass is accepted only by a door that names
- * the audience its pass was consented for, signed into the token's `aud`
- * and kept on its row. A token with no audience, another audience, or
- * asked about with none is refused as invalid, saying nothing more. Every
- * other purpose has no audience and is not asked.
+ * Why an AI-app pass is refused to `plugin`, or null when it answers to it:
+ * only to the plugin that issued it, by the name on its row, and only a pass
+ * that records what its person allowed. A row naming no issuer answers to
+ * nobody, and one with no ceiling says nothing of what the app may do, so
+ * neither is guessed at. Refused as invalid, ending nothing: another plugin
+ * must not be able to end a pass by asking about it.
  */
-function audienceRefusal(
+function issuerRefusal(
+  row: CliCredentialRow,
+  plugin: string
+): CliCredentialRefusal | null {
+  return row.issuedBy !== null &&
+    row.issuedBy === plugin &&
+    row.ceiling !== null
+    ? null
+    : "invalid";
+}
+
+/**
+ * Why an access token is refused to the door asking about it, or null when it
+ * is the one: an AI-app pass is accepted only by a door that names the
+ * audience its pass was consented for, signed into the token's `aud` and kept
+ * on its row, and only for the plugin that issued it ({@link issuerRefusal}).
+ * A token with no audience, another audience, or asked about with none is
+ * refused as invalid, saying nothing more. Every other purpose has no
+ * audience and is not asked.
+ */
+function doorRefusal(
   row: CliCredentialRow,
   claims: AccessClaims,
-  audience: string | undefined
+  asked: { audience: string; plugin: string } | undefined
 ): CliCredentialRefusal | null {
   if (row.purpose !== "ai-app-pass") return null;
-  return audience !== undefined &&
+  return asked !== undefined &&
     typeof claims.aud === "string" &&
-    claims.aud === audience &&
-    row.audience === audience
-    ? null
+    claims.aud === asked.audience &&
+    row.audience === asked.audience
+    ? issuerRefusal(row, asked.plugin)
     : "invalid";
 }
 
@@ -506,6 +558,7 @@ export function verifiedOf(row: CliCredentialRow): VerifiedCliCredential {
     audience: row.audience,
     clientId: row.clientId,
     scope: row.scope,
+    ceiling: row.ceiling,
   };
 }
 
@@ -521,6 +574,22 @@ function familyOf(
     ? { connectionId: row.connectionId }
     : { familyId: row.familyId };
 }
+
+/**
+ * What a credential that is no AI-app pass stores in the columns only a pass
+ * uses: nothing.
+ */
+const WITHOUT_AI_APP = {
+  connectionId: null,
+  allowedByRoles: null,
+  audience: null,
+  clientId: null,
+  redirectUri: null,
+  codeChallenge: null,
+  scope: null,
+  ceiling: null,
+  issuedBy: null,
+} as const satisfies Partial<CliCredentialRow>;
 
 /** The longest connection id an AI-app door may give, as the column holds it. */
 const CONNECTION_ID_MAX = 64;
@@ -540,6 +609,9 @@ const REDIRECT_URI_MAX = 2048;
 /** The longest scope an AI-app pass may keep, as its column holds it. */
 const SCOPE_MAX = 1024;
 
+/** The longest plugin name an AI-app pass records, as its column holds it. */
+const ISSUED_BY_MAX = 255;
+
 /** A PKCE S256 challenge: the base64url SHA-256 of a verifier, 43 characters. */
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 
@@ -552,10 +624,11 @@ function isBoundedText(value: unknown, max: number): value is string {
 }
 
 /**
- * A value for a column kept as bytes on MySQL (the connection id and the
- * audience): a string of 1 to `max` UTF-8 bytes. MySQL's `varbinary` counts
- * bytes where the other dialects count characters, so the limit counts bytes
- * on every database, and a value accepted on one is accepted on all.
+ * A value for a column kept as bytes on MySQL (the connection id, the audience
+ * and the issuing plugin): a string of 1 to `max` UTF-8 bytes. MySQL's
+ * `varbinary` counts bytes where the other dialects count characters, so the
+ * limit counts bytes on every database, and a value accepted on one is
+ * accepted on all.
  */
 export function fitsByteColumn(value: unknown, max: number): value is string {
   return (
@@ -774,13 +847,13 @@ export function createCliCredentialService(
 
   /**
    * Accept an access token at a door, and for an AI-app pass at the audience
-   * it serves: a token of a purpose the door takes, signed by this site,
-   * whose credential and sign-in or connection still stand.
+   * it serves, asked by the plugin serving it: a token of a purpose the door
+   * takes, signed by this site, whose credential and sign-in or connection still stand.
    */
   async function verifyAt(
     accessToken: string,
     door: CliCredentialDoor,
-    audience: string | undefined
+    asked: { audience: string; plugin: string } | undefined
   ): Promise<
     CliCredentialResult<{ credential: VerifiedCliCredential; expiresAt: Date }>
   > {
@@ -790,7 +863,7 @@ export function createCliCredentialService(
     if (!row) return refused("invalid");
     const refusal =
       rowRefusal(row, claims, door, Date.now()) ??
-      audienceRefusal(row, claims, audience) ??
+      doorRefusal(row, claims, asked) ??
       (await familyRefusal(row)) ??
       (await accountRefusal(row)) ??
       (await roleRefusal(row));
@@ -830,6 +903,30 @@ export function createCliCredentialService(
   }
 
   /**
+   * End a connection for the plugin asking: only a pass it issued, or one
+   * naming no issuer, for an audience it registered.
+   */
+  async function endConnectionFor(
+    asker: AiAppPassAsker,
+    connectionId: string,
+    reason: CliCredentialRevokeReason
+  ): Promise<void> {
+    // A plugin that registered no audience holds no connection.
+    if (asker.audiences.length === 0) return;
+    // In the one write: a row for another audience, or issued by another
+    // plugin, is never matched, so there is no read to race.
+    await store.revoke(
+      {
+        connectionId,
+        audienceIn: asker.audiences,
+        issuedBy: asker.plugin,
+      },
+      Date.now(),
+      reason
+    );
+  }
+
+  /**
    * Exchange an AI-app pass's one-use code (`grant`, generation 0) or renew
    * it with its refresh token (`refresh`, a later generation). Each takes only
    * its own: a code is not a refresh token, nor the other way round. Either
@@ -843,7 +940,7 @@ export function createCliCredentialService(
       clientId?: unknown;
       redirectUri?: unknown;
     },
-    audiences: readonly string[]
+    asker: AiAppPassAsker
   ): Promise<CliCredentialResult<AiAppPassTokens>> {
     const parsed =
       typeof token === "string"
@@ -859,13 +956,16 @@ export function createCliCredentialService(
     ) {
       return refused("invalid");
     }
-    // Only for a pass of an audience the calling plugin registered, checked
-    // before anything that ends a connection: another plugin holding this
-    // code or token is answered as for an unknown one, so it can neither
-    // use another door's pass nor end it by presenting it wrongly.
-    if (row.audience === null || !audiences.includes(row.audience)) {
+    // Only for a pass the calling plugin issued, of an audience it
+    // registered, checked before anything that ends a connection: another
+    // plugin holding this code or token is answered as for an unknown one, so
+    // it can neither use another door's pass nor end it by presenting it
+    // wrongly.
+    if (row.audience === null || !asker.audiences.includes(row.audience)) {
       return refused("invalid");
     }
+    const issuer = issuerRefusal(row, asker.plugin);
+    if (issuer) return refused(issuer);
     if (!holdsHashOf(row, token)) return refuseStaleToken(row, parsed);
     if ((parsed.generation === 0) !== (phase === "grant")) {
       return refused("invalid");
@@ -935,13 +1035,7 @@ export function createCliCredentialService(
         ),
         revokedAt: null,
         revokedReason: null,
-        connectionId: null,
-        allowedByRoles: null,
-        audience: null,
-        clientId: null,
-        redirectUri: null,
-        codeChallenge: null,
-        scope: null,
+        ...WITHOUT_AI_APP,
       };
       await store.insert(row);
       const access = await accessTokenFor(row);
@@ -1015,13 +1109,7 @@ export function createCliCredentialService(
         ),
         revokedAt: null,
         revokedReason: null,
-        connectionId: null,
-        allowedByRoles: null,
-        audience: null,
-        clientId: null,
-        redirectUri: null,
-        codeChallenge: null,
-        scope: null,
+        ...WITHOUT_AI_APP,
       };
       await store.insert(row);
       const access = await accessTokenFor(row);
@@ -1040,8 +1128,8 @@ export function createCliCredentialService(
         : verified;
     },
 
-    verifyAiAppPass(accessToken, audience) {
-      return verifyAt(accessToken, "ai-app", audience);
+    verifyAiAppPass(accessToken, asked) {
+      return verifyAt(accessToken, "ai-app", asked);
     },
 
     async listFor(userId) {
@@ -1147,9 +1235,23 @@ export function createCliCredentialService(
       redirectUri,
       codeChallenge,
       scope,
+      ceiling,
+      issuedBy,
       sessionEpoch,
     }) {
+      if (!fitsByteColumn(issuedBy, ISSUED_BY_MAX)) {
+        // Refused like any other consent, so the app learns nothing; the log
+        // tells the site's owner why this plugin can never connect one.
+        getNextlyLogger().warn({
+          kind: "ai-app-plugin-name-too-long",
+          message: `An AI app cannot be connected through a plugin whose name is longer than ${ISSUED_BY_MAX} bytes.`,
+          plugin: issuedBy,
+        });
+        return refused("invalid");
+      }
+      const allowed = aiAppCeilingFrom(ceiling);
       if (
+        allowed === null ||
         !consentFitsColumns({
           connectionId,
           audience,
@@ -1211,6 +1313,8 @@ export function createCliCredentialService(
         redirectUri,
         codeChallenge,
         scope,
+        ceiling: allowed,
+        issuedBy,
       };
       try {
         await store.insert(row);
@@ -1230,43 +1334,24 @@ export function createCliCredentialService(
       };
     },
 
-    async issueAiAppPass(grantCode, binding, audiences) {
-      return renewAiApp(grantCode, "grant", binding, audiences);
+    async issueAiAppPass(grantCode, binding, asker) {
+      return renewAiApp(grantCode, "grant", binding, asker);
     },
 
-    async renewAiAppPass(refreshToken, binding, audiences) {
-      return renewAiApp(refreshToken, "refresh", binding, audiences);
+    async renewAiAppPass(refreshToken, binding, asker) {
+      return renewAiApp(refreshToken, "refresh", binding, asker);
     },
 
-    async endAiAppConnection(connectionId, reason, audiences) {
+    async endAiAppConnection(connectionId, reason, asker) {
       if (typeof connectionId !== "string" || connectionId === "") return;
-      // A plugin that registered no audience holds no connection.
-      if (audiences.length === 0) return;
-      // In the one write: a row for another audience is never matched, so
-      // there is no read to race.
-      await store.revoke(
-        { connectionId, audienceIn: audiences },
-        Date.now(),
-        reason
-      );
+      await endConnectionFor(asker, connectionId, reason);
     },
 
-    async revokeAiAppToken(token, audiences) {
+    async revokeAiAppToken(token, asker) {
       if (typeof token !== "string") return;
       const pass = await passOfOwnToken(token);
-      if (
-        pass === null ||
-        pass.connectionId === null ||
-        pass.audience === null ||
-        !audiences.includes(pass.audience)
-      ) {
-        return;
-      }
-      await store.revoke(
-        { connectionId: pass.connectionId, audienceIn: audiences },
-        Date.now(),
-        "connection-revoked"
-      );
+      if (pass === null || pass.connectionId === null) return;
+      await endConnectionFor(asker, pass.connectionId, "connection-revoked");
     },
   };
 }
