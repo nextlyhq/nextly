@@ -213,9 +213,11 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     const { code } = appAnswer(await allow(install, await begin(install)));
     await fetchedDaysAgo(install, 80);
     /** Whether the app stays with its one connection changed so. */
-    const stays = async (
-      change: Partial<Record<"createdAt" | "endsAt" | "endedAt", Date | null>>
-    ) => {
+    const stays = async (change: {
+      createdAt?: Date;
+      endsAt?: Date | null;
+      endedAt?: Date;
+    }) => {
       await db
         .update(connections, change)
         .where(eq(row.clientKey, clientKeyOf(CLIENT_ID)));

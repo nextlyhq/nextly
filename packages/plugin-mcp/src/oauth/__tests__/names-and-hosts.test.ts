@@ -228,6 +228,7 @@ describe("what consent leads with", () => {
       name: "Gemini CLI",
       host: null,
       redirectUris: ["http://127.0.0.1:7777/oauth/callback"],
+      detailsHash: null,
     };
     expect(
       consentFacts(byHand, "http://127.0.0.1:40000/oauth/callback")
