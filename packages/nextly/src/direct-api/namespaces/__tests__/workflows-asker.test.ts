@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 import {
+  apiKeyScope,
   apiKeyScopeFrom,
   narrowScope,
 } from "../../../auth/authenticated-scope";
@@ -77,9 +78,24 @@ describe("the key a workflow call is recorded under", () => {
     expect(seen.keyIds).toEqual(["key-2"]);
   });
 
-  it("is not guessed for a call that passes a key without its id", async () => {
+  it("is the one a passed key's own scope names, for a call that gives no id", async () => {
     await inRequest(() =>
       workflows.list({ user: { id: "owner" }, actor: anotherKey })
+    );
+    expect(seen.keyIds).toEqual(["key-2"]);
+  });
+
+  it("is the instance's own key, for an instance made for one", async () => {
+    const forKey = createWorkflowsNamespace({
+      defaultConfig: { user: { id: "owner" }, actor: anotherKey },
+    } as unknown as NextlyContext);
+    await forKey.list();
+    expect(seen.keyIds).toEqual(["key-2"]);
+  });
+
+  it("is not guessed for a call that passes a scope built by hand without its id", async () => {
+    await inRequest(() =>
+      workflows.list({ user: { id: "owner" }, actor: apiKeyScope(grants) })
     );
     expect(seen.keyIds).toEqual([undefined]);
   });

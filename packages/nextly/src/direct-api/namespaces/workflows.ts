@@ -15,6 +15,7 @@
  */
 import type { PaginationMeta } from "../../api/response-shapes";
 import type { NamedRefusal } from "../../api/workflows";
+import { keyOfScope } from "../../auth/authenticated-scope";
 import type { WorkflowFallback } from "../../domains/workflows/registry";
 import type {
   DocumentReview,
@@ -27,6 +28,7 @@ import type {
 } from "../../domains/workflows/steps";
 import type {
   WorkflowCandidateSummary,
+  WorkflowDefinition,
   WorkflowSettingsChange,
   WorkflowSettingsView,
   WorkflowSummary,
@@ -45,7 +47,10 @@ import {
 
 /** Who a call is made for, beyond the Direct API's own options. */
 export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
-  /** The API key a checked call is made for, by its id, where it is made for one. */
+  /**
+   * The API key a checked call is made for, by its id, where it is made for one. A scope
+   * authentication made for a key already says which key it is; one built by hand needs this.
+   */
   apiKeyId?: string;
 }
 
@@ -53,6 +58,9 @@ export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
 export type WorkflowDocumentRef =
   | { collection: string; id: string }
   | { single: string };
+
+/** A collection or a Single, as a call names it. */
+export type WorkflowEntityRef = { collection: string } | { single: string };
 
 /** A part as the caller saw it: its review-state revision and the document's version. */
 export interface WorkflowSeenPart {
@@ -66,6 +74,14 @@ export interface WorkflowsNamespace {
   reviewState(
     args: WorkflowCallArgs & { document: WorkflowDocumentRef }
   ): Promise<DocumentReview>;
+  /**
+   * The stages and steps of the workflow attached to a collection or Single, as its code defines
+   * them; `workflow` is null where none is attached. A checked call for a caller who may not read
+   * the collection or Single is answered not found, as one naming none that exists is.
+   */
+  definitionOf(
+    args: WorkflowCallArgs & WorkflowEntityRef
+  ): Promise<{ workflow: WorkflowDefinition | null }>;
   /** Take one step on one document, as the caller saw its parts. */
   takeStep(
     args: WorkflowCallArgs & {
@@ -211,15 +227,19 @@ export function createWorkflowsNamespace(
     // The trimmed caller answers the permission checks; the read checks are asked as the user the
     // call names, whole, as `nextly.find` and `nextly.versions` read for it, so a read hook deciding
     // on a claim, a name or an email gives one answer through every door.
+    const access = accessOptions(mergeConfig(defaultConfig, args));
     const asker =
       auth === null
         ? null
         : await operations.workflowAskerOf(
             auth,
             // Where the request's own key decides, the asker is that key,
-            // whatever id the call gives.
-            requestsKeyIdFor(defaultConfig, args) ?? args.apiKeyId,
-            accessOptions(mergeConfig(defaultConfig, args)).user
+            // whatever id the call gives. A scope authentication made for a
+            // key, as an instance made for that key holds, names it itself.
+            requestsKeyIdFor(defaultConfig, args) ??
+              args.apiKeyId ??
+              keyOfScope(access.authenticatedScope)?.keyId,
+            access.user
           );
     return { operations: operations.workflowOperations, asker };
   }
@@ -229,6 +249,15 @@ export function createWorkflowsNamespace(
       runAsCaller(defaultConfig, args, async a => {
         const { operations, asker } = await prepared(a);
         return operations.reviewState(asker, a.document);
+      }),
+    definitionOf: args =>
+      runAsCaller(defaultConfig, args, async a => {
+        const { operations, asker } = await prepared(a);
+        // Each name the call gives, so one giving both is refused as a request giving both is.
+        return operations.definitionOf(asker, {
+          ...("collection" in a ? { collection: a.collection } : {}),
+          ...("single" in a ? { single: a.single } : {}),
+        });
       }),
     takeStep: args =>
       runAsCaller(defaultConfig, args, async a => {

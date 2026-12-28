@@ -68,6 +68,7 @@ export {
   type WorkflowAssignmentInput,
   type WorkflowCallArgs,
   type WorkflowDocumentRef,
+  type WorkflowEntityRef,
   type WorkflowSeenPart,
   type WorkflowsNamespace,
 } from "./workflows";
