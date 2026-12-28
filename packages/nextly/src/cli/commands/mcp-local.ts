@@ -72,8 +72,12 @@ export interface LocalDoor {
   readonly setupOnly: boolean;
 }
 
-/** The answer a run gives the adapter, or the refusal that ends it, from the run path's outcome. */
-function outcomeForAgent(outcome: OperationRunOutcome): McpOutcome {
+/**
+ * The answer a run gives the adapter, or the refusal that ends it, from the run path's outcome.
+ *
+ * @internal Exported for its test.
+ */
+export function outcomeForAgent(outcome: OperationRunOutcome): McpOutcome {
   if (outcome.status === "done" || outcome.status === "started") {
     return {
       result: outcome.result,
@@ -86,17 +90,17 @@ function outcomeForAgent(outcome: OperationRunOutcome): McpOutcome {
   }
   // Refused, invalid or failed: the run path's own error, which names what to fix and what was
   // left as it was. A run that ended without one is answered as core's internal error.
-  if (outcome.status === "refused" || outcome.status === "invalid") {
-    throw refusalForAgent(outcome.error);
+  if (!NextlyError.is(outcome.error)) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "mcp-run-ended-without-error",
+        status: outcome.status,
+      },
+    });
   }
-  throw NextlyError.is(outcome.error)
-    ? outcome.error
-    : NextlyError.internal({
-        logContext: {
-          reason: "mcp-run-ended-without-error",
-          status: outcome.status,
-        },
-      });
+  throw outcome.status === "refused" || outcome.status === "invalid"
+    ? refusalForAgent(outcome.error)
+    : outcome.error;
 }
 
 /**
