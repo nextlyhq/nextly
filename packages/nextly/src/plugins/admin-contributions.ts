@@ -370,6 +370,15 @@ export interface PluginAdminPage {
    */
   section?: PluginNavSection;
   /**
+   * @experimental `"solo"` draws the page on its own, signed in but outside
+   * the admin's frame: no rail, panel, top bar or phone menu. For a page a
+   * person reaches from a link to answer one thing, which must read well on a
+   * phone. The page then draws its own bar and way back, as `ApprovalFrame`
+   * from `@nextlyhq/plugin-sdk/admin` does. Omitted, the page is drawn inside
+   * the admin's frame.
+   */
+  frame?: "solo";
+  /**
    * @experimental The reads of this plugin's own routes the page makes as it
    * opens, each named as the page's `usePluginRoute` names it (`path`, and
    * `mount` where the route is mounted at the root). Where this page is the

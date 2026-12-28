@@ -12,6 +12,8 @@ exports[`plugin-sdk public export surface > \`./admin\` surface is unchanged 1`]
   "AlertTitle (value)",
   "AlertTitleProps (type)",
   "ApiError (type)",
+  "ApprovalFrame (value)",
+  "ApprovalFrameProps (type)",
   "AutosaveStatus (type)",
   "Badge (value)",
   "BadgeProps (type)",

@@ -497,6 +497,50 @@ padding, so the page lays itself out. A page that draws its own `PageFrame` is n
 a second time. To put something in the admin's top bar, such as a Save button, use
 `TopBarPlace`.
 
+### A page drawn on its own
+
+> **Experimental.** `frame` and `ApprovalFrame` may change before they are marked stable.
+
+Some pages are opened from a link to answer one thing, often on a phone, as the admin's own
+approval page is. Declare such a page with `frame: "solo"` and it is drawn outside the
+admin's frame: no rail, panel, top bar or phone menu.
+
+```ts
+pages: [
+  {
+    path: "allow",
+    component: "@acme/plugin/admin#AllowPage",
+    section: "none",
+    frame: "solo",
+  },
+],
+```
+
+The page then has no way back but its own. `ApprovalFrame` draws one: a bar with the site's
+mark, which leads to the admin, its name and who is signed in, over one card.
+
+```tsx
+// src/admin/AllowPage.tsx
+import { ApprovalFrame, Button } from "@nextlyhq/plugin-sdk/admin";
+
+export function AllowPage() {
+  return (
+    <ApprovalFrame>
+      <h1>Allow this app?</h1>
+      <Button>Allow</Button>
+    </ApprovalFrame>
+  );
+}
+```
+
+- The page is still signed in, and still asks its `requiredPermission`. A visitor who isn't
+  signed in signs in first and comes back to it.
+- `ApprovalFrame` draws the page's `main`, so use it only on a page declared `frame: "solo"`.
+  It draws no heading: put the page's own `h1` first.
+- `frame` is for a plugin's own pages. A page hosted in Settings is always drawn there.
+- When the page is the first one a tab opens, the admin's outline is shown until the
+  site's plugins are known, and the page replaces it.
+
 ### Building blocks core pages use
 
 > **Experimental.** These may change before they are marked stable.

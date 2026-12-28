@@ -148,6 +148,8 @@ export interface PluginPageMeta {
    * server) defers to the plugin's own `placement`.
    */
   section?: PluginNavSectionMeta;
+  /** `"solo"` for a page drawn on its own, outside the admin's frame. */
+  frame?: "solo";
 }
 
 /**
