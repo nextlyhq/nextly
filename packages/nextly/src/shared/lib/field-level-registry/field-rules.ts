@@ -9,6 +9,7 @@
 
 import { buildRuleContext } from "../../../auth/access/rule-context";
 import { currentPrincipal } from "../../../auth/principal-scope";
+import { noticeFieldRuleRefusedBesideKey } from "../../../auth/refused-beside-key-log";
 import type { RequestContext } from "../../../collections/fields/types/base";
 import {
   ruleCouldNotRun,
@@ -122,6 +123,7 @@ async function runFieldRule(
         cause: error,
       });
     }
+    noticeFieldRuleRefusedBesideKey(error, operation, ctx.target.slug, field);
     // Fail-secure: an access rule that throws denies the field.
     return false;
   }

@@ -1,7 +1,26 @@
-import { defineConfig } from "vitest/config";
+import { fileURLToPath } from "node:url";
+
+import { defineConfig, type Plugin } from "vitest/config";
 
 // No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
 import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
+/** The repository's starter projects, as a path prefix. */
+const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.url));
+const HERE = fileURLToPath(import.meta.url);
+
+/**
+ * A template's own code, which the blog fixture loads, has no `node_modules` to find a package
+ * in: a package it imports is the one this app has.
+ */
+const templatesUseThisAppsPackages: Plugin = {
+  name: "templates-use-this-apps-packages",
+  enforce: "pre",
+  resolveId(source, importer) {
+    if (!importer?.startsWith(TEMPLATES) || /^[./]/.test(source)) return null;
+    return this.resolve(source, HERE, { skipSelf: true });
+  },
+};
 
 // Vitest config for playground-internal tooling. Discovers unit tests under
 // scripts/__tests__/ for the dev-experience helpers (doctor, seed, reset).
@@ -12,6 +31,7 @@ import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
 // itself via a `// @vitest-environment jsdom` docblock rather than changing the
 // default for every other one.
 export default defineConfig({
+  plugins: [templatesUseThisAppsPackages],
   test: {
     fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick

@@ -13,7 +13,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { apiKeyScope } from "../../../auth/authenticated-scope";
+import { apiKeyScopeFrom } from "../../../auth/authenticated-scope";
 import { runWithCallerScope } from "../../../auth/caller-scope";
 import { runAsPrincipal } from "../../../auth/principal-scope";
 import {
@@ -42,13 +42,15 @@ import { consoleLogger } from "../../../shared/types";
 import { cachedRelatedEntries, readRelatedEntries } from "../related-entries";
 
 /** A key holding every read asked about here. */
-const KEY = apiKeyScope(
-  ["people", "staff", "signed", "users"].map(resource => ({
+const KEY = apiKeyScopeFrom({
+  grants: ["people", "staff", "signed", "users"].map(resource => ({
     slug: `read-${resource}`,
     action: "read",
     resource,
-  }))
-);
+  })),
+  userId: "key-owner",
+  apiKeyId: "reads",
+});
 const PERSON = {
   plugin: "@acme/members",
   collection: "members",

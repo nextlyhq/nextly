@@ -2,7 +2,8 @@
  * The plugin starting on core, on each dialect: on core's own helpers, with
  * nothing standing in for them; refused at start by a core that does not
  * lend every helper; and refused in production by limit counts each
- * instance keeps apart.
+ * instance keeps apart. A refusal reaches the operator with the plugin's own
+ * code and its reason.
  *
  * @module plugin-start.integration.test
  */
@@ -16,6 +17,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { readAccountsCore } from "./core/adapter";
 import { accountsLimitRules } from "./core/limit-rules";
+import type { AccountsErrorCode } from "./errors";
 import { buildAccounts } from "./plugin";
 import { accountsServices } from "./server/installed";
 import { resolveAccountsSettings } from "./settings";
@@ -29,6 +31,23 @@ const VISITOR = {
   knownTokens: [],
   signUpToken: null,
 };
+
+/**
+ * Core's error for a start this plugin refused: the reason where the operator
+ * reads it, in what is logged, and the plugin's own error as the cause.
+ */
+const refusedStart = (code: AccountsErrorCode, reason: RegExp) => ({
+  code: "INTERNAL_ERROR",
+  logMessage: expect.stringMatching(reason),
+  logContext: expect.objectContaining({
+    reason: "plugin-init-failed",
+    pluginCode: code,
+  }),
+  cause: expect.objectContaining({
+    code,
+    message: expect.stringMatching(reason),
+  }),
+});
 
 describe.each(getConfiguredTestDialects())(
   "the plugin starting on core (%s)",
@@ -75,27 +94,32 @@ describe.each(getConfiguredTestDialects())(
         createTestNextly({ dialect, plugins: [plugin] }).then(started => {
           current = started;
         })
-      ).rejects.toThrow(/cannot start on this version of Nextly/);
+      ).rejects.toMatchObject(
+        refusedStart(
+          "ACCOUNTS_CORE_MISSING",
+          /cannot start on this version of Nextly/
+        )
+      );
     });
 
-    it("refuses to start in production on limit counts each instance keeps apart, and starts once the site runs one instance", async () => {
+    /** The plugin in production, on a limiter whose store is as given. */
+    const inProduction = (store: {
+      shared: boolean;
+      singleInstance: boolean;
+    }) => {
       const rules = accountsLimitRules(
         resolveAccountsSettings({ origin: TEST_ORIGIN })
       );
-      /** The plugin in production, on a limiter whose store is as given. */
-      const inProduction = (store: {
-        shared: boolean;
-        singleInstance: boolean;
-      }) => {
-        const core = fakeAccountsCore({ rules, store });
-        return buildAccounts(
-          { origin: TEST_ORIGIN },
-          () => core,
-          ctx => core.watch(ctx.db),
-          () => true
-        );
-      };
+      const core = fakeAccountsCore({ rules, store });
+      return buildAccounts(
+        { origin: TEST_ORIGIN },
+        () => core,
+        ctx => core.watch(ctx.db),
+        () => true
+      );
+    };
 
+    it("refuses to start in production on limit counts each instance keeps apart", async () => {
       await expect(
         createTestNextly({
           dialect,
@@ -103,12 +127,20 @@ describe.each(getConfiguredTestDialects())(
         }).then(started => {
           current = started;
         })
-      ).rejects.toThrow(/needs limit counts every instance shares/);
+      ).rejects.toMatchObject(
+        refusedStart(
+          "ACCOUNTS_LIMITS_NOT_SHARED",
+          /needs limit counts every instance shares/
+        )
+      );
+    });
 
+    it("starts in production on those counts once the site runs one instance", async () => {
       current = await createTestNextly({
         dialect,
         plugins: [inProduction({ shared: false, singleInstance: true })],
       });
+      expect(current.nextly).toBeDefined();
     });
   }
 );
