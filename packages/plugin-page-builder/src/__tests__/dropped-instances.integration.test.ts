@@ -312,16 +312,24 @@ describe.each(getConfiguredTestDialects())(
       const builder = await holding(t, ON_STORIES, "content", "structure");
       const id = await made(t);
       const before = await stored(t, id);
+      const keptSection = sectionsOf(before)[1]!;
+      const keptCard = (before.cards as Values[])[1]!;
+      expect((before.hero as Values | null)?.id).toBeDefined();
       expect(
         await save(t, builder, id, {
-          sections: [sectionsOf(before)[1]],
+          sections: [keptSection],
           hero: null,
-          cards: [keptWithoutBlocks((before.cards as Values[])[1])],
+          cards: [keptWithoutBlocks(keptCard)],
         })
       ).toBe("saved");
       const after = await stored(t, id);
-      expect(after.sections).toHaveLength(1);
-      expect(after.cards).toHaveLength(1);
+      // The very rows and instances sent are kept, and no others.
+      expect(sectionsOf(after).map(row => row.id)).toEqual([keptSection.id]);
+      expect((after.cards as Values[]).map(card => card.id)).toEqual([
+        keptCard.id,
+      ]);
+      // The cleared component is gone, its instance with it.
+      expect(after.hero ?? null).toBeNull();
     });
 
     describe("on a Single", () => {
