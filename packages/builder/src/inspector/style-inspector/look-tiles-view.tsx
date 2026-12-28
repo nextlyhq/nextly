@@ -450,6 +450,216 @@ export function blockStyleEntries(
   );
 }
 
+/** The block, its style and the tiles its type offers, while a row is drawn. */
+type OfferedTiles = NonNullable<ReturnType<typeof blockStyleTilesOf>>;
+
+/** What a choice of tile reaches: the block, the cards and their runs. */
+interface ChoiceReach {
+  readonly editor: EditorState;
+  readonly offered: OfferedTiles;
+  /** Every look of the type, which choosing another takes off. */
+  readonly removable: readonly NamedClass[];
+  readonly onRefused: (reason: string) => void;
+  readonly keyRun: React.MutableRefObject<KeyRun | null>;
+  readonly own: ReturnType<typeof useOwnSteps>;
+  readonly closeCards: () => void;
+  readonly notify: ReturnType<typeof useNoticeSink>;
+  /** The newest editor and library, which a notice's Undo reads. */
+  readonly latest: React.MutableRefObject<{
+    editor: EditorState;
+    library: readonly NamedClass[] | undefined;
+  }>;
+}
+
+/**
+ * A deliberate choice: the run ends, so its notice goes and its Undo can
+ * never overwrite the newer choice, and the cards close, since the row now
+ * names what was chosen.
+ */
+function chosenOnPurpose(reach: ChoiceReach): void {
+  endRun(reach.keyRun);
+  reach.closeCards();
+}
+
+/**
+ * A tile chosen, by a click or a key. A click on the tile already worn is a
+ * deliberate choice too: it ends the run, so the next key starts one from
+ * this style, and it closes the cards as a click on any tile does. A key
+ * leaves them open. A refused choice leaves the radio where it was, said, so
+ * it does not read as ignored, in the panel's words for what a block wears.
+ */
+function chooseLook(
+  reach: ChoiceReach,
+  tile: LookTile,
+  from: ChosenFrom
+): void {
+  const { node } = reach.offered;
+  const choice = lookChoice(node.classes, reach.removable, tile.id);
+  if (choice.kind === "unchanged") {
+    if (from === "pointer") chosenOnPurpose(reach);
+    return;
+  }
+  if (choice.kind === "full") {
+    reach.onRefused(
+      `${tile.name} could not be applied to this block: it already wears as many styles as a block can.`
+    );
+    return;
+  }
+  const before = reach.own.before();
+  if (reach.editor.applyAll([lookOp(node.id, choice.classes)]) === null) {
+    reach.onRefused(
+      `${tile.name} could not be applied to this block: the page could not take the change.`
+    );
+    return;
+  }
+  reach.own.wrote(before);
+  // A click on a tile is meant. A key may not be: Space or an arrow on a
+  // tile that had focus while the author typed elsewhere changes the
+  // block's style, so the change is said, with the way back.
+  if (from === "pointer") chosenOnPurpose(reach);
+  else sayKeyChange(reach, tile);
+}
+
+/**
+ * Say a style changed from the keyboard, with an Undo back to the style the
+ * block wore before the run of keys began.
+ */
+function sayKeyChange(reach: ChoiceReach, tile: LookTile): void {
+  const { keyRun } = reach;
+  const { node, worn } = reach.offered;
+  if (keyRun.current?.nodeId !== node.id) {
+    endRun(keyRun);
+    keyRun.current = {
+      nodeId: node.id,
+      before: worn,
+      ends: new AbortController(),
+    };
+  }
+  const run = keyRun.current;
+  reach.notify(styleChangedTo(tile.name), {
+    key: BLOCK_STYLE_NOTICE,
+    signal: run.ends.signal,
+    action: {
+      label: "Undo",
+      run: () => {
+        // Only the run still going: one ended is no longer the author's
+        // last word on the style.
+        if (keyRun.current !== run) return;
+        endRun(keyRun);
+        undoStyleChange(reach.latest.current, run, tile.id);
+      },
+    },
+  });
+}
+
+/**
+ * The run of keyboard changes, which ends when the tiles go (another tab)
+ * or another block is selected: the notice's Undo reads the block through
+ * them, so it goes with them rather than acting on what they last saw.
+ */
+function useKeyRun(
+  selectedId: string | undefined
+): React.MutableRefObject<KeyRun | null> {
+  const keyRun = React.useRef<KeyRun | null>(null);
+  React.useEffect(() => () => endRun(keyRun), [selectedId]);
+  return keyRun;
+}
+
+/**
+ * Whether "Change" has the cards open, kept by the block they were opened
+ * for, so they close as another block is selected and never act on it, nor
+ * open again by themselves on coming back: a click on the canvas, in its
+ * own frame, is never heard as a press outside them. They close as well
+ * when the filter hides their row ("Set here" on and the default chosen
+ * from the keyboard), so they are never left open with their "Change" gone.
+ * `onOpen` hears each opening, which starts a run of its own.
+ */
+function useCardsOpen(
+  selectedId: string | undefined,
+  onOpen: () => void
+): {
+  readonly open: boolean;
+  readonly setOpen: (next: boolean) => void;
+  readonly openCards: (next: boolean) => void;
+} {
+  const [openFor, setOpenFor] = React.useState<string | undefined>(undefined);
+  if (openFor !== undefined && openFor !== selectedId) setOpenFor(undefined);
+  const open = openFor !== undefined && openFor === selectedId;
+  const setOpen = (next: boolean): void =>
+    setOpenFor(next ? selectedId : undefined);
+  const shown = useSettingShown([BLOCK_STYLE_ID], "style");
+  if (open && !shown) setOpen(false);
+  const openCards = (next: boolean): void => {
+    if (next) onOpen();
+    setOpen(next);
+  };
+  return { open, setOpen, openCards };
+}
+
+/**
+ * The style the block wears, by its name (its own style where it wears none
+ * of the library's), and its ground as its tile draws it, over the type's
+ * base for the site, or the page's where the style sets none.
+ */
+function wornFace(
+  offered: OfferedTiles,
+  library: readonly NamedClass[],
+  tokens: SiteTokenSet | undefined,
+  mode: TokenMode
+): { readonly name: string; readonly swatch: string | undefined } {
+  const { node, worn, tiles } = offered;
+  const tile = tiles.find(each => each.id === worn) ?? tiles[0];
+  const ground = lookTileStyle(
+    siteBaseOf(library, node.type),
+    tile?.styles,
+    tokens,
+    mode
+  ).backgroundColor;
+  return {
+    name: tile?.name ?? "",
+    swatch: ground ?? lookStageStyle(tokens, mode).backgroundColor,
+  };
+}
+
+/**
+ * What the cards hold around the tiles: why they are held, where they are;
+ * in a component's own view, "Let each page change Style"; then the line
+ * that says what a block style is.
+ */
+function CardsBody({
+  held,
+  node,
+  onEditBlockStyles,
+  children,
+}: {
+  readonly held: string | undefined;
+  readonly node: OfferedTiles["node"];
+  readonly onEditBlockStyles: LookTilesProps["onEditBlockStyles"];
+  readonly children: React.ReactNode;
+}): React.JSX.Element {
+  // The component's own view, where each page may be let choose the style.
+  const fields = React.useContext(ComponentFieldsContext);
+  return (
+    <div
+      className="nx-look-tiles"
+      data-held={held === undefined ? undefined : ""}
+    >
+      {children}
+      {held === undefined ? null : (
+        <p className="nx-look-tiles__held">{held}</p>
+      )}
+      {/* In a component's own view: "Let each page change Style". */}
+      {fields === undefined ? null : (
+        <StyleExposeControl binding={fields} nodeId={node.id} />
+      )}
+      <BlockStyleLine
+        blockType={node.type}
+        onEditBlockStyles={onEditBlockStyles}
+      />
+    </div>
+  );
+}
+
 export function LookTiles({
   editor,
   library,
@@ -462,144 +672,56 @@ export function LookTiles({
   // What the canvas draws of the selected block: an Image's tiles draw its
   // picture in each shape, a Quote's its words in each style.
   const rendered = React.useContext(RenderedSample);
-  // The component's own view, where each page may be let choose the style.
-  const fields = React.useContext(ComponentFieldsContext);
   const notify = useNoticeSink();
   // The newest editor and library, which a notice's Undo reads when it is
   // pressed, after later renders.
   const latest = React.useRef({ editor, library });
   latest.current = { editor, library };
+  const selectedId = editor.selectedId ?? undefined;
   // The style a block wore before a run of keyboard changes to it, which
   // Undo goes back to: holding an arrow steps through several styles.
-  const keyRun = React.useRef<KeyRun | null>(null);
+  const keyRun = useKeyRun(selectedId);
   // The cards' own writes, one undo; another's write ends the run too.
   const own = useOwnSteps(() => endRun(keyRun));
-  // The block "Change" opened the cards for, while they are open. Kept by
-  // the block's id, so the cards close as another block is selected and
-  // never act on it, nor open again by themselves on coming back: a click on
-  // the canvas, in its own frame, is never heard as a press outside them.
-  const [openFor, setOpenFor] = React.useState<string | undefined>(undefined);
-  const selectedId = editor.selectedId ?? undefined;
-  if (openFor !== undefined && openFor !== selectedId) setOpenFor(undefined);
-  const open = openFor !== undefined && openFor === selectedId;
-  // The run ends when the tiles go (another tab) or another block is
-  // selected: the notice's Undo reads the block through them, so it goes
-  // with them rather than acting on what they last saw.
-  React.useEffect(() => () => endRun(keyRun), [selectedId]);
-  const setOpen = (next: boolean): void =>
-    setOpenFor(next ? selectedId : undefined);
-  // The cards close when the filter hides their row ("Set here" on and the
-  // default style chosen from the keyboard), so they are never left open
-  // with their "Change" gone. They are drawn outside the row, so hiding it
-  // does not hide them.
-  const shown = useSettingShown([BLOCK_STYLE_ID], "style");
-  if (open && !shown) setOpen(false);
   // Each opening of the cards is a run of its own: what is chosen while they
   // are open is what one Undo takes back, so a run from an earlier opening
   // ends as they open again. Not as they close, so its notice's Undo stays
   // usable until then.
-  const openCards = (next: boolean): void => {
-    if (next) {
-      endRun(keyRun);
-      own.reset();
-    }
-    setOpen(next);
-  };
+  const { open, setOpen, openCards } = useCardsOpen(selectedId, () => {
+    endRun(keyRun);
+    own.reset();
+  });
   const offered = blockStyleTilesOf(editor, library);
   if (offered === undefined || library === undefined) return null;
   const { node, worn, tiles } = offered;
-  // Every look of the type comes off when another is chosen, those the
-  // library no longer offers included, so none is left to return later.
-  const removable = boundLooksOf(library, node.type);
-  const choose = (tile: LookTile, from: ChosenFrom): void => {
-    if (held !== undefined) return;
-    const choice = lookChoice(node.classes, removable, tile.id);
-    if (choice.kind === "unchanged") {
-      // A click on the tile already worn is a deliberate choice too: it
-      // ends the run, so the next key starts one from this style, and it
-      // closes the cards as a click on any tile does. A key leaves them open.
-      if (from === "pointer") {
-        endRun(keyRun);
-        setOpen(false);
-      }
-      return;
-    }
-    // A refused choice leaves the radio where it was: said, so the click does
-    // not read as ignored, in the panel's words for what a block wears.
-    if (choice.kind === "full") {
-      onRefused(
-        `${tile.name} could not be applied to this block: it already wears as many styles as a block can.`
-      );
-      return;
-    }
-    const before = own.before();
-    if (editor.applyAll([lookOp(node.id, choice.classes)]) === null) {
-      onRefused(
-        `${tile.name} could not be applied to this block: the page could not take the change.`
-      );
-      return;
-    }
-    own.wrote(before);
-    // A click on a tile is meant. A key may not be: Space or an arrow on a
-    // tile that had focus while the author typed elsewhere changes the
-    // block's style, so the change is said, with the way back.
-    // A deliberate choice ends the run: its notice goes, so its Undo can
-    // never overwrite the newer choice. The cards close on it: the row now
-    // names what was chosen.
-    if (from === "pointer") {
-      endRun(keyRun);
-      setOpen(false);
-      return;
-    }
-    if (keyRun.current?.nodeId !== node.id) {
-      endRun(keyRun);
-      keyRun.current = {
-        nodeId: node.id,
-        before: worn,
-        ends: new AbortController(),
-      };
-    }
-    const run = keyRun.current;
-    notify(styleChangedTo(tile.name), {
-      key: BLOCK_STYLE_NOTICE,
-      signal: run.ends.signal,
-      action: {
-        label: "Undo",
-        run: () => {
-          // Only the run still going: one ended is no longer the author's
-          // last word on the style.
-          if (keyRun.current !== run) return;
-          endRun(keyRun);
-          undoStyleChange(latest.current, run, tile.id);
-        },
-      },
-    });
+  const reach: ChoiceReach = {
+    editor,
+    offered,
+    removable: boundLooksOf(library, node.type),
+    onRefused,
+    keyRun,
+    own,
+    closeCards: () => setOpen(false),
+    notify,
+    latest,
   };
-  // The style the block wears, by its name: its own style where it wears
-  // none of the library's.
-  const wornTile = tiles.find(tile => tile.id === worn) ?? tiles[0];
-  const wornName = wornTile?.name ?? "";
-  // Its ground as its tile draws it, over the type's base for the site, and
-  // the page's where the style sets none (the block's own style, mostly).
-  const swatch =
-    lookTileStyle(
-      siteBaseOf(library, node.type),
-      wornTile?.styles,
-      tokens,
-      mode
-    ).backgroundColor ?? lookStageStyle(tokens, mode).backgroundColor;
+  const choose = (tile: LookTile, from: ChosenFrom): void => {
+    if (held === undefined) chooseLook(reach, tile, from);
+  };
+  const look = wornFace(offered, library, tokens, mode);
   return (
     // Found by "Find a setting" and kept by "Set here" as one setting.
     <SettingSlot ids={[BLOCK_STYLE_ID]} tab="style">
       <AppliedStyleRow
-        name={wornName}
-        swatch={swatch}
+        name={look.name}
+        swatch={look.swatch}
         open={open}
         onOpenChange={openCards}
       >
-        <div
-          className="nx-look-tiles"
-          data-held={held === undefined ? undefined : ""}
+        <CardsBody
+          held={held}
+          node={node}
+          onEditBlockStyles={onEditBlockStyles}
         >
           <TileGrid
             tiles={tiles}
@@ -612,18 +734,7 @@ export function LookTiles({
             mode={mode}
             onChoose={choose}
           />
-          {held === undefined ? null : (
-            <p className="nx-look-tiles__held">{held}</p>
-          )}
-          {/* In a component's own view: "Let each page change Style". */}
-          {fields === undefined ? null : (
-            <StyleExposeControl binding={fields} nodeId={node.id} />
-          )}
-          <BlockStyleLine
-            blockType={node.type}
-            onEditBlockStyles={onEditBlockStyles}
-          />
-        </div>
+        </CardsBody>
       </AppliedStyleRow>
     </SettingSlot>
   );

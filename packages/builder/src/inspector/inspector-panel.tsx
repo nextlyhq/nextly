@@ -801,17 +801,16 @@ function SelectionInspector({
   const fields = React.useContext(ComponentFieldsContext);
   // Where the panel reads a block's settings from, for the filter and for a
   // setting asked for from outside the panel alike.
-  const reading: MatchReading = {
-    state: styleState?.state,
+  const reading = matchReadingOf({
+    styleState,
     breakpoint,
     breakpoints: styleOnly.breakpoints,
     reportedStyle,
     orientation: canvas.orientation,
     editor,
     library: styleOnly.classLibrary,
-    // Custom CSS is found and counted only where Advanced draws it.
-    offersCustomCss: customCss !== undefined,
-  };
+    customCss,
+  });
   // The panel's root, where a setting asked for from a page check is found.
   const root = React.useRef<HTMLDivElement>(null);
   // The panel's top, whose height the Style tab's editing bar sticks under.
@@ -955,13 +954,7 @@ function SelectionInspector({
               />
               <FilterNote tab="style" onChoose={choose} />
               <StyleChangedElsewhere
-                styles={
-                  // The Style tab's target, a shared style's own values
-                  // while one is edited; the block's otherwise.
-                  reportedStyle?.nodeId === block.nodeId
-                    ? reportedStyle.styles
-                    : styleNode?.styles
-                }
+                styles={editedStyles(reportedStyle, block.nodeId, styleNode)}
                 state={styleState}
                 breakpoint={breakpoint}
                 breakpoints={styleOnly.breakpoints}
@@ -1015,6 +1008,38 @@ function SelectionInspector({
       </StyleReportContext.Provider>
     </div>
   );
+}
+
+/**
+ * Where the panel reads a block's settings from, from what the panel holds:
+ * the state and device edited, what the Style tab reported drawing, and
+ * whether Advanced draws Custom CSS, where it alone is found and counted.
+ */
+function matchReadingOf({
+  styleState,
+  customCss,
+  ...held
+}: Omit<MatchReading, "state" | "offersCustomCss"> & {
+  readonly styleState: StyleStateBinding | undefined;
+  readonly customCss: InspectorPanelProps["customCss"];
+}): MatchReading {
+  return {
+    ...held,
+    state: styleState?.state,
+    offersCustomCss: customCss !== undefined,
+  };
+}
+
+/**
+ * The styles the Style tab edits for the block: a shared style's own values
+ * while one is edited, as the tab reported them; the block's otherwise.
+ */
+function editedStyles(
+  reported: ReportedStyle | undefined,
+  nodeId: string,
+  node: { readonly styles?: unknown } | null | undefined
+): unknown {
+  return reported?.nodeId === nodeId ? reported.styles : node?.styles;
 }
 
 /**
@@ -1100,15 +1125,10 @@ function blockEntries(
 ): SettingEntry[] {
   const { sections, parent, family } = styleOfBlock(document, block, at);
   const node = findNode(document.nodes, block.nodeId);
-  const shared = at.reported?.shared === true;
-  // The sections as the Style tab draws them, placed by the one rule it
-  // places them by: where Arrange and the Text style picker are drawn.
-  const drawn = arrangeCssProperties(sections, {
-    blockType: shared ? undefined : node?.type,
-    arranges: at.reported?.arranges,
-    added: at.reported?.added,
-    kept: at.reported?.kept,
-  }).sections;
+  // What the open Style tab reported drawing, or nothing reported.
+  const reported: Partial<ReportedStyle> = at.reported ?? {};
+  const shared = reported.shared === true;
+  const drawn = drawnSections(sections, shared ? undefined : node, reported);
   const style = styleEntries(
     sections,
     block,
@@ -1116,11 +1136,11 @@ function blockEntries(
     parent,
     at.flow,
     // Whether Arrange owns the space rows, as the open Style tab reads it.
-    at.reported?.arranges,
+    reported.arranges,
     // What the author added there, and what stays where it was drawn.
-    { added: at.reported?.added, kept: at.reported?.kept },
+    { added: reported.added, kept: reported.kept },
     // Where the open Style tab draws the Width field.
-    at.reported?.widthPlace,
+    reported.widthPlace,
     family
   );
   return [
@@ -1139,6 +1159,24 @@ function blockEntries(
     // The "Applied style" row, drawn under the Style tab's bar.
     ...blockStyleEntries(at.editor, at.library),
   ];
+}
+
+/**
+ * The sections as the Style tab draws them, placed by the one rule it places
+ * them by: where Arrange and the Text style picker are drawn. `owner` is the
+ * block whose type places them, none while a shared style is edited.
+ */
+function drawnSections(
+  sections: Parameters<typeof arrangeCssProperties>[0],
+  owner: { readonly type: string } | undefined,
+  reported: Partial<ReportedStyle>
+): ReturnType<typeof arrangeCssProperties>["sections"] {
+  return arrangeCssProperties(sections, {
+    blockType: owner?.type,
+    arranges: reported.arranges,
+    added: reported.added,
+    kept: reported.kept,
+  }).sections;
 }
 
 /** The Style tab's Text section, whose lead is the Text style picker. */
