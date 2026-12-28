@@ -50,6 +50,7 @@ export { createJobsNamespace, type JobsNamespace } from "./jobs";
 export { createNoticesNamespace, type NoticesNamespace } from "./notices";
 export {
   createFieldsNamespace,
+  type CheckFieldsArgs,
   type DescribeFieldsArgs,
   type FieldsNamespace,
 } from "./fields";

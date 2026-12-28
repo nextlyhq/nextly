@@ -9,12 +9,15 @@
  *
  * @module direct-api/namespaces/fields
  */
+import type { CheckedInput } from "../../domains/schema/describe/check-input";
 import type { SourceDescription } from "../../domains/schema/describe/describe-source";
 import { NextlyError } from "../../errors/nextly-error";
+import type { SourceEntity } from "../../runtime/routing/declared-fields";
+import type { FieldsCaller } from "../../runtime/routing/visitor-fields";
 import type { DirectAPIConfig } from "../types";
 
 import type { NextlyContext } from "./context";
-import { callAccess } from "./helpers";
+import { callAccess, mergeConfig } from "./helpers";
 
 /** What `fields.describe` is asked about: a collection or a Single, and one field of it by its path. */
 export type DescribeFieldsArgs = DirectAPIConfig &
@@ -26,6 +29,26 @@ export type DescribeFieldsArgs = DirectAPIConfig &
     field?: string;
   };
 
+/** What `fields.check` is asked: what is to be saved, and into what. */
+export type CheckFieldsArgs = DirectAPIConfig &
+  (
+    | {
+        collection: string;
+        /** The entry that is changed. Without it, what is given is for a new one. */
+        id?: string;
+        single?: never;
+      }
+    | { single: string; collection?: never; id?: never }
+  ) & {
+    /**
+     * The fields to save, by name, and no others. A group takes the parts that change. A list
+     * takes its rows as they should be, a row it has as its `id` and the parts that change.
+     */
+    data: Record<string, unknown>;
+    /** The rows to remove, by their `id`: one left out of its list without this is a problem. */
+    removeRows?: readonly string[];
+  };
+
 /** @experimental */
 export interface FieldsNamespace {
   /**
@@ -35,44 +58,86 @@ export interface FieldsNamespace {
    * @experimental
    */
   describe(args: DescribeFieldsArgs): Promise<SourceDescription>;
+  /**
+   * Whether `data` can be saved as the caller, asked before anything is: every problem at once, by
+   * its path and with what is needed there, and the data with its groups and lists completed from
+   * the entry as the caller reads it, its waiting draft where they may see it. Save that with the
+   * `_rev` the change was made from.
+   *
+   * A field is judged against what `describe` tells the caller of, so one kept from them is
+   * answered as one that isn't there. The save has the last word: hooks and a field's own
+   * `validate` run there alone.
+   *
+   * @experimental
+   */
+  check(args: CheckFieldsArgs): Promise<CheckedInput>;
+}
+
+/** The one source `args` name. */
+function namedSource({
+  collection,
+  single,
+}: {
+  collection?: string;
+  single?: string;
+}): SourceEntity {
+  const slug = collection ?? single;
+  if (
+    typeof slug !== "string" ||
+    slug === "" ||
+    (collection !== undefined && single !== undefined)
+  ) {
+    throw NextlyError.invalidInput({
+      message: "Name one collection or one Single.",
+      logContext: { reason: "fields-call-names-no-source" },
+    });
+  }
+  return { kind: collection === undefined ? "single" : "collection", slug };
 }
 
 export function createFieldsNamespace(ctx: NextlyContext): FieldsNamespace {
+  /**
+   * Who a call is made as: a person or a key, undefined for the anonymous visitor, and null for a
+   * key that comes with no user, which acts for no one and is no visitor either.
+   */
+  const callerOf = (args: DirectAPIConfig): FieldsCaller | undefined | null => {
+    const { user, authenticatedScope } = callAccess(ctx.defaultConfig, args);
+    if (user === undefined) {
+      return authenticatedScope === undefined ? undefined : null;
+    }
+    return {
+      user: { ...user },
+      ...(authenticatedScope === undefined ? {} : { authenticatedScope }),
+    };
+  };
   return {
     describe: async args => {
-      const { collection, single, field } = args;
-      const slug = collection ?? single;
-      if (
-        typeof slug !== "string" ||
-        slug === "" ||
-        (collection !== undefined && single !== undefined)
-      ) {
-        throw NextlyError.invalidInput({
-          message: "Name one collection or one Single to describe.",
-          logContext: { reason: "describe-names-no-source" },
-        });
-      }
-      const { user, authenticatedScope } = callAccess(ctx.defaultConfig, args);
-      // A key that comes with no user acts for no one: it is no visitor either.
-      if (user === undefined && authenticatedScope !== undefined) {
-        return { kind: "no-such-source" };
-      }
+      const source = namedSource(args);
+      const caller = callerOf(args);
+      if (caller === null) return { kind: "no-such-source" };
       // Loaded on first use: the module reaches the services that build this.
       const { describeSource } = await import(
         "../../domains/schema/describe/describe-source"
       );
-      return describeSource(
-        { kind: collection === undefined ? "single" : "collection", slug },
-        user === undefined
-          ? undefined
-          : {
-              user: { ...user },
-              ...(authenticatedScope === undefined
-                ? {}
-                : { authenticatedScope }),
-            },
-        field
+      return describeSource(source, caller, args.field);
+    },
+    check: async args => {
+      const source = namedSource(args);
+      const caller = callerOf(args);
+      if (caller === null) return { kind: "no-such-source" };
+      const { id, data, removeRows } = args;
+      const { locale } = mergeConfig(ctx.defaultConfig, args);
+      const { checkInput } = await import(
+        "../../domains/schema/describe/check-input"
       );
+      return checkInput({
+        source,
+        caller,
+        data,
+        ...(id === undefined ? {} : { id }),
+        ...(typeof locale === "string" ? { locale } : {}),
+        ...(removeRows === undefined ? {} : { removeRows }),
+      });
     },
   };
 }

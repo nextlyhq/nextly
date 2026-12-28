@@ -1423,6 +1423,7 @@ export const nextly = {
   fields: {
     describe: async args =>
       (await requireNextlyOnceStarted()).fields.describe(args),
+    check: async args => (await requireNextlyOnceStarted()).fields.check(args),
   } satisfies FieldsNamespace,
 
   // Checked against the namespace's own type, so a method added there and
