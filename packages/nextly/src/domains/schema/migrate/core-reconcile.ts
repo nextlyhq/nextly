@@ -25,15 +25,25 @@ import {
 import { getCoreSchema, getCoreTableNames } from "../../../schemas/core-schema";
 import {
   bindIssuedTokens,
+  countUnboundTokens,
   type BindIssuedTokensResult,
 } from "../../auth/services/token-account-binding";
 import {
   RETAINED_SIZES_COLUMN,
   RETIRED_SIZES_COLUMN,
 } from "../../media/retired-image-sizes-constants";
-import { fillExistingNotices } from "../../notices/fill-existing-notices";
-import { markUnrecordedVerifications } from "../../users/services/email-verification-write";
-import { sealStoredWebhookUrls } from "../../webhooks/seal-stored-urls";
+import {
+  countNoticesToCarry,
+  fillExistingNotices,
+} from "../../notices/fill-existing-notices";
+import {
+  countUnrecordedVerifications,
+  markUnrecordedVerifications,
+} from "../../users/services/email-verification-write";
+import {
+  countUnsealedWebhookUrls,
+  sealStoredWebhookUrls,
+} from "../../webhooks/seal-stored-urls";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import {
   coreContributions,
@@ -112,6 +122,11 @@ export interface ReconcileCoreDeps {
    * `judgeDeletions` is given.
    */
   consent?: DataLossConsent;
+  /**
+   * Given, no row is filled in, sealed or removed, and it is told what would have been, one line
+   * each with its count: for a database a site running an earlier version may still read.
+   */
+  leaveRows?: (found: readonly string[]) => void;
   /**
    * Runs the work that fills in rows, in one transaction whose handle it gives it, for a caller
    * that bounds how long that work waits for a row another session holds. Absent, it runs on `db`.
@@ -974,10 +989,46 @@ function withRetainedSizesColumn(
  *   (`domains/webhooks/seal-stored-urls`).
  */
 async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
-  const { inDataTransaction } = deps;
+  const { inDataTransaction, leaveRows } = deps;
+  if (leaveRows !== undefined) {
+    leaveRows(await rowsToFill(deps));
+    return false;
+  }
   return inDataTransaction === undefined
     ? runDataSteps(deps)
     : inDataTransaction(db => runDataSteps({ ...deps, db }));
+}
+
+/** What `fillCoreData`'s steps would change, one line each with its count, none where nothing. */
+async function rowsToFill({
+  db,
+  dialect,
+}: ReconcileCoreDeps): Promise<string[]> {
+  const found: string[] = [];
+  const say = (n: number, one: string, many: string) => {
+    if (n > 0) found.push(`${n} ${n === 1 ? one : many}`);
+  };
+  say(
+    await countUnsealedWebhookUrls(db, dialect),
+    "webhook address not sealed with NEXTLY_SECRET",
+    "webhook addresses not sealed with NEXTLY_SECRET"
+  );
+  say(
+    await countUnboundTokens(db, dialect),
+    "password-reset or email-verification link that names no account",
+    "password-reset or email-verification links that name no account"
+  );
+  say(
+    await countUnrecordedVerifications(db, dialect),
+    "verified email address with no record of how",
+    "verified email addresses with no record of how"
+  );
+  say(
+    await countNoticesToCarry(db, dialect),
+    "Inbox item from before the Inbox's tabs",
+    "Inbox items from before the Inbox's tabs"
+  );
+  return found;
 }
 
 /** `fillCoreData`'s steps on `deps.db`; whether any changed a row. */

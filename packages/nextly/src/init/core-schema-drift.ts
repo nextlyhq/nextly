@@ -194,6 +194,18 @@ export function missingBeside(
   );
 }
 
+/** The line that says which rows were left as they are, with their counts and never a value. */
+export function formatCoreRowsLeft(
+  because: string,
+  found: readonly string[]
+): string {
+  return [
+    `[nextly] Left as they are, since ${because} and a site running an earlier version may read them: ${found.join("; ")}.`,
+    "  A live site's database gets them brought up to date by `nextly migrate`, with the deploy that brings the new version.",
+    "  If this is your development database, run `nextly db:sync --production-database`.",
+  ].join("\n");
+}
+
 /** The warning of a start that left the core tables as they are, naming each change. */
 export function formatCoreTablesLeftAlone(
   left: CoreLeftAlone,

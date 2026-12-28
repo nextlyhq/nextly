@@ -13,6 +13,9 @@ import { MetaService } from "../../domains/meta/services/meta-service";
 import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
 
+import { authTokenTables } from "../../schemas/auth-tokens";
+import { webhookTables } from "../../schemas/webhooks";
+
 import { createMysqlUser } from "./mysql-user";
 
 const quiet = () => undefined;
@@ -407,3 +410,55 @@ export async function withoutDraftKeyIndex(
       : `DROP INDEX ${index}`
   );
 }
+
+/** The webhook address an earlier release stored readable; no line may ever hold it. */
+export const READABLE_ADDRESS =
+  "https://hooks.example.com/services/T0/earlier-key";
+
+/**
+ * Rows as an earlier release left them, which `nextly migrate` changes: a webhook address stored
+ * readable, and a password-reset link past its time that names no account.
+ */
+export async function writeRowsOfBefore(
+  adapter: DrizzleAdapter
+): Promise<void> {
+  const db = adapter.getDrizzle<{
+    insert(table: unknown): { values(row: unknown): Promise<unknown> };
+  }>();
+  await db.insert(webhookTables(adapter.dialect).nextlyWebhooks).values({
+    id: "earlier-webhook",
+    name: "Earlier",
+    url: READABLE_ADDRESS,
+    urlPrefix: null,
+    enabled: true,
+    eventTypes: ["entry.published"],
+    secretHash: [],
+    secretPrefix: "whsec_",
+  });
+  await db.insert(authTokenTables(adapter.dialect).passwordResetTokens).values({
+    identifier: "earlier@example.com",
+    tokenHash: "hash-of-the-earlier-link",
+    expires: new Date("2024-01-02T03:04:05.000Z"),
+    userId: null,
+  });
+}
+
+/** Those rows now: the address as stored, its prefix, and how many such links there are. */
+export async function rowsOfBefore(
+  adapter: DrizzleAdapter
+): Promise<{ url: unknown; prefix: unknown; links: number }> {
+  const [webhook] = await adapter.executeQuery<Record<string, unknown>>(
+    `SELECT url, url_prefix FROM nextly_webhooks WHERE id = 'earlier-webhook'`
+  );
+  const links = await adapter.executeQuery(
+    `SELECT id FROM password_reset_tokens`
+  );
+  return {
+    url: webhook?.url,
+    prefix: webhook?.url_prefix ?? null,
+    links: links.length,
+  };
+}
+
+/** `rowsOfBefore` where nothing touched them. */
+export const ROWS_OF_BEFORE = { url: READABLE_ADDRESS, prefix: null, links: 1 };

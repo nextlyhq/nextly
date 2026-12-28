@@ -20,7 +20,7 @@ Until the tables are up to date, features that use them can fail. Background job
 
 ## Fix
 
-- Your database user needs the right to create and alter Nextly's tables. On PostgreSQL only a table's owner can alter it, so make one user the owner of them all. On MySQL, grant `CREATE` and `ALTER` on them. Then run `nextly db:sync` again as that user.
+- Your database user needs the right to create and alter Nextly's tables. On PostgreSQL only a table's owner can alter it, so make one user the owner of them all. On MySQL, grant `CREATE`, `ALTER` and `INDEX` on them. Then run `nextly db:sync` again as that user.
 - Where a column becomes required, give the rows without a value one. Then run `nextly db:sync` again.
 - Where another table or index already has the name, rename or remove it if it is yours. Then run `nextly db:sync` again.
 - Where the message says "were left as they are": on a live site's database, run `nextly migrate` with the deploy that brings the new version. On your own development database, which is often stamped `production` when it is hosted, run `nextly db:sync --production-database`. It is read for that one run only.

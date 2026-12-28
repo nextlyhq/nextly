@@ -20,6 +20,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ALL_LATER_ONES,
+  ROWS_OF_BEFORE,
   asEarlierDeclared,
   coreChangesRecorded,
   earlierKey,
@@ -27,11 +28,13 @@ import {
   expectColumnsOfOthersKept,
   laterOnesMissing,
   limitedAccess,
+  rowsOfBefore,
   setBack,
   stampAs,
   withoutDraftKeyIndex,
   writeColumnsOfOthers,
   writeEarlierRows,
+  writeRowsOfBefore,
 } from "../../__tests__/helpers/core-tables-behind";
 import { perLanguageStorageSuite } from "../../__tests__/storage-layout";
 import { defineCollection, text } from "../../config";
@@ -448,29 +451,31 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       const refused = (lines: string[]) =>
         lines.filter(line => line.includes("could not be brought up to date"));
 
-      if (dialect === "sqlite") {
-        // The whole start waits for the database there, before it reaches the tables.
-        const adapter = await world.connect();
-        const said = await firstRunOn(adapter);
-        await adapter.disconnect();
-        expect(refused(said.warnings)).toHaveLength(1);
-        expect(refused(said.warnings)[0]).toContain("NEXTLY_TABLE_BUSY");
-      } else {
-        const t = await start();
-        expect(refused(warnings)).toHaveLength(1);
-        expect(refused(warnings)[0]).toMatch(
-          /NEXTLY_TABLE_BUSY[^]*nextly_jobs/
-        );
-        const posts = (await t.nextly.find({
-          collection: "posts" as never,
-          overrideAccess: true,
-        })) as { items: unknown[] };
-        expect(posts.items).toEqual([]);
-        await stop();
+      try {
+        if (dialect === "sqlite") {
+          // The whole start waits for the database there, before it reaches the tables.
+          const adapter = await world.connect();
+          const said = await firstRunOn(adapter);
+          await adapter.disconnect();
+          expect(refused(said.warnings)).toHaveLength(1);
+          expect(refused(said.warnings)[0]).toContain("NEXTLY_TABLE_BUSY");
+        } else {
+          const t = await start();
+          expect(refused(warnings)).toHaveLength(1);
+          expect(refused(warnings)[0]).toMatch(
+            /NEXTLY_TABLE_BUSY[^]*nextly_jobs/
+          );
+          const posts = (await t.nextly.find({
+            collection: "posts" as never,
+            overrideAccess: true,
+          })) as { items: unknown[] };
+          expect(posts.items).toEqual([]);
+          await stop();
+        }
+      } finally {
+        free();
+        await holding;
       }
-
-      free();
-      await holding;
       await start();
       expect(await laterOnesMissing(beside)).toEqual([]);
     },
@@ -589,7 +594,23 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
 
       expect(await laterOnesMissing(beside)).toEqual([]);
       expect(said.warnings).toEqual([]);
-      expect(await coreLeftAlone(beside)).toBeUndefined();
+      expect(await coreLeftAlone(beside, "stamped")).toBeUndefined();
+    }, 120_000);
+
+    it("leaves the rows an earlier version reads, and says once how many", async () => {
+      vi.stubEnv("NEXTLY_SECRET", "another-machine-secret-of-32-characters-x");
+      await writeRowsOfBefore(beside);
+
+      const said = await firstRunOn(beside);
+
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(await rowsOfBefore(beside)).toEqual(ROWS_OF_BEFORE);
+      expect(said.warnings).toEqual([
+        expect.stringMatching(
+          /Left as they are[^]*1 webhook address not sealed[^]*1 password-reset or email-verification link/
+        ),
+      ]);
+      expect(said.warnings.join()).not.toContain("hooks.example.com");
     }, 120_000);
 
     it("changes nothing where a type would change, and names it all once", async () => {
@@ -613,13 +634,21 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     ["stamped local", "local" as const],
     ["with no stamp", undefined],
   ])(
-    "changes a type on a database %s",
+    "changes a type, and brings the rows up to date, on a database %s",
     async (_name, stamp) => {
+      vi.stubEnv("NEXTLY_SECRET", "a-secret-of-this-site-of-32-characters-x");
       await stampAs(beside, stamp);
       await asEarlierDeclared(beside, "description");
+      await writeRowsOfBefore(beside);
 
       await firstRunOn(beside);
 
+      const rows = await rowsOfBefore(beside);
+      expect(rows).toMatchObject({
+        prefix: "https://hooks.example.com/services/",
+        links: 0,
+      });
+      expect(rows.url).not.toContain("://");
       expect(await laterOnesMissing(beside)).toEqual([]);
       expect(await readMissingCore(beside)).toMatchObject({ changes: [] });
     },
@@ -655,6 +684,60 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     },
     240_000
   );
+
+  it.each([
+    ["without", false],
+    ["with", true],
+  ])(
+    "leaves a stamped site's readable address as it is at every start, %s a migrations folder",
+    async (_name, folder) => {
+      if (folder) {
+        mkdirSync(join(project, DEFAULT_MIGRATIONS_DIR), { recursive: true });
+      }
+      vi.stubEnv("NEXTLY_SECRET", "another-machine-secret-of-32-characters-x");
+      _resetEnvCache();
+      await stampAs(beside, "production");
+      await writeRowsOfBefore(beside);
+
+      await start();
+
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(await rowsOfBefore(beside)).toEqual(ROWS_OF_BEFORE);
+      const left = () =>
+        warnings.filter(line => line.includes("Left as they are"));
+      expect(left()).toHaveLength(1);
+
+      // Its schema up to date, which is where only the start's migrate step comes by.
+      await start();
+      expect(await rowsOfBefore(beside)).toEqual(ROWS_OF_BEFORE);
+      expect(left()).toHaveLength(folder ? 1 : 0);
+      expect([...warnings, ...infos].join()).not.toContain("earlier-key");
+    },
+    240_000
+  );
+
+  it("stops waiting for a catalog that does not answer, and serves", async () => {
+    vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
+    vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "1");
+    const silent = await world.connect();
+    // Every read of this connection stays unanswered from here on, as behind a held lock.
+    vi.spyOn(silent, "getDrizzle").mockReturnValue(
+      new Proxy(
+        {},
+        { get: () => () => new Promise<never>(() => undefined) }
+      ) as never
+    );
+    const began = Date.now();
+
+    const said = await firstRunOn(silent);
+
+    // `NEXTLY_LOCK_TIMEOUT_TOTAL` for this step, then the two seconds of the check after it.
+    expect(Date.now() - began).toBeLessThan(15_000);
+    expect(said.infos).toEqual([]);
+    vi.mocked(silent.getDrizzle).mockRestore();
+    expect(await laterOnesMissing(silent)).toEqual(ALL_LATER_ONES);
+    await silent.disconnect();
+  }, 60_000);
 
   // SQLite holds the whole database, which the test above covers.
   it.skipIf(dialect === "sqlite")(

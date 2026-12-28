@@ -15,6 +15,7 @@ import {
   coreElementNames,
   findCoreSchemaDrift,
   findMissingCoreTables,
+  formatCoreRowsLeft,
   formatCoreTablesLeftAlone,
   type CoreLeftAlone,
   type MissingCore,
@@ -92,7 +93,9 @@ export function startBusyTableBounds(
 export function boundedReconcileCore(
   adapter: DrizzleAdapter,
   bounds: BusyTableBounds,
-  notify: (line: string) => void
+  notify: (line: string) => void,
+  /** What keeps the rows as they are (`keptByItsStamp`); absent, they are filled in. */
+  because?: string
 ): typeof reconcileCore {
   return async deps => {
     let refused: unknown;
@@ -119,6 +122,11 @@ export function boundedReconcileCore(
       return await reconcileCore({
         ...deps,
         applyCore,
+        ...(because === undefined
+          ? {}
+          : {
+              leaveRows: found => sayRowsLeft(adapter, because, found, notify),
+            }),
         // SQLite's connection bounds each wait itself.
         ...(adapter.dialect === "sqlite"
           ? {}
@@ -148,9 +156,15 @@ const resume =
  * column's type and whether it is required. One catalog read, so every development start can.
  */
 export async function readMissingCore(
-  adapter: DrizzleAdapter
+  adapter: DrizzleAdapter,
+  /** How long the reading may take, in milliseconds; without one, as long as it takes. */
+  deadlineMs?: number
 ): Promise<MissingCore> {
-  const { live, desired } = await readCore(adapter, introspectLiveColumns);
+  const { live, desired } = await readCore(
+    adapter,
+    introspectLiveColumns,
+    deadlineMs
+  );
   return {
     tables: findMissingCoreTables(live, desired),
     columns: findCoreSchemaDrift(live, desired),
@@ -161,31 +175,57 @@ export async function readMissingCore(
 /** The core tables as the database holds them, read by `read`, and as this version declares them. */
 async function readCore(
   adapter: DrizzleAdapter,
-  read: typeof introspectLiveColumns
+  read: typeof introspectLiveColumns,
+  deadlineMs?: number
 ): Promise<{ live: NextlySchemaSnapshot; desired: NextlySchemaSnapshot }> {
-  const options = {
-    fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(adapter),
-  };
-  return {
-    desired: getCoreSchema(adapter.dialect, options),
-    live: await read(
-      adapter.getDrizzle(),
-      adapter.dialect,
-      getCoreTableNames(options)
-    ),
-  };
+  const reading = (async () => {
+    const options = {
+      fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(adapter),
+    };
+    return {
+      desired: getCoreSchema(adapter.dialect, options),
+      live: await read(
+        adapter.getDrizzle(),
+        adapter.dialect,
+        getCoreTableNames(options)
+      ),
+    };
+  })();
+  return deadlineMs === undefined ? reading : before(deadlineMs, reading);
 }
 
 /**
- * What keeps the core tables of this database as they are: a stamp that says staging or
- * production, or may say it, together with a change that could break a site still running an
- * earlier version on it (`riskyChangesBetween`). Then nothing is changed, the harmless part
- * included, so the tables are never left between two versions. Nothing where every change only
- * adds: a hosted development database is stamped production too, and is brought up to date.
+ * `reading`'s answer, or a failure once `ms` have passed: a catalog another session keeps locked
+ * is not waited for without end. It only reads, so one that answers late changes nothing.
  */
-export async function coreLeftAlone(
+async function before<T>(ms: number, reading: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new NextlyError({
+            code: "NEXTLY_TABLE_BUSY",
+            publicMessage: `The database did not say what its tables hold within ${Math.round(ms / 1000)} seconds. Another session may hold one of them.`,
+          })
+        ),
+      ms
+    );
+  });
+  try {
+    return await Promise.race([reading, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Why a site running an earlier version may be on this database: its stamp says staging or
+ * production, or may say it. `undefined` where its stamp says local, or it has none.
+ */
+async function keptByItsStamp(
   adapter: DrizzleAdapter
-): Promise<CoreLeftAlone | undefined> {
+): Promise<string | undefined> {
   const { readThisDatabaseEnvironment } = await import(
     "../../environments/this-database"
   );
@@ -197,34 +237,73 @@ export async function coreLeftAlone(
       warn: quiet,
       error: quiet,
     });
-  const because =
-    environment === "production" || environment === "staging"
-      ? `this database is stamped ${environment}`
-      : stampUnreadable
-        ? "this database's stamp could not be read, so it may be a live site's"
-        : held === true
-          ? "NEXTLY_ENV and this database's stamp don't agree, or NEXTLY_ENV isn't an environment"
-          : undefined;
-  if (because === undefined) return undefined;
-  const { live, desired } = await readCore(adapter, introspectLiveSnapshot);
+  if (environment === "production" || environment === "staging") {
+    return `this database is stamped ${environment}`;
+  }
+  if (stampUnreadable) {
+    return "this database's stamp could not be read, so it may be a live site's";
+  }
+  return held === true
+    ? "NEXTLY_ENV and this database's stamp don't agree, or NEXTLY_ENV isn't an environment"
+    : undefined;
+}
+
+/**
+ * What keeps the core tables of such a database as they are: a change that could break a site
+ * still running an earlier version on it (`riskyChangesBetween`). Then nothing is changed, the
+ * harmless part included, so the tables are never left between two versions. Nothing where every
+ * change only adds: a hosted development database is stamped production too, and is brought up to
+ * date, its rows left as that earlier version reads them (`sayRowsLeft`).
+ */
+export async function coreLeftAlone(
+  adapter: DrizzleAdapter,
+  because: string,
+  deadlineMs?: number
+): Promise<CoreLeftAlone | undefined> {
+  const { live, desired } = await readCore(
+    adapter,
+    introspectLiveSnapshot,
+    deadlineMs
+  );
   const changes = riskyChangesBetween(live, desired);
   return changes.length > 0 ? { because, changes } : undefined;
 }
 
-/**
- * `reconcile`, passed over on a database whose core tables are left as they are (`coreLeftAlone`):
- * the start's own migrate step, which reconciles them once more. `warn` is told where the step
- * before it had nothing to say, a unique index being the one change it does not compare.
- */
-export function unlessCoreLeftAlone(
+/** The databases this process has said it left rows on, so a start says it once. */
+const rowsSaid = new WeakSet<DrizzleAdapter>();
+
+/** Say once what rows were left as they are, and why, naming none of them. */
+function sayRowsLeft(
   adapter: DrizzleAdapter,
-  reconcile: typeof reconcileCore,
+  because: string,
+  found: readonly string[],
+  warn: (line: string) => void
+): void {
+  if (found.length === 0 || rowsSaid.has(adapter)) return;
+  rowsSaid.add(adapter);
+  warn(formatCoreRowsLeft(because, found));
+}
+
+/**
+ * The core reconcile of a development start's own migrate step (`boundedReconcileCore`), which
+ * runs after `updateCoreTables` and asks the same rule: passed over where the tables are left as
+ * they are (`coreLeftAlone`), and leaving the rows where the stamp keeps them. `warn` is told what
+ * that step had no word for, a unique index being the one change it does not compare.
+ */
+export function startReconcileCore(
+  adapter: DrizzleAdapter,
+  bounds: BusyTableBounds,
   warn: (line: string) => void
 ): typeof reconcileCore {
   return async deps => {
-    const left = await coreLeftAlone(adapter);
+    const because = await keptByItsStamp(adapter);
+    const reconcile = boundedReconcileCore(adapter, bounds, warn, because);
+    const left =
+      because === undefined
+        ? undefined
+        : await coreLeftAlone(adapter, because, bounds.totalMs);
     if (left === undefined) return reconcile(deps);
-    const missing = await readMissingCore(adapter);
+    const missing = await readMissingCore(adapter, bounds.totalMs);
     if (coreElementNames(missing).length === 0) {
       warn(formatCoreTablesLeftAlone(left, missing));
     }
@@ -241,29 +320,34 @@ export function unlessCoreLeftAlone(
  */
 export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
   const { adapter } = args;
-  const before = await readMissingCore(adapter);
+  const { totalMs } = args.bounds;
+  const earlier = await readMissingCore(adapter, totalMs);
+  const because =
+    args.changeStamped === true ? undefined : await keptByItsStamp(adapter);
   const leftAlone =
-    args.changeStamped === true ? undefined : await coreLeftAlone(adapter);
+    because === undefined
+      ? undefined
+      : await coreLeftAlone(adapter, because, totalMs);
   if (leftAlone !== undefined) {
     return {
       added: { tables: [], columns: [], changes: [] },
-      missing: before,
+      missing: earlier,
       leftAlone,
     };
   }
-  if (before.changes.length > 0) {
+  if (earlier.changes.length > 0) {
     args.logger.warn(
-      `Changing Nextly's own tables: ${before.changes.join("; ")}. Your site's content tables are not touched by this step.`
+      `Changing Nextly's own tables: ${earlier.changes.join("; ")}. Your site's content tables are not touched by this step.`
     );
   }
   let failure: unknown;
   try {
-    if (before.tables.some(isFieldGroupRegistry)) await putRegistryBack(args);
-    await reconcile(args);
+    if (earlier.tables.some(isFieldGroupRegistry)) await putRegistryBack(args);
+    await reconcile(args, because);
   } catch (error) {
     failure = error;
   }
-  const missing = await readMissingCore(adapter);
+  const missing = await readMissingCore(adapter, totalMs);
   if (coreElementNames(missing).length > 0) {
     return {
       added: { tables: [], columns: [], changes: [] },
@@ -273,17 +357,20 @@ export async function updateCoreTables(args: UpdateArgs): Promise<CoreUpdate> {
   }
   // A registry is made under the name its site is on, not always the one asked for.
   const registry = await resolveRegistryNameFromCatalog(adapter);
-  const tables = before.tables.map(t =>
+  const tables = earlier.tables.map(t =>
     isFieldGroupRegistry(t) ? registry : t
   );
-  return { added: { ...before, tables, changes: [] }, missing, failure };
+  return { added: { ...earlier, tables, changes: [] }, missing, failure };
 }
 
 /**
  * `reconcileCore` with the development setting, keeping what hooks and plugins added to the core
  * tables, a plugin the configuration no longer lists included.
  */
-async function reconcile(args: UpdateArgs): Promise<void> {
+async function reconcile(
+  args: UpdateArgs,
+  because: string | undefined
+): Promise<void> {
   const { adapter, bounds } = args;
   const db = adapter.getDrizzle();
   const { dialect } = adapter;
@@ -294,7 +381,8 @@ async function reconcile(args: UpdateArgs): Promise<void> {
   await boundedReconcileCore(
     adapter,
     bounds,
-    warn
+    warn,
+    because
   )({
     db,
     dialect,

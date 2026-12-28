@@ -30,7 +30,7 @@
  * @module domains/auth/services/token-account-binding
  */
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
+import { and, count, eq, inArray, isNull, ne, or, type SQL } from "drizzle-orm";
 
 import { toDbError } from "../../../database/errors";
 import { getDialectTables } from "../../../database/index";
@@ -288,6 +288,33 @@ export async function revokeAccountTokens(
 export interface BindIssuedTokensResult {
   bound: number;
   removed: number;
+}
+
+/** How many tokens `bindIssuedTokens` would bind or remove. */
+export async function countUnboundTokens(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<number> {
+  const tables = getDialectTables(dialect);
+  let unbound = 0;
+  for (const kind of ["password-reset", "email-verification"] as const) {
+    const table = tokenTable(tables, kind);
+    const [found] = await (db as CountCapable)
+      .select({ rows: count() })
+      .from(table)
+      .where(isNull(table.userId));
+    unbound += Number(found?.rows ?? 0);
+  }
+  return unbound;
+}
+
+/** The slice of a Drizzle handle the count uses. */
+interface CountCapable {
+  select(fields: unknown): {
+    from(table: unknown): {
+      where(condition: unknown): Promise<Array<{ rows: unknown }>>;
+    };
+  };
 }
 
 /** How many tokens one removal names, well inside every driver's limit. */

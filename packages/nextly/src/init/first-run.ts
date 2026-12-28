@@ -828,9 +828,10 @@ async function bringCoreTablesUpToDate(
     import("./core-schema-drift"),
     import("../errors/describe-error"),
   ]);
+  const bounds = step.startBusyTableBounds();
   let missing: MissingCore;
   try {
-    missing = await step.readMissingCore(adapter);
+    missing = await step.readMissingCore(adapter, bounds.totalMs);
   } catch {
     // Not compared: the bounded check asks the same and reports its failure.
     return false;
@@ -843,7 +844,7 @@ async function bringCoreTablesUpToDate(
       step.updateCoreTables({
         adapter,
         contributions: args.extensionSchema,
-        bounds: step.startBusyTableBounds(),
+        bounds,
         logger: {
           debug: message => logger.debug?.(message),
           warn: message => logger.warn(message),

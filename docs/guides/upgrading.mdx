@@ -267,11 +267,17 @@ A new version can add tables and columns to the ones Nextly keeps for itself, su
   the start warns once and goes on, and `db:sync` stops with
   [`CORE_TABLES_NOT_RECONCILED`](/docs/cli/errors/core-tables-not-reconciled).
 - **A database [stamped](/docs/environments#the-stamp) `production` or `staging` gets additions
-  only.** A hosted development database usually carries the stamp `production`, and its tables are
-  added to as above. But where the new version also changes a column's type, makes one required or
-  makes a value unique, a start and `db:sync` change nothing and name each change: a site that
-  still runs the earlier version on that database could break. On your own development database,
-  `npx nextly db:sync --production-database` makes the changes.
+  only.** A start and `db:sync` add missing tables and columns there, and leave stored rows as they
+  are: a site that still runs the earlier version on that database may read them. A line says how
+  many were left. Where the new version also changes a column's type, makes one required or makes a
+  value unique, they change nothing at all and name each change. A hosted development database
+  usually carries the stamp `production`: there, `npx nextly db:sync --production-database` does the
+  rest. On a live site, `nextly migrate` does.
+
+  The new version works with rows left as they are: it uses a webhook address stored readable, for
+  example. But it refuses a password-reset or email-verification link sent before the upgrade until
+  the rows are brought up to date.
+
 - **On a production database, run `nextly migrate`**, as step 4 does. A production start adds
   nothing itself, unless your configuration runs migrations at start (`db.runMigrationsOnBoot`).
 

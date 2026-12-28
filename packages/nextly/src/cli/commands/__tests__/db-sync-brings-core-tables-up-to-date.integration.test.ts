@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ALL_LATER_ONES,
+  ROWS_OF_BEFORE,
   asEarlierDeclared,
   coreChangesRecorded,
   earlierKey,
@@ -30,10 +31,12 @@ import {
   laterOnesMissing,
   limitedAccess,
   quoted,
+  rowsOfBefore,
   setBack,
   stampAs,
   writeColumnsOfOthers,
   writeEarlierRows,
+  writeRowsOfBefore,
 } from "../../../__tests__/helpers/core-tables-behind";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, defineConfig, text } from "../../../config";
@@ -425,16 +428,32 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
   );
 
   it(
-    "adds what is missing to a database stamped production where nothing else is needed",
+    "adds what is missing to a database stamped production, and leaves its rows until told",
     async () => {
       await stampAs(beside, "production");
+      await writeRowsOfBefore(beside);
 
       const run = await sync();
 
       expect(run.status, run.all).toBe(0);
       expect(await laterOnesMissing(beside)).toEqual([]);
+      // Each run has a secret of its own, as another machine has.
+      expect(await rowsOfBefore(beside)).toEqual(ROWS_OF_BEFORE);
+      expect(run.all).toMatch(/1 webhook address not sealed/);
+      expect(run.all).not.toContain("earlier-key");
+
+      const told = await sync(["--production-database"]);
+
+      expect(told.status, told.all).toBe(0);
+      const rows = await rowsOfBefore(beside);
+      expect(rows).toMatchObject({
+        prefix: "https://hooks.example.com/services/",
+        links: 0,
+      });
+      expect(rows.url).not.toContain("://");
+      expect(told.all).not.toContain("earlier-key");
     },
-    2 * NEXTLY_RUN_TIMEOUT
+    3 * NEXTLY_RUN_TIMEOUT
   );
 
   it(
@@ -460,12 +479,18 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
             JSON.stringify(row).includes("CORE_TABLES_NOT_RECONCILED")
           )
         ).toHaveLength(1);
-        // Nothing holds the lock it took: the next run is not kept waiting.
-        expect(run.stderr).not.toContain("NEXTLY_MIGRATE_LOCK_BUSY");
       } finally {
         await limited.remove();
       }
+
+      // The lock it took is free again: with the cause gone, the next run takes it and finishes.
+      if (dialect === "sqlite") {
+        await beside.executeQuery(`DROP INDEX "nextly_recent_items"`);
+      }
+      const next = await sync();
+      expect(next.status, next.all).toBe(0);
+      expect(await laterOnesMissing(beside)).toEqual([]);
     },
-    2 * NEXTLY_RUN_TIMEOUT
+    3 * NEXTLY_RUN_TIMEOUT
   );
 });
