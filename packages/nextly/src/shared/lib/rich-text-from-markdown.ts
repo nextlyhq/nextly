@@ -775,6 +775,11 @@ export type MarkdownReading =
   | {
       readonly ok: true;
       readonly value: RichTextValue;
+      /** Where each of the document's children stands in the text. */
+      readonly places: readonly {
+        readonly start: number;
+        readonly end: number;
+      }[];
       /** The placeholders the text leaves out, whose blocks it would remove. */
       readonly missing: readonly StoredPlaceholder[];
     }
@@ -852,9 +857,7 @@ export async function readRichTextMarkdown(
     definitions,
     usedDefinitions: new Set(),
   };
-  const blocks = readContents(children, reading, { depth: 0, lists: 0 }).map(
-    toBlock
-  );
+  const contents = readContents(children, reading, { depth: 0, lists: 0 });
   refuseUnused(reading, repeated);
   if (reading.problems.length > 0) {
     const { problems } = reading;
@@ -869,9 +872,13 @@ export async function readRichTextMarkdown(
         direction: null,
         format: "",
         indent: 0,
-        children: blocks,
+        children: contents.map(toBlock),
       },
     },
+    places: contents.map(({ source: { position } }) => ({
+      start: position?.start.offset ?? 0,
+      end: position?.end.offset ?? 0,
+    })),
     missing: stored.filter(block => !reading.placed.has(block.number)),
   };
 }

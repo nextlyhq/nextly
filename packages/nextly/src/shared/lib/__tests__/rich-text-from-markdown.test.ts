@@ -272,6 +272,7 @@ describe("the stored nodes", () => {
           version: 1,
         },
       },
+      places: [],
       missing: [],
     });
   });

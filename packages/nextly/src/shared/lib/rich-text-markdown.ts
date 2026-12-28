@@ -69,6 +69,14 @@ interface Block {
   readonly list?: { readonly numbered: boolean; readonly second: boolean };
 }
 
+/** A block with the children of its container it was written from. */
+interface PlacedBlock extends Block {
+  /** The first of them. */
+  readonly from: number;
+  /** The one after the last. */
+  readonly to: number;
+}
+
 /** The nodes that are content of a line wherever they stand. */
 const LINE_CONTENT: ReadonlySet<string | undefined> = new Set([
   ...RUNNING_TEXT,
@@ -98,7 +106,7 @@ const BLOCKS: ReadonlySet<string | undefined> = new Set([
  * node with nothing inside is taken for one of those; at the top of a
  * document each is a block of its own.
  */
-function isLineContent(node: unknown, atRoot: boolean): boolean {
+export function isLineContent(node: unknown, atRoot: boolean): boolean {
   const type = typeOf(node);
   if (LINE_CONTENT.has(type)) return true;
   if (atRoot || BLOCKS.has(type)) return false;
@@ -106,25 +114,27 @@ function isLineContent(node: unknown, atRoot: boolean): boolean {
 }
 
 /** The blocks of a container, its loose inline content as paragraphs. */
-function readBlocks(nodes: readonly unknown[], place: Place): Block[] {
-  const blocks: Block[] = [];
+function readBlocks(nodes: readonly unknown[], place: Place): PlacedBlock[] {
+  const blocks: PlacedBlock[] = [];
   let line: unknown[] = [];
-  const endLine = (): void => {
+  let lineFrom = 0;
+  const endLine = (to: number): void => {
     const text = writeLine(line, "paragraph", place);
-    if (text) blocks.push({ kind: "paragraph", text });
+    if (text) blocks.push({ kind: "paragraph", text, from: lineFrom, to });
     line = [];
   };
-  for (const node of nodes) {
-    if (node === null || node === undefined) continue;
+  nodes.forEach((node, i) => {
+    if (node === null || node === undefined) return;
     if (isLineContent(node, place.depth === 0)) {
+      if (line.length === 0) lineFrom = i;
       line.push(node);
-      continue;
+      return;
     }
-    endLine();
+    endLine(i);
     const block = writeBlock(node, below(place), blocks.at(-1));
-    if (block.text) blocks.push(block);
-  }
-  endLine();
+    if (block.text) blocks.push({ ...block, from: i, to: i + 1 });
+  });
+  endLine(nodes.length);
   return blocks;
 }
 
@@ -201,8 +211,11 @@ function writeQuote(node: StoredNode, place: Place): string {
   return prefixLines(content, content ? "> " : ">", "> ");
 }
 
+/** The empty line between two blocks. */
+const BETWEEN_BLOCKS = "\n\n";
+
 function joinBlocks(blocks: readonly Block[]): string {
-  return blocks.map(block => block.text).join("\n\n");
+  return blocks.map(block => block.text).join(BETWEEN_BLOCKS);
 }
 
 /** One item: what it holds, and the box it has in a check list. */
@@ -402,9 +415,21 @@ function writeCell(cell: StoredNode, place: Place): string | undefined {
 // Public API
 // ============================================================
 
+/** One block at the top of a document, in its Markdown and in the store. */
+export interface MarkdownBlock {
+  /** Where its Markdown starts, and where it ends. */
+  readonly start: number;
+  readonly end: number;
+  /** The document's children it was written from, `to` not among them. */
+  readonly from: number;
+  readonly to: number;
+}
+
 /** A document's Markdown, and what each placeholder in it stands for. */
 export interface RichTextMarkdown {
   readonly markdown: string;
+  /** In reading order. A child that writes nothing is in none of them. */
+  readonly blocks: readonly MarkdownBlock[];
   /** In reading order: the first is number 1. */
   readonly placeholders: readonly StoredPlaceholder[];
 }
@@ -421,10 +446,21 @@ export function writeRichTextMarkdown(value: unknown): RichTextMarkdown | null {
   const { root } = value;
   if (root.type !== "root" || !Array.isArray(root.children)) return null;
   const conversion: Conversion = { placeholders: [], cellRefused: false };
-  const markdown = joinBlocks(
-    readBlocks(root.children as unknown[], { conversion, depth: 0 })
-  );
-  return { markdown, placeholders: conversion.placeholders };
+  const written = readBlocks(root.children as unknown[], {
+    conversion,
+    depth: 0,
+  });
+  let end = -BETWEEN_BLOCKS.length;
+  const blocks = written.map(({ text, from, to }): MarkdownBlock => {
+    const start = end + BETWEEN_BLOCKS.length;
+    end = start + text.length;
+    return { start, end, from, to };
+  });
+  return {
+    markdown: joinBlocks(written),
+    blocks,
+    placeholders: conversion.placeholders,
+  };
 }
 
 /**

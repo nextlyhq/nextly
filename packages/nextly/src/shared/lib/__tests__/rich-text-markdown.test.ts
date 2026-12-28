@@ -763,6 +763,37 @@ describe("placeholders", () => {
   });
 });
 
+describe("the blocks of a document", () => {
+  it("are given with their Markdown and the children they came from", async () => {
+    const written = writeRichTextMarkdown(
+      document(
+        paragraph(),
+        paragraph(text("a")),
+        list("bullet", item(text("b")), item(text("c"))),
+        null,
+        paragraph(text("")),
+        { type: "video" }
+      )
+    );
+    const { markdown = "", blocks = [], placeholders } = written ?? {};
+    expect(
+      blocks.map(({ start, end, from, to }) => [
+        markdown.slice(start, end),
+        from,
+        to,
+      ])
+    ).toEqual([
+      ["a", 1, 2],
+      ["- b\n- c", 2, 3],
+      ['<nextly-block number="1" kind="video" />', 5, 6],
+    ]);
+    const reading = await readRichTextMarkdown(markdown, { placeholders });
+    expect(reading.ok && reading.places).toEqual(
+      blocks.map(({ start, end }) => ({ start, end }))
+    );
+  });
+});
+
 describe("a stored text stays text", () => {
   check([
     ["a heading", [paragraph(text("# a"))], "\\# a"],
