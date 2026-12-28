@@ -141,6 +141,9 @@ function fieldsRefused(
  * is unknown, hidden, withheld from this person, or simply on no entry of the page; `withheld`
  * asks the read services which, for a field with a read rule, so an empty page refuses a withheld
  * field as it refuses an unknown one.
+ *
+ * With no entry to go by, the services answer for no one a field that has both a read rule and an
+ * `afterRead` hook, so on an empty page naming one is refused to those who may read it too.
  */
 export async function assertFieldsReadable(
   names: DeclaredNames,

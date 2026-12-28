@@ -64,6 +64,10 @@ describe("a list as text", () => {
       "1 of 45. Next page: nextly posts list --sort title --after abc",
     ]);
     expect(listText(page([]))).toEqual(["No entries."]);
+    // An empty page is the end only where there is no next one.
+    expect(listText(page([], "abc"))).toEqual([
+      "0 of 45. Next page: nextly posts list --after abc",
+    ]);
   });
 
   it("has a column for each field that was named, and no other", () => {

@@ -116,14 +116,19 @@ async function shown(
     : picked;
 }
 
-/** Where a list starts, and the size of each page: where a cursor says, else the first page. */
+/**
+ * Where a list starts, and the size of its pages. A cursor says where; `limit` says the size, on
+ * any page, and without it the pages go on in the size the cursor was given with.
+ */
 function startOf(input: ListInput): { offset: number; size: number } {
   const cursor =
     input.after === undefined ? undefined : cursorRead(input.after);
-  if (cursor !== undefined) return { offset: cursor.o, size: cursor.l };
   return {
-    offset: 0,
-    size: input.all === true ? PAGE_MOST : (input.limit ?? PAGE_DEFAULT),
+    offset: cursor?.o ?? 0,
+    size:
+      input.limit ??
+      cursor?.l ??
+      (input.all === true ? PAGE_MOST : PAGE_DEFAULT),
   };
 }
 
@@ -202,24 +207,39 @@ export async function listContent(
   // is handed out, so smaller ones would be more reads for the same entries.
   const size = input.all === true ? PAGE_MOST : start.size;
   const read: ContentItem[] = [];
+  /**
+   * How many of the list's rows were asked for so far. The place in the list is counted in these,
+   * never in the entries handed back: a read hook may drop rows of a page once it is read, even
+   * all of them, so an empty page is not the end either.
+   */
+  let passed = 0;
   let more: boolean;
   let total: number | null;
-  // One page, or with `--all` every page in turn up to the stated most.
+  // One page, or with `--all` every page in turn. It ends at the stated most of rows passed as
+  // well as of entries, so a list whose entries a hook drops is not read to its end in one run.
   do {
-    const found = await page(
-      start.offset + read.length,
-      Math.min(size, most - read.length)
-    );
+    const limit = Math.min(size, most - passed);
+    const found = await page(start.offset + passed, limit);
+    passed += limit;
     read.push(...found.items.map(asJson));
     // A total the services counted only so far is no total.
     total = found.meta.totalCapped === true ? null : found.meta.total;
-    more = found.meta.hasNext && found.items.length > 0;
-  } while (input.all === true && more && read.length < most);
+    more = found.meta.hasNext;
+  } while (input.all === true && more && passed < most && read.length < most);
 
-  await assertFieldsReadable(names, input.fields, read, withheld);
+  // Judged where the list begins. A field a rule shows on some entries alone is on one page and
+  // not on the next, so a later page leaves out a name none of its entries carries, whatever the
+  // name is: an unknown, a hidden and a withheld one are left out alike.
+  if (input.after === undefined) {
+    await assertFieldsReadable(names, input.fields, read, withheld);
+  }
   const whole = await shown(read, names, input);
   const items = input.all === true ? whole : withinBytes(whole);
   const truncated = items.length < whole.length;
+  // A page cut at its size goes on after the entries kept. Where a hook dropped rows from among
+  // them, that is before the first one left out, never after it: an entry may come twice, and
+  // none is passed over.
+  const reached = truncated ? Math.min(items.length, passed) : passed;
   return {
     items,
     meta: {
@@ -227,7 +247,7 @@ export async function listContent(
       next:
         more || truncated
           ? cursorOf({
-              o: start.offset + items.length,
+              o: start.offset + reached,
               l: start.size,
               f: listFingerprint(input),
             })

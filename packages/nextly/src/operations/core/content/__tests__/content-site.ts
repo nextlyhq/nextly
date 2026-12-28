@@ -56,6 +56,12 @@ export const NONE = "cr-none";
 /** Read by the super-admin alone. */
 export const PRIVATE = "cr-private";
 export const TAGS = "cr-tags";
+/** Its read hook drops the entries whose title says so from each page of a list. */
+export const THINNED = "cr-thinned";
+/** The same hook, on entries whose text passes a page's size. */
+export const THINNED_LONG = "cr-thinned-long";
+/** Its `note` is shown on the entries that are open, and on no other. */
+export const NOTED = "cr-noted";
 /** Keeps no times, so its entries have no newest. */
 export const UNDATED = "cr-undated";
 /** Its code rule lets no one but a super-admin read it, whatever they hold. */
@@ -103,6 +109,26 @@ const secret = () =>
     access: { read: ({ user }) => user?.id === "ada" || user?.id === "ed" },
   });
 
+/** Shown to the same two, through a hook that may change it. */
+const masked = () =>
+  text({
+    name: "masked",
+    access: { read: ({ user }) => user?.id === "ada" || user?.id === "ed" },
+    hooks: { afterRead: [({ value }) => value] },
+  });
+
+/** Drops an entry titled so from a list's page, once the page is read; one read alone is kept. */
+const dropsSome = {
+  afterRead: [
+    ({ data }: { data?: unknown }) =>
+      Array.isArray(data)
+        ? (data as { title?: unknown }[]).filter(
+            ({ title }) => !String(title).endsWith("dropped")
+          )
+        : data,
+  ],
+};
+
 const collections = [
   defineCollection({
     slug: POSTS,
@@ -147,7 +173,39 @@ const collections = [
   defineCollection({
     slug: NONE,
     dbName: "cr_none",
-    fields: [text({ name: "title" }), number({ name: "stars" }), secret()],
+    fields: [
+      text({ name: "title" }),
+      number({ name: "stars" }),
+      secret(),
+      masked(),
+    ],
+  }),
+  defineCollection({
+    slug: THINNED,
+    dbName: "cr_thinned",
+    hooks: dropsSome,
+    fields: [text({ name: "title" })],
+  }),
+  defineCollection({
+    slug: THINNED_LONG,
+    dbName: "cr_thinned_long",
+    hooks: dropsSome,
+    fields: [text({ name: "title" }), text({ name: "words" })],
+  }),
+  defineCollection({
+    slug: NOTED,
+    dbName: "cr_noted",
+    fields: [
+      text({ name: "title" }),
+      text({ name: "kind" }),
+      text({
+        name: "note",
+        access: { read: ({ data }) => data?.kind === "open" },
+      }),
+      secret(),
+      masked(),
+      text({ name: "internal", admin: { hidden: true } }),
+    ],
   }),
   defineCollection({
     slug: PRIVATE,
@@ -234,6 +292,9 @@ const READS: [string, string][] = [
   ["read", MANY],
   ["read", LONG],
   ["read", NONE],
+  ["read", THINNED],
+  ["read", THINNED_LONG],
+  ["read", NOTED],
   ["read", SETTINGS],
   ["read", UNOPENED],
 ];
