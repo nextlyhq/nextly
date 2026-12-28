@@ -58,6 +58,7 @@ import { refreshContentSources } from "../content-sources";
 import { setupCardData, setupShownTo } from "../setup-card";
 import { readSetupState } from "../setup-reader";
 import type { SetupAnswer, SetupStep } from "../setup-steps";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run on a reused database.
 const NOTES = "su_notes";
@@ -286,6 +287,7 @@ async function call(
     method,
     headers: {
       cookie: await cookie(userId),
+      origin: "http://localhost",
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -444,6 +446,14 @@ describe.each(getConfiguredTestDialects())(
             `update-${HOME}`,
             `update-${LOCKED}`,
           ],
+          grants: grantsNamed([
+            `read-${NOTES}`,
+            "read-users",
+            `read-${HOME}`,
+            `read-${LOCKED}`,
+            `update-${HOME}`,
+            `update-${LOCKED}`,
+          ]),
         },
       };
       const { byKind } = await stepsFor(key);

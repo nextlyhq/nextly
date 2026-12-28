@@ -155,6 +155,7 @@ async function putSetup(
     method: "PUT",
     headers: {
       cookie: await cookie(userId, session),
+      origin: "http://localhost",
       "content-type": "application/json",
     },
     body: JSON.stringify(body),

@@ -521,9 +521,37 @@ describe("the forms plugin as a provider", () => {
       "forms-upload": "/admin/api/forms/contact/upload",
       "forms-max-size": String(cv.maxSize),
       "forms-max-files": String(cv.maxFiles),
+      // The plugin's own limit, as the field sets none.
+      "forms-size-message":
+        "This file is too large. Please choose one up to 10 MB.",
     });
     expect(cv.maxSize).toBeGreaterThan(0);
     expect(cv.maxFiles).toBeGreaterThan(1);
+  });
+
+  it("gives a file field the words the server refuses a larger file with, naming its limit in the page's language", async () => {
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          {
+            type: "file",
+            name: "cv",
+            label: "CV",
+            maxFileSize: 4 * 1024 * 1024,
+          },
+        ],
+      },
+    ]);
+    const described = (await forms.describe("f1", {
+      ...PUBLIC,
+      locale: "fr",
+    })) as unknown as {
+      fields: { name: string; provider?: Record<string, string> }[];
+    };
+    expect(described.fields[0]?.provider?.["forms-size-message"]).toBe(
+      "Ce fichier est trop volumineux. Veuillez choisir un fichier de 4 MB maximum."
+    );
   });
 
   it("leaves a file field plain, with no script, where the site cannot keep visitors' files private", async () => {
@@ -593,6 +621,37 @@ describe("a native post, accepted", () => {
         },
       }
     ),
+  });
+
+  it("refuses a file larger than its field takes, naming the limit in the post's language", async () => {
+    const FOUR_MB = 4 * 1024 * 1024;
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [
+          { type: "file", name: "cv", label: "CV", maxFileSize: FOUR_MB },
+        ],
+      },
+    ]);
+    const big = new File([new Uint8Array(FOUR_MB + 1)], "cv.pdf", {
+      type: "application/pdf",
+    });
+    const result = await forms.accept("f1", {
+      ...post([]),
+      files: new Map([["cv", [big]]]),
+      locale: "it",
+    });
+    expect(result).toEqual({
+      kind: "invalid",
+      issues: [
+        {
+          field: "cv",
+          message:
+            "Questo file è troppo grande. Seleziona un file fino a 4 MB.",
+        },
+      ],
+    });
+    expect(submitForm).not.toHaveBeenCalled();
   });
 
   it("is handed to submitForm as the JSON address hands it, as the public", async () => {

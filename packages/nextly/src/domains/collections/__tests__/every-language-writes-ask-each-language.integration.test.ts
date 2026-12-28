@@ -40,6 +40,7 @@ import {
 import { createDynamicHandlers } from "../../../routeHandler";
 import type { CollectionEntryService } from "../../../services/collections/collection-entry-service";
 import type { AccessControlContext } from "../../../shared/types/access";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // Integration files share fixed system-table names, so this file keeps its
 // own slugs.
@@ -263,6 +264,7 @@ async function rest(
       method,
       headers: {
         cookie: `nextly_session=${token}`,
+        origin: "http://localhost",
         "content-type": "application/json",
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -403,6 +405,7 @@ describe.each(getConfiguredTestDialects())(
               authenticatedScope: {
                 actorType: "apiKey",
                 permissions: [`read-${ANY_LANGUAGE}`],
+                grants: grantsNamed([`read-${ANY_LANGUAGE}`]),
               },
             } as never)
             .then(result => {

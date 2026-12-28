@@ -15,31 +15,32 @@ A task does nothing until the site adds an AI package. Until then it stays regis
 import { defineAITask, definePlugin } from "@nextlyhq/plugin-sdk";
 import { z } from "nextly/zod";
 
-const altText = defineAITask({
-  name: "alt-text",
+const summary = defineAITask({
+  name: "summary",
   version: 1,
-  title: "Alt text",
-  description: "Describes an image for people who can't see it.",
-  input: z.object({ image: z.string() }),
-  output: z.object({ alt: z.string() }),
-  role: "vision",
-  abilities: { structuredOutput: true, imageInput: true },
-  instructions: "Describe the image in one plain sentence.",
-  reads: ["image", "title"],
-  resultGoesTo: "suggestion",
+  title: "Summary",
+  description: "Writes a short summary of a post.",
+  input: z.object({ audience: z.string() }),
+  output: z.object({ summary: z.string() }),
+  role: "writer",
+  abilities: { structuredOutput: true },
+  instructions:
+    "Summarise the post in two plain sentences for the audience named.",
+  reads: ["title", "body"],
+  resultGoesTo: "caller",
   cacheable: true,
   bulk: true,
-  costHint: { inputTokens: 800, outputTokens: 40 },
+  costHint: { inputTokens: 1200, outputTokens: 120 },
   toResult(output) {
-    return output.alt;
+    return output.summary;
   },
 });
 
 export default definePlugin({
-  name: "@acme/media-helper",
+  name: "@acme/summaries",
   version: "1.0.0",
   nextly: ">=0.0.1",
-  contributes: { aiTasks: [altText] },
+  contributes: { aiTasks: [summary] },
 });
 ```
 
@@ -50,13 +51,54 @@ export default definePlugin({
 | `title`, `description` | Plain words for the people choosing and running the task.                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `input`, `output`      | Zod schemas. A model's answer is checked against `output` before your task sees it.                                                                                                                                                                                                                                                                                                                                                                              |
 | `role`                 | The kind of model the task needs: `"fast"`, `"writer"`, `"vision"`, `"embedding"` or `"image"`. The site maps each role to a model; your task never names one.                                                                                                                                                                                                                                                                                                   |
-| `abilities`            | `structuredOutput` and `imageInput`, when the task needs them.                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `abilities`            | `structuredOutput` and `imageInput`, when the task needs them. This version sends a model text only, so a run of a task that needs `imageInput` is refused with `AI_IMAGE_INPUT_UNAVAILABLE`, before anything is sent.                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `instructions`         | The task's fixed instructions to the model.                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `reads`                | The content fields the task reads. Only these will be sent, once the run pipeline that sends them is added.                                                                                                                                                                                                                                                                                                                                                      |
-| `resultGoesTo`         | `"suggestion"` (a person accepts or dismisses it), `"draft"` (written as the person), or `"caller"` (handed back only). A task never publishes, deletes, emails or changes settings.                                                                                                                                                                                                                                                                             |
+| `reads`                | The fields the task reads from the entry or Single a run names. Only these are sent, less what the site never sends ([What is never sent](/docs/ai/runs#what-is-never-sent)). A task that reads no field sends only its input.                                                                                                                                                                                                                                                                                                                                                      |
+| `resultGoesTo`         | `"suggestion"` (a person accepts or dismisses it), `"draft"` (written as the person), or `"caller"` (handed back only). A task never publishes, deletes, emails or changes settings. This version hands results back to the caller only: a run of a task that says `"suggestion"` or `"draft"` is refused with `AI_RESULT_TARGET_UNAVAILABLE`, before anything is sent.                                                                                                                                                                                                                                                                             |
 | `cacheable`, `bulk`    | Whether an answer may be reused for the same input, and whether the task may run over many entries in one job.                                                                                                                                                                                                                                                                                                                                                   |
 | `costHint`             | Your estimate of one item's tokens, so a budget can be checked before a run starts.                                                                                                                                                                                                                                                                                                                                                                              |
-| `toResult`             | Optional. Turns the checked output into the result. It receives the checked output and a context that can read content (`listEntries`, `findEntryById`, `count`) as the person the run acts as (for a run on an API key, with the key's own access, not its owner's), and nothing else: it can't read as the system, write, delete, or reach a model, a key or the network. The run pipeline writes the result itself, as a suggestion or as the person's draft. |
+| `toResult`             | Optional. Turns the checked output into the result. It receives the checked output and a context that can read content (`listEntries`, `findEntryById`, `count`) as the person the run acts as (for a run on an API key, with the key's own access, not its owner's), and nothing else: it can't read as the system, write, delete, or reach a model, a key or the network. It is for a result kept as a suggestion or a draft, which the run pipeline writes itself; this version hands the checked output back to the caller and doesn't call it. |
+
+## Run a task
+
+From your server code, run a task with `nextly.ai.run`, as the person it is for:
+
+```ts
+import { getNextly } from "nextly";
+
+import config from "../../nextly.config";
+
+const nextly = await getNextly({ config });
+
+export async function summarise(personId: string, postId: string) {
+  const { output, usage } = await nextly.ai.run({
+    user: { id: personId },
+    task: { owner: "@acme/summaries", name: "summary" },
+    input: { audience: "newsletter readers" },
+    target: { collection: "posts", id: postId },
+  });
+  return { output, usage };
+}
+```
+
+The run needs the person to hold "Use AI" and to be able to read the entry, and edit it where the task writes its result. It is held to the site's [monthly budgets](/docs/ai/usage#budgets) and goes through [the run pipeline](/docs/ai/runs): the site's instructions and its never-send list apply, and, for a cacheable task, the cache. It answers with the checked `output` and what the run used, in `usage`. `nextly.ai.tasks({ user })` lists every registered task and whether that person may run it; `nextly.ai.status({ user, target })` says whether AI is set up and what they may run on that entry.
+
+The site chooses the model: your task names a role, and the site maps each role to one of its providers. Your plugin never sees a key or a provider.
+
+## Test a task
+
+In a test, start a site with your plugin and `@nextlyhq/plugin-ai`, and name as its provider a small server in your test that answers as an OpenAI-compatible service, at `http://localhost:<port>/v1` (a test site reaches `localhost` over plain HTTP, as a site in development does):
+
+```ts
+ai({
+  providers: [
+    { kind: "openai-compatible", id: "stub", baseURL: "http://localhost:4010/v1" },
+  ],
+  roles: { writer: { provider: "stub", model: "any" } },
+});
+```
+
+Have the server answer with JSON in your task's `output` shape, and look at what it was sent to see what your task sends: the task's instructions in one message, and in another the run's input and the fields it reads, as JSON between `<site-content>` markers. `createTestNextly` from `@nextlyhq/plugin-sdk/testing` starts the site; see [Testing plugins](/docs/plugins/testing).
 
 ## When a site starts
 

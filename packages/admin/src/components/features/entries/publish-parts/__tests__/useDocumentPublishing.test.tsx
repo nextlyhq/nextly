@@ -311,6 +311,28 @@ describe("publishing from an editor's page", () => {
     expect(publish).not.toHaveBeenCalled();
   });
 
+  it("opens the choice with the shared fields chosen where the language's change, kept whole, edits them, since publishing it without them is refused", async () => {
+    serve(SPANISH_LIVE);
+    render(
+      <Page
+        document={post({
+          _sharedChangesPending: true,
+          _sharedChangesKeptWhole: true,
+        })}
+      />
+    );
+
+    await press();
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Publish changes",
+    });
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Shared fields" })
+    ).toBeChecked();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
   it("opens the choice with the shared fields chosen where they hold changes", async () => {
     serve(SPANISH_LIVE);
     render(<Page document={post({ _sharedChangesPending: true })} />);

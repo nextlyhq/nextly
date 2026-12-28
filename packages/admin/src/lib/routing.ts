@@ -452,6 +452,21 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
     };
   }
 
+  // A document view's address before plugin views are known, as on a direct load or a reload of
+  // the page builder: the view may yet be one a plugin declares, so it is held rather than called
+  // missing, as a plugin page's address is, with the same error and retry should admin-meta fail.
+  // Never the editor meanwhile: drawn with no view, it would show the plain form and take the
+  // document's lock. Once views are known, an address no plugin declared is not found.
+  if (dynamic && !arePluginPagesKnown()) {
+    return {
+      Component: () => React.createElement(PluginPageHold),
+      params: {},
+      searchParams: parseSearchParams(rawSearch),
+      routeType: "private",
+      section: dynamic.section,
+    };
+  }
+
   // Not found
   return {
     Component: () => React.createElement(NotFoundPage, { path: pathname }),

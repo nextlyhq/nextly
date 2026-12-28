@@ -70,6 +70,8 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "migrate:resolve",
   "migrate:status",
   "permissions:cleanup",
+  // Sends several operations in one call, so not one operation itself.
+  "plan run",
   "plugins add",
   "plugins install",
   "plugins uninstall",
@@ -85,7 +87,6 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "trash empty",
   "trash list",
   "trash restore",
-  "upgrade",
   "users create",
   "users create-admin",
   "users:clear-plaintext-passwords",

@@ -198,6 +198,10 @@ const HELD_WRITES_KEPT =
 const APPROVAL_REQUESTS_KEPT =
   "A run held for a person's approval on the approval page is recorded as a request, one row per request, with what it would run until it ends and what it ended with. The table is new, so nothing an installation held lives in it, and it stays empty until a run is held.";
 
+/** Why the cache tags a revalidate profile marks stale get a table. */
+const CACHE_TAG_STALE_MARKS_KEPT =
+  'A cache tag marked stale by a revalidate profile such as "max" is recorded here, one row per tag, so every instance serves its cached entries stale while they refresh. The table is new, so nothing an installation held lives in it, and it stays empty until a site calls revalidateTag with such a profile.';
+
 /**
  * Why the webhooks table gains its failure-run and switch-off columns: how
  * many deliveries in a row failed for good and since when, and when and why
@@ -2076,6 +2080,10 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     operation: "add column single_site_style.design_changes: json null",
     dialects: ["mysql"],
     reason: DESIGN_CHANGES_KEPT,
+  },
+  {
+    operation: "create table nextly_cache_tag_stale_marks",
+    reason: CACHE_TAG_STALE_MARKS_KEPT,
   },
   {
     operation: "create table nextly_recent_items",

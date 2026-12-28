@@ -41,6 +41,8 @@ const OWN_ANSWERS: Readonly<Record<string, RegExp>> = {
   "telemetry.enable": /Telemetry enabled\./,
   "telemetry.disable": /Telemetry disabled\./,
   "telemetry.reset": /Telemetry consent reset\./,
+  // Said as its plan starts reading the project and the registry, before either answers.
+  upgrade: /Starting the upgrade\.\.\./,
 };
 
 /** `text`, matched as it is written. */

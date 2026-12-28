@@ -16,12 +16,17 @@ type Method = "GET" | "POST" | "PATCH" | "DELETE";
 export const one = (value: unknown): Doc | undefined =>
   ((Array.isArray(value) ? value[0] : value) as Doc | null) ?? undefined;
 
-export async function documentRequests(t: TestNextly, person?: string) {
+export async function documentRequests(
+  t: TestNextly,
+  person?: string,
+  /** The key's scope: every permission the person holds, or reads alone. */
+  tokenType: "full-access" | "read-only" = "full-access"
+) {
   const { key } = await t
     .getService("apiKeyService")
     .createApiKey(person ?? (await superAdminUser(t, "editor")), {
       name: person ?? "editor",
-      tokenType: "full-access",
+      tokenType,
       expiresIn: "unlimited",
     });
   const handlers = createDynamicHandlers();

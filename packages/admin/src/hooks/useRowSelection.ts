@@ -113,7 +113,27 @@ import type {
 export function useRowSelection(
   options: UseRowSelectionOptions = {}
 ): UseRowSelectionReturn {
-  const { maxSelections = 1000, onMaxSelectionsReached } = options;
+  const { maxSelections = 1000, onMaxSelectionsReached, limitNotice } = options;
+
+  /**
+   * Warn that a selection stopped at the limit: in the caller's words when it
+   * gave them, else in the generic ones each path below writes.
+   */
+  const warnLimit = useCallback(
+    (generic: string) => {
+      if (limitNotice) {
+        toast.warning(
+          limitNotice.title,
+          limitNotice.description === undefined
+            ? undefined
+            : { description: limitNotice.description }
+        );
+      } else {
+        toast.warning("Selection limit reached", { description: generic });
+      }
+    },
+    [limitNotice]
+  );
 
   // Internal state: Set for O(1) lookups
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -144,10 +164,9 @@ export function useRowSelection(
         } else {
           // Check maxSelections limit before adding
           if (maxSelections !== undefined && next.size >= maxSelections) {
-            // Show warning toast
-            toast.warning("Selection limit reached", {
-              description: `You can only select up to ${maxSelections} items at once.`,
-            });
+            warnLimit(
+              `You can only select up to ${maxSelections} items at once.`
+            );
 
             // Call custom callback if provided
             if (onMaxSelectionsReached) {
@@ -161,7 +180,7 @@ export function useRowSelection(
         return next;
       });
     },
-    [maxSelections, onMaxSelectionsReached]
+    [maxSelections, onMaxSelectionsReached, warnLimit]
   );
 
   /**
@@ -184,10 +203,9 @@ export function useRowSelection(
     (ids: string[]) => {
       // Check maxSelections limit
       if (maxSelections !== undefined && ids.length > maxSelections) {
-        // Show warning toast
-        toast.warning("Selection limit reached", {
-          description: `Cannot select ${ids.length} items. Limiting to ${maxSelections} items.`,
-        });
+        warnLimit(
+          `Cannot select ${ids.length} items. Limiting to ${maxSelections} items.`
+        );
 
         // Call custom callback if provided
         if (onMaxSelectionsReached) {
@@ -200,7 +218,7 @@ export function useRowSelection(
         setSelectedIds(new Set(ids));
       }
     },
-    [maxSelections, onMaxSelectionsReached]
+    [maxSelections, onMaxSelectionsReached, warnLimit]
   );
 
   /**
@@ -227,10 +245,9 @@ export function useRowSelection(
         for (const id of pageIds) {
           // Check maxSelections limit before adding each item
           if (maxSelections !== undefined && next.size >= maxSelections) {
-            // Show warning toast
-            toast.warning("Selection limit reached", {
-              description: `Cannot select more than ${maxSelections} items. Some items were not selected.`,
-            });
+            warnLimit(
+              `Cannot select more than ${maxSelections} items. Some items were not selected.`
+            );
 
             // Call custom callback if provided
             if (onMaxSelectionsReached) {
@@ -248,7 +265,7 @@ export function useRowSelection(
         return next;
       });
     },
-    [maxSelections, onMaxSelectionsReached]
+    [maxSelections, onMaxSelectionsReached, warnLimit]
   );
 
   /**

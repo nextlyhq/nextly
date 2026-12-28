@@ -29,7 +29,10 @@ import {
   EVERY_LOCALE,
   EVERY_TRANSLATION,
 } from "../../domains/i18n/locale-selector";
-import { reachesLocalizedFieldGroupIn } from "../../domains/i18n/per-language-fields";
+import {
+  keepsContentPerLanguageIn,
+  keepsStatusPerLanguageIn,
+} from "../../domains/i18n/per-language-fields";
 import { contentDiffersByLanguage } from "../../domains/i18n/per-language-storage";
 import {
   resolveLocaleChain,
@@ -177,6 +180,8 @@ export function queryWriteLanguagesFor(
 interface DeclaredContent {
   slug: string;
   localized?: boolean;
+  /** Whether it has Draft/Published. */
+  status?: boolean;
   fields?: readonly { type: string }[];
 }
 
@@ -218,46 +223,56 @@ function registeredLocalization(): SanitizedLocalizationConfig | undefined {
 
 /**
  * Whether what `target` stores differs by language, as the registered
- * configuration declares it: a collection or Single the site localizes, or one
- * with a field group that is localized, whose values a read shows in the
- * language it asks for; and a field group that is localized itself.
- * `undefined` where the configuration does not declare it: one built in the
- * admin, which holds no rule that could read a language.
+ * configuration declares it: a collection or Single that keeps any of its
+ * content per language (`keepsContentPerLanguageIn`, the answer every
+ * shared-value check reads too), whose values a read shows in the language it
+ * asks for; and a field group that is localized itself, or kept per language
+ * under per-language storage. `undefined` where the configuration does not
+ * declare it: one built in the admin, which holds no rule that could read a
+ * language.
  */
 function storedByLanguage(target: AccessRuleTarget): boolean | undefined {
   const content = registeredContent();
+  const declared = declaredContentOf(target, content);
+  if (declared === undefined) return undefined;
+  // A field group judged on its own: translated, or under `experimental.perLanguageStorage` with
+  // a translatable value to keep per language.
+  if (target.kind === "component") return contentDiffersByLanguage(declared);
+  const bySlug = new Map(
+    (content?.fieldGroups ?? []).map(group => [group.slug, group])
+  );
+  return (
+    keepsContentPerLanguageIn(declared, slug => bySlug.get(slug) ?? null) ===
+    true
+  );
+}
+
+/** The collection, Single or field group `target` names, as the configuration declares it. */
+function declaredContentOf(
+  target: AccessRuleTarget,
+  content: RegisteredContent | undefined
+): DeclaredContent | undefined {
   const declaredIn = {
     collection: content?.collections,
     single: content?.singles,
     component: content?.fieldGroups,
   }[target.kind];
-  const declared = declaredIn?.find(entity => entity.slug === target.slug);
-  if (declared === undefined) return undefined;
-  // Translated, or under `experimental.perLanguageStorage` with a translatable value to keep per
-  // language: one whose every field is shared is the same in every language.
-  if (contentDiffersByLanguage(declared)) return true;
-  return (
-    target.kind !== "component" &&
-    hasLocalizedFieldGroup(declared, content?.fieldGroups ?? [])
-  );
+  return declaredIn?.find(entity => entity.slug === target.slug);
 }
 
 /**
- * Whether `declared` reaches a field group that is localized, at any depth,
- * through the declared field groups. A localized one missed here is judged as
- * content the same in every language, which is told every language.
+ * Whether publishing or taking down what `target` stores moves one language alone: only where
+ * each language keeps a status of its own, as its storage does (`keepsStatusPerLanguageIn`): a
+ * document marked translated with a translations table to hold each language's status. One not
+ * marked translated, or marked translated with no such table, keeps one status for every
+ * language, even where its values differ by language, so publishing it or taking it down in one
+ * language moves it in every language. `undefined` where the configuration does not declare it.
  */
-function hasLocalizedFieldGroup(
-  declared: DeclaredContent,
-  fieldGroups: readonly DeclaredContent[]
-): boolean {
-  const bySlug = new Map(fieldGroups.map(group => [group.slug, group]));
-  return (
-    reachesLocalizedFieldGroupIn(
-      declared.fields ?? [],
-      slug => bySlug.get(slug) ?? null
-    ) === true
-  );
+function statusKeptByLanguage(target: AccessRuleTarget): boolean | undefined {
+  if (target.kind === "component") return undefined;
+  const declared = declaredContentOf(target, registeredContent());
+  if (declared === undefined) return undefined;
+  return keepsStatusPerLanguageIn(declared);
 }
 
 /**
@@ -270,9 +285,25 @@ function hasLocalizedFieldGroup(
  */
 export function languagesOfContent(
   target: AccessRuleTarget,
-  language: RuleLanguage
+  language: RuleLanguage,
+  /**
+   * The operation the rule judges, where one is: a publish or an unpublish of an entity whose
+   * languages share one status moves every language (`statusKeptByLanguage`), so its rule is told
+   * every language as the languages it involves, whatever language the request names. The
+   * language it is asked in stays: a rule asked once in each language (`askEachLanguage`) still
+   * judges each, and one keyed on the language alone judges the language named.
+   */
+  operation?: string
 ): RuleLanguage {
-  return storedByLanguage(target) === false ? everyLanguage() : language;
+  if (storedByLanguage(target) === false) return everyLanguage();
+  if (
+    (operation === "publish" || operation === "unpublish") &&
+    statusKeptByLanguage(target) === false
+  ) {
+    const every = everyLanguage().locales;
+    return every.length === 0 ? language : { ...language, locales: every };
+  }
+  return language;
 }
 
 /** {@link readLanguagesFor}, on the site's registered configuration. */

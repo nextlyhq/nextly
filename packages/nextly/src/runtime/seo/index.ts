@@ -32,6 +32,8 @@ export type {
   PageMetadataValues,
   PageListItem,
   PageQuestion,
+  PageRelatedEntries,
+  PageRelatedRequest,
   PageRobots,
   PageStructuredDataHints,
   StructuredDataNode,

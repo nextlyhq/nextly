@@ -43,6 +43,7 @@ import {
 } from "../plugins/admin-views";
 import { resolveBuilderRevalidate } from "../revalidation/builder-revalidate";
 import { getHandlerConfig } from "../route-handler/handler-config";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { CollectionRegistryService } from "../services/collections/collection-registry-service";
 import type { FieldGroupRegistryService } from "../services/field-groups/field-group-registry-service";
 import { requireBuilderEnabled } from "../shared/builder-access";
@@ -170,7 +171,7 @@ export const GET = withErrorHandler(
  * `NextlyError.forbidden` with `reason: "collection-locked"` if the
  * collection is locked (code-first collections cannot be modified via API).
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("update-collection");
@@ -381,6 +382,9 @@ export const PATCH = withErrorHandler(
   }
 );
 
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);
+
 /**
  * DELETE handler for removing a collection.
  *
@@ -389,7 +393,7 @@ export const PATCH = withErrorHandler(
  * collection is locked (code-first collections cannot be deleted via API), and
  * a conflict naming what depends on it while anything does.
  */
-export const DELETE = withErrorHandler(
+const handleDelete = withErrorHandler(
   async (request: Request, context: RouteContext) => {
     // Schema DDL: refuse when the builder is disabled for this environment.
     requireBuilderEnabled("delete-collection");
@@ -428,3 +432,6 @@ export const DELETE = withErrorHandler(
     return new Response(null, { status: 204 });
   }
 );
+
+/** `handleDelete`, asked the session-write checks first (`claimedWrite`). */
+export const DELETE = claimedWrite(handleDelete);

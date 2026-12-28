@@ -52,6 +52,7 @@ export {
 } from "../plugin-events/postgres";
 export { nextlyLimitStore } from "../limit-store/postgres";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/postgres";
+export { nextlyCacheTagStaleMarks } from "../cache-tag-stale-marks/postgres";
 export { nextlyCliCredentialsPg as nextlyCliCredentials } from "../cli-credentials/postgres";
 export { nextlyCliSignInRequestsPg as nextlyCliSignInRequests } from "../cli-sign-in-requests/postgres";
 export { nextlyDataRunsPg as nextlyDataRuns } from "../data-runs/postgres";

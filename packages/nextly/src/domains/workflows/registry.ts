@@ -697,14 +697,16 @@ export function workflowFallbacks(): readonly WorkflowFallback[] {
 
 /**
  * The fallback recorded for one Builder collection or Single at this start, or `null` where its
- * workflow, if it names one, is in use: what the Schema Builder warns of on that entity.
+ * workflow, if it names one, is in use: what the Schema Builder warns of on that entity. Read from
+ * `fallbacks` where given (a judgement a caller already holds).
  */
 export function workflowFallbackOf(
   kind: "collection" | "single",
-  slug: string
+  slug: string,
+  fallbacks: readonly WorkflowFallback[] = published.fallbacks
 ): WorkflowFallback | null {
   return (
-    published.fallbacks.find(
+    fallbacks.find(
       fallback => fallback.kind === kind && fallback.slug === slug
     ) ?? null
   );
@@ -990,13 +992,16 @@ export function registeredWorkflows(): RegisteredWorkflow[] {
 }
 
 /**
- * The workflow a collection or Single is attached to, or `undefined`.
+ * The workflow a collection or Single is attached to, or `undefined`: in the registry in force, or
+ * in `registered` where given (a judgement a caller already holds, so its other answers and this
+ * one come from the same judgement).
  */
 export function workflowAttachedTo(
   kind: "collection" | "single",
-  slug: string
+  slug: string,
+  registered: ReadonlyMap<string, RegisteredWorkflow> = published.registered
 ): RegisteredWorkflow | undefined {
-  return registeredWorkflows().find(entry =>
+  return [...registered.values()].find(entry =>
     (kind === "collection" ? entry.collections : entry.singles).includes(slug)
   );
 }

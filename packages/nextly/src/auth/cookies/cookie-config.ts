@@ -98,5 +98,14 @@ export function parseCookie(
 ): string | null {
   if (!cookieHeader) return null;
   const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${name}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : null;
+  if (!match) return null;
+  // A value whose percent-encoding is broken (`%`, `%zz`) is answered as
+  // sent, not thrown: every reader of a cookie runs before a route's error
+  // boundary, so a throw here answered a stray cookie with no response at
+  // all. Undecoded, it is still a credential presented, and verifies as none.
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
 }

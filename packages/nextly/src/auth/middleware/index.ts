@@ -739,8 +739,8 @@ function entryAnsweredAsMissing(
 
 /**
  * Permission-based authorization middleware (any of multiple permissions).
- * Checks the authenticated caller holds at least one of them, a key by its
- * stored slugs and a session by its permissions. No code rule is read, which
+ * Checks the authenticated caller holds at least one of them, a key and a
+ * session each by their own permissions. No code rule is read, which
  * is where it still differs from the one decision.
  */
 export async function requireAnyPermission(
@@ -895,6 +895,8 @@ const OPERATION_LANGUAGES: ReadonlyMap<string, OperationLanguage> = new Map([
   ["discardWorkingDraft", "as-named"],
   ["takeLiveSharedValues", "as-named"],
   ["takeLiveSingleSharedValues", "as-named"],
+  ["discardSharedChanges", "as-named"],
+  ["discardSingleSharedChanges", "as-named"],
   ["autosaveEntry", "as-named"],
   ["updateSingleDocument", "write"],
   ["autosaveSingle", "as-named"],

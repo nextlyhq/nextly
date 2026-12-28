@@ -626,3 +626,33 @@ export {
   type SiteTextRole,
   type SiteTextUnderline,
 } from "../style/site-text";
+/**
+ * Word styles: the site's named looks for a few words, each a size relative
+ * to the text around them and optionally a colour and a weight. Public
+ * because the plugin stores and judges the list, the editor makes them and
+ * offers them in the text toolbar, and the renderer and the CMS's HTML draw
+ * the mark that names one, all by one reading.
+ *
+ * @experimental
+ */
+export {
+  MAX_WORD_STYLE_NAME_LENGTH,
+  MAX_WORD_STYLES,
+  renameWordStyle,
+  usableWordStyles,
+  WORD_STYLE_SIZE_RANGE,
+  WORD_STYLE_WEIGHTS,
+  wordStyleEm,
+  wordStyleIdFor,
+  wordStylesCss,
+  wordStylesIssues,
+  wordStyleValues,
+  type WordStyle,
+} from "../style/word-styles";
+export {
+  isWordStyleId,
+  WORD_STYLE_CLASS_PREFIX,
+  WORD_STYLE_STATE_KEY,
+  wordStyleClassName,
+  wordStyleOf,
+} from "../rich-text-word-style";

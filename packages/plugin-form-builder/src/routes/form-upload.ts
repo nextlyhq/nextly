@@ -17,7 +17,8 @@
  * `uploads.maxFileSize`, so an oversized request is refused without being
  * held in memory. The file is then judged, stored and recorded as a plain
  * form post's files are (`handlers/visitor-upload`): its type, its size,
- * Nextly's own checks of its contents, and the visitor's upload limit. An
+ * Nextly's own checks of its contents, and the visitor's upload limit; a
+ * file too large is refused in the language `?locale=` names. An
  * upload no submission claims is deleted after a day. Where the site cannot
  * keep private files, it is refused with `503`, and nothing is written.
  *
@@ -35,11 +36,13 @@ import {
   fileFieldsOf,
   holdUploadRate,
   storeVisitorFile,
-  tooLargeMessage,
   uploadsEnabled,
   type FileField,
 } from "../handlers/visitor-upload";
 import type { ResolvedFormBuilderConfig } from "../types";
+import { savedWordsReader } from "../utils/saved-visitor-words";
+import { tooLargeMessage } from "../utils/upload-rules";
+import { visitorWordsFor, type VisitorWords } from "../utils/visitor-words";
 
 import { formAt, noSuchForm, type PublicForm } from "./public-forms";
 
@@ -57,8 +60,22 @@ function refusal(path: string, code: string, message: string, log = {}) {
   });
 }
 
-function tooLarge(limit: number): NextlyError {
-  return refusal("file", "SIZE_EXCEEDED", tooLargeMessage(limit));
+function tooLarge(limit: number, words: VisitorWords): NextlyError {
+  return refusal("file", "SIZE_EXCEEDED", tooLargeMessage(limit, words));
+}
+
+/**
+ * The visitor's words, in the language `?locale=` names on the upload URL,
+ * as the submit route reads it: the author's saved words, then the site's,
+ * then the plugin's. A URL naming none reads as English.
+ */
+async function visitorWordsOf(
+  req: Request,
+  ctx: PluginRouteContext,
+  config: ResolvedFormBuilderConfig
+): Promise<VisitorWords> {
+  const locale = new URL(req.url).searchParams.get("locale") || undefined;
+  return visitorWordsFor(locale, config.words, await savedWordsReader(ctx)());
 }
 
 /** The form at `slug` if it takes submissions now, refused as submit is. */
@@ -85,7 +102,11 @@ async function openFormAt(
  * The request body, read to `max` bytes and no further: a body past it is
  * refused, and its stream cancelled, before it is held whole.
  */
-async function readCapped(req: Request, max: number): Promise<Buffer> {
+async function readCapped(
+  req: Request,
+  max: number,
+  words: VisitorWords
+): Promise<Buffer> {
   if (!req.body) return Buffer.alloc(0);
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -96,22 +117,28 @@ async function readCapped(req: Request, max: number): Promise<Buffer> {
     total += value.byteLength;
     if (total > max) {
       await reader.cancel();
-      throw tooLarge(max - MULTIPART_OVERHEAD);
+      throw tooLarge(max - MULTIPART_OVERHEAD, words);
     }
     chunks.push(value);
   }
 }
 
 /** The multipart body, refused when it is not one or is larger than `limit`. */
-async function readUploadBody(req: Request, limit: number): Promise<FormData> {
+async function readUploadBody(
+  req: Request,
+  limit: number,
+  words: VisitorWords
+): Promise<FormData> {
   const max = limit + MULTIPART_OVERHEAD;
   const declared = Number(req.headers.get("content-length") ?? Number.NaN);
-  if (Number.isFinite(declared) && declared > max) throw tooLarge(limit);
+  if (Number.isFinite(declared) && declared > max) {
+    throw tooLarge(limit, words);
+  }
   const type = req.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("multipart/form-data")) {
     throw refusal("file", "INVALID", "Send the file as multipart form data.");
   }
-  const bytes = await readCapped(req, max);
+  const bytes = await readCapped(req, max, words);
   try {
     return await new Response(new Uint8Array(bytes), {
       headers: { "content-type": type },
@@ -161,13 +188,15 @@ async function acceptUpload(
     throw refusal("field", "INVALID", "This form takes no files.");
   }
   await holdUploadRate(req, form.id, config);
-  const body = await readUploadBody(req, config.uploads.maxFileSize);
+  const words = await visitorWordsOf(req, ctx, config);
+  const body = await readUploadBody(req, config.uploads.maxFileSize, words);
   const field = fileFieldOf(form, body.get("field"));
   const file = theFile(body);
   const stored = await storeVisitorFile(ctx, config, {
     formId: form.id,
     field,
     file,
+    words,
   });
   if (!stored.ok) throw refusal("file", stored.code, stored.message);
   // What the visitor's form puts in the field's answer is `fileId`; the

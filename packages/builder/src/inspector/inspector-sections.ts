@@ -302,7 +302,7 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
   },
   {
     key: "menu-current",
-    label: MENU_WORDS.currentLink,
+    label: MENU_WORDS.currentPage,
     properties: [
       ["menuCurrentColor", "normal-state"],
       ["menuCurrentBackground", "normal-state"],
@@ -311,10 +311,12 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDef[] = [
   },
   {
     key: "menu-area",
-    label: MENU_WORDS.currentPageLink,
+    label: MENU_WORDS.currentSection,
     properties: [
       ["menuAreaColor", "normal-state"],
       ["menuAreaBackground", "normal-state"],
+      // The same Weight row the current page's link has.
+      ["menuAreaWeight", "normal-state"],
     ],
   },
   {

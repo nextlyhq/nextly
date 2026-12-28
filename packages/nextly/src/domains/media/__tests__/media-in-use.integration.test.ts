@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, text, upload } from "../../../config";
 import {
   definePlugin,
@@ -26,6 +27,9 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { MEDIA_USAGE_RECORDED_KEY } from "../usage/media-usage-store";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 let current: TestNextly | undefined;
 let ctx: PluginContext | undefined;

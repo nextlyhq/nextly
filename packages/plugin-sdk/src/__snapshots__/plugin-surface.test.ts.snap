@@ -863,6 +863,8 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "PageMetadataSource (type)",
   "PageMetadataValues (type)",
   "PageQuestion (type)",
+  "PageRelatedEntries (type)",
+  "PageRelatedRequest (type)",
   "PageRobots (type)",
   "PageStructuredDataHints (type)",
   "PaginatedResult (type)",
@@ -1211,6 +1213,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "narrowScope (value)",
   "nearestMediaCopyWidth (value)",
   "nextlyTags (value)",
+  "noticeReaderFor (value)",
   "number (value)",
   "option (value)",
   "ownIdentityFieldNames (value)",
@@ -1224,6 +1227,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "publicAddressProblem (value)",
   "publicAddressesOf (value)",
   "readPluginPackageDeclaration (value)",
+  "readRelatedEntries (value)",
   "readStoredFields (value)",
   "readableContent (value)",
   "readableTitleText (value)",
@@ -1252,6 +1256,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "upload (value)",
   "validateFieldValues (value)",
   "widgetChartColour (value)",
+  "withRenamedNoticeKind (value)",
   "withSiteRootsRead (value)",
 ]
 `;

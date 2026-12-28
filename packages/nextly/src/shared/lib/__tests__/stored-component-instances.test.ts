@@ -78,6 +78,8 @@ describe("a stored component instance going live", () => {
         mode: "update",
         write: NOT_AN_ENTRY_WRITE,
         judgeComponentInstances: true,
+        // Judging stored rows names the database they are on.
+        dialect: "postgresql",
         componentFields: slug =>
           slug === "hero"
             ? ([

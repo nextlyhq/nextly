@@ -80,6 +80,7 @@ function site(overrides: Partial<PluginSuperAdminEmailDeps> = {}) {
     alreadySent: vi.fn(async () => false),
     reserve: vi.fn(async () => ADMITTED),
     release: vi.fn(async () => ({ status: "done" })),
+    sent: vi.fn(async () => ({ status: "done" })),
     storeShared: () => true,
     transaction: vi.fn(async work => work(TX)),
     recordActivity: vi.fn(async (_tx, activity) => {
@@ -343,15 +344,86 @@ describe("a plugin's email to the site's owners", () => {
       );
     });
 
-    it("is skipped, spending nothing, when another call claimed the key first", async () => {
+    /** A reservation refused by the rules named. */
+    const refusedBy = (...rules: string[]) =>
+      vi.fn(async () => ({
+        status: "refused" as const,
+        retryAfterMs: 1000,
+        refusedBy: rules,
+        entries: [],
+      }));
+
+    it.each([[["sending"]], [["sending", "event-1"]]])(
+      "is unavailable, never a duplicate, while another call holds the key and has sent nothing: %o",
+      async rules => {
+        // That call may still fail, or its process may have ended: whoever
+        // asked must try again, not take the owners as told.
+        const { deps } = site({ reserve: refusedBy(...rules) });
+        expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+          status: "unavailable",
+        });
+        expect(deps.transaction).not.toHaveBeenCalled();
+        expect(deps.queue).not.toHaveBeenCalled();
+      }
+    );
+
+    it("is a duplicate where the call that held the key has sent it since", async () => {
       const { deps } = site({
-        reserve: vi.fn(async () => ({
-          status: "refused" as const,
-          retryAfterMs: 1000,
-          refusedBy: ["dedupe"],
-          entries: [],
-        })),
+        reserve: refusedBy("sending"),
+        alreadySent: vi
+          .fn<PluginSuperAdminEmailDeps["alreadySent"]>()
+          .mockResolvedValueOnce(false)
+          .mockResolvedValue(true),
       });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "skipped",
+        reason: "duplicate",
+      });
+    });
+
+    it("holds the key as sent once the emails are queued, and not where they were not", async () => {
+      const order: string[] = [];
+      const { deps } = site({
+        transaction: vi.fn(async work => {
+          const done = await work(TX);
+          order.push("commit");
+          return done;
+        }),
+        sent: vi.fn(async () => {
+          order.push("sent");
+        }),
+      });
+      await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
+      expect(order).toEqual(["commit", "sent"]);
+      expect(deps.sent).toHaveBeenCalledWith(
+        "@acme/ai",
+        "providers-changed",
+        "provider-set:000000000007"
+      );
+
+      const failed = site({
+        transaction: vi.fn(async () => {
+          throw new Error("down");
+        }),
+      });
+      await sendPluginSuperAdminEmail(failed.deps, SENDER, INPUT);
+      expect(failed.deps.sent).not.toHaveBeenCalled();
+    });
+
+    it("answers queued where the key could not be held after: the row says it was sent", async () => {
+      const { deps } = site({
+        sent: vi.fn(async () => {
+          throw new Error("down");
+        }),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "queued",
+        recipients: 2,
+      });
+    });
+
+    it("is skipped, spending nothing, when an earlier call sent the key", async () => {
+      const { deps } = site({ reserve: refusedBy("dedupe") });
       expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
         status: "skipped",
         reason: "duplicate",
@@ -555,10 +627,35 @@ describe("a plugin's email to the site's owners", () => {
       ["dotted letters", "N.e.x.t.l.y Alerts"],
       ["a capital I for l", "NextIy"],
       ["a one for l", "Next1y"],
+      // Look-alikes Unicode's confusables data names, and the small capitals
+      // it leaves out: each reads as "Nextly" and none is a Latin letter.
+      ["small capitals", "\u0274\u1D07x\u1D1B\u029F\u028F"],
+      ["Lisu letters", "\uA4E0\uA4F0\uA4EB\uA4D4\uA4E1\uA4EC Alerts"],
+      ["Coptic small letters", "\u2C9Bext\u2CD1y"],
+      ["Coptic capitals", "\u2C9Ae\u2CAC\u2CA6\u2CD0\u2CA8"],
+      // Letters that pass for Latin ones but whose UTS #39 prototype is not
+      // ASCII (Greek epsilon's is Latin open e), and symbols it maps itself.
+      ["a Greek epsilon", "N\u03B5xtly"],
+      ["a Greek eta for n", "\u03B7extly"],
+      ["a Greek chi", "Ne\u03C7tly"],
+      ["a Greek tau", "Nex\u03C4ly"],
+      ["a vertical line for l", "Next|y"],
     ])("sees a Nextly claim written with %s", (_how, label) => {
       expect(superAdminEmailLabel(label, "@acme/ai", NO_HOSTS)).toBe(
         "@acme/ai"
       );
+    });
+
+    it.each([
+      ["a plain label", "SEO & Sitemaps"],
+      [
+        "a Cyrillic word",
+        "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430",
+      ],
+      ["a Japanese name", "\u65E5\u672C\u8A9E\u30C4\u30FC\u30EB"],
+      ["a word holding next", "Nextgen Forms"],
+    ])("keeps %s that claims nothing", (_how, label) => {
+      expect(superAdminEmailLabel(label, "@acme/ai", NO_HOSTS)).toBe(label);
     });
 
     it("uses a neutral name when the package name claims Nextly too", () => {
@@ -591,6 +688,13 @@ describe("a plugin's email to the site's owners", () => {
         await sendPluginSuperAdminEmail(unverified.deps, SENDER, {
           ...INPUT,
           subject: "N e x t l y security alert",
+        })
+      ).toEqual({ status: "invalid", problem: "subject-claims-nextly" });
+      // Written in small capitals, which the confusables data alone leaves apart.
+      expect(
+        await sendPluginSuperAdminEmail(unverified.deps, SENDER, {
+          ...INPUT,
+          subject: "\u0274\u1D07x\u1D1B\u029F\u028F security alert",
         })
       ).toEqual({ status: "invalid", problem: "subject-claims-nextly" });
       expectNothingDone(unverified.deps);

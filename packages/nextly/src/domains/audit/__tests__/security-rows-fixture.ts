@@ -111,7 +111,12 @@ export async function rest(
   const credentials: Record<string, string> =
     "key" in caller
       ? { authorization: `Bearer ${caller.key}` }
-      : { cookie: await sessionCookie(caller.session) };
+      : {
+          cookie: await sessionCookie(caller.session),
+          // The admin's own origin, as its pages name it: a session's write
+          // naming none is refused before it runs.
+          origin: "http://localhost",
+        };
   const req = new Request(`http://localhost/api/${path.join("/")}`, {
     method,
     headers: {
