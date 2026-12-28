@@ -242,21 +242,21 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     personOnly: false,
   },
   // Read a collection's entries, and one entry or a Single, as the person: on a site's door too,
-  // and on no chat door.
+  // and marked for agents, whose tools they are.
   "content.list": {
     level: "read",
     raises: [],
     effects: PLAIN,
-    doors: ["local", "site"],
-    chatExposed: false,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
     personOnly: false,
   },
   "content.get": {
     level: "read",
     raises: [],
     effects: PLAIN,
-    doors: ["local", "site"],
-    chatExposed: false,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
     personOnly: false,
   },
 };

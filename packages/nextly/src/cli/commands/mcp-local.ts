@@ -52,6 +52,7 @@ import type { loadConfig } from "../utils/config-loader";
 import {
   heldRefusal,
   mcpPageOf,
+  refusalForAgent,
   sessionActivity,
   SETUP_TOOL_NAME,
   toolNamesOf,
@@ -85,6 +86,9 @@ function outcomeForAgent(outcome: OperationRunOutcome): McpOutcome {
   }
   // Refused, invalid or failed: the run path's own error, which names what to fix and what was
   // left as it was. A run that ended without one is answered as core's internal error.
+  if (outcome.status === "refused" || outcome.status === "invalid") {
+    throw refusalForAgent(outcome.error);
+  }
   throw NextlyError.is(outcome.error)
     ? outcome.error
     : NextlyError.internal({
@@ -207,7 +211,7 @@ export async function withLocalDoor<T>(
             }
             if (gate.kind === "person") {
               const gone = await personGone(adapter, gate.person);
-              if (gone !== undefined) throw gone;
+              if (gone !== undefined) throw refusalForAgent(gone);
             }
             return getEventBus()
               .runCaused(cause, () =>

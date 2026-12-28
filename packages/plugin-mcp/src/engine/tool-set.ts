@@ -12,11 +12,14 @@
  * the tools the caller may use, and answers `tools/list` and `tools/call` on
  * the protocol library's `Server`. A tool the caller may not use is refused
  * exactly as one that doesn't exist. Old names of renamed tools are accepted
- * but never listed.
+ * but never listed. A call is answered within the time limit, or told why not,
+ * and one the app cancels ends at once (`./time-limit`).
  *
  * @module tool-set
  * @experimental
  */
+import { isDeepStrictEqual } from "node:util";
+
 import {
   MissingRequiredClientCapabilityError,
   ProtocolError,
@@ -32,6 +35,7 @@ import {
   answerText,
   conciseCut,
   MAX_ANSWER_CHARACTERS,
+  VALUES_ARE_DATA_LINE,
   type AnswerContext,
 } from "./answers";
 import {
@@ -86,6 +90,7 @@ import {
   DEFAULT_PAGE_SIZE,
   FORMAT_KEY,
   FORMATS,
+  isOpenRecord,
   LIMIT_KEY,
   MAX_PAGE_SIZE,
   PAGE_KEY,
@@ -93,6 +98,7 @@ import {
   toolSchemas,
   type AnswerFormat,
 } from "./schemas";
+import { TOOL_TIME_LIMIT_MS, withinLimit } from "./time-limit";
 
 /** The most elements (array entries and object keys) one call's arguments may hold. */
 export const DEFAULT_MAX_INPUT_ELEMENTS = 10_000;
@@ -116,6 +122,8 @@ export interface ServedTool {
   /** The old names it still answers to, unlisted. */
   readonly oldNames: readonly string[];
   readonly operation: AgentOperation;
+  /** Its row in the adapter's table: the inputs it sets itself, and what its answer leaves out. */
+  readonly row: ToolTableRow;
   /** The tool's entry in `tools/list`, the same object for every request. */
   readonly definition: Tool;
 }
@@ -126,6 +134,8 @@ export interface ToolSetOptions {
   readonly door: Door;
   /** The most elements one call's arguments may hold. */
   readonly maxInputElements?: number;
+  /** The longest one call may take, in milliseconds: 60 seconds unless given. */
+  readonly timeLimitMs?: number;
 }
 
 /** What one request binds: who is calling, and what they may use. */
@@ -183,17 +193,19 @@ function titleOf(operation: AgentOperation): string {
 function servedTool(
   name: string,
   operation: AgentOperation,
-  door: Door
+  door: Door,
+  row: ToolTableRow
 ): ServedTool | { readonly problems: readonly string[] } {
-  const schemas = toolSchemas(name, operation);
+  const schemas = toolSchemas(name, operation, row);
   if ("problems" in schemas) return schemas;
   const title = titleOf(operation);
+  const description = row.description ?? operation.description;
   const annotations = Object.freeze(hintsFor(operation));
   const requiresUserInteraction = asksPersonFirst(operation, door);
   const definition: Tool = Object.freeze({
     name,
     title,
-    description: operation.description,
+    description,
     inputSchema: schemas.input as Tool["inputSchema"],
     // A long tool's call answers with its background run, not its result,
     // so it lists no output schema; the result is still checked against the
@@ -208,7 +220,7 @@ function servedTool(
   return Object.freeze({
     name,
     title,
-    description: operation.description,
+    description,
     inputSchema: schemas.input,
     outputSchema: schemas.output,
     annotations,
@@ -218,6 +230,7 @@ function servedTool(
       (operation.toolNameAliases ?? []).map(alias => alias.name)
     ),
     operation,
+    row,
     definition,
   });
 }
@@ -338,9 +351,16 @@ function unknownKeyRefusal(
   tool: ServedTool,
   raw: Readonly<Record<string, unknown>>
 ): RefusedCall | undefined {
-  if (tool.inputSchema.additionalProperties !== false) return undefined;
+  const strict = tool.inputSchema.additionalProperties === false;
   const known = Object.keys(propertiesOf(tool.inputSchema) ?? {});
-  const unknownKey = Object.keys(raw).find(key => !known.includes(key));
+  // The inputs its row takes away are refused even where the operation's own
+  // schema lets any name through.
+  const { leftOut = [], fixed = {} } = tool.row;
+  const unknownKey = Object.keys(raw).find(
+    key =>
+      !known.includes(key) &&
+      (strict || leftOut.includes(key) || Object.hasOwn(fixed, key))
+  );
   if (unknownKey === undefined) return undefined;
   return {
     refused: NextlyError.validation({
@@ -445,7 +465,8 @@ async function prepareCall(
   if (unknownKey) return unknownKey;
   const format = formatOf(raw);
   if (typeof format !== "string") return format;
-  const input: Record<string, unknown> = { ...raw };
+  // What the tool sets itself is never in `raw`: its schema doesn't take it.
+  const input: Record<string, unknown> = { ...raw, ...tool.row.fixed };
   delete input[FORMAT_KEY];
   const pagingRefusal = paging(tool, input);
   if (pagingRefusal) return pagingRefusal;
@@ -501,17 +522,27 @@ async function validResult(
  * The result in the format the call asked for, and the format it is in: the
  * concise cut, or the full result (so `detailed`) whenever the cut would not
  * pass the operation's own schema, or the full result when `detailed` was
- * asked for. The answer's words follow the format the data is in.
+ * asked for. The answer's words follow the format the data is in. `chosen`
+ * says whether the call named the fields it wants.
  */
 async function inFormat(
   tool: ServedTool,
   result: unknown,
-  format: AnswerFormat
+  format: AnswerFormat,
+  chosen: boolean
 ): Promise<{ readonly data: unknown; readonly format: AnswerFormat }> {
   if (format !== "concise") return { data: result, format };
-  const cut = conciseCut(result, tool.outputSchema);
-  const checked = await tool.operation.output["~standard"].validate(cut);
-  return checked.issues
+  const { pageStatedIn } = tool.row;
+  const cut = conciseCut(result, tool.outputSchema, chosen);
+  // What the row leaves out of the answer is still part of the operation's
+  // own result, which the cut is checked as.
+  const whole =
+    pageStatedIn !== undefined && isRecord(cut) && isRecord(result)
+      ? { ...cut, [pageStatedIn]: result[pageStatedIn] }
+      : cut;
+  const checked = await tool.operation.output["~standard"].validate(whole);
+  // A cut that dropped nothing is the full answer, and is called that.
+  return checked.issues || isDeepStrictEqual(whole, result)
     ? { data: result, format: "detailed" }
     : { data: cut, format };
 }
@@ -544,12 +575,20 @@ async function answerData(
   page: OperationPage | undefined,
   prepared: PreparedCall
 ): Promise<{ readonly data: unknown; readonly format: AnswerFormat }> {
-  const formatted = await inFormat(tool, result, prepared.format);
+  const formatted = await inFormat(
+    tool,
+    result,
+    prepared.format,
+    prepared.query.fields !== undefined
+  );
   // A list outcome always has its page here: `validResult` refused any without one.
   if (!tool.paged || !isRecord(formatted.data) || !page) return formatted;
+  const { pageStatedIn } = tool.row;
   return {
     data: {
-      ...formatted.data,
+      ...Object.fromEntries(
+        Object.entries(formatted.data).filter(([key]) => key !== pageStatedIn)
+      ),
       [PAGE_KEY]: pageData(tool.name, page, prepared.query),
     },
     format: formatted.format,
@@ -577,6 +616,9 @@ function answerContext(
     paged: tool.paged,
     ...(adminOrigin === undefined ? {} : { adminOrigin }),
     ...(renamed ? { renamed } : {}),
+    ...(tool.operation.content === undefined
+      ? {}
+      : { lead: [VALUES_ARE_DATA_LINE] }),
   };
 }
 
@@ -619,8 +661,60 @@ function afterRunNext(tool: ServedTool): string | undefined {
 function answerTooLargeNext(tool: ServedTool): string {
   return (
     afterRunNext(tool) ??
-    `Ask for less: name fewer fields with \`fields\`, set a smaller \`${LIMIT_KEY}\`, add a filter, or use \`format: "concise"\`, then call again.`
+    `Ask for less: ${waysToAskForLess(tool)}, then call again.`
   );
+}
+
+/** How a call of `tool` asks for less, naming only inputs the tool takes. */
+function waysToAskForLess(tool: ServedTool): string {
+  const takes = propertiesOf(tool.inputSchema) ?? {};
+  const ways = [
+    ...(Object.hasOwn(takes, "fields")
+      ? ["name fewer fields with `fields`"]
+      : []),
+    ...(tool.paged ? [`set a smaller \`${LIMIT_KEY}\``, "add a filter"] : []),
+  ];
+  // The concise answer of one open record is the whole of it.
+  if (!isOpenRecord(tool.outputSchema)) {
+    ways.push('use `format: "concise"`');
+  }
+  return ways.length > 1
+    ? `${ways.slice(0, -1).join(", ")}${ways.length > 2 ? "," : ""} or ${ways.at(-1)}`
+    : (ways[0] ?? "send a narrower call");
+}
+
+/** What a call whose wait has ended gives back: no one is sent it. */
+const UNHEARD: CallToolResult = Object.freeze({ content: [], isError: true });
+
+/** `ms` in words: "60 seconds". */
+function inSeconds(ms: number): string {
+  const seconds = ms / 1000;
+  return `${seconds} second${seconds === 1 ? "" : "s"}`;
+}
+
+/** The refusal of a call that took longer than `limitMs`. */
+function tookTooLong(limitMs: number): NextlyError {
+  return new NextlyError({
+    code: "TOOL_TIMED_OUT",
+    statusCode: 504,
+    publicMessage: `The call took longer than ${inSeconds(limitMs)}, the most one may take, so it was ended without its answer.`,
+  });
+}
+
+/**
+ * What to do after a call that ran out of time. A read may be called again,
+ * for less. A tool that changes something, or starts a background run, may
+ * still finish once its operation has `started`, so its caller checks rather
+ * than repeats; before that, nothing has run, and calling again is safe.
+ */
+function tookTooLongNext(tool: ServedTool, started: boolean): string {
+  if (!started) return "Nothing was run. Try again in a moment.";
+  if (tool.operation.long === true) {
+    return "A background run may have started, so don't call this tool again before you have looked for that run.";
+  }
+  return tool.annotations.readOnlyHint
+    ? `Ask for less: ${waysToAskForLess(tool)}, then call again.`
+    : "The action may still finish, so don't call it again to be sure: check what changed with a read tool first.";
 }
 
 /** The `next` every refusal after `tool` has run carries, as `refuse` takes it. */
@@ -671,8 +765,8 @@ function requestIdFor(binding: ToolBinding<unknown>): string {
 }
 
 /**
- * Whether `table` curates `operation` under `name`: a row of that name that
- * names the operation's ID. A door serves only what its table curates, so a
+ * The row that curates `operation` under `name` in `table`, if one does: a row
+ * of that name that names the operation's ID. A door serves only what its table curates, so a
  * tool is opt-in: an operation marked for agents with no row, a row that
  * names no operation yet, or a row naming another operation, all leave the
  * operation passed over rather than stop the door. Every command core adds
@@ -682,12 +776,13 @@ function requestIdFor(binding: ToolBinding<unknown>): string {
  * holds each row that names an operation to one that exists, so a renamed or
  * removed operation is caught there.
  */
-function curates(
+function curatingRow(
   table: ReadonlyMap<string, ToolTableRow>,
   name: string,
   operation: AgentOperation
-): boolean {
-  return table.get(name)?.operation === operation.id;
+): ToolTableRow | undefined {
+  const row = table.get(name);
+  return row?.operation === operation.id ? row : undefined;
 }
 
 /**
@@ -706,19 +801,25 @@ function splitWithheld<Caller>(
   readonly named: readonly {
     readonly name: string;
     readonly operation: AgentOperation;
+    readonly row: ToolTableRow;
   }[];
   readonly withheld: ReadonlyMap<string, AgentOperation>;
   readonly passedOver: readonly string[];
 } {
   const withholds = withholdsApprovalPageOperations(door);
   const rows = new Map(table.map(row => [row.name, row]));
-  const named: { name: string; operation: AgentOperation }[] = [];
+  const named: {
+    name: string;
+    operation: AgentOperation;
+    row: ToolTableRow;
+  }[] = [];
   const withheld = new Map<string, AgentOperation>();
   const passedOver: string[] = [];
   for (const operation of source.operations) {
     if (!servedOn(operation, door)) continue;
     const name = source.toolNameOf(operation);
-    if (!curates(rows, name, operation)) {
+    const row = curatingRow(rows, name, operation);
+    if (row === undefined) {
       passedOver.push(operation.id);
       continue;
     }
@@ -728,7 +829,7 @@ function splitWithheld<Caller>(
         withheld.set(alias.name, operation);
       }
     } else {
-      named.push({ name, operation });
+      named.push({ name, operation, row });
     }
   }
   return { named, withheld, passedOver };
@@ -948,6 +1049,7 @@ export function toolSetWithTable<Caller>(
 ): ToolSet<Caller> {
   const maxInputElements =
     options.maxInputElements ?? DEFAULT_MAX_INPUT_ELEMENTS;
+  const timeLimitMs = options.timeLimitMs ?? TOOL_TIME_LIMIT_MS;
   const { named, withheld, passedOver } = splitWithheld(
     source,
     options.door,
@@ -960,8 +1062,8 @@ export function toolSetWithTable<Caller>(
     ...withheldNameClashes(withheld, names.map),
   ];
   const tools: ServedTool[] = [];
-  for (const { name, operation } of named) {
-    const tool = servedTool(name, operation, options.door);
+  for (const { name, operation, row } of named) {
+    const tool = servedTool(name, operation, options.door, row);
     if ("problems" in tool) problems.push(...tool.problems);
     else tools.push(tool);
   }
@@ -974,7 +1076,8 @@ export function toolSetWithTable<Caller>(
   /**
    * Runs `tool` for `binding`'s caller and answers, or answers the refusal.
    * `tasks` says whether the call declared the Tasks extension, which a long
-   * tool answers with a task.
+   * tool answers with a task. The operation is not started once `wait.ended`
+   * has aborted, and `wait.starting` is called as it starts.
    */
   async function call(
     server: Server,
@@ -982,9 +1085,10 @@ export function toolSetWithTable<Caller>(
     resolved: ResolvedName,
     tool: ServedTool,
     args: unknown,
-    tasks: boolean
+    tasks: boolean,
+    requestId: string,
+    wait: { readonly ended: AbortSignal; starting(): void }
   ): Promise<CallToolResult> {
-    const requestId = requestIdFor(binding);
     const refuse = (
       error: unknown,
       extra: {
@@ -1008,6 +1112,9 @@ export function toolSetWithTable<Caller>(
         });
       }
       prepared = checked;
+      // The wait ended while the input was checked: nothing runs.
+      if (wait.ended.aborted) return UNHEARD;
+      wait.starting();
       outcome = await source.run(
         tool.operation,
         prepared.input,
@@ -1050,6 +1157,44 @@ export function toolSetWithTable<Caller>(
     } catch (error) {
       return refuse(error, afterRun);
     }
+  }
+
+  /**
+   * {@link call} within the time limit, and only until the app cancels it. A
+   * cancelled call has no answer: the protocol library sends none for it,
+   * whatever this gives back.
+   */
+  async function callInTime(
+    server: Server,
+    binding: ToolBinding<Caller>,
+    resolved: ResolvedName,
+    tool: ServedTool,
+    args: unknown,
+    tasks: boolean,
+    cancelled: AbortSignal
+  ): Promise<CallToolResult> {
+    const requestId = requestIdFor(binding);
+    let started = false;
+    const starting = (): void => {
+      started = true;
+    };
+    const end = await withinLimit(
+      ended =>
+        call(server, binding, resolved, tool, args, tasks, requestId, {
+          ended,
+          starting,
+        }),
+      timeLimitMs,
+      cancelled
+    );
+    if (end.kind === "answered") return end.answer;
+    if (end.kind === "cancelled") return UNHEARD;
+    return errorAnswer(tookTooLong(timeLimitMs), {
+      requestId,
+      logger: binding.logger,
+      tool: tool.name,
+      next: tookTooLongNext(tool, started),
+    });
   }
 
   /**
@@ -1387,13 +1532,14 @@ export function toolSetWithTable<Caller>(
               : "Unknown tool. Call tools/list for every tool you may use."
           );
         }
-        return call(
+        return callInTime(
           server,
           binding,
           resolved,
           tool,
           request.params.arguments,
-          declaresTasks(context.mcpReq.envelope)
+          declaresTasks(context.mcpReq.envelope),
+          context.mcpReq.signal
         );
       });
       if (servesLong && jobTools) {

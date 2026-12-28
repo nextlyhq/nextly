@@ -158,12 +158,19 @@ describe("the commands of each collection and Single", () => {
     const list = await assembleOperationList({ core: ALL });
     const ids = list.operations.map(op => op.id);
     expect(new Set(ids).size).toBe(ids.length);
+    expect(
+      CONTENT_OPERATIONS.map(({ id, toolName }) => [id, toolName])
+    ).toEqual([
+      ["content.list", "find_entries"],
+      ["content.get", "get_entry"],
+    ]);
     for (const view of viewsOf()) {
       const verb = view.command.at(-1);
       expect(view.id).toBe(`content.${verb}`);
       const operation = ALL.find(op => op.id === view.id);
       expect(view.run).toBe(operation?.run);
-      expect(view.toolName).toBe(`${verb}_content`);
+      // An agent calls the operation, so a view names its tool and never one of its own.
+      expect(view.toolName).toBe(operation?.toolName ?? `${verb}_content`);
       expect(list.byCommand(view.command)).toBeUndefined();
     }
   });
