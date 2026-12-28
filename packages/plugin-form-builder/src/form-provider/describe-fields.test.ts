@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { storedHiddenValue } from "../config/hidden-prefill";
 import { isSanitizedFieldType } from "../handlers/prepare-submission";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import { BUILT_IN_FORM_FIELD_TYPES, type AnyFormField } from "../types";
@@ -254,6 +255,32 @@ describe("the plugin's field types, described", () => {
     for (const each of stored) {
       expect(types?.[each.name]?.clean === true, each.type).toBe(
         isSanitizedFieldType(each.type)
+      );
+    }
+  });
+
+  it("leaves to the server a hidden field filled from the page wherever the server falls back to a stored value", () => {
+    const reader = (name: string) =>
+      field("text", {
+        name: "reader",
+        conditionalLogic: {
+          enabled: true,
+          action: "show",
+          operator: "AND",
+          conditions: [{ field: name, comparison: "isNotEmpty" }],
+        },
+      });
+    for (const defaultValue of ["direct", "", "  ", 0, 7, undefined, null]) {
+      const hidden = field("hidden", {
+        name: "source",
+        prefill: { source: "query", param: "ref" },
+        defaultValue,
+      });
+      const types = answerTypesOf(reader("source"), [hidden], each =>
+        describeField(each)
+      );
+      expect(types?.source?.stored === true, JSON.stringify(defaultValue)).toBe(
+        storedHiddenValue(hidden) !== undefined
       );
     }
   });

@@ -17,7 +17,7 @@ import type {
   FormFieldKind,
 } from "@nextlyhq/plugin-sdk/blocks";
 
-import { hiddenPrefillOf } from "../config/hidden-prefill";
+import { hiddenPrefillOf, storedHiddenValue } from "../config/hidden-prefill";
 import { isSanitizedFieldType } from "../handlers/prepare-submission";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
@@ -460,18 +460,6 @@ export interface AnswerType {
 type StoredField = Record<string, unknown>;
 
 /**
- * Whether a hidden field has a stored value its post falls back to, as the
- * server reads one (`storedHiddenOf`). An empty one reads as no answer.
- */
-function storedFallback(raw: StoredField): boolean {
-  const value = raw.defaultValue;
-  return (
-    (typeof value === "number" && Number.isFinite(value)) ||
-    (typeof value === "string" && value.trim() !== "")
-  );
-}
-
-/**
  * Whether a hidden field's answer is the stored form's: where it isn't
  * filled from the page, or is with a stored value to fall back to, which
  * the page is never given.
@@ -479,7 +467,7 @@ function storedFallback(raw: StoredField): boolean {
 function storedAnswer(raw: StoredField): boolean {
   return (
     raw.type === "hidden" &&
-    (hiddenPrefillOf(raw) === undefined || storedFallback(raw))
+    (hiddenPrefillOf(raw) === undefined || storedHiddenValue(raw) !== undefined)
   );
 }
 

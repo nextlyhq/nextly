@@ -30,7 +30,11 @@ import type {
 } from "@nextlyhq/plugin-sdk/blocks";
 import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 
-import { cutPrefillValue, hiddenPrefillOf } from "../config/hidden-prefill";
+import {
+  cutPrefillValue,
+  hiddenPrefillOf,
+  storedHiddenValue,
+} from "../config/hidden-prefill";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
@@ -477,12 +481,8 @@ function storedHiddenOf(row: FormRow | undefined): StoredHidden {
   for (const field of stored as Record<string, unknown>[]) {
     if (field?.type !== "hidden" || typeof field.name !== "string") continue;
     (hiddenPrefillOf(field) === undefined ? fixed : filled).add(field.name);
-    if (
-      typeof field.defaultValue === "string" ||
-      typeof field.defaultValue === "number"
-    ) {
-      values.set(field.name, String(field.defaultValue));
-    }
+    const value = storedHiddenValue(field);
+    if (value !== undefined) values.set(field.name, value);
   }
   return { values, fixed, filled };
 }
