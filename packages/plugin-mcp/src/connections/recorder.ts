@@ -106,6 +106,6 @@ export const connectionRecorder: ConnectionRecorder = {
       ctx,
       eq(table.clientKey, clientKeyOf(clientId))
     );
-    return rows.map(row => row.connectionId);
+    return rows.map(({ connectionId, userId }) => ({ connectionId, userId }));
   },
 };

@@ -156,7 +156,7 @@ export async function endConnectionsOf(
   clientId: string
 ): Promise<void> {
   const { recorder } = serving.parts;
-  for (const connectionId of await recorder.connectionsOf(ctx, clientId)) {
-    await endConnection(ctx, serving, connectionId);
+  for (const held of await recorder.connectionsOf(ctx, clientId)) {
+    await endConnection(ctx, serving, held.connectionId);
   }
 }

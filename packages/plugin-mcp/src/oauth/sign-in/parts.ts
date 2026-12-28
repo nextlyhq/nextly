@@ -45,6 +45,12 @@ export interface NewConnection {
   readonly resource: string;
 }
 
+/** A connection that still stands, and the person it acts for. */
+export interface StandingConnection {
+  readonly connectionId: string;
+  readonly userId: string;
+}
+
 /** Keeps the record of connections. */
 export interface ConnectionRecorder {
   /**
@@ -80,13 +86,13 @@ export interface ConnectionRecorder {
   /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
   /**
-   * The ids of the connections that still stand of the app with this client
-   * ID, whoever's they are.
+   * The connections that still stand of the app with this client ID, whoever's
+   * they are.
    */
   connectionsOf(
     ctx: PluginRouteContext,
     clientId: string
-  ): Promise<readonly string[]>;
+  ): Promise<readonly StandingConnection[]>;
 }
 
 /** Everything sign-in is served with. */

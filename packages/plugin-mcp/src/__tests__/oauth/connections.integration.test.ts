@@ -13,6 +13,7 @@ import type { NewConnection } from "../../oauth/sign-in/parts";
 import { connections } from "../../schema/tables";
 
 import {
+  addedByHand,
   allow,
   anotherPerson,
   appAnswer,
@@ -230,10 +231,12 @@ describe.each(getConfiguredTestDialects())(
         later: false,
       });
       expect(
-        [...(await connectionRecorder.connectionsOf(ctx, CLIENT_ID))].sort()
+        (await connectionRecorder.connectionsOf(ctx, CLIENT_ID))
+          .map(held => held.connectionId)
+          .sort()
       ).toEqual(["another person's", "own"]);
       expect(await connectionRecorder.connectionsOf(ctx, clientId)).toEqual([
-        "another app's",
+        { connectionId: "another app's", userId: install.ownerId },
       ]);
     });
 
@@ -256,7 +259,9 @@ describe.each(getConfiguredTestDialects())(
         later: false,
       });
       expect(
-        [...(await connectionRecorder.connectionsOf(ctx, CLIENT_ID))].sort()
+        (await connectionRecorder.connectionsOf(ctx, CLIENT_ID))
+          .map(held => held.connectionId)
+          .sort()
       ).toEqual(["own", "standing"]);
     });
 
@@ -337,14 +342,7 @@ describe.each(getConfiguredTestDialects())(
     it("ends with an app removed by hand, for everyone who connected it", async () => {
       const install = await bootSignIn(dialect);
       const second = await anotherPerson(install);
-      const added = await call(install, "POST", "/apps", {
-        credential: install.owner,
-        type: "application/json",
-        body: JSON.stringify({ name: "Desk", redirectUris: [LOOPBACK] }),
-      });
-      const { item } = (await added.json()) as {
-        item: { id: string; clientId: string };
-      };
+      const item = await addedByHand(install);
       const app = { client_id: item.clientId, redirect_uri: LOOPBACK };
       const tokens: string[] = [];
       for (const credential of [install.owner, second.credential]) {

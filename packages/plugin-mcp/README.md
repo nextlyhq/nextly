@@ -85,13 +85,13 @@ The answer names the server and says it offers tools.
 - **Limits.** A request body may be up to 4 MiB; a larger one gets `413`. One tool call's
   arguments may hold up to 10,000 array elements and object members, counted together at every
   depth.
-- **Tables of AI apps and connections.** Turned on, the plugin keeps `mcp__apps`, the AI apps the
-  site knows, and `mcp__connections`, what people allowed them, for the OAuth sign-in to come. Run
-  `nextly plugins install @nextlyhq/plugin-mcp` when you turn it on, or `nextly migrate` if it was
-  already on before you upgraded. Someone holding **Manage AI access** can add an app by hand
-  under `<path>/apps`; an API key is refused there. What the table of apps doesn't check, and what
-  a site owner can do about it, is in the MCP docs, with the two route files
-  (`@nextlyhq/plugin-mcp/next`) sign-in will need.
+- **Tables of AI apps.** Turned on, the plugin keeps `mcp__apps`, the AI apps the site knows,
+  `mcp__connections`, what people allowed them, and `mcp__blocked_apps`, the ones the site blocks,
+  for the OAuth sign-in to come. Run `nextly plugins install @nextlyhq/plugin-mcp` when you turn
+  it on, or `nextly migrate` if it was already on before you upgraded. Someone holding **Manage AI
+  access** can add an app by hand under `<path>/apps`; an API key is refused there. What the table
+  of apps doesn't check, and what a site owner can do about it, is in the MCP docs, with the two
+  route files (`@nextlyhq/plugin-mcp/next`) sign-in will need.
 
 ## Documentation
 

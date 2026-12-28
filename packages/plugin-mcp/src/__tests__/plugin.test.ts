@@ -119,10 +119,11 @@ describe("the plugin is published and inert", () => {
     expect(off.contributes?.schema).toBeUndefined();
 
     const on = mcpPlugin({ enabled: true });
-    expect(on.schemaVersion).toBe(2);
+    expect(on.schemaVersion).toBe(3);
     expect(on.contributes?.schema?.tables?.map(table => table.name)).toEqual([
       "apps",
       "connections",
+      "blocked_apps",
     ]);
     expect(Object.keys(on.contributes?.limits ?? {}).sort()).toEqual([
       "client-document",

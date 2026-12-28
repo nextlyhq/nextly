@@ -63,6 +63,17 @@ const CONNECTIONS_COLUMNS = [
   "user_id",
 ];
 
+const BLOCKED_APPS_COLUMNS = [
+  "blocked_at",
+  "blocked_by",
+  "client_id",
+  "client_key",
+  "host",
+  "id",
+  "name",
+  "people_disconnected",
+];
+
 type Adapter = Awaited<ReturnType<typeof createAdapter>>;
 
 /** A database for this test on `dialect`: its URL, and how to give it back. */
@@ -103,7 +114,7 @@ async function scratchDatabase(
 async function tableShape(
   dialect: TestDialect,
   adapter: Adapter,
-  table: "mcp__apps" | "mcp__connections"
+  table: "mcp__apps" | "mcp__connections" | "mcp__blocked_apps"
 ): Promise<{ columns: string[]; unique: string[][] }> {
   if (dialect === "sqlite") {
     const columns = await adapter.executeQuery<{ name: string }>(
@@ -180,24 +191,26 @@ async function tableShape(
   };
 }
 
-/** What deleting an account does to its rows in `mcp__connections`. */
+/** What deleting an account does to the rows of `table` keyed to it. */
 async function accountKeyDeletes(
   dialect: TestDialect,
-  adapter: Adapter
+  adapter: Adapter,
+  table: "mcp__connections" | "mcp__blocked_apps",
+  column: string
 ): Promise<string | undefined> {
   if (dialect === "sqlite") {
     const keys = await adapter.executeQuery<{
       table: string;
       from: string;
       on_delete: string;
-    }>(`PRAGMA foreign_key_list("mcp__connections")`);
-    return keys.find(key => key.table === "users" && key.from === "user_id")
+    }>(`PRAGMA foreign_key_list("${table}")`);
+    return keys.find(key => key.table === "users" && key.from === column)
       ?.on_delete;
   }
   const schema = dialect === "mysql" ? "DATABASE()" : "current_schema()";
   const keys = await adapter.executeQuery<{ rule: string }>(
     `SELECT delete_rule AS rule FROM information_schema.referential_constraints
-      WHERE constraint_schema = ${schema} AND constraint_name = 'fk_mcp__connections_user_id'`
+      WHERE constraint_schema = ${schema} AND constraint_name = 'fk_${table}_${column}'`
   );
   return keys[0]?.rule;
 }
@@ -205,7 +218,7 @@ async function accountKeyDeletes(
 describe.each(getConfiguredTestDialects())(
   "the plugin's migration, by nextly migrate (%s)",
   (dialect: TestDialect) => {
-    it("creates both tables with their columns and unique keys, a person's connections keyed to their account", async () => {
+    it("creates every table with its columns, unique keys and keys to the account", async () => {
       const scratch = mkdtempSync(join(tmpdir(), "mcp-migrate-"));
       const database = await scratchDatabase(dialect, scratch);
       try {
@@ -236,7 +249,7 @@ describe.each(getConfiguredTestDialects())(
           ["migrate"],
           { cwd: scratch, env: environment, timeout: 120_000 }
         );
-        expect(stdout).toContain("Plugin migrations: 2 applied");
+        expect(stdout).toContain("Plugin migrations: 3 applied");
 
         // Read what the command wrote, through an adapter of this test's own.
         const adapter = await createAdapter({
@@ -259,7 +272,30 @@ describe.each(getConfiguredTestDialects())(
           );
           expect(recorded.columns).toEqual(CONNECTIONS_COLUMNS);
           expect(recorded.unique).toEqual([["connection_id"]]);
-          expect(await accountKeyDeletes(dialect, adapter)).toBe("CASCADE");
+          expect(
+            await accountKeyDeletes(
+              dialect,
+              adapter,
+              "mcp__connections",
+              "user_id"
+            )
+          ).toBe("CASCADE");
+
+          const blocked = await tableShape(
+            dialect,
+            adapter,
+            "mcp__blocked_apps"
+          );
+          expect(blocked.columns).toEqual(BLOCKED_APPS_COLUMNS);
+          expect(blocked.unique).toEqual([["client_key"]]);
+          expect(
+            await accountKeyDeletes(
+              dialect,
+              adapter,
+              "mcp__blocked_apps",
+              "blocked_by"
+            )
+          ).toBe("SET NULL");
         } finally {
           await adapter.disconnect();
         }

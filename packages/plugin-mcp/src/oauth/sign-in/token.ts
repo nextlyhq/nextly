@@ -7,8 +7,8 @@
  * and the PKCE verifier; one presented wrongly or twice ends its connection.
  * This endpoint is OAuth's own form around that, in this order: the request
  * is read (`token-request.ts`), the site is open to AI apps, the attempt is
- * within the limits (`token-limits.ts`), the client is known, and only then
- * is the credential given to core.
+ * within the limits (`token-limits.ts`), the client is known and not blocked,
+ * and only then is the credential given to core.
  *
  * An app is looked up in the table alone; nothing is fetched on an app's own
  * request. Nothing an app sent is logged.
@@ -24,6 +24,7 @@ import { auditOf } from "../route-help";
 import { connectState, isPassingRefusal } from "./access";
 import { tokenAnswer, tokenError, type TokenError } from "./answers";
 import { SIGN_IN_AUDIT_KINDS } from "./audit";
+import { blockState } from "./blocked";
 import { addressOf, passesOf, type SignInServing } from "./serving";
 import { admitTokenAttempt } from "./token-limits";
 import { readTokenRequest, type TokenRequest } from "./token-request";
@@ -104,6 +105,15 @@ async function exchange(
   const passes = passesOf(ctx);
   const { credential, proof } = asked;
   const { clientId } = app;
+
+  const block = await blockState(ctx, clientId);
+  // Before the code or token is spent, so an app keeps it.
+  if (block === "unknown") return failed("temporarily_unavailable");
+  if (block !== null) {
+    // Blocking ends every connection; this ends one it couldn't.
+    await passes.revoke(credential);
+    return failed("invalid_grant");
+  }
 
   if (asked.namesAnotherResource) {
     // Whoever holds this code isn't using it for what was consented to. A
