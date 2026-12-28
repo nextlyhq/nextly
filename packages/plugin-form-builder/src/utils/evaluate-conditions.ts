@@ -430,6 +430,14 @@ export function getSupportedComparisonOperators(): ComparisonOperator[] {
 // Which fields a form's conditions hide
 // ============================================================
 
+/** Whether a field's showing depends on a condition: one it has enabled. */
+export function hasCondition(field: {
+  readonly conditionalLogic?: unknown;
+}): boolean {
+  const logic = field.conditionalLogic as { enabled?: unknown } | undefined;
+  return logic?.enabled === true;
+}
+
 /**
  * The names of the fields a field's enabled condition reads; none when it
  * has none. A path into an answer (`privacy.agreed`) reads the field its
@@ -437,7 +445,7 @@ export function getSupportedComparisonOperators(): ComparisonOperator[] {
  */
 export function namesRead(field: AnyFormField): string[] {
   const logic = field.conditionalLogic;
-  return logic?.enabled === true
+  return logic !== undefined && hasCondition(field)
     ? logic.conditions.map(condition =>
         typeof condition.field === "string"
           ? (condition.field.split(".")[0] ?? condition.field)
@@ -506,7 +514,7 @@ export function fieldsHiddenByCondition(
     if (decided !== undefined) return decided;
     const field = byName.get(name);
     const logic = field?.conditionalLogic;
-    if (!field || logic?.enabled !== true) return true;
+    if (!field || logic === undefined || !hasCondition(field)) return true;
     // A field read from inside this one's loop counts as given; any other is
     // decided first, which ends: it cannot lead back here.
     const read = Object.fromEntries(
@@ -544,6 +552,7 @@ export const CONDITION_RULES: readonly ((...args: never[]) => unknown)[] = [
   getNestedValue,
   evaluateSingleCondition,
   evaluateConditions,
+  hasCondition,
   namesRead,
   conditionDependencies,
   fieldsHiddenByCondition,

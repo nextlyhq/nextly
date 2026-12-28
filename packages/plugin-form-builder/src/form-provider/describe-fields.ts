@@ -22,7 +22,7 @@ import { isSanitizedFieldType } from "../handlers/prepare-submission";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
 import { pickLimitsOf, pickRuleWords } from "../utils/choice-limits";
-import { namesRead } from "../utils/evaluate-conditions";
+import { hasCondition, namesRead } from "../utils/evaluate-conditions";
 import {
   OTHER_ANSWER_LIMIT,
   OTHER_VALUE,
@@ -326,7 +326,9 @@ export function describeField(
     // A conditional field's requirement holds only while its condition does:
     // the plugin's script asks for it while the field shows (`providerData`),
     // and its server judges it; a page with no script would demand it always.
-    ...(field.required === true && !conditional(raw) ? { required: true } : {}),
+    ...(field.required === true && !hasCondition(raw)
+      ? { required: true }
+      : {}),
     ...wordingOf(field, picks.hint),
     ...(choices
       ? { options: optionsOf(raw, field.type === "radio" || many) }
@@ -407,14 +409,6 @@ function widthOf(field: AnyFormField): Pick<FormFieldDescription, "width"> {
   return isWidth(width) ? { width } : {};
 }
 
-/** Whether a field's showing depends on a condition. */
-function conditional(field: Record<string, unknown>): boolean {
-  return (
-    (field.conditionalLogic as { enabled?: unknown } | undefined)?.enabled ===
-    true
-  );
-}
-
 /**
  * What the plugin's script needs to ask for a required conditional field
  * while it shows, and only then: the words a set of checkboxes with none
@@ -428,7 +422,7 @@ function requiredWhileShown(
   words: VisitorWords
 ): Record<string, string> {
   const raw = field as unknown as Record<string, unknown>;
-  if (field.required !== true || !conditional(raw)) return {};
+  if (field.required !== true || !hasCondition(raw)) return {};
   return {
     "forms-required": many ? words.atLeastOne : words.refused,
     "forms-required-said": words.required,
@@ -502,7 +496,7 @@ export function answerTypesOf(
   stored: readonly AnyFormField[],
   describedOf: (field: AnyFormField) => FormFieldDescription | undefined
 ): Record<string, AnswerType> | undefined {
-  if (!conditional(field as unknown as Record<string, unknown>)) {
+  if (!hasCondition(field)) {
     return undefined;
   }
   // The fields its condition reads, as the server reads them, a path
@@ -529,10 +523,9 @@ function providerData(
 ): {
   provider?: Record<string, string>;
 } {
-  const logic = field.conditionalLogic as { enabled?: unknown } | undefined;
   const data = {
-    ...(logic?.enabled === true
-      ? { "forms-condition": JSON.stringify(logic) }
+    ...(hasCondition(field)
+      ? { "forms-condition": JSON.stringify(field.conditionalLogic) }
       : {}),
     ...more,
   };
@@ -553,7 +546,7 @@ function picksOf(
   const hint = pickRuleWords(limits, "hint", words);
   // A conditional field's count is the server's to hold: the choices' part
   // of the script can't tell whether it shows.
-  if (conditional(field as unknown as Record<string, unknown>)) return { hint };
+  if (hasCondition(field)) return { hint };
   return {
     hint,
     data: {
