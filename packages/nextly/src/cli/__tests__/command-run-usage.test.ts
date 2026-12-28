@@ -368,9 +368,16 @@ describe("the event's name, and what it never carries", () => {
     NEXTLY_RUN_TIMEOUT
   );
 
-  it(
-    "names a mistyped word unknown, without the word",
-    async () => {
+  it.each([
+    ["", undefined],
+    // Its configuration is read for a collection of that name before the word is refused.
+    [" inside a project", "export default { collections: [] };\n"],
+  ])(
+    "names a mistyped word unknown, without the word%s",
+    async (_where, config) => {
+      if (config !== undefined) {
+        writeFileSync(join(dir, "nextly.config.ts"), config);
+      }
       const { event, result } = await debugRun(
         ["migrat"],
         {},

@@ -21,9 +21,11 @@ import { SLUG_PATTERN } from "../shared/slug-pattern";
 
 import {
   DOORS,
+  ENTITY_PERMISSION_ACTIONS,
   RISK_LEVELS,
   SECRET_NOT_READ,
   SHARED_EXIT_CODES,
+  type EntityPermissionAction,
   type OperationDefinition,
   type OperationEffects,
   type OperationExitCode,
@@ -267,6 +269,41 @@ export function mayReadOwnApprovalRequests(
     typeof op.id === "string" &&
     op.id.startsWith(OWN_APPROVAL_REQUESTS_OPERATIONS_PREFIX)
   );
+}
+
+/**
+ * The starts of the IDs the operations that may declare the `entity` permission have: core's own
+ * operations on entries and on deleted entries, and no other.
+ */
+const ENTITY_OPERATIONS_PREFIXES = ["content.", "trash."] as const;
+
+/**
+ * Whether `op` may be judged on the collection or Single its input names (`entity`): core's own
+ * `content.` and `trash.` operations alone. The one answer both the list's check and the run path
+ * ask.
+ *
+ * @experimental
+ */
+export function mayBeJudgedOnEntity(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    ENTITY_OPERATIONS_PREFIXES.some(prefix => op.id.startsWith(prefix))
+  );
+}
+
+/**
+ * Whether `action` is one an `entity` permission may name. Asked by the list's check and again by
+ * the run path, which would otherwise make a permission name out of any word.
+ *
+ * @experimental
+ */
+export function isEntityPermissionAction(
+  action: unknown
+): action is EntityPermissionAction {
+  return ENTITY_PERMISSION_ACTIONS.some(known => known === action);
 }
 
 /** Core, or a plugin with a name: nothing else may register an operation. */
@@ -533,6 +570,27 @@ function ownApprovalRequestsProblems(op: OperationDefinition): string[] {
   ];
 }
 
+/**
+ * An operation judged on the collection or Single its input names: only core's own `content.` and
+ * `trash.` operations are, each for one action a stored permission may name.
+ */
+function entityProblems(op: OperationDefinition): string[] {
+  const problems: string[] = [];
+  if (!mayBeJudgedOnEntity(op)) {
+    problems.push(
+      `it is judged on the collection or Single its input names (entity), which only core's own ${ENTITY_OPERATIONS_PREFIXES.map(prefix => `${prefix}*`).join(" and ")} operations may be`
+    );
+  }
+  const action: unknown =
+    op.permission.kind === "entity" ? op.permission.action : undefined;
+  if (!isEntityPermissionAction(action)) {
+    problems.push(
+      `its permission's action is ${quoted(action)}, not one of ${ENTITY_PERMISSION_ACTIONS.join(", ")}`
+    );
+  }
+  return problems;
+}
+
 /** A project or maintenance operation stays on the doors it is safe on. */
 function unpermittedDoorProblems(
   op: OperationDefinition,
@@ -566,13 +624,14 @@ function permissionNameProblems(name: unknown): string[] {
  */
 const JUDGED_OTHERWISE: Readonly<
   Record<
-    "own-data" | "background-run" | "own-approval-requests",
+    "own-data" | "background-run" | "own-approval-requests" | "entity",
     (op: OperationDefinition) => string[]
   >
 > = {
   "own-data": ownDataProblems,
   "background-run": backgroundRunProblems,
   "own-approval-requests": ownApprovalRequestsProblems,
+  entity: entityProblems,
 };
 
 /** Whether `kind` is one of the kinds judged otherwise. */

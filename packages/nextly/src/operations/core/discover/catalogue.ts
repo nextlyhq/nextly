@@ -4,7 +4,8 @@
  * reading, so the listing, the overview and the document can't disagree.
  *
  * The commands come from three places, each read where it is declared and nothing started: core's
- * operations, the operations of the project's plugins (from their declarations, with the
+ * operations, with each collection's and Single's own form of the content ones
+ * (`../content/views`), the operations of the project's plugins (from their declarations, with the
  * project's configuration loaded and no database opened), and the commands the program still
  * registers by hand (`cli/render/program-commands`). Outside a project, core's alone.
  *
@@ -21,6 +22,7 @@ import { getCoreVersion } from "../../../plugins/core-version";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import { findConfigFile } from "../../../shared/lib/config-file";
 import type { ListedOperation } from "../../list";
+import type { ContentEntity, ContentView } from "../content/views";
 
 import {
   COMMANDS_DOCUMENT_SCHEMA,
@@ -173,28 +175,42 @@ export interface ProjectConfigFacts {
   readonly singles: number;
 }
 
+/** A project's configuration as the discovery commands and the program read it. */
+interface LoadedProject {
+  readonly facts: ProjectConfigFacts;
+  readonly plugins: readonly PluginDefinition[];
+  /** Its collections and Singles, each with its own content commands. */
+  readonly entities: readonly ContentEntity[];
+}
+
 /**
  * The configuration of the project in `folder`, where it has one: loaded as every command loads
  * it, which opens no database and writes nothing, with its plugins' declarations. Undefined
  * outside a project. `configPath` is the file the run named (`--config`), read against `folder`,
  * in place of the one the folder's search finds; a named file that isn't there is refused.
  *
+ * `builderDefinitions: "refuse"` refuses a problem in the Builder's definitions too, as a command
+ * that works on the site's data does. The loader then answers that command, later in the same
+ * run, with this load, so the project's code runs once.
+ *
  * @experimental
  */
 export async function loadProjectConfig(
   folder: string,
-  configPath?: string
-): Promise<
-  | {
-      readonly facts: ProjectConfigFacts;
-      readonly plugins: readonly PluginDefinition[];
-    }
-  | undefined
-> {
+  configPath?: string,
+  { builderDefinitions }: { builderDefinitions?: "refuse" } = {}
+): Promise<LoadedProject | undefined> {
   const found = configPath ?? findConfigFile(folder);
   if (found === undefined) return undefined;
-  const { loadConfig } = await import("../../../cli/utils/config-loader");
-  const loaded = await loadConfig({ cwd: folder, configPath: found });
+  const [{ loadConfig }, { contentEntities }] = await Promise.all([
+    import("../../../cli/utils/config-loader"),
+    import("../content/views"),
+  ]);
+  const loaded = await loadConfig({
+    cwd: folder,
+    configPath: found,
+    ...(builderDefinitions === undefined ? {} : { builderDefinitions }),
+  });
   const plugins = loaded.config.plugins ?? [];
   const file = loaded.configPath ?? found;
   return {
@@ -208,7 +224,52 @@ export async function loadProjectConfig(
       singles: loaded.config.singles.length,
     },
     plugins,
+    entities: contentEntities(loaded.config),
   };
+}
+
+/**
+ * The commands `project` adds to core's: its plugins' operations, on the one checked list with
+ * core's, and each collection's and Single's own form of the content ones. A word that leads one
+ * of core's commands or a plugin's is no collection's own.
+ *
+ * @throws NextlyError when the list's start-up checks refuse the plugins' operations.
+ * @experimental
+ */
+export async function projectOperations(
+  project: Pick<LoadedProject, "plugins" | "entities">
+): Promise<{
+  readonly operations: readonly ListedOperation[];
+  readonly views: readonly ContentView[];
+}> {
+  const [
+    { CORE_OPERATIONS },
+    { assembleOperationList },
+    { pluginOperationSources },
+    { contentViews },
+    { takenNouns },
+  ] = await Promise.all([
+    import("../index"),
+    import("../../list"),
+    import("../../../plugins/plugin-operations"),
+    import("../content/views"),
+    import("../content/taken-nouns"),
+  ]);
+  const plugins = pluginOperationSources(project.plugins);
+  const list = await assembleOperationList({ core: CORE_OPERATIONS, plugins });
+  // Once the list is refused or made: the views read the plugins' words as it checked them.
+  const views = contentViews(
+    project.entities,
+    CORE_OPERATIONS,
+    takenNouns(CORE_OPERATIONS, plugins)
+  );
+  return { operations: list.operations, views };
+}
+
+/** A collection's own command as the listing holds it: its facts, without its code. */
+function listedView(view: ContentView): ListedOperation {
+  const { plan: _plan, run: _run, ...facts } = view;
+  return { ...facts, chatExposed: view.chatExposed === true };
 }
 
 /** What the discovery commands read of the folder they run in. */
@@ -265,18 +326,12 @@ export async function projectCatalogue(
       groupAliases,
     };
   }
-  const { pluginOperationSources } = await import(
-    "../../../plugins/plugin-operations"
-  );
-  const list = await assembleOperationList({
-    core: CORE_OPERATIONS,
-    plugins: pluginOperationSources(project.plugins),
-  });
+  const { operations, views } = await projectOperations(project);
   return {
     document: catalogueDocument({
       version,
       scope: { kind: "project", folder, config: project.facts.file },
-      operations: list.operations,
+      operations: [...operations, ...views.map(listedView)],
       hand,
     }),
     topLevel,

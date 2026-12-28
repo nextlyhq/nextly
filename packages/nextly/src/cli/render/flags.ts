@@ -48,7 +48,10 @@ export type FlaggedOperation = Pick<
       | "retiredFlags"
       | "secretInputs"
     >
-  >;
+  > & {
+    /** Fields its command puts into the input itself, which take no flag (`input-flags.ts`). */
+    readonly preset?: Readonly<Record<string, string>>;
+  };
 
 /** The help line each flag carries on every command that takes it. */
 export const FLAG_HELP = Object.freeze({

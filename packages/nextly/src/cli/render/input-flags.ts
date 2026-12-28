@@ -94,6 +94,11 @@ interface CommandInput {
     /** The hidden flag declared under the field's own name, only to refuse it. */
     readonly refused: { readonly flag: string; readonly attribute: string };
   })[];
+  /**
+   * The fields the command itself decides: the collection a collection's own command is of. Its
+   * schema doesn't name them, so `--data` giving one is refused as a field it does not take.
+   */
+  readonly preset: Readonly<Record<string, string>>;
 }
 
 /**
@@ -300,7 +305,7 @@ export function addInputFlags(
   command: Command,
   operation: Partial<
     Pick<OperationDefinition, "input" | "positional" | "secretInputs">
-  >
+  > & { readonly preset?: Readonly<Record<string, string>> }
 ): void {
   if (operation.input === undefined) return;
   const shape = inputShapeOf(operation.input);
@@ -337,7 +342,13 @@ export function addInputFlags(
       refused: { flag, attribute: refused.attributeName() },
     };
   });
-  inputOfCommand.set(command, { shape, fieldFlags, positional, secrets });
+  inputOfCommand.set(command, {
+    shape,
+    fieldFlags,
+    positional,
+    secrets,
+    preset: operation.preset ?? {},
+  });
 }
 
 /** Each field's own description, as the input's JSON Schema publishes it, by its name. */
@@ -533,7 +544,8 @@ export function commandInput(
       { twice }
     );
   }
-  return { ...data, ...flagged };
+  // Last, so what the command is of is never what was typed.
+  return { ...data, ...flagged, ...recorded?.preset };
 }
 
 /**

@@ -1,0 +1,129 @@
+/**
+ * `nextly content list` and `nextly content get`: one operation for each kind of read, for every
+ * collection and Single, named in the input. A project's own commands (`nextly posts list`) are
+ * made from these two (`./views`).
+ *
+ * Each needs the read permission on what it names, decided at the run path's access step before
+ * anything is read, and reads as the person. What they do is loaded when one runs (`./read`); this
+ * module loads with the command line, so it imports only what declaring them takes.
+ *
+ * @module operations/core/content
+ * @experimental
+ */
+import { listText } from "../../../cli/render/list-text";
+import {
+  defineOperation,
+  type OperationEffects,
+  type OperationPermission,
+} from "../../definition";
+
+import { CONTENT_ITEM, GET_INPUT, LIST_INPUT, LIST_OUTPUT } from "./input";
+import { itemLines, listColumns, printableItems } from "./text";
+
+/** Reads only. */
+const READS: OperationEffects = {
+  destroys: false,
+  idempotent: true,
+  outside: false,
+  spendsAi: false,
+};
+
+/** Reading needs the read permission on the collection or Single named. */
+const READ_NAMED: OperationPermission = {
+  kind: "entity",
+  action: "read",
+  reason:
+    "Needs the read permission on the collection or Single it names, such as read-posts.",
+};
+
+const contentListOperation = defineOperation({
+  id: "content.list",
+  version: 1,
+  command: ["content", "list"],
+  aliases: [],
+  summary: "List a collection's entries, newest first",
+  description:
+    "Lists the entries of one collection you may read, newest first, 20 a page: published ones unless status asks for draft or all. Filters with where (the REST API's JSON filter), orders with sort, answers in one language with locale, and returns only the fields named in fields. Links to other entries are their IDs. Pages with limit (at most 100) and after, and states the total; go on while there is a next cursor, since a page can hold fewer entries than its limit, or none, before the list ends; all follows the pages to at most 1,000 entries. A page over 64 KB ends early, after a whole entry, and says so. An entry added or removed between two pages moves those after it by one. Reads only, as you: needs the read permission on the collection. Call content.get with an entry's id for one entry.",
+  input: LIST_INPUT,
+  output: LIST_OUTPUT,
+  level: "read",
+  effects: READS,
+  doors: ["local", "site"],
+  permission: READ_NAMED,
+  dryRun: false,
+  long: false,
+  content: "read",
+  examples: [
+    { summary: "The newest posts", input: { collection: "posts" } },
+    {
+      summary: "Posts whose title says menu, by title",
+      input: {
+        collection: "posts",
+        where: '{"title":{"contains":"menu"}}',
+        sort: "title",
+      },
+    },
+    {
+      summary: "The titles of the drafts",
+      input: { collection: "posts", status: "draft", fields: ["id", "title"] },
+    },
+  ],
+  exitCodes: [],
+  source: { kind: "core" },
+  stability: "experimental",
+  run: async (context, input) => {
+    const { listContent } = await import("./read");
+    return listContent(context, input);
+  },
+  text: (result, style) =>
+    result.items.length === 0 && result.meta.next === null
+      ? ["No entries."]
+      : listText({
+          items: printableItems(result.items),
+          columns: listColumns(result.items, style.again),
+          page: result.meta,
+          command: style.again,
+          color: style.color,
+        }),
+});
+
+const contentGetOperation = defineOperation({
+  id: "content.get",
+  version: 1,
+  command: ["content", "get"],
+  // An entry's ID is the word after the command; a Single is read without one.
+  positional: ["id"],
+  aliases: [],
+  summary: "Show one entry of a collection, or a Single",
+  description:
+    "Reads one entry of a collection by its id, or a Single by its name: published unless status asks for draft or all. Answers in one language with locale, returns only the fields named in fields, and gives rich text as Markdown with richText. Links to other entries are their IDs. An entry that doesn't exist and one you may not read are answered alike. Reads only, as you: needs the read permission on the collection or Single, and never creates a Single that has no content yet. Call content.list to find an id.",
+  input: GET_INPUT,
+  output: CONTENT_ITEM,
+  level: "read",
+  effects: READS,
+  doors: ["local", "site"],
+  permission: READ_NAMED,
+  dryRun: false,
+  long: false,
+  content: "read",
+  examples: [
+    {
+      summary: "One post",
+      input: {
+        collection: "posts",
+        id: "0193c2b4-7c1e-7a10-9d3f-2b8c4e6a1f20",
+      },
+    },
+    { summary: "A Single", input: { single: "site-settings" } },
+  ],
+  exitCodes: [],
+  source: { kind: "core" },
+  stability: "experimental",
+  run: async (context, input) => {
+    const { getContent } = await import("./read");
+    return getContent(context, input);
+  },
+  text: item => itemLines(item),
+});
+
+export const CONTENT_OPERATIONS = [contentListOperation, contentGetOperation];

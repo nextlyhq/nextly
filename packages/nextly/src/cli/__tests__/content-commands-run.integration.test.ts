@@ -1,0 +1,508 @@
+/**
+ * A collection's own commands as a shell runs them, on every configured dialect: `nextly posts
+ * list`, `nextly content posts list`, `nextly posts get <id>` and `nextly site-settings get`,
+ * from the typed words to what is printed, on a database only the command's own connection
+ * reaches, as the person the command line acts as.
+ *
+ * - each prints one JSON document under `--json`, naming the operation it is a view of, its page
+ *   and who it ran as; a table with its count and the command for the next page at a terminal;
+ *   and the same words with no escape code into a pipe;
+ * - a stored title that holds an escape sequence is printed as words;
+ * - an ID that isn't there and one the person may not read end alike, exit code and JSON;
+ * - `--fields` returns the fields named, and is refused for none and for one that isn't there;
+ * - a read changes nothing at its start either: with a collection newly in the configuration and
+ *   a Single nobody has opened, no definition changes and no statement that writes is sent.
+ *
+ * What separates correct wiring from a plausible broken one: a view that runs outside the run
+ * path (no actor, the withheld field printed), one whose collection never reaches the input, a
+ * next-page line that names another command than the one typed, and a start that applies the
+ * configuration.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { createScratchDatabase } from "../../__tests__/helpers/fresh-database";
+import { recordStatements } from "../../__tests__/helpers/record-statements";
+import { defineConfig } from "../../collections/config/define-config";
+import { defineCollection, defineSingle, text } from "../../config";
+import { createAdapter } from "../../database/factory";
+import {
+  giveRole,
+  role,
+} from "../../domains/workflows/__tests__/helpers/step-harness";
+import { CORE_OPERATIONS } from "../../operations/core";
+import { takenNouns } from "../../operations/core/content/taken-nouns";
+import {
+  contentEntities,
+  contentViews,
+} from "../../operations/core/content/views";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+} from "../../plugins/test-nextly";
+import { _resetEnvCache } from "../../shared/lib/env";
+import { loadCliEnvironment } from "../environment";
+import {
+  databaseIn,
+  ownerKey,
+  writeOwnerChoice,
+} from "../local-owner/choice-store";
+import { createProgram } from "../program";
+import type { JsonDocument } from "../render/json-document";
+
+import { account, makeSuperAdmin, minute } from "./helpers/local-people";
+
+const state = vi.hoisted(() => ({
+  config: undefined as unknown,
+  home: "",
+  owners: "",
+}));
+
+// The project's configuration is the test's own; a real load reads it from a file.
+vi.mock("../utils/config-loader", async importOriginal => {
+  const original =
+    await importOriginal<typeof import("../utils/config-loader")>();
+  return {
+    ...original,
+    loadConfig: async () => ({
+      config: state.config,
+      appConfig: state.config,
+      pluginConsent: undefined,
+      projectRoot: state.home,
+      configPath: null,
+      dependencies: [],
+    }),
+    getCachedConfig: () => ({ config: state.config }),
+  };
+});
+
+vi.mock("../local-owner/choice-store", async importOriginal => ({
+  ...(await importOriginal<typeof import("../local-owner/choice-store")>()),
+  localOwnersFolder: () => state.owners,
+}));
+
+// A run reaches the program's telemetry hook; nothing here is reported. Every run is a person's.
+vi.mock("@nextlyhq/telemetry", () => ({
+  init: async () => {},
+  capture: () => {},
+  shutdown: async () => {},
+  classifyError: () => "other",
+  detectAgent: () => ({ run_by: "person" }),
+}));
+
+// Not in a deploy pipeline, whatever machine runs the test.
+vi.mock("@nextlyhq/telemetry/ci", () => ({ detectIsCi: () => false }));
+
+/** `process.exit`, stopped: the test's run ends where the command's would. */
+class Exited extends Error {}
+
+/** A statement that changes something, as its caller wrote it. */
+const WRITES =
+  /^\s*(insert|update|delete|replace|merge|create|drop|alter|truncate|upsert)\b/i;
+
+const ESCAPE = "\u001b";
+
+const POSTS = defineCollection({
+  slug: "posts",
+  dbName: "ccr_posts",
+  status: true,
+  access: {
+    // Everyone's but the locked one, which Ada alone reads.
+    read: ({ user }) =>
+      user?.id === "ada" ? true : { title: { not_equals: "Locked" } },
+  },
+  fields: [
+    text({ name: "title" }),
+    text({
+      name: "secret",
+      access: { read: ({ user }) => user?.id === "ada" },
+    }),
+  ],
+});
+const SINGLES = [
+  defineSingle({ slug: "site-settings", fields: [text({ name: "tagline" })] }),
+  defineSingle({ slug: "footer", fields: [text({ name: "note" })] }),
+];
+/** In the configuration the commands load, and not yet on the site. */
+const NEW = defineCollection({
+  slug: "new-notes",
+  dbName: "ccr_new_notes",
+  fields: [text({ name: "title" })],
+});
+
+describe.each(getConfiguredTestDialects())(
+  "a collection's own commands (%s)",
+  dialect => {
+    const ids: Record<string, string> = {};
+    let drop: (() => Promise<void>) | undefined;
+    let url = "";
+
+    const useDatabase = (of: TestDialect) => {
+      vi.stubEnv("DB_DIALECT", of);
+      vi.stubEnv("DATABASE_URL", url);
+      vi.stubEnv(
+        "NEXTLY_SECRET",
+        process.env.NEXTLY_SECRET ??
+          "test-secret-must-be-at-least-32-characters-long!!"
+      );
+      _resetEnvCache();
+    };
+
+    const connect = async () =>
+      (await createAdapter({ type: dialect, url } as Parameters<
+        typeof createAdapter
+      >[0])) as unknown as DrizzleAdapter;
+
+    beforeAll(async () => {
+      state.home = mkdtempSync(join(tmpdir(), "nextly-content-commands-"));
+      state.owners = join(state.home, "settings", "local-owners");
+      if (dialect === "sqlite") url = `file:${join(state.home, "site.db")}`;
+      else {
+        const scratch = await createScratchDatabase(dialect, "nextly_content");
+        url = scratch.url;
+        drop = scratch.drop;
+      }
+      useDatabase(dialect);
+      const n = await createTestNextly({
+        collections: [POSTS],
+        singles: SINGLES,
+        adapter: (await connect()) as never,
+      });
+      try {
+        await account(n, "ada", "Ada", minute(1));
+        await makeSuperAdmin(n, "ada");
+        await account(n, "vi", "Vi", minute(2));
+        await giveRole(
+          n,
+          "vi",
+          await role(n, "viewer", [
+            ["read", "posts"],
+            ["read", "site-settings"],
+            ["read", "footer"],
+          ])
+        );
+        for (const title of [
+          "Locked",
+          "Autumn",
+          `Spring${ESCAPE}[2J\nid: forged`,
+        ]) {
+          const { item } = await n.nextly.create({
+            collection: "posts",
+            data: {
+              title,
+              slug: title.slice(0, 6).toLowerCase(),
+              secret: "the recipe",
+              status: "published",
+            },
+          });
+          ids[title.slice(0, 6)] = String((item as { id: unknown }).id);
+        }
+        await n.nextly.updateSingle({
+          slug: "site-settings",
+          data: { tagline: "Good soup", _overwrite: true },
+        });
+      } finally {
+        await n.destroy();
+      }
+      state.config = defineConfig({
+        collections: [POSTS, NEW],
+        singles: SINGLES,
+      });
+    }, 180_000);
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.unstubAllEnvs();
+      _resetEnvCache();
+    });
+
+    afterAll(async () => {
+      await drop?.();
+      rmSync(state.home, { recursive: true, force: true });
+    });
+
+    /** `nextly <args>` as Vi, at a terminal or into a pipe: its exit code and what it printed. */
+    async function nextly(args: string[], terminal = false) {
+      useDatabase(dialect);
+      const folder = process.cwd();
+      await writeOwnerChoice(
+        state.owners,
+        await ownerKey(folder, databaseIn(folder)),
+        { userId: "vi", email: "vi@example.test" }
+      );
+      const stdout: string[] = [];
+      const stderr: string[] = [];
+      const say = (...parts: unknown[]) => {
+        stderr.push(parts.map(String).join(" "));
+      };
+      vi.spyOn(console, "log").mockImplementation(say);
+      vi.spyOn(console, "error").mockImplementation(say);
+      vi.spyOn(console, "warn").mockImplementation(say);
+      vi.spyOn(process.stdout, "write").mockImplementation(
+        (chunk: unknown, ...rest: unknown[]) => {
+          stdout.push(String(chunk));
+          const done = rest.find(each => typeof each === "function");
+          if (typeof done === "function") (done as () => void)();
+          return true;
+        }
+      );
+      vi.spyOn(process.stderr, "write").mockImplementation(chunk => {
+        say(chunk);
+        return true;
+      });
+      const exits: unknown[] = [];
+      vi.spyOn(process, "exit").mockImplementation(code => {
+        exits.push(code);
+        throw new Exited();
+      });
+      const wasTerminal = process.stdout.isTTY;
+      process.stdout.isTTY = terminal;
+      const program = createProgram({
+        beforeAction: () => loadCliEnvironment(undefined, state.home),
+        views: contentViews(
+          contentEntities({ collections: [POSTS, NEW], singles: SINGLES }),
+          CORE_OPERATIONS,
+          takenNouns(CORE_OPERATIONS)
+        ),
+      });
+      program.exitOverride();
+      try {
+        await program.parseAsync(["node", "nextly", ...args]);
+      } catch (error) {
+        if (!(error instanceof Exited)) throw error;
+      } finally {
+        process.stdout.isTTY = wasTerminal;
+        process.exitCode = undefined;
+        vi.restoreAllMocks();
+      }
+      const out = stdout.join("");
+      return {
+        code: exits[0],
+        out,
+        errors: stderr.join("\n"),
+        document: args.includes("--json")
+          ? (JSON.parse(out) as JsonDocument<unknown>)
+          : undefined,
+      };
+    }
+
+    it("lists as one JSON document, under either form, as the person", async () => {
+      for (const words of [["posts"], ["content", "posts"]]) {
+        const { code, document } = await nextly([
+          ...words,
+          "list",
+          "--limit",
+          "1",
+          "--sort",
+          "title",
+          "--json",
+        ]);
+        expect(code).toBe(0);
+        expect(document).toMatchObject({
+          schema: "nextly.content.list/1",
+          command: [...words, "list"].join(" "),
+          operation: "content.list",
+          ok: true,
+          exitCode: 0,
+          actor: { person: "Vi" },
+          result: { items: [{ id: ids.Autumn, title: "Autumn" }] },
+          // Two of the three: the locked one is neither listed nor counted.
+          page: { limit: 1, total: 2, truncated: false },
+        });
+        expect(document?.page?.next).toEqual(expect.any(String));
+        expect(JSON.stringify(document)).not.toContain("the recipe");
+      }
+    });
+
+    it("is a table at a terminal, with the count and the command for the next page", async () => {
+      const args = ["posts", "list", "--limit", "1", "--sort", "title"];
+      const { code, out } = await nextly(args, true);
+      expect(code).toBe(0);
+      const lines = out
+        // Its colors aside, which depend on the terminal.
+        .replace(/\u001b\[\d+m/g, "")
+        .trimEnd()
+        .split("\n");
+      expect(lines).toHaveLength(4);
+      expect(lines[0].split(/\s+/)).toEqual([
+        "id",
+        "title",
+        "slug",
+        "status",
+        "createdAt",
+      ]);
+      expect(lines[2]).toMatch(
+        new RegExp(`^${ids.Autumn}\\s+Autumn\\s+autumn\\s+published\\s+20`)
+      );
+      expect(lines[3]).toMatch(
+        /^1 of 2\. Next page: nextly posts list --limit 1 --sort title --after \S+$/
+      );
+      // The command it names gives the rest, and says it is the last.
+      const next = lines[3].split("nextly ")[1].split(" ");
+      const rest = await nextly([...next, "--json"]);
+      expect(rest.document).toMatchObject({
+        result: { items: [{ id: ids.Spring }] },
+        page: { total: 2, next: null },
+      });
+    });
+
+    it("prints no escape code into a pipe, and a hostile title as words in either", async () => {
+      const piped = await nextly(["posts", "list"]);
+      expect(piped.out).not.toContain(ESCAPE);
+      const shown = await nextly(["posts", "list"], true);
+      expect(shown.out).not.toContain(`${ESCAPE}[2J`);
+      const one = await nextly(["posts", "get", ids.Spring], true);
+      expect(one.out).not.toContain(ESCAPE);
+      for (const { out } of [piped, shown]) {
+        expect(out).toContain("Spring [2J id: forged");
+        expect(out).toContain("2 of 2.");
+      }
+      expect(
+        one.out.split("\n").filter(line => line.startsWith("id:"))
+      ).toEqual([`id: ${ids.Spring}`]);
+    });
+
+    it("shows one entry by its ID, and a Single by its name", async () => {
+      const entry = await nextly(["posts", "get", ids.Autumn, "--json"]);
+      expect(entry.document).toMatchObject({
+        schema: "nextly.content.get/1",
+        command: "posts get",
+        operation: "content.get",
+        result: { id: ids.Autumn, title: "Autumn", status: "published" },
+        page: null,
+      });
+      expect(entry.document?.result).not.toHaveProperty("secret");
+      const single = await nextly(["site-settings", "get", "--json"]);
+      expect(single.document).toMatchObject({
+        command: "site-settings get",
+        result: { tagline: "Good soup" },
+      });
+      const text = await nextly([
+        "site-settings",
+        "get",
+        "--fields",
+        "tagline",
+      ]);
+      expect(text.out).toBe("tagline: Good soup\n");
+    });
+
+    it("ends alike for an entry that isn't there and one the person may not read", async () => {
+      const ends = [];
+      for (const id of [ids.Locked, "no-such-entry"]) {
+        const { code, document } = await nextly(["posts", "get", id, "--json"]);
+        const text = await nextly(["posts", "get", id]);
+        ends.push(
+          JSON.stringify({ code, document, text: text.code, out: text.out })
+        );
+      }
+      expect(ends[0]).toBe(ends[1]);
+      expect(JSON.parse(ends[0])).toMatchObject({
+        code: 1,
+        text: 1,
+        out: "",
+        document: {
+          ok: false,
+          result: null,
+          errors: [
+            {
+              code: "INPUT_REFUSED",
+              message: "`posts` has no entry with this ID that you may read.",
+            },
+          ],
+        },
+      });
+    });
+
+    it("returns the fields named, and refuses none and one that is no field", async () => {
+      const known = await nextly([
+        "posts",
+        "list",
+        "--fields",
+        "title",
+        "--sort",
+        "title",
+        "--json",
+      ]);
+      expect(known.document?.result).toMatchObject({
+        items: [{ title: "Autumn" }, { title: expect.stringContaining("Spr") }],
+      });
+      expect(
+        (known.document?.result as { items: object[] }).items.map(Object.keys)
+      ).toEqual([["title"], ["title"]]);
+
+      const none = await nextly(["posts", "list", "--fields", "", "--json"]);
+      expect(none.code).toBe(1);
+      expect(none.document?.errors[0].message).toContain("fields");
+
+      const messages = [];
+      for (const name of ["nosuch", "secret"]) {
+        const refused = await nextly([
+          "posts",
+          "list",
+          "--fields",
+          `title,${name}`,
+          "--json",
+        ]);
+        expect(refused.code).toBe(1);
+        messages.push(
+          JSON.stringify(refused.document?.errors).replaceAll(name, "<name>")
+        );
+      }
+      expect(messages[0]).toBe(messages[1]);
+      expect(messages[0]).toContain("`<name>` is not a field of `posts`");
+    });
+
+    it("changes nothing, a new collection in the configuration and an unopened Single included", async () => {
+      useDatabase(dialect);
+      const stored = async () => {
+        const adapter = await connect();
+        try {
+          return JSON.stringify([
+            await adapter.executeQuery(
+              "SELECT * FROM dynamic_collections ORDER BY slug"
+            ),
+            await adapter.executeQuery(
+              "SELECT * FROM dynamic_singles ORDER BY slug"
+            ),
+          ]);
+        } finally {
+          await adapter.disconnect();
+        }
+      };
+      const before = await stored();
+      const probe = await connect();
+      const recorder = await recordStatements(probe, dialect);
+      await probe.disconnect();
+      try {
+        expect((await nextly(["posts", "list", "--status", "all"])).code).toBe(
+          0
+        );
+        expect((await nextly(["posts", "get", ids.Autumn])).code).toBe(0);
+        expect((await nextly(["footer", "get"])).code).toBe(1);
+        // The instrument saw the reads.
+        expect(
+          recorder.statements.some(each => each.includes("ccr_posts"))
+        ).toBe(true);
+        expect(recorder.statements.filter(each => WRITES.test(each))).toEqual(
+          []
+        );
+      } finally {
+        recorder.uninstall();
+      }
+      expect(await stored()).toBe(before);
+    });
+  }
+);
