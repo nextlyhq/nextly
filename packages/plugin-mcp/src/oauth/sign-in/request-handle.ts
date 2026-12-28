@@ -112,7 +112,7 @@ function requestOf(data: unknown, userId: string): AuthorizeRequest | null {
 }
 
 /** A request that can still be answered. */
-export interface HeldRequest {
+interface HeldRequest {
   readonly request: AuthorizeRequest;
   readonly expiresAt: Date;
 }
