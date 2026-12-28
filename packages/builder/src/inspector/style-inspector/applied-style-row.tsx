@@ -61,16 +61,19 @@ function focusAfter(row: HTMLElement | null): void {
  * control outside the cards), it is left there. In the cards, or on nothing
  * (the page, once the cards are gone), it goes to "Change", or to the next
  * control drawn after the row where the filter has hidden the row.
+ *
+ * The cards are the row's own hold on them, never the event's target: the
+ * shared popover's Escape asks while the cards are still drawn closing, with
+ * an event no element has dispatched, whose target is null.
  */
 function closingFocus(
-  event: Event,
+  cards: HTMLElement | null,
   row: HTMLElement | null,
   change: HTMLElement | null
 ): void {
   if (row === null) return;
   const page = row.ownerDocument;
   const at = page.activeElement;
-  const cards = event.target instanceof Node ? event.target : null;
   const elsewhere =
     at !== null && at !== page.body && cards?.contains(at) !== true;
   if (elsewhere) return;
@@ -97,6 +100,12 @@ export function AppliedStyleRow({
   const labelId = React.useId();
   const row = React.useRef<HTMLDivElement>(null);
   const change = React.useRef<HTMLButtonElement>(null);
+  // The cards' element, kept once they are gone too: Radix asks for the
+  // close focus after they are taken away, the shared Escape before.
+  const cards = React.useRef<HTMLDivElement | null>(null);
+  const holdCards = React.useCallback((element: HTMLDivElement | null) => {
+    if (element !== null) cards.current = element;
+  }, []);
   return (
     <div ref={row} className="nx-applied-style" data-applied-style="">
       <span id={labelId} className="nx-applied-style__label">
@@ -129,12 +138,13 @@ export function AppliedStyleRow({
         {/* The cards join their own choices; the popup joins nothing. */}
         <BlockPopupSteps.Provider value={undefined}>
           <BlockPopoverContent
+            ref={holdCards}
             align="end"
             aria-labelledby={labelId}
             className="nx-builder-tokens nx-applied-style__cards"
             onCloseAutoFocus={event => {
               event.preventDefault();
-              closingFocus(event, row.current, change.current);
+              closingFocus(cards.current, row.current, change.current);
             }}
           >
             {children}
