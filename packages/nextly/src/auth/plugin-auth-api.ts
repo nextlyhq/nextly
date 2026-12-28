@@ -175,6 +175,8 @@ export interface CompleteLoginDeps extends IssueSessionDeps {
    * and the AI-app passes. Absent where `aiAppCredentials` is.
    */
   aiAccess?: () => Promise<PluginAiAccess>;
+  /** Whether the site lets this person connect AI apps, read on every call. */
+  mayConnectAIApps?: (userId: string) => Promise<boolean>;
 }
 
 /** Where a refused external login is sent. Generic on purpose: it names nothing. */

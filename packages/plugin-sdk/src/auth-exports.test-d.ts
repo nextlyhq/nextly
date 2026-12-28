@@ -86,6 +86,8 @@ const _heldBack: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
   reason: _held,
 };
 void _heldBack;
+const _notAllowed: AiAppPassHold = "person-not-allowed";
+void _notAllowed;
 const _checked: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
   ok: true,
   pass: {
@@ -146,6 +148,10 @@ const _aiAccessShape: Same<
   PluginAiAccess,
   { readonly level: AIAccessLevel; readonly paused: boolean }
 > = true;
+const _mayConnect: Promise<boolean> | undefined = _passes?.mayConnect(
+  new Request("https://site.example/consent")
+);
+void _mayConnect;
 const _aiAccess: Promise<PluginAiAccess> | undefined = _auth.aiAccess?.();
 void _aiAccessShape;
 void _aiAccess;

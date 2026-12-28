@@ -14,7 +14,8 @@
  * While the site's AI access is off, no pass is begun, issued, accepted or
  * renewed: these calls refuse by themselves, whatever the plugin checked,
  * with a reason of its own ({@link AiAppPassHold}). Nothing is ended or spent
- * by that, so what was refused works once it is back on. The
+ * by that, so what was refused works once it is back on. The same holds for a
+ * person the site does not let connect AI apps, its own setting. The
  * command line's own sign-ins and agent passes, which the same token service
  * issues, are not judged here.
  *
@@ -113,6 +114,14 @@ export interface AiAppPasses {
    */
   registerAudience(path: string): string | null;
   /**
+   * Whether the person signed in to the admin on `request` may connect AI
+   * apps, as the site's setting has it now, so a consent page can say so
+   * before anything is fetched. It answers only who: not whether AI access is
+   * off or paused, which `ctx.auth.aiAccess` answers. False with nobody signed
+   * in, and when it cannot be read. `beginConsent` decides again by itself.
+   */
+  mayConnect(request: Request): Promise<boolean>;
+  /**
    * The signed-in person's consent to a pass for `connectionId`, the id the
    * plugin gave the connection they just allowed, for `audience`, the
    * resource the pass is for (one this plugin registered, as the app named it
@@ -142,7 +151,8 @@ export interface AiAppPasses {
    * Answers the one-use code the app exchanges with {@link AiAppPasses.issue}
    * within 10 minutes. A connection id that already has a pass is refused.
    * While the site's AI access is off, a signed-in person's consent is
-   * refused as `ai-access-off`, recording nothing.
+   * refused as `ai-access-off`, recording nothing, and one of a person the
+   * site does not let connect AI apps as `person-not-allowed`.
    */
   beginConsent(
     request: Request,
@@ -165,8 +175,9 @@ export interface AiAppPasses {
    * ends every token of its connection: a wrong redeemer cannot try again.
    * While the site's AI access is off, a good code is refused as
    * `ai-access-off` and not spent: it stays good for the rest of its 10
-   * minutes, so answer "try again later" (503). Any other code is refused as
-   * at any level.
+   * minutes, so answer "try again later" (503). So is one whose person may
+   * not connect AI apps for now, as `person-not-allowed`. Any other code is
+   * refused as at any level.
    */
   issue(
     grantCode: string,
@@ -184,7 +195,9 @@ export interface AiAppPasses {
    * no ceiling: its person connects the app again. While the site's AI
    * access is off, a token that would be accepted is refused as
    * `ai-access-off`: the connection stands and the same token works later, so
-   * answer "try again later" (503). Any other is refused as at any level.
+   * answer "try again later" (503). So is one whose person may not connect AI
+   * apps for now, as `person-not-allowed`. Any other is refused as at any
+   * level.
    */
   check(
     accessToken: string,
@@ -197,7 +210,8 @@ export interface AiAppPasses {
    * access is off, the current token is refused as `ai-access-off` and not
    * spent: the connection stands and the same token works later, so answer
    * "try again later" (503), never `invalid_grant`, or the app throws it away.
-   * Any other token is refused as at any level.
+   * So is one whose person may not connect AI apps for now, as
+   * `person-not-allowed`. Any other token is refused as at any level.
    */
   rotate(
     refreshToken: string,
@@ -349,6 +363,8 @@ export interface AiAppPassesDeps {
   audiences: () => AiAppAudiences;
   /** The site's AI access setting as it is now, never a kept answer. */
   aiAccess: () => Promise<PluginAiAccess>;
+  /** Whether the site lets a person connect AI apps, read at each call. */
+  mayConnect: (userId: string) => Promise<boolean>;
 }
 
 /**
@@ -407,21 +423,38 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
     audiences: deps.audiences().heldBy(deps.plugin),
   });
   /**
-   * Why the site serves AI apps nothing for now, or null: its AI access is
-   * off. A setting that cannot be read holds them back as well, and the log
-   * says why. Never the reason for what is refused anyway, so asked last.
+   * What `read` answers, or false when it cannot be read, which the log says:
+   * a setting that cannot be read lets nobody through, and ends nothing.
    */
-  const heldBack = async (): Promise<AiAppPassHold | null> => {
+  const readOrRefuse = async (
+    setting: string,
+    read: () => Promise<boolean>
+  ): Promise<boolean> => {
     try {
-      if ((await deps.aiAccess()).level !== "off") return null;
+      return await read();
     } catch (error) {
       getNextlyLogger().warn({
         kind: "ai-access-unreadable",
-        message: `An AI app was refused because the site's AI access setting could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        message: `An AI app was refused because ${setting} could not be read: ${error instanceof Error ? error.message : String(error)}`,
         plugin: deps.plugin,
       });
+      return false;
     }
-    return "ai-access-off";
+  };
+  const mayConnect = (userId: string): Promise<boolean> =>
+    readOrRefuse("who may connect AI apps", () => deps.mayConnect(userId));
+  /**
+   * Why the site serves this person's AI apps nothing for now, or null: its AI
+   * access is off, or it does not let them connect AI apps. Never the reason
+   * for what is refused anyway, so asked last.
+   */
+  const heldBack = async (userId: string): Promise<AiAppPassHold | null> => {
+    const on = await readOrRefuse(
+      "the site's AI access setting",
+      async () => (await deps.aiAccess()).level !== "off"
+    );
+    if (!on) return "ai-access-off";
+    return (await mayConnect(userId)) ? null : "person-not-allowed";
   };
   return Object.freeze<AiAppPasses>({
     registerAudience(path) {
@@ -433,6 +466,11 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       if (origin === null) return null;
       deps.audiences().register(deps.plugin, audience);
       return audience;
+    },
+
+    async mayConnect(request) {
+      const person = await deps.currentSession(request);
+      return person !== null && mayConnect(person.id);
     },
 
     async beginConsent(request, input) {
@@ -448,7 +486,7 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       }
       const person = await deps.currentSession(request);
       if (person === null) return { ok: false, reason: "account" };
-      const held = await heldBack();
+      const held = await heldBack(person.id);
       if (held) return { ok: false, reason: held };
       return deps.credentials().beginAiAppConsent({
         userId: person.id,
@@ -505,7 +543,7 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
         });
       }
       // The token is good; whether the site serves it for now comes last.
-      const held = await heldBack();
+      const held = await heldBack(credential.userId);
       if (held) return { ok: false, reason: held };
       return {
         ok: true,

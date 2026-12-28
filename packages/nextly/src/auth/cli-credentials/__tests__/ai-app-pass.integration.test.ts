@@ -245,6 +245,7 @@ describeEachDialect("AI-app passes", dialect => {
       }),
       verifyCsrf: async () => ({ valid: true }),
       aiAccess: async () => ({ level: "full", paused: false }),
+      mayConnect: async () => true,
       audiences: () => audiences,
       siteOrigin: () => "https://site.example",
     });
@@ -258,6 +259,7 @@ describeEachDialect("AI-app passes", dialect => {
       }),
       verifyCsrf: async () => ({ valid: true }),
       aiAccess: async () => ({ level: "full", paused: false }),
+      mayConnect: async () => true,
       audiences: () => audiences,
       siteOrigin: () => "https://site.example",
     });
@@ -749,6 +751,7 @@ describeEachDialect("AI-app passes", dialect => {
         }),
         verifyCsrf: async () => ({ valid: true }),
         aiAccess: async () => ({ level: "full", paused: false }),
+        mayConnect: async () => true,
         audiences: () => audiences,
         siteOrigin: () => "https://site.example",
       });
