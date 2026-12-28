@@ -83,6 +83,24 @@ const MEDIA_COPIES_ARGS = z.union([
 type MediaMimeType = "image" | "video" | "audio" | "document" | "other";
 
 /**
+ * A delete's arguments as core's own `nextly media delete` passes them: the
+ * published `DeleteMediaArgs`, and whether its files are kept on record.
+ *
+ * Not published. Neither this type nor its field is exported from the package.
+ *
+ * @internal
+ */
+export interface InternalDeleteMediaArgs extends DeleteMediaArgs {
+  /**
+   * Records the item's stored files with the delete, so one storage can't
+   * remove now is tried again by a background job until it is gone.
+   *
+   * @internal
+   */
+  durable?: boolean;
+}
+
+/**
  * Nested `media.folders` namespace.
  */
 export interface MediaFoldersNamespace {
@@ -373,7 +391,7 @@ export function createMediaNamespace(ctx: NextlyContext): MediaNamespace {
     },
 
     async delete(
-      args: DeleteMediaArgs
+      args: InternalDeleteMediaArgs
     ): Promise<MutationResult<{ id: string }>> {
       return asChecked(args, async () => {
         await checkWrite(

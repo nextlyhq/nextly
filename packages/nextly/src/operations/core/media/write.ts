@@ -20,6 +20,7 @@ import { basename, resolve } from "node:path";
 
 import { z } from "zod";
 
+import type { InternalDeleteMediaArgs } from "../../../direct-api/namespaces/media";
 import type { MediaFile } from "../../../domains/media/types";
 import { NextlyError } from "../../../errors/nextly-error";
 import { defineOperation, type OperationPlanUnit } from "../../definition";
@@ -424,8 +425,10 @@ const mediaDeleteOperation = defineOperation({
   run: async (context, input) => {
     const file = await readableItem(context, input.id);
     // Durably: a file storage would not remove now is kept on record with the delete, and tried
-    // again until it is gone, since no later run of this command could find the item.
-    await mediaOf(context).delete({ id: input.id, durable: true });
+    // again until it is gone, since no later run of this command could find the item. Not one of
+    // the published arguments, so it is given as the Direct API's internal ones.
+    const args: InternalDeleteMediaArgs = { id: input.id, durable: true };
+    await mediaOf(context).delete(args);
     return { id: input.id, originalFilename: file?.originalFilename ?? null };
   },
   // The stored file name printable, as in the plan.

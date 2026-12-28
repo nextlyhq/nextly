@@ -34,6 +34,7 @@ import {
   PNG_1X1,
   pdfDocument,
 } from "../../services/upload-validation/__tests__/format-fixtures";
+import type { InternalDeleteMediaArgs } from "../namespaces/media";
 import { Nextly } from "../nextly";
 
 import { account, role, seedPermissions } from "./checked-access-fixtures";
@@ -413,12 +414,13 @@ describe.each(getConfiguredTestDialects())(
         const one = await stored("to-delete.pdf");
         const durably = await stored("to-delete-durably.pdf");
         const many = await stored("to-delete-many.pdf");
+        const inside: InternalDeleteMediaArgs = { id: durably, durable: true };
         for (const other of [creatorId, updaterId]) {
           await expect(
             checkedAs(other).media.delete({ id: one })
           ).rejects.toMatchObject(refused);
           await expect(
-            checkedAs(other).media.delete({ id: durably, durable: true })
+            checkedAs(other).media.delete(inside)
           ).rejects.toMatchObject(refused);
           await expect(
             checkedAs(other).media.bulkDelete({ ids: [many] })
@@ -426,7 +428,7 @@ describe.each(getConfiguredTestDialects())(
         }
         await checkedAs(deleterId).media.delete({ id: one });
         expect(await exists(durably)).toBe(true);
-        await checkedAs(deleterId).media.delete({ id: durably, durable: true });
+        await checkedAs(deleterId).media.delete(inside);
         await checkedAs(deleterId).media.bulkDelete({ ids: [many] });
         expect(await exists(one)).toBe(false);
         expect(await exists(durably)).toBe(false);
