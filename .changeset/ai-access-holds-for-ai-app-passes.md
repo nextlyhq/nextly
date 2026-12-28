@@ -32,5 +32,3 @@
 AI apps (experimental): the site's AI access setting holds for AI-app passes. While it is Off, or can't be read, core begins, issues, accepts and renews no pass. `beginConsent`, `issue`, `check` and `rotate` answer a reason of its own, `ai-access-off`, given only for a code or token that is good. Nothing is spent or ended by that: the same code or token works once AI access is back on, so a door answers it as "try again later" (503) rather than as an invalid token. `end` and `revoke` work at every level. The command line's own sign-ins and agent passes answer as before.
 
 A plugin that has `ctx.auth.aiAppPasses` can read the setting with `ctx.auth.aiAccess()`, which answers the level in force and whether agents are paused.
-
-What to do: to let AI apps connect, a person who manages AI access raises the level in Settings › AI › Access; it is Off until then.
