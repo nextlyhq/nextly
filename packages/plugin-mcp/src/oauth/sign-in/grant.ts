@@ -29,7 +29,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import { knownClient } from "../registry";
+import { knownClient, noteConnected } from "../registry";
 import { jsonBody } from "../route-help";
 
 import { PASSING_REFUSAL } from "./access";
@@ -223,6 +223,9 @@ async function replaceEarlier(
   connectionId: string
 ): Promise<void> {
   await refuseBlocked(ctx, clientId);
+  // Written first, so the app isn't forgotten as unused from here on; one that
+  // was forgotten just before is found gone (`document-rows.ts`).
+  await noteConnected(ctx.db, clientId);
   if ((await knownClient(ctx.db, clientId)) === null) {
     throw signInError("MCP_SIGN_IN_APP_UNKNOWN", "client-removed-meanwhile");
   }

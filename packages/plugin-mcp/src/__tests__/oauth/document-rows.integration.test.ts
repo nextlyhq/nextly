@@ -29,9 +29,11 @@ import {
   endInstall,
   exchange,
   look,
+  REDIRECT,
   refresh,
   standing,
   type SignInInstall,
+  VERIFIER,
 } from "./sign-in-install";
 
 const MINUTE = 60_000;
@@ -72,10 +74,47 @@ async function left(install: SignInInstall): Promise<string[]> {
 
 const soon = () => new Date(Date.now() + MINUTE);
 
-const forget = (install: SignInInstall, deadline = soon()) =>
-  forgetUnusedApps(install.ctx, new Date(), deadline);
+/**
+ * Run `first` before the next delete of apps is carried out. Answers how many
+ * deletes of apps have been asked for.
+ */
+function beforeDelete(
+  install: SignInInstall,
+  first: () => Promise<void>
+): () => number {
+  const { db } = install.ctx;
+  const remove = db.delete.bind(db);
+  let asked = 0;
+  vi.spyOn(db, "delete").mockImplementation(definition => ({
+    where: async condition => {
+      if ((definition as unknown) === apps) {
+        asked += 1;
+        if (asked === 1) await first();
+      }
+      return remove(definition).where(condition);
+    },
+  }));
+  return () => asked;
+}
 
-/** Let the app's row look last fetched, and first met, `days` ago. */
+/**
+ * A request to connect an app the clean-up would forget, whose copy is still
+ * good, so that allowing it fetches nothing.
+ */
+async function unusedButLooked(install: SignInInstall): Promise<string> {
+  const waiting = await begin(install);
+  expect((await look(install, waiting)).status).toBe(200);
+  await fetchedDaysAgo(install, KEEP_DAYS + 1);
+  await install.ctx.db
+    .update(apps, { metadataExpiresAt: soon() })
+    .where(eq(install.ctx.db.table(apps).clientKey, clientKeyOf(CLIENT_ID)));
+  return waiting;
+}
+
+const forget = (install: SignInInstall, deadline = soon()) =>
+  forgetUnusedApps(install.ctx.db, new Date(), deadline);
+
+/** Let the app's row look last fetched, connected and first met `days` ago. */
 async function fetchedDaysAgo(
   install: SignInInstall,
   days: number
@@ -86,6 +125,7 @@ async function fetchedDaysAgo(
       metadataFetchedAt: at,
       metadataExpiresAt: at,
       createdAt: at,
+      lastConnectedAt: at,
     })
     .where(eq(install.ctx.db.table(apps).clientKey, clientKeyOf(CLIENT_ID)));
 }
@@ -225,8 +265,28 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     await install.ctx.db
       .update(apps, { metadataFetchedAt: ago(MINUTE) })
       .where(eq(install.ctx.db.table(apps).kind, "metadata-document"));
+    // Just met, though no copy of its details is kept.
+    await known(install, [clientOf("refused")], null, ago(MINUTE));
     await forget(install);
-    expect(await left(install)).toHaveLength(MAX_DOCUMENTS + 1);
+    expect(await left(install)).toHaveLength(MAX_DOCUMENTS + 2);
+  });
+
+  it("that are due count towards what is over the limit", async () => {
+    const install = await bootSignIn(dialect);
+    const due = [clientOf("due-1"), clientOf("due-2")];
+    await known(install, due, ago((KEEP_DAYS + 1) * DAY));
+    const others = Array.from({ length: MAX_DOCUMENTS + 1 }, (_, n) =>
+      clientOf(n)
+    );
+    await known(install, others, ago(DAY));
+    // Three over: the two that are due, and one more.
+    await forget(install);
+    const rest = await left(install);
+    expect(rest).toHaveLength(MAX_DOCUMENTS);
+    expect([...due, ...others].filter(id => !rest.includes(id))).toEqual([
+      ...due,
+      clientOf(0),
+    ]);
   });
 
   it("look past a whole page still in use, and stop at the deadline with more to do", async () => {
@@ -299,29 +359,105 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     expect(await left(install)).toEqual([CLIENT_ID]);
   });
 
-  it("connected in the moment they are forgotten are known again, and the connection works", async () => {
+  it("connected between being read as unused and deleted stay, and the connection works", async () => {
     const install = await bootSignIn(dialect);
-    expect((await look(install, await begin(install))).status).toBe(200);
-    const waiting = await begin(install);
-    await fetchedDaysAgo(install, KEEP_DAYS + 1);
-    const table = install.ctx.db.table(apps);
-    // Its copy is still good, so allowing it fetches nothing.
-    await install.ctx.db
-      .update(apps, { metadataExpiresAt: soon() })
-      .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
-    const [before] = await install.ctx.db.select(apps).all();
+    const waiting = await unusedButLooked(install);
+    let code = "";
+    const deletes = beforeDelete(install, async () => {
+      code = appAnswer(await allow(install, waiting)).code ?? "";
+    });
+    expect(await forget(install)).toBeNull();
+    expect(deletes()).toBe(1);
+    expect(await left(install)).toEqual([CLIENT_ID]);
+    expect((await exchange(install, code)).status).toBe(200);
+  });
+
+  it("deleted while an app's pass is being made take the connection back, and the app gets no code", async () => {
+    const install = await bootSignIn(dialect);
+    const waiting = await unusedButLooked(install);
+    // The run reads the row as unused, then waits to delete it until the pass
+    // is made; the sign-in goes on once the row is gone.
+    let passMade = () => {};
+    const made = new Promise<void>(resolve => (passMade = resolve));
+    let read = () => {};
+    const wasRead = new Promise<void>(resolve => (read = resolve));
+    beforeDelete(install, async () => {
+      read();
+      await made;
+    });
+    const run = forget(install);
+    await wasRead;
+    const { auth } = install.ctx;
+    let code = "";
+    auth.aiAppPasses = {
+      ...install.passes,
+      beginConsent: async (request, input) => {
+        const consent = await install.passes.beginConsent(request, input);
+        if (consent.ok) code = consent.grantCode;
+        passMade();
+        await run;
+        return consent;
+      },
+    };
+    const answer = await allow(install, waiting);
+    expect(codeOf(answer)).toBe("MCP_SIGN_IN_APP_UNKNOWN");
+    expect(await left(install)).toEqual([]);
+    expect(install.recorder.discarded).toHaveLength(1);
+    expect(code).not.toBe("");
+    const pass = await install.passes.issue(code, {
+      clientId: CLIENT_ID,
+      redirectUri: REDIRECT,
+      codeVerifier: VERIFIER,
+    });
+    expect(pass.ok).toBe(false);
+  });
+
+  it("lose no app in use when a delete fails, also after it was carried out", async () => {
+    const install = await bootSignIn(dialect);
+    const { refreshToken } = await connected(install);
+    await fetchedDaysAgo(install, 80);
     const { db } = install.ctx;
     const remove = db.delete.bind(db);
-    let code = "";
-    vi.spyOn(db, "delete").mockImplementationOnce(definition => ({
-      where: async condition => {
-        code = appAnswer(await allow(install, waiting)).code ?? "";
-        return remove(definition).where(condition);
-      },
-    }));
+    for (const carriedOut of [false, true]) {
+      await known(
+        install,
+        [clientOf(`old-${String(carriedOut)}`)],
+        ago((KEEP_DAYS + 1) * DAY)
+      );
+      vi.spyOn(db, "delete").mockImplementationOnce(definition => ({
+        where: async condition => {
+          if (carriedOut) await remove(definition).where(condition);
+          throw new Error("the database went away");
+        },
+      }));
+      await expect(forget(install)).rejects.toThrow("went away");
+      expect(await left(install)).toContain(CLIENT_ID);
+    }
+    expect((await refresh(install, refreshToken)).status).toBe(200);
+  });
+
+  it("take one delete for a page, however many are in it", async () => {
+    const install = await bootSignIn(dialect);
+    const old = Array.from({ length: 150 }, (_, n) => clientOf(n));
+    await known(install, old, ago((KEEP_DAYS + 1) * DAY));
+    const deletes = beforeDelete(install, async () => {});
     expect(await forget(install)).toBeNull();
-    expect(await db.select(apps).all()).toEqual([before]);
-    expect((await exchange(install, code)).status).toBe(200);
+    expect(await left(install)).toEqual([]);
+    expect(deletes()).toBe(2);
+  });
+
+  it("stay for an hour after they were connected, though the connection has ended", async () => {
+    const install = await bootSignIn(dialect);
+    await known(install, [clientOf("ended")], ago((KEEP_DAYS + 1) * DAY));
+    const connectedAt = async (lastConnectedAt: Date) => {
+      await install.ctx.db
+        .update(apps, { lastConnectedAt })
+        .where(eq(install.ctx.db.table(apps).kind, "metadata-document"));
+      await forget(install);
+      return (await left(install)).length;
+    };
+    expect(await connectedAt(ago(50 * MINUTE))).toBe(1);
+    expect(await connectedAt(ago(70 * MINUTE))).toBe(0);
   });
 
   it("are forgotten by the nightly job, and what it has no time for by the next, from where it stopped", async () => {
