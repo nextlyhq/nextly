@@ -5,6 +5,12 @@
  *
  * - A fresh site reads Off, never changed and not locked, with nothing
  *   stored.
+ * - Who reads what: a holder of Manage AI access reads the whole record; a
+ *   person with any other role, a preset's or a custom one such as Customer,
+ *   reads the level and whether AI is turned off, and nothing more; an account
+ *   with no role, a visitor, an API key and an agent's pass are refused. A role
+ *   taken away stops the reading at once, though the session still names it,
+ *   and roles that can't be read answer an error, never the level.
  * - A person holding Manage AI access changes it: an owner, and a person
  *   whose custom role was given the permission. Each change stores the level
  *   with who and when, writes one `ai-access` activity row naming the person
@@ -80,6 +86,22 @@ import { SUPER_ADMIN_SLUG } from "../../services/access/super-admin";
 import { ServiceContainer } from "../../services/index";
 import { _resetEnvCache } from "../../shared/lib/env";
 import { consoleLogger } from "../../shared/types";
+
+/** Whether the read of a person's roles fails, as with a database that is away. */
+const rolesRead = vi.hoisted(() => ({ fails: false }));
+
+// The real module, its one read of a person's roles failing when asked to.
+vi.mock("../../services/lib/permissions", async importOriginal => {
+  const actual =
+    await importOriginal<typeof import("../../services/lib/permissions")>();
+  return {
+    ...actual,
+    directRoleIdsOfUsers: (userIds: readonly string[]) =>
+      rolesRead.fails
+        ? Promise.reject(new Error("the roles could not be read"))
+        : actual.directRoleIdsOfUsers(userIds),
+  };
+});
 
 const ORIGIN = "http://localhost";
 const SECRET = process.env.NEXTLY_SECRET ?? "";
@@ -180,8 +202,14 @@ for (const dialect of getConfiguredTestDialects()) {
     let editor: { headers: Headers; id: string };
     /** A person who may read settings and nothing of AI access. */
     let settingsReader: { headers: Headers; id: string };
+    /** A person whose custom role, Customer, holds no permission at all. */
+    let customer: { headers: Headers; id: string; roleId: string };
+    /** An account that holds no role. */
+    let roleless: { headers: Headers; id: string };
     /** A role-based key whose role holds Manage AI access. */
     let stewardKey: string;
+    /** A role-based key whose role holds no permission. */
+    let customerKey: string;
     /** The owner's full-access key. */
     let ownerKey: string;
     /** An agent pass minted for the owner. */
@@ -213,14 +241,14 @@ for (const dialect of getConfiguredTestDialects()) {
       return ids;
     }
 
-    async function sessionOf(id: string, name: string, roleId: string) {
+    async function sessionOf(id: string, name: string, roleId?: string) {
       const token = await signAccessToken(
         await buildClaims({
           userId: id,
           email: `${name}@ai-access.test`,
           name,
           image: null,
-          roleIds: [roleId],
+          roleIds: roleId === undefined ? [] : [roleId],
           sessionEpoch: 0,
         }),
         SECRET
@@ -388,6 +416,25 @@ for (const dialect of getConfiguredTestDialects()) {
         "settings-reader",
         String(readerRole.item.id)
       );
+      const customerRole = await t.nextly.roles.create({
+        data: { name: "Customer", slug: "customer", permissionIds: [] },
+      });
+      const customerRoleId = String(customerRole.item.id);
+      customer = {
+        ...(await person(services, "customer", customerRoleId)),
+        roleId: customerRoleId,
+      };
+      const noRole = await t.nextly.users.create({
+        email: "no-role@ai-access.test",
+        password: "Password123!",
+        data: { name: "no-role", isActive: true },
+      });
+      const noRoleId = String((noRole.item as { id: string | number }).id);
+      roleless = {
+        id: noRoleId,
+        headers: await sessionOf(noRoleId, "no-role"),
+      };
+      customerKey = await keyOf(customer.id, "role-based", customerRoleId);
       stewardKey = await keyOf(steward.id, "role-based", stewardRoleId);
       ownerKey = await keyOf(rootId, "full-access");
       const ownerClaims = await buildClaims({
@@ -429,11 +476,100 @@ for (const dialect of getConfiguredTestDialects()) {
         storedLevel: "off",
         lockedBy: null,
         changedAt: null,
+        turnedOff: false,
       });
-      // A person who may read settings reads it too.
-      expect((await rest("GET", settingsReader.headers)).body).toEqual(
-        answer.body
-      );
+    });
+
+    it.each([
+      ["an owner", () => owner.headers],
+      ["a person whose role was given Manage AI access", () => steward.headers],
+    ])("answers %s the whole record", async (_name, headers) => {
+      await setTo("drafts");
+      const answer = await rest("GET", headers());
+      expect(answer.status, answer.text).toBe(200);
+      expect(answer.body).toEqual({
+        level: "drafts",
+        storedLevel: "drafts",
+        lockedBy: null,
+        changedAt: expect.any(String),
+        turnedOff: false,
+      });
+    });
+
+    it.each([
+      ["the Admin preset role", () => admin.headers],
+      ["the Editor preset role", () => editor.headers],
+      ["a role that may only read settings", () => settingsReader.headers],
+      ["a custom role, Customer, with no permission", () => customer.headers],
+    ])(
+      "answers a person with %s the level and whether AI is turned off, and nothing more",
+      async (_name, headers) => {
+        await setTo("full");
+        const on = await rest("GET", headers());
+        expect(on.status, on.text).toBe(200);
+        expect(on.body).toEqual({ level: "full", turnedOff: false });
+
+        // Turned off: neither the stored Full nor the switch is named.
+        for (const [variable, configuration] of [
+          ["off", false],
+          [undefined, true],
+        ] as const) {
+          bootWith(variable, configuration);
+          expect((await rest("GET", headers())).body).toEqual({
+            level: "off",
+            turnedOff: true,
+          });
+        }
+      }
+    );
+
+    it("refuses an account with no role, as its permissions do, and tells it nothing", async () => {
+      await setTo("full");
+      const answer = await rest("GET", roleless.headers);
+      expect(answer.status).toBe(403);
+      expect(errorOf(answer)).toMatchObject({
+        code: "FORBIDDEN",
+        message: "You can't do that.",
+      });
+      expect(answer.text).not.toContain("full");
+    });
+
+    it("refuses a visitor as not signed in", async () => {
+      const answer = await rest("GET", {});
+      expect(answer.status).toBe(401);
+      expect(errorOf(answer).code).toBe("AUTH_REQUIRED");
+    });
+
+    it("refuses an API key whose maker's role reads the level, as its permissions do", async () => {
+      // The control: the key's maker reads it, signed in.
+      expect((await rest("GET", customer.headers)).status).toBe(200);
+      const answer = await rest("GET", {
+        authorization: `Bearer ${customerKey}`,
+      });
+      expect(answer.status).toBe(403);
+      expect(errorOf(answer).message).toBe("You can't do that.");
+    });
+
+    it("stops answering a person at once when their only role is taken away, though their session names it", async () => {
+      const services = new ServiceContainer(t.adapter);
+      const leaver = await person(services, "leaver", customer.roleId);
+      expect((await rest("GET", leaver.headers)).status).toBe(200);
+      await services.userRoles.unassignRoleFromUser(leaver.id, customer.roleId);
+      expect((await rest("GET", leaver.headers)).status).toBe(403);
+    });
+
+    it("answers an error, never the level, when a person's roles can't be read", async () => {
+      await setTo("full");
+      // The control: the same person reads it while their roles can be read.
+      expect((await rest("GET", editor.headers)).status).toBe(200);
+      rolesRead.fails = true;
+      try {
+        const answer = await rest("GET", editor.headers);
+        expect(answer.status).toBe(500);
+        expect(answer.text).not.toContain("full");
+      } finally {
+        rolesRead.fails = false;
+      }
     });
 
     it("moves Off to Drafts for an owner: stored with who and when, one row, one email per active owner", async () => {
