@@ -136,6 +136,12 @@ describe("the plugin is published and inert", () => {
     ]);
   });
 
+  it("brings no job while it serves no sign-in", () => {
+    // Only sign-in meets the apps the job forgets.
+    expect(mcpPlugin({ enabled: true }).contributes?.jobs).toBeUndefined();
+    expect(mcpPlugin({ enabled: true }).contributes?.schedules).toBeUndefined();
+  });
+
   it("asks for no capability while it serves no sign-in", () => {
     // A site must list a plugin that asks for AI-app passes before it starts,
     // so asking early would stop every site that has the endpoint on.

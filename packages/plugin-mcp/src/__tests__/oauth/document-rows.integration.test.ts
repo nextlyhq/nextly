@@ -73,7 +73,7 @@ async function left(install: SignInInstall): Promise<string[]> {
 const soon = () => new Date(Date.now() + MINUTE);
 
 const forget = (install: SignInInstall, deadline = soon()) =>
-  forgetUnusedApps(install.ctx.db, new Date(), deadline);
+  forgetUnusedApps(install.ctx, new Date(), deadline);
 
 /** Let the app's row look last fetched, and first met, `days` ago. */
 async function fetchedDaysAgo(
@@ -112,7 +112,7 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
       null,
       ago((KEEP_DAYS - 1) * DAY)
     );
-    expect(await forget(install)).toBe("done");
+    expect(await forget(install)).toBeNull();
     expect(await left(install)).toEqual([
       clientOf("new-refused"),
       clientOf("newer"),
@@ -212,7 +212,7 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     await known(install, [clientOf("x"), clientOf("y")], ago(MINUTE));
 
     // 1,003 in all: the three known longest that may go.
-    expect(await forget(install)).toBe("done");
+    expect(await forget(install)).toBeNull();
     const rest = await left(install);
     expect(rest).toHaveLength(MAX_DOCUMENTS);
     expect(older.filter(id => !rest.includes(id))).toEqual(older.slice(0, 3));
@@ -245,9 +245,10 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
         createdAt: new Date(),
       }))
     );
-    expect(await forget(install, ago(MINUTE))).toBe("more");
+    const stopped = await forget(install, ago(MINUTE));
+    expect(stopped).not.toBeNull();
     expect(await left(install)).toHaveLength(101);
-    expect(await forget(install)).toBe("done");
+    expect(await forget(install)).toBeNull();
     expect(await left(install)).toEqual([...used].sort());
   });
 
@@ -295,30 +296,69 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     expect(await left(install)).toEqual([CLIENT_ID]);
   });
 
-  it("are forgotten by the nightly job, which queues what it had no time for", async () => {
+  it("connected in the moment they are forgotten are known again, and the connection works", async () => {
     const install = await bootSignIn(dialect);
-    const queue = vi
-      .spyOn(install.ctx.services.jobs, "queue")
-      .mockResolvedValue({ id: "next" } as never);
-    const old = ago((KEEP_DAYS + 1) * DAY);
+    expect((await look(install, await begin(install))).status).toBe(200);
+    const waiting = await begin(install);
+    await fetchedDaysAgo(install, KEEP_DAYS + 1);
+    const table = install.ctx.db.table(apps);
+    // Its copy is still good, so allowing it fetches nothing.
+    await install.ctx.db
+      .update(apps, { metadataExpiresAt: soon() })
+      .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
+    const [before] = await install.ctx.db.select(apps).all();
+    const { db } = install.ctx;
+    const remove = db.delete.bind(db);
+    let code = "";
+    vi.spyOn(db, "delete").mockImplementationOnce(definition => ({
+      where: async condition => {
+        code = appAnswer(await allow(install, waiting)).code ?? "";
+        return remove(definition).where(condition);
+      },
+    }));
+    expect(await forget(install)).toBeNull();
+    expect(await db.select(apps).all()).toEqual([before]);
+    expect((await exchange(install, code)).status).toBe(200);
+  });
+
+  it("are forgotten by the nightly job, and what it has no time for by the next, from where it stopped", async () => {
+    const install = await bootSignIn(dialect);
     const many = Array.from({ length: 101 }, (_, n) => clientOf(n));
-    await known(install, many, old);
-    const run = (job: JobDefinition, deadline: Date) =>
-      job.handler({}, { now: new Date(), deadline } as Parameters<
-        JobDefinition["handler"]
-      >[1]);
+    await known(install, many, ago((KEEP_DAYS + 1) * DAY));
+    const run = (job: JobDefinition, input: object, deadline: Date) =>
+      job.handler(
+        input as Parameters<JobDefinition["handler"]>[0],
+        { now: new Date(), deadline } as Parameters<JobDefinition["handler"]>[1]
+      );
     const job = forgetJob(() => install.ctx);
-    await run(job, ago(MINUTE));
+    /** What the runs queued so far go on from. */
+    const queued = async () => {
+      const rows = await install.handle.adapter.select<{ input: unknown }>(
+        "nextly_jobs",
+        { where: { and: [{ column: "slug", op: "=", value: job.slug }] } }
+      );
+      return rows.map(({ input }) =>
+        typeof input === "string" ? (JSON.parse(input) as unknown) : input
+      );
+    };
+    const rows = await install.ctx.db.select(apps).all();
+    const ids = rows.map(row => row.id).sort();
+    await run(job, {}, ago(MINUTE));
     expect(await left(install)).toHaveLength(1);
-    expect(queue).toHaveBeenCalledWith({ task: job.slug, input: {} });
-    queue.mockClear();
-    await run(job, soon());
+    expect(await queued()).toEqual([{ from: ids[99] }]);
+
+    // One from the last id on finds nothing, wherever the rest are.
+    await run(job, { from: ids[100] }, soon());
+    expect(await left(install)).toHaveLength(1);
+    await run(job, { from: ids[99] }, soon());
     expect(await left(install)).toEqual([]);
-    expect(queue).not.toHaveBeenCalled();
+    expect(await queued()).toHaveLength(1);
+
     // Before the plugin has started, a run fails and is tried again.
     await expect(
       run(
         forgetJob(() => null),
+        {},
         soon()
       )
     ).rejects.toMatchObject({ code: "SERVICE_UNAVAILABLE" });

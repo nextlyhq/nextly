@@ -8,6 +8,7 @@
 import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { buildMcpPlugin } from "../../plugin";
 import { SECRET_DATA_MAX_BYTES, SIGN_IN_REQUEST_BUDGET } from "../limits";
 import {
   connectState,
@@ -76,6 +77,15 @@ describe("the addresses of sign-in", () => {
     for (const route of routes) {
       expect(route.rateLimit, route.path).toBeUndefined();
     }
+  });
+});
+
+describe("the job that forgets apps nobody uses", () => {
+  it("comes with sign-in, and runs each night", () => {
+    const { jobs, schedules } =
+      buildMcpPlugin({ enabled: true }, everyPart).contributes ?? {};
+    expect(jobs).toHaveLength(1);
+    expect(schedules).toMatchObject([{ cron: "@daily", job: jobs?.[0]?.slug }]);
   });
 });
 
