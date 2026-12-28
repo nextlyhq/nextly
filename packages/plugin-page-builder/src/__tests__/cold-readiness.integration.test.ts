@@ -6,8 +6,10 @@
 // by their parent identity when the parent is removed — and its readiness
 // verdict is cold: the payload's own slugs are warmed before the
 // transaction, and a component no current definition places is not among
-// them. The removal is refused for the locked German block the child holds,
-// never passed as a removal of nothing.
+// them. The boot's own warm-up answers every stored field group, placed or
+// not, so the child's verdict is forgotten after it, as a worker that never
+// resolved it holds none. The removal is refused for the locked German block
+// the child holds, never passed as a removal of nothing.
 //
 // Runs on SQLite alone: the fixture needs one database file across two
 // boots.
@@ -26,6 +28,10 @@ import {
 } from "@nextlyhq/plugin-sdk/testing";
 import { createAdapter } from "nextly/database";
 import { defineFieldGroup, fieldGroup, text } from "nextly/config";
+import {
+  cachedCompanionReadiness,
+  forgetCompanionReadiness,
+} from "nextly/testing";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { BLOCKS_TYPE } from "../fields/blocks-type";
@@ -206,6 +212,13 @@ describe("a removal judged with a formerly-placed child's translations", () => {
         roleRightSlug
       ),
     ]);
+    // The boot's warm-up answered the child, placed or not: forgotten, as a
+    // cold worker holds no verdict for it, so only the removal's own
+    // discovery of what is stored beneath the parent can resolve it.
+    forgetCompanionReadiness(t2.adapter, "fg_tile_locales");
+    expect(
+      cachedCompanionReadiness(t2.adapter, "fg_tile_locales")
+    ).toBeUndefined();
     // Clearing the parent removes the stored child beneath it, whose
     // readiness this cold worker has not resolved.
     const said = await save(t2, writer2, id, { deck: null });
