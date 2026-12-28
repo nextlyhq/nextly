@@ -9,6 +9,7 @@
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { resolveActiveSection } from "@admin/components/layout/sidebar/lib/resolve-section";
 import { SETTINGS_NAV } from "@admin/components/layout/sidebar/lib/settings-nav";
 import { ROUTES } from "@admin/constants/routes";
 import { usePluginPageRegistration } from "@admin/hooks/usePluginPageRegistration";
@@ -48,8 +49,16 @@ describe("the AI access route", () => {
     expect(resolved).toMatchObject({
       Component: routeConfig[ACCESS].component,
       routeType: "private",
-      section: "settings",
     });
+    expect(
+      resolveActiveSection({
+        pathname: ACCESS,
+        collections: undefined,
+        getCollectionPlacement: () => undefined,
+        standalonePlugins: [],
+        showBuilder: false,
+      })
+    ).toBe("settings");
     expect(resolved.requiredPermission).toBeUndefined();
     expect(resolved.superAdminOnly).toBeUndefined();
     expect(screenAt(ACCESS)).toBe("AI access");
