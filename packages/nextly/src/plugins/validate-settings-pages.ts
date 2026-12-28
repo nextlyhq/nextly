@@ -7,7 +7,8 @@
  *   or that one plugin declares twice;
  * - a page naming a group its own plugin does not declare, or whose `path`,
  *   `label` or `component` cannot be drawn;
- * - two pages, of one plugin or of two, at one address.
+ * - two pages, of one plugin or of two, at one address, or a page at the
+ *   address of one of core's own (`CORE_PAGES_IN_SHARED_GROUPS`).
  *
  * Each of these renders as something that looks legitimate: a page under a
  * misspelt group is in no menu and opens nowhere a reader would look, and two
@@ -27,7 +28,10 @@ import type { NextlyError } from "../errors/nextly-error";
 import type { PluginDefinition } from "./plugin-context";
 import { pluginSettingsPageAddress } from "./plugin-slug";
 import { resolutionError } from "./resolution-error";
-import { CORE_SETTINGS_SEGMENTS } from "./settings-segments";
+import {
+  CORE_PAGES_IN_SHARED_GROUPS,
+  CORE_SETTINGS_SEGMENTS,
+} from "./settings-segments";
 
 /**
  * A group's id and a page's path: lower-case letters and digits in runs
@@ -190,6 +194,14 @@ export function validatePluginSettingsPages(
         );
       }
       const address = pluginSettingsPageAddress(page.group, page.path);
+      if (CORE_PAGES_IN_SHARED_GROUPS.includes(address)) {
+        throw resolutionError(
+          "settings-page-address-taken",
+          `Plugin "${plugin.name}" hosts a settings page at ${address}, which ` +
+            `is one of the admin's own. Give it another path.`,
+          { plugin: plugin.name, address }
+        );
+      }
       const owner = owners.get(address);
       if (owner !== undefined) {
         // Both names: neither plugin's author can see the other's

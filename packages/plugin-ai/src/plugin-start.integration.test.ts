@@ -225,6 +225,31 @@ describe.each(getConfiguredTestDialects())(
     );
 
     it(
+      "starts with its three pages in Settings' AI group, beside core's own page there",
+      async () => {
+        const server = await startStubModelServer({ alt: "unused" });
+        const plugin = ai(oneStubProvider(server.baseURL));
+        const admin = plugin.contributes?.admin;
+        expect(admin?.settingsGroups?.map(group => group.id)).toEqual(["ai"]);
+        expect(admin?.settingsPages?.map(page => page.path)).toEqual([
+          "models",
+          "usage",
+          "instructions",
+        ]);
+        const site = await boot(dialect, [plugin]);
+        try {
+          expect(await site.nextly.ai.status(trusted)).toMatchObject({
+            configured: true,
+          });
+        } finally {
+          await site.destroy();
+          await server.close();
+        }
+      },
+      SLOW
+    );
+
+    it(
       "stops the start when a second package offers AI, naming both",
       async () => {
         const other = definePlugin({
