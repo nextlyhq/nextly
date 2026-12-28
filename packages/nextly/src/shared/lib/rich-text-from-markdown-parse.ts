@@ -1,0 +1,337 @@
+/**
+ * Reads Markdown into a syntax tree, within bounds no text can break.
+ *
+ * The parser takes time that grows with the square of some things a text can
+ * repeat: signs that open and close, the items of a list, the cells of a
+ * table. Each of those has a bound, so the longest text allowed is read in
+ * about a second whatever it holds. The size, the lines and the nesting are
+ * checked before the parser starts. Signs in a paragraph and cells in tables
+ * are counted by the parser as it meets them, and stop it before the slow
+ * step, which is matching them: only the parser knows that a `*` in a code
+ * block is not one.
+ *
+ * The parser is loaded on the first call and never before, so a process that
+ * reads no Markdown does not carry it.
+ *
+ * @module lib/rich-text-from-markdown-parse
+ */
+
+import type { Root } from "mdast";
+import type { Options } from "mdast-util-from-markdown";
+import type {
+  Construct,
+  Extension,
+  Resolver,
+  TokenizeContext,
+} from "micromark-util-types";
+
+import { NextlyError } from "../../errors/nextly-error";
+
+import { MAX_DEPTH } from "./rich-text-markdown-inline";
+
+/** Why a text, or a part of it, is refused. */
+export type MarkdownProblemCode =
+  /** The text is too long, or repeats something too often. */
+  | "limit"
+  /** Markdown the stored format has no place for. */
+  | "unsupported"
+  /** HTML other than the tags the converter writes. */
+  | "tag"
+  /** An address a link or an image may not have. */
+  | "address"
+  /** A placeholder that is unknown, changed, repeated or missing. */
+  | "placeholder"
+  /** A list item that cannot be stored as it is written. */
+  | "item";
+
+/** One thing that is wrong with a text, and where. */
+export interface MarkdownProblem {
+  /** Counted from 1. */
+  readonly line: number;
+  readonly code: MarkdownProblemCode;
+  readonly message: string;
+}
+
+export const MARKDOWN_LIMITS = {
+  /** Characters in one text. */
+  characters: 200_000,
+  /** Characters in all the texts of one call. */
+  callCharacters: 400_000,
+  /** Lines with something on them. */
+  lines: 10_000,
+  /** Lists and quotes inside one another: as deep as the converter writes. */
+  depth: MAX_DEPTH,
+  /** `*`, `_` and `~` signs in one paragraph, a run of them counted once. */
+  emphasis: 200,
+  /** `[`, `]` and `<` in one paragraph. */
+  brackets: 400,
+  /** Cells in all the tables of one text. */
+  cells: 5_000,
+} as const;
+
+/** What is left of one call's characters, shared by every text it reads. */
+export interface MarkdownBudget {
+  characters: number;
+}
+
+export function createMarkdownBudget(): MarkdownBudget {
+  return { characters: MARKDOWN_LIMITS.callCharacters };
+}
+
+const count = (value: number): string => value.toLocaleString("en-US");
+
+// ============================================================
+// Before the parser
+// ============================================================
+
+/** The marker of a quote or a list item, after the spaces before it. */
+const CONTAINER = /[ \t]*(?:(>)|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$))/y;
+
+/**
+ * The first bound a text breaks that shows without parsing it. Takes the
+ * text's characters off the budget.
+ */
+function overLimit(
+  markdown: string,
+  budget: MarkdownBudget
+): MarkdownProblem | undefined {
+  const refuse = (line: number, message: string): MarkdownProblem => ({
+    line,
+    code: "limit",
+    message,
+  });
+  if (markdown.length > MARKDOWN_LIMITS.characters) {
+    return refuse(
+      1,
+      `The text has ${count(markdown.length)} characters. At most ${count(MARKDOWN_LIMITS.characters)} can be read at once.`
+    );
+  }
+  budget.characters -= markdown.length;
+  if (budget.characters < 0) {
+    return refuse(
+      1,
+      `The texts sent together have more than ${count(MARKDOWN_LIMITS.callCharacters)} characters. Send some of them in another call.`
+    );
+  }
+  let filled = 0;
+  // The columns of the list markers a line may still be inside.
+  const markers: number[] = [];
+  const lines = markdown.split(/\r\n?|\n/);
+  for (const [index, line] of lines.entries()) {
+    if (line.trim() === "") continue;
+    filled += 1;
+    if (filled > MARKDOWN_LIMITS.lines) {
+      return refuse(
+        index + 1,
+        `The text has more than ${count(MARKDOWN_LIMITS.lines)} lines.`
+      );
+    }
+    if (nestingOf(line, markers) > MARKDOWN_LIMITS.depth) {
+      return refuse(
+        index + 1,
+        `Lists and quotes are more than ${MARKDOWN_LIMITS.depth} levels deep here.`
+      );
+    }
+  }
+  return undefined;
+}
+
+/** How deep a line may be, from its own markers and the lists open above it. */
+function nestingOf(line: string, markers: number[]): number {
+  let quotes = 0;
+  CONTAINER.lastIndex = 0;
+  for (
+    let match = CONTAINER.exec(line);
+    match !== null;
+    match = CONTAINER.exec(line)
+  ) {
+    if (match[1] !== undefined) {
+      quotes += 1;
+      continue;
+    }
+    const column = CONTAINER.lastIndex;
+    while (markers.length > 0 && (markers.at(-1) ?? 0) >= column) markers.pop();
+    markers.push(column);
+  }
+  return quotes + markers.length;
+}
+
+// ============================================================
+// Inside the parser
+// ============================================================
+
+/** Ends the parse with a problem. */
+type Stop = (line: number, code: MarkdownProblemCode, message: string) => never;
+
+const CODES = { exclamation: 33, question: 63 } as const;
+
+/** Counts the signs of each paragraph as the parser meets them. */
+function boundedSigns(stop: Stop): Extension {
+  const counters = new WeakMap<TokenizeContext, Record<string, number>>();
+  const add = (
+    context: TokenizeContext,
+    kind: "emphasis" | "brackets",
+    signs: string
+  ): void => {
+    const counter = counters.get(context) ?? {};
+    counters.set(context, counter);
+    counter[kind] = (counter[kind] ?? 0) + 1;
+    if (counter[kind] > MARKDOWN_LIMITS[kind]) {
+      stop(
+        context.now().line,
+        "limit",
+        `One paragraph has more than ${MARKDOWN_LIMITS[kind]} of the signs ${signs}. Split it, or put a backslash before those that are plain text.`
+      );
+    }
+  };
+  // Each answers that it is not what stands here, so the parser goes on to
+  // the construct that is.
+  const counting = (
+    kind: "emphasis" | "brackets",
+    signs: string
+  ): Construct => ({
+    name: `bounded-${kind}`,
+    tokenize(_effects, _ok, nok) {
+      return code => {
+        add(this, kind, signs);
+        return nok(code);
+      };
+    },
+  });
+  const emphasis = counting("emphasis", "* _ ~");
+  const brackets = counting("brackets", "[ ] <");
+  const tag: Construct = {
+    name: "bounded-tag",
+    tokenize(effects, _ok, nok) {
+      return code => {
+        add(this, "brackets", "[ ] <");
+        effects.enter("data");
+        effects.consume(code);
+        return next => {
+          // The parser looks for the end of a comment to the end of the
+          // paragraph, once for every start.
+          if (next === CODES.exclamation || next === CODES.question) {
+            stop(
+              this.now().line,
+              "tag",
+              "HTML comments and declarations can't be stored. For a plain `<`, write `\\<`."
+            );
+          }
+          effects.exit("data");
+          return nok(next);
+        };
+      };
+    },
+  };
+  const text: Extension["text"] = {};
+  for (const sign of "*_~") text[sign.charCodeAt(0)] = emphasis;
+  for (const sign of "[]") text[sign.charCodeAt(0)] = brackets;
+  text["<".charCodeAt(0)] = tag;
+  return { text };
+}
+
+/** The table extension, which counts its cells before it matches them. */
+function boundedCells(table: Extension, stop: Stop): Extension {
+  const constructs = Object.values(table.flow ?? {}).flat() as Construct[];
+  for (const construct of constructs) {
+    const resolve = construct.resolveAll;
+    if (!resolve) continue;
+    const bounded: Resolver = (events, context) => {
+      let cells = 0;
+      for (const [event, token] of events) {
+        if (event !== "enter" || token.type !== "tableCellDivider") continue;
+        cells += 1;
+        if (cells > MARKDOWN_LIMITS.cells) {
+          stop(
+            token.start.line,
+            "limit",
+            `The text's tables have more than ${count(MARKDOWN_LIMITS.cells)} cells.`
+          );
+        }
+      }
+      return resolve(events, context);
+    };
+    construct.resolveAll = bounded;
+  }
+  return table;
+}
+
+// ============================================================
+// The parser
+// ============================================================
+
+type MdastExtensions = NonNullable<Options["mdastExtensions"]>;
+
+/** The parser and GitHub's additions to it, loaded on the first call. */
+async function loadParser() {
+  const [
+    { fromMarkdown },
+    { gfmTable },
+    { gfmStrikethrough },
+    { gfmTaskListItem },
+    { gfmAutolinkLiteral },
+    { gfmTableFromMarkdown },
+    { gfmStrikethroughFromMarkdown },
+    { gfmTaskListItemFromMarkdown },
+    { gfmAutolinkLiteralFromMarkdown },
+  ] = await Promise.all([
+    import("mdast-util-from-markdown"),
+    import("micromark-extension-gfm-table"),
+    import("micromark-extension-gfm-strikethrough"),
+    import("micromark-extension-gfm-task-list-item"),
+    import("micromark-extension-gfm-autolink-literal"),
+    import("mdast-util-gfm-table"),
+    import("mdast-util-gfm-strikethrough"),
+    import("mdast-util-gfm-task-list-item"),
+    import("mdast-util-gfm-autolink-literal"),
+  ]);
+  return (markdown: string, stop: Stop): Root => {
+    const autolinks = gfmAutolinkLiteralFromMarkdown();
+    const mdastExtensions: MdastExtensions = [
+      gfmTableFromMarkdown(),
+      gfmStrikethroughFromMarkdown(),
+      gfmTaskListItemFromMarkdown(),
+      // Without its search of the finished tree, which also links an address
+      // that was escaped to stay plain text.
+      { enter: autolinks.enter, exit: autolinks.exit },
+    ];
+    return fromMarkdown(markdown, {
+      extensions: [
+        boundedCells(gfmTable(), stop),
+        // One `~` is a sign for "about" more often than half a format.
+        gfmStrikethrough({ singleTilde: false }),
+        gfmTaskListItem(),
+        gfmAutolinkLiteral(),
+        boundedSigns(stop),
+      ],
+      mdastExtensions,
+    });
+  };
+}
+
+let parser: ReturnType<typeof loadParser> | undefined;
+
+/** The tree of a text, or the bound it breaks. */
+export async function parseMarkdown(
+  markdown: string,
+  budget: MarkdownBudget
+): Promise<{ tree: Root } | { problem: MarkdownProblem }> {
+  const over = overLimit(markdown, budget);
+  if (over) return { problem: over };
+  parser ??= loadParser();
+  const parse = await parser;
+  let problem: MarkdownProblem | undefined;
+  const stop: Stop = (line, code, message) => {
+    problem = { line, code, message };
+    // Nothing else ends the parser early; caught below.
+    throw NextlyError.validation({
+      errors: [{ path: "", code: "MARKDOWN_LIMIT", message }],
+    });
+  };
+  try {
+    return { tree: parse(markdown, stop) };
+  } catch (error) {
+    if (problem) return { problem };
+    throw error;
+  }
+}

@@ -1,0 +1,788 @@
+/**
+ * Markdown as stored rich text: the nodes each construct becomes, what is
+ * refused and with which line, and the bounds that keep any text cheap.
+ *
+ * That the converter's own Markdown comes back whole is tested beside the
+ * converter, row by row. Here the stored nodes themselves are stated, in the
+ * JSON the editor saves (taken from Lexical 0.54, which hands these documents
+ * back unchanged).
+ */
+import type { RichTextNode } from "@nextlyhq/blocks-engine";
+import { describe, expect, it } from "vitest";
+
+import {
+  type MarkdownReading,
+  readRichTextMarkdown,
+} from "../rich-text-from-markdown";
+import {
+  createMarkdownBudget,
+  MARKDOWN_LIMITS,
+} from "../rich-text-from-markdown-parse";
+import { convertRichTextToHtml } from "../rich-text-html";
+import { writeRichTextMarkdown } from "../rich-text-markdown";
+
+type Json = Record<string, unknown>;
+
+const lines = (...all: string[]): string => all.join("\n");
+
+async function nodesOf(markdown: string): Promise<RichTextNode[]> {
+  const reading = await readRichTextMarkdown(markdown);
+  if (!reading.ok) throw new Error(JSON.stringify(reading.problems));
+  return reading.value.root.children;
+}
+
+/** The problems of a refused text as `line code`, with their messages. */
+function problemsOf(reading: MarkdownReading): string[] {
+  return reading.ok
+    ? ["accepted"]
+    : reading.problems.map(({ line, code }) => `${line} ${code}`);
+}
+
+// The JSON the editor saves, written out so that the reader's own builders
+// are not what they are compared with.
+const text = (value: string, format = 0): Json => ({
+  detail: 0,
+  format,
+  mode: "normal",
+  style: "",
+  text: value,
+  type: "text",
+  version: 1,
+});
+const code = (value: string): Json => ({
+  ...text(value),
+  type: "code-highlight",
+});
+const tab: Json = { ...text("\t"), detail: 2, type: "tab" };
+const br: Json = { type: "linebreak", version: 1 };
+const element = (type: string, children: Json[], fields: Json = {}): Json => ({
+  children,
+  direction: null,
+  format: "",
+  indent: 0,
+  type,
+  version: 1,
+  ...fields,
+});
+const paragraph = (children: Json[], fields: Json = {}): Json =>
+  element("paragraph", children, { textFormat: 0, textStyle: "", ...fields });
+const cell = (headerState: number, children: Json[], format = ""): Json =>
+  element("tablecell", [paragraph(children, { format })], {
+    backgroundColor: null,
+    colSpan: 1,
+    headerState,
+    rowSpan: 1,
+  });
+const link = (
+  url: string,
+  children: Json[],
+  title: string | null = null
+): Json => element("link", children, { rel: null, target: null, title, url });
+const autolink = (url: string, label: string): Json =>
+  element("autolink", [text(label)], {
+    isUnlinked: false,
+    rel: null,
+    target: null,
+    title: null,
+    url,
+  });
+const item = (value: number, children: Json[], fields: Json = {}): Json =>
+  element("listitem", children, { value, ...fields });
+const bullets = (children: Json[], fields: Json = {}): Json =>
+  element("list", children, {
+    listType: "bullet",
+    start: 1,
+    tag: "ul",
+    ...fields,
+  });
+
+describe("the stored nodes", () => {
+  it.each<[string, string, Json[]]>([
+    [
+      "a paragraph with every format",
+      "**a**_b_~~c~~<u>d</u>`e`<sub>f</sub><sup>g</sup><mark>h</mark>",
+      [
+        paragraph(
+          [
+            text("a", 1),
+            text("b", 2),
+            text("c", 4),
+            text("d", 8),
+            text("e", 16),
+            text("f", 32),
+            text("g", 64),
+            text("h", 128),
+          ],
+          { textFormat: 1 }
+        ),
+      ],
+    ],
+    [
+      "formats inside one another",
+      "**a <u>*b*</u>** c",
+      [
+        paragraph([text("a ", 1), text("b", 11), text(" c")], {
+          textFormat: 1,
+        }),
+      ],
+    ],
+    [
+      "a line break",
+      "a\\\nb<br>c",
+      [paragraph([text("a"), br, text("b"), br, text("c")])],
+    ],
+    ["a tab", "a\tb", [paragraph([text("a"), tab, text("b")])]],
+    [
+      "a heading and a rule",
+      "### a\n\n***",
+      [
+        element("heading", [text("a")], { tag: "h3" }),
+        { type: "horizontalrule", version: 1 },
+      ],
+    ],
+    [
+      "a quote of one paragraph",
+      "> a\\\n> b",
+      [element("quote", [text("a"), br, text("b")])],
+    ],
+    [
+      "a quote of blocks, marked as the editor marks one",
+      "> a\n>\n> b",
+      [
+        element("quote", [paragraph([text("a")]), paragraph([text("b")])], {
+          shadowRoot: true,
+        }),
+      ],
+    ],
+    [
+      "a nested list, in an item of its own",
+      "- a\n\n  3. b\n- c",
+      [
+        bullets([
+          item(1, [text("a")]),
+          item(2, [
+            element("list", [item(3, [text("b")], { indent: 1 })], {
+              listType: "number",
+              start: 3,
+              tag: "ol",
+            }),
+          ]),
+          item(2, [text("c")]),
+        ]),
+      ],
+    ],
+    [
+      "a check list",
+      "- [x] a\n- [ ]\n- [ ] b",
+      [
+        bullets(
+          [
+            item(1, [text("a")], { checked: true }),
+            item(2, [], { checked: false }),
+            item(3, [text("b")], { checked: false }),
+          ],
+          { listType: "check" }
+        ),
+      ],
+    ],
+    [
+      "code",
+      "```ts\na\n\n\tb\n```",
+      [
+        element("code", [code("a"), br, br, tab, code("b")], {
+          language: "ts",
+        }),
+      ],
+    ],
+    ["code with no language", "    a", [element("code", [code("a")])]],
+    [
+      "links",
+      '[a](/b "c") <https://d.example> <e@f.example>',
+      [
+        paragraph([
+          link("/b", [text("a")], "c"),
+          text(" "),
+          autolink("https://d.example", "https://d.example"),
+          text(" "),
+          autolink("mailto:e@f.example", "e@f.example"),
+        ]),
+      ],
+    ],
+    [
+      "an image with a title and a caption",
+      '![a](/b.png "c")<figcaption>d \\*e\\*&#10;f</figcaption>',
+      [
+        paragraph([
+          {
+            type: "image",
+            version: 1,
+            src: "/b.png",
+            altText: "a",
+            title: "c",
+            caption: "d *e*\nf",
+          },
+        ]),
+      ],
+    ],
+    [
+      "a table with a header row and an aligned column",
+      "|a|b|\n|-|:-:|\n|c|",
+      [
+        element("table", [
+          element("tablerow", [
+            cell(1, [text("a")]),
+            cell(1, [text("b")], "center"),
+          ]),
+          element("tablerow", [cell(0, [text("c")]), cell(0, [], "center")]),
+        ]),
+      ],
+    ],
+    [
+      "a table without a header row, and a cell of two paragraphs",
+      "| |\n|-|\n|a<br>b<br><br>c|",
+      [
+        element("table", [
+          element("tablerow", [
+            {
+              ...cell(0, []),
+              children: [
+                paragraph([text("a"), br, text("b")]),
+                paragraph([text("c")]),
+              ],
+            },
+          ]),
+        ]),
+      ],
+    ],
+  ])("%s", async (_name, markdown, nodes) => {
+    expect(await nodesOf(markdown)).toEqual(nodes);
+  });
+
+  it("stand in a document the converters read", async () => {
+    const reading = await readRichTextMarkdown("");
+    expect(reading).toEqual({
+      ok: true,
+      value: {
+        root: {
+          children: [],
+          direction: null,
+          format: "",
+          indent: 0,
+          type: "root",
+          version: 1,
+        },
+      },
+      missing: [],
+    });
+  });
+});
+
+describe("Markdown as others write it", () => {
+  /** A row: the Markdown, and how the converter writes the same document. */
+  it.each<[string, string, string]>([
+    ["underlined headings", "a\n===\n\nb\n---", "# a\n\n## b"],
+    ["a paragraph over several lines", "a\n  b\nc", "a b c"],
+    ["two spaces for a line break", "a  \nb", "a\\\nb"],
+    ["other signs for a format", "__a__ _b_", "**a** *b*"],
+    ["other signs for a list", "* a\n* b\n\n1) c", "- a\n- b\n\n1. c"],
+    ["a loose list", "- a\n\n- b", "- a\n- b"],
+    ["other fences", "~~~js\na\n~~~", "```js\na\n```"],
+    ["one `~` on each side, as text", "~a~ b", "\\~a\\~ b"],
+    [
+      "addresses apart from their links",
+      '[a][b] ![c][b] [B]\n\n[b]: /d "e"',
+      '[a](/d "e") ![c](/d "e") [B](/d "e")',
+    ],
+    [
+      "bare addresses, linked as the editor links them",
+      "https://a.example, www.b.example c@d.example",
+      "<https://a.example>, [www.b.example](https://www.b.example) <c@d.example>",
+    ],
+    [
+      "a bare address inside bold text",
+      "**https://a.example**",
+      "[**https://a.example**](https://a.example)",
+    ],
+    [
+      "escaped bare addresses, as text",
+      "https\\://a.b c\\@d.ee",
+      "https\\://a.b c\\@d.ee",
+    ],
+    [
+      "an item that goes on after its nested list",
+      "- a\n  - b\n\n  c",
+      "- a\n  - b\n\n  c",
+    ],
+    [
+      "line endings of every kind",
+      "a\r\n\r\nb\rc\r\n\r\n```\r\nd\r\ne\r\n```",
+      "a\n\nb c\n\n```\nd\ne\n```",
+    ],
+  ])("%s", async (_name, markdown, written) => {
+    const reading = await readRichTextMarkdown(markdown);
+    expect(reading.ok).toBe(true);
+    if (!reading.ok) return;
+    expect(writeRichTextMarkdown(reading.value)?.markdown).toBe(written);
+  });
+});
+
+describe("what can't be stored is refused with its line", () => {
+  /** A row: the Markdown, each problem as `line code`, words of the first. */
+  it.each<[string, string, string[], string]>([
+    ["a tag", "a\n\n<div>b</div>", ["3 tag"], "<div>b</div>"],
+    ["a tag in a line", "a\nb <b>c</b>", ["2 tag", "2 tag"], "Write Markdown"],
+    [
+      "a script",
+      '<script>alert("a")</script>',
+      ["1 tag"],
+      "HTML can't be stored",
+    ],
+    ["a comment", "a\n\n<!-- b -->", ["3 tag"], "HTML can't be stored"],
+    ["a comment in a line", "a <!-- b -->", ["1 tag"], "comments"],
+    [
+      "one of the converter's tags with an attribute",
+      '<u class="a">b</u>',
+      ["1 tag", "1 tag"],
+      "HTML can't be stored",
+    ],
+    ["a tag that isn't closed", "a <u>b", ["1 tag"], "has no </u>"],
+    [
+      "a tag closed in another line",
+      "<u>a\n\nb</u>",
+      ["1 tag", "3 tag"],
+      "has no </u>",
+    ],
+    [
+      "a tag closed in another format",
+      "**<u>a**</u>",
+      ["1 tag", "1 tag"],
+      "has no </u>",
+    ],
+    [
+      "a tag alone on its line",
+      "<u>\na</u>",
+      ["1 tag"],
+      "same line as its text",
+    ],
+    [
+      "a caption without an image",
+      "a<figcaption>b</figcaption>",
+      ["1 tag"],
+      "straight after its image",
+    ],
+    [
+      "a caption with a format",
+      "![a](/b)<figcaption>c *d*</figcaption>",
+      ["1 tag", "1 tag"],
+      "plain text",
+    ],
+    [
+      "a link that runs a script",
+      "a\n\n[b](javascript:c)",
+      ["3 address"],
+      "A link can't point at",
+    ],
+    [
+      "a scheme spelled with a reference",
+      "[a](javascript&colon;b)",
+      ["1 address"],
+      "A link can't point at",
+    ],
+    [
+      "an image of inline data",
+      "![a](data:image/png;base64,AA)",
+      ["1 address"],
+      "An image can't point at",
+    ],
+    ["a link to nothing", "[a]()", ["1 address"], "nothing"],
+    [
+      "a script address apart from its link",
+      "[a][b]\n\n[b]: javascript:c",
+      ["1 address"],
+      "A link can't point at",
+    ],
+    [
+      "an address no link uses",
+      "a\n\n[b]: /c",
+      ["3 unsupported"],
+      "No link uses",
+    ],
+    [
+      "two addresses of one name",
+      "[a]\n\n[a]: /b\n[a]: /c",
+      ["4 unsupported"],
+      "has an address already",
+    ],
+    [
+      "a footnote",
+      "a[^1]\n\n[^1]: b",
+      ["1 unsupported", "3 unsupported"],
+      "Footnotes",
+    ],
+    [
+      "words after a code block's language",
+      '```js title="a"\nb\n```',
+      ["1 unsupported"],
+      'title="a"',
+    ],
+    [
+      "a row with more cells than the table",
+      "|a|\n|-|\n|b|\n|c|d|",
+      ["4 unsupported"],
+      "2 cells",
+    ],
+    ["two paragraphs in an item", "- a\n\n  b", ["3 item"], "one paragraph"],
+    [
+      "an item without a box in a check list",
+      "- [ ] a\n- b",
+      ["2 item"],
+      "has a box",
+    ],
+    ["a numbered check list", "1. [x] a", ["1 item"], "numbered list"],
+  ])("%s", async (_name, markdown, problems, words) => {
+    const reading = await readRichTextMarkdown(markdown);
+    expect(problemsOf(reading)).toEqual(problems);
+    if (!reading.ok) expect(reading.problems[0]?.message).toContain(words);
+  });
+
+  it("names every problem at once, in the text's order", async () => {
+    const reading = await readRichTextMarkdown(
+      "[a](javascript:b)\n\n- c\n\n  d\n\n[e]: /f\n\n<p>"
+    );
+    expect(problemsOf(reading)).toEqual([
+      "1 address",
+      "5 item",
+      "7 unsupported",
+      "9 tag",
+    ]);
+  });
+
+  it("lists at most twenty", async () => {
+    const reading = await readRichTextMarkdown("<b> ".repeat(50));
+    expect(problemsOf(reading)).toHaveLength(20);
+  });
+});
+
+describe("addresses", () => {
+  // A link is stored exactly where the HTML converter would write it.
+  it.each([
+    "javascript:a",
+    "JAVASCRIPT:a",
+    "vbscript:a",
+    "data:text/html,a",
+    "ftp://a.example",
+    "/a",
+    "#a",
+    "a/b",
+    "https://a.example/b?c=d&e=f",
+    "mailto:a@b.example",
+    "tel:+1",
+  ])("%s is accepted exactly where HTML has a link for it", async url => {
+    const reading = await readRichTextMarkdown(`[a](${url})`);
+    const stored = {
+      root: {
+        type: "root",
+        children: [paragraph([link(url, [text("a")])])],
+      },
+    };
+    const html = convertRichTextToHtml(stored as never) ?? "";
+    const isLinkInHtml = url === "#a" || !html.includes('href="#"');
+    expect(reading.ok).toBe(isLinkInHtml);
+  });
+});
+
+describe("placeholders", () => {
+  const video = {
+    type: "video",
+    provider: "vimeo",
+    videoId: "1",
+    caption: "a",
+  };
+  const callout = {
+    type: "callout",
+    tone: "b",
+    children: [paragraph([text("c")])],
+  };
+  const stored = {
+    root: {
+      type: "root",
+      children: [
+        paragraph([text("d "), video]),
+        callout,
+        paragraph([{ ...video, videoId: "2" }]),
+        { ...video, videoId: "3" },
+      ],
+    },
+  };
+  const written = writeRichTextMarkdown(stored);
+  const placeholders = written?.placeholders ?? [];
+  const [first, second, third, fourth] = placeholders.map(({ tag }) => tag);
+  const read = (...all: (string | undefined)[]) =>
+    readRichTextMarkdown(all.join("\n\n"), { placeholders });
+
+  it("come back as the stored nodes, each where it stood", async () => {
+    const reading = await readRichTextMarkdown(written?.markdown ?? "", {
+      placeholders,
+    });
+    expect(reading).toMatchObject({ ok: true, missing: [] });
+    if (!reading.ok) return;
+    expect(reading.value.root.children).toEqual(stored.root.children);
+    expect(reading.value.root.children[1]).toBe(callout);
+  });
+
+  it("can be moved", async () => {
+    const reading = await read(fourth, `- ${third}`, `> ${second}`, first);
+    expect(reading).toMatchObject({ ok: true, missing: [] });
+    if (!reading.ok) return;
+    const [top, bulleted, quoted, alone] = reading.value.root.children;
+    expect(top).toMatchObject({ type: "video", videoId: "3" });
+    expect(bulleted?.children?.[0]?.children).toMatchObject([{ videoId: "2" }]);
+    expect(quoted?.children).toEqual([callout]);
+    // It stood in a line of text, so alone it has a paragraph of its own.
+    expect(alone).toMatchObject({ type: "paragraph", children: [video] });
+  });
+
+  it("are named when the text leaves them out", async () => {
+    const reading = await read(first, fourth);
+    expect(
+      reading.ok && reading.missing.map(({ number, kind }) => [number, kind])
+    ).toEqual([
+      [2, "callout"],
+      [3, "video"],
+    ]);
+  });
+
+  it.each<[string, (string | undefined)[], string[], string]>([
+    ["used twice", [first, first], ["3 placeholder"], "already on line 1"],
+    [
+      "with other words",
+      [first?.replace('"a"', '"b"')],
+      ["1 placeholder"],
+      "was changed",
+    ],
+    [
+      "with another kind",
+      [first?.replace("video", "image")],
+      ["1 placeholder"],
+      "was changed",
+    ],
+    [
+      "with an unknown number",
+      ['<nextly-block number="9" kind="video" />'],
+      ["1 placeholder"],
+      "no stored block",
+    ],
+    [
+      "with no number",
+      ["<nextly-block />"],
+      ["1 placeholder"],
+      "no stored block",
+    ],
+    [
+      "for a block inside a line",
+      [`a ${second}`],
+      ["1 placeholder"],
+      "a line of its own",
+    ],
+    [
+      "for a block inside a table",
+      [`|${second}|\n|-|`],
+      ["1 placeholder"],
+      "can't stand in a table",
+    ],
+    [
+      "with text on the next line",
+      [`${first}\na`],
+      ["1 tag"],
+      "Leave an empty line",
+    ],
+    [
+      "with text on the next line, after another line ending",
+      [`${first}\ra`],
+      ["1 tag"],
+      "Leave an empty line",
+    ],
+  ])("are refused %s", async (_name, all, problems, words) => {
+    const reading = await read(...all);
+    expect(problemsOf(reading)).toEqual(problems);
+    if (!reading.ok) expect(reading.problems[0]?.message).toContain(words);
+  });
+
+  it("are refused without the document they stand for", async () => {
+    expect(problemsOf(await readRichTextMarkdown(first ?? ""))).toEqual([
+      "1 placeholder",
+    ]);
+  });
+});
+
+describe("the bounds", () => {
+  const { characters, callCharacters, depth, emphasis, brackets, cells } =
+    MARKDOWN_LIMITS;
+  const pairs = (sign: string, count: number): string =>
+    `${sign}a${sign} `.repeat(count / 2);
+
+  it.each<[string, string, string, number]>([
+    [
+      "characters",
+      "word ".repeat(characters / 5),
+      `${"word ".repeat(characters / 5)}a`,
+      1,
+    ],
+    [
+      "lines with something on them",
+      "a\n\n".repeat(MARKDOWN_LIMITS.lines),
+      "a\n\n".repeat(MARKDOWN_LIMITS.lines + 1),
+      MARKDOWN_LIMITS.lines * 2 + 1,
+    ],
+    [
+      "quotes inside one another",
+      `a\n\n${"> ".repeat(depth)}b`,
+      `a\n\n${"> ".repeat(depth + 1)}b`,
+      3,
+    ],
+    [
+      "emphasis signs in one paragraph",
+      `${pairs("*", emphasis)}\n\n${pairs("_", emphasis)}`,
+      `${pairs("*", emphasis)}\n\n${pairs("_", emphasis + 2)}`,
+      3,
+    ],
+    [
+      "brackets in one paragraph",
+      `a\n\n${"[b](/c) ".repeat(brackets / 2)}`,
+      `a\n\n${"[b](/c) ".repeat(brackets / 2)}\nd]`,
+      4,
+    ],
+    [
+      "cells in the text's tables",
+      `|a|\n|-|\n${"|b|\n".repeat(cells / 2 - 2)}`,
+      `|a|\n|-|\n${"|b|\n".repeat(cells / 2)}`,
+      cells / 2 + 1,
+    ],
+  ])("%s", async (_name, most, over, line) => {
+    expect(problemsOf(await readRichTextMarkdown(most))).toEqual(["accepted"]);
+    expect(problemsOf(await readRichTextMarkdown(over))).toEqual([
+      `${line} limit`,
+    ]);
+  });
+
+  it("nesting is refused before the parse, by signs and by indent", async () => {
+    const nested = (levels: number): string =>
+      Array.from({ length: levels }, (_, i) => `${"  ".repeat(i)}- a`).join(
+        "\n"
+      );
+    expect(problemsOf(await readRichTextMarkdown(nested(depth)))).toEqual([
+      "accepted",
+    ]);
+    for (const over of [`${"> ".repeat(depth + 1)}a`, nested(depth + 1)]) {
+      const reading = await readRichTextMarkdown(over);
+      // The reader has a bound of its own, one less, for what it would build.
+      expect(reading.ok || reading.problems.map(p => p.message)).toEqual([
+        `Lists and quotes are more than ${depth} levels deep here.`,
+      ]);
+    }
+  });
+
+  it("nothing is built that the converter would write as a placeholder", async () => {
+    const quotes = "> ".repeat(depth);
+    const reading = await readRichTextMarkdown(
+      `${quotes}a\n${quotes}\n${quotes}b`
+    );
+    expect(problemsOf(reading)).toEqual(["1 limit"]);
+  });
+
+  it("signs in code are not counted", async () => {
+    const source = "a_b = *c; /***/ [d] || <e>;\n".repeat(emphasis * 3);
+    const reading = await readRichTextMarkdown("```c\n" + source + "```");
+    expect(problemsOf(reading)).toEqual(["accepted"]);
+  });
+
+  it("the texts of one call have a bound together", async () => {
+    const budget = createMarkdownBudget();
+    const most = "word ".repeat(characters / 5);
+    for (let sent = 0; sent < callCharacters; sent += characters) {
+      const reading = await readRichTextMarkdown(most, { budget });
+      expect(problemsOf(reading)).toEqual(["accepted"]);
+    }
+    const reading = await readRichTextMarkdown("a", { budget });
+    expect(problemsOf(reading)).toEqual(["1 limit"]);
+    if (!reading.ok) {
+      expect(reading.problems[0]?.message).toContain("sent together");
+    }
+  });
+});
+
+describe("a text at full size is read or refused in time", () => {
+  const SIZE = MARKDOWN_LIMITS.characters;
+  /** `part` over and over, as long as a text may be. */
+  const full = (part: string, start = ""): string =>
+    (start + part.repeat(Math.ceil(SIZE / part.length))).slice(0, SIZE);
+  /** Paragraphs that each hold as many of `part` as the bounds allow. */
+  const allowed = (part: string, count: number): string =>
+    full(`${part.repeat(count)}\n\n`);
+  const everyLine = (line: string): string =>
+    full(`${line}${"a ".repeat(8)}\n`)
+      .split("\n")
+      .slice(0, 9_990)
+      .join("\n");
+
+  let runs = "";
+  for (let i = 1; runs.length < SIZE; i++) runs += `${"`".repeat(i)}a`;
+
+  it.each<[string, string]>([
+    ["open brackets", full("[")],
+    ["closing brackets", full("]")],
+    ["open brackets, as many as allowed", allowed("[", 399)],
+    ["closing brackets, as many as allowed", allowed("]", 399)],
+    ["brackets in pairs", allowed("[a]", 199)],
+    ["links", full("[a](b)")],
+    ["links that never close", full("[a](<b")],
+    ["such links, as many as allowed", allowed('[a](b "', 199)],
+    ["images", full("![")],
+    ["single backticks", full("` ")],
+    ["runs of backticks, each longer", runs.slice(0, SIZE)],
+    ["emphasis", full("*a **a ")],
+    ["emphasis, as much as allowed", allowed("*a **a ", 99)],
+    ["strikethrough, as much as allowed", allowed("~~a", 199)],
+    [
+      "a very wide table",
+      `${full("a|").slice(1, SIZE / 2)}\n${full("-|").slice(1, SIZE / 2)}`,
+    ],
+    [
+      "a table of many columns and rows",
+      `${"a|".repeat(70)}\n${"-|".repeat(70)}\n${`${"b|".repeat(70)}\n`.repeat(68)}`,
+    ],
+    ["a very long table", full("|b|\n", "|a|\n|-|\n")],
+    ["bare web addresses", full("http://a.b ")],
+    ["bare hosts", full("www.a.b/(((( ")],
+    ["bare e-mail addresses", full("a@a.a ")],
+    ["an address that never ends", full("(", "http://a.b/")],
+    ["starts of a tag", full("<a ", "b")],
+    ["starts of an attribute", allowed('<a b="', 399)],
+    ["starts of a comment", full("<!--", "a")],
+    ["starts of a declaration", full("<!A", "a")],
+    ["starts of an instruction", full("<?", "a")],
+    ["starts of a comment, each on its line", full("<!--\n")],
+    ["quotes", full("> ")],
+    ["quotes that go on without a sign", full("> a\nb\n")],
+    ["list items on one line", full("- ")],
+    ["bullets", everyLine("- ")],
+    ["numbers", everyLine("1. ")],
+    ["check boxes", everyLine("- [ ] ")],
+    ["definitions", everyLine("[a]: b")],
+    ["a definition that never comes", full("[a]: ")],
+    ["empty lines", full("\n")],
+    ["backslashes", full("\\")],
+    ["references", full("&a")],
+  ])(
+    "%s",
+    async (_name, markdown) => {
+      expect(markdown.length).toBeLessThanOrEqual(SIZE);
+      const start = performance.now();
+      await readRichTextMarkdown(markdown);
+      // Each takes about a second at most on a developer's machine; without
+      // its bound, the slowest go on for minutes.
+      expect(performance.now() - start).toBeLessThan(5_000);
+    },
+    20_000
+  );
+});
