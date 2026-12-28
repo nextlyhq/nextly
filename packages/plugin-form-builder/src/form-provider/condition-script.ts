@@ -41,8 +41,8 @@ import { stripHtmlTags } from "nextly";
 import { CONSENT_RULES, consentAnswerOf } from "../utils/consent";
 import {
   CONDITION_RULES,
+  conditionDependencies,
   fieldsHiddenByCondition,
-  namesRead,
 } from "../utils/evaluate-conditions";
 import { ANSWER_RULES, coercedAnswer, isBlank } from "../utils/generate-schema";
 import { OTHER_CHOICE_RULES, postedPicks } from "../utils/other-choice";
@@ -70,9 +70,8 @@ return [${given.map(rule => rule.name).join(", ")}];
 export const CONDITION_SCRIPT: string = `
 {
 // Which of a form's fields its conditions hide: the server's own function.
-// and the names of the fields a field's condition reads, a path by its
-// first part.
-const [conditionsHidden, conditionNamesRead] = ${carried(CONDITION_RULES, [fieldsHiddenByCondition, namesRead])};
+// and every field each field depends on through its condition.
+const [conditionsHidden, conditionDependencies] = ${carried(CONDITION_RULES, [fieldsHiddenByCondition, conditionDependencies])};
 // A text answer as the server keeps it before judging a condition on it
 // (\`prepareSubmission\`): nextly's own \`stripHtmlTags\`, self-contained,
 // carried as written.
@@ -208,50 +207,29 @@ function conditionFilesListed(field) {
 function conditionHolder(field) {
   return ":has(> [id=" + JSON.stringify(field.slotId) + "])";
 }
-// The names of the fields a field's condition reads: the server's own.
-function conditionReads(field) {
-  return conditionNamesRead({ name: field.name, conditionalLogic: field.logic });
-}
-// Whether a field's condition reads, directly or through others, its own
-// field: a loop, which no order settles. The server judges a loop from the
-// answers it is sent, so the page can't say which of its fields shows.
-function conditionInLoop(field, byName) {
-  const seen = new Set();
-  const pending = conditionReads(field);
-  while (pending.length > 0) {
-    const name = pending.pop();
-    if (name === field.name) return true;
-    if (seen.has(name)) continue;
-    seen.add(name);
-    const read = byName.get(name);
-    if (read) pending.push(...conditionReads(read));
-  }
-  return false;
-}
 // The fields left to the server: the field shows and asks for nothing, and
 // its answer is sent, as without a script. One whose condition reads an
 // answer the page never has (a hidden field's stored value), one in a loop
-// of conditions, and one whose condition reads such a field, directly or
-// through others: the page can't know whether that one shows, so whether its
-// answer counts.
+// of conditions, which the server judges from the answers it is sent, and
+// one whose condition depends on such a field, directly or through others:
+// the page can't know whether that one shows, so whether its answer counts.
+// What each field depends on is the server's own walk.
 function conditionServerOnly(fields) {
-  const byName = new Map(fields.map(field => [field.name, field]));
-  const left = new Set(
+  const dependsOn = conditionDependencies(fields.map(conditionStored));
+  const own = new Set(
     fields
-      .filter(field => Object.values(field.types).some(type => type && type.stored === true) || conditionInLoop(field, byName))
+      .filter(field => Object.values(field.types).some(type => type && type.stored === true) || dependsOn(field.name).has(field.name))
       .map(field => field.name)
   );
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const field of fields) {
-      if (left.has(field.name)) continue;
-      if (conditionReads(field).some(name => left.has(name))) {
-        left.add(field.name);
-        grew = true;
-      }
-    }
-  }
-  return left;
+  return new Set(
+    fields
+      .filter(field => own.has(field.name) || [...dependsOn(field.name)].some(name => own.has(name)))
+      .map(field => field.name)
+  );
+}
+// A field as the server's rules take it: its name and its condition.
+function conditionStored(field) {
+  return { name: field.name, conditionalLogic: field.logic };
 }
 function judgeConditions(form) {
   // Judged again while a pass puts a set-aside text back: the fields reading
@@ -291,7 +269,7 @@ function judgeConditionsOnce(form) {
   }
   let hidden;
   try {
-    hidden = conditionsHidden(judged.map(field => ({ name: field.name, conditionalLogic: field.logic })), answers);
+    hidden = conditionsHidden(judged.map(conditionStored), answers);
   } catch {
     hidden = new Set();
   }

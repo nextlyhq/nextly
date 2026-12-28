@@ -447,6 +447,35 @@ export function namesRead(field: AnyFormField): string[] {
 }
 
 /**
+ * Every field a form's field depends on through its condition, directly or
+ * through others' (`namesRead`), by the field's name: worked out once per
+ * name, and shared. A field in a loop of conditions depends on itself.
+ */
+export function conditionDependencies(
+  fields: readonly AnyFormField[]
+): (name: string) => Set<string> {
+  const byName = new Map(fields.map(field => [field.name, field]));
+  const reach = new Map<string, Set<string>>();
+  return (name: string): Set<string> => {
+    const known = reach.get(name);
+    if (known) return known;
+    const found = new Set<string>();
+    reach.set(name, found);
+    const pending = [name];
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      const field = byName.get(next);
+      for (const read of field ? namesRead(field) : []) {
+        if (!found.has(read)) {
+          found.add(read);
+          pending.push(read);
+        }
+      }
+    }
+    return found;
+  };
+}
+
+/**
  * Which of a form's fields its conditions hide, for a given set of answers.
  *
  * A condition reads the answers of fields that are themselves shown, so a
@@ -468,25 +497,7 @@ export function fieldsHiddenByCondition(
   answers: Record<string, unknown>
 ): Set<string> {
   const byName = new Map(fields.map(field => [field.name, field]));
-  const reach = new Map<string, Set<string>>();
-  /** Every field `name`'s condition depends on, directly or through others. */
-  const dependsOn = (name: string): Set<string> => {
-    const known = reach.get(name);
-    if (known) return known;
-    const found = new Set<string>();
-    reach.set(name, found);
-    const pending = [name];
-    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
-      const field = byName.get(next);
-      for (const read of field ? namesRead(field) : []) {
-        if (!found.has(read)) {
-          found.add(read);
-          pending.push(read);
-        }
-      }
-    }
-    return found;
-  };
+  const dependsOn = conditionDependencies(fields);
 
   const shown = new Map<string, boolean>();
   /** Whether field `name` is on the page, deciding what it reads first. */
@@ -534,5 +545,6 @@ export const CONDITION_RULES: readonly ((...args: never[]) => unknown)[] = [
   evaluateSingleCondition,
   evaluateConditions,
   namesRead,
+  conditionDependencies,
   fieldsHiddenByCondition,
 ];

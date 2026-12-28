@@ -18,6 +18,7 @@ import type { AnyFormField, ConsentFormField } from "../types";
 import { CONSENT_RULES, consentAnswerOf } from "../utils/consent";
 import {
   CONDITION_RULES,
+  conditionDependencies,
   fieldsHiddenByCondition,
   namesRead,
 } from "../utils/evaluate-conditions";
@@ -179,6 +180,21 @@ const GROUPS: [string, readonly Rule[], (run: Record<string, Rule>) => void][] =
             (run.namesRead as typeof namesRead)(field),
             field.name
           ).toEqual(namesRead(field));
+        }
+        // The dependency walk, with a loop: what each field depends on.
+        const looped = [
+          ...fields,
+          { name: "a", conditionalLogic: when("b", "isNotEmpty") },
+          { name: "b", conditionalLogic: when("a", "isNotEmpty") },
+        ] as unknown as AnyFormField[];
+        const pageWalk = (
+          run.conditionDependencies as typeof conditionDependencies
+        )(looped);
+        const serverWalk = conditionDependencies(looped);
+        for (const field of looped) {
+          expect([...pageWalk(field.name)].sort(), field.name).toEqual(
+            [...serverWalk(field.name)].sort()
+          );
         }
         for (const answers of [
           { plan: "pro", privacy: { agreed: true } },
