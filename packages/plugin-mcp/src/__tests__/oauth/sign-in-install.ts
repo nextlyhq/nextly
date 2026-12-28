@@ -88,7 +88,7 @@ export async function sessionOf(
  * take back, so a suite can say so without reading the table.
  */
 class WatchedRecorder implements ConnectionRecorder {
-  readonly connections = new Map<string, NewConnection>();
+  readonly connections: Map<string, NewConnection> = new Map();
   readonly discarded: string[] = [];
 
   async record(
@@ -205,7 +205,7 @@ export async function bootSignIn(
   let captured: PluginContext | undefined;
   const handle = await createTestNextly({
     dialect,
-    pluginConsent: { aiAppPasses: [PLUGIN] },
+    pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
       {
         ...plugin,
