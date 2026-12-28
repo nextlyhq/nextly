@@ -98,7 +98,7 @@ export function foldOtherAnswer(
  * {@link foldOtherAnswer}, the Other tick's value handed in, so it reads
  * nothing outside itself: the plugin's page script carries it as written.
  */
-export function foldOther(
+function foldOther(
   picks: readonly string[],
   text: string | undefined,
   otherValue: string

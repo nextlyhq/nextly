@@ -58,7 +58,7 @@ export const formOf = (fields: readonly object[]): StoredForm => ({
 });
 
 /** The plugin's provider over one stored form. */
-export function providerOf(row: StoredForm): ReturnType<typeof formsProvider> {
+function providerOf(row: StoredForm): ReturnType<typeof formsProvider> {
   const context = {
     self: {
       name: "@nextlyhq/plugin-form-builder",
@@ -242,8 +242,16 @@ const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
 /** The rules the document adopted from the script, as it last set them. */
 export let adopted: string[] = [];
 
+/** One upload the page's script started, as a test answers it. */
+interface UploadStandIn {
+  /** The upload route's answer: the file kept under `fileId`. */
+  done(fileId: string): void;
+  /** The upload broken off, as a lost connection breaks it. */
+  failed(): void;
+}
+
 /** One upload the page's script started, answered by the test. */
-export class FakeUpload {
+class FakeUpload implements UploadStandIn {
   private loaded: (() => void)[] = [];
   private errored: (() => void)[] = [];
   status = 0;
@@ -274,7 +282,7 @@ export class FakeUpload {
 }
 
 /** The uploads the page started, in order. */
-export let uploads: FakeUpload[] = [];
+export let uploads: UploadStandIn[] = [];
 
 /** The page's window: a browser's, of jsdom's making. */
 let win: PageWindow | undefined;
@@ -412,7 +420,7 @@ export function choose(control: HTMLSelectElement, value: string): void {
  * with them, letting the page's scripts change what is sent. jsdom reads
  * them without the event, so it is fired here as a browser fires it.
  */
-export function formDataOf(form: HTMLFormElement): FormData {
+function formDataOf(form: HTMLFormElement): FormData {
   const win = windowOf();
   const data = new win.FormData(form);
   const event = new win.Event("formdata");
