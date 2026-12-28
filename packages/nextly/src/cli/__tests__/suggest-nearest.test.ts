@@ -10,6 +10,14 @@
 import { CommanderError, type Command } from "commander";
 import { describe, expect, it } from "vitest";
 
+import { defineCollection, defineSingle, text } from "../../config";
+import { CORE_OPERATIONS } from "../../operations/core";
+import { takenNouns } from "../../operations/core/content/taken-nouns";
+import {
+  contentEntities,
+  contentViews,
+  type ContentView,
+} from "../../operations/core/content/views";
 import { createProgram } from "../program";
 
 import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
@@ -17,8 +25,11 @@ import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
 const HELP_HINT = "(use --help for available options)";
 
 /** The program, every command throwing instead of exiting, and what it printed. */
-function quietProgram(): { program: Command; printed: () => string } {
-  const program = createProgram();
+function quietProgram(views: readonly ContentView[] = []): {
+  program: Command;
+  printed: () => string;
+} {
+  const program = createProgram({ views });
   let printed = "";
   const capture = (command: Command): void => {
     command.exitOverride().configureOutput({
@@ -37,9 +48,10 @@ function quietProgram(): { program: Command; printed: () => string } {
 
 /** `nextly <args>`: the exit code Commander ended on, and what it printed. */
 async function refused(
-  args: string[]
+  args: string[],
+  views: readonly ContentView[] = []
 ): Promise<{ exitCode: number; printed: string }> {
-  const { program, printed } = quietProgram();
+  const { program, printed } = quietProgram(views);
   try {
     await program.parseAsync(args, { from: "user" });
   } catch (error) {
@@ -245,6 +257,47 @@ describe("a misspelt command asked for its help", () => {
       ).rejects.toMatchObject({ exitCode: 0, code: "commander.helpDisplayed" });
       expect(printed()).toContain(usage);
     }
+  });
+});
+
+describe("a misspelt collection or Single of the project", () => {
+  const fields = [text({ name: "title" })];
+  const views = contentViews(
+    contentEntities({
+      collections: [
+        defineCollection({ slug: "posts", fields }),
+        defineCollection({ slug: "menu-items", fields }),
+      ],
+      singles: [defineSingle({ slug: "footer", fields })],
+    }),
+    CORE_OPERATIONS,
+    takenNouns(CORE_OPERATIONS)
+  );
+
+  it.each([
+    [["post", "list"], "post", "posts"],
+    [["post", "list", "--help"], "post", "posts"],
+    [["menu-item", "get", "1"], "menu-item", "menu-items"],
+    [["footr", "get"], "footr", "footer"],
+    [["content", "psts", "list"], "psts", "posts"],
+    [["posts", "lst"], "lst", "list"],
+    // A misspelt command of core's still suggests core's.
+    [["telemtry", "status"], "telemtry", "telemetry"],
+  ] as const)(
+    "nextly %j: refused, exit 1, %s being nearest to %s",
+    async (args, typed, name) => {
+      const { exitCode, printed } = await refused([...args], views);
+      expect(exitCode).toBe(1);
+      expect(suggestedFor(printed, typed)).toEqual([name]);
+      expect(printed).toContain(HELP_HINT);
+      expect(printed).not.toContain("Usage:");
+    }
+  );
+
+  it("is suggested only where the program holds the project's own (control)", async () => {
+    const { printed } = await refused(["post", "list"]);
+    expect(printed).toContain("error: unknown command 'post'");
+    expect(suggestedFor(printed, "post")).not.toContain("posts");
   });
 });
 
