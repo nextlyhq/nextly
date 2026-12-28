@@ -12,7 +12,8 @@
  * Beside the endpoint is the start of AI apps signing in with OAuth: the
  * table of apps the site knows (`mcp__apps`), the rules a client ID and a
  * return address are held to, and apps a person who manages AI access adds by
- * hand (`oauth/`). No sign-in endpoint is served yet.
+ * hand (`oauth/`). A site is given all of it together with sign-in, which
+ * isn't served yet, and nothing before: no table, no migration, no route.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -135,14 +136,50 @@ function endpointPathOrRefuse(path: string): string {
 }
 
 /**
+ * What AI apps signing in need of a site: the table, its migrations and the
+ * version they reach, the routes of apps added by hand, and what those record
+ * and reserve. One group, so a site has all of it or none.
+ *
+ * A production start is refused while a plugin's migrations are behind the
+ * version it declares. A site that serves the endpoint to API keys alone uses
+ * no table, so it isn't given one, or the start condition that comes with it.
+ */
+function aiAppsOf(path: string) {
+  return {
+    schemaVersion: mcpSchemaPlugin.schemaVersion,
+    // Apps added by hand, under the endpoint's own address.
+    routes: appsByHandRoutes(path),
+    contributes: {
+      schema: mcpSchema,
+      // What a client metadata document fetch reserves on.
+      limits: CLIENT_DOCUMENT_LIMIT_RULES,
+      audit: APPS_AUDIT,
+    },
+  };
+}
+
+/**
  * The Nextly plugin.
  *
  * Takes its options now so that enabling the surface later is a value change
  * rather than a signature change for everyone who has already installed it.
  */
 export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
+  return buildMcpPlugin(options, false);
+}
+
+/**
+ * The plugin, with what AI apps signing in need or without it. Not part of
+ * the package's public surface: `index.ts` doesn't re-export it, and no option
+ * says it, so only a test has it before sign-in is served.
+ */
+export function buildMcpPlugin(
+  options: McpPluginOptions,
+  servesSignIn: boolean
+): PluginDefinition {
   const { enabled = false } = options;
   const path = endpointPathOrRefuse(options.path ?? DEFAULT_ENDPOINT_PATH);
+  const aiApps = servesSignIn ? aiAppsOf(path) : null;
 
   return definePlugin({
     // Carried on the definition, not merely resolved. Core reads an OMITTED
@@ -180,12 +217,10 @@ export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
     // other: this is the half testable from inside the package, and core's is
     // the half that holds for a definition built any other way.
     //
-    // The table of known AI apps comes with the endpoint, so a site that never
-    // turns it on gains no table and runs no migration for it. Turning it on
-    // is followed by `nextly plugins install`, which applies the migration.
+    // What AI apps signing in need comes only with sign-in (`aiAppsOf`).
     ...(enabled
       ? {
-          schemaVersion: mcpSchemaPlugin.schemaVersion,
+          ...(aiApps === null ? {} : { schemaVersion: aiApps.schemaVersion }),
           contributes: {
             routes: [
               ...mcpEndpointRoutes({
@@ -193,13 +228,9 @@ export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
                 path,
                 version: PLUGIN_VERSION,
               }),
-              // Apps added by hand, under the endpoint's own address.
-              ...appsByHandRoutes(path),
+              ...(aiApps?.routes ?? []),
             ],
-            schema: mcpSchema,
-            // What a client metadata document fetch reserves on.
-            limits: CLIENT_DOCUMENT_LIMIT_RULES,
-            audit: APPS_AUDIT,
+            ...aiApps?.contributes,
           },
         }
       : {}),

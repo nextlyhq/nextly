@@ -26,7 +26,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ClientDocumentFetcher } from "../../oauth/document-fetch";
 import { clientKeyOf, resolveClient } from "../../oauth/registry";
-import { mcpPlugin } from "../../plugin";
+import { buildMcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import {
   ALLOWED,
@@ -85,7 +85,10 @@ describe.each(getConfiguredTestDialects())(
       owner: Credential;
       ownerId: string;
     }> {
-      const plugin = mcpPlugin({ enabled: true, allowedHosts: [ALLOWED] });
+      const plugin = buildMcpPlugin(
+        { enabled: true, allowedHosts: [ALLOWED] },
+        true
+      );
       let captured: PluginContext | undefined;
       const handle = await createTestNextly({
         dialect,

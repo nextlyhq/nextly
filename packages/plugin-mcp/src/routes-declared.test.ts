@@ -7,10 +7,13 @@
 import { undeclaredPluginRoutes } from "@nextlyhq/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 
-import { mcpPlugin } from "./plugin";
+import { buildMcpPlugin, mcpPlugin } from "./plugin";
 
 describe("the plugin's routes", () => {
   it("each declare what reaching them takes, with its endpoint on", () => {
     expect(undeclaredPluginRoutes(mcpPlugin({ enabled: true }))).toEqual([]);
+    expect(
+      undeclaredPluginRoutes(buildMcpPlugin({ enabled: true }, true))
+    ).toEqual([]);
   });
 });

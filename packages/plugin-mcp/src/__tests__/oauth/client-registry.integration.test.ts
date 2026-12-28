@@ -38,7 +38,7 @@ import {
   resolveClient,
   type ClientResolverDeps,
 } from "../../oauth/registry";
-import { mcpPlugin } from "../../plugin";
+import { buildMcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import { ALLOWED } from "../helpers";
 
@@ -92,7 +92,10 @@ describe.each(getConfiguredTestDialects())(
 
     /** Boot with the endpoint on, and hand back the plugin's own context. */
     async function boot(): Promise<PluginContext> {
-      const plugin = mcpPlugin({ enabled: true, allowedHosts: [ALLOWED] });
+      const plugin = buildMcpPlugin(
+        { enabled: true, allowedHosts: [ALLOWED] },
+        true
+      );
       let captured: PluginContext | undefined;
       current = await createTestNextly({
         dialect,
