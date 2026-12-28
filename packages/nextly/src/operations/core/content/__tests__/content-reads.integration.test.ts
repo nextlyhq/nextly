@@ -8,15 +8,20 @@
  * - published entries unless a status is given, for a viewer and an editor alike as the read
  *   services answer each; links as IDs; hidden fields and passwords never;
  * - naming a hidden field, or one withheld from the person, in `fields`, `where` or `sort` is
- *   refused as an unknown name is, on an empty page and beside other faults too;
- * - a page is cut after whole entries at 64 KB, and the cursor goes on from there; one used with
+ *   refused as an unknown name is, on an empty page and beside other faults too; a later page
+ *   leaves each of the three out alike;
+ * - where a read hook drops rows of a page, the list goes on after the rows that were read, so
+ *   each entry left comes once and the end is reached, past a page with none left too;
+ * - a page over 64 KB is read again with fewer rows, and the cursor goes on right after them, so
+ *   every entry comes once whatever a read hook drops, adds or turns around; a cursor used with
  *   another list is refused;
  * - neither read sends the database a statement that writes, and a Single nobody opened stays so.
  *
  * What separates a correct read from a plausible broken one: a total counted apart from the handle
  * says how many entries others have; a refusal that names only the withheld one of two names, or
- * that comes before another fault only for a withheld field, says the field exists; and a read of
- * a Single left at its default makes the document.
+ * that comes before another fault only for a withheld field, says the field exists; a place in
+ * the list counted in the entries handed over repeats some and stops at the first empty page; and
+ * a read of a Single left at its default makes the document.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -27,16 +32,19 @@ import { Nextly } from "../../../../direct-api/nextly";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { getConfiguredTestDialects } from "../../../../plugins/test-nextly";
 import type { OperationRunOutcome } from "../../../run/request";
+import { cursorRead } from "../cursor";
 import type { ListOutput } from "../input";
 import { PAGE_BYTES } from "../page-cap";
 
 import {
+  ADDED,
   contentSite,
   CLOSED,
   LONG,
   made,
   MANY,
   NONE,
+  NOTED,
   OWN,
   POSTS,
   PRIVATE,
@@ -44,6 +52,9 @@ import {
   SEALED,
   SETTINGS,
   TAGS,
+  THINNED,
+  THINNED_LONG,
+  TURNED,
   UNDATED,
   UNOPENED,
   type ContentSite,
@@ -131,6 +142,21 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
     ids.vis = await made(site, OWN, { title: "Vi's", author: "vi" });
     await made(site, OWN, { title: "Vi's other", author: "vi" });
     await made(site, PRIVATE, { title: "Private" });
+    for (const [title, kind] of [
+      ["A", "open"],
+      ["B", "closed"],
+    ]) {
+      await made(site, NOTED, {
+        title,
+        kind,
+        note: "for all",
+        // The two are over the size of a page together, and either is under it.
+        words: "é".repeat(20_000),
+        secret: "the recipe",
+        masked: "kept",
+        internal: "for staff",
+      });
+    }
     for (let at = 1; at <= 45; at += 1) {
       await made(site, MANY, {
         title: titleOf(at),
@@ -412,6 +438,39 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       }
     });
 
+    it("is refused on a page with no entries where a hook may change what a rule shows, to those who may read it too", async () => {
+      const ed = site.local("ed");
+      const fields = ["masked"];
+      const refused = refusalOf(
+        await site.run(ed, "content.list", { collection: NONE, fields })
+      );
+      expect(refused.site.message).toContain("`masked` is not a field of");
+      // The control: where an entry carries it, the same person is shown it.
+      const found = await list(ed, { collection: NOTED, fields, limit: 1 });
+      expect(found.items).toEqual([{ masked: "kept" }]);
+    });
+
+    it("is left out alike of a later page, where a field shown on some entries is too", async () => {
+      const vi = site.local("vi");
+      const input = { collection: NOTED, sort: "title", limit: 1 };
+      const first = await list(vi, { ...input, fields: ["title", "note"] });
+      expect(first.items).toEqual([{ title: "A", note: "for all" }]);
+      const later = async (name: string) =>
+        JSON.stringify(
+          await list(vi, {
+            ...input,
+            fields: ["title", name],
+            after: first.meta.next,
+          })
+        );
+      const unknown = await later("missing");
+      expect(JSON.parse(unknown)).toMatchObject({ items: [{ title: "B" }] });
+      expect(unknown).not.toContain("missing");
+      for (const name of ["secret", "internal", "note"]) {
+        expect(await later(name), name).toBe(unknown);
+      }
+    });
+
     it("is refused alike for one entry and for a Single", async () => {
       for (const target of [
         { collection: POSTS, id: ids.spring },
@@ -614,7 +673,7 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       expect(found.meta.total).toBe(5);
     });
 
-    it("follows the pages with all, and goes on from a cursor in its own page size", async () => {
+    it("follows the pages with all, and goes on from a cursor in its own page size, or the one asked for", async () => {
       const all = await list(vi(), { collection: MANY, all: true });
       expect(all.items).toHaveLength(45);
       expect(all.meta).toMatchObject({ limit: 1_000, next: null });
@@ -622,9 +681,23 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       const next = await list(vi(), {
         collection: MANY,
         after: first.meta.next,
-        limit: 30,
       });
       expect(next.items).toHaveLength(7);
+      const twenty = await list(vi(), { collection: MANY });
+      const five = await list(vi(), {
+        collection: MANY,
+        after: twenty.meta.next,
+        limit: 5,
+      });
+      const whole = titles(all);
+      expect(titles(five)).toEqual(whole.slice(20, 25));
+      expect(five.meta.limit).toBe(5);
+      // Its own cursor goes on right after them, in fives.
+      const after = await list(vi(), {
+        collection: MANY,
+        after: five.meta.next,
+      });
+      expect(titles(after)).toEqual(whole.slice(25, 30));
       const rest = await list(vi(), {
         collection: MANY,
         after: first.meta.next,
@@ -632,6 +705,69 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       });
       expect(rest.items).toHaveLength(38);
       expect(rest.meta.next).toBeNull();
+    });
+
+    describe("where a read hook drops rows of a page", () => {
+      /** The `at`th title of 230, from 1: every third of the first 100 dropped, then 100 in a row. */
+      const thinned = (at: number) =>
+        `${String(at).padStart(3, "0")} ${
+          (at <= 100 && at % 3 === 0) || (at > 100 && at <= 200)
+            ? "dropped"
+            : "kept"
+        }`;
+      const left = Array.from({ length: 230 }, (_, at) =>
+        thinned(at + 1)
+      ).filter(title => title.endsWith("kept"));
+
+      beforeAll(async () => {
+        for (let at = 1; at <= 230; at += 1) {
+          await made(site, THINNED, { title: thinned(at) });
+        }
+      }, 180_000);
+
+      it("lists each entry left once, page by page, past a page with none left", async () => {
+        const pages: ListOutput[] = [];
+        let after: string | null | undefined;
+        do {
+          pages.push(
+            await list(vi(), {
+              collection: THINNED,
+              sort: "title",
+              limit: 100,
+              ...(after === undefined ? {} : { after }),
+            })
+          );
+          after = pages.at(-1)?.meta.next;
+        } while (after !== null && pages.length < 10);
+        // The second page has no entry left, and is not the end.
+        expect(pages.map(page => page.items.length)).toEqual([67, 0, 30]);
+        expect(pages[1].meta.next).toEqual(expect.any(String));
+        expect(pages.flatMap(titles)).toEqual(left);
+      });
+
+      it("lists each entry left once with all, to the end", async () => {
+        const all = await list(vi(), {
+          collection: THINNED,
+          sort: "title",
+          all: true,
+        });
+        expect(titles(all)).toEqual(left);
+        expect(all.meta.next).toBeNull();
+      });
+
+      it("ends a run of all after 1,000 rows, whatever is left of them, with the cursor to go on", async () => {
+        // A list without end whose every page a hook empties.
+        const { reads, reader } = answering(vi(), read => ({
+          items: [],
+          meta: { total: 1_000_000, hasNext: read < 50 },
+        }));
+        const all = await list(reader, { collection: THINNED, all: true });
+        expect(reads).toEqual(
+          Array.from({ length: 10 }, (_, at) => [at * 100, 100])
+        );
+        expect(all.items).toEqual([]);
+        expect(cursorRead(all.meta.next ?? "")).toMatchObject({ o: 1_000 });
+      });
     });
 
     it("refuses a cursor used with another list, and a page over 100", async () => {
@@ -661,42 +797,137 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       }
     });
 
-    it("cuts a page over 64 KB after a whole entry, and goes on from there", async () => {
-      for (let at = 1; at <= 5; at += 1) {
-        await made(site, LONG, {
-          title: `Long ${at}`,
-          // The third passes the size of a page by itself.
-          words: "é".repeat(at === 3 ? 40_000 : 14_000),
+    describe("over 64 KB", () => {
+      /** Every page of `collection` by title, each from the cursor of the one before. */
+      async function everyPageOf(collection: string): Promise<ListOutput[]> {
+        const pages: ListOutput[] = [];
+        let after: string | null | undefined;
+        do {
+          pages.push(
+            await list(vi(), {
+              collection,
+              sort: "title",
+              ...(after === undefined ? {} : { after }),
+            })
+          );
+          after = pages.at(-1)?.meta.next;
+        } while (after !== null && pages.length < 10);
+        expect(after).toBeNull();
+        return pages;
+      }
+
+      /** 28 KB: two entries fit in a page, and three don't. */
+      const words = "é".repeat(14_000);
+
+      beforeAll(async () => {
+        for (let at = 1; at <= 5; at += 1) {
+          await made(site, LONG, {
+            title: `Long ${at}`,
+            words,
+            // The third passes the size of a page by itself.
+            ...(at === 3 ? { rest: "é".repeat(20_000) } : {}),
+          });
+          await made(site, THINNED_LONG, {
+            title: `${at} ${at === 2 ? "dropped" : "kept"}`,
+            words,
+          });
+          await made(site, TURNED, { title: String(at), words });
+          await made(site, ADDED, { title: String(at), words });
+        }
+      }, 60_000);
+
+      it("holds whole entries that fit, and one too large alone, and goes on right after them", async () => {
+        const pages = await everyPageOf(LONG);
+        expect(pages.map(titles)).toEqual([
+          ["Long 1", "Long 2"],
+          ["Long 3"],
+          ["Long 4", "Long 5"],
+        ]);
+        expect(pages.map(page => page.meta.truncated)).toEqual([
+          true,
+          true,
+          false,
+        ]);
+        expect(pages.every(page => page.meta.total === 5)).toBe(true);
+        for (const page of [pages[0], pages[2]]) {
+          expect(
+            Buffer.byteLength(JSON.stringify(page.items))
+          ).toBeLessThanOrEqual(PAGE_BYTES + 10);
+        }
+      });
+
+      it.each([
+        ["drops one", THINNED_LONG, ["1 kept", "3 kept", "4 kept", "5 kept"]],
+        ["turns each page around", TURNED, ["1", "2", "3", "4", "5"]],
+        ["adds one to each page", ADDED, ["1", "2", "3", "4", "5"]],
+      ])(
+        "gives every entry once where a read hook %s",
+        async (_what, collection, every) => {
+          const pages = await everyPageOf(collection);
+          expect(pages.length).toBeGreaterThan(1);
+          expect(
+            pages
+              .flatMap(titles)
+              .filter(title => title !== "Added")
+              .sort()
+          ).toEqual(every);
+          for (const page of pages) {
+            expect(
+              Buffer.byteLength(JSON.stringify(page.items))
+            ).toBeLessThanOrEqual(PAGE_BYTES + 10);
+          }
+        }
+      );
+
+      it("is read again from the same place with fewer rows, and one under it is read once", async () => {
+        const readsOf = async (collection: string) => {
+          const { calls, reader } = watched(vi());
+          const page = await list(reader, { collection, sort: "title" });
+          return {
+            page,
+            reads: calls.map(({ options }) => [options.offset, options.limit]),
+          };
+        };
+        expect((await readsOf(MANY)).reads).toEqual([[0, 20]]);
+        const { page, reads } = await readsOf(LONG);
+        expect(reads).toEqual([
+          [0, 20],
+          [0, 2],
+        ]);
+        // The page size stays the one asked for, for the next page too.
+        expect(page.meta.limit).toBe(20);
+        expect(cursorRead(page.meta.next ?? "")).toMatchObject({ o: 2, l: 20 });
+      });
+
+      it("ends at one row, answered whole, whatever a read hook adds to it", async () => {
+        const entry = (title: string) => ({ title, words: "x".repeat(40_000) });
+        const { reads, reader } = answering(vi(), () => ({
+          items: [entry("The one"), entry("Added"), entry("Added too")],
+          meta: { total: 1, hasNext: false },
+        }));
+        const page = await list(reader, { collection: LONG, limit: 3 });
+        expect(reads).toEqual([
+          [0, 3],
+          [0, 1],
+        ]);
+        expect(page.items).toHaveLength(3);
+        // Nothing is left to go on to, so nothing says there is.
+        expect(page.meta).toMatchObject({ next: null, truncated: false });
+      });
+
+      it("refuses no field that is on an entry of the page before it was read again", async () => {
+        const page = await list(vi(), {
+          collection: NOTED,
+          sort: "-title",
+          fields: ["title", "words", "note"],
         });
-      }
-      const pages: ListOutput[] = [];
-      let after: string | null | undefined;
-      do {
-        pages.push(
-          await list(vi(), {
-            collection: LONG,
-            sort: "title",
-            ...(after === undefined ? {} : { after }),
-          })
-        );
-        after = pages.at(-1)?.meta.next;
-      } while (after !== null && pages.length < 10);
-      expect(pages.map(titles)).toEqual([
-        ["Long 1", "Long 2"],
-        ["Long 3"],
-        ["Long 4", "Long 5"],
-      ]);
-      expect(pages.map(page => page.meta.truncated)).toEqual([
-        true,
-        true,
-        false,
-      ]);
-      expect(pages.every(page => page.meta.total === 5)).toBe(true);
-      for (const page of [pages[0], pages[2]]) {
-        expect(
-          Buffer.byteLength(JSON.stringify(page.items))
-        ).toBeLessThanOrEqual(PAGE_BYTES + 10);
-      }
+        // `note` is on A alone, which the page read again leaves for the next one.
+        expect(page.items.map(item => Object.keys(item))).toEqual([
+          ["title", "words"],
+        ]);
+        expect(titles(page)).toEqual(["B"]);
+        expect(page.meta.truncated).toBe(true);
+      });
     });
   });
 
@@ -726,6 +957,23 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       })
     ).toMatchObject({ items: [{ body: "## Soup\n\nHot and \\*red\\*." }] });
   });
+
+  /**
+   * `reader` with a list that answers what `answer` makes of each read, counted from 1, and where
+   * each read started and how many rows it asked for.
+   */
+  function answering(
+    reader: Reader,
+    answer: (read: number) => { items: object[]; meta: object }
+  ) {
+    const reads: [unknown, unknown][] = [];
+    const find = ({ offset, limit }: { offset?: number; limit?: number }) => {
+      reads.push([offset, limit]);
+      return Promise.resolve(answer(reads.length));
+    };
+    const site = { forAccess: () => ({ nextly: { find } as never }) };
+    return { reads, reader: { ...reader, site } };
+  }
 
   /** `reader`, each call made to the site's data for it noted on its way. */
   function watched(reader: Reader) {

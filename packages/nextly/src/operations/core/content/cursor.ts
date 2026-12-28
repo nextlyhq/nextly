@@ -1,6 +1,7 @@
 /**
- * Where a page of `content.list` ended, as `--after` takes it: how many entries come before the
- * next page, the page size it was counted in, and a fingerprint of what was listed.
+ * Where a page of `content.list` ended, as `--after` takes it: how many of the list's rows come
+ * before the next page, the size of the pages, and a fingerprint of what was listed. The rows are
+ * the ones the read passed, not the entries it was handed: a read hook may hand back fewer.
  *
  * An offset alone would answer another list's page as if it were the next one of this list, so a
  * cursor names the collection, filter, order, status and language it was given for, and one used
@@ -19,9 +20,9 @@ export const PAGE_DEFAULT = 20;
 
 const CURSOR = z
   .object({
-    /** How many entries come before the page. */
+    /** How many of the list's rows come before the page. */
     o: z.number().int().min(1),
-    /** The page size it was counted in. */
+    /** The size of the next page, unless the run asks for another. */
     l: z.number().int().min(1).max(PAGE_MOST),
     /** The fingerprint of the list it belongs to. */
     f: z.string().min(1).max(64),

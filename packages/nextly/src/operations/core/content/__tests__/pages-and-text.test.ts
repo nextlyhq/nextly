@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { cursorOf, cursorRead, listFingerprint } from "../cursor";
 import { CONTENT_OPERATIONS } from "../index";
 import type { ContentItem, ListOutput } from "../input";
-import { PAGE_BYTES, withinBytes } from "../page-cap";
+import { howManyFit, PAGE_BYTES } from "../page-cap";
 import { itemLines, listColumns } from "../text";
 
 const [list, get] = CONTENT_OPERATIONS;
@@ -64,6 +64,10 @@ describe("a list as text", () => {
       "1 of 45. Next page: nextly posts list --sort title --after abc",
     ]);
     expect(listText(page([]))).toEqual(["No entries."]);
+    // An empty page is the end only where there is no next one.
+    expect(listText(page([], "abc"))).toEqual([
+      "0 of 45. Next page: nextly posts list --after abc",
+    ]);
   });
 
   it("has a column for each field that was named, and no other", () => {
@@ -190,18 +194,18 @@ describe("a cursor", () => {
 describe("the size of a page", () => {
   const entry = (bytes: number) => ({ t: "x".repeat(bytes - 8) });
 
-  it("keeps whole entries up to the size, and one past it", () => {
-    expect(withinBytes([entry(40), entry(40), entry(40)], 100)).toHaveLength(2);
-    expect(withinBytes([entry(50), entry(50), entry(1_000)], 100)).toHaveLength(
-      2
-    );
-    expect(withinBytes([entry(500), entry(10)], 100)).toHaveLength(1);
-    expect(withinBytes([], 100)).toEqual([]);
+  it("counts whole entries up to the size, and one past it", () => {
+    expect(howManyFit([entry(40), entry(40), entry(40)], 100)).toBe(2);
+    expect(howManyFit([entry(50), entry(50), entry(1_000)], 100)).toBe(2);
+    expect(howManyFit([entry(50), entry(50)], 100)).toBe(2);
+    expect(howManyFit([entry(500), entry(10)], 100)).toBe(1);
+    expect(howManyFit([entry(500)], 100)).toBe(1);
+    expect(howManyFit([], 100)).toBe(0);
     expect(PAGE_BYTES).toBe(65_536);
   });
 
   it("counts bytes, not characters", () => {
     const twoBytes = { t: "é".repeat(46) };
-    expect(withinBytes([twoBytes, twoBytes], 150)).toHaveLength(1);
+    expect(howManyFit([twoBytes, twoBytes], 150)).toBe(1);
   });
 });
