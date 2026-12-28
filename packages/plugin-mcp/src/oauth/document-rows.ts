@@ -8,9 +8,20 @@
  * app is met again when someone connects it.
  *
  * Three kinds of row are never touched: one with a connection that may still
- * stand, which its app's tokens are looked up by; one fetched within the last
- * hour, whose sign-in may be under way; and an app added by hand, removed or
- * not. A block is kept elsewhere and stands without the row.
+ * stand, which its app's tokens are looked up by; one fetched or connected
+ * within the last hour, whose sign-in may be under way; and an app added by
+ * hand, removed or not. A block is kept elsewhere and stands without the row.
+ *
+ * An app may be connected after its row was read here as unused. The row
+ * itself settles that: a sign-in writes on it that the app is connected now,
+ * and only then asks whether the app is known (`sign-in/grant.ts`), while the
+ * delete here holds the row to the whole condition again. The database puts
+ * the two in an order. With the write first, the delete finds the condition no
+ * longer holds: PostgreSQL asks it again on the row's new version, MySQL
+ * deletes by the newest committed row, and SQLite has one writer at a time.
+ * With the delete first, the sign-in finds the app gone and takes the
+ * connection back. The hour is counted from the start of the run, so it covers
+ * every connection made while it lasts.
  *
  * It runs each night as a job, and after a sign-in fetched an app's details,
  * the one way a row is added, so a site that runs no jobs keeps to it too.
@@ -24,8 +35,7 @@ import {
   type PluginContext,
   type PluginSchedule,
 } from "@nextlyhq/plugin-sdk";
-import { asc, eq, gt, isNull, lt, or } from "@nextlyhq/plugin-sdk/db";
-import { isUniqueViolation, type InferRow } from "@nextlyhq/plugin-sdk/schema";
+import { asc, eq, gt, inArray, isNull, lt, or } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import { clientsInUse } from "../connections/recorder";
@@ -33,7 +43,8 @@ import { apps } from "../schema/tables";
 
 import { allOf } from "./registry";
 
-type Site = Pick<PluginContext, "db" | "dialect">;
+type Db = PluginContext["db"];
+type Condition = ReturnType<typeof eq>;
 
 /** How many days an app nobody uses is kept after its details were fetched. */
 export const KEEP_DAYS = 30;
@@ -46,60 +57,72 @@ const HOUR = 60 * 60_000;
 /** Rows looked at in one step. */
 const PAGE = 100;
 
+/** Either condition, as one. */
+function anyOf(first: Condition, second: Condition): Condition {
+  return or(first, second) ?? first;
+}
+
 /**
  * Forget what is due at `now`, a page at a time in the order of the rows' ids,
  * from the one after `from`, until all are looked at or `deadline` comes, and
- * always at least one page. Answers the id it stopped at, for the next run to
- * go on from, or null when it came to the end.
+ * always at least one page. A page is two reads and one delete. Answers the id
+ * it stopped at, for the next run to go on from, or null when it came to the
+ * end.
  */
 export async function forgetUnusedApps(
-  { db, dialect }: Site,
+  db: Db,
   now: Date,
   deadline: Date,
   from = ""
 ): Promise<string | null> {
   const table = db.table(apps);
-  const document = allOf(
+  const ago = (ms: number) => new Date(now.getTime() - ms);
+  const documents = allOf(
     eq(table.kind, "metadata-document"),
     isNull(table.removedAt)
   );
-  /** Not fetched since `time`; one never kept is as old as its row. */
-  const notFetchedSince = (time: Date) =>
-    or(
-      lt(table.metadataFetchedAt, time),
-      allOf(isNull(table.metadataFetchedAt), lt(table.createdAt, time))
-    ) ?? lt(table.metadataFetchedAt, time);
-  const unused = notFetchedSince(
-    new Date(now.getTime() - KEEP_DAYS * 24 * HOUR)
-  );
-  const settled = notFetchedSince(new Date(now.getTime() - HOUR));
+  /** Not fetched since `time`, nor connected within the last hour. */
+  const idleSince = (time: Date) =>
+    allOf(
+      documents,
+      anyOf(
+        lt(table.metadataFetchedAt, time),
+        // One no copy is kept of is as old as its row.
+        allOf(isNull(table.metadataFetchedAt), lt(table.createdAt, time))
+      ),
+      anyOf(isNull(table.lastConnectedAt), lt(table.lastConnectedAt, ago(HOUR)))
+    );
+  const dueBefore = ago(KEEP_DAYS * 24 * HOUR);
 
-  let over = (await db.select(apps).where(document).count()) - MAX_DOCUMENTS;
+  let over = (await db.select(apps).where(documents).count()) - MAX_DOCUMENTS;
   let after = from;
   for (;;) {
+    const idle = idleSince(over > 0 ? ago(HOUR) : dueBefore);
     const page = await db
       .select(apps)
-      .where(allOf(document, over > 0 ? settled : unused, gt(table.id, after)))
+      .where(allOf(idle, gt(table.id, after)))
       .orderBy(asc(table.id))
       .limit(PAGE)
       .all();
-    const inUse = await clientsInUse(db, page.map(keyOf), now);
-    const gone: InferRow<typeof apps>[] = [];
+    const inUse = await clientsInUse(
+      db,
+      page.map(row => row.clientKey),
+      now
+    );
+    const due: string[] = [];
+    const rest: string[] = [];
     for (const row of page) {
       if (inUse.has(row.clientKey)) continue;
-      // Asked again as it goes: a sign-in may have fetched it meanwhile.
-      const deleted = await db
-        .delete(apps)
-        .where(allOf(eq(table.id, row.id), over > 0 ? settled : unused));
-      if (deleted === 0) continue;
-      gone.push(row);
-      over -= 1;
+      const isDue = (row.metadataFetchedAt ?? row.createdAt) < dueBefore;
+      (isDue ? due : rest).push(row.id);
     }
-    // One connected between the two is known again. From here on a sign-in
-    // finds the row missing and makes no connection.
-    const connected = await clientsInUse(db, gone.map(keyOf), now);
-    for (const row of gone) {
-      if (connected.has(row.clientKey)) await putBack({ db, dialect }, row);
+    // All that are due; of the rest only as many as are then over the limit.
+    const going = [...due, ...rest.slice(0, Math.max(0, over - due.length))];
+    if (going.length > 0) {
+      // The whole condition again: the module's comment says why.
+      over -= await db
+        .delete(apps)
+        .where(allOf(inArray(table.id, going), idle));
     }
     const last = page.at(-1);
     if (last === undefined || page.length < PAGE) return null;
@@ -108,30 +131,20 @@ export async function forgetUnusedApps(
   }
 }
 
-const keyOf = (row: { readonly clientKey: string }) => row.clientKey;
-
-/** Write a row back as it was, unless its app has been met again since. */
-async function putBack(
-  { db, dialect }: Site,
-  row: InferRow<typeof apps>
-): Promise<void> {
-  try {
-    await db.insert(apps, row);
-  } catch (error) {
-    if (!isUniqueViolation(dialect, error)) throw error;
-  }
-}
-
 /** The most a sign-in spends on forgetting other apps. */
 const IN_A_SIGN_IN_MS = 2_000;
 
 /** Forget what is due, after a sign-in's fetch. Never stops the sign-in. */
 export async function forgetAfterFetch(
-  ctx: Site & Pick<PluginContext, "logger">
+  ctx: Pick<PluginContext, "db" | "logger">
 ): Promise<void> {
   try {
     const now = new Date();
-    await forgetUnusedApps(ctx, now, new Date(now.getTime() + IN_A_SIGN_IN_MS));
+    await forgetUnusedApps(
+      ctx.db,
+      now,
+      new Date(now.getTime() + IN_A_SIGN_IN_MS)
+    );
   } catch (error) {
     ctx.logger.warn("AI apps nobody uses couldn't be forgotten", {
       error: error instanceof Error ? error.message : String(error),
@@ -166,7 +179,7 @@ export function forgetJob(started: () => PluginContext | null): JobDefinition {
         });
       }
       const rest = await forgetUnusedApps(
-        ctx,
+        ctx.db,
         now,
         deadline,
         FORGET_INPUT.safeParse(input).data?.from

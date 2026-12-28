@@ -147,6 +147,23 @@ export async function knownClient(
   return row === null ? null : knownAppOf(row);
 }
 
+/**
+ * Write on the live row of `clientId` that a person connects the app now. Ask
+ * {@link knownClient} after it, rather than read from this whether the row was
+ * there: MySQL may count a row that already held the value as not changed.
+ */
+export async function noteConnected(
+  db: PluginContext["db"],
+  clientId: string
+): Promise<void> {
+  const table = db.table(apps);
+  await db
+    .update(apps, { lastConnectedAt: new Date() })
+    .where(
+      allOf(eq(table.clientKey, clientKeyOf(clientId)), isNull(table.removedAt))
+    );
+}
+
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
