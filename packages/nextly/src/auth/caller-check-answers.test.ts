@@ -433,6 +433,28 @@ describe("the type-level question: may the caller act on any entry at all", () =
   });
 });
 
+describe("the schema list for a key", () => {
+  it("shows the collections its permission rows read, whatever their slugs", async () => {
+    registered.rbac = new RBACAccessControlService();
+    const grants = [
+      grant("read", POSTS, "see-posts"),
+      grant("export", "reports", "read-pages"),
+    ];
+    const listed = await schemaListed(
+      {
+        userId: "owner-1",
+        permissions: grants.map(each => each.slug),
+        grants,
+        roles: [],
+        authMethod: "api-key",
+      },
+      [{ slug: POSTS }, { slug: "pages" }],
+      registered.rbac
+    );
+    expect(listed.map(c => c.slug)).toEqual([POSTS]);
+  });
+});
+
 describe("the schema list for a session whose roles cannot be read", () => {
   it("still shows the collections the grants it read allow", async () => {
     registered.rbac = new RBACAccessControlService();

@@ -11,12 +11,14 @@ import { describe, expect, it } from "vitest";
 
 import type { AuthContext } from "../../middleware";
 import { anyPermissionVerdict, routeGateVerdict } from "../route-gate-adapters";
+import { grantsNamed } from "../../__tests__/helpers/grants-named";
 
 /** A key's request context, holding exactly `permissions`. */
 function keyAuth(permissions: string[]): AuthContext {
   return {
     userId: "maker",
     permissions,
+    grants: grantsNamed(permissions),
     roles: [],
     authMethod: "api-key",
     apiKeyId: "key-1",

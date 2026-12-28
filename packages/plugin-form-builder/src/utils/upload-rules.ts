@@ -1,10 +1,12 @@
 /**
  * What a form's file field accepts, read the one way the upload route and
  * anything judging an upload read it: the types it allows, how large a file
- * may be, and the name a file is stored under.
+ * may be (and the words a larger one is refused with), and the name a file
+ * is stored under.
  *
  * @module utils/upload-rules
  */
+import { BUILT_IN_VISITOR_WORDS, type VisitorWords } from "./visitor-words";
 
 /** A file field's own limits, as the form stores them. */
 export interface FileFieldRules {
@@ -120,6 +122,19 @@ export function readableBytes(bytes: number): string {
   }
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} bytes`;
+}
+
+/**
+ * What a visitor is told about a file over `limit` bytes, in `words`' language:
+ * its `fileTooLarge` sentence with the limit filled in as `{size}`. The one
+ * sentence the server refuses such a file with and the page's script shows
+ * before sending one, so the two never disagree.
+ */
+export function tooLargeMessage(
+  limit: number,
+  words: Pick<VisitorWords, "fileTooLarge"> = BUILT_IN_VISITOR_WORDS.en
+): string {
+  return words.fileTooLarge.replaceAll("{size}", readableBytes(limit));
 }
 
 /** The file ids a file answer names: one id, or a list of them. */

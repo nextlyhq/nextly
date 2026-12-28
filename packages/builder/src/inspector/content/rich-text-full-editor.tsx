@@ -416,11 +416,15 @@ function FullEditorToolbar({
   );
   const offersColours = useOffersWordColours();
   const custom = useCustomWordColours();
-  const actions = FULL_EDITOR_ACTIONS.filter(
-    action =>
+  // Each drawn only where pressing it does something, as on the canvas: the
+  // editor has the verb behind it.
+  const actions = FULL_EDITOR_ACTIONS.filter(action => {
+    if (action === "wordStyle") return session?.wordStyle !== undefined;
+    return (
       !isWordColourAction(action) ||
       (offersColours && session?.setStyle !== undefined)
-  );
+    );
+  });
   // The one button Tab reaches; the arrows move it.
   const [stop, setStop] = React.useState(0);
   const disabled = session === null;
@@ -441,6 +445,8 @@ function FullEditorToolbar({
       aria-orientation="horizontal"
       aria-label={FORMAT_BAR_WORDS.bar}
       className="nx-rich-text-editor__toolbar"
+      // While the list is open the page, after the toolbar, gives it room.
+      data-word-styles-open={styling && session !== null ? "" : undefined}
       onKeyDown={onKeyDown}
     >
       {actions.map((action, index) => (

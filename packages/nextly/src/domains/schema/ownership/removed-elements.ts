@@ -61,7 +61,6 @@ import {
   readIndexUniqueness,
   readReferencingKeys,
   readReferencingTables,
-  readSqliteIndexNamed,
   type ReferencingKey,
 } from "../pipeline/live-table-facts";
 import {
@@ -82,7 +81,6 @@ import {
 } from "./dependent-elements";
 import {
   refuseCompanionGoingIndexes,
-  refuseMisplacedGoingIndexDrops,
   refuseUnhandledGoingIndexes,
   type FileHistory,
   type GoingWithColumn,
@@ -733,17 +731,6 @@ export async function refuseRunRemovingOthersElements(args: {
       going,
       statements: file.statements,
       history: file.history,
-    });
-    // And each drop of such an index the file's snapshot records reaches only the index it was
-    // written for: SQLite drops an index of that name wherever it stands on this database.
-    await refuseMisplacedGoingIndexDrops({
-      dialect: args.dialect,
-      entity,
-      drops: file.history?.drops ?? [],
-      standing: name =>
-        readingOthersElements(entity, () =>
-          readSqliteIndexNamed(args.db, name)
-        ),
     });
   }
 }

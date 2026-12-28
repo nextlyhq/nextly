@@ -849,8 +849,6 @@ no-service key-role-based read single malformed-filter at capabilities  # no-ser
 # A collection's read rule that answers a well-formed filter allows the
 # entries it matches. Each door below refuses it still, as no read there
 # applies a rule's filter yet.
-bound key-without-rows read related async-filter at population  # key-slug-string-match, filter-not-applied
-bound key-without-rows read related returns-filter at population  # key-slug-string-match, filter-not-applied
 no-service user-with read collection async-filter at can  # can-no-service-refuses-people
 no-service user-with read collection async-filter at capabilities  # no-service
 no-service user-with read collection async-filter at entity  # no-service
@@ -873,10 +871,6 @@ service key-role-based read collection async-filter at route  # filter-not-appli
 service key-role-based-super-admin read collection async-filter at route  # filter-not-applied
 service key-role-based read collection returns-filter at route  # filter-not-applied
 service key-role-based-super-admin read collection returns-filter at route  # filter-not-applied
-service key-without-rows read collection async-filter at entity  # key-slug-string-match, filter-not-applied
-service key-without-rows read collection returns-filter at entity  # key-slug-string-match, filter-not-applied
-service key-without-rows read related async-filter at population  # key-slug-string-match, filter-not-applied
-service key-without-rows read related returns-filter at population  # key-slug-string-match, filter-not-applied
 service user-partial read collection async-filter at route  # filter-not-applied
 service user-partial read collection returns-filter at route  # filter-not-applied
 service user-with read collection async-filter at route  # filter-not-applied
@@ -977,10 +971,6 @@ closed key-role-based update collection async-filter at lock  # filter-not-appli
 closed key-role-based update collection returns-filter at lock  # filter-not-applied
 closed key-role-based-super-admin update collection async-filter at lock  # filter-not-applied
 closed key-role-based-super-admin update collection returns-filter at lock  # filter-not-applied
-closed key-without-rows read collection async-filter at entity  # key-slug-string-match, filter-not-applied
-closed key-without-rows read collection returns-filter at entity  # key-slug-string-match, filter-not-applied
-closed key-without-rows read related async-filter at population  # key-slug-string-match, filter-not-applied
-closed key-without-rows read related returns-filter at population  # key-slug-string-match, filter-not-applied
 closed user-partial update collection async-filter at lock  # filter-not-applied
 closed user-partial update collection returns-filter at lock  # filter-not-applied
 closed user-with update collection async-filter at lock  # filter-not-applied

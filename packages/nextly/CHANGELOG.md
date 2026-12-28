@@ -1,5 +1,60 @@
 # nextly
 
+## 0.0.2-alpha.106.5
+
+### Patch Changes
+
+- [#6653](https://github.com/nextlyhq/nextly/pull/6653) [`3b4e0a6`](https://github.com/nextlyhq/nextly/commit/3b4e0a68b5fe5e6a7c1d20ec705e0c9cf6128b96) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A migration that takes `unique` off a field now drops an older unique index (one Nextly did not name, such as `posts_code_key`) only where it is the index the file was written for. `nextly migrate` looks the name up before the first migration file runs. It refuses the run, before any migration file, where that name is on another column or table, covers more than the column, is not unique, is a `CHECK` on PostgreSQL, or where a foreign key needs the index. Files already written and not yet run are checked too. The file, `nextly migrate --dry-run` and `nextly migrate` each name the index, its table and column, and say that values in that column will no longer have to be unique.
+
+- [#6660](https://github.com/nextlyhq/nextly/pull/6660) [`9ec6d74`](https://github.com/nextlyhq/nextly/commit/9ec6d74a5b0eec6de31ede91d92b20f4adaf781a) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An API key is judged on the permissions it holds, by action and resource, as a person is. A key passes with a permission whose slug was changed, as a person with that role does. Where code asks for a permission by its slug, a key is answered as a person is: by the action and resource that slug names. A plugin route that asks for a permission whose action has a hyphen asks it with `ctx.caller.can(action, resource)`.
+
+  A read-only key holds the permissions that read, by their action. A key scope written by hand needs the key's `grants`: pass the `actor` that `nextly.access.checkApiKey` returns, or a plugin route's `ctx.authenticatedScope`.
+
+- [#6654](https://github.com/nextlyhq/nextly/pull/6654) [`25b192f`](https://github.com/nextlyhq/nextly/commit/25b192f14bd14a62604c28e68689e361f33ab303) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Four faults in the admin are fixed. The translation page no longer calls a text inside a repeater,
+  group or component out of date when the language has never been given that text. A link that names
+  the language to translate from as well as the one to write now keeps it. Adding documents to a
+  release works again on sites with the Page Builder: it lists every collection and Single that can be
+  read, names one it couldn't load, and leaves out one the site no longer serves. The Settings and
+  Plugins side panels are navigation landmarks with a name, so a screen reader can jump to them as it
+  can to the other panels.
+
+- [#6650](https://github.com/nextlyhq/nextly/pull/6650) [`eceac0b`](https://github.com/nextlyhq/nextly/commit/eceac0b02eca959319596fd965f85539c0ba0b47) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Posts drawn by a page-builder template, and any entry's page whose route reads relationships as ids, now serve their full structured data and article tags: the author, tags and category are named from their own entries, where a visitor may read them and the field that links to them, and a renamed author refreshes the pages that name them. An entry whose name visitors may not read is not named, there or in an RSS feed. Where visitors cannot read the author or that field, the SEO problem list and the server log say so.
+
+- [#6655](https://github.com/nextlyhq/nextly/pull/6655) [`d96b588`](https://github.com/nextlyhq/nextly/commit/d96b588479803510125827793b78fb25305cd8f9) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Where no workflow is attached, unpublishing an entry or a Single with a request that sends the status alone, as **Unpublish** does, takes it offline and leaves the changes that were waiting on it whole, in every language. The editor shows them, later saves are added to them, and publishing the page puts them live, the text of rows they added included. Publishing one language alone can leave out the text of a row the change added. To publish that too, choose **Publish other languages…** in the page's languages menu and tick the language and **Shared fields**, which changes the shared fields in every language.
+
+  To take a document offline and change it, unpublish first, then save. A save that sends other values together with `status: "draft"` can lose part of the waiting change, or leave the values it sent hidden behind it.
+  - A waiting change never stops such an unpublish, whatever it holds and whichever language it waits in. That holds for the editor, the API, bulk actions, releases and `locale: "*"`.
+  - Publishing a whole page with a release, or with `locale: "*"`, while a change waits in another language is refused. That is also so after the language was unpublished: publish or discard its change first. The release's check names the language (`detail.locales`). A request for every language answers "The resource has changed since you last loaded it. Please refresh and try again."
+  - **Discard draft** on a page that isn't published says that the page goes back to what was saved without the change.
+  - For code: a save to such a page goes into the waiting change, so a read needs `draft: true` to see it. A publish made inside a transaction, or with the server's `updateEntries`, leaves the change waiting and puts the last live values live. Publish with `nextly.update` to include it.
+  - Where a workflow is attached, publish or discard a waiting change before you unpublish an entry. The unpublish saves its waiting texts into the entry, a changed number goes on waiting, and text in a row or group that only the change had isn't kept. A Single's change stays waiting whole. A waiting change can still stop an entry or a Single from going offline.
+
+- Updated dependencies [[`3b4e0a6`](https://github.com/nextlyhq/nextly/commit/3b4e0a68b5fe5e6a7c1d20ec705e0c9cf6128b96), [`9ec6d74`](https://github.com/nextlyhq/nextly/commit/9ec6d74a5b0eec6de31ede91d92b20f4adaf781a), [`25b192f`](https://github.com/nextlyhq/nextly/commit/25b192f14bd14a62604c28e68689e361f33ab303), [`eceac0b`](https://github.com/nextlyhq/nextly/commit/eceac0b02eca959319596fd965f85539c0ba0b47), [`d96b588`](https://github.com/nextlyhq/nextly/commit/d96b588479803510125827793b78fb25305cd8f9)]:
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106.5
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.106.5
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.106.5
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.106.5
+  - @nextlyhq/blocks-engine@0.0.2-alpha.106.5
+
+## 0.0.2-alpha.106.4
+
+### Patch Changes
+
+- [#6651](https://github.com/nextlyhq/nextly/pull/6651) [`88a1014`](https://github.com/nextlyhq/nextly/commit/88a1014d3575a6b2158ff21b1224377099d7a01f) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A filter or sort is judged by the field groups it reaches. One on a group or repeater whose field groups hold a password field is refused, and so is one naming a password of a field group placed directly on the entry (`card.pin`). The same goes for a field its caller's read rules keep back. Such a request answers 400 with the code FIELD_NOT_FILTERABLE or FIELD_NOT_SORTABLE, and an update or delete by query with such a filter writes nothing. A field whose read rule needs the entry to decide counts as kept back, and a field group that isn't registered counts as holding a password. A filter naming a field the field group doesn't have answers 400 with the code FILTER_UNKNOWN_FIELD, for trusted server code too, and where a field offers several field groups, those that have the field are asked. A plugin that sends a filter or sort of its own gets the same answers.
+
+- [#6649](https://github.com/nextlyhq/nextly/pull/6649) [`b88ab07`](https://github.com/nextlyhq/nextly/commit/b88ab0772035d58d23192158ec53cd06fd382889) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Restoring a version that holds a group or a repeater without its texts leaves that field as the draft has it, on a Single and on an entry, and restores everything else the version holds. The notice after "Restore as draft" names the fields that stayed, and "Restore…" in the history panel lists them with the reason. For callers of the restore API: `droppedFields` names such a group or repeater too.
+
+- [#6644](https://github.com/nextlyhq/nextly/pull/6644) [`347f1a9`](https://github.com/nextlyhq/nextly/commit/347f1a93382a0bcaa004894f70190aba1f9071dc) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A production start of the AI plugin compares the providers in `nextly.config.ts` with those the site last recorded, on every database: a change is recorded once, and where a provider was added or its address changed, the site's owners get one email that names everything that changed since, tried again at a later start where it couldn't be handed over for sending.
+
+  For plugin authors: `ctx.notify.superAdmins` answers `unavailable`, not `skipped` as a `duplicate`, while another call with the same `dedupeKey` is still sending; ask again later with the same key.
+
+- Updated dependencies [[`88a1014`](https://github.com/nextlyhq/nextly/commit/88a1014d3575a6b2158ff21b1224377099d7a01f), [`b88ab07`](https://github.com/nextlyhq/nextly/commit/b88ab0772035d58d23192158ec53cd06fd382889), [`347f1a9`](https://github.com/nextlyhq/nextly/commit/347f1a93382a0bcaa004894f70190aba1f9071dc)]:
+  - @nextlyhq/blocks-engine@0.0.2-alpha.106.4
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106.4
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.106.4
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.106.4
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.106.4
+
 ## 0.0.2-alpha.106.3
 
 ### Patch Changes

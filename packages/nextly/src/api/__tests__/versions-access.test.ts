@@ -60,6 +60,7 @@ import {
   requireRouteVersionReadAccess,
 } from "../versions-access";
 import { GET as listVersions } from "../versions";
+import { grantsNamed } from "../../auth/__tests__/helpers/grants-named";
 
 /** A read that succeeds and reports loading the entry it was asked for. */
 function readsTheAskedForEntry(): void {
@@ -127,6 +128,7 @@ describe("requireRouteVersionReadAccess", () => {
     requireRouteCollectionAccessSpy.mockResolvedValue({
       userId: "key-owner",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
       roles: ["editor"],
       authMethod: "api-key",
     });
@@ -149,6 +151,7 @@ describe("requireRouteVersionReadAccess", () => {
         authenticatedScope: expect.objectContaining({
           actorType: "apiKey",
           permissions: ["read-posts"],
+          grants: grantsNamed(["read-posts"]),
         }),
       })
     );

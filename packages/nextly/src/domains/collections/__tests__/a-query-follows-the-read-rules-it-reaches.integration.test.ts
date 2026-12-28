@@ -12,6 +12,7 @@ import {
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
 import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 import {
   defineCollection,
   defineFieldGroup,
@@ -282,7 +283,11 @@ describe.each(getConfiguredTestDialects())(
           user: EDITOR,
           where: { keyed: { contains: "12" } },
           ...(permissions && {
-            authenticatedScope: { actorType: "apiKey", permissions },
+            authenticatedScope: {
+              actorType: "apiKey",
+              permissions,
+              grants: grantsNamed(permissions),
+            },
           }),
         });
 

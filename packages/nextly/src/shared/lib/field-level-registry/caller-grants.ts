@@ -29,8 +29,7 @@ import {
  * A field rule and a collection rule are written by the same person, minutes
  * apart, and a permission that reads one way in one and another way in the
  * other is a rule that silently denies. So both are handed their list by the
- * one rule-context builder, from these rows; a key whose scope carried slugs
- * alone holds those.
+ * one rule-context builder, from these rows.
  */
 export interface CallerGrants {
   permissions: readonly HeldPermission[];
@@ -100,7 +99,7 @@ export function grantsResolver(
     const effective = effectiveCallerScope(scope);
     if (effective?.actorType === "apiKey") {
       pending = Promise.resolve({
-        permissions: scopeGrants(effective) ?? [...effective.permissions],
+        permissions: scopeGrants(effective),
         roles: [...(effective.roles ?? [])],
       });
       return pending;

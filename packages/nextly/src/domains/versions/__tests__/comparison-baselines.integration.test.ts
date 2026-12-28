@@ -19,6 +19,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { registerComparisonBaseline } from "../comparison-baselines";
 import { VersionsRepository } from "../versions-repository";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 let current: TestNextly | undefined;
 
@@ -263,6 +264,7 @@ describe.each(getConfiguredTestDialects())(
         authenticatedScope: {
           actorType: "apiKey",
           permissions: ["read-posts"],
+          grants: grantsNamed(["read-posts"]),
         } as unknown as Parameters<
           typeof getVersionDiffForDocument
         >[0]["authenticatedScope"],

@@ -7,6 +7,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { tooLargeMessage } from "../utils/upload-rules";
+import { visitorWordsFor } from "../utils/visitor-words";
+
 import { UPLOAD_SCRIPT } from "./upload-script";
 
 /** One upload request the script made, answered by the test. */
@@ -84,7 +87,12 @@ afterEach(() => {
 
 /** A page form with one file field, as the Form block draws it. */
 function page(
-  options: { multiple?: boolean; required?: boolean; maxSize?: number } = {}
+  options: {
+    multiple?: boolean;
+    required?: boolean;
+    maxSize?: number;
+    sizeMessage?: string;
+  } = {}
 ) {
   document.body.innerHTML = `
     <form method="post" enctype="multipart/form-data" action="/send">
@@ -96,7 +104,8 @@ function page(
           aria-describedby="f-field-0-error"
           data-forms-upload="/admin/api/forms/contact/upload"
           ${options.multiple ? 'data-forms-max-files="3"' : ""}
-          ${options.maxSize ? `data-forms-max-size="${options.maxSize}"` : ""}>
+          ${options.maxSize ? `data-forms-max-size="${options.maxSize}"` : ""}
+          ${options.sizeMessage ? `data-forms-size-message="${options.sizeMessage}"` : ""}>
         <p id="f-field-0-error" hidden></p>
       </div>
       <button type="submit">Send</button>
@@ -291,18 +300,49 @@ describe("a page form's files, uploaded as they are picked", () => {
     expect(live()).toContain("try them again or remove them");
   });
 
-  it("refuses a file larger than the field takes before sending it, offering only removal", () => {
-    const { input } = page({ maxSize: 5 });
-    pick(input, [file("huge.pdf", 50)]);
+  it("refuses a file larger than the field takes before sending it, in the server's words, offering only removal", () => {
+    const FOUR_MB = 4 * 1024 * 1024;
+    // The sentence the server refuses such a file with, as the form's
+    // description hands it to the page.
+    const sentence = tooLargeMessage(FOUR_MB, visitorWordsFor("fr"));
+    const { input } = page({ maxSize: FOUR_MB, sizeMessage: sentence });
+    pick(input, [file("huge.pdf", FOUR_MB + 1)]);
     expect(FakeRequest.made).toHaveLength(0);
-    expect(document.body.textContent).toContain(
-      "This file is larger than this form takes."
+    expect(sentence).toBe(
+      "Ce fichier est trop volumineux. Veuillez choisir un fichier de 4 MB maximum."
     );
+    expect(document.body.textContent).toContain(sentence);
     expect(
       document.querySelector<HTMLButtonElement>(
         'button[aria-label="Try uploading huge.pdf again"]'
       )?.hidden
     ).toBe(true);
+  });
+
+  it("says the page's sentence when the server refuses a file for its size", () => {
+    const sentence = tooLargeMessage(4 * 1024 * 1024, visitorWordsFor("de"));
+    const { input } = page({ sizeMessage: sentence });
+    pick(input, [file("cv.pdf")]);
+    // The upload route can't tell the page's language; the page can.
+    FakeRequest.made[0]?.answer(400, {
+      error: {
+        message: "Validation failed.",
+        data: {
+          errors: [
+            {
+              path: "file",
+              code: "SIZE_EXCEEDED",
+              message: "This file is too large. Please choose one up to 4 MB.",
+            },
+          ],
+        },
+      },
+    });
+    expect(sentence).toBe(
+      "Diese Datei ist zu groß. Wähle eine Datei bis 4 MB aus."
+    );
+    expect(document.body.textContent).toContain(sentence);
+    expect(live()).toContain(sentence);
   });
 
   it("replaces a single file field's file, and keeps a multiple field to its most", () => {

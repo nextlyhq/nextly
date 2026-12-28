@@ -153,6 +153,63 @@ describe("a document's units", () => {
 
   // Broken by telling what is recorded of a text beside another value of it, and by telling the
   // sources that are known as all there are.
+  describe("where a field's record speaks for its texts", () => {
+    /** Spanish's sections, their record old, with one live caption and one text's record. */
+    const spanish = (
+      caption: string | null | undefined,
+      texts: Record<string, object> = {}
+    ): ReadDocument => {
+      const row = caption === undefined ? { id: "r2" } : { id: "r1", caption };
+      const values = read().live._allLocales as Record<string, object>;
+      return standing(
+        {
+          es: {
+            translated: true,
+            fields: { sections: { origin: "machine", outOfDate: true, texts } },
+          },
+        },
+        {
+          _allLocales: {
+            ...values,
+            sections: { ...values.sections, es: [row] },
+          },
+        }
+      );
+    };
+    const said = (document: ReadDocument) => {
+      const unit = unitsOf(document).find(
+        ({ key }) => key === unitKey(CAPTION)
+      );
+      expect(unit).toBeDefined();
+      return { origin: unit?.origin, outOfDate: unit?.outOfDate };
+    };
+    const nothing = { origin: undefined, outOfDate: undefined };
+
+    it("says it of a text translated before texts had records of their own", () => {
+      expect(said(spanish("Uno"))).toEqual({
+        origin: "machine",
+        outOfDate: true,
+      });
+    });
+
+    it.each([
+      ["never translated", null],
+      ["emptied", ""],
+      ["in a row the language lacks", undefined],
+    ])("says nothing of a text %s", (_, caption) => {
+      expect(said(spanish(caption))).toEqual(nothing);
+    });
+
+    it("leaves a text's own record to speak for it, whatever the text holds", () => {
+      const own = { origin: "person", outOfDate: true };
+      for (const caption of ["Uno", ""]) {
+        expect(said(spanish(caption, { "sections#r1.caption": own }))).toEqual(
+          own
+        );
+      }
+    });
+  });
+
   it("are told nothing recorded of a text saved as it was read, nor of its sources where one was", () => {
     const text = (unit: ReturnType<typeof unitsOf>[number]) => ({
       told: "origin" in unit || "outOfDate" in unit,

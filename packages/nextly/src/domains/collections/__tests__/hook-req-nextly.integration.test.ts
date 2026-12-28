@@ -41,6 +41,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { getImageProcessor } from "../../../storage/image-processor";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 function resetAll(): void {
   resetHookRegistry();
@@ -258,7 +259,11 @@ describe("the harness's own handle is trusted, and the code under test is checke
     resetNextlyInstance();
     expect(() =>
       requireNextly({
-        actor: { actorType: "apiKey", permissions: [`read-${NOTES}`] },
+        actor: {
+          actorType: "apiKey",
+          permissions: [`read-${NOTES}`],
+          grants: grantsNamed([`read-${NOTES}`]),
+        },
       })
     ).toThrow(expect.objectContaining({ code: "INVALID_INPUT" }));
   });
