@@ -6,11 +6,14 @@
  * limit) settles that pin; two tabs moving at once send each pin to the
  * server, which keeps one of each; and a move stops where the signed-in
  * person changes, so none of one person's pins reaches the next one's account.
+ * A pin the server has no room for stays on the device as a leftover, and a
+ * later move takes leftovers only into the room it is given.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { forgetPerson, resetDeviceMemoryForTests } from "../device-memory";
 import {
+  DEVICE_PINS_LEFT_KEY,
   DEVICE_PINS_MOVED_KEY,
   moveDevicePinsOnce,
   type MovedPin,
@@ -156,6 +159,65 @@ describe("moving the panel's device-kept pins to the server", () => {
 
     expect(result).toBe("later");
     expect(window.localStorage.getItem(DEVICE_PINS_MOVED_KEY)).toBeNull();
+  });
+
+  it("leaves the pins the server has no room for on the device, as leftovers, and marks the move not done", async () => {
+    window.localStorage.setItem(
+      COLLECTIONS,
+      JSON.stringify(["posts", "pages"])
+    );
+    window.localStorage.setItem(SINGLES, JSON.stringify(["homepage"]));
+    // Posts fits; the person is then at their limit.
+    const pin = vi.fn(
+      async (target: MovedPin): Promise<PinAnswer> =>
+        target.targetSlug === "posts" ? "kept" : "full"
+    );
+
+    const result = await moveDevicePinsOnce(pin);
+
+    // Fails against forgetting every pin once the server has answered.
+    expect(window.localStorage.getItem(COLLECTIONS)).toBe(
+      JSON.stringify(["pages"])
+    );
+    expect(window.localStorage.getItem(SINGLES)).toBe(
+      JSON.stringify(["homepage"])
+    );
+    expect(result).toBe("left");
+    expect(window.localStorage.getItem(DEVICE_PINS_LEFT_KEY)).toBe("1");
+    expect(window.localStorage.getItem(DEVICE_PINS_MOVED_KEY)).toBeNull();
+  });
+
+  it("moves leftovers only into the room given, oldest first, and marks the move done once none is left", async () => {
+    window.localStorage.setItem(COLLECTIONS, JSON.stringify(["pages", "news"]));
+    window.localStorage.setItem(DEVICE_PINS_LEFT_KEY, "1");
+    const { asked, pin } = server();
+
+    await expect(moveDevicePinsOnce(pin, 1)).resolves.toBe("left");
+    expect(asked.map(each => each.targetSlug)).toEqual(["pages"]);
+    expect(window.localStorage.getItem(COLLECTIONS)).toBe(
+      JSON.stringify(["news"])
+    );
+    expect(window.localStorage.getItem(DEVICE_PINS_MOVED_KEY)).toBeNull();
+
+    await expect(moveDevicePinsOnce(pin, 5)).resolves.toBe("moved");
+    expect(asked.map(each => each.targetSlug)).toEqual(["pages", "news"]);
+    expect(window.localStorage.getItem(COLLECTIONS)).toBeNull();
+    expect(window.localStorage.getItem(DEVICE_PINS_LEFT_KEY)).toBeNull();
+    expect(window.localStorage.getItem(DEVICE_PINS_MOVED_KEY)).toBe("1");
+  });
+
+  it("sends no more leftovers once the server says there is no room, and none into no room", async () => {
+    window.localStorage.setItem(COLLECTIONS, JSON.stringify(["pages", "news"]));
+    window.localStorage.setItem(DEVICE_PINS_LEFT_KEY, "1");
+    const full = vi.fn(async (): Promise<PinAnswer> => "full");
+
+    await expect(moveDevicePinsOnce(full, 5)).resolves.toBe("left");
+    expect(full).toHaveBeenCalledTimes(1);
+    await expect(moveDevicePinsOnce(full, 0)).resolves.toBe("left");
+    expect(full).toHaveBeenCalledTimes(1);
+    expect(window.localStorage.getItem(COLLECTIONS)).toBe(
+      JSON.stringify(["pages", "news"])
+    );
   });
 
   it("moves nothing, and marks it done, on a device that kept no pins", async () => {

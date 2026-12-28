@@ -57,6 +57,8 @@ interface ReaderPins {
    * ({@link useRemoveUnreadablePins}).
    */
   unreadableCount: number;
+  /** How many pins the reader may keep, as the server says; absent from a server before it. */
+  limit?: number;
 }
 
 /** What a shown pin names, as a pin or an unpin sends it. */
@@ -100,13 +102,26 @@ export function useDashboardPins() {
       const answer = await protectedApi.get<{
         items: ShownPin[];
         unreadableCount?: number;
+        meta?: { limit?: number };
       }>(PINS_PATH);
+      const limit = answer.meta?.limit;
       return {
         shown: answer.items,
         unreadableCount: answer.unreadableCount ?? 0,
+        ...(typeof limit === "number" ? { limit } : {}),
       };
     },
   });
+}
+
+/**
+ * How many pins the reader may keep, from the pins last read, or undefined
+ * before a read or from a server that does not say.
+ */
+export function pinLimit(
+  queryClient: ReturnType<typeof useQueryClient>
+): number | undefined {
+  return queryClient.getQueryData<ReaderPins>(DASHBOARD_PINS_KEY)?.limit;
 }
 
 /**

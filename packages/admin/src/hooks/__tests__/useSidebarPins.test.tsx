@@ -10,6 +10,10 @@
  * cards are asked again as well as the pins: Continue where you left off
  * draws the pins from its own answer, and either may have been read before
  * the move. A move that saved nothing asks for neither.
+ *
+ * A device pin the server has no room for stays on the device: the first move
+ * that leaves pins over says so once, with View all pins; a later load moves
+ * the leftovers only into the room the pins it read leave, without a word.
  */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
@@ -30,6 +34,17 @@ const server = vi.hoisted(() => ({
   pinsReads: 0,
   write: (): Promise<unknown> => Promise.resolve({}),
 }));
+
+/** `count` entry pins, as the server answers them. */
+function entryPins(count: number) {
+  return Array.from({ length: count }, (_, n) => ({
+    targetType: "collection",
+    targetSlug: "posts",
+    entryId: `p${n}`,
+    title: `Post ${n}`,
+    pinnedAt: "2026-12-01T00:00:00.000Z",
+  }));
+}
 vi.mock("@admin/lib/api/protectedApi", () => ({
   protectedApi: {
     get: (path: string) => {
@@ -37,14 +52,22 @@ vi.mock("@admin/lib/api/protectedApi", () => ({
         return Promise.reject(new Error(`unexpected ${path}`));
       }
       server.pinsReads += 1;
-      return Promise.resolve({ items: server.items, unreadableCount: 0 });
+      return Promise.resolve({
+        items: server.items,
+        unreadableCount: 0,
+        meta: { limit: 20 },
+      });
     },
     post: () => server.write(),
     delete: () => server.write(),
   },
 }));
 
-const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
+const toast = vi.hoisted(() => ({
+  error: vi.fn(),
+  success: vi.fn(),
+  warning: vi.fn(),
+}));
 vi.mock("@admin/components/ui", async importOriginal => ({
   ...(await importOriginal<typeof import("@admin/components/ui")>()),
   toast,
@@ -85,6 +108,7 @@ beforeEach(() => {
   server.write = () => Promise.resolve({});
   toast.error.mockReset();
   toast.success.mockReset();
+  toast.warning.mockReset();
 });
 
 afterEach(cleanup);
@@ -212,5 +236,72 @@ describe("moving this device's old pins to the server", () => {
     // Past the move's own answer.
     await new Promise(resolve => setTimeout(resolve, 50));
     expect(invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("device pins the server has no room for", () => {
+  it("are kept on the device, and the first move that leaves some over says so once, with View all pins", async () => {
+    window.localStorage.setItem(
+      SINGLES,
+      JSON.stringify(["homepage", "settings", "about"])
+    );
+    // The first fits; the person is then at their limit.
+    server.write = vi
+      .fn<() => Promise<unknown>>()
+      .mockResolvedValueOnce({})
+      .mockRejectedValue(
+        apiError(409, "You can keep up to 20 pins. Unpin one first.")
+      );
+
+    await renderPins(SINGLES, newClient());
+
+    // Fails against settling every refusal: nothing is said, and both are lost.
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledTimes(1));
+    const [message, options] = toast.warning.mock.calls[0] as [
+      string,
+      { action?: { label: string } } | undefined,
+    ];
+    expect(message).toBe("2 pins were not moved. You can keep up to 20 pins.");
+    expect(options?.action?.label).toBe("View all pins");
+    expect(window.localStorage.getItem(SINGLES)).toBe(
+      JSON.stringify(["settings", "about"])
+    );
+  });
+
+  it("are not sent, and nothing is said, on a later load at the limit", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["settings", "about"]));
+    window.localStorage.setItem("nextly:sidebar:pins-left", "1");
+    server.items = entryPins(20);
+    const writes = vi.fn<() => Promise<unknown>>().mockResolvedValue({});
+    server.write = writes;
+
+    const { result } = await renderPins(SINGLES, newClient());
+
+    await waitFor(() => expect(result.current.isLoaded).toBe(true));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(writes).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(SINGLES)).toBe(
+      JSON.stringify(["settings", "about"])
+    );
+  });
+
+  it("move into the room an unpin left, oldest first, as many as fit, and nothing is said", async () => {
+    window.localStorage.setItem(SINGLES, JSON.stringify(["settings", "about"]));
+    window.localStorage.setItem("nextly:sidebar:pins-left", "1");
+    // One pin removed since: room for one.
+    server.items = entryPins(19);
+    const writes = vi.fn<() => Promise<unknown>>().mockResolvedValue({});
+    server.write = writes;
+
+    await renderPins(SINGLES, newClient());
+
+    await waitFor(() =>
+      expect(window.localStorage.getItem(SINGLES)).toBe(
+        JSON.stringify(["about"])
+      )
+    );
+    expect(writes).toHaveBeenCalledTimes(1);
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 });
