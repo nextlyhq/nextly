@@ -20,6 +20,7 @@ import {
   bootSignIn,
   call,
   CLIENT_ID,
+  codeOf,
   connected,
   endInstall,
   exchange,
@@ -305,12 +306,33 @@ describe.each(getConfiguredTestDialects())(
       expect(await standing(install, own.accessToken)).toBe("stands");
     });
 
-    it("whose account went while it was being made is refused, never taken for the only one", async () => {
-      const install = await bootSignIn(dialect);
-      await expect(
-        connectionRecorder.othersOf(routeOf(install), "gone")
-      ).rejects.toMatchObject({ code: "INTERNAL_ERROR" });
-    });
+    it.each(["ended", "discard"] as const)(
+      "gives the app no code for a connection no longer on record as standing: %s while its pass was made",
+      async over => {
+        const install = await bootSignIn(dialect);
+        const { auth } = install.ctx;
+        let code = "";
+        auth.aiAppPasses = {
+          ...install.passes,
+          beginConsent: async (request, input) => {
+            // Whoever ends it now finds no pass to end.
+            await install.passes.end({ connectionId: input.connectionId });
+            await connectionRecorder[over](
+              routeOf(install),
+              input.connectionId
+            );
+            const consent = await install.passes.beginConsent(request, input);
+            if (consent.ok) code = consent.grantCode;
+            return consent;
+          },
+        };
+        const answer = await allow(install, await begin(install));
+        expect(answer.status).toBe(410);
+        expect(codeOf(answer)).toBe("MCP_SIGN_IN_EXPIRED");
+        expect(code).not.toBe("");
+        expect((await exchange(install, code)).status).toBe(400);
+      }
+    );
 
     it("ends with an app removed by hand, for everyone who connected it", async () => {
       const install = await bootSignIn(dialect);

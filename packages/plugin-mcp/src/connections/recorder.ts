@@ -10,7 +10,7 @@
  *
  * @module connections/recorder
  */
-import { NextlyError, type PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { eq, gt, isNull, or } from "@nextlyhq/plugin-sdk/db";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
@@ -62,12 +62,8 @@ export const connectionRecorder: ConnectionRecorder = {
       .select(connections)
       .where(eq(table.connectionId, connectionId))
       .first();
-    // Gone with the person's account, deleted since it was recorded.
-    if (own === null) {
-      throw NextlyError.internal({
-        logContext: { reason: "mcp-connection-record-gone", connectionId },
-      });
-    }
+    // Ended since it was recorded, or gone with the person's account.
+    if (own === null || own.endedAt !== null) return null;
     const all = await standing(
       ctx,
       eq(table.userId, own.userId),

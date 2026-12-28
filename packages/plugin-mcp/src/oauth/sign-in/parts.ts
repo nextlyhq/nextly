@@ -56,11 +56,16 @@ export interface ConnectionRecorder {
    * The same person's other connections to the same app that still stand, by
    * the one order all of them were recorded in, whoever asks: the ids of those
    * recorded before `connectionId`, and whether any was recorded after it.
+   * Null when `connectionId` no longer stands itself: whoever ended it may
+   * have come before its pass was made, and so ended no pass.
    */
   othersOf(
     ctx: PluginRouteContext,
     connectionId: string
-  ): Promise<{ readonly earlier: readonly string[]; readonly later: boolean }>;
+  ): Promise<{
+    readonly earlier: readonly string[];
+    readonly later: boolean;
+  } | null>;
   /**
    * Note that the app has its tokens, which end at `endsAt` whatever their
    * use. Told each time it gets some; the first time is the one kept.
