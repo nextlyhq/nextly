@@ -93,6 +93,26 @@ function refuseUnusablePermissions(plugin: PluginDefinition): void {
   }
 }
 
+/** Whether `declared` is a `forbidsFraming` that says what it does: `true`, or left out. */
+const saysWhatItDoes = (declared: unknown): boolean =>
+  declared === undefined || declared === true;
+
+/** The first page of `admin` whose `forbidsFraming` nothing would keep, and why. */
+function unkeptFramingPromise(
+  admin: NonNullable<PluginDefinition["contributes"]>["admin"]
+): string | undefined {
+  const page = admin?.pages?.find(
+    ({ forbidsFraming }) => !saysWhatItDoes(forbidsFraming)
+  );
+  if (page !== undefined) {
+    return `an admin page ("${page.path}") whose forbidsFraming is not \`true\`: set it to \`true\`, or leave it out`;
+  }
+  const hosted = admin?.settingsPages?.find(each => "forbidsFraming" in each);
+  return hosted === undefined
+    ? undefined
+    : `a settings page ("${hosted.path}") whose forbidsFraming can't be kept there: declare the page under \`contributes.admin.pages\``;
+}
+
 /**
  * Refuses `forbidsFraming` where nothing would keep it: on a page hosted in
  * Settings, whose address the headers against framing are not sent for, and as
@@ -100,31 +120,13 @@ function refuseUnusablePermissions(plugin: PluginDefinition): void {
  * page would open and look right, and its author would believe it covered.
  */
 function refuseUnkeptFramingPromise(plugin: PluginDefinition): void {
-  const admin = plugin.contributes?.admin;
-  const refuse = (what: string, why: string) => {
-    throw resolutionError(
-      "admin-page-framing-unkept",
-      `Plugin "${plugin.name}" has ${what} whose forbidsFraming ${why}.`,
-      { plugin: plugin.name }
-    );
-  };
-  for (const page of admin?.pages ?? []) {
-    const declared: unknown = page.forbidsFraming;
-    if (declared !== undefined && declared !== true) {
-      refuse(
-        `an admin page ("${page.path}")`,
-        "is not `true`: set it to `true`, or leave it out"
-      );
-    }
-  }
-  for (const page of admin?.settingsPages ?? []) {
-    if ("forbidsFraming" in page) {
-      refuse(
-        `a settings page ("${page.path}")`,
-        "can't be kept there: declare the page under `contributes.admin.pages`"
-      );
-    }
-  }
+  const unkept = unkeptFramingPromise(plugin.contributes?.admin);
+  if (unkept === undefined) return;
+  throw resolutionError(
+    "admin-page-framing-unkept",
+    `Plugin "${plugin.name}" has ${unkept}.`,
+    { plugin: plugin.name }
+  );
 }
 
 export function validatePluginMenus(plugins: PluginDefinition[]): void {
