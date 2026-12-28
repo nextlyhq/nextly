@@ -9,6 +9,7 @@
  */
 
 import { withCurrentPrincipal } from "../auth/principal-scope";
+import { noticeHookRefusedBesideKey } from "../auth/refused-beside-key-log";
 import { NextlyError } from "../errors/nextly-error";
 import { consoleLogger } from "../shared/types";
 
@@ -1016,6 +1017,7 @@ export class HookRegistry {
           data = result;
         }
       } catch (error: unknown) {
+        noticeHookRefusedBesideKey(error, hookType, context.collection);
         const normalized = normalizeHookError(
           error,
           hookType,
@@ -1157,6 +1159,11 @@ export class HookRegistry {
           args = result;
         }
       } catch (error: unknown) {
+        noticeHookRefusedBesideKey(
+          error,
+          "beforeOperation",
+          context.collection
+        );
         throw normalizeHookError(error, "beforeOperation", context.collection);
       }
     }
