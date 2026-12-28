@@ -51,7 +51,7 @@ const LOOPBACK_HOSTNAMES: ReadonlySet<string> = new Set([
  * alone does so, and the port rule and the registrable domain read the host
  * as written.
  */
-function isThisComputer(hostname: string): boolean {
+export function isThisComputer(hostname: string): boolean {
   const host = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
   return (
     host === "localhost" ||
