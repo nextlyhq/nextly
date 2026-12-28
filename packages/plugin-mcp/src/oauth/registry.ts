@@ -443,7 +443,9 @@ async function keepDocument(
     const changed = await db
       .update(apps, row.values)
       .where(allOf(eq(table.id, keptId), isNull(table.removedAt)));
-    return changed > 0 ? keptId : null;
+    if (changed > 0) return keptId;
+    // Removed meanwhile, whose key is held and is refused below; or forgotten
+    // as unused (`document-rows.ts`), and then met again now.
   }
   try {
     const inserted = await db.insertReturning(apps, {

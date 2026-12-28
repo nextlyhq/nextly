@@ -10,8 +10,8 @@
  *
  * @module connections/recorder
  */
-import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
-import { eq, gt, isNull, or } from "@nextlyhq/plugin-sdk/db";
+import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import { eq, gt, inArray, isNull, or } from "@nextlyhq/plugin-sdk/db";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
 import type { ConnectionRecorder } from "../oauth/sign-in/parts";
@@ -33,6 +33,41 @@ function standing(ctx: PluginRouteContext, ...which: Condition[]) {
       )
     )
     .all();
+}
+
+/** No connection outlasts this, as core ends each 90 days after its consent. */
+const LONGEST_MS = 90 * 24 * 60 * 60_000;
+
+/**
+ * Which of the apps with these client keys have a connection that may still
+ * stand at `now`. One never noted as picked up may have been, so it counts
+ * for as long as any connection can last.
+ */
+export async function clientsInUse(
+  db: PluginContext["db"],
+  clientKeys: readonly string[],
+  now: Date
+): Promise<ReadonlySet<string>> {
+  if (clientKeys.length === 0) return new Set();
+  const table = db.table(connections);
+  const lasting = or(
+    gt(table.endsAt, now),
+    allOf(
+      isNull(table.endsAt),
+      gt(table.createdAt, new Date(now.getTime() - LONGEST_MS))
+    )
+  );
+  const rows = await db
+    .select(connections)
+    .where(
+      allOf(
+        inArray(table.clientKey, [...clientKeys]),
+        isNull(table.endedAt),
+        ...(lasting === undefined ? [] : [lasting])
+      )
+    )
+    .all();
+  return new Set(rows.map(row => row.clientKey));
 }
 
 /** Keeps the record of connections in the plugin's own table. */

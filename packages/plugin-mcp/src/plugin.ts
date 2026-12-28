@@ -32,11 +32,13 @@
 import {
   definePlugin,
   routePathIsLiteral,
+  type PluginContext,
   type PluginDefinition,
 } from "@nextlyhq/plugin-sdk";
 
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
+import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
 import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
 import { SIGN_IN_AUDIT } from "./oauth/sign-in/audit";
@@ -199,8 +201,13 @@ function signInOf(
   parts: SignInParts,
   allowedHosts: readonly string[],
   doorPath: string
-): { additions: SignInAdditions; serving: SignInServing } {
+): {
+  additions: SignInAdditions;
+  serving: SignInServing;
+  started: () => PluginContext | null;
+} {
   let address: SignInAddress | null = null;
+  let started: PluginContext | null = null;
   return {
     additions: {
       // Asked only where sign-in is served: a site must list a plugin that
@@ -208,9 +215,11 @@ function signInOf(
       capabilities: { auth: { aiAppPasses: true } },
       init: ctx => {
         address = signInAddress(passesOf(ctx).registerAudience(doorPath));
+        started = ctx;
       },
     },
     serving: { parts, allowedHosts, address: () => address },
+    started: () => started,
   };
 }
 
@@ -310,6 +319,13 @@ export function buildMcpPlugin(
                   ]),
             ],
             schema: mcpSchema,
+            // Only sign-in meets apps that publish their own details.
+            ...(signIn === null
+              ? {}
+              : {
+                  jobs: [forgetJob(signIn.started)],
+                  schedules: [FORGET_SCHEDULE],
+                }),
             // What a client metadata document fetch, and a token request,
             // reserve on.
             limits:
