@@ -1,0 +1,94 @@
+/**
+ * The commands a project's own collections and Singles add to the program (`nextly posts list`),
+ * read from its configuration for a run whose words no command of the program has.
+ *
+ * The entry point loads this inside a project alone, for such a word (`projectWordsTyped`), once
+ * the run's environment files are read. The configuration is loaded as every command loads it, so
+ * a collection added, renamed or removed there has its commands, or none, on the next run; it
+ * opens no database, and nothing is printed for a project that loads.
+ *
+ * @module cli/project-commands
+ * @experimental
+ */
+import { resolve } from "node:path";
+
+import type { Command } from "commander";
+
+import type { ContentView } from "../operations/core/content/views";
+import {
+  loadProjectConfig,
+  projectOperations,
+} from "../operations/core/discover/catalogue";
+
+import { wordsNameSite } from "./door-client/target";
+import { readFurtherEnvironment } from "./environment";
+import { reportCliError } from "./errors/report";
+import { projectOutsideRun } from "./project-folder";
+
+/** Said after a configuration that can't be loaded, before the word is refused as unknown. */
+const CORE_ALONE =
+  "The commands of the project's collections and Singles are made from its configuration, so this run knows only core's.\n";
+
+/**
+ * The views of the project in `folder`, loaded there: where `--cwd` names another folder than the
+ * run's own, in that folder and with what its environment files add, as project work is.
+ */
+async function viewsIn(
+  folder: string,
+  configPath: string | undefined
+): Promise<readonly ContentView[]> {
+  const startedIn = process.cwd();
+  const elsewhere = projectOutsideRun(folder) !== undefined;
+  if (elsewhere) {
+    readFurtherEnvironment(folder);
+    process.chdir(folder);
+  }
+  try {
+    const project = await loadProjectConfig(folder, configPath, {
+      builderDefinitions: "refuse",
+    });
+    return project === undefined
+      ? []
+      : (await projectOperations(project)).views;
+  } finally {
+    if (elsewhere) process.chdir(startedIn);
+  }
+}
+
+/**
+ * The commands to add to `program` for a run of `words` (those typed after `nextly`), whose
+ * `typed` ones lead to no command it has: every collection's and Single's own, so the run reaches
+ * the one typed, or is refused with the nearest names, the project's among them.
+ *
+ * None where the configuration can't be loaded: why is printed as any command prints it, and the
+ * word is then refused as unknown. None either where the run asks for a saved site and `typed`
+ * names nothing here: the names a refusal suggests would be this project's, which that site may
+ * keep from the person asking.
+ */
+export async function projectViews(
+  program: Command,
+  typed: readonly string[],
+  words: readonly string[]
+): Promise<readonly ContentView[]> {
+  const globals = program.opts<{
+    config?: string;
+    cwd: string;
+    verbose?: boolean;
+    color?: boolean;
+  }>();
+  let views: readonly ContentView[];
+  try {
+    views = await viewsIn(resolve(globals.cwd), globals.config);
+  } catch (error) {
+    reportCliError(error, {
+      verbose: globals.verbose === true,
+      noColor: globals.color === false,
+    });
+    process.stderr.write(CORE_ALONE);
+    return [];
+  }
+  const named = views.some(({ command }) =>
+    typed.every((word, at) => command[at] === word)
+  );
+  return named || !wordsNameSite(words) ? views : [];
+}

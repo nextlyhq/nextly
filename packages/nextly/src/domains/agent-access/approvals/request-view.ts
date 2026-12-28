@@ -68,8 +68,6 @@ const STATE_WORDS: Readonly<Record<ApprovalRequestState, StateWord>> = {
 /**
  * The state `request` reads as to its caller at `now`: a waiting one past its
  * hour as expired, and a running one as approved.
- *
- * @experimental
  */
 function stateWordAt(
   request: Pick<ApprovalRequestRow, "state" | "endsAt">,
