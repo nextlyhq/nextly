@@ -729,7 +729,7 @@ describe("a stored pair that holds the entry it names", () => {
       expect(
         populatedAmongStored(
           fields,
-          card({ related: [rowA, row] }),
+          card({ related: [row] }),
           card({ related: [pair("pages", storedA)] })
         )
       ).toBe(false);
@@ -749,29 +749,54 @@ describe("a stored pair that holds the entry it names", () => {
     ).toEqual(card({ target: rowA, related: [rowA] }));
   });
 
-  it("puts a placeholder where the read gave no row, written back as the pair with its id", () => {
+  it("puts a placeholder where the read gave no row for one link, written back as the pair with its id", () => {
     const merged = withStoredReferences(
       fields,
-      card({ target: null, related: [rowA] }),
-      card({
-        target: pair("notes", { id: "n", title: "Hidden" }),
-        related: [
-          pair("notes", { id: "a", title: "Hidden" }),
-          pair("pages", storedA),
-        ],
-      })
+      card({ target: null }),
+      card({ target: pair("notes", { id: "n" }) })
     );
-    expect(merged).toEqual(
-      card({
-        target: pairPlaceholder("notes", "n"),
-        related: [pairPlaceholder("notes", "a"), rowA],
-      })
-    );
+    expect(merged).toEqual(card({ target: pairPlaceholder("notes", "n") }));
     expect(withoutPlaceholders(fields, merged)).toEqual(
-      card({
-        target: pair("notes", "n"),
-        related: [pair("notes", "a"), rowA],
-      })
+      card({ target: pair("notes", "n") })
+    );
+  });
+
+  it("keeps a list's entries in stored order where the read gave no row for them", () => {
+    const storedC = pair("notes", { id: "a" });
+    const related = [storedC, pair("pages", storedA), pair("notes", "n")];
+    for (const [given, held] of [
+      [[], pair("pages", storedA)],
+      [[rowA], rowA],
+    ]) {
+      expect(
+        withStoredReferences(
+          fields,
+          card({ related: given }),
+          card({ related })
+        )
+      ).toEqual(
+        card({ related: [storedC, held, pairPlaceholder("notes", "n")] })
+      );
+    }
+  });
+
+  it("shows an entry a list stores more than once each time, whichever way it is stored", () => {
+    const byId = pair("pages", "a");
+    const held = pair("pages", storedA);
+    const merged = (given: unknown[], related: unknown[]) =>
+      withStoredReferences(fields, card({ related: given }), card({ related }));
+    for (const related of [
+      [held, byId],
+      [byId, held],
+      [held, byId, byId],
+      [byId, byId],
+    ]) {
+      expect(merged([rowA], related)).toEqual(
+        card({ related: related.map(() => rowA) })
+      );
+    }
+    expect(merged([], [held, byId])).toEqual(
+      card({ related: [held, pairPlaceholder("pages", "a")] })
     );
   });
 

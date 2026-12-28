@@ -105,9 +105,21 @@ function populatedRowKey(value: unknown): string | undefined {
   return idOf(value.id);
 }
 
+/** Whether a stored link is a pair that holds the entry it names, not its id. */
+function holdsEntry(stored: unknown): boolean {
+  return (
+    isRecord(stored) &&
+    typeof stored.relationTo === "string" &&
+    isRecord(stored.value)
+  );
+}
+
 /**
  * One relationship or upload value: the stored links in stored order, each
  * as its populated row where the populated read gave one, else a placeholder.
+ * In a list, a pair that holds its entry stays as it is stored where the read
+ * gave no row for it, and a link stored more often than the read gave its row
+ * takes that row again.
  */
 function mergeReference(populated: unknown, stored: unknown): unknown {
   if (Array.isArray(stored)) {
@@ -120,10 +132,14 @@ function mergeReference(populated: unknown, stored: unknown): unknown {
       if (queue) queue.push(item);
       else rows.set(key, [item]);
     }
+    const taken = new Map<string, unknown>();
     return stored.map(item => {
       const link = storedLinkOf(item);
       if (!link) return item;
-      return rows.get(link.key)?.shift() ?? link.placeholder;
+      const row = rows.get(link.key)?.shift() ?? taken.get(link.key);
+      if (row === undefined) return holdsEntry(item) ? item : link.placeholder;
+      taken.set(link.key, row);
+      return row;
     });
   }
   const link = storedLinkOf(stored);
