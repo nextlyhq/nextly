@@ -62,6 +62,22 @@ describe("the Activity log's cursor", () => {
     expect(openActivityCursor(cursor, BINDING)).toEqual(POSITION);
   });
 
+  // A cursor sealed under SECRET_A by this module as it stood before its
+  // sealing moved to `shared/lib/sealed-text`, kept as written: a page an
+  // admin had open across that change must still continue, so the key, the
+  // layout and the binding have to agree byte for byte.
+  it("opens a cursor sealed before its sealing was shared, as it was written", () => {
+    withSecrets(SECRET_A);
+    const written =
+      "c1.VcbPo2Ba7znb-R_y3h3175X0ctC1des9ay7c-qtdT4wiqtjv4JWtBlJOOaRhmgrrHU3pctcQIgrSvBjNGM8UTnm4-mPAFAnC_V2oNOtpVL9nW441z4fsep32YrS07ccX64hXlzhPR3uGPSNv7Z4xZ5Qbw-fD2GeuDg";
+    expect(
+      openActivityCursor(written, {
+        viewer: "user-vector:session",
+        filters: "filters-vector",
+      })
+    ).toEqual({ at: 1767225600000, record: "activity", id: "row-vector-1" });
+  });
+
   it("says nothing of the position to someone who decodes it", () => {
     withSecrets(SECRET_A);
     const cursor = sealActivityCursor(POSITION, BINDING);
