@@ -67,15 +67,22 @@ function uploadReason(request) {
   } catch {}
   return "";
 }
-// The code the route refused the file with (\`SIZE_EXCEEDED\`), if any.
-function uploadCode(request) {
+// The route's refusal of the file itself, as its entry under
+// \`data.errors\` gives it: its code (\`SIZE_EXCEEDED\`) and its own words, each
+// "" where it gives none.
+function uploadRefusal(request) {
   try {
     const error = JSON.parse(request.responseText).error;
     const listed = error && error.data && Array.isArray(error.data.errors) ? error.data.errors : [];
     const entry = listed.find(item => item && item.path === "file");
-    return entry && typeof entry.code === "string" ? entry.code : "";
+    if (entry) {
+      return {
+        code: typeof entry.code === "string" ? entry.code : "",
+        message: typeof entry.message === "string" ? entry.message : "",
+      };
+    }
   } catch {}
-  return "";
+  return { code: "", message: "" };
 }
 function uploadButton(words, label) {
   const button = document.createElement("button");
@@ -218,7 +225,11 @@ function uploadField(input) {
       // limits) stands however often it is sent; a busy or failing server,
       // or too many uploads at once, may pass.
       const passing = request.status === 429 || request.status >= 500;
-      const reason = uploadCode(request) === "SIZE_EXCEEDED" ? tooLarge : uploadReason(request);
+      // A file too large is named by the route's own words where it gives
+      // them: they hold the field's limit now, which an author may have
+      // lowered since the page was drawn, in the language its address names.
+      const refused = uploadRefusal(request);
+      const reason = refused.code === "SIZE_EXCEEDED" ? refused.message || tooLarge : uploadReason(request);
       fail(row, reason || (passing ? "The upload did not finish." : "This file was not accepted."), passing);
     });
     request.addEventListener("error", () => {

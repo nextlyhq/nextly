@@ -554,6 +554,24 @@ describe("the forms plugin as a provider", () => {
     );
   });
 
+  it("names the page's language on a file field's upload address, so a refusal there is in it too", async () => {
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [{ type: "file", name: "cv", label: "CV" }],
+      },
+    ]);
+    const described = (await forms.describe("f1", {
+      ...PUBLIC,
+      locale: "fr-CA",
+    })) as unknown as {
+      fields: { name: string; provider?: Record<string, string> }[];
+    };
+    expect(described.fields[0]?.provider?.["forms-upload"]).toBe(
+      "/admin/api/forms/contact/upload?locale=fr-CA"
+    );
+  });
+
   it("leaves a file field plain, with no script, where the site cannot keep visitors' files private", async () => {
     const { forms } = provider(
       [
