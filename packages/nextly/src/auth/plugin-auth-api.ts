@@ -42,6 +42,7 @@ import {
   mintPendingToken,
   newChallengeFlowId,
 } from "./pipeline/pending-token";
+import type { PluginAiAccess } from "./plugin-ai-access";
 import { sanitizeAdminPath } from "./redirect/sanitize-admin-path";
 import { readSession } from "./session/get-session";
 
@@ -133,6 +134,20 @@ export interface PluginAuthApi {
    * `auth.aiAppPassPlugins`; undefined for any other.
    */
   aiAppPasses?: AiAppPasses;
+  /**
+   * @experimental How the site's AI access stands now: the level in force,
+   * and whether an owner has paused every agent. Read on every call, so a
+   * change shows on the next one; do not keep the answer.
+   *
+   * It is for showing how things stand and for closing your door early. It is
+   * not the guard: while the level is `off`, core itself refuses to begin,
+   * issue, check and renew an AI-app pass, whatever a plugin does with this
+   * answer.
+   *
+   * Rejects when the setting cannot be read: treat that, and a level you do
+   * not know, as `off`. Present for the plugins `aiAppPasses` is present for.
+   */
+  aiAccess?: () => Promise<PluginAiAccess>;
 }
 
 /** Everything `completeLogin` needs, resolved lazily so services can initialise first. */
@@ -155,6 +170,11 @@ export interface CompleteLoginDeps extends IssueSessionDeps {
    * `ctx.auth.aiAppPasses` is then refused as a fault of the site.
    */
   aiAppCredentials?: () => CliCredentialService;
+  /**
+   * The site's AI access setting, read on every call, for `ctx.auth.aiAccess`
+   * and the AI-app passes. Absent where `aiAppCredentials` is.
+   */
+  aiAccess?: () => Promise<PluginAiAccess>;
 }
 
 /** Where a refused external login is sent. Generic on purpose: it names nothing. */
