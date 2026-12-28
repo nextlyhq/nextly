@@ -210,19 +210,34 @@ export function wordStyleTools(lexical: LexicalModule): WordStyleTools {
       element.classList.add(next);
       drawn.set(element, next);
     };
-    return editor.registerMutationListener(
-      lexical.TextNode,
-      mutations => {
-        editor.getEditorState().read(() => {
-          for (const [key, kind] of mutations) {
-            if (kind !== "destroyed") draw(key);
-          }
-        });
-      },
-      // Called at once for the words already there, so a passage opened with
-      // marked words draws them from the first frame.
-      { skipInitialization: false }
+    // Lexical tells a mutation listener of its own node class only, so each
+    // kind of words the editor holds is listened to: a code block's tokens
+    // are a text node class of their own, and wear a style as words do.
+    const textClasses = [...editor._nodes.values()]
+      .map(registered => registered.klass)
+      .filter(
+        klass =>
+          klass === lexical.TextNode ||
+          klass.prototype instanceof lexical.TextNode
+      );
+    const stops = textClasses.map(klass =>
+      editor.registerMutationListener(
+        klass,
+        mutations => {
+          editor.getEditorState().read(() => {
+            for (const [key, kind] of mutations) {
+              if (kind !== "destroyed") draw(key);
+            }
+          });
+        },
+        // Called at once for the words already there, so a passage opened
+        // with marked words draws them from the first frame.
+        { skipInitialization: false }
+      )
     );
+    return () => {
+      for (const stop of stops) stop();
+    };
   };
 
   return { $apply, $current, $carry, dom, register };

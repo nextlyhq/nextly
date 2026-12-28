@@ -94,6 +94,7 @@ import {
 import { readRemovedFromCodeStates } from "../../../domains/dynamic-collections/services/removed-from-code-state";
 import { publishDeclaredEntities } from "../../../domains/dynamic-collections/services/removed-from-code-writes";
 import { dispatchSingles } from "../single-dispatcher";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 /** Silent: these tests read Response shapes, not the log. */
 const logger: Logger = {
@@ -677,7 +678,11 @@ describe("dispatchSingles getSingleDocument — read access forwarding", () => {
     await asCaller(
       keyCaller("key-1", authedFields),
       () => dispatchSingles("getSingleDocument", { slug: "site" }, undefined),
-      { actorType: "apiKey", permissions: ["singles:read"] }
+      {
+        actorType: "apiKey",
+        permissions: ["singles:read"],
+        grants: grantsNamed(["singles:read"]),
+      }
     );
 
     const options = entry.get.mock.calls[0][1];
@@ -686,6 +691,7 @@ describe("dispatchSingles getSingleDocument — read access forwarding", () => {
     expect(options.authenticatedScope).toEqual({
       actorType: "apiKey",
       permissions: ["singles:read"],
+      grants: grantsNamed(["singles:read"]),
     });
   });
 });

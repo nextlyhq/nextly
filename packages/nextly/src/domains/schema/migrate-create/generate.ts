@@ -116,6 +116,7 @@ import { mergedBy } from "../migrate/history-line";
 import { compareMigrationBaseNames } from "../migrate/migration-order";
 import { storedNamesDroppedIn } from "../migrate/stored-names";
 import type { GoingWithColumn } from "../ownership/going-indexes";
+import { leftoverDropsToRecord } from "../ownership/index-drop-targets";
 import {
   nothingToWrite,
   pendingChangesOf,
@@ -2056,6 +2057,7 @@ export async function generateMigration(
       )
     ),
     deletions: judged.main,
+    leftoverUniqueDrops: leftoverUnique.dropped,
     // A junction table the caller adds is a table this file changes.
     changesNoTable:
       operations.length === 0 &&
@@ -2083,6 +2085,12 @@ export async function generateMigration(
     permissions: permissionRecord,
     fieldGroupNaming,
     goingIndexDrops,
+    leftoverUniqueDrops: leftoverDropsToRecord(
+      leftoverUnique.dropped,
+      previousSnapshot,
+      written,
+      args.dialect
+    ),
   });
 
   const writtenCompanions = companionFiles.map(({ spec, opts }) => ({
@@ -2635,6 +2643,8 @@ interface MigrationPair {
   fieldGroupNaming: FieldGroupNaming;
   /** The indexes the file drops before their column (`SnapshotFile.goingIndexDrops`). */
   goingIndexDrops?: readonly GoingIndexDrop[];
+  /** The older unique indexes the file drops (`SnapshotFile.leftoverUniqueDrops`). */
+  leftoverUniqueDrops?: Parameters<typeof prepareSnapshot>[11];
 }
 
 /**
@@ -2706,7 +2716,8 @@ async function writeMigrationPair(
               await lineFrom(args.migrationsDir, pair.startedFrom),
               pair.fieldGroupNaming,
               pair.owners,
-              pair.goingIndexDrops
+              pair.goingIndexDrops,
+              pair.leftoverUniqueDrops
             ),
           ...(pair.companions ?? []),
         ]);

@@ -93,7 +93,7 @@ export function SubSidebarContent({
           value={pluginSearch}
           onChange={onPluginSearchChange}
         />
-        <div className="space-y-1">
+        <nav aria-label="Plugins" className="space-y-1">
           {/* Names what the panel contains: the installed-plugins overview,
               the plugin settings pages reachable only from here, and the
               directory. A plugin's own items and collections are listed in
@@ -128,7 +128,7 @@ export function SubSidebarContent({
               </SidebarMenuItem>
             )}
           </SidebarMenu>
-        </div>
+        </nav>
       </div>
     );
   }
@@ -193,7 +193,7 @@ export function SubSidebarContent({
     const groups = visibleSettingsNav(navAccess, settingsNav);
 
     return (
-      <div className="space-y-8 px-4 py-6">
+      <nav aria-label="Settings" className="space-y-8 px-4 py-6">
         {groups.map(group => (
           <div key={group.id} className="space-y-1">
             {group.items.length > 0 && (
@@ -243,7 +243,7 @@ export function SubSidebarContent({
         {/* Plugin menu items placed in Settings, in a list of their own;
             those placed in Users are drawn inside its group above. */}
         <PluginMenuItems isActive={isActive} section="settings" asMenu />
-      </div>
+      </nav>
     );
   }
 

@@ -57,7 +57,9 @@ test("Settings: Site, People, Developers, with Email under Site and no Email in 
   ).toHaveCount(0);
   await expect(rail(page).getByRole("link", { name: "Email" })).toHaveCount(0);
 
-  await subSidebar(page).getByRole("link", { name: "Email" }).click();
+  await subSidebar(page)
+    .getByRole("link", { name: "Email", exact: true })
+    .click();
   await expect(page).toHaveURL(/\/admin\/settings\/email/);
 });
 

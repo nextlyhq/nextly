@@ -20,11 +20,11 @@ import {
   readableHistoryLocales,
   redactSnapshotForUser,
   type RedactionSchema,
+  stripVersionPasswords,
 } from "../../../../api/versions-access";
 import { NextlyError } from "../../../../errors/nextly-error";
 import type { WhereFilter } from "../../../collections/query/query-operators";
 import type { UserContext } from "../../../singles/types";
-import { stripPasswordsThroughComponents } from "../../../versions/tag-component-types";
 import type { OutgoingFilter } from "../../secrets/outgoing-filter";
 
 import {
@@ -387,29 +387,11 @@ function once<T>(
 }
 
 /**
- * A snapshot without what the current schema marks a password, in place: the
- * first step of the versions API's redaction (`redactSnapshotForUser`), by the
- * same walk. Capture leaves passwords out, but a snapshot taken before a field
- * became a password still holds that field's value as it was then.
- */
-function withoutStoredPasswords(
-  snapshot: unknown,
-  schema: RedactionSchema
-): void {
-  if (typeof snapshot !== "object" || snapshot === null) return;
-  if (schema.fields.length > 0) {
-    stripPasswordsThroughComponents(
-      snapshot,
-      schema.fields,
-      schema.componentFields
-    );
-  }
-}
-
-/**
  * The judging of stored snapshots for who the archive reads as. A trusted
  * reader may read every language and field, so each snapshot goes, but never
- * with a password in it. For a person, the languages they may read each
+ * with a password in it (`stripVersionPasswords`): capture leaves them out, but a
+ * snapshot taken before a field became a password still holds that field's value
+ * as it was then. For a person, the languages they may read each
  * document in (`readableHistoryLocales`), then the versions API's redaction,
  * which strips passwords and the fields the person may not read, each judged
  * in the snapshot's language. The current schema is read once per collection
@@ -422,8 +404,10 @@ export function snapshotRedaction(readAs: ReadAs): SnapshotRedaction {
       currentRedactionSchema(scopeKind, slug)
     );
   if (readAs.overrideAccess) {
-    return async (version, scopeKind, slug) => {
-      withoutStoredPasswords(version.snapshot, await schemaOf(scopeKind, slug));
+    return async ({ snapshot }, scopeKind, slug) => {
+      if (typeof snapshot === "object" && snapshot !== null) {
+        await stripVersionPasswords(snapshot, await schemaOf(scopeKind, slug));
+      }
       return true;
     };
   }

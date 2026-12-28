@@ -9,9 +9,10 @@
  *   a provider re-addressed emails again; the same change seen again (the
  *   provider taken out, then put back at the same address) is a duplicate,
  *   with no email.
+ * - Where core could not queue the emails, a later start sends them, once.
  * - On a local or staging start, and on production while the site is held
- *   (a copy started under another project), nothing is sent, where the same
- *   site on the live deploy just sent: the skips are the environment's.
+ *   (a copy started under another project), or building, nothing is compared,
+ *   recorded or sent, and production's own next start still tells the owner.
  *
  * What is watched is core's answer to each call, read by wrapping the
  * context's `notify` around core's own, and the emails the provider got.
@@ -58,6 +59,7 @@ const ENVIRONMENT = [
   "VERCEL_ENV",
   "VERCEL_TARGET_ENV",
   "VERCEL_PROJECT_ID",
+  "NEXT_PHASE",
 ] as const;
 type Environment = Partial<Record<(typeof ENVIRONMENT)[number], string>>;
 
@@ -147,6 +149,7 @@ let site: TestNextly | undefined;
 afterEach(async () => {
   await site?.destroy();
   site = undefined;
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   started = undefined;
   if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
@@ -166,13 +169,13 @@ async function changeRows(t: TestNextly): Promise<number> {
  * Start the site on its database file with `providers` under `environment`,
  * and wait for the start's comparison to finish: until `answers` has
  * `expectAnswers` answers, or, where none is expected, until the change's
- * row is written.
+ * row is written. With "nothing", neither may come.
  */
 async function start(
   url: string,
   providers: AIProviderOptions[],
   environment: Environment,
-  expectAnswers: number
+  expectAnswers: number | "nothing"
 ): Promise<SuperAdminEmailResult[]> {
   await site?.destroy();
   site = undefined;
@@ -192,7 +195,11 @@ async function start(
     seedPublic: true,
   });
   const t = site;
-  if (expectAnswers > 0) {
+  if (expectAnswers === "nothing") {
+    // Given time for a comparison that must not be made.
+    await new Promise(resolve => setTimeout(resolve, 1_500));
+    expect(await changeRows(t)).toBe(rowsBefore);
+  } else if (expectAnswers > 0) {
     await vi.waitFor(() => expect(answers).toHaveLength(expectAnswers), {
       timeout: 20_000,
     });
@@ -203,6 +210,17 @@ async function start(
     );
   }
   return answers;
+}
+
+/** Runs `statements` on the site's database file, on a connection of its own. */
+async function onDatabase(url: string, ...statements: string[]): Promise<void> {
+  const adapter = createSqliteAdapter({ url });
+  await adapter.connect();
+  try {
+    for (const statement of statements) await adapter.executeQuery(statement);
+  } finally {
+    await adapter.disconnect();
+  }
 }
 
 /**
@@ -272,6 +290,67 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
   "the owners' email when the config's AI providers change, on a real start",
   () => {
     it(
+      "emails the owner at a later start, once, where a start ended before its email was queued",
+      async () => {
+        const url = await newSite();
+        // Core counts the email and holds its key, then its transaction fails,
+        // and neither the count nor the key can be given back: what a process
+        // that ended there leaves behind. Holding a key writes a row of its
+        // own and then its value, so only a row that has one is kept as it is.
+        // The store's own counter ("capacity:") is left out: every hold
+        // writes it, so refusing that would refuse the hold itself.
+        await onDatabase(
+          url,
+          "CREATE TRIGGER no_rows BEFORE INSERT ON activity_log BEGIN SELECT RAISE(ABORT, 'down'); END",
+          "CREATE TRIGGER no_change BEFORE UPDATE ON nextly_limit_store WHEN OLD.value IS NOT NULL AND OLD.id NOT LIKE 'capacity:%' BEGIN SELECT RAISE(ABORT, 'down'); END",
+          "CREATE TRIGGER no_removal BEFORE DELETE ON nextly_limit_store BEGIN SELECT RAISE(ABORT, 'down'); END"
+        );
+        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
+          { status: "unavailable" },
+        ]);
+        await onDatabase(
+          url,
+          "DROP TRIGGER no_rows",
+          "DROP TRIGGER no_change",
+          "DROP TRIGGER no_removal"
+        );
+
+        // The key is still held, with nothing sent under it: owed, not told.
+        const began = Date.now();
+        vi.useFakeTimers({ toFake: ["Date"], now: began + 2 * 60_000 });
+        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
+          { status: "unavailable" },
+        ]);
+        expect(sent).toEqual([]);
+
+        // Fifteen minutes on, a later start with the same providers sends it.
+        // The limits are timed by the database's own clock, so what they hold
+        // is made that much older rather than removed: the key's 10 minutes
+        // are over, and the day's count of the unfinished send still stands.
+        await onDatabase(
+          url,
+          "UPDATE nextly_limit_store SET expires_at = expires_at - 900000 WHERE id NOT LIKE 'capacity:%'"
+        );
+        vi.setSystemTime(began + 15 * 60_000);
+        expect(await start(url, [OPENAI, MISTRAL], LIVE, 1)).toEqual([
+          { status: "queued", recipients: 1 },
+        ]);
+        await vi.waitFor(() => expect(sent).toHaveLength(1));
+        expect(recipients()).toEqual([OWNER]);
+        expect(sent[0].text).toContain("Added: mistral (mistral)");
+
+        // Settled: the next change is told on its own, once.
+        expect(await start(url, [OPENAI, MISTRAL, GOOGLE], LIVE, 1)).toEqual([
+          { status: "queued", recipients: 1 },
+        ]);
+        await vi.waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].text).toContain("Added: google (google)");
+        expect(sent[1].text).not.toContain("mistral");
+      },
+      SLOW
+    );
+
+    it(
       "emails the owner once for a provider added or re-addressed on production, and a repeat of a change is a duplicate",
       async () => {
         const url = await newSite();
@@ -319,16 +398,19 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
     );
 
     it.each([
-      ["a local start", { NEXTLY_ENV: "local" }, "not-production"],
-      ["a staging start", { NEXTLY_ENV: "staging" }, "not-production"],
+      ["a local start", { NEXTLY_ENV: "local" }],
+      ["a staging start", { NEXTLY_ENV: "staging" }],
       [
         "a held start: a copy started as production under another project",
         { ...LIVE, VERCEL_PROJECT_ID: "prj_copy" },
-        "held",
+      ],
+      [
+        "a production build, before what it builds is live",
+        { ...LIVE, NEXT_PHASE: "phase-production-build" },
       ],
     ] as const)(
-      "sends nothing on %s, where production just sent",
-      async (_name, environment, reason) => {
+      "compares, records and sends nothing on %s, and production's next start tells the owner",
+      async (_name, environment) => {
         const url = await newSite();
         // The control: the same site on the live deploy sends for a change,
         // so the skip below is the environment's.
@@ -337,12 +419,18 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
         ]);
         await vi.waitFor(() => expect(sent).toHaveLength(1));
 
+        // Nothing asked of core, and no change recorded or taken as seen.
         expect(
-          await start(url, [OPENAI, MISTRAL, GOOGLE], environment, 1)
-        ).toEqual([{ status: "skipped", reason }]);
-        // Given time to arrive, nothing more did.
-        await new Promise(resolve => setTimeout(resolve, 500));
+          await start(url, [OPENAI, MISTRAL, GOOGLE], environment, "nothing")
+        ).toEqual([]);
         expect(sent).toHaveLength(1);
+
+        // So production's own start, with the same providers, still tells.
+        expect(await start(url, [OPENAI, MISTRAL, GOOGLE], LIVE, 1)).toEqual([
+          { status: "queued", recipients: 1 },
+        ]);
+        await vi.waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent[1].text).toContain("Added: google (google)");
       },
       SLOW
     );

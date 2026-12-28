@@ -1,5 +1,72 @@
 # @nextlyhq/module-specifiers
 
+## 0.0.2-alpha.106.6
+
+### Patch Changes
+
+- [#6687](https://github.com/nextlyhq/nextly/pull/6687) [`79f622d`](https://github.com/nextlyhq/nextly/commit/79f622d5023cad45101811e62406c5d5b103c9a7) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A request made with an API key is judged by that key's permissions throughout: by every REST route and the command door, and in the hooks, access rules, event handlers, Direct API calls, plugin services and streamed answers it sets going. A call that isn't trusted, which is the default, and names the key's owner is made with the key: give the key the permissions your code needs. One for another person passes that caller's `actor` (`authenticatedScope` for releases and plugin services), or is trusted where your own code decides who may do this; without either it is refused with `FORBIDDEN`. One that names nobody is a signed-out visitor's. What a key changes is recorded under the key's own id.
+
+- [#6665](https://github.com/nextlyhq/nextly/pull/6665) [`b58f609`](https://github.com/nextlyhq/nextly/commit/b58f609f7624c4ef7ea94776332aa88699d3e231) Thanks [@muzzamil-rx](https://github.com/muzzamil-rx)! - A file too large for its form field is now refused with the limit the field holds when the file is sent, not the one the page was drawn with: when an author lowers a field's limit while a visitor has the form open, the visitor reads the new limit, in the page's language. The limit is also rounded down, so the message never names more than the field takes: a 5,000,000-byte limit reads "up to 4.7 MB", not "4.8 MB".
+
+- [#6625](https://github.com/nextlyhq/nextly/pull/6625) [`706b14a`](https://github.com/nextlyhq/nextly/commit/706b14a3b1c26a985467d8538633b40ecaab0dbc) Thanks [@muzzamil-rx](https://github.com/muzzamil-rx)! - A form's file field now names its limit when it refuses a file that is too large: "This file is too large. Please choose one up to 4 MB." The page says it before the file is sent, and the server says the same words when it refuses one, both from the field's own limit. The sentence follows the page's language (English, Spanish, French, German, Portuguese, Italian and Dutch), and a site or an author can change it on the Visitor words screen, using `{size}` for the limit. The upload route answers in the language `?locale=` names.
+
+- [#6624](https://github.com/nextlyhq/nextly/pull/6624) [`ca0eb43`](https://github.com/nextlyhq/nextly/commit/ca0eb43115b4e092600e4e69ebb5bf942b774a80) Thanks [@muzzamil-rx](https://github.com/muzzamil-rx)! - Word styles and Site text, four fixes. A word style on code inside a code block now shows while the code is being edited, not only on the published page. A site's stored word styles or Site text stuffed with unknown parts, or with a very long list of problems, are now refused with a short report, and a long report no longer overflows the call stack when the site's styles are checked. For word styles, the first few unknown parts are named and the rest counted, and the whole list stops at 100 issues with a count of the rest. For Site text, the first few unknown rows, and the first few unknown parts of each row, are named and the rest counted, and the report stops at 50 issues with a count of the rest, though every refused row is still named. The full text editor offers the Word style button only where its editor can set one. While the full editor's word-style list is open, the list is held to a fifth of the screen and the page to the room left, so on a short screen Done and Cancel stay on screen even with a long passage. The page and the list scroll past that.
+
+## 0.0.2-alpha.106.5
+
+### Patch Changes
+
+- [#6653](https://github.com/nextlyhq/nextly/pull/6653) [`3b4e0a6`](https://github.com/nextlyhq/nextly/commit/3b4e0a68b5fe5e6a7c1d20ec705e0c9cf6128b96) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A migration that takes `unique` off a field now drops an older unique index (one Nextly did not name, such as `posts_code_key`) only where it is the index the file was written for. `nextly migrate` looks the name up before the first migration file runs. It refuses the run, before any migration file, where that name is on another column or table, covers more than the column, is not unique, is a `CHECK` on PostgreSQL, or where a foreign key needs the index. Files already written and not yet run are checked too. The file, `nextly migrate --dry-run` and `nextly migrate` each name the index, its table and column, and say that values in that column will no longer have to be unique.
+
+- [#6660](https://github.com/nextlyhq/nextly/pull/6660) [`9ec6d74`](https://github.com/nextlyhq/nextly/commit/9ec6d74a5b0eec6de31ede91d92b20f4adaf781a) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An API key is judged on the permissions it holds, by action and resource, as a person is. A key passes with a permission whose slug was changed, as a person with that role does. Where code asks for a permission by its slug, a key is answered as a person is: by the action and resource that slug names. A plugin route that asks for a permission whose action has a hyphen asks it with `ctx.caller.can(action, resource)`.
+
+  A read-only key holds the permissions that read, by their action. A key scope written by hand needs the key's `grants`: pass the `actor` that `nextly.access.checkApiKey` returns, or a plugin route's `ctx.authenticatedScope`.
+
+- [#6654](https://github.com/nextlyhq/nextly/pull/6654) [`25b192f`](https://github.com/nextlyhq/nextly/commit/25b192f14bd14a62604c28e68689e361f33ab303) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Four faults in the admin are fixed. The translation page no longer calls a text inside a repeater,
+  group or component out of date when the language has never been given that text. A link that names
+  the language to translate from as well as the one to write now keeps it. Adding documents to a
+  release works again on sites with the Page Builder: it lists every collection and Single that can be
+  read, names one it couldn't load, and leaves out one the site no longer serves. The Settings and
+  Plugins side panels are navigation landmarks with a name, so a screen reader can jump to them as it
+  can to the other panels.
+
+- [#6650](https://github.com/nextlyhq/nextly/pull/6650) [`eceac0b`](https://github.com/nextlyhq/nextly/commit/eceac0b02eca959319596fd965f85539c0ba0b47) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Posts drawn by a page-builder template, and any entry's page whose route reads relationships as ids, now serve their full structured data and article tags: the author, tags and category are named from their own entries, where a visitor may read them and the field that links to them, and a renamed author refreshes the pages that name them. An entry whose name visitors may not read is not named, there or in an RSS feed. Where visitors cannot read the author or that field, the SEO problem list and the server log say so.
+
+- [#6655](https://github.com/nextlyhq/nextly/pull/6655) [`d96b588`](https://github.com/nextlyhq/nextly/commit/d96b588479803510125827793b78fb25305cd8f9) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Where no workflow is attached, unpublishing an entry or a Single with a request that sends the status alone, as **Unpublish** does, takes it offline and leaves the changes that were waiting on it whole, in every language. The editor shows them, later saves are added to them, and publishing the page puts them live, the text of rows they added included. Publishing one language alone can leave out the text of a row the change added. To publish that too, choose **Publish other languages…** in the page's languages menu and tick the language and **Shared fields**, which changes the shared fields in every language.
+
+  To take a document offline and change it, unpublish first, then save. A save that sends other values together with `status: "draft"` can lose part of the waiting change, or leave the values it sent hidden behind it.
+  - A waiting change never stops such an unpublish, whatever it holds and whichever language it waits in. That holds for the editor, the API, bulk actions, releases and `locale: "*"`.
+  - Publishing a whole page with a release, or with `locale: "*"`, while a change waits in another language is refused. That is also so after the language was unpublished: publish or discard its change first. The release's check names the language (`detail.locales`). A request for every language answers "The resource has changed since you last loaded it. Please refresh and try again."
+  - **Discard draft** on a page that isn't published says that the page goes back to what was saved without the change.
+  - For code: a save to such a page goes into the waiting change, so a read needs `draft: true` to see it. A publish made inside a transaction, or with the server's `updateEntries`, leaves the change waiting and puts the last live values live. Publish with `nextly.update` to include it.
+  - Where a workflow is attached, publish or discard a waiting change before you unpublish an entry. The unpublish saves its waiting texts into the entry, a changed number goes on waiting, and text in a row or group that only the change had isn't kept. A Single's change stays waiting whole. A waiting change can still stop an entry or a Single from going offline.
+
+## 0.0.2-alpha.106.4
+
+### Patch Changes
+
+- [#6651](https://github.com/nextlyhq/nextly/pull/6651) [`88a1014`](https://github.com/nextlyhq/nextly/commit/88a1014d3575a6b2158ff21b1224377099d7a01f) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A filter or sort is judged by the field groups it reaches. One on a group or repeater whose field groups hold a password field is refused, and so is one naming a password of a field group placed directly on the entry (`card.pin`). The same goes for a field its caller's read rules keep back. Such a request answers 400 with the code FIELD_NOT_FILTERABLE or FIELD_NOT_SORTABLE, and an update or delete by query with such a filter writes nothing. A field whose read rule needs the entry to decide counts as kept back, and a field group that isn't registered counts as holding a password. A filter naming a field the field group doesn't have answers 400 with the code FILTER_UNKNOWN_FIELD, for trusted server code too, and where a field offers several field groups, those that have the field are asked. A plugin that sends a filter or sort of its own gets the same answers.
+
+- [#6649](https://github.com/nextlyhq/nextly/pull/6649) [`b88ab07`](https://github.com/nextlyhq/nextly/commit/b88ab0772035d58d23192158ec53cd06fd382889) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Restoring a version that holds a group or a repeater without its texts leaves that field as the draft has it, on a Single and on an entry, and restores everything else the version holds. The notice after "Restore as draft" names the fields that stayed, and "Restore…" in the history panel lists them with the reason. For callers of the restore API: `droppedFields` names such a group or repeater too.
+
+- [#6644](https://github.com/nextlyhq/nextly/pull/6644) [`347f1a9`](https://github.com/nextlyhq/nextly/commit/347f1a93382a0bcaa004894f70190aba1f9071dc) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A production start of the AI plugin compares the providers in `nextly.config.ts` with those the site last recorded, on every database: a change is recorded once, and where a provider was added or its address changed, the site's owners get one email that names everything that changed since, tried again at a later start where it couldn't be handed over for sending.
+
+  For plugin authors: `ctx.notify.superAdmins` answers `unavailable`, not `skipped` as a `duplicate`, while another call with the same `dedupeKey` is still sending; ask again later with the same key.
+
+## 0.0.2-alpha.106.3
+
+### Patch Changes
+
+- [#6639](https://github.com/nextlyhq/nextly/pull/6639) [`ccf7552`](https://github.com/nextlyhq/nextly/commit/ccf755274e89d2d747c7c232bc6ba6c01e206ab5) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - A language's unpublished text in a block belongs to that block's field group.
+
+  The history says that a field can't be seen in a version, whatever the reason.
+
+- [#6601](https://github.com/nextlyhq/nextly/pull/6601) [`9cb8050`](https://github.com/nextlyhq/nextly/commit/9cb8050c7e65d414d9e4c6a6b495d8d2c350aa6c) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - An index a plugin added on an app field's column, unique or not, now goes with that column when the app removes the field after the plugin is taken out of the config: the development push, `nextly migrate:create` and `nextly migrate` name it, with its plugin, in the data-loss consent, and a Schema Builder save's review asks about the field. A file `migrate:create` writes drops such an index first where its history does not record it, only where it stands, so the file runs on SQLite and on a database without it. On SQLite, which cannot drop a column an index stands on, `nextly migrate` runs such a removal only from a file `migrate:create` wrote and nobody edited since (its snapshot's hash shows it), and refuses any other before the first file runs, naming the index and the two ways out. A removed plugin's index that also stands on another column, a key from the plugin's own table into the column, a push rename that also changes the column's type, and a push rename of a column a partial index of the plugin's names, are refused before anything runs.
+
+- [#6640](https://github.com/nextlyhq/nextly/pull/6640) [`2253d57`](https://github.com/nextlyhq/nextly/commit/2253d57d02483b7811738b98d9cdc21a573b0fa3) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - On a site with one language, saving a published entry or Single that keeps no drafts now changes it at once, whichever fields the save sets: a number, a date, a relationship or a field group saves as text does. The save needs the `update` permission, with or without `status: "published"`. Moving a draft to published still needs `publish`.
+
+  The SEO bulk editor says a page was saved by someone else only where it was, and shows any other refusal in its own words.
+
 ## 0.0.2-alpha.106.2
 
 ### Patch Changes

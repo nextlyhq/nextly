@@ -465,7 +465,7 @@ function HiddenFieldDiff({
   return (
     <FieldRow node={node} status="unchanged">
       <p className="text-xs text-muted-foreground">
-        Hidden: you don&apos;t have access to this field.
+        Hidden: you can&apos;t see this field in this version.
       </p>
     </FieldRow>
   );

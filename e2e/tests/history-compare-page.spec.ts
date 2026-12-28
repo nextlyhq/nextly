@@ -107,7 +107,9 @@ test.describe("the comparison page", () => {
     await expect(dialog.getByRole("heading", { name: /version/i })).toHaveCount(
       0
     );
-    await expect(dialog.getByText(`Version ${second}`)).toBeVisible();
+    await expect(
+      dialog.getByText(`Version ${second}`, { exact: true })
+    ).toBeVisible();
     await dialog.getByRole("button", { name: /^Restore \d+ fields?$/ }).click();
     await expect(
       page.getByRole("textbox", { name: "Summary", exact: true })
