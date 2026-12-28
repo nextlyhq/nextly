@@ -126,6 +126,38 @@ The list of files a run ends with names every table and column each file drops t
 
 It names what `nextly migrate` will ask consent for, judged the same way, and `nextly migrate` asks again on each database it runs on. A removed column that takes with it the index a plugin no longer in the config added on it alone names that index and its plugin beside the column, in both commands; the consent to delete the column covers it ([what a plugin adds to your tables](/docs/database/extending-the-schema#columns-on-a-table-you-do-not-own)). A change that turns translation on or off, or moves a field in or out of translation, drops a column or table after its values move, so it is listed and asked about too.
 
+### A field that stops being unique
+
+Taking `unique` off a field drops Nextly's own unique index. An older table can hold the column
+unique under a second index Nextly did not name, such as `posts_code_key`, and the column would stay
+unique. Where `nextly migrate:create` can read a database that has one, the file drops it too, and
+says so, in the terminal and in its header:
+
+```sql
+-- Also drops the unique index posts_code_key on dc_posts (code), which Nextly did not name. Values in dc_posts.code will no longer have to be unique.
+```
+
+The index is dropped by its name, and the same name can be something else on another database. So
+before the first migration file runs, `nextly migrate` looks the name up on the database it runs on:
+
+- nothing has the name: the file runs, and drops nothing more;
+- it is a unique index, or a unique constraint, on that table and that one column: the run names it
+  and drops it. `nextly migrate --dry-run` names it too;
+- it is anything else (an index on another column or table, on several columns, on an expression or
+  only some rows, one that is not unique, or a `CHECK`), or a foreign key needs the index: the run is
+  refused with [`FOREIGN_ELEMENT_REMOVED`](/docs/cli/errors/foreign-element-removed), and no
+  migration file runs.
+
+To keep an index that must stay, give it another name on that database, or take its drop out of the
+file. `nextly migrate` runs a file edited so, leaves the index, and the column stays unique where it
+stands. `nextly migrate:check` reports any edited file as
+[`CHECKSUM_MISMATCH`](/docs/cli/errors/checksum-mismatch), so where CI runs it, prefer the rename.
+
+A file written by an earlier release is checked the same way where it is unedited and one field alone
+stops being unique in it. Where it was edited, or more than one field does, it is refused if the name
+exists on the database and the file still holds the drop as `migrate:create` wrote it. A drop someone
+rewrote by hand in such a file is not checked.
+
 ### Deleting a collection, Single or field group
 
 A migration that deletes a collection, Single or field group holds only the drops of its tables:

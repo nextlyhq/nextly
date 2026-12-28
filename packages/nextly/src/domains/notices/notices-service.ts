@@ -48,6 +48,7 @@ import type {
   TransactionContext,
 } from "@nextlyhq/adapter-drizzle/types";
 
+import { runDetachedFromRequest } from "../../auth/caller-scope";
 import { NextlyError } from "../../errors";
 import { NOTICES_TABLE } from "../../schemas/notices/table-name";
 import { canonicalJson } from "../../shared/lib/canonical-json";
@@ -428,7 +429,10 @@ export async function kindVisibleTo(
   ) {
     return false;
   }
-  return kind.visible === undefined || kind.visible(userId, recording);
+  // Asked of the person it is for, apart from the request that asks.
+  return runDetachedFromRequest(
+    () => kind.visible === undefined || kind.visible(userId, recording)
+  );
 }
 
 /** How long a check answers for here: {@link ALERT_CHECK_FRESH_MS}, or 0 in a test. */
@@ -1782,7 +1786,12 @@ export class NoticesService {
               ? [{ id: row.id, subjectId: row.subjectId, data: parsed.data }]
               : [];
           });
-        readable.set(kindKey, await kind.readable(userId, judged));
+        readable.set(
+          kindKey,
+          (await runDetachedFromRequest(() =>
+            kind.readable?.(userId, judged)
+          )) ?? new Map()
+        );
       }
       if (kind?.link === undefined) {
         links.set(kindKey, null);

@@ -3082,20 +3082,27 @@ async function assertCallerFilterReadable(
   // decisions a read makes: the collection's read gate, then the releases'.
   // A new reserved key that discloses another table needs its judgement there.
   await queryService.assertWorkflowFilterReadable(params);
+  // Passwords are judged on their own, by type.
+  await queryService.assertNoPasswordQueried(params);
+  const opts = {
+    overrideAccess: params.overrideAccess,
+    // The field rules are asked of the caller, as a read asks them.
+    caller: {
+      user: params.user as Record<string, unknown> | undefined,
+      authenticatedScope: params.authenticatedScope,
+      // A visitor's Public grants, read where the write's gate reads them.
+      visitor: queryService.fieldRuleVisitor,
+    },
+  };
   await assertFilterableFields(
     "collection",
     params.collectionName,
     params.where,
-    {
-      overrideAccess: params.overrideAccess,
-      // The field rules are asked of the caller, as a read asks them.
-      caller: {
-        user: params.user as Record<string, unknown> | undefined,
-        authenticatedScope: params.authenticatedScope,
-        // A visitor's Public grants, read where the write's gate reads them.
-        visitor: queryService.fieldRuleVisitor,
-      },
-    }
+    opts
+  );
+  await queryService.assertFieldGroupsReadable(
+    { collectionName: params.collectionName, where: params.where },
+    opts
   );
 }
 

@@ -20,8 +20,8 @@ import {
   registeredContentSnapshot,
   type ContentRegistrySnapshot,
 } from "../../services/lib/registered-content-slugs";
-import { scopeRowsAgree, slugGrants } from "../authenticated-scope";
-import { codeAccessAllows, type ReadAccessCaller } from "../code-access";
+import { scopeGrants } from "../authenticated-scope";
+import type { ReadAccessCaller } from "../code-access";
 
 import { holdsPermission, isSuperAdmin, type Actor } from "./actor";
 import { superAdminRefusedOn } from "./closed-to-super-admin-refusal";
@@ -40,18 +40,12 @@ function targetOf(
   return rbac?.getRegisteredTarget(slug) ?? { kind: "collection", slug };
 }
 
-/**
- * The key's actor: from the grant rows its caller carries, or, for a caller
- * whose slugs carry no rows, from the grants those slugs name, which is what
- * the decision would judge if it could read them.
- */
+/** The key's actor, holding the permission rows its caller carries. */
 function keyActorOf(caller: ReadAccessCaller): Actor {
   return actorForKey({
     keyId: "",
     userId: caller.userId,
-    grants: scopeRowsAgree(caller)
-      ? (caller.grants ?? [])
-      : slugGrants(caller.permissions),
+    grants: scopeGrants(caller),
     roles: caller.roles,
     superAdmin: caller.keyHoldsSuperAdmin === true,
   });
@@ -68,30 +62,11 @@ async function keyReads(
   // A key carrying its maker's super-admin authority reads every entity a
   // super-admin's session does.
   if (isSuperAdmin(actor)) return readOf(true);
-  // Judged on its own stored slugs, today as before: the grant decides, and
-  // a registered rule must answer `true`.
-  const slugAllows = caller.permissions.includes(`read-${slug}`);
   if (!rbac) {
     // Without the service no rule is read: the grant is the whole answer.
     return readOf(
-      await deviate("no-service", slugAllows, () =>
+      await deviate("no-service", holdsPermission(actor, "read", slug), () =>
         decided(actor, targetAsDeclared(target))
-      )
-    );
-  }
-  if (
-    !scopeRowsAgree(caller) ||
-    slugAllows !== holdsPermission(actor, "read", slug)
-  ) {
-    // The stored slug and the rows answer differently: a scope without rows,
-    // or a grant stored under a slug of its own.
-    const today =
-      slugAllows &&
-      (target.access === undefined ||
-        (await codeAccessAllows(target, "read", caller)));
-    return readOf(
-      await deviate("key-slug-string-match", today, () =>
-        decided(actor, target)
       )
     );
   }

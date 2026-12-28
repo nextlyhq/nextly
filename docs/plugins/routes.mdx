@@ -121,6 +121,10 @@ rule's list, so a rule checking it does not allow; check `read-posts`.
 `ctx.authenticatedScope.grants`, the permission rows the key resolved to, so
 the two can never name different sets.
 
+A key is judged on those rows, by their action and resource, as a person is on
+theirs. Hand this scope on, or one `narrowScope` made from it: a scope written
+by hand without `grants` holds nothing.
+
 ### Narrowing the scope before a sensitive call
 
 A route may give up part of its own authority for one call. Use `narrowScope`;
@@ -257,6 +261,11 @@ Single.
 Keep the plain string for a permission that cannot move — one your plugin
 declared itself, like `"export-submissions"`.
 
+The string names an action and a resource, split at its first hyphen, for a key
+and a person alike. Where your permission's own action has a hyphen, such as
+`send-test` on `campaigns`, set `checksAccess: true` and check it in the handler
+with `await ctx.caller.can("send-test", "campaigns")`.
+
 Two rules for the function:
 
 - **It must be pure and synchronous.** It runs on every request to the route,
@@ -306,6 +315,21 @@ ambient one:
 ```ts
 { as: "user", user: ctx.user ?? undefined, authenticatedScope: ctx.authenticatedScope }
 ```
+
+The same holds for every Direct API call for that user that isn't trusted, which is the
+default, for the hooks, access rules and event handlers the request sets going, for an
+answer the handler streams, and for work it leaves running after its answer. Give the key
+the permissions your code needs.
+
+A call for somebody other than `ctx.user` says who decides: pass that caller's scope
+(`authenticatedScope`, or `actor` on the Direct API). Trust the call (`as: "system"`, or
+`overrideAccess: true` on the Direct API) only where your own code decides who may do
+this. In a key's request, a call that does neither is refused with `FORBIDDEN`, in a hook
+of a trusted call too. A call that names nobody is a signed-out visitor's.
+
+To ask in the handler what the request's caller may do, use
+`ctx.caller.can("delete", "users")`, which answers for the key where a key made the
+request.
 
 A session caller carries no scope at all, and resolves exactly as it always has —
 super-admin bypass included.

@@ -14,7 +14,10 @@ import {
   type AuthenticatedScope,
   scopeGrants,
 } from "../../../auth/authenticated-scope";
-import { effectiveCallerScope } from "../../../auth/caller-scope";
+import {
+  effectiveCallerScope,
+  refusedBesideKey,
+} from "../../../auth/caller-scope";
 import { currentPrincipal } from "../../../auth/principal-scope";
 import {
   isSuperAdminOrRefuse,
@@ -29,8 +32,7 @@ import {
  * A field rule and a collection rule are written by the same person, minutes
  * apart, and a permission that reads one way in one and another way in the
  * other is a rule that silently denies. So both are handed their list by the
- * one rule-context builder, from these rows; a key whose scope carried slugs
- * alone holds those.
+ * one rule-context builder, from these rows.
  */
 export interface CallerGrants {
   permissions: readonly HeldPermission[];
@@ -97,10 +99,10 @@ export function grantsResolver(
     //
     // No database read at all in this branch: the key's grants were resolved at
     // authentication and travel with the request.
-    const effective = effectiveCallerScope(scope);
+    const effective = effectiveCallerScope(scope, userId);
     if (effective?.actorType === "apiKey") {
       pending = Promise.resolve({
-        permissions: scopeGrants(effective) ?? [...effective.permissions],
+        permissions: scopeGrants(effective),
         roles: [...(effective.roles ?? [])],
       });
       return pending;
@@ -165,6 +167,13 @@ export async function resolvedCallerGrants(
   /** Where a visitor's Public grants are read; see {@link VisitorGrantsLoader}. */
   visitor?: VisitorGrantsLoader
 ): Promise<() => Promise<CallerGrants>> {
+  // Got ready for a trusted call too, which may name somebody else beside the
+  // request's key and asks no rule: only a rule that asks is refused.
+  const refused = refusedBesideKey(
+    authenticatedScope,
+    typeof user?.id === "string" ? user.id : undefined
+  );
+  if (refused) return () => Promise.reject(refused);
   const grants = await callerAccessGrants(
     user,
     authenticatedScope,

@@ -29,7 +29,13 @@ import {
   readFieldGroupType,
 } from "../field-groups/storage/field-group-type-key";
 import { isFieldLocalized } from "../i18n/classify-fields";
-import { UNPLACED } from "../i18n/shared-structure";
+import {
+  sharedStructureShape,
+  UNPLACED,
+  valueOf,
+} from "../i18n/shared-structure";
+
+import { namesNoneOfItsTexts } from "./texts-recorded";
 
 /**
  * Columns a restore must never carry back.
@@ -117,6 +123,11 @@ export interface RestoreSchemaContext {
    * to no locale — but its shared fields are the entity's and restore fine.
    */
   localeUnknown?: boolean;
+  /**
+   * Whether the version records no language. A group or repeater it holds without any of the texts
+   * translated inside (`namesNoneOfItsTexts`) is then named in `withoutTexts`.
+   */
+  recordsNoLanguage?: boolean;
 }
 
 export interface RestorePayloadResult {
@@ -129,6 +140,12 @@ export interface RestorePayloadResult {
    * back instead of appearing to restore the document exactly.
    */
   droppedFields: string[];
+  /**
+   * The fields of `payload` the version holds without their texts: written, each would replace the
+   * texts the document has there with none, so the restore takes them out. They are in `payload`,
+   * as recorded, only until the caller's read rules have judged the version by them.
+   */
+  withoutTexts: string[];
 }
 
 /** A field's declared children, when it carries them inline. */
@@ -665,7 +682,7 @@ export function buildRestorePayload(
   }
 ): RestorePayloadResult {
   if (typeof snapshot !== "object" || snapshot === null) {
-    return { payload: {}, droppedFields: [] };
+    return { payload: {}, droppedFields: [], withoutTexts: [] };
   }
 
   const known = topLevelFields(fields);
@@ -680,11 +697,17 @@ export function buildRestorePayload(
 
   const payload: Record<string, unknown> = {};
   const droppedFields: string[] = [];
+  const withoutTexts: string[] = [];
 
-  for (const [key, value] of Object.entries(snapshot)) {
+  for (const [key, recorded] of Object.entries(snapshot)) {
     if (IMMUTABLE_FIELDS.has(key)) continue;
 
     const field = known.get(key);
+    // Such a version can record a group or repeater as the JSON text its column holds.
+    const value =
+      context.recordsNoLanguage && field && inlineChildren(field)
+        ? (valueOf(recorded) ?? recorded)
+        : recorded;
 
     if (!field) {
       // A system column exists only when the entity has it; naming one it does
@@ -743,6 +766,15 @@ export function buildRestorePayload(
       )
     ) {
       droppedFields.push(key);
+      continue;
+    }
+
+    const shape =
+      context.recordsNoLanguage &&
+      sharedStructureShape(field, slug => componentSchemas?.get(slug)?.fields);
+    if (shape && namesNoneOfItsTexts(value, shape)) {
+      payload[key] = value;
+      withoutTexts.push(key);
       continue;
     }
 
@@ -858,7 +890,7 @@ export function buildRestorePayload(
     payload[key] = restoredValue(field, value);
   }
 
-  return { payload, droppedFields };
+  return { payload, droppedFields, withoutTexts };
 }
 
 /**

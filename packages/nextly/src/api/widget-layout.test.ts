@@ -106,6 +106,7 @@ import {
   getWidgetLayout,
   putWidgetLayout,
 } from "./widget-layout";
+import { grantsNamed } from "../auth/__tests__/helpers/grants-named";
 
 const reqAuth = vi.mocked(requireAuthentication);
 
@@ -1596,6 +1597,7 @@ describe("PUT /api/dashboard/layout", () => {
     reqAuth.mockResolvedValue({
       userId: "user-1",
       permissions: ["read-posts"],
+      grants: grantsNamed(["read-posts"]),
       roles: [],
       authMethod: "api-key",
     });
