@@ -108,7 +108,7 @@ export interface FieldsCaller {
  * judged by, or the visitor where none is named. A caller with no user ID is
  * nobody, and may read nothing.
  */
-function readsAny(
+export function readsAny(
   slug: string,
   caller: FieldsCaller | undefined
 ): Promise<boolean> {

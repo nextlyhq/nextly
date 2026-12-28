@@ -6,7 +6,11 @@
  * @module operations/core/content/text
  * @experimental
  */
-import type { ContentItem } from "./input";
+import type {
+  ContentItem,
+  DescribedOutputField,
+  DescribeOutput,
+} from "./input";
 
 /** The columns a list prints, those its entries carry, unless `--fields` names others. */
 const LIST_COLUMNS = ["id", "title", "slug", "status", "createdAt"] as const;
@@ -79,4 +83,65 @@ export function itemLines(item: ContentItem): string[] {
     const [only] = lines;
     return [`${field}: ${only === "" ? "-" : printable(only)}`];
   });
+}
+
+/** What a field takes, in a few words: "required, a list, links to authors". */
+function takes(field: DescribedOutputField): string {
+  const more = field.moreChoices ?? 0;
+  const choices = [
+    ...(field.choices ?? []).map(choice => choice.value),
+    ...(more > 0 ? [`${more} more`] : []),
+  ];
+  return [
+    ...(field.required ? ["required"] : []),
+    ...(field.many ? ["a list"] : []),
+    ...(field.markdown ? ["Markdown"] : []),
+    ...(field.translated ? ["translated"] : []),
+    ...(choices.length > 0 ? [`one of ${choices.join(", ")}`] : []),
+    ...(field.linksTo ? [`links to ${field.linksTo.join(", ")}`] : []),
+    ...(field.holds ? [`holds ${field.holds.join(", ")}`] : []),
+    ...(field.accepts ? [`accepts ${field.accepts.join(", ")}`] : []),
+    ...(field.filter ? ["filter"] : []),
+    ...(field.sort ? ["sort"] : []),
+  ].join("; ");
+}
+
+/**
+ * The lines `describe` prints: what the collection or Single is, then one field a line with its
+ * type and what it takes, its help text beneath it, and last that some may be missing.
+ */
+export function descriptionLines(result: DescribeOutput): string[] {
+  const name =
+    result.field === undefined ? result.slug : `${result.slug} ${result.field}`;
+  const keeps = result.publishes
+    ? result.keepsDrafts
+      ? "draft and published, a change stays a draft until published"
+      : "draft and published, a change of a published entry is live"
+    : "no drafts, a change is live";
+  const wide = Math.max(0, ...result.fields.map(field => field.name.length));
+  return [
+    `${result.kind === "single" ? "Single" : "Collection"} ${name}: ${keeps}`,
+    ...(result.languages.length > 0
+      ? [`Languages: ${result.languages.join(", ")}`]
+      : []),
+    "",
+    ...result.fields.flatMap(field => {
+      const what = takes(field);
+      return [
+        printable(
+          `${field.name.padEnd(wide)}  ${field.type}${what === "" ? "" : `  ${what}`}`
+        ),
+        ...(field.help === undefined
+          ? []
+          : [printable(`${" ".repeat(wide)}  ${field.help}`)]),
+      ];
+    }),
+    "",
+    ...(result.shortened === undefined
+      ? []
+      : [
+          `Left out for size: ${result.shortened.join(", ")}. Name one field to see all of it.`,
+        ]),
+    result.note,
+  ];
 }

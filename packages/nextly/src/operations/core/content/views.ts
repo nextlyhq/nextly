@@ -47,13 +47,14 @@ const VERBS: Readonly<Record<ContentEntity["kind"], ReadonlySet<string>>> = {
   collection: new Set([
     "list",
     "get",
+    "describe",
     "create",
     "update",
     "delete",
     "publish",
     "unpublish",
   ]),
-  single: new Set(["get", "update", "publish", "unpublish"]),
+  single: new Set(["get", "describe", "update", "publish", "unpublish"]),
 };
 
 /** The verbs that move an entry between draft and published, which only one with drafts has. */
@@ -143,6 +144,8 @@ function viewSummary(
   if (kind === "single" && verb === "get") return `Show the Single ${slug}`;
   if (verb === "list") return `List the entries of ${slug}, newest first`;
   if (verb === "get") return `Show one entry of ${slug}`;
+  if (verb === "describe")
+    return `Show the fields of ${slug}, and what each takes`;
   return `${operation.summary}: ${slug}`;
 }
 

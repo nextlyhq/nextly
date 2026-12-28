@@ -118,8 +118,8 @@ export function pickedFields(
  * The refusal of names that are no field the person may use. `given` are the names it may be
  * about: with several it says that not every one is a field, and not which.
  */
-function fieldsRefused(
-  names: DeclaredNames,
+export function fieldsRefused(
+  names: Pick<DeclaredNames, "source">,
   given: readonly string[]
 ): NextlyError {
   const quoted = [...new Set(given)].map(name => `\`${name}\``);

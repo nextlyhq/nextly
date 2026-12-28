@@ -315,6 +315,7 @@ describe("a site's command door", () => {
       "api-keys.request",
       "content.list",
       "content.get",
+      "content.describe",
       "pages.export",
       "pages.import",
       "pages.schedule",

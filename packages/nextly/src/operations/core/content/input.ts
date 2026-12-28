@@ -121,6 +121,92 @@ export const GET_INPUT = z
 
 export type GetInput = z.infer<typeof GET_INPUT>;
 
+export const DESCRIBE_INPUT = z
+  .object({
+    collection: SLUG.optional().describe("The collection, by its slug"),
+    single: SLUG.optional().describe("The Single, by its slug"),
+    field: z
+      .string()
+      .min(1)
+      .max(500)
+      .optional()
+      .describe("What is inside one field, by its path, such as seo"),
+  })
+  .strict();
+
+export type DescribeInput = z.infer<typeof DESCRIBE_INPUT>;
+
+/** What a description leaves out to keep to its size, in the order it does. */
+export const SHORTENINGS = [
+  "help",
+  "more choices",
+  "labels",
+  "names inside",
+  "choices",
+  "marks",
+] as const;
+
+/** One field as a description shows it; a mark that isn't so is left out. */
+const DESCRIBED_FIELD = z.object({
+  name: z.string(),
+  type: z.string(),
+  label: z.string().optional(),
+  help: z.string().optional().describe("Its help text in the admin"),
+  required: z.literal(true).optional(),
+  many: z.literal(true).optional().describe("It holds a list"),
+  markdown: z.literal(true).optional().describe("Rich text, as Markdown"),
+  translated: z
+    .literal(true)
+    .optional()
+    .describe("It has a value for each language"),
+  filter: z.literal(true).optional().describe("where may name it"),
+  sort: z.literal(true).optional().describe("sort may name it"),
+  choices: z
+    .array(z.object({ value: z.string(), label: z.string().optional() }))
+    .optional(),
+  moreChoices: z
+    .number()
+    .optional()
+    .describe("How many choices are not shown; ask for this field for all"),
+  linksTo: z
+    .array(z.string())
+    .optional()
+    .describe("The collections it links to"),
+  holds: z
+    .array(z.string())
+    .optional()
+    .describe("The fields inside it; ask for this field to see them"),
+  accepts: z
+    .array(z.string())
+    .optional()
+    .describe("The field groups an item may be; ask for one as field.group"),
+});
+
+export type DescribedOutputField = z.infer<typeof DESCRIBED_FIELD>;
+
+export const DESCRIBE_OUTPUT = z.object({
+  kind: z.enum(["collection", "single"]),
+  slug: z.string(),
+  label: z.string().optional(),
+  publishes: z.boolean().describe("Its entries are draft or published"),
+  keepsDrafts: z
+    .boolean()
+    .describe("A change of a published entry stays a draft until published"),
+  languages: z.array(z.string()).describe("Its languages, the main one first"),
+  system: z
+    .array(z.string())
+    .describe("What every entry has beside its fields"),
+  field: z.string().optional(),
+  fields: z.array(DESCRIBED_FIELD),
+  shortened: z
+    .array(z.enum(SHORTENINGS))
+    .optional()
+    .describe("What was left out for size; ask for one field to see it"),
+  note: z.string(),
+});
+
+export type DescribeOutput = z.infer<typeof DESCRIBE_OUTPUT>;
+
 /** An entry or a Single's document: each field by its name, as the person may read it. */
 export const CONTENT_ITEM = z.record(z.string(), z.unknown());
 
