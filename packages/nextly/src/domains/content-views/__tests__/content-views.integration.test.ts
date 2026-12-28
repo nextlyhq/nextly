@@ -24,6 +24,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 
 import {
   grantTo,
@@ -56,6 +57,7 @@ import {
   RELEASE_MEMBERS_TABLE,
   RELEASES_TABLE,
 } from "../../releases/release-tables";
+import { decodePosition, encodePosition } from "../view-rows";
 
 const ORIGIN = "http://localhost";
 
@@ -79,6 +81,23 @@ const DAY = 24 * 60 * 60 * 1000;
 const T0 = Date.parse("2026-11-20T12:00:00Z");
 /** `minutes` before T0. */
 const at = (minutes: number) => new Date(T0 - minutes * 60_000);
+
+/**
+ * Whether a page's position says nothing of `values`: not in its text, and not
+ * in what any part of it decodes to as base64, the encoding a list's position
+ * is most often merely put in.
+ */
+function saysNothingOf(cursor: string, values: readonly string[]): boolean {
+  const readings = [
+    cursor,
+    ...cursor
+      .split(".")
+      .map(part => Buffer.from(part, "base64url").toString("utf8")),
+  ];
+  return values.every(value =>
+    readings.every(reading => !reading.includes(value))
+  );
+}
 
 /** A row of a View, as the route answers it. */
 interface ViewRow {
@@ -636,6 +655,14 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
         [pageDrafts[0]],
         [pageDrafts[3], postDraft],
       ]);
+      // 🔴 The first page continues past the third newest, which the hook
+      // kept from the reader: its position names neither that draft nor
+      // when it was edited.
+      const first = await onePage("drafts", admin, 2);
+      expect(first.nextBefore).toBeDefined();
+      expect(
+        saysNothingOf(first.nextBefore!, [pageDrafts[2]!, at(30).toISOString()])
+      ).toBe(true);
     } finally {
       unregisterHook("afterRead", PAGES, firstOnly);
     }
@@ -778,9 +805,11 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     };
   }
 
-  /** A position as a client could write one, in the route's own encoding. */
-  const forged = (position: unknown) =>
-    Buffer.from(JSON.stringify(position), "utf8").toString("base64url");
+  /**
+   * A position as the route writes one, sealed: the shape a client handing
+   * back a stale or altered position would have to reach.
+   */
+  const forged = (position: unknown) => encodePosition(position);
 
   it("leaves out of Scheduled a member in a language the site does not configure", async () => {
     const t = await boot();
@@ -929,10 +958,7 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       members: [{ slug: PAGES, entryId: ids.pageDraft, action: "publish" }],
     });
     const decoded = (cursor: string) =>
-      JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as Record<
-        string,
-        unknown
-      >;
+      decodePosition(cursor, z.record(z.string(), z.unknown()));
     const hiddenIds = hidden.map(member => member.id);
 
     // A page of one, filled: it continues past the member it showed, by
@@ -1291,6 +1317,25 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     const first = await onePage("recent", three, 5);
     expect(first.items).toEqual([]);
     expect(first.nextBefore).toBeDefined();
+    // 🔴 It leads on past the last save it read, one the reader may not see:
+    // the position names none of those saves, nor when any was made.
+    const unseen = await t.adapter.select<{
+      id: string;
+      createdAt: Date | string;
+    }>("activity_log", {
+      columns: ["id", "createdAt"],
+      where: { and: [{ column: "entryId", op: "=", value: hidden }] },
+    });
+    expect(unseen.length).toBeGreaterThan(0);
+    expect(
+      saysNothingOf(first.nextBefore!, [
+        "createdAt",
+        ...unseen.flatMap(row => [
+          row.id,
+          new Date(row.createdAt).toISOString(),
+        ]),
+      ])
+    ).toBe(true);
     expect((await walk("recent", three, 5)).map(row => row.entryId)).toEqual([
       open,
     ]);

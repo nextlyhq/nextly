@@ -18,6 +18,7 @@ import { readAccessCaller } from "../../auth/entity-read-access";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ActivityLogEntry } from "../../services/dashboard/activity-log-service";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import { openText, sealText } from "../../shared/lib/sealed-text";
 import { readContentMenu } from "../content-menu/content-menu";
 import type {
   ContentMenuGroup,
@@ -192,23 +193,39 @@ export async function viewTypes(caller: ReadCaller): Promise<ViewTypes> {
   };
 }
 
+/** The use of the install's secret a View's positions are sealed under. */
+const POSITION_USE = "nextly content view position";
+const POSITION_VERSION = "p1";
+
 /**
- * A page position as the next request hands it back: opaque to the client,
- * and parsed by `schema` here rather than trusted, so a position a View never
- * wrote is refused as the caller's mistake.
+ * A page position as the next request hands it back, sealed (`sealed-text`):
+ * a position may name a row the reader was not shown (the last row a read
+ * returned before a read hook left it out, or the last trail row a walk read
+ * past), and one anyone could decode would say that row exists and when it
+ * was written. Only this install opens it, and what it opens to is parsed by
+ * `schema` rather than trusted, so a position a View never wrote is refused as
+ * the caller's mistake.
  */
 export function encodePosition(position: unknown): string {
-  return Buffer.from(JSON.stringify(position), "utf8").toString("base64url");
+  return `${POSITION_VERSION}.${sealText(POSITION_USE, JSON.stringify(position))}`;
+}
+
+/** The JSON `value` opens to, or undefined where it is no sealed position. */
+function openedPosition(value: string): unknown {
+  const [version, body] = value.split(".");
+  if (version !== POSITION_VERSION || !body) return undefined;
+  const plain = openText(POSITION_USE, body);
+  if (plain === undefined) return undefined;
+  try {
+    return JSON.parse(plain);
+  } catch {
+    return undefined;
+  }
 }
 
 /** {@link encodePosition}'s position, read back through `schema`. */
 export function decodePosition<T>(value: string, schema: z.ZodType<T>): T {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
-  } catch {
-    parsed = undefined;
-  }
+  const parsed = openedPosition(value);
   const result = schema.safeParse(parsed);
   if (!result.success) {
     throw NextlyError.validation({
