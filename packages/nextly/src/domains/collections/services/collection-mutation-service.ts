@@ -21987,6 +21987,8 @@ export class CollectionMutationService extends BaseService {
           // through it too, except those of a translation row the write may
           // insert, which stay on `tx` (see the prior status below).
           const current = lockingReads(tx, this.dialect);
+          // Its query builder, for the two whole reads of the entry's row below.
+          const currentRows = () => current.getDrizzle<typeof this.db>();
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
           // overwrite, whose history names whom it replaced from this read.
@@ -22012,8 +22014,7 @@ export class CollectionMutationService extends BaseService {
           // `this.db`: on Postgres and MySQL those are different connections, so
           // a pooled read could observe a concurrent commit that this
           // transaction will not, and report prior state the write never saw.
-          const [preUpdateRow] = await current
-            .getDrizzle<typeof this.db>()
+          const [preUpdateRow] = await currentRows()
             .select()
             .from(schema)
             .where(eq(schema.id, params.entryId))
@@ -23366,8 +23367,7 @@ export class CollectionMutationService extends BaseService {
             // below: a held save writes no live row, and on MySQL a plain read
             // answers from the transaction's first snapshot, so the draft would be
             // built on a live value another writer has since replaced.
-            const freshRows = await current
-              .getDrizzle<typeof this.db>()
+            const freshRows = await currentRows()
               .select()
               .from(schema)
               .where(eq(schema.id, params.entryId))
