@@ -81,8 +81,12 @@ export interface ConnectionRecorder {
     connectionId: string,
     endsAt: Date
   ): Promise<void>;
-  /** Note that a connection's pass has been ended. */
-  ended(ctx: PluginRouteContext, connectionId: string): Promise<void>;
+  /**
+   * Note that a connection's pass has been ended. True for the one call that
+   * noted it, however many end the same connection at the same moment; false
+   * when it was noted already, or there is no such record.
+   */
+  ended(ctx: PluginRouteContext, connectionId: string): Promise<boolean>;
   /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
   /**

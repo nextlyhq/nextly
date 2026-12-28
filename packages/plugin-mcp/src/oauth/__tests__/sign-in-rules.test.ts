@@ -52,7 +52,7 @@ const everyPart: SignInParts = {
     record: async () => undefined,
     othersOf: async () => ({ earlier: [], later: false }),
     pickedUp: async () => undefined,
-    ended: async () => undefined,
+    ended: async () => true,
     discard: async () => undefined,
     connectionsOf: async () => [],
   },
