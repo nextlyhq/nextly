@@ -1,6 +1,6 @@
 /**
- * How sign-in answers: back to the app through the browser, or to the person
- * on a page of this site.
+ * How sign-in answers: back to the app through the browser, to the person on
+ * a page of this site, or to the app directly from the token endpoint.
  *
  * Every answer that goes back to an app names this site as its issuer (`iss`,
  * RFC 9207), errors included, so an app signed in to several servers can tell
@@ -97,4 +97,103 @@ h1 { font-size: 1.375rem; line-height: 1.3; }
         "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     },
   });
+}
+
+/** A document any page may read, as the standards ask of metadata. */
+export function publicDocument(body: Record<string, unknown>): Response {
+  return Response.json(body, {
+    headers: {
+      "cache-control": "public, max-age=300",
+      "access-control-allow-origin": "*",
+    },
+  });
+}
+
+/** The errors the token endpoint answers with. */
+export type TokenError =
+  | "invalid_request"
+  | "invalid_client"
+  | "invalid_grant"
+  | "invalid_scope"
+  | "invalid_target"
+  | "unsupported_grant_type"
+  | "temporarily_unavailable"
+  | "too_many_requests";
+
+/** Each error's status, and one line for whoever builds the app. */
+const TOKEN_ERRORS: Readonly<Record<TokenError, readonly [number, string]>> = {
+  invalid_request: [
+    400,
+    "Send the parameters once each as application/x-www-form-urlencoded, with every one the grant needs.",
+  ],
+  invalid_client: [
+    401,
+    "This site doesn't know the client, or it sent a secret: clients here have none.",
+  ],
+  invalid_grant: [
+    400,
+    "The code or refresh token is wrong, used, expired or revoked, or was issued to another client.",
+  ],
+  invalid_scope: [400, "The scope names something this site has none of."],
+  invalid_target: [400, "The resource is not the one this site issues for."],
+  unsupported_grant_type: [
+    400,
+    "Only authorization_code and refresh_token are supported.",
+  ],
+  temporarily_unavailable: [
+    503,
+    "AI apps can't get tokens right now. Nothing was used up: try again with the same request.",
+  ],
+  too_many_requests: [429, "Too many attempts. Wait, then try again."],
+};
+
+/** Headers of every token answer. */
+const TOKEN_HEADERS = {
+  "cache-control": "no-store",
+  pragma: "no-cache",
+  // A client that runs in a page calls this endpoint too. No cookie is read
+  // here, so any page may.
+  "access-control-allow-origin": "*",
+} as const;
+
+/** How long an app told to wait is told to, when nothing says how long. */
+const WAIT_SECONDS = 60;
+
+/**
+ * Answer an app's token request with `error`. One that only has to wait is
+ * told how long, `retryAfterMs` where it is known.
+ */
+export function tokenError(error: TokenError, retryAfterMs?: number): Response {
+  const [status, description] = TOKEN_ERRORS[error];
+  const headers = new Headers(TOKEN_HEADERS);
+  if (status === 429 || status === 503) {
+    const seconds =
+      retryAfterMs === undefined
+        ? WAIT_SECONDS
+        : Math.max(1, Math.ceil(retryAfterMs / 1000));
+    headers.set("retry-after", String(seconds));
+  }
+  return Response.json(
+    { error, error_description: description },
+    { status, headers }
+  );
+}
+
+/** Answer an app's token request with its tokens. */
+export function tokenAnswer(tokens: {
+  readonly accessToken: string;
+  readonly expiresInSeconds: number;
+  readonly refreshToken: string;
+  readonly scope: string;
+}): Response {
+  return Response.json(
+    {
+      access_token: tokens.accessToken,
+      token_type: "Bearer",
+      expires_in: tokens.expiresInSeconds,
+      refresh_token: tokens.refreshToken,
+      scope: tokens.scope,
+    },
+    { headers: TOKEN_HEADERS }
+  );
 }

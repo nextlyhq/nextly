@@ -408,3 +408,118 @@ export function appAnswer(answer: Answer): Record<string, string> {
   const to = new URL(String(answer.json.redirectTo));
   return Object.fromEntries(to.searchParams);
 }
+
+/** The header a test names a caller's address in, once {@link tellAddresses} is on. */
+const ADDRESS = "x-test-address";
+
+/** Have the install tell callers apart, by the address a test gives them. */
+export function tellAddresses(install: SignInInstall): void {
+  const { limits } = install.ctx;
+  if (limits === undefined) throw new Error("the plugin has no limits");
+  vi.spyOn(limits, "clientKey").mockImplementation(request =>
+    request.headers.get(ADDRESS)
+  );
+}
+
+/** A form posted to the token endpoint, from `address` where one is given. */
+export async function tokenRequest(
+  install: SignInInstall,
+  form: Record<string, string | undefined>,
+  address?: string
+): Promise<Answer> {
+  const body = new URLSearchParams();
+  for (const [name, value] of Object.entries(form)) {
+    if (value !== undefined) body.set(name, value);
+  }
+  return answerOf(
+    await call(install, "POST", "/oauth/token", {
+      ...(address === undefined ? {} : { credential: { [ADDRESS]: address } }),
+      type: "application/x-www-form-urlencoded",
+      body: body.toString(),
+    })
+  );
+}
+
+/** Exchange `code` as the app it was given to does, with `changes` made. */
+export function exchange(
+  install: SignInInstall,
+  code: string,
+  changes: Record<string, string | undefined> = {},
+  address?: string
+): Promise<Answer> {
+  return tokenRequest(
+    install,
+    {
+      grant_type: "authorization_code",
+      code,
+      code_verifier: VERIFIER,
+      client_id: CLIENT_ID,
+      redirect_uri: REDIRECT,
+      resource: RESOURCE,
+      ...changes,
+    },
+    address
+  );
+}
+
+/** Renew with `refreshToken` as the app does, with `changes` made. */
+export function refresh(
+  install: SignInInstall,
+  refreshToken: string,
+  changes: Record<string, string | undefined> = {},
+  address?: string
+): Promise<Answer> {
+  return tokenRequest(
+    install,
+    {
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+      client_id: CLIENT_ID,
+      ...changes,
+    },
+    address
+  );
+}
+
+/** An app connected from authorize to tokens. */
+export async function connected(
+  install: SignInInstall,
+  ceiling?: Record<string, unknown>
+): Promise<{ accessToken: string; refreshToken: string }> {
+  const { code } = appAnswer(
+    await allow(install, await begin(install), ceiling)
+  );
+  const tokens = await exchange(install, code ?? "");
+  expect(tokens.status, String(tokens.json.error)).toBe(200);
+  return {
+    accessToken: String(tokens.json.access_token),
+    refreshToken: String(tokens.json.refresh_token),
+  };
+}
+
+/** Whether the door would take `accessToken`, and if not, why core refuses it. */
+export async function standing(
+  install: SignInInstall,
+  accessToken: string
+): Promise<string> {
+  const checked = await install.passes.check(accessToken, {
+    audience: RESOURCE,
+  });
+  return checked.ok ? "stands" : checked.reason;
+}
+
+/** The audit rows of `kind`, their metadata read. */
+export async function auditRows(
+  install: SignInInstall,
+  kind: string
+): Promise<Record<string, unknown>[]> {
+  const rows = await install.handle.adapter.select<{ metadata: unknown }>(
+    "audit_log",
+    { where: { and: [{ column: "kind", op: "=", value: kind }] } }
+  );
+  return rows.map(({ metadata }) =>
+    typeof metadata === "string"
+      ? (JSON.parse(metadata) as Record<string, unknown>)
+      : ((metadata ?? {}) as Record<string, unknown>)
+  );
+}

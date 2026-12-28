@@ -1,6 +1,6 @@
 /**
- * The rules of sign-in that need no database: where it is served, what
- * an authorize request may say, what a person may
+ * The rules of sign-in that need no database: where it is served, the two
+ * metadata documents, what an authorize request may say, what a person may
  * allow and what the site's AI access setting leaves of it, how an answer
  * goes back to an app, and that sign-in is served only with every part it
  * needs.
@@ -17,7 +17,7 @@ import {
   type MayConnectReader,
 } from "../sign-in/access";
 import { signInAddress } from "../sign-in/address";
-import { problemPage, returnToApp } from "../sign-in/answers";
+import { problemPage, returnToApp, tokenError } from "../sign-in/answers";
 import {
   readAuthorizeRequest,
   REQUEST_ERRORS,
@@ -27,6 +27,10 @@ import {
   isWithinLevel,
   MAX_CEILING_COLLECTIONS,
 } from "../sign-in/ceiling";
+import {
+  authorizationServerMetadata,
+  protectedResourceMetadata,
+} from "../sign-in/metadata";
 import {
   completeSignInParts,
   SHIPPED_SIGN_IN_PARTS,
@@ -92,6 +96,41 @@ describe("where sign-in is served", () => {
     expect(signInAddress("http://cms.example.com/admin/api/mcp")).toBeNull();
     expect(signInAddress("http://localhost:3000/admin/api/mcp")).toMatchObject({
       issuer: "http://localhost:3000",
+    });
+  });
+});
+
+describe("the metadata", () => {
+  const address = signInAddress(RESOURCE);
+  if (address === null) throw new Error("the fixture has an address");
+
+  it("of the protected resource holds these fields and no other", () => {
+    expect(protectedResourceMetadata(address)).toEqual({
+      resource: RESOURCE,
+      authorization_servers: [ISSUER],
+      scopes_supported: ["read", "drafts"],
+      bearer_methods_supported: ["header"],
+      resource_name: "Nextly",
+      resource_documentation: "https://nextlyhq.com/docs/plugins/mcp",
+    });
+  });
+
+  it("of the authorization server holds these fields and no other", () => {
+    // Whole, so a registration or revocation address that isn't served can't
+    // be named, nor `plain`, nor a way for a client to authenticate.
+    expect(authorizationServerMetadata(address)).toEqual({
+      issuer: ISSUER,
+      authorization_endpoint: `${RESOURCE}/oauth/authorize`,
+      token_endpoint: `${RESOURCE}/oauth/token`,
+      response_types_supported: ["code"],
+      response_modes_supported: ["query"],
+      grant_types_supported: ["authorization_code", "refresh_token"],
+      code_challenge_methods_supported: ["S256"],
+      token_endpoint_auth_methods_supported: ["none"],
+      scopes_supported: ["read", "drafts", "offline_access"],
+      client_id_metadata_document_supported: true,
+      authorization_response_iss_parameter_supported: true,
+      service_documentation: "https://nextlyhq.com/docs/plugins/mcp",
     });
   });
 });
@@ -356,6 +395,23 @@ describe("a refusal of core's", () => {
       expect(isPassingRefusal(reason)).toBe(false);
     }
   );
+});
+
+describe("a token request told to wait", () => {
+  it.each([
+    ["temporarily_unavailable", undefined, 503, "60"],
+    ["too_many_requests", 12_001, 429, "13"],
+    // Never 0, which would mean at once.
+    ["too_many_requests", 0, 429, "1"],
+  ] as const)("%s after %s ms", (error, wait, status, retryAfter) => {
+    const answer = tokenError(error, wait);
+    expect(answer.status).toBe(status);
+    expect(answer.headers.get("retry-after")).toBe(retryAfter);
+  });
+
+  it("isn't, for an error waiting won't cure", () => {
+    expect(tokenError("invalid_grant").headers.has("retry-after")).toBe(false);
+  });
 });
 
 describe("what a person allows", () => {

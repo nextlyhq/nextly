@@ -68,10 +68,54 @@ case: adding the same name and return addresses again gives back the app already
 request sent twice never makes two apps, and the same name with other addresses is refused until
 that app is removed. Adding and removing an app are both recorded in the audit log.
 
+### The two route files (`@experimental`)
+
+No AI app signs in yet: this version serves no sign-in, and answers every address below with 404.
+It ships the two route files sign-in will need, so you can add them now or when you upgrade to the
+release that serves it.
+
+An AI app looks for two documents at your site's root, under `/.well-known`, which is outside the
+address your site serves Nextly from. Add one file for each. Neither answers any other address, so
+your site's own `/.well-known` files stay as they are:
+
+```ts title="app/.well-known/oauth-authorization-server/route.ts"
+import { authorizationServerRoute } from "@nextlyhq/plugin-mcp/next";
+import { createDynamicHandlers } from "nextly/runtime";
+
+import nextlyConfig from "../../../nextly.config";
+
+export const { GET, OPTIONS } = authorizationServerRoute(
+  createDynamicHandlers({ config: nextlyConfig })
+);
+```
+
+```ts title="app/.well-known/oauth-protected-resource/[...path]/route.ts"
+import { protectedResourceRoute } from "@nextlyhq/plugin-mcp/next";
+import { createDynamicHandlers } from "nextly/runtime";
+
+import nextlyConfig from "../../../../nextly.config";
+
+export const { GET, OPTIONS } = protectedResourceRoute(
+  createDynamicHandlers({ config: nextlyConfig })
+);
+```
+
+If your site serves Nextly somewhere other than `/admin/api`, or you gave the plugin a `path`, pass
+the same values to both, such as `authorizationServerRoute(handlers, { apiRoute, path })`, and give
+the plugin its `apiRoute` too. It must be inside `/admin`, where the browser sends a signed-in
+person's session.
+
+Sign-in will also need:
+
+- **`NEXT_PUBLIC_APP_URL`**, the address your site is served on. AI apps are given tokens for that
+  address and no other, so changing it later ends every connection. It must be https, except on
+  your own computer.
+- **Your site at the root of its host.** AI apps look for `/.well-known` there, so a Next.js
+  `basePath` keeps them from finding it.
+
 ### What the app table doesn't check
 
-No AI app signs in yet: the table is where apps will be looked up when sign-in is served. As it
-works today:
+The table is where apps will be looked up when sign-in is served. As it works today:
 
 - **An app can look like your site.** An app whose details are published on your site's own
   address, or on a name under it, is refused. One published on another name of your domain is

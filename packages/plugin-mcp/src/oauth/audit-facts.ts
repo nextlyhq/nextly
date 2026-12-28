@@ -32,14 +32,19 @@ function redirectUriKey(index: number): string {
   return `redirectUri${index + 1}`;
 }
 
+/** The keys {@link appNameFacts} answers, as an audit kind declares them. */
+export const APP_NAME_AUDIT_KEYS: readonly string[] = [
+  "appId",
+  "appName",
+  "appNameSha256",
+];
+
 /**
  * Every key a row may carry, as the audit kinds declare them: core leaves out
  * any key a kind does not declare.
  */
 export const APP_AUDIT_KEYS: readonly string[] = [
-  "appId",
-  "appName",
-  "appNameSha256",
+  ...APP_NAME_AUDIT_KEYS,
   ...Array.from({ length: MAX_REDIRECT_URIS }, (_, index) =>
     redirectUriKey(index)
   ),
@@ -71,17 +76,28 @@ function traceOf(value: string): string {
   return `sha256 ${hash}, ${[...value].length} characters`;
 }
 
+/**
+ * What a row records about any app: its id, its name as shown, and the name's
+ * trace, which stands even where core leaves the name out.
+ */
+export function appNameFacts(app: {
+  readonly id: string;
+  readonly name: string;
+}): Record<string, string> {
+  return {
+    appId: app.id,
+    appName: auditValue(app.name),
+    appNameSha256: traceOf(app.name),
+  };
+}
+
 /** The facts a row records about an app added by hand. */
 export function appAuditFacts(app: {
   readonly id: string;
   readonly name: string;
   readonly redirectUris: readonly string[];
 }): Record<string, string> {
-  const facts: Record<string, string> = {
-    appId: app.id,
-    appName: auditValue(app.name),
-    appNameSha256: traceOf(app.name),
-  };
+  const facts = appNameFacts(app);
   // Every address gets its key. The routes allow no more than the kinds
   // declare; one past that would be left out by core, which names the key it
   // left out, rather than dropped here without a word.

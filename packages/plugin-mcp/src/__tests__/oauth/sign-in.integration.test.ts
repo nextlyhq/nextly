@@ -1,8 +1,7 @@
 /**
- * A person connecting an AI app, from the address the app sends them to, to
- * the one-use code it is given, through the dispatcher that serves the
- * routes, on every configured dialect; and what is there on an install that
- * doesn't serve sign-in.
+ * An AI app signing in, from finding out how to renewing its tokens, through
+ * the dispatcher that serves the routes, on every configured dialect; and
+ * what is there on an install that doesn't serve sign-in.
  *
  * The passes are core's own, checked as the door would check them.
  */
@@ -14,6 +13,10 @@ import {
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import {
+  authorizationServerRoute,
+  protectedResourceRoute,
+} from "../../next/index";
 import { mcpPlugin } from "../../plugin";
 
 import {
@@ -25,54 +28,71 @@ import {
   call,
   CLIENT_ID,
   codeOf,
+  connected,
   decide,
   endInstall,
+  exchange,
   HOST,
   ISSUER,
   look,
   LOOPBACK,
   REDIRECT,
+  refresh,
   RESOURCE,
-  type SignInInstall,
+  standing,
   VERIFIER,
 } from "./sign-in-install";
 
-/** The access token core gives for the code of an app just allowed. */
-async function passFor(
-  install: SignInInstall,
-  app: { clientId: string; redirectUri: string } = {
-    clientId: CLIENT_ID,
-    redirectUri: REDIRECT,
-  }
-): Promise<string> {
-  const handle = await begin(install, {
-    client_id: app.clientId,
-    redirect_uri: app.redirectUri,
-  });
-  const { code } = appAnswer(await allow(install, handle));
-  const issued = await install.passes.issue(code ?? "", {
-    ...app,
-    codeVerifier: VERIFIER,
-  });
-  if (!issued.ok) throw new Error(`core gave no pass: ${issued.reason}`);
-  return issued.accessToken;
-}
-
-/** Whether the door would take `accessToken`, and if not, why core refuses it. */
-async function standing(
-  install: SignInInstall,
-  accessToken: string
-): Promise<string> {
-  const checked = await install.passes.check(accessToken, {
-    audience: RESOURCE,
-  });
-  return checked.ok ? "stands" : checked.reason;
-}
+const wellKnown = (path: string) => new Request(`${ISSUER}/.well-known${path}`);
 
 describe.each(getConfiguredTestDialects())(
   "an AI app signing in (%s)",
   dialect => {
     afterEach(endInstall);
+
+    it("finds both documents at the site's root, and no way to register", async () => {
+      const install = await bootSignIn(dialect);
+      const server = await authorizationServerRoute(install.handlers).GET(
+        wellKnown("/oauth-authorization-server")
+      );
+      expect(server.status).toBe(200);
+      expect(server.headers.get("access-control-allow-origin")).toBe("*");
+      expect(server.headers.get("cache-control")).toBe("public, max-age=300");
+      const document = (await server.json()) as Record<string, unknown>;
+      expect(document).toMatchObject({
+        issuer: ISSUER,
+        authorization_endpoint: `${RESOURCE}/oauth/authorize`,
+        token_endpoint: `${RESOURCE}/oauth/token`,
+      });
+      expect(document).not.toHaveProperty("registration_endpoint");
+
+      const { GET } = protectedResourceRoute(install.handlers);
+      const resource = await GET(
+        wellKnown("/oauth-protected-resource/admin/api/mcp")
+      );
+      expect(resource.status).toBe(200);
+      expect(await resource.json()).toMatchObject({
+        resource: RESOURCE,
+        authorization_servers: [ISSUER],
+      });
+      // A document for any other path would name a resource it isn't about.
+      for (const other of ["", "/admin/api", "/admin/api/mcp/x"]) {
+        const answer = await GET(
+          wellKnown(`/oauth-protected-resource${other}`)
+        );
+        expect(answer.status, other).toBe(404);
+      }
+
+      // Nothing answers where a registration would go: the same answer as an
+      // address nobody serves.
+      const unserved = await call(install, "POST", "/oauth/nothing-here");
+      const register = await call(install, "POST", "/oauth/register", {
+        type: "application/json",
+        body: "{}",
+      });
+      expect(register.status).toBe(unserved.status);
+      expect(await register.text()).toBe(await unserved.text());
+    });
 
     it("sends a person who isn't signed in to sign in, and back to the same request", async () => {
       const install = await bootSignIn(dialect);
@@ -105,7 +125,7 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
-    it("goes from consent to a code, recorded with exactly what the person allowed", async () => {
+    it("goes from consent to tokens the door takes, holding what the person allowed", async () => {
       const install = await bootSignIn(dialect);
       const handle = await begin(install);
       // Nothing is fetched until the consent page asks who the app is.
@@ -156,6 +176,52 @@ describe.each(getConfiguredTestDialects())(
         ceiling,
         resource: RESOURCE,
       });
+
+      const tokens = await exchange(install, back.code ?? "");
+      expect(tokens.status, String(tokens.json.error)).toBe(200);
+      expect(tokens.json).toMatchObject({
+        token_type: "Bearer",
+        scope: "read drafts",
+      });
+      expect(tokens.json.expires_in).toBeGreaterThan(14 * 60);
+      expect(tokens.json.expires_in).toBeLessThanOrEqual(15 * 60);
+
+      const checked = await install.passes.check(
+        String(tokens.json.access_token),
+        { audience: RESOURCE }
+      );
+      expect(checked).toMatchObject({
+        ok: true,
+        pass: {
+          connectionId: connection?.connectionId,
+          userId: install.ownerId,
+          appName: "Chat Helper",
+          audience: RESOURCE,
+          clientId: CLIENT_ID,
+          scope: "read drafts",
+        },
+      });
+    });
+
+    it("renews its tokens, and the one replaced ends the connection if it comes back", async () => {
+      const install = await bootSignIn(dialect);
+      const first = await connected(install);
+      const renewed = await refresh(install, first.refreshToken);
+      expect(renewed.status, String(renewed.json.error)).toBe(200);
+      expect(renewed.json.scope).toBe("read");
+      expect(renewed.json.refresh_token === first.refreshToken).toBe(false);
+      expect(await standing(install, String(renewed.json.access_token))).toBe(
+        "stands"
+      );
+
+      const again = await refresh(install, first.refreshToken);
+      expect(again).toMatchObject({
+        status: 400,
+        json: { error: "invalid_grant" },
+      });
+      expect(await standing(install, String(renewed.json.access_token))).toBe(
+        "revoked"
+      );
     });
 
     it("may return to this computer on any port, and only the port", async () => {
@@ -166,7 +232,11 @@ describe.each(getConfiguredTestDialects())(
       expect(shown.json).toMatchObject({
         app: { returnsToThisComputer: true, returnsToSiteDomain: false },
       });
-      expect(appAnswer(await allow(install, handle)).code).toBeTruthy();
+      const { code } = appAnswer(await allow(install, handle));
+      const tokens = await exchange(install, code ?? "", {
+        redirect_uri: elsewhere,
+      });
+      expect(tokens.status, String(tokens.json.error)).toBe(200);
 
       const otherPath = await begin(install, {
         redirect_uri: `${elsewhere}/x`,
@@ -193,7 +263,7 @@ describe.each(getConfiguredTestDialects())(
       expect(codeOf(await look(install, handle))).toBe("MCP_SIGN_IN_EXPIRED");
     });
 
-    it("added by hand signs in with its client ID, and stops at once when it is removed", async () => {
+    it("added by hand signs in with its client ID", async () => {
       const install = await bootSignIn(dialect);
       const added = await call(install, "POST", "/apps", {
         credential: install.owner,
@@ -203,26 +273,39 @@ describe.each(getConfiguredTestDialects())(
       const { item } = (await added.json()) as {
         item: { id: string; clientId: string };
       };
-      const accessToken = await passFor(install, {
-        clientId: item.clientId,
-        redirectUri: LOOPBACK,
+      const handle = await begin(install, {
+        client_id: item.clientId,
+        redirect_uri: LOOPBACK,
       });
+      expect((await look(install, handle)).json).toMatchObject({
+        app: { kind: "by-hand", publishedBy: null },
+        details: null,
+      });
+      const { code } = appAnswer(await allow(install, handle));
+      const app = { client_id: item.clientId, redirect_uri: LOOPBACK };
+      const tokens = await exchange(install, code ?? "", app);
+      expect(tokens.status, String(tokens.json.error)).toBe(200);
       expect(install.fetchDocument).not.toHaveBeenCalled();
-      expect(await standing(install, accessToken)).toBe("stands");
 
+      // Removed, it stops at once: its token is refused, and so is a renewal.
       const removed = await call(install, "DELETE", `/apps/${item.id}`, {
         credential: install.owner,
       });
       expect(removed.status).toBe(200);
-      expect(await standing(install, accessToken)).toBe("revoked");
+      expect(await standing(install, String(tokens.json.access_token))).toBe(
+        "revoked"
+      );
+      expect(
+        await refresh(install, String(tokens.json.refresh_token), app)
+      ).toMatchObject({ status: 401, json: { error: "invalid_client" } });
     });
 
     it("connecting again ends the connection it replaces, once the new one stands", async () => {
       const install = await bootSignIn(dialect);
-      const first = await passFor(install);
-      const second = await passFor(install);
-      expect(await standing(install, first)).toBe("revoked");
-      expect(await standing(install, second)).toBe("stands");
+      const first = await connected(install);
+      const second = await connected(install);
+      expect(await standing(install, first.accessToken)).toBe("revoked");
+      expect(await standing(install, second.accessToken)).toBe("stands");
     });
   }
 );
@@ -249,13 +332,34 @@ describe.each(getConfiguredTestDialects())(
       const install = { handlers: createDynamicHandlers() };
       const unserved = await call(install, "GET", "/oauth/nothing-here");
       const expected = await unserved.text();
-      for (const path of ["/oauth/authorize", "/oauth/request"]) {
+      for (const path of [
+        "/oauth/metadata/server",
+        "/oauth/metadata/resource",
+        "/oauth/authorize",
+        "/oauth/request",
+      ]) {
         const answer = await call(install, "GET", path);
         expect(answer.status, path).toBe(unserved.status);
         expect(await answer.text(), path).toBe(expected);
       }
-      const answer = await call(install, "POST", "/oauth/grant");
-      expect(answer.status).toBe(unserved.status);
+      for (const path of ["/oauth/grant", "/oauth/token"]) {
+        const answer = await call(install, "POST", path);
+        expect(answer.status, path).toBe(unserved.status);
+      }
+      expect(
+        (
+          await authorizationServerRoute(install.handlers).GET(
+            wellKnown("/oauth-authorization-server")
+          )
+        ).status
+      ).toBe(404);
+      expect(
+        (
+          await protectedResourceRoute(install.handlers).GET(
+            wellKnown("/oauth-protected-resource/admin/api/mcp")
+          )
+        ).status
+      ).toBe(404);
     });
 
     it.each([
@@ -264,9 +368,11 @@ describe.each(getConfiguredTestDialects())(
     ])("%s: starts, and answers not found", async (_what, address) => {
       const install = await bootSignIn(dialect, {}, address ?? null);
       for (const [method, path] of [
+        ["GET", "/oauth/metadata/server"],
         ["GET", "/oauth/authorize"],
         ["GET", "/oauth/request"],
         ["POST", "/oauth/grant"],
+        ["POST", "/oauth/token"],
       ] as const) {
         const answer = await call(install, method, path, {
           credential: install.owner,
