@@ -178,6 +178,18 @@ describe.each(getConfiguredTestDialects())(
       ) as Values;
     }
 
+    /**
+     * The `veiled` placement's stored instance rows, read from their table as
+     * stored: the trusted read, past every read rule, of what a refused write
+     * must leave as it was.
+     */
+    async function veiledRows(t: TestNextly): Promise<unknown> {
+      const rows = await t.adapter.select("fg_card", {
+        where: { and: [{ column: "_parent_field", op: "=", value: "veiled" }] },
+      });
+      return JSON.parse(JSON.stringify(rows)) as unknown;
+    }
+
     const save = (t: TestNextly, who: string, id: string, data: Values) =>
       t.nextly
         .update({
@@ -248,10 +260,14 @@ describe.each(getConfiguredTestDialects())(
         veiled: { caption: "v", body: lockedPage("Hidden plan") },
       });
       const before = await stored(t, id);
+      const veiledBefore = await veiledRows(t);
+      expect(JSON.stringify(veiledBefore)).toContain("Hidden plan");
       const said = await save(t, every, id, { veiled: null });
       expect(said).not.toBe("saved");
       expect(said).not.toContain("Hidden plan");
       expect(await stored(t, id)).toEqual(before);
+      // The placement the write tried to clear, kept whole.
+      expect(await veiledRows(t)).toEqual(veiledBefore);
     });
 
     it("still names the locked block of a placement the reader may read", async () => {
