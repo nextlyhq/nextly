@@ -13,10 +13,10 @@ import { SIGN_IN_REQUEST_BUDGET } from "../limits";
 import type { AccessLevel } from "./ceiling";
 
 /** The scopes a pass can carry: what the protected resource names. */
-const RESOURCE_SCOPES: readonly string[] = ["read", "drafts"];
+export const RESOURCE_SCOPES: readonly string[] = ["read", "drafts"];
 
 /** Every scope an app may ask for: what the authorization server names. */
-const REQUESTABLE_SCOPES: readonly string[] = [
+export const REQUESTABLE_SCOPES: readonly string[] = [
   ...RESOURCE_SCOPES,
   "offline_access",
 ];
