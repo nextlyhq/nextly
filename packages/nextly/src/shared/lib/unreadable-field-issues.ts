@@ -189,6 +189,24 @@ export async function issuesTheReaderMaySee(
   // An issue about a dropped field is judged against the stored containers
   // it was found in, laid over the document, not the row that now holds its
   // place (`dropped-issue-context`).
+  const { plain, dropped } = byDroppedContext(issues);
+  if (dropped.size === 0) return judgedIssues(issues, args);
+  const told = plain.length === 0 ? [] : await judgedIssues(plain, args);
+  for (const [context, found] of dropped) {
+    told.push(...(await droppedIssuesTold(found, context, args)));
+  }
+  // One word of the fields withheld, however many judgements withheld some.
+  return told.filter(
+    (issue, at) =>
+      issue !== UNREADABLE_FIELD_ISSUE || told.indexOf(issue) === at
+  );
+}
+
+/** `issues` split into those about a dropped field, by where each was found, and the rest. */
+function byDroppedContext(issues: ValidationIssue[]): {
+  plain: ValidationIssue[];
+  dropped: Map<DroppedContext, ValidationIssue[]>;
+} {
   const plain: ValidationIssue[] = [];
   const dropped = new Map<DroppedContext, ValidationIssue[]>();
   for (const issue of issues) {
@@ -196,48 +214,50 @@ export async function issuesTheReaderMaySee(
     if (context === undefined) plain.push(issue);
     else dropped.set(context, [...(dropped.get(context) ?? []), issue]);
   }
-  if (dropped.size === 0) return judgedIssues(issues, args);
-  const told = plain.length === 0 ? [] : await judgedIssues(plain, args);
-  for (const [{ stored, language, mixed }, found] of dropped) {
-    // A judged document that mixes the write's values with the stored
-    // containers lets a rule reading a sibling decide on a value the writer
-    // sent. Where a NEVER-SHOWN STORED VALUE could decide the outcome — the
-    // same issues judged against the stored containers alone come back
-    // withheld — nothing of what they name is told: the one
-    // unreadable-field issue, with no details. Where the stored containers
-    // alone name the issues, the writer was shown what they held, and the
-    // mixed judgment stands.
-    if (mixed === true) {
-      const fromStored = await judgedIssues(found, {
-        ...args,
-        document: stored,
-        ...(language === undefined
-          ? {}
-          : { readLanguage: writeLanguagesFor(appLocalization(), language) }),
-      });
-      if (
-        fromStored.some(issue => issue.code === UNREADABLE_FIELD_ISSUE.code)
-      ) {
-        told.push(UNREADABLE_FIELD_ISSUE);
-        continue;
-      }
+  return { plain, dropped };
+}
+
+/** The read rules of `language`, where an issue was found in another language's stored value. */
+function inLanguage(
+  language: string | undefined
+): Pick<IssueJudgement, "readLanguage"> {
+  return language === undefined
+    ? {}
+    : { readLanguage: writeLanguagesFor(appLocalization(), language) };
+}
+
+/**
+ * The issues about dropped fields found in one place, as the reader may be
+ * told them: judged against the stored containers laid over the document.
+ *
+ * A judged document that mixes the write's values with the stored containers
+ * lets a rule reading a sibling decide on a value the writer sent. Where a
+ * NEVER-SHOWN STORED VALUE could decide the outcome — the same issues judged
+ * against the stored containers alone come back withheld — nothing of what
+ * they name is told: the one unreadable-field issue, with no details. Where
+ * the stored containers alone name the issues, the writer was shown what they
+ * held, and the mixed judgment stands.
+ */
+async function droppedIssuesTold(
+  found: ValidationIssue[],
+  { stored, language, mixed }: DroppedContext,
+  args: IssueJudgement
+): Promise<ValidationIssue[]> {
+  if (mixed === true) {
+    const fromStored = await judgedIssues(found, {
+      ...args,
+      document: stored,
+      ...inLanguage(language),
+    });
+    if (fromStored.some(issue => issue.code === UNREADABLE_FIELD_ISSUE.code)) {
+      return [UNREADABLE_FIELD_ISSUE];
     }
-    told.push(
-      ...(await judgedIssues(found, {
-        ...args,
-        document: { ...args.document, ...stored },
-        // Found in another language's stored value: judged by its rules.
-        ...(language === undefined
-          ? {}
-          : { readLanguage: writeLanguagesFor(appLocalization(), language) }),
-      }))
-    );
   }
-  // One word of the fields withheld, however many judgements withheld some.
-  return told.filter(
-    (issue, at) =>
-      issue !== UNREADABLE_FIELD_ISSUE || told.indexOf(issue) === at
-  );
+  return judgedIssues(found, {
+    ...args,
+    document: { ...args.document, ...stored },
+    ...inLanguage(language),
+  });
 }
 
 /** {@link issuesTheReaderMaySee} for issues judged against one document. */
