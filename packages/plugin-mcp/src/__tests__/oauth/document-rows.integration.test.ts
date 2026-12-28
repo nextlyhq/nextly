@@ -138,7 +138,10 @@ describe.each(getConfiguredTestDialects())("apps nobody uses (%s)", dialect => {
     const install = await bootSignIn(dialect);
     const { refreshToken } = await connected(install);
     await fetchedDaysAgo(install, 80);
+    const remove = vi.spyOn(install.ctx.db, "delete");
     await forget(install);
+    // Not even for a moment, in which its app would be refused.
+    expect(remove).not.toHaveBeenCalled();
     expect(await left(install)).toEqual([CLIENT_ID]);
     expect((await refresh(install, refreshToken)).status).toBe(200);
   });
