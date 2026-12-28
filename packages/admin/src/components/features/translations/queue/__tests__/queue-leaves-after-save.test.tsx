@@ -181,7 +181,7 @@ async function openTheRun(
     </>
   );
   await screen.findByRole("button", {
-    name: "Title, Missing, About, in Pages",
+    name: "About, Missing, Pages · Title",
   });
 }
 

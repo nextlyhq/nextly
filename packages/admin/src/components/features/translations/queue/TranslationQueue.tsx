@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * The translation queue: every missing and out-of-date translatable field for
- * one language, and the field being worked on beside the list.
+ * The translation queue: every missing and out-of-date translatable text for
+ * one language, at any depth, and the text being worked on beside the list,
+ * under a bar naming the language and each filter's count.
  *
  * The screen is two halves and one run. The list says what is left; the item
  * is where words are written; "Save and next" moves between them, and the
@@ -32,8 +33,6 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  Badge,
-  Button,
   Skeleton,
 } from "@admin/components/ui";
 import { useBrandingStatus } from "@admin/context/providers/BrandingProvider";
@@ -53,10 +52,10 @@ import {
 import type { queueDocumentFrom, queueWorkFrom } from "./queue-params";
 import {
   QUEUE_PARAMS,
-  QUEUE_WORK_LABELS,
   queueDocumentParam,
   queueTargetFrom,
 } from "./queue-params";
+import { QueueBar } from "./QueueBar";
 import { QueueItem } from "./QueueItem";
 import { QueueList } from "./QueueList";
 import { queuePagesAsked, useTranslationQueue } from "./useTranslationQueue";
@@ -121,39 +120,6 @@ function MetadataNotice({
         work outstanding in it will be listed here.
       </AlertDescription>
     </Alert>
-  );
-}
-
-/** A labelled row of mutually exclusive toggles, as the worklist offered them. */
-function ChoiceRow({
-  legend,
-  options,
-  selected,
-  onSelect,
-}: {
-  legend: string;
-  options: readonly { value: string; label: string }[];
-  selected: string | undefined;
-  onSelect: (value: string) => void;
-}): JSX.Element {
-  return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-        {legend}
-      </span>
-      {options.map(option => (
-        <Button
-          key={option.value}
-          type="button"
-          variant={option.value === selected ? "default" : "outline"}
-          size="sm"
-          aria-pressed={option.value === selected}
-          onClick={() => onSelect(option.value)}
-        >
-          {option.label}
-        </Button>
-      ))}
-    </div>
   );
 }
 
@@ -461,20 +427,20 @@ export function TranslationQueue({
 
   return (
     <div className="flex flex-col gap-4">
-      <ChoiceRow
-        legend="Language"
-        options={targets.map(l => ({ value: l.code, label: l.label }))}
-        selected={active}
-        onSelect={code => setSearchParam(QUEUE_PARAMS.locale, code)}
-      />
-      <ChoiceRow
-        legend="Showing"
-        options={QUEUE_WORK_LABELS.map(t => ({
-          value: t.value,
-          label: t.label,
+      <QueueBar
+        languages={targets.map(l => ({
+          code: l.code,
+          label: l.label,
+          rtl: l.rtl === true,
         }))}
-        selected={work}
-        onSelect={next => setSearchParam(QUEUE_PARAMS.state, next)}
+        active={active}
+        sourceLabel={getLocale(defaultLocale)?.label ?? defaultLocale}
+        work={work}
+        // The first page's counts: the server counts every filter on the
+        // first page of a run, and the pages after it carry none.
+        counts={query.data?.pages[0]?.meta.counts}
+        onLanguage={code => setSearchParam(QUEUE_PARAMS.locale, code)}
+        onWork={next => setSearchParam(QUEUE_PARAMS.state, next)}
       />
 
       <div className="@container/queue">
@@ -494,16 +460,6 @@ export function TranslationQueue({
                 onSelect={select}
               />
             </div>
-            {query.data !== undefined && (
-              <p className="mt-2 text-xs text-muted-foreground">
-                <Badge variant="default">{items.length}</Badge> fields on{" "}
-                {pages.flatMap(p => p.documents).length} documents
-                {query.data.pages[0]?.meta.total !== undefined &&
-                query.data.pages[0].meta.total > items.length
-                  ? `, of about ${query.data.pages[0].meta.total} left`
-                  : ""}
-              </p>
-            )}
           </div>
           <div className="min-w-0 flex-1">
             {selected !== undefined && language !== undefined ? (
@@ -518,7 +474,7 @@ export function TranslationQueue({
             ) : (
               items.length > 0 && (
                 <p className="rounded-md border border-border p-6 text-sm text-muted-foreground">
-                  Choose a field on the left to work on it here.
+                  Choose a text on the left to work on it here.
                 </p>
               )
             )}

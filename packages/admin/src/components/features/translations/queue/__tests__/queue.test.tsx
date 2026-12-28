@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderWithProviders } from "@admin/__tests__/utils";
 import { parseApiError } from "@admin/lib/api/parseApiError";
+import { translationAddress } from "@admin/lib/navigation/translation-address";
 
 import {
   flattenQueueItems,
@@ -315,12 +316,12 @@ describe("the queue's address", () => {
     expect(queueTargetFrom("en", [])).toBeUndefined();
   });
 
-  it("reads the work a URL names, or missing where it names none", () => {
-    expect(queueWorkFrom(undefined)).toBe("missing");
+  it("reads the work a URL names, or all where it names none", () => {
+    expect(queueWorkFrom(undefined)).toBe("all");
     expect(queueWorkFrom("outOfDate")).toBe("outOfDate");
-    expect(queueWorkFrom("all")).toBe("all");
-    expect(queueWorkFrom("translated")).toBe("missing");
-    expect(queueWorkFrom(["all", "missing"])).toBe("all");
+    expect(queueWorkFrom("missing")).toBe("missing");
+    expect(queueWorkFrom("translated")).toBe("all");
+    expect(queueWorkFrom(["missing", "all"])).toBe("missing");
   });
 
   it("reads a document, and refuses what it cannot read as one", () => {
@@ -363,7 +364,7 @@ describe("the queue's list", () => {
     fields: [{ name: "title", label: "Title", state: "missing" }],
   };
 
-  it("groups the fields by document, and hands the clicked one back", async () => {
+  it("draws a row per field, and hands the clicked one back", async () => {
     const onSelect = vi.fn();
     const { QueueList } = await import("../QueueList");
     renderWithProviders(
@@ -381,7 +382,7 @@ describe("the queue's list", () => {
       />
     );
     const button = screen.getByRole("button", {
-      name: "Title, Missing, About, in Pages",
+      name: "About, Missing, Pages · Title",
     });
     // The name starts with the words the button shows, read as a reader meets
     // them in the markup: nothing put between them that the page does not
@@ -392,7 +393,7 @@ describe("the queue's list", () => {
         .trim()
         .toLowerCase();
     const shown = words(button.textContent);
-    expect(shown).toBe("title missing");
+    expect(shown).toBe("about missing pages title");
     expect(words(button.getAttribute("aria-label")).startsWith(shown)).toBe(
       true
     );
@@ -513,7 +514,7 @@ describe("the queue's list", () => {
       failedRead([{ documents: [row], meta: { total: 3, nextCursor: "abc" } }])
     );
     expect(
-      screen.getByRole("button", { name: "Title, Missing, About, in Pages" })
+      screen.getByRole("button", { name: "About, Missing, Pages · Title" })
     ).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toMatch(
       /Couldn.t load the queue\. The server didn't answer\./
@@ -607,6 +608,145 @@ describe("the queue's item", () => {
     expect(Object.keys(payloads[0])).not.toContain("summary");
   });
 
+  it("names where the text is, heads it with its field, and opens the editor in its language", async () => {
+    schemas.collection = {
+      ...COLLECTION,
+      fields: [
+        {
+          name: "title",
+          type: "text",
+          label: "Title",
+          admin: { description: "Shown on the page's tab." },
+        },
+        COLLECTION.fields[1],
+      ],
+    };
+    const { QueueItem } = await import("../QueueItem");
+    renderWithProviders(
+      <QueueItem
+        item={ITEM}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={() => {}}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    expect(screen.getByText("Pages › About")).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Title" })
+    ).toBeInTheDocument();
+    const group = await screen.findByRole("group", { name: "Title" });
+    expect(
+      screen.getByRole("link", { name: "Open in the editor" })
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining(
+        translationAddress(ITEM.document, { target: "es" })
+      )
+    );
+    // The note is said once, in the column beside the text, and not under
+    // the control as well.
+    const column = screen.getByRole("complementary", {
+      name: "About this field",
+    });
+    expect(within(column).getByText("Shown on the page's tab.")).toBeTruthy();
+    expect(within(group).queryByText("Shown on the page's tab.")).toBeNull();
+  });
+
+  it("writes a text inside a repeater as an item of its own, and saves it with the page's save", async () => {
+    const FINGERPRINT = "f".repeat(64);
+    schemas.collection = {
+      ...COLLECTION,
+      fields: [
+        ...COLLECTION.fields,
+        {
+          name: "slides",
+          type: "repeater",
+          label: "Slides",
+          labels: { singular: "Slide", plural: "Slides" },
+          fields: [{ name: "caption", type: "text", label: "Caption" }],
+        },
+      ],
+    };
+    const slides = (captions: { a: string | null; b: string | null }) => [
+      { id: "a", caption: captions.a },
+      { id: "b", caption: captions.b },
+    ];
+    const written = { ...WRITTEN, slides: slides({ a: "Uno", b: null }) };
+    const live = {
+      ...LIVE,
+      slides: written.slides,
+      _allLocales: {
+        ...LIVE._allLocales,
+        slides: {
+          en: slides({ a: "One", b: "Two" }),
+          es: written.slides,
+        },
+      },
+    };
+    api.findByID.mockImplementation(
+      (_slug: string, _id: string, read: { everyLanguage?: boolean }) =>
+        Promise.resolve(read.everyLanguage ? live : written)
+    );
+    const caption = (id: string) => ({
+      address: [{ field: "slides" }, { row: id }, { field: "caption" }],
+      path: `slides#${id}.caption`,
+      canEdit: true,
+      sources: [
+        { locale: "en", value: `Listed ${id}`, fingerprint: FINGERPRINT },
+      ],
+      suggestion: null,
+    });
+    api.entryUnits.mockResolvedValue([...UNITS, caption("a"), caption("b")]);
+    const { QueueItem } = await import("../QueueItem");
+    const onSaved = vi.fn();
+    renderWithProviders(
+      <QueueItem
+        item={{
+          ...ITEM,
+          field: "slides#b.caption",
+          fieldLabel: "Slides › Caption",
+          state: "missing",
+        }}
+        target={{ code: "es", label: "Spanish", rtl: false }}
+        defaultLocale="en"
+        onSaved={onSaved}
+        onSkipped={() => {}}
+        onDirtyChange={() => {}}
+      />
+    );
+    // The one text, beside its own source, and no other text of the
+    // repeater.
+    const text = await screen.findByRole("group", {
+      name: "Slide 2, Caption",
+    });
+    expect(within(text).getByText("Listed b")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("group", { name: "Slide 1, Caption" })
+    ).not.toBeInTheDocument();
+    await userEvent.type(within(text).getByRole("textbox"), "Dos");
+    await userEvent.click(
+      screen.getByRole("button", { name: "Save and next" })
+    );
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    // The page's save of a text inside a container: the container with that
+    // text changed, claimed by the text's own path.
+    const payload = api.update.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      slides: slides({ a: "Uno", b: "Dos" }),
+      _rev: "3.es:1",
+      _provenance: {
+        "slides#b.caption": {
+          origin: "translated",
+          sourceLocale: "en",
+          sourceFingerprint: FINGERPRINT,
+        },
+      },
+    });
+    expect(Object.keys(payload)).not.toContain("title");
+  });
+
   it("drops a saved field from its own language's list and no other", async ({
     onTestFinished,
   }) => {
@@ -665,7 +805,7 @@ describe("the queue's item", () => {
         fieldParam="title"
       />
     );
-    const listed = { name: "Title, Missing, About, in Pages" };
+    const listed = { name: "About, Missing, Pages · Title" };
     const group = await screen.findByRole("group", { name: "Title" });
     const input = within(group).getByRole("textbox", { name: "Title" });
     await userEvent.clear(input);
@@ -1127,7 +1267,7 @@ describe("the queue's item", () => {
     await waitFor(() =>
       expect(
         screen.queryByRole("button", {
-          name: "Title, Out of date, About, in Pages",
+          name: "About, Out of date, Pages · Title",
         })
       ).toBeNull()
     );
@@ -1377,11 +1517,11 @@ describe("the queue's item", () => {
     answer = queuePage("a2", "Contact");
     void queryClient.invalidateQueries({ queryKey: ["translations", "queue"] });
     await screen.findByRole("button", {
-      name: "Title, Out of date, Contact, in Pages",
+      name: "Contact, Out of date, Pages · Title",
     });
     expect(
       screen.queryByRole("button", {
-        name: "Title, Out of date, About, in Pages",
+        name: "About, Out of date, Pages · Title",
       })
     ).toBeNull();
     // The words typed are still there, unsaved.
@@ -1462,18 +1602,18 @@ describe("the queue's item", () => {
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     expect(
       screen.queryByRole("button", {
-        name: "Title, Out of date, About, in Pages",
+        name: "About, Out of date, Pages · Title",
       })
     ).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Title, Missing, About, in Pages" })
+      screen.queryByRole("button", { name: "About, Missing, Pages · Title" })
     ).toBeNull();
 
     // The answer asked after the save lists it as missing: it is back.
     for (const answer of held) answer();
     expect(
       await screen.findByRole("button", {
-        name: "Title, Missing, About, in Pages",
+        name: "About, Missing, Pages · Title",
       })
     ).toBeTruthy();
   });
