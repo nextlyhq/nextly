@@ -217,6 +217,7 @@ import {
   languageRevisionsOf,
   storedRevisionsOf,
 } from "../../versions/document-revision";
+import { followDraftComponentRelations } from "../../versions/draft-component-relations";
 import {
   draftDocumentFacts,
   resolveDraftOverlay,
@@ -1077,6 +1078,11 @@ export class SingleQueryService extends BaseService {
     // assembly reads them (`fieldsStoredOnRow`), so a draft and the live document match.
     const rowFields = fieldsStoredOnRow(singleMeta.fields);
     overlaid = await this.readUploadFields(overlaid, rowFields, options);
+    const readChain = resolveLocaleChain(
+      this.localization,
+      options.locale,
+      options.fallbackLocale
+    );
     // The SAME context the live document's relationships were read under,
     // so a related row is judged identically whether it arrived through the
     // live row or through the draft that replaces it.
@@ -1084,15 +1090,7 @@ export class SingleQueryService extends BaseService {
       overlaid,
       rowFields,
       options.depth,
-      this.relatedRowAccess(
-        options,
-        enforceRelatedFieldAccess,
-        resolveLocaleChain(
-          this.localization,
-          options.locale,
-          options.fallbackLocale
-        )
-      ),
+      this.relatedRowAccess(options, enforceRelatedFieldAccess, readChain),
       // As the live read does: the caller is threaded, so nested targets can
       // be judged too.
       true,
@@ -1102,7 +1100,29 @@ export class SingleQueryService extends BaseService {
     // Component POPULATION is deliberately NOT re-run, mirroring the collection
     // overlay. The snapshot already carries the draft's own component values;
     // re-reading them from their tables would replace the pending edits with
-    // live content, which is the one thing an overlay must not do.
+    // live content, which is the one thing an overlay must not do. Only the
+    // relations those values hold are followed, as the live read follows them.
+    const fieldGroups = this.fieldGroupDataService;
+    if (fieldGroups) {
+      const access = this.componentReadAccess(
+        options,
+        enforceRelatedFieldAccess,
+        readChain
+      );
+      overlaid = (await followDraftComponentRelations(
+        overlaid,
+        singleMeta.fields,
+        view.componentSchemas,
+        (instance, slugOfGroup, own) =>
+          fieldGroups.followInstanceRelations(
+            instance,
+            slugOfGroup,
+            own,
+            options.depth,
+            access
+          )
+      )) as SingleDocument;
+    }
 
     // The flag the editor reads to show "Changed" and offer Discard. Set only
     // when a draft was actually overlaid, so a read of a language with no

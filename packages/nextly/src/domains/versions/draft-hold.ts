@@ -163,6 +163,22 @@ export function inFieldShape(
   return shaped;
 }
 
+/**
+ * The names of `fields` a save holds a value of, one a hook added included. The links of those are
+ * compared as they stand; every other field is stored on both sides, and its links are compared by
+ * their ids.
+ */
+export function fieldsSent(
+  fields: readonly unknown[],
+  save: Readonly<{
+    values: Readonly<Record<string, unknown>>;
+    components: Readonly<Record<string, unknown>>;
+  }>
+): ReadonlySet<string> {
+  const values = inFieldShape(namedFieldShapes(fields), save.values);
+  return new Set(Object.keys({ ...values, ...save.components }));
+}
+
 /** Each named field of `fields`, and whether its value is kept as JSON, for `inFieldShape`. */
 export function namedFieldShapes(
   fields: readonly unknown[]

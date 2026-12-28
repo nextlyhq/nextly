@@ -19,6 +19,7 @@ import { DOCUMENT_RESTORED_FROM_KEY } from "../../lib/system-columns";
 import { deepEqual } from "../../shared/lib/deep-equal";
 
 import type { VersionsDbApi } from "./db-api";
+import type { LinksById } from "./links-by-id";
 import { VersionsRepository, type VersionRef } from "./versions-repository";
 
 /** Each restored field's version, by top-level field name. */
@@ -100,7 +101,9 @@ export async function sourcesHeld(
   tx: VersionsDbApi,
   ref: VersionRef,
   named: FieldSources,
-  snapshot: Record<string, unknown>
+  snapshot: Record<string, unknown>,
+  /** Names each link of a named version by its id, as the save's own are named. */
+  linksById: LinksById = document => document
 ): Promise<FieldSources | undefined> {
   const stored = await new VersionsRepository(tx).snapshotsByVersionNo(
     ref,
@@ -109,7 +112,7 @@ export async function sourcesHeld(
   const values = new Map<number, Readonly<Record<string, unknown>>>();
   for (const [versionNo, held] of stored) {
     if (held && typeof held === "object") {
-      values.set(versionNo, held as Record<string, unknown>);
+      values.set(versionNo, linksById(held as Record<string, unknown>));
     }
   }
   return sourcesStillRestored(named, snapshot, values);

@@ -28,6 +28,7 @@ import {
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import { assembleStoredValue } from "../../i18n/shared-structure";
 import { draftComponentValues } from "../../versions/draft-components";
+import { withLinksById } from "../../versions/links-by-id";
 import {
   type ComponentFieldResolver,
   stripSingleComponentTags,
@@ -79,7 +80,12 @@ export function splitPendingChange(
    */
   componentFields?: ComponentFieldResolver
 ): PendingChangeParts {
-  const draft = (snapshot ?? {}) as Record<string, unknown>;
+  // Each link by its id.
+  const draft = withLinksById(
+    (snapshot ?? {}) as Record<string, unknown>,
+    fields as FieldConfig[],
+    slug => componentFields?.(slug)
+  );
   // The draft records each fixed component with its type; neither the rows
   // nor a component write's validators see that tag on an ordinary write, so
   // it comes off both halves here. A dynamic zone's row type is its public

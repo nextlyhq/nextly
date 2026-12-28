@@ -35,6 +35,7 @@ import {
   valueOf,
 } from "../i18n/shared-structure";
 
+import { withLinksById } from "./links-by-id";
 import { namesNoneOfItsTexts } from "./texts-recorded";
 
 /**
@@ -128,6 +129,8 @@ export interface RestoreSchemaContext {
    * translated inside (`namesNoneOfItsTexts`) is then named in `withoutTexts`.
    */
   recordsNoLanguage?: boolean;
+  /** The fields whose links stay as sent (`fieldsSent`). */
+  linksAsSent?: ReadonlySet<string>;
 }
 
 export interface RestorePayloadResult {
@@ -687,6 +690,12 @@ export function buildRestorePayload(
 
   const known = topLevelFields(fields);
   const { componentSchemas } = context;
+  const document = withLinksById(
+    snapshot as Record<string, unknown>,
+    fields,
+    slug => componentSchemas?.get(slug)?.fields,
+    context.linksAsSent
+  );
 
   /** System columns that exist only when the entity actually has them. */
   const systemColumns = new Map<string, boolean>([
@@ -699,7 +708,7 @@ export function buildRestorePayload(
   const droppedFields: string[] = [];
   const withoutTexts: string[] = [];
 
-  for (const [key, recorded] of Object.entries(snapshot)) {
+  for (const [key, recorded] of Object.entries(document)) {
     if (IMMUTABLE_FIELDS.has(key)) continue;
 
     const field = known.get(key);

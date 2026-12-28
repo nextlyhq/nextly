@@ -66,6 +66,7 @@ import { referencedFieldGroupFields } from "../../field-groups/storage/field-gro
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
 import { shapeDefinitionsIn } from "../../versions/draft-save";
+import { withLinksById } from "../../versions/links-by-id";
 import {
   type ComponentFieldResolver,
   resolveComponentFieldMap,
@@ -374,6 +375,8 @@ export interface PromoteGateContext {
    * validates once, and whose languages' own values are each one's own publish's to validate.
    */
   fieldRulesOnly?: boolean;
+  /** The fields whose links are compared as sent (`fieldsSent`). */
+  linksAsSent?: ReadonlySet<string>;
 }
 
 /**
@@ -443,8 +446,18 @@ export async function promotionIssues(
     // holds the tag: shown it, a validator that refuses unknown keys refused
     // the publish of an unchanged Single. The tags stay on the stored draft,
     // which is what the write promotes from.
+    // Each link by its id, on both sides, but as sent in a field a save sent.
     const untagged = (document: Record<string, unknown>) =>
-      stripSingleComponentTags(document, ctx.fields, ctx.componentFields);
+      stripSingleComponentTags(
+        withLinksById(
+          document,
+          ctx.fields,
+          slug => ctx.componentFields?.(slug),
+          ctx.linksAsSent
+        ),
+        ctx.fields,
+        ctx.componentFields
+      );
     const resolved = await resolveForLocale(
       untagged(promoted),
       untagged(live),

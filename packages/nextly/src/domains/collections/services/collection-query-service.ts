@@ -49,7 +49,6 @@ import {
   writeLanguagesFor,
 } from "../../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
-import { isFieldGroupField } from "../../../collections/fields/guards";
 import type { FieldConfig } from "../../../collections/fields/types";
 import {
   asNotMigrated,
@@ -160,7 +159,6 @@ import {
 import { passwordReachOf } from "../../field-groups/password-reach";
 import { fieldGroupFieldsToPopulate } from "../../field-groups/services/field-group-query-service";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
-import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import {
   buildFieldMissingCondition,
@@ -238,6 +236,7 @@ import {
   languageRevisionsOf,
   storedRevisionsOf,
 } from "../../versions/document-revision";
+import { followDraftComponentRelations } from "../../versions/draft-component-relations";
 import {
   draftDocumentFacts,
   resolveDraftOverlay,
@@ -252,10 +251,7 @@ import {
   SHARED_DRAFT_SLOT,
 } from "../../versions/part-drafts";
 import { pendingChangeCondition } from "../../versions/pending-change-condition";
-import {
-  buildRestorePayload,
-  type ComponentSchemas,
-} from "../../versions/restore-snapshot";
+import { buildRestorePayload } from "../../versions/restore-snapshot";
 import { resolveComponentSchemas } from "../../versions/restore-version";
 import {
   rehydrateSnapshotDates,
@@ -6216,11 +6212,17 @@ export class CollectionQueryService extends BaseService {
             // Expand those relations on the snapshot's own component values, so a
             // draft read matches a live read at depth > 0 without re-reading the
             // live component rows (which would replace the pending edits).
-            draftEntry = await this.expandDraftComponentRelations(
+            draftEntry = await followDraftComponentRelations(
               draftEntry,
-              fields as FieldConfig[],
+              declaredFields,
               draftComponentSchemas,
-              expandOptions
+              (instance, slug, own) =>
+                this.relationshipService.expandRelationships(
+                  instance,
+                  slug,
+                  own as unknown as FieldDefinition[],
+                  expandOptions
+                )
             );
           }
           // Snapshot serialization turned Date values into ISO strings, but an
@@ -6424,94 +6426,6 @@ export class CollectionQueryService extends BaseService {
   // ============================================================
   // PRIVATE HELPER METHODS
   // ============================================================
-
-  /**
-   * Expand relationship fields nested inside a working draft's component values,
-   * using each component's own schema and WITHOUT re-reading the component rows.
-   *
-   * The parent-schema `expandRelationships` does not traverse component fields,
-   * so a relationship inside a draft component would otherwise stay an id on a
-   * draft read while a live read populates it. The draft snapshot already carries
-   * the component values (re-reading them would replace the pending edits with
-   * live content), so this walks and expands them in place.
-   */
-  private async expandDraftComponentRelations(
-    entry: Record<string, unknown>,
-    parentFields: FieldConfig[],
-    componentSchemas: ComponentSchemas | null,
-    options: Parameters<CollectionRelationshipService["expandRelationships"]>[3]
-  ): Promise<Record<string, unknown>> {
-    if (!componentSchemas) return entry;
-    const out = { ...entry };
-    for (const field of parentFields) {
-      if (!isFieldGroupField(field)) continue;
-      const name = (field as { name?: unknown }).name;
-      if (typeof name !== "string" || !(name in out)) continue;
-      out[name] = await this.expandComponentInstanceRelations(
-        out[name],
-        field,
-        componentSchemas,
-        options
-      );
-    }
-    return out;
-  }
-
-  /**
-   * Expand one component value, or each element when the field is repeatable or a
-   * dynamic zone, resolving each instance against its own component schema.
-   */
-  private async expandComponentInstanceRelations(
-    value: unknown,
-    field: FieldConfig,
-    componentSchemas: ComponentSchemas,
-    options: Parameters<CollectionRelationshipService["expandRelationships"]>[3]
-  ): Promise<unknown> {
-    if (Array.isArray(value)) {
-      return Promise.all(
-        value.map(item =>
-          this.expandComponentInstanceRelations(
-            item,
-            field,
-            componentSchemas,
-            options
-          )
-        )
-      );
-    }
-    if (value === null || typeof value !== "object") return value;
-
-    const instance = value as Record<string, unknown>;
-    // A dynamic-zone row records the component it holds; a single-component field
-    // takes it from the field's declared slug.
-    // Asked rather than read: the stored spelling of this key changes with the storage
-    // migration, and a row written under the other one would read as untagged.
-    const tagged = readFieldGroupType(instance);
-    // Either spelling for the single-mode fallback, on the same rule the
-    // write and the diff resolve references by.
-    const declared = extractFieldGroupReferences(field).single;
-    const slug = typeof tagged === "string" ? tagged : declared;
-    if (slug === undefined) return instance;
-
-    const schema = componentSchemas.get(slug);
-    if (!schema || !schema.resolved) return instance;
-
-    // Expand this component's own relationship fields, then recurse into any
-    // component nested inside it.
-    let expanded = await this.relationshipService.expandRelationships(
-      instance,
-      slug,
-      schema.fields as unknown as FieldDefinition[],
-      options
-    );
-    expanded = await this.expandDraftComponentRelations(
-      expanded,
-      schema.fields,
-      componentSchemas,
-      options
-    );
-    return expanded;
-  }
 
   /**
    * Build WHERE condition for full-text search across multiple fields.

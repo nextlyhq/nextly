@@ -2284,6 +2284,28 @@ export class FieldGroupQueryService extends BaseService {
     return null;
   }
 
+  /**
+   * The relations one instance of a field group placed on a document holds itself, followed as a
+   * read of the document at `depth` follows them. The instance need not be a stored one: a
+   * working draft holds its own.
+   */
+  followInstanceRelations(
+    instance: Record<string, unknown>,
+    slug: string,
+    fields: FieldConfig[],
+    depth: number = DEFAULT_COMPONENT_DEPTH,
+    access?: ComponentReadAccess
+  ): Promise<Record<string, unknown>> {
+    return this.expandComponentRelationships(
+      instance,
+      slug,
+      fields,
+      depth,
+      1,
+      access
+    );
+  }
+
   private async expandComponentRelationships(
     componentData: Record<string, unknown>,
     componentSlug: string,
