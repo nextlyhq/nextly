@@ -300,6 +300,54 @@ describe.each(getConfiguredTestDialects())(
       ).toMatchObject({ status: 401, json: { error: "invalid_client" } });
     });
 
+    it("whose removal fails part way is on the audit log once, and asking again finishes it", async () => {
+      const install = await bootSignIn(dialect);
+      const added = await call(install, "POST", "/apps", {
+        credential: install.owner,
+        type: "application/json",
+        body: JSON.stringify({ name: "Desk", redirectUris: [LOOPBACK] }),
+      });
+      const { item } = (await added.json()) as {
+        item: { id: string; clientId: string };
+      };
+      const accessToken = await passFor(install, {
+        clientId: item.clientId,
+        redirectUri: LOOPBACK,
+      });
+      const remove = async () =>
+        (
+          await call(install, "DELETE", `/apps/${item.id}`, {
+            credential: install.owner,
+          })
+        ).status;
+      const removals = async () =>
+        (
+          await install.handle.adapter.select("audit_log", {
+            where: {
+              and: [
+                {
+                  column: "kind",
+                  op: "=",
+                  value: "nextlyhq-plugin-mcp.ai-app.removed",
+                },
+              ],
+            },
+          })
+        ).length;
+
+      vi.spyOn(install.recorder, "connectionsOf").mockRejectedValueOnce(
+        new Error("the database went away")
+      );
+      expect(await remove()).toBe(500);
+      expect(await removals()).toBe(1);
+      expect(await standing(install, accessToken)).toBe("stands");
+
+      // Removed already, and its connections end now.
+      expect(await remove()).toBe(404);
+      expect(await standing(install, accessToken)).toBe("revoked");
+      expect(await removals()).toBe(1);
+    });
+
     it("connecting again ends the connection it replaces, once the new one stands", async () => {
       const install = await bootSignIn(dialect);
       const first = await connected(install);

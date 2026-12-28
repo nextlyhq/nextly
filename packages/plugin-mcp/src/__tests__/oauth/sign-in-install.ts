@@ -83,18 +83,21 @@ class MemoryRecorder implements ConnectionRecorder {
   readonly connections = new Map<string, NewConnection>();
   readonly discarded: string[] = [];
 
-  async record(
-    _ctx: unknown,
-    connection: NewConnection
-  ): Promise<{ replaces: string[] }> {
-    const replaces = [...this.connections.values()]
-      .filter(
-        held =>
-          held.userId === connection.userId && held.app.id === connection.app.id
-      )
-      .map(held => held.connectionId);
+  async record(_ctx: unknown, connection: NewConnection): Promise<void> {
     this.connections.set(connection.connectionId, connection);
-    return { replaces };
+  }
+
+  async othersOf(
+    _ctx: unknown,
+    connectionId: string
+  ): Promise<{ earlier: string[]; later: boolean }> {
+    const own = this.connections.get(connectionId);
+    // A map keeps the order its entries were added in.
+    const ids = [...this.connections.values()]
+      .filter(held => held.userId === own?.userId && held.app.id === own.app.id)
+      .map(held => held.connectionId);
+    const at = ids.indexOf(connectionId);
+    return { earlier: ids.slice(0, at), later: at < ids.length - 1 };
   }
 
   async discard(_ctx: unknown, connectionId: string): Promise<void> {

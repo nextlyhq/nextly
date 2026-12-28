@@ -11,9 +11,11 @@
  * something the person can put right leaves the request to be answered again.
  * Spending it is one write only one answer can win, and it comes before
  * anything is made. An allowed app is then recorded first and given its pass
- * second, so no pass stands without a record; a pass core refuses takes its
- * record with it. The connections it replaces end last, once the new one
- * stands.
+ * second, so no pass stands without a record. What may have changed while the
+ * pass was being made is asked once it stands: an app removed then, or
+ * connected again, found no pass to end. The connections it replaces end last.
+ * Whatever stops this part way takes the pass and its record back, since the
+ * app is never given the code.
  *
  * @module oauth/sign-in/grant
  */
@@ -27,6 +29,7 @@ import {
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
+import { knownClient } from "../registry";
 import { jsonBody } from "../route-help";
 
 import { PASSING_REFUSAL } from "./access";
@@ -151,7 +154,7 @@ function refuseUnlessOffered(
 
 /**
  * Record the connection, make its pass and end the ones it replaces. Answers
- * the one-use code the app exchanges.
+ * the one-use code the app exchanges, or takes back what it made and throws.
  */
 async function connect(
   request: Request,
@@ -167,13 +170,12 @@ async function connect(
   }
 ): Promise<string> {
   const { recorder } = serving.parts;
-  const passes = passesOf(ctx);
   const { app } = allowed.client;
   const { resource } = allowed.address;
   const { ceiling } = allowed;
   const connectionId = randomUUID();
 
-  const { replaces } = await recorder.record(ctx, {
+  await recorder.record(ctx, {
     connectionId,
     userId: allowed.userId,
     app: {
@@ -187,9 +189,8 @@ async function connect(
     resource,
   });
 
-  let consent: Awaited<ReturnType<typeof passes.beginConsent>>;
   try {
-    consent = await passes.beginConsent(request, {
+    const consent = await passesOf(ctx).beginConsent(request, {
       connectionId,
       appName: app.name,
       audience: resource,
@@ -198,19 +199,63 @@ async function connect(
       codeChallenge: allowed.codeChallenge,
       scope: scopeOfLevel(ceiling.level),
     });
+    if (!consent.ok) throw await refusedConsent(ctx, serving, consent.reason);
+    await replaceEarlier(ctx, serving, app.clientId, connectionId);
+    return consent.grantCode;
   } catch (error) {
-    await recorder.discard(ctx, connectionId);
+    await takeBack(ctx, serving, connectionId);
     throw error;
   }
-  if (!consent.ok) {
-    await recorder.discard(ctx, connectionId);
-    throw await refusedConsent(ctx, serving, consent.reason);
-  }
+}
 
-  for (const replaced of replaces) {
+/**
+ * End the connections the new one replaces, once it is still the one to keep.
+ * Removing an app, and connecting it again, each end the connections they find
+ * recorded, and one whose pass isn't made yet has nothing to end. Asked now
+ * that the pass stands, either of them came before and is seen here, or comes
+ * after and ends this connection itself.
+ */
+async function replaceEarlier(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  clientId: string,
+  connectionId: string
+): Promise<void> {
+  if ((await knownClient(ctx.db, clientId)) === null) {
+    throw signInError("MCP_SIGN_IN_APP_UNKNOWN", "client-removed-meanwhile");
+  }
+  const { earlier, later } = await serving.parts.recorder.othersOf(
+    ctx,
+    connectionId
+  );
+  if (later) throw signInError("MCP_SIGN_IN_EXPIRED", "connected-meanwhile");
+  const passes = passesOf(ctx);
+  for (const replaced of earlier) {
     await passes.end({ connectionId: replaced });
   }
-  return consent.grantCode;
+}
+
+/**
+ * Take back a connection that was not made after all: its pass, where one was
+ * made, and then its record, which stays while the pass can't be ended, so
+ * that whoever lists connections still sees it. Never throws, so the person is
+ * told what stopped the connection rather than what stopped this.
+ */
+async function takeBack(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  connectionId: string
+): Promise<void> {
+  try {
+    await passesOf(ctx).end({ connectionId });
+    await serving.parts.recorder.discard(ctx, connectionId);
+  } catch (error) {
+    ctx.logger.error("An AI app's unfinished connection can't be taken back", {
+      reason: "mcp-sign-in-take-back-failed",
+      connectionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /**

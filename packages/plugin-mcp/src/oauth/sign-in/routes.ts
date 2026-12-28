@@ -70,7 +70,9 @@ export function signInRoutes(
       method: "GET",
       path: `${base}/authorize`,
       public: true,
-      rateLimit: "general",
+      // No limit of the route's own: core's request limit holds each caller,
+      // and one of the route's own would hold everyone together where the site
+      // can't tell addresses apart, so that anyone could keep it used up.
       noStore: true,
       handler: (request, ctx) => authorize(request, ctx, serving),
     },

@@ -40,6 +40,7 @@ import {
   tellAddresses,
   tokenRequest,
   type SignInInstall,
+  VERIFIER,
 } from "./sign-in-install";
 
 const MINUTE = 60_000;
@@ -71,6 +72,52 @@ describe.each(getConfiguredTestDialects())(
       return () => {
         auth.aiAppPasses = install.passes;
       };
+    }
+
+    /**
+     * Runs `meanwhile` once, after a connection is recorded and before core
+     * makes its pass, with core's other steps as `also` has them. Answers the
+     * code core then gave, which the app is told or not.
+     */
+    function whilePassIsMade(
+      install: SignInInstall,
+      meanwhile: () => Promise<void>,
+      also: Partial<SignInInstall["passes"]> = {}
+    ): { code: () => string } {
+      let code = "";
+      let ran = false;
+      const { auth } = install.ctx;
+      auth.aiAppPasses = {
+        ...(auth.aiAppPasses ?? install.passes),
+        ...also,
+        beginConsent: async (request, input) => {
+          if (ran) return install.passes.beginConsent(request, input);
+          ran = true;
+          await meanwhile();
+          const consent = await install.passes.beginConsent(request, input);
+          if (consent.ok) code = consent.grantCode;
+          return consent;
+        },
+      };
+      return { code: () => code };
+    }
+
+    /** Core's answer to the app giving it `code`. */
+    const redeem = (install: SignInInstall, code: string) =>
+      install.passes.issue(code, {
+        clientId: CLIENT_ID,
+        redirectUri: REDIRECT,
+        codeVerifier: VERIFIER,
+      });
+
+    /** That a pass core made for `code` is over, and its record is gone. */
+    async function expectTakenBack(
+      install: SignInInstall,
+      code: string
+    ): Promise<void> {
+      expect(code !== "", "core made the pass").toBe(true);
+      expect((await redeem(install, code)).ok).toBe(false);
+      expect(install.recorder.discarded).toHaveLength(1);
     }
 
     /** Has no limit hold back a fetch, so two may come at one moment. */
@@ -124,7 +171,16 @@ describe.each(getConfiguredTestDialects())(
           const install = await bootSignIn(dialect);
           const handle = await begin(install, changes);
           const shown = await look(install, handle);
-          expect(shown.json).toMatchObject({ status: "return" });
+          // The page shows who the app is and where it returns before it
+          // sends anyone there.
+          expect(shown.json).toMatchObject({
+            status: "return",
+            app: {
+              clientId: CLIENT_ID,
+              name: APP_DOCUMENT.client_name,
+              returnsTo: { domain: "example.net" },
+            },
+          });
           expect(appAnswer(shown)).toEqual({
             error,
             state: "state-1",
@@ -328,6 +384,52 @@ describe.each(getConfiguredTestDialects())(
           expect(install.recorder.discarded).toHaveLength(1);
         }
       );
+
+      it("for an app removed while its pass was being made", async () => {
+        const install = await bootSignIn(dialect);
+        const table = install.ctx.db.table(apps);
+        const made = whilePassIsMade(install, async () => {
+          await install.ctx.db
+            .update(apps, { removedAt: new Date() })
+            .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
+        });
+        const answer = await allow(install, await begin(install));
+        expect(codeOf(answer)).toBe("MCP_SIGN_IN_APP_UNKNOWN");
+        await expectTakenBack(install, made.code());
+      });
+
+      it("while the same person connects the app again: the later one stands", async () => {
+        const install = await bootSignIn(dialect);
+        const later = await begin(install);
+        let laterCode = "";
+        const made = whilePassIsMade(install, async () => {
+          laterCode = appAnswer(await allow(install, later)).code ?? "";
+        });
+        const answer = await allow(install, await begin(install));
+        expect(codeOf(answer)).toBe("MCP_SIGN_IN_EXPIRED");
+        await expectTakenBack(install, made.code());
+        expect(install.recorder.connections.size).toBe(1);
+        expect((await redeem(install, laterCode)).ok).toBe(true);
+      });
+
+      it("whose earlier connection can't be ended: the new one is taken back", async () => {
+        const install = await bootSignIn(dialect);
+        expect(
+          appAnswer(await allow(install, await begin(install))).code
+        ).toBeTruthy();
+        let failed = false;
+        const made = whilePassIsMade(install, async () => undefined, {
+          end: async input => {
+            if (failed) return install.passes.end(input);
+            failed = true;
+            throw new Error("the database went away");
+          },
+        });
+        const answer = await allow(install, await begin(install));
+        expect(answer.status).toBe(500);
+        expect(failed).toBe(true);
+        await expectTakenBack(install, made.code());
+      });
 
       it("above the level offered, and the page is told what is", async () => {
         const install = await bootSignIn(dialect);

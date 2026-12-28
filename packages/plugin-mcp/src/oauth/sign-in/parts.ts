@@ -50,14 +50,19 @@ export interface NewConnection {
 export interface ConnectionRecorder {
   /**
    * Record a connection, before its pass is made, so no pass ever stands
-   * without a record. Answers the ids of the same person's connections to the
-   * same app, which this one replaces once its pass is made.
+   * without a record.
    */
-  record(
+  record(ctx: PluginRouteContext, connection: NewConnection): Promise<void>;
+  /**
+   * The same person's other connections to the same app that still stand, by
+   * the one order all of them were recorded in, whoever asks: the ids of those
+   * recorded before `connectionId`, and whether any was recorded after it.
+   */
+  othersOf(
     ctx: PluginRouteContext,
-    connection: NewConnection
-  ): Promise<{ readonly replaces: readonly string[] }>;
-  /** Take back a record whose pass was refused. */
+    connectionId: string
+  ): Promise<{ readonly earlier: readonly string[]; readonly later: boolean }>;
+  /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
   /** The ids of an app's connections that still stand, whoever's they are. */
   connectionsOf(

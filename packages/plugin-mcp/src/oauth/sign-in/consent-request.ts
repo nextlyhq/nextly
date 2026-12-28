@@ -9,7 +9,10 @@
  *   be allowed. `details` names the details shown, and the person's answer
  *   gives it back, so nobody allows an app whose details changed meanwhile.
  * - `return`: the app's own request was wrong, and `redirectTo` takes the
- *   browser back to tell it so. There is nothing to decide.
+ *   browser back to tell it so. There is nothing to allow, but the address is
+ *   the app's, so the page shows who the app is and where it returns, and goes
+ *   there only when the person says so: a link to this site never sends anyone
+ *   on to another by itself.
  *
  * Reading leaves the request as it is, so the page can be reloaded.
  *
@@ -74,6 +77,7 @@ export async function consentRequest(
   if (!asked.ok) {
     return respondDoc({
       status: "return",
+      app: facts,
       redirectTo: returnToApp(
         held.request,
         { error: asked.error },
