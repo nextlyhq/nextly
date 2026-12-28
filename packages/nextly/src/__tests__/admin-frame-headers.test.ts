@@ -13,7 +13,10 @@
  */
 import { checkCustomRoutes } from "next/dist/lib/load-custom-routes.js";
 import { getPathMatch } from "next/dist/shared/lib/router/utils/path-match.js";
-import { matchHas } from "next/dist/shared/lib/router/utils/prepare-destination.js";
+import {
+  compileNonPath,
+  matchHas,
+} from "next/dist/shared/lib/router/utils/prepare-destination.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { nextlyUploadHeaders, withNextly } from "../next";
@@ -29,7 +32,8 @@ type HeaderRule = {
 /**
  * The headers Next.js sends for `path` under `rules`, for a request carrying
  * `requestHeaders`: every matching rule, later rules winning, as the
- * Next.js `headers()` docs say.
+ * Next.js `headers()` docs say, each value filled in by Next.js's own code
+ * with what the address and the conditions name.
  */
 function sentFor(
   rules: HeaderRule[],
@@ -38,12 +42,18 @@ function sentFor(
 ): Record<string, string> {
   const sent: Record<string, string> = {};
   for (const rule of rules) {
-    if (getPathMatch(rule.source)(path) === false) continue;
+    const matched = getPathMatch(rule.source)(path);
+    if (matched === false) continue;
     // Next.js's own check of `has` and `missing`, which reads only the
     // request's headers for header conditions.
     const request = { headers: requestHeaders };
-    if (matchHas(request, {}, rule.has, rule.missing) === false) continue;
-    for (const header of rule.headers) sent[header.key] = header.value;
+    const held = matchHas(request, {}, rule.has, rule.missing);
+    if (held === false) continue;
+    const params = { ...matched, ...held };
+    for (const { key, value } of rule.headers) {
+      sent[key] =
+        Object.keys(params).length > 0 ? compileNonPath(value, params) : value;
+    }
   }
   return sent;
 }
@@ -367,9 +377,67 @@ describe("the pages nobody may frame", () => {
     ).toBe("default-src 'none', frame-ancestors 'none'");
   });
 
+  it.each([
+    [
+      "/admin/alone/:plugin/:path*",
+      "connect-src https://:plugin.example.com",
+      "connect-src https://acme-connect.example.com",
+    ],
+    [
+      "/admin/:path*",
+      "default-src 'self'; report-uri /csp/:path*",
+      "default-src 'self'; report-uri /csp/alone/acme-connect/allow",
+    ],
+    [
+      "/admin/:section(alone|settings)/:rest*",
+      "report-uri /csp/:section",
+      "report-uri /csp/alone",
+    ],
+  ])(
+    "fill in what the site's policy names of the address, where its rule is %s",
+    async (source, value, filled) => {
+      const site = policy(source, value);
+      // What the site's own rule sends there, to be kept as it is.
+      expect(sentFor([site], ALONE)).toEqual({
+        "Content-Security-Policy": filled,
+      });
+      const rules = await wrappedRules({ headers: async () => [site] });
+      expect(sentFor(rules, ALONE)).toEqual({
+        "Content-Security-Policy": `${filled}, frame-ancestors 'none'`,
+        "X-Frame-Options": "DENY",
+      });
+    }
+  );
+
+  it("fill in what the site's policy names of a condition", async () => {
+    const rules = await wrappedRules({
+      headers: async () => [
+        policy("/:path*", "connect-src https://:tenant.example.com", [
+          { type: "header", key: "x-tenant", value: "(?<tenant>.*)" },
+        ]),
+      ],
+    });
+    expect(
+      sentFor(rules, ALONE, { "x-tenant": "acme" })["Content-Security-Policy"]
+    ).toBe("connect-src https://acme.example.com, frame-ancestors 'none'");
+  });
+
+  it("leave a site's policy as it is, X-Frame-Options refusing beside it, where it names its rule's first segment", async () => {
+    const rules = await wrappedRules({
+      headers: async () => [
+        policy("/:section/:rest*", "report-uri /csp/:section"),
+      ],
+    });
+    expect(sentFor(rules, ALONE)).toEqual({
+      "Content-Security-Policy": "report-uri /csp/admin",
+      "X-Frame-Options": "DENY",
+    });
+  });
+
   it("are not touched by a site's rule for other pages, which gets no copy", async () => {
     const about = policy("/about", "default-src 'self'");
-    const rules = await wrappedRules({ headers: async () => [about] });
+    const admin = policy("/admin/settings/:tab*", "default-src 'none'");
+    const rules = await wrappedRules({ headers: async () => [about, admin] });
     expect(sentFor(rules, ALONE)).toEqual(UNFRAMED);
     expect(sentFor(rules, "/about")).toEqual({
       "Content-Security-Policy": "default-src 'self'",
@@ -385,6 +453,7 @@ describe("the pages nobody may frame", () => {
         headers: async () => [
           policy("/((?!_next).*)", "default-src 'self'"),
           policy("/admin/:path*", "default-src 'self'"),
+          policy("/admin/alone/:plugin/:path*", "img-src https://:plugin.test"),
         ],
       });
       expect(rules.length).toBeGreaterThan(5);

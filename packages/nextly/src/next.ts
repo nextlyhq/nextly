@@ -288,9 +288,10 @@ const isNamed = (name: string) => (header: { key: string }) =>
  * refusal beside it as a second policy: a browser holds a page to every policy
  * it is sent.
  *
- * `X-Frame-Options` is put back under the name the site wrote it by. Should
- * Next.js stop saying how it reads a rule's address, no policy is sent again:
- * the site's then stands as it is, with `X-Frame-Options` refusing beside it.
+ * `X-Frame-Options` is put back under the name the site wrote it by. A policy
+ * whose rule can't be narrowed as it stands ({@link narrowedToUnframed}) isn't
+ * sent again: the site's then stands as it is, with `X-Frame-Options` refusing
+ * beside it.
  */
 async function unframedRulesAfter(
   own: readonly NextlyHeaderRule[]
@@ -303,8 +304,13 @@ async function unframedRulesAfter(
   const getPathMatch = await nextPathMatch();
   const policies = own.flatMap(rule => {
     const policy = rule.headers.filter(isNamed("content-security-policy"));
-    const source = narrowedToUnframed(rule.source, getPathMatch);
-    if (policy.length === 0 || source === null) return [];
+    if (policy.length === 0) return [];
+    const source = narrowedToUnframed(
+      rule.source,
+      policy.map(({ value }) => value),
+      getPathMatch
+    );
+    if (source === null) return [];
     const headers = policy.map(({ key, value }) => ({
       key,
       value: `${value}, ${FRAMED_BY_NOBODY}`,
@@ -317,15 +323,47 @@ async function unframedRulesAfter(
 }
 
 /**
+ * A source that starts with plain text, such as `/admin/:path*`: a check put
+ * between its first slash and that text leaves the rest of it as it is.
+ */
+const STARTS_WITH_TEXT = /^\/(?=[\w%~-])/;
+
+/**
+ * Whether one of `values` names a parameter of `source`, which Next.js fills
+ * in from the address, as `https://:tenant.example.com` does.
+ */
+function namesParameter(source: string, values: readonly string[]): boolean {
+  return [...source.matchAll(/:(\w+)/g)].some(([parameter]) =>
+    values.some(value => value.includes(parameter))
+  );
+}
+
+/**
  * A rule's `source` narrowed to the pages nobody may frame: the addresses
- * both match. The pattern Next.js compiles `source` to is asked ahead of
- * theirs, from after the leading slash every source starts with, and with the
- * trailing slash Next.js allows a rule's address. Null where it can't be read.
+ * both match. One that starts with plain text keeps every parameter, so the
+ * header `values` are filled in as in the site's own rule: a check that the
+ * address is one of those pages, which takes up no characters, is put after
+ * its first slash.
+ *
+ * In any other the first parameter takes the slash with it, which leaves no
+ * place for that check. There the pattern Next.js compiles `source` to is
+ * asked ahead of theirs, from after the leading slash every source starts
+ * with, and with the trailing slash Next.js allows a rule's address. That
+ * leaves the parameters out, so it is null where a value names one, as it is
+ * where the pattern can't be read.
  */
 function narrowedToUnframed(
   source: string,
+  values: readonly string[],
   getPathMatch: GetPathMatch | undefined
 ): string | null {
+  if (STARTS_WITH_TEXT.test(source)) {
+    return source.replace(
+      STARTS_WITH_TEXT,
+      () => `/:nextlyUnframed((?=${UNFRAMED_PAGES}$))`
+    );
+  }
+  if (namesParameter(source, values)) return null;
   let pattern = "";
   try {
     getPathMatch?.(source, {
