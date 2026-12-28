@@ -4,7 +4,10 @@ import { describe, expect, it } from "vitest";
 
 import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
-import { mcpPlugin } from "../plugin";
+import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
+import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
+import { buildMcpPlugin, mcpPlugin } from "../plugin";
+import { mcpSchema, mcpSchemaPlugin } from "../schema/definition";
 
 const require = createRequire(import.meta.url);
 const manifest = require("../../package.json") as {
@@ -107,31 +110,43 @@ describe("the plugin is published and inert", () => {
     // decides whether an install answers on the protocol is whether the route
     // exists at all.
     expect(mcpPlugin().contributes).toBeUndefined();
-    // The endpoint's three methods, and the three routes of apps added by hand.
-    expect(mcpPlugin({ enabled: true }).contributes?.routes).toHaveLength(6);
+    // The endpoint's three methods, and nothing beside them.
+    const { contributes } = mcpPlugin({ enabled: true });
+    expect(contributes?.routes?.map(route => route.path)).toEqual([
+      "/mcp",
+      "/mcp",
+      "/mcp",
+    ]);
   });
 
-  it("brings its table, its limits and its audit kinds only with the endpoint", () => {
-    // A site that never turns the endpoint on gains no table and runs no
-    // migration for it; one that does gets all of them together.
-    const off = mcpPlugin();
-    expect(off.schemaVersion).toBeUndefined();
-    expect(off.contributes?.schema).toBeUndefined();
-
+  it("asks nothing of a site for AI apps while no sign-in is served", () => {
+    // Over the whole of what the endpoint alone contributes, so a table, a
+    // version to be behind of, an audit kind or a limit added to it fails here.
     const on = mcpPlugin({ enabled: true });
-    expect(on.schemaVersion).toBe(1);
-    expect(on.contributes?.schema?.tables?.map(table => table.name)).toEqual([
-      "apps",
+    expect(on.schemaVersion).toBeUndefined();
+    expect(Object.keys(on.contributes ?? {})).toEqual(["routes"]);
+    expect(on.init).toBeUndefined();
+    expect(on.capabilities).toBeUndefined();
+  });
+
+  it("brings all that AI apps need together with sign-in, and nothing of it while it is off", () => {
+    // Read from where each part is defined, so one added there and forgotten
+    // in the plugin fails.
+    const on = buildMcpPlugin({ enabled: true }, true);
+    expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
+    expect(on.contributes?.schema).toBe(mcpSchema);
+    expect(on.contributes?.limits).toBe(CLIENT_DOCUMENT_LIMIT_RULES);
+    expect(on.contributes?.audit).toBe(APPS_AUDIT);
+    const places = (routes: { method: string; path: string }[] = []) =>
+      routes.map(({ method, path }) => `${method} ${path}`);
+    expect(places(on.contributes?.routes)).toEqual([
+      ...places(mcpPlugin({ enabled: true }).contributes?.routes),
+      ...places(appsByHandRoutes("/mcp")),
     ]);
-    expect(Object.keys(on.contributes?.limits ?? {}).sort()).toEqual([
-      "client-document",
-      "client-documents-per-person",
-      "client-documents-per-site",
-    ]);
-    expect(on.contributes?.audit?.kinds.map(kind => kind.kind)).toEqual([
-      "nextlyhq-plugin-mcp.ai-app.added-by-hand",
-      "nextlyhq-plugin-mcp.ai-app.removed",
-    ]);
+
+    const off = buildMcpPlugin({}, true);
+    expect(off.schemaVersion).toBeUndefined();
+    expect(off.contributes).toBeUndefined();
   });
 
   it("reports as disabled through the rule core actually applies", () => {
@@ -159,24 +174,19 @@ describe("the endpoint path names one address", () => {
     (mcpPlugin({ enabled: true, path }).contributes?.routes ?? []).map(
       route => route.path
     );
-  /** The endpoint's own three, then the routes of apps added by hand under it. */
-  const servedAt = (path: string) => [
-    path,
-    path,
-    path,
-    `${path}/apps`,
-    `${path}/apps`,
-    `${path}/apps/:id`,
-  ];
 
   it("serves the path it was given, so accepting one is not accepting nothing", () => {
     // Without this every acceptance below is equally satisfied by a validation
     // that returns and a plugin that then routes somewhere else entirely.
-    expect(pathsOf("/agents/mcp")).toEqual(servedAt("/agents/mcp"));
+    expect(pathsOf("/agents/mcp")).toEqual([
+      "/agents/mcp",
+      "/agents/mcp",
+      "/agents/mcp",
+    ]);
   });
 
   it("defaults to `/mcp` when an operator names none", () => {
-    expect(pathsOf()).toEqual(servedAt("/mcp"));
+    expect(pathsOf()).toEqual(["/mcp", "/mcp", "/mcp"]);
   });
 
   it("accepts a colon inside a segment, which addresses one URL", () => {
@@ -184,7 +194,7 @@ describe("the endpoint path names one address", () => {
     // the matcher will route exactly one request to it. Refusing the character
     // wherever it appeared made this validation stricter than the matcher it
     // validates for, which refuses a path that works.
-    expect(pathsOf("/mcp:v1")).toEqual(servedAt("/mcp:v1"));
+    expect(pathsOf("/mcp:v1")).toEqual(["/mcp:v1", "/mcp:v1", "/mcp:v1"]);
   });
 
   it("still refuses a segment that IS a capture", () => {

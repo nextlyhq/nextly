@@ -1,7 +1,7 @@
 /**
  * The plugin's migration, applied by the command a deployment runs: `nextly
- * migrate` in a scratch project that configures the plugin with its endpoint
- * on, against a database made for this test alone, on every configured
+ * migrate` in a scratch project that configures the plugin with sign-in
+ * served, against a database made for this test alone, on every configured
  * dialect. A development start creates the table from its definition
  * instead, so the other suites show the table, not the migration; this shows
  * the migration, and `migrations-current.integration.test.ts` holds it to the
@@ -177,8 +177,8 @@ describe.each(getConfiguredTestDialects())(
           join(scratch, "nextly.config.ts"),
           [
             'import { defineConfig } from "nextly/config";',
-            `import { mcpPlugin } from ${JSON.stringify(join(packageRoot, "src/index.ts"))};`,
-            "export default defineConfig({ plugins: [mcpPlugin({ enabled: true })] });",
+            `import { buildMcpPlugin } from ${JSON.stringify(join(packageRoot, "src/plugin.ts"))};`,
+            "export default defineConfig({ plugins: [buildMcpPlugin({ enabled: true }, true)] });",
             "",
           ].join("\n")
         );
