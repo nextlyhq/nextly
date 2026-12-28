@@ -80,7 +80,7 @@ export async function sessionOf(
 
 /** Records connections in memory, and remembers what it was told. */
 class MemoryRecorder implements ConnectionRecorder {
-  readonly connections = new Map<string, NewConnection>();
+  readonly connections: Map<string, NewConnection> = new Map();
   readonly discarded: string[] = [];
 
   async record(_ctx: unknown, connection: NewConnection): Promise<void> {
@@ -199,7 +199,7 @@ export async function bootSignIn(
   let captured: PluginContext | undefined;
   const handle = await createTestNextly({
     dialect,
-    pluginConsent: { aiAppPasses: [PLUGIN] },
+    pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
       {
         ...plugin,
