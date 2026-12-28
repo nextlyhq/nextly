@@ -21742,6 +21742,23 @@ export class CollectionMutationService extends BaseService {
           })
         : null;
 
+      // The pending change a promotion would put live, read on the pool once
+      // for both checks made of it before the transaction opens: what goes
+      // live, and what it removes (the preflight below).
+      let pendingRead: Promise<{ snapshot: unknown } | undefined> | undefined;
+      const pendingChange = () =>
+        (pendingRead ??= this.pendingChangesToPromote({
+          collectionName: params.collectionName,
+          tableName,
+          fields,
+          manyToManyFields,
+          draftLocale: draftLocaleKey,
+          publishes: transitionNextStatus === "published",
+          rows: new Map([
+            [params.entryId, existingEntry as Record<string, unknown>],
+          ]),
+        }).then(pending => pending.get(params.entryId)));
+
       // What goes live is judged before the transaction opens: a promoted
       // working draft against the CURRENT schema, and otherwise each language
       // as it goes live. See `goingLiveIssues`.
@@ -21766,20 +21783,7 @@ export class CollectionMutationService extends BaseService {
         sweepAllLocales,
         existingEntry: existingEntry as Record<string, unknown>,
         localizedUpdate,
-        pendingChange: async () =>
-          (
-            await this.pendingChangesToPromote({
-              collectionName: params.collectionName,
-              tableName,
-              fields,
-              manyToManyFields,
-              draftLocale: draftLocaleKey,
-              publishes: transitionNextStatus === "published",
-              rows: new Map([
-                [params.entryId, existingEntry as Record<string, unknown>],
-              ]),
-            })
-          ).get(params.entryId),
+        pendingChange,
       });
       if (goingLive.length > 0) {
         throw NextlyError.validation({ errors: goingLive });
@@ -21837,10 +21841,26 @@ export class CollectionMutationService extends BaseService {
       // beside the payload's own — the write inside the transaction can only read
       // their verdicts, never settle them. A companion found not there yet is
       // answered, since that verdict is never remembered: the write is handed it.
+      // A promotion puts the pending change live with what the update sends, so
+      // what that change takes is discovered beside the payload's own: the
+      // payload's values win, as they win in the fold.
+      const pending =
+        promoteRestoreCtx === null ? undefined : await pendingChange();
+      const pendingFieldGroups =
+        pending === undefined
+          ? {}
+          : stripSingleComponentTags(
+              draftComponentValues(
+                snapshotRecord(pending.snapshot),
+                fields as unknown as FieldConfig[]
+              ),
+              fields as unknown as FieldConfig[],
+              componentSlug => splitComponentSchemas?.get(componentSlug)?.fields
+            );
       const preMigrationCompanions =
         await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
           fields: fields as unknown as FieldConfig[],
-          data: componentFieldData,
+          data: { ...pendingFieldGroups, ...componentFieldData },
           locale: params.locale,
           parentId: params.entryId,
           parentTable: tableName,

@@ -42,6 +42,7 @@ import {
 import {
   defineCollection,
   defineFieldGroup,
+  defineSingle,
   fieldGroup,
   pluginField,
   text,
@@ -249,6 +250,9 @@ const guardPlugin = definePlugin({
 
 const guard = () => pluginField({ name: "guard", type: "removal-guard" });
 
+/** A Single whose saves of its published document are held as its pending change. */
+const HELD_HOME = "heldjudgedhome";
+
 /** What a write said: `saved`, or its refusal as JSON. */
 const outcome = (write: Promise<unknown>) =>
   write.then(
@@ -296,6 +300,18 @@ describe.each(getConfiguredTestDialects())(
             // Drafts kept: a save of a published entry that sends no status
             // is held as its working draft.
             slug: "heldjudgedpages",
+            localized: true,
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "one", component: "fallnote" }),
+            ],
+          }),
+        ],
+        singles: [
+          defineSingle({
+            slug: HELD_HOME,
             localized: true,
             status: true,
             versions: { drafts: true },
@@ -422,6 +438,84 @@ describe.each(getConfiguredTestDialects())(
       expect(await heldClear(kept)).toContain(
         "A kept guard may not be dropped"
       );
+    });
+
+    it("judges a held clear a Single's status-only publish puts live from the field group's own table", async () => {
+      const handle = await boot();
+      await handle.adapter.executeQuery(
+        `ALTER TABLE ${q("fg_fallnote")} ADD COLUMN ${q("heading")} text`
+      );
+      const save = (data: Doc) =>
+        outcome(
+          handle.nextly.updateSingle({
+            slug: HELD_HOME,
+            data: { ...data, _overwrite: true },
+          } as never)
+        );
+      const live = async () =>
+        (await handle.nextly.findSingle({
+          slug: HELD_HOME,
+          depth: 1,
+        } as never)) as Doc;
+      expect(
+        await save({
+          title: "Home",
+          status: "published",
+          one: { heading: "Hello", guard: "free" },
+        })
+      ).toBe("saved");
+      // No status sent: the clear is held as the Single's pending change.
+      expect(await save({ one: null })).toBe("saved");
+      expect(((await live()).one as Doc).guard).toBe("free");
+      const companion = "fg_fallnote_locales";
+      await handle.adapter.executeQuery(`DROP TABLE IF EXISTS ${q(companion)}`);
+      forgetCompanionReadiness(handle.adapter, companion);
+
+      // The publish sends no field group: the clear it puts live is the
+      // pending change's.
+      expect(await save({ status: "published" })).toBe("saved");
+      expect((await live()).one ?? null).toBeNull();
+    });
+
+    it("judges a held clear an entry's status-only publish puts live from the field group's own table", async () => {
+      const handle = await boot();
+      await handle.adapter.executeQuery(
+        `ALTER TABLE ${q("fg_fallnote")} ADD COLUMN ${q("heading")} text`
+      );
+      const { item } = await trusted().create({
+        collection: "heldjudgedpages",
+        data: {
+          title: "Home",
+          status: "published",
+          one: { heading: "Hello", guard: "free" },
+        },
+      } as never);
+      const id = String((item as Doc).id);
+      const save = (data: Doc) =>
+        outcome(
+          trusted().update({
+            collection: "heldjudgedpages",
+            id,
+            data: { ...data, _overwrite: true },
+          } as never)
+        );
+      const live = async () =>
+        (await trusted().findByID({
+          collection: "heldjudgedpages",
+          id,
+          depth: 1,
+        } as never)) as Doc;
+      // No status sent: the clear is held as the entry's working draft.
+      expect(await save({ one: null })).toBe("saved");
+      expect(((await live()).one as Doc).guard).toBe("free");
+      const companion = "fg_fallnote_locales";
+      await handle.adapter.executeQuery(`DROP TABLE IF EXISTS ${q(companion)}`);
+      forgetCompanionReadiness(handle.adapter, companion);
+
+      // The publish sends no field group: the clear it puts live is the
+      // working draft's.
+      expect(await save({ status: "published" })).toBe("saved");
+      expect((await live()).one ?? null).toBeNull();
     });
 
     it("refuses such a removal by what the field group's own table holds", async () => {
