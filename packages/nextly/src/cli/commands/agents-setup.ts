@@ -77,6 +77,8 @@ import { runRendered, type RunOutcome } from "../render/run-rendered";
 import { agentIn } from "../render/terminal";
 import { exitRun } from "../usage-data/exit";
 
+import { shellWord } from "./add/options";
+
 /** The command's words after `nextly`. */
 const COMMAND = ["agents", "setup"] as const;
 
@@ -501,13 +503,9 @@ function retypedWithYes(
   ].join(" ");
 }
 
-/** `--config` and its file, as a shell takes it (quoted where it holds anything but a plain path). */
+/** `--config` and its file as one shell word, which a shell reads back exactly. */
 function configWords(config: string | undefined): string[] {
-  if (config === undefined) return [];
-  return [
-    "--config",
-    /^[\w./@:+-]+$/.test(config) ? config : JSON.stringify(config),
-  ];
+  return config === undefined ? [] : ["--config", shellWord(config)];
 }
 
 /** A dry run's closing lines: each file it would write, and the package it would add first. */

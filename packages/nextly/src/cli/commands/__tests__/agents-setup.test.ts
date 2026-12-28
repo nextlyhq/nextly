@@ -395,6 +395,19 @@ describe("nextly agents setup", () => {
     ]);
   });
 
+  it("quotes a --config a shell would expand, so the retry reads the file that was named", async () => {
+    useTools(".claude");
+    const refused = await setup(
+      {},
+      deps({ canAsk: false, config: "cms/$tenant's/`x`.config.ts" }).world
+    );
+    expect(refused.errors).toMatchObject([
+      {
+        next: "Read the plan, then run `nextly agents setup --config 'cms/$tenant'\\''s/`x`.config.ts' --yes` to apply it.",
+      },
+    ]);
+  });
+
   it("shows the plan with --dry-run, Grok Build's warning in text and JSON, and changes nothing", async () => {
     useTools(".cursor");
     const before = tree(project);

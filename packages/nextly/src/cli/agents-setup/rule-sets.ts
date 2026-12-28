@@ -26,6 +26,7 @@
  */
 import { highestLevel, servedOnDoor } from "../../operations/agent-tools";
 import type { RiskLevel } from "../../operations/definition";
+import { onCommandLine } from "../../operations/doors";
 import { levelRank } from "../../operations/levels";
 import type { ListedOperation } from "../../operations/list";
 import { mayWrite } from "../../operations/start-up-checks";
@@ -43,11 +44,6 @@ export interface RuleSets {
 
 /** The lowest level whose tools are risky: what others see changes, or undo can't put it back. */
 const RISKY_FROM: RiskLevel = "change";
-
-/** Whether the CLI has a command for `operation`: one of its doors is the CLI's. */
-function hasCommand(operation: ListedOperation): boolean {
-  return operation.doors.some(door => door !== "chat");
-}
 
 /** Whether the command `words` begin, word for word, the longer command `other`. */
 function startsCommand(words: string, other: string): boolean {
@@ -75,7 +71,7 @@ export function ruleSetsOf(
     ) {
       riskyTools.push(names[i] ?? operation.id);
     }
-    if (!hasCommand(operation)) return;
+    if (!onCommandLine(operation)) return;
     const words = operation.command.join(" ");
     if (!mayWrite(operation)) {
       reads.push(words);
