@@ -38,7 +38,9 @@ function NotThisPerson({
     <button
       type="button"
       onClick={() => void logout({ opens })}
-      className="shrink-0 cursor-pointer rounded-sm text-[13px] text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+      // A long name is cut at under half the bar, so on a phone the site's name
+      // keeps the rest; the whole of it is still what the button is called.
+      className="max-w-[45%] cursor-pointer truncate rounded-sm text-[13px] text-muted-foreground underline underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
       {first ? `Not ${first}?` : "Not you?"}
     </button>

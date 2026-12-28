@@ -86,6 +86,13 @@ describe("the approval frame", () => {
   it.each([
     [{ name: "Sara Malik", email: "sara@example.test" }, "Not Sara?"],
     [{ name: "", email: "sara@example.test" }, "Not you?"],
+    [
+      {
+        name: "Wolfeschlegelsteinhausenbergerdorff B.",
+        email: "w@example.test",
+      },
+      "Not Wolfeschlegelsteinhausenbergerdorff?",
+    ],
   ])("lets another person begin, in %o's place", (user, words) => {
     person.user = user;
     render(
@@ -94,7 +101,10 @@ describe("the approval frame", () => {
       </ApprovalFrame>
     );
     const bar = within(screen.getByRole("banner"));
-    fireEvent.click(bar.getByRole("button", { name: words }));
+    const button = bar.getByRole("button", { name: words });
+    // Never wider than its share, whatever the name: a phone has no more room.
+    expect(button).toHaveClass("max-w-[45%]", "truncate");
+    fireEvent.click(button);
     expect(signOut).toHaveBeenCalledWith({ opens: "/admin/api/begin?as=new" });
   });
 
