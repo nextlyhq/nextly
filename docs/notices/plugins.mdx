@@ -12,7 +12,8 @@ Inbox: read state, notification settings, repeats and groups, Done, and how long
 
 A billing plugin tells an invoice's owner when it is paid, an item in their For you, and tells
 everyone who may change billing settings when payments through a gateway fail, an alert that stays
-until a payment goes through again.
+until a payment goes through again. Its `invoices` and `payments` collections are its own, declared
+in `contributes.collections` and left out here.
 
 ```ts
 import {
@@ -77,28 +78,32 @@ export default definePlugin({
       );
     });
 
-    // A failed payment raises the gateway's alert; one that goes through
-    // fixes it for everyone.
+    // A failed payment raises the gateway's alert; one that succeeds fixes it
+    // for everyone. A payment still pending says neither, so it leaves the
+    // alert as it is.
     ctx.hooks.on<{ gateway: string; status: string }>(
       "afterCreate",
       "payments",
       async hook => {
         const payment = hook.data;
-        if (!payment) return;
-        await hook.afterCommit?.(() =>
-          payment.status === "failed"
-            ? ctx.notices?.record(paymentsFailing, {
-                subjectId: payment.gateway,
-                occurrence: "failing",
-                data: { gateway: payment.gateway },
-                // Experimental: a fixed alert opens again when the same
-                // failure comes back, rather than staying fixed.
-                onRepeat: "reopen",
-              })
-            : ctx.notices?.resolve(paymentsFailing, {
-                subjectId: payment.gateway,
-              })
-        );
+        if (payment?.status === "failed") {
+          await hook.afterCommit?.(() =>
+            ctx.notices?.record(paymentsFailing, {
+              subjectId: payment.gateway,
+              occurrence: "failing",
+              data: { gateway: payment.gateway },
+              // Experimental: a fixed alert opens again when the same
+              // failure comes back, rather than staying fixed.
+              onRepeat: "reopen",
+            })
+          );
+        } else if (payment?.status === "succeeded") {
+          await hook.afterCommit?.(() =>
+            ctx.notices?.resolve(paymentsFailing, {
+              subjectId: payment.gateway,
+            })
+          );
+        }
       }
     );
   },
@@ -212,7 +217,9 @@ A kind's audience names one of the plugin's collections, and a host may rename i
 with `withRenamedNoticeKind` from `@nextlyhq/plugin-sdk`: give it the collection's declared slug
 and a function that builds the kind for the slug it is served under. Each rename puts that kind in
 place of the one with the same key. Answer the same kind for the same slug, as the plugin records
-with the kind it declared.
+with the kind it declared. The wrapper replaces the kind only: the collection is still the plugin's
+own, declared in its `contributes.collections` (left out below), since an audience naming a
+collection the site doesn't have stops it from starting.
 
 ```ts
 import {
