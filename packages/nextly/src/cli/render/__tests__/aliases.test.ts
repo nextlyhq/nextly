@@ -3,8 +3,9 @@
  *
  * An old name runs the renamed operation with the same arguments and flags, says once on standard
  * error what the command is now called and from which release the old name may stop working, and
- * is never shown in help. A lasting form (`nextly add`, `nextly sync`, `nextly types`) is a
- * supported way to type a command: it runs its operation, is shown in help, and never warns.
+ * is never shown in help. A lasting form (`nextly add`, `nextly sync`, `nextly types`,
+ * `nextly workflows waiting`) is a supported way to type a command: it runs its operation, is
+ * shown in help, and never warns.
  *
  * What would separate a correct mechanism from a plausible broken one: an old name declared as a
  * visible command, so help lists both names; a notice written to standard output, where it would
@@ -64,6 +65,11 @@ const TYPES_GENERATE = op(["types", "generate"], {
   command: ["generate:types"],
 });
 const TYPES_CHECK = op(["types", "check"]);
+const WORKFLOWS_GET = op(["workflows", "get"]);
+const WAITING_LIST: BuiltOperation = {
+  ...op(["workflows", "waiting", "list"]),
+  doors: ["local", "site"],
+};
 
 /** A program that throws rather than exits, with its output kept. */
 function bareProgram(): Command {
@@ -249,6 +255,7 @@ describe("a lasting form", () => {
     [["add"], PLUGINS_ADD],
     [["sync"], DB_SYNC],
     [["types"], TYPES_GENERATE],
+    [["workflows", "waiting"], WAITING_LIST],
   ])("%j runs its operation and never warns", async (words, operation) => {
     const { program, ran } = built([operation, TYPES_CHECK]);
     await program.parseAsync(words, { from: "user" });
@@ -318,7 +325,21 @@ describe("a lasting form", () => {
       ["add", "plugins add"],
       ["sync", "db sync"],
       ["types", "types generate"],
+      ["workflows waiting", "workflows waiting list"],
     ]);
+  });
+
+  it("two words deep is named in its parent's help, and its own help still names the command it stands for", () => {
+    const { program } = built([WORKFLOWS_GET, WAITING_LIST]);
+    expect(resolve(program, ["workflows"])?.helpInformation()).toMatch(
+      /\bwaiting\b.*nextly workflows waiting list/
+    );
+    const help =
+      resolve(program, ["workflows", "waiting"])?.helpInformation() ?? "";
+    expect(help).toMatch(
+      /^Commands:\n(.*\n)*\s+list\b.*Run workflows waiting list/m
+    );
+    expect(help).toContain("--limit");
   });
 });
 
@@ -333,6 +354,76 @@ async function refusedWords(program: Command, words: string[]) {
   }
   throw new Error(`"${words.join(" ")}" was not refused`);
 }
+
+describe("the options of a group typed alone as a command", () => {
+  /** What `words` ran, with the options its command was given. */
+  async function optionsRun(words: string[]) {
+    const program = bareProgram();
+    const ran: { command: string; options: Record<string, unknown> }[] = [];
+    addOperationCommands(program, [WAITING_LIST], () =>
+      Promise.resolve((_operation, command) => {
+        ran.push({ command: command.name(), options: command.opts() });
+      })
+    );
+    await program.parseAsync(["workflows", "waiting", ...words], {
+      from: "user",
+    });
+    return ran;
+  }
+  const options = { limit: 5, json: true, site: "live" };
+  const typedOptions = ["--limit", "5", "--json", "--site", "live"];
+
+  it.each([
+    ["the group alone", "waiting", typedOptions],
+    ["the subcommand's name before them", "list", ["list", ...typedOptions]],
+    ["the subcommand's name after them", "list", [...typedOptions, "list"]],
+    [
+      "the subcommand's name between them",
+      "list",
+      ["--limit", "5", "list", "--json", "--site", "live"],
+    ],
+  ])(
+    "all reach the command that runs, with %s",
+    async (_how, command, words) => {
+      expect(await optionsRun(words)).toEqual([{ command, options }]);
+    }
+  );
+
+  it("are not kept for the next run of the same program", async () => {
+    const program = bareProgram();
+    const given: unknown[] = [];
+    addOperationCommands(program, [WAITING_LIST], () =>
+      Promise.resolve((_operation, command) => {
+        given.push(command.opts());
+      })
+    );
+    const list = ["workflows", "waiting", "list"];
+    await program.parseAsync([...list, "--limit", "5"], { from: "user" });
+    await program.parseAsync(list, { from: "user" });
+    expect(given).toEqual([{ limit: 5 }, {}]);
+  });
+
+  it("are refused as unknown by a subcommand that does not take them", async () => {
+    const { program, load } = built([
+      WAITING_LIST,
+      op(["workflows", "waiting", "clear"]),
+    ]);
+    expect(
+      await refusedWords(program, [
+        "workflows",
+        "waiting",
+        "clear",
+        "--limit",
+        "5",
+      ])
+    ).toEqual({
+      code: "commander.unknownOption",
+      exitCode: 1,
+      message: "error: unknown option '--limit'",
+    });
+    expect(load).not.toHaveBeenCalled();
+  });
+});
 
 describe("a word a group does not know", () => {
   // `nextly types` runs `types generate` when typed alone, so the group has an action. A word
@@ -361,6 +452,17 @@ describe("a word a group does not know", () => {
     const refused = await refusedWords(program, ["types", "ge"]);
     expect(refused.code).toBe("commander.unknownCommand");
     expect(refused.message).toBe("error: unknown command 'ge'");
+  });
+
+  it("is refused under a group two words deep", async () => {
+    const { program } = built([WORKFLOWS_GET, WAITING_LIST]);
+    expect(
+      await refusedWords(program, ["workflows", "waiting", "lst"])
+    ).toEqual({
+      code: "commander.unknownCommand",
+      exitCode: 1,
+      message: "error: unknown command 'lst'\n(Did you mean list?)",
+    });
   });
 
   it("is refused with no suggestion where no subcommand is near", async () => {

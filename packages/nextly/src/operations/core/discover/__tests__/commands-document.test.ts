@@ -301,7 +301,8 @@ describe("a site's command door", () => {
     expect(served.scope).toEqual({ kind: "site" });
     // Core's background-run commands are served on a site too, so a run started there can be
     // followed, stopped and resumed through the same door; and the caller's own approval
-    // requests, which only a site keeps, are read and taken back there. Content is read there.
+    // requests, which only a site keeps, are read and taken back there. Content and review
+    // state are read there.
     expect(
       served.commands.map(entry => entry.kind === "operation" && entry.id)
     ).toEqual([
@@ -315,6 +316,9 @@ describe("a site's command door", () => {
       "api-keys.request",
       "content.list",
       "content.get",
+      "workflows.get",
+      "workflows.status",
+      "workflows.waiting.list",
       "pages.export",
       "pages.import",
       "pages.schedule",

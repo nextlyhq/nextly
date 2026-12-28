@@ -76,6 +76,11 @@ const RENAME_TABLE: readonly {
     becomes: `content ${verb}`,
     operation: `content.${verb}`,
   })),
+  ...["get", "status", "waiting list"].map(words => ({
+    today: `workflows ${words}`,
+    becomes: `workflows ${words}`,
+    operation: `workflows.${words.replace(" ", ".")}`,
+  })),
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

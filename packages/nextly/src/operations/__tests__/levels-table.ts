@@ -259,6 +259,31 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: true,
     personOnly: false,
   },
+  // Read review state as whoever asks, on a site's door too, and not served to agents.
+  "workflows.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "workflows.status": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "workflows.waiting.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
 };
 
 /**

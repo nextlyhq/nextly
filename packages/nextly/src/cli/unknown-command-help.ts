@@ -20,13 +20,19 @@ import type { Command, ParseOptionsResult } from "commander";
 
 import { findConfigFile } from "../shared/lib/config-file";
 
+import { runsWhenTypedAlone } from "./render/aliases";
+
 /** The help flags, as Commander declares them on every command here. */
 const HELP_FLAGS: ReadonlySet<string> = new Set(["-h", "--help"]);
 
-/** Whether `command` is a group: subcommands, and no arguments of its own. */
+/**
+ * Whether `command` is a group: subcommands, and no argument of its own but the one that refuses
+ * a word naming none of them (`nextly workflows waiting`).
+ */
 function isGroup(command: Command): boolean {
   return (
-    command.commands.length > 0 && command.registeredArguments.length === 0
+    command.commands.length > 0 &&
+    (command.registeredArguments.length === 0 || runsWhenTypedAlone(command))
   );
 }
 
