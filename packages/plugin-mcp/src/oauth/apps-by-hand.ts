@@ -455,6 +455,16 @@ export function appsByHandRoutes(
         const removed = id.success
           ? await removeAppByHand(ctx.db, id.data)
           : null;
+        // Recorded as soon as it is so: should ending its connections fail,
+        // asking again finds the app removed already and records nothing.
+        if (removed !== null) {
+          await audit.write({
+            kind: AUDIT_KINDS.removed,
+            actorUserId: userId,
+            request,
+            metadata: appAuditFacts(removed),
+          });
+        }
         // After the removal, so none is made behind it; and for an app
         // removed before too, so a removal that failed part way through is
         // finished by asking again.
@@ -466,12 +476,6 @@ export function appsByHandRoutes(
           await endConnections(ctx, id.data);
         }
         if (removed === null) throw NextlyError.notFound();
-        await audit.write({
-          kind: AUDIT_KINDS.removed,
-          actorUserId: userId,
-          request,
-          metadata: appAuditFacts(removed),
-        });
         return respondMutation("The app is removed.", { id: removed.id });
       },
     },

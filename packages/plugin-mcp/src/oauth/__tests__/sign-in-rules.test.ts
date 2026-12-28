@@ -33,6 +33,7 @@ import {
   type SignInParts,
 } from "../sign-in/parts";
 import { keptRequest } from "../sign-in/request-handle";
+import { signInRoutes } from "../sign-in/routes";
 import { levelAsked, scopeOfLevel } from "../sign-in/scopes";
 
 const RESOURCE = "https://cms.example.com/admin/api/mcp";
@@ -44,7 +45,8 @@ const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 /** Parts that are all there; none is called here. */
 const everyPart: SignInParts = {
   recorder: {
-    record: async () => ({ replaces: [] }),
+    record: async () => undefined,
+    othersOf: async () => ({ earlier: [], later: false }),
     discard: async () => undefined,
     connectionsOf: async () => [],
   },
@@ -56,6 +58,20 @@ const everyPart: SignInParts = {
   doorTakesPasses: true,
   passKeepsCeiling: true,
 };
+
+describe("the addresses of sign-in", () => {
+  it("have no request limit of their own, which one caller could keep used up for everyone", () => {
+    const routes = signInRoutes("/mcp", {
+      parts: everyPart,
+      allowedHosts: [],
+      address: () => null,
+    });
+    expect(routes.map(route => route.path)).toContain("/mcp/oauth/authorize");
+    for (const route of routes) {
+      expect(route.rateLimit, route.path).toBeUndefined();
+    }
+  });
+});
 
 describe("the switch", () => {
   it("is on with every part", () => {
