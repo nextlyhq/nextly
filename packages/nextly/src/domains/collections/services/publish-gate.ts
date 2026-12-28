@@ -12,6 +12,7 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
+import { effectiveCallerScope } from "../../../auth/caller-scope";
 import type { RequestActor } from "../../../auth/request-actor";
 import { container } from "../../../di/container";
 
@@ -45,11 +46,13 @@ export function publishCallerOf(params: {
 }): PublishCaller {
   if (params.overrideAccess === true) return { kind: "trusted" };
   const userId = params.user?.id;
-  if (params.authenticatedScope?.actorType === "apiKey") {
+  // The key in force where none is handed over, as the access gates ask it.
+  const scope = effectiveCallerScope(params.authenticatedScope, userId);
+  if (scope?.actorType === "apiKey") {
     return {
       kind: "api-key",
       ...(userId === undefined ? {} : { userId }),
-      scope: params.authenticatedScope,
+      scope,
     };
   }
   return userId === undefined ? { kind: "visitor" } : { kind: "user", userId };

@@ -22,6 +22,7 @@ process.env.NEXTLY_SECRET =
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { apiKeyScopeFrom } from "../../auth/authenticated-scope";
 import { runAsPrincipal } from "../../auth/principal-scope";
 import { resetSessionStandingForTests } from "../../auth/session/session-standing";
 import { defineCollection, password, text } from "../../config";
@@ -403,6 +404,30 @@ describe.each(getConfiguredTestDialects())(
         expect(items).toEqual([]);
       });
 
+      it("takes a key's own id or its kind alone, and no other key's", async () => {
+        const ref = refOf(NOTES, await published(NOTES, "k2"));
+        const label = (actor: { type: "apiKey"; id?: string }) =>
+          versions.setLabel(
+            ref,
+            1,
+            "by a key",
+            { actor },
+            {
+              ...asUser(editorId),
+              authenticatedScope: apiKeyScopeFrom({
+                grants: grantsNamed([`read-${NOTES}`, `update-${NOTES}`]),
+                userId: editorId,
+                apiKeyId: "key-1",
+              }),
+            }
+          );
+        await label({ type: "apiKey" });
+        await label({ type: "apiKey", id: "key-1" });
+        await expect(
+          label({ type: "apiKey", id: "key-2" })
+        ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+      });
+
       it("is judged as the person it names, inside another person's frame", async () => {
         // A write the plugin makes from within an operation run as one of its
         // own people is a new call: it is judged as whom it names.
@@ -608,27 +633,30 @@ describe.each(getConfiguredTestDialects())(
       });
 
       it("is refused to an API key, keeping the owner's own recovery point", async () => {
-        // A recovery point is one row per document and author. A plugin does
-        // not know a key's own id, so filing the key's under its owner would
-        // overwrite the owner's unsaved work; the call is refused instead.
+        // A recovery point is one row per document and author, so one filed
+        // for a key under its owner would overwrite the owner's unsaved work.
         const ref = refOf(NOTES, await published(NOTES, "v"));
         await versions.autosave(
           { ref, status: "draft", snapshot: { title: "owner's work" } },
           asUser(editorId)
         );
-        await expect(
-          versions.autosave(
-            { ref, status: "draft", snapshot: { title: "by a key" } },
-            {
-              ...asUser(editorId),
-              authenticatedScope: {
-                actorType: "apiKey",
-                permissions: [`read-${NOTES}`, `update-${NOTES}`],
-                grants: grantsNamed([`read-${NOTES}`, `update-${NOTES}`]),
-              },
-            }
-          )
-        ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+        const grants = grantsNamed([`read-${NOTES}`, `update-${NOTES}`]);
+        for (const authenticatedScope of [
+          // As authentication makes a key's scope, and as one built by hand.
+          apiKeyScopeFrom({ grants, userId: editorId, apiKeyId: "key-1" }),
+          {
+            actorType: "apiKey" as const,
+            permissions: grants.map(grant => grant.slug),
+            grants,
+          },
+        ]) {
+          await expect(
+            versions.autosave(
+              { ref, status: "draft", snapshot: { title: "by a key" } },
+              { ...asUser(editorId), authenticatedScope }
+            )
+          ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
+        }
         expect(
           (await versions.getAutosave(ref, editorId, { as: "system" }))
             ?.snapshot

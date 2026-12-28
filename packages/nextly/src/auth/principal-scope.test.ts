@@ -49,20 +49,28 @@ describe("the person frame", () => {
 
 describe("an API key around a call made as a person", () => {
   it("does not apply to the person", () => {
-    runWithCallerScope(KEY, () => {
-      runAsPrincipal(person, () => {
-        expect(effectiveCallerScope(undefined)).toBeUndefined();
-      });
-    });
+    runWithCallerScope(
+      KEY,
+      () => {
+        runAsPrincipal(person, () => {
+          expect(effectiveCallerScope(undefined, "owner")).toBeUndefined();
+        });
+      },
+      "owner"
+    );
   });
 
   it("still applies to a call made as no person", () => {
     // The control: the key reaches every other call, as it always did.
-    runWithCallerScope(KEY, () => {
-      runAsPrincipal(null, () => {
-        expect(effectiveCallerScope(undefined)).toBe(KEY);
-      });
-    });
+    runWithCallerScope(
+      KEY,
+      () => {
+        runAsPrincipal(null, () => {
+          expect(effectiveCallerScope(undefined, "owner")).toBe(KEY);
+        });
+      },
+      "owner"
+    );
   });
 });
 
