@@ -234,7 +234,7 @@ export async function bootSignIn(
   const handle = await createTestNextly({
     dialect,
     ...CONTENT,
-    pluginConsent: { aiAppPasses: [PLUGIN] },
+    pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
       {
         ...plugin,
