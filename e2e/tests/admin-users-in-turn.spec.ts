@@ -42,8 +42,10 @@ const greeting = (page: Page) =>
   page.locator("main").getByText(/^Good (morning|afternoon|evening), /);
 
 /** A section only someone who may change settings is offered. */
-const settingsLink = (page: Page) =>
-  page.getByRole("navigation").getByRole("link", { name: "Settings" });
+const pluginsLink = (page: Page) =>
+  page
+    .getByRole("navigation")
+    .getByRole("link", { name: "Plugins", exact: true });
 
 /**
  * The name the greeting gives, without its time of day, which changes on its
@@ -94,12 +96,12 @@ async function expectTheSamePrebuiltPage(page: Page): Promise<void> {
   expect(body).toBe(firstAdminPage);
 }
 
-/** No Settings, asked once the shell's permission answer is in. */
-async function expectNoSettings(page: Page): Promise<void> {
-  // Before the permission answer arrives the sidebar offers no Settings to
+/** No Plugins, asked once the shell's permission answer is in. */
+async function expectNoPlugins(page: Page): Promise<void> {
+  // Before the permission answer arrives the sidebar offers no Plugins to
   // anyone, so an absence read earlier would say nothing.
   await waitForShellAnswers(page);
-  await expect(settingsLink(page)).toHaveCount(0);
+  await expect(pluginsLink(page)).toHaveCount(0);
 }
 
 test("each person signing in sees their own admin, whoever signed in before", async ({
@@ -107,15 +109,15 @@ test("each person signing in sees their own admin, whoever signed in before", as
 }) => {
   await expectTheSamePrebuiltPage(page);
   const adminName = await dashboard(page);
-  // The control: the super-admin is offered the settings, so its absence for
+  // The control: the super-admin is offered Plugins, so its absence for
   // the reader below is about who is signed in.
-  await expect(settingsLink(page)).toBeVisible();
+  await expect(pluginsLink(page)).toBeVisible();
 
   const readerPage = await reader.context.newPage();
   await expectTheSamePrebuiltPage(readerPage);
   const readerName = await dashboard(readerPage);
   expect(readerName).not.toBe(adminName);
-  await expectNoSettings(readerPage);
+  await expectNoPlugins(readerPage);
 
   // The super-admin again, after the reader's render.
   await expectTheSamePrebuiltPage(page);
@@ -123,7 +125,7 @@ test("each person signing in sees their own admin, whoever signed in before", as
   await expect
     .poll(() => greetedName(page), { timeout: 30_000 })
     .toBe(adminName);
-  await expect(settingsLink(page)).toBeVisible();
+  await expect(pluginsLink(page)).toBeVisible();
 
   // And the reader once more, after the super-admin's.
   await expectTheSamePrebuiltPage(readerPage);
@@ -131,6 +133,6 @@ test("each person signing in sees their own admin, whoever signed in before", as
   await expect
     .poll(() => greetedName(readerPage), { timeout: 30_000 })
     .toBe(readerName);
-  await expectNoSettings(readerPage);
+  await expectNoPlugins(readerPage);
   await readerPage.close();
 });
