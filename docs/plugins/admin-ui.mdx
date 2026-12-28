@@ -521,6 +521,10 @@ Everything under `/admin/alone/` is sent `Content-Security-Policy: frame-ancesto
 `X-Frame-Options: DENY`, and nothing but such pages is served there. The headers are part of
 the site's build, so a site has them from its next build on.
 
+The headers come with the document, so the admin draws such a page only in one loaded at its own
+address: a link to it from another admin page, or signing in on the way to it, loads the page
+rather than moving to it.
+
 - Only a page under `pages` can declare it. The app refuses to start on a page hosted in
   Settings that does, since no such headers are sent for its address.
 - A site wrapped in `withNextly()` needs nothing more. A site that sends headers of its own

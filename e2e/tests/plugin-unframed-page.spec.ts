@@ -63,3 +63,28 @@ test("is not shown inside a page of the same site, where the plugin's other page
   await refused;
   await expect(framed.getByRole("heading")).toHaveCount(0);
 });
+
+test("is not shown when a page already in a frame moves to it", async ({
+  page,
+}) => {
+  await gotoAdmin(page, "/inbox");
+  const framed = await frameIt(page, FRAMED);
+  await expect(
+    framed.getByRole("heading", { name: "Placement fixture: hub" })
+  ).toBeVisible({ timeout: 30_000 });
+  const refused = page.waitForEvent("console", {
+    predicate: message =>
+      /frame-ancestors|X-Frame-Options/.test(message.text()),
+  });
+  // A move inside the admin, which loads no document of its own.
+  await framed
+    .locator("body")
+    .evaluate(
+      (_body, to) => window.history.pushState(null, "", to),
+      `${ADMIN}${UNFRAMED}`
+    );
+  await refused;
+  await expect(
+    framed.getByRole("heading", { name: "Placement fixture: unframed" })
+  ).toHaveCount(0);
+});

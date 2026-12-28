@@ -86,3 +86,14 @@ export function renamedSlug(
   const renames = plugin.renameMap ?? {};
   return Object.hasOwn(renames, declared) ? renames[declared] : declared;
 }
+
+/**
+ * The page path an address under one of a plugin's own two page addresses
+ * names (`pluginPageAddress`), or undefined for an address outside both.
+ */
+export function ownPagePath(slug: string, address: string): string | undefined {
+  const base = [false, true]
+    .map(forbidsFraming => pluginPageAddress(slug, "", forbidsFraming))
+    .find(each => address.startsWith(each));
+  return base === undefined ? undefined : address.slice(base.length);
+}
