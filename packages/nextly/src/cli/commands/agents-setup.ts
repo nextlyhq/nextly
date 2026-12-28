@@ -613,7 +613,9 @@ async function realDeps(
 ): Promise<AgentsSetupDeps> {
   const runningAgent = await agentIn(process.env);
   const { canPrompt } = await import("../../domains/schema/migrate/can-prompt");
-  const { findMcpPackage, mcpInstallFor } = await import("./mcp-package");
+  const { findMcpPackage, mcpInstallFor, runMcpInstall } = await import(
+    "./mcp-package"
+  );
   const { detectPackageManager } = await import(
     "../../shared/lib/project-package-manager"
   );
@@ -663,12 +665,11 @@ async function realDeps(
         install: install.text,
       };
     },
-    install: async step => {
-      const { runInstall } = await import("./plugins-add/run-install");
-      const install = mcpInstallFor(projectRoot, step.version);
-      const ran = await runInstall(install.manager, install.args, install.root);
-      return { code: ran.code };
-    },
+    install: step =>
+      runMcpInstall(
+        mcpInstallFor(projectRoot, step.version),
+        `no coding tool's file was written, and ${step.name} may be installed in part. Run \`nextly agents setup\` again.`
+      ),
   };
 }
 

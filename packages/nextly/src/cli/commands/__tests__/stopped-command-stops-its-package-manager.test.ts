@@ -17,6 +17,9 @@
  * - one Ctrl+C taken for two, as npx passes on what the terminal sent already;
  * - a manager that ends at once waited for all the same.
  *
+ * The coding tools' setup adds a package before it writes their files, so a stop during the install
+ * must leave them unwritten, also where the manager answers it with success.
+ *
  * The coding tools' refresh that follows an upgrade or an added plugin is
  * stopped the same way, run as the project's own `nextly` bin: a stand-in that
  * writes its process id down and runs until it is stopped. What it says as it
@@ -61,11 +64,13 @@ const LOCKFILE = '{ "lockfileVersion": 3 }\n';
  * The stand-in `npm`. It hangs in the run `$HANG` names, and answers or fails
  * the others: `view` (the registry is asked), `install` (the first install) or
  * `restore` (the second, after the first failed). With `$IGNORE` it and its
- * child take no notice of being asked to end.
+ * child take no notice of being asked to end; with `$ENDS_WELL` it ends when asked and
+ * answers success, as a wrapper that handles the signal itself does.
  */
 const STAND_IN = `#!/bin/sh
 hang() {
   if [ "$IGNORE" = 1 ]; then trap '' TERM INT HUP; fi
+  if [ "$ENDS_WELL" = 1 ]; then trap 'exit 0' TERM INT HUP; fi
   sleep 120 &
   echo "$$ $!" >> "$PIDS"
   wait
@@ -113,6 +118,20 @@ const ENTRIES = {
     // A stopped install ends as the add does: 130, as a shell reports a stop.
     const run = await runInstall("npm", ["install", "@x/plugin"], process.argv[2]);
     process.exit(run.stopped ? 130 : run.code);`,
+  // The setup's own steps after its question: the package, then the files.
+  "agents-setup": `
+    import { applySetup } from "./agents-setup/apply";
+    import { planSetup } from "./agents-setup/plan";
+    import { mcpInstallFor, runMcpInstall } from "./commands/mcp-package";
+    const projectRoot = process.argv[2];
+    const install = mcpInstallFor(projectRoot, "1.0.0");
+    const plan = planSetup({
+      projectRoot, version: "1.0.0", manager: "npm", noRules: [], rules: true, refresh: false,
+      tools: [{ id: "claude-code", by: "named with --tools" }],
+      sets: { reads: ["jobs list"], siteChanges: [], riskyTools: [] },
+      package: { name: "@nextlyhq/plugin-mcp", version: "1.0.0", state: "missing", install: install.text },
+    });
+    await applySetup(plan, projectRoot, { install: () => runMcpInstall(install, "no file was written.") });`,
   "refresh-after-upgrade": refreshAfter("upgrade"),
   "refresh-after-plugin": refreshAfter("plugin"),
 } as const;
@@ -124,6 +143,7 @@ const ENTRIES = {
 const IDS_WRITTEN: Readonly<Record<keyof typeof ENTRIES, number>> = {
   upgrade: 2,
   add: 2,
+  "agents-setup": 2,
   "refresh-after-upgrade": 1,
   "refresh-after-plugin": 1,
 };
@@ -223,7 +243,8 @@ interface Run {
 async function start(
   command: keyof typeof ENTRIES,
   hang?: "view" | "install" | "restore",
-  ignore = false
+  ignore = false,
+  endsWell = false
 ): Promise<Run> {
   // In a group of its own, as a terminal's foreground job is.
   const child = spawn(
@@ -239,6 +260,7 @@ async function start(
         COUNT: join(folder, "count"),
         HANG: hang ?? "",
         IGNORE: ignore ? "1" : "0",
+        ENDS_WELL: endsWell ? "1" : "0",
       },
     }
   );
@@ -398,6 +420,35 @@ describe.skipIf(process.platform === "win32")("a stopped nextly add", () => {
     expect(managerPids().slice(0, 1).filter(isRunning)).toEqual([]);
   }, 40_000);
 });
+
+describe.skipIf(process.platform === "win32")(
+  "a stopped nextly agents setup",
+  () => {
+    it.each([
+      ["fails", false],
+      ["answers success", true],
+    ] as const)(
+      "exits 130 and writes no coding tool's file, where its manager %s when asked to end",
+      async (_, endsWell) => {
+        const run = await start("agents-setup", "install", false, endsWell);
+
+        send(run, "SIGTERM", "command");
+
+        expect(await run.ended, run.said()).toBe(130);
+        expect(await leftRunning()).toEqual([]);
+        expect(lastLine(run)).toBe("Interrupted: no file was written.");
+        for (const file of [
+          ".mcp.json",
+          ".claude/settings.json",
+          ".nextly-agents.json",
+        ]) {
+          expect(existsSync(join(folder, "project", file)), file).toBe(false);
+        }
+      },
+      40_000
+    );
+  }
+);
 
 /** The project as Nextly set a coding tool up in it, its `nextly` bin the stand-in refresh. */
 function setUpCodingTools(): void {

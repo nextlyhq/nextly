@@ -13,8 +13,9 @@
  *   name the command is typed by.
  * - Risky tools: every tool of the local MCP server, `nextly mcp`, whose operation can reach
  *   `change` or `critical`, raise rules included, gets an ask rule. The tool names are the ones
- *   `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`), and which
- *   operations it serves is the rule the server itself reads (`operations/agent-tools.ts`).
+ *   `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`); which
+ *   operations it serves, and how high each can reach, are the rules the server itself reads
+ *   (`operations/agent-tools.ts`).
  *
  * Commands still registered by hand carry no risk level, so no rule names them: a coding tool asks
  * before them as it asks before any command no rule allows. None of these rules is what guards the
@@ -23,7 +24,7 @@
  * @module cli/agents-setup/rule-sets
  * @experimental
  */
-import { servedOnDoor } from "../../operations/agent-tools";
+import { highestLevel, servedOnDoor } from "../../operations/agent-tools";
 import type { RiskLevel } from "../../operations/definition";
 import { levelRank } from "../../operations/levels";
 import type { ListedOperation } from "../../operations/list";
@@ -46,15 +47,6 @@ const RISKY_FROM: RiskLevel = "change";
 /** Whether the CLI has a command for `operation`: one of its doors is the CLI's. */
 function hasCommand(operation: ListedOperation): boolean {
   return operation.doors.some(door => door !== "chat");
-}
-
-/** The highest level a run of `operation` can reach: its own, or a raise rule's. */
-function highestLevel(operation: ListedOperation): RiskLevel {
-  return (operation.raise ?? []).reduce<RiskLevel>(
-    (highest, raise) =>
-      levelRank(raise.level) > levelRank(highest) ? raise.level : highest,
-    operation.level
-  );
 }
 
 /** Whether the command `words` begin, word for word, the longer command `other`. */

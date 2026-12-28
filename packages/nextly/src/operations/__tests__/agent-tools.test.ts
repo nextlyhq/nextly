@@ -6,10 +6,14 @@
  * What separates the rule from a plausible broken one: serving an operation not marked for agents,
  * one that doesn't run on the door, or one that reads a secret; or refusing one whose secret-input
  * list is present but empty.
+ *
+ * And the highest level a run of an operation can reach, which its tool's hints and the coding
+ * tools' rules follow. What separates it: a raise rule left out, the last rule taken for the
+ * highest, or a rule naming a lower level lowering the answer.
  */
 import { describe, expect, it } from "vitest";
 
-import { servedOnDoor } from "../agent-tools";
+import { highestLevel, servedOnDoor } from "../agent-tools";
 
 /** Marked for agents, on this machine's door and a site's, with no secret input. */
 const MARKED = {
@@ -32,5 +36,30 @@ describe("which operations a door serves to agents", () => {
     expect(
       servedOnDoor({ ...MARKED, secretInputs: [{ field: "key" }] }, "local")
     ).toBe(false);
+  });
+});
+
+describe("the highest level a run can reach", () => {
+  it("is the declared level where no rule raises it", () => {
+    expect(highestLevel({ level: "read" })).toBe("read");
+    expect(highestLevel({ level: "change", raise: [] })).toBe("change");
+  });
+
+  it("is the highest any raise rule names, in whatever order they stand", () => {
+    expect(
+      highestLevel({
+        level: "read",
+        raise: [{ level: "change" }, { level: "draft" }],
+      })
+    ).toBe("change");
+    expect(
+      highestLevel({ level: "change", raise: [{ level: "critical" }] })
+    ).toBe("critical");
+  });
+
+  it("is never lowered by a rule naming a lower level", () => {
+    expect(highestLevel({ level: "change", raise: [{ level: "read" }] })).toBe(
+      "change"
+    );
   });
 });
