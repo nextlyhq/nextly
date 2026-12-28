@@ -60,6 +60,10 @@ export const TAGS = "cr-tags";
 export const THINNED = "cr-thinned";
 /** The same hook, on entries whose text passes a page's size. */
 export const THINNED_LONG = "cr-thinned-long";
+/** Its read hook turns each page of a list around, once it is read. */
+export const TURNED = "cr-turned";
+/** Its read hook adds an entry, titled `Added`, to each page of a list. */
+export const ADDED = "cr-added";
 /** Its `note` is shown on the entries that are open, and on no other. */
 export const NOTED = "cr-noted";
 /** Keeps no times, so its entries have no newest. */
@@ -117,17 +121,19 @@ const masked = () =>
     hooks: { afterRead: [({ value }) => value] },
   });
 
-/** Drops an entry titled so from a list's page, once the page is read; one read alone is kept. */
-const dropsSome = {
+/** The rows of a page but those whose title says they are dropped. */
+const withoutDropped = (rows: object[]) =>
+  rows.filter(
+    row => !String((row as { title?: unknown }).title).endsWith("dropped")
+  );
+
+/** Hands back each page of a list as `change` makes it; one entry read alone is kept. */
+const changesPages = (change: (rows: object[]) => object[]) => ({
   afterRead: [
     ({ data }: { data?: unknown }) =>
-      Array.isArray(data)
-        ? (data as { title?: unknown }[]).filter(
-            ({ title }) => !String(title).endsWith("dropped")
-          )
-        : data,
+      Array.isArray(data) ? change(data as object[]) : data,
   ],
-};
+});
 
 const collections = [
   defineCollection({
@@ -168,7 +174,11 @@ const collections = [
   defineCollection({
     slug: LONG,
     dbName: "cr_long",
-    fields: [text({ name: "title" }), text({ name: "words" })],
+    fields: [
+      text({ name: "title" }),
+      text({ name: "words" }),
+      text({ name: "rest" }),
+    ],
   }),
   defineCollection({
     slug: NONE,
@@ -183,13 +193,29 @@ const collections = [
   defineCollection({
     slug: THINNED,
     dbName: "cr_thinned",
-    hooks: dropsSome,
+    hooks: changesPages(withoutDropped),
     fields: [text({ name: "title" })],
   }),
   defineCollection({
     slug: THINNED_LONG,
     dbName: "cr_thinned_long",
-    hooks: dropsSome,
+    hooks: changesPages(withoutDropped),
+    fields: [text({ name: "title" }), text({ name: "words" })],
+  }),
+  defineCollection({
+    slug: TURNED,
+    dbName: "cr_turned",
+    hooks: changesPages(rows => [...rows].reverse()),
+    fields: [text({ name: "title" }), text({ name: "words" })],
+  }),
+  defineCollection({
+    slug: ADDED,
+    dbName: "cr_added",
+    hooks: changesPages(rows =>
+      rows.length === 0
+        ? rows
+        : [{ ...rows[0], id: "added", title: "Added" }, ...rows]
+    ),
     fields: [text({ name: "title" }), text({ name: "words" })],
   }),
   defineCollection({
@@ -197,6 +223,7 @@ const collections = [
     dbName: "cr_noted",
     fields: [
       text({ name: "title" }),
+      text({ name: "words" }),
       text({ name: "kind" }),
       text({
         name: "note",
@@ -294,6 +321,8 @@ const READS: [string, string][] = [
   ["read", NONE],
   ["read", THINNED],
   ["read", THINNED_LONG],
+  ["read", TURNED],
+  ["read", ADDED],
   ["read", NOTED],
   ["read", SETTINGS],
   ["read", UNOPENED],
