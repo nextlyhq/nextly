@@ -19,8 +19,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../config";
 import { storedEpochRevision } from "../../__tests__/fixtures/epoch-row";
-import { readsUnderLock } from "../../database/locking-reads";
-import { CollectionMutationService } from "../../domains/collections/services/collection-mutation-service";
 import {
   grantTo,
   userWhoMay,
@@ -955,40 +953,6 @@ describe.each(getConfiguredTestDialects())(
       60_000
     );
 
-    // A live save of a language reads that language's stored status before the write, which may
-    // insert the language's row. The read stays a plain read on the transaction, never a locking
-    // read: on MySQL a locking read of a row not there yet takes a gap lock, and two documents
-    // writing their first translations into one gap would deadlock on it.
-    it.skipIf(dialect !== "mysql")(
-      "reads a language's prior status plainly before its row is written",
-      async () => {
-        const { t } = await boot(dialect);
-        const by = await documentRequests(t);
-        const created = await by.ok(
-          by.send(
-            "POST",
-            `collections/${LANGUAGES}/entries?locale=en&fallback-locale=none`,
-            { title: "english", status: "published" }
-          )
-        );
-        const path = `collections/${LANGUAGES}/entries/${String(created.id)}`;
-        const prior = vi.spyOn(
-          CollectionMutationService.prototype as unknown as {
-            readLocaleStatus(tx: { getDrizzle(): unknown }): Promise<unknown>;
-          },
-          "readLocaleStatus"
-        );
-
-        await by.ok(by.save(path, "fr", { title: "un", status: "published" }));
-
-        expect(prior).toHaveBeenCalled();
-        for (const [tx] of prior.mock.calls) {
-          expect(readsUnderLock(tx.getDrizzle())).toBe(false);
-        }
-      },
-      60_000
-    );
-
     // A publish of every language promotes each language's held change, read
     // under the row lock as committed now: the newer one another writer saved
     // after the transaction read is published, never consumed unpublished.
@@ -1129,11 +1093,13 @@ describe.each(getConfiguredTestDialects())(
     // live. On MySQL, opened REPEATABLE READ by name, a plain read there would answer from the
     // transaction's first snapshot, where there is no French, and French would go live without its
     // rule being asked. Through the publish of every language, and through a save to every
-    // language that publishes.
+    // language that publishes. On PostgreSQL (READ COMMITTED) the publish finds French before it
+    // asks: the person's rule refuses it, and a trusted publish takes it live with the others.
     describe.each([
       {
         through: "a publish of every language",
         english: "published",
+        whereFrenchIsSeen: { fr: "published", refused: undefined },
         // Trusted: no rule is asked, and a language added since still refuses the publish.
         publish: (t: TestNextly, id: string) =>
           (
@@ -1150,6 +1116,7 @@ describe.each(getConfiguredTestDialects())(
       {
         through: "a save to every language that publishes",
         english: "draft",
+        whereFrenchIsSeen: { fr: "draft", refused: 403 },
         // For the person whose rule allows English alone, through the Direct API called inside
         // the plugin's transaction: the plugin's own services name one language a save.
         publish: (t: TestNextly, id: string, person: string) =>
@@ -1162,9 +1129,9 @@ describe.each(getConfiguredTestDialects())(
             data: { status: "published", _overwrite: true },
           } as never),
       },
-    ])("through $through", ({ english, publish }) => {
+    ])("through $through", ({ english, whereFrenchIsSeen, publish }) => {
       it.skipIf(dialect === "sqlite")(
-        "refuses to put live a language another writer added after the transaction read it",
+        "never puts live unasked a language another writer added after the transaction read it",
         async () => {
           const { t, ctx } = await boot(dialect);
           const by = await documentRequests(t);
@@ -1203,14 +1170,19 @@ describe.each(getConfiguredTestDialects())(
             (error: unknown) => error
           )) as { success?: boolean; statusCode?: number };
 
-          // French stays a draft, and nothing else moved.
+          // Refused, French stays a draft and nothing else moved.
+          const { fr, refused } =
+            dialect === "mysql"
+              ? { fr: "draft", refused: 409 }
+              : whereFrenchIsSeen;
           expect(await partStates(t, dialect, id, RULED)).toEqual({
             shared: english,
             en: english,
-            fr: "draft",
+            fr,
           });
+          if (refused === undefined) return;
           expect(refusal.success).not.toBe(true);
-          expect(refusal.statusCode, JSON.stringify(refusal)).toBe(409);
+          expect(refusal.statusCode, JSON.stringify(refusal)).toBe(refused);
         },
         60_000
       );
@@ -1263,6 +1235,76 @@ describe.each(getConfiguredTestDialects())(
           expect(outcome).toBeInstanceOf(NextlyError);
           expect((await by.read(path, "fr")).title).toBe("français");
         }
+      },
+      60_000
+    );
+
+    // The status a language moves from is the one committed now, read under the row lock: a
+    // language another writer took down after the transaction's first read, and the plugin
+    // publishes again, records its publish. Judged on the snapshot, it would read as published
+    // before and after, and webhooks would never hear of it.
+    it.skipIf(dialect === "sqlite")(
+      "records the publish of a language another writer took down after the transaction read it",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const by = await documentRequests(t);
+        const created = await by.ok(
+          by.send(
+            "POST",
+            `collections/${LANGUAGES}/entries?locale=en&fallback-locale=none`,
+            { title: "english", status: "published" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/${LANGUAGES}/entries/${id}`;
+        await by.ok(
+          by.save(path, "fr", { title: "français", status: "published" })
+        );
+        // Every write's event recorded from here, whether or not an endpoint listens.
+        setWebhookAuditEnabled(true);
+        onTeardown(() => setWebhookAuditEnabled(false));
+        /** The entry's publishes recorded so far. */
+        const publishes = async (): Promise<number> => {
+          const events = await t.adapter.select<{
+            type: string;
+            payload: unknown;
+          }>("nextly_events");
+          return events.filter(event => {
+            const envelope = (
+              typeof event.payload === "string"
+                ? JSON.parse(event.payload)
+                : event.payload
+            ) as { resource?: { id?: string } };
+            return (
+              event.type === "entry.published" && envelope.resource?.id === id
+            );
+          }).length;
+        };
+        const before = await publishes();
+        const run = afterTheSnapshot(
+          t,
+          ctx,
+          () =>
+            ctx.services.collections.findEntryById(LANGUAGES, id, {
+              as: "system",
+              locale: "fr",
+            }),
+          () =>
+            ctx.services.collections.updateEntry(
+              LANGUAGES,
+              id,
+              { title: "français", status: "published", _overwrite: true },
+              { as: "system", locale: "fr" }
+            )
+        );
+        await run.isOpen;
+        await by.ok(by.save(path, "fr", { status: "draft" }));
+        expect((await partStates(t, dialect, id)).fr).toBe("draft");
+        run.release();
+        await run.done;
+
+        expect((await partStates(t, dialect, id)).fr).toBe("published");
+        expect(await publishes()).toBe(before + 1);
       },
       60_000
     );

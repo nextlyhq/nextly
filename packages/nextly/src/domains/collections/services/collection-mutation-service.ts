@@ -8475,10 +8475,13 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * The write locale's committed per-locale `_status`, or null when its
+   * The write locale's per-locale `_status` as committed now, or null when its
    * companion row has none. Through the shared typed reader on the write
-   * transaction's Drizzle handle, so it sees the transaction's own writes and
-   * is ordered behind the main-row lock taken before it.
+   * transaction, so it sees the transaction's own writes and is ordered behind
+   * the main-row lock taken before it. A locking read (`lockingReads`): it
+   * decides whether the write moves the language, and on MySQL a plain read
+   * answers from the transaction's first snapshot, which may predate another
+   * writer's publish of it.
    */
   private readLocaleStatus(
     tx: TransactionContext,
@@ -8490,7 +8493,9 @@ export class CollectionMutationService extends BaseService {
     entryId: string
   ): Promise<string | null> {
     return readCompanionLocaleStatus(
-      tx.getDrizzle<Parameters<typeof readCompanionLocaleStatus>[0]>(),
+      lockingReads(tx, this.dialect).getDrizzle<
+        Parameters<typeof readCompanionLocaleStatus>[0]
+      >(),
       localizedUpdate.companionTable,
       entryId,
       localizedUpdate.writeLocale,
@@ -23064,23 +23069,18 @@ export class CollectionMutationService extends BaseService {
             )
           );
 
-          // Capture the committed per-locale `_status` BEFORE the upsert so the
-          // post-commit event can report the real prior value. Only when the
-          // write actually changes this locale's status (companion `_status` is
-          // present only when `status` was explicitly in the patch).
+          // The write locale's prior `_status`, for the status events: as read
+          // under the row lock with the prior document, never read again here.
+          // On MySQL a plain read answers from the transaction's first
+          // snapshot, and an event judged on that would be left out where
+          // another writer moved the language since. Only when the write names
+          // this locale's status (companion `_status` is present only when
+          // `status` was explicitly in the patch).
           if (
             !storeAsWorkingDraft &&
-            localizedUpdate &&
-            typeof localizedUpdate.companionData._status === "string"
+            typeof localizedUpdate?.companionData._status === "string"
           ) {
-            // On `tx`, not the current-read view: a locking read of the language's row before
-            // the write inserts it takes a gap lock on MySQL, which two first translations can
-            // deadlock on. The claim's compare-and-set catches a row written since.
-            localizedPreviousStatus = await this.readLocaleStatus(
-              tx,
-              localizedUpdate,
-              params.entryId
-            );
+            localizedPreviousStatus = committedLocaleStatus;
           }
 
           // Whether the promoted locale already HAS a row decides what the
