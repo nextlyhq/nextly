@@ -222,10 +222,12 @@ export class FieldGroupDataService {
    * Not optional bookkeeping: it is also what resolves each field group's readiness, which the
    * in-transaction write then reads. Skipping it leaves the write with no way to learn whether a
    * companion exists short of probing for one, which aborts the transaction on PostgreSQL when it
-   * does not.
+   * does not. `parentId` and `parentTable` name the stored entity a write updates, so the removals
+   * it would make are discovered here too, on the pool, while a probe may still run.
    */
   assertLocalizedFieldGroupsWritable(
-    params: Pick<SaveComponentDataParams, "fields" | "data" | "locale">
+    params: Pick<SaveComponentDataParams, "fields" | "data" | "locale"> &
+      Partial<Pick<SaveComponentDataParams, "parentId" | "parentTable">>
   ): Promise<void> {
     return this.mutationService.assertLocalizedFieldGroupsWritable(params);
   }

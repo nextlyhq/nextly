@@ -21823,11 +21823,17 @@ export class CollectionMutationService extends BaseService {
       // BEFORE the transaction opens. Inside it the probes would borrow a second
       // connection and deadlock a single-connection pool, and a NextlyError raised in
       // the callback is reclassified by the adapter into an opaque database error —
-      // so the actionable 409 would never reach the caller.
+      // so the actionable 409 would never reach the caller. This update names its
+      // entry besides, so the removals the payload would make are discovered here
+      // too, on the pool, with the companions of everything they take resolved
+      // beside the payload's own — the write inside the transaction can only read
+      // their verdicts, never settle them.
       await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
         fields: fields as unknown as FieldConfig[],
         data: componentFieldData,
         locale: params.locale,
+        parentId: params.entryId,
+        parentTable: tableName,
       });
       // The version-conflict retry re-runs the closure on a version_no conflict,
       // and the promote fold inside it rebinds these payloads (and sets the

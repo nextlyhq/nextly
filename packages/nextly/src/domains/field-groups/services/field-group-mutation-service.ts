@@ -1659,15 +1659,32 @@ export class FieldGroupMutationService extends BaseService {
    * type this payload writes, which the in-transaction path then reads rather than asking for. An
    * explicit map used to carry that answer through three services and every intermediate helper;
    * the verdict is the same fact, kept where the question is asked.
+   *
+   * `parentId` and `parentTable` name the stored entity the payload writes, when there is one:
+   * given them, the removals the write would make are discovered here too, and the companions of
+   * everything they take resolved beside the payload's own (`warmRemovalReadiness`) — a component
+   * no current definition places is reached only through stored rows, and inside the transaction
+   * there is no asking. A create has no stored entity yet and so removes nothing; the warm-only
+   * callers pass neither.
    */
   async assertLocalizedFieldGroupsWritable(
-    params: Pick<SaveComponentDataParams, "fields" | "data" | "locale">
+    params: Pick<SaveComponentDataParams, "fields" | "data" | "locale"> &
+      Partial<Pick<SaveComponentDataParams, "parentId" | "parentTable">>
   ): Promise<void> {
     if (!this.localization) return;
     await this.preflightLocalizedLevel(params.fields, params.data, {
       locale: params.locale,
       warmed: new Set(),
       judged: new Set(),
+    });
+    if (params.parentId === undefined || params.parentTable === undefined) {
+      return;
+    }
+    await this.warmRemovalReadiness({
+      parentId: params.parentId,
+      parentTable: params.parentTable,
+      fields: params.fields,
+      data: params.data,
     });
   }
 
@@ -1787,13 +1804,14 @@ export class FieldGroupMutationService extends BaseService {
      */
     validateOnly = false
   ): Promise<void> {
-    // The removals this write makes are discovered here, on the pool, before
-    // the transaction opens: the companions of everything they remove are
-    // resolved while a probe may still run, so the judgment inside the
-    // transaction reads a verdict instead of finding none and passing a
-    // removal of values it never saw (`storedLanguagesOf` refuses the write
-    // where a verdict is missing all the same).
-    await this.warmRemovalReadiness(params);
+    // The caller's transaction is already open here, so this method reads
+    // through it and never through the pool: the discovery of what this write
+    // removes, and the resolving of its companions' readiness, ran before the
+    // transaction did, in the caller's preflight
+    // ({@link assertLocalizedFieldGroupsWritable}). The judgment inside reads
+    // a verdict rather than asking for one — and where none was resolved, it
+    // refuses the write rather than passing a removal of values it never saw
+    // (`storedLanguagesOf`).
     // Every read made beneath this write goes through the transaction's own connection; see
     // `writeScope`.
     const connection = {
@@ -1830,6 +1848,11 @@ export class FieldGroupMutationService extends BaseService {
    * translated values would be taken without judgment. A read error during
    * the discovery propagates, and the write is refused rather than judged on
    * a fraction of what it removes.
+   *
+   * Runs only from the pre-transaction preflight
+   * ({@link assertLocalizedFieldGroupsWritable}): every read here borrows a
+   * connection from the pool, and taken while the caller's transaction is
+   * open they would wait for the one connection it holds.
    */
   private async warmRemovalReadiness(params: {
     parentId: string;
@@ -1837,7 +1860,30 @@ export class FieldGroupMutationService extends BaseService {
     fields: FieldConfig[];
     data: Record<string, unknown>;
   }): Promise<void> {
-    if (!this.localization) return;
+    const removed = await this.removedInstancesOf(params);
+    if (removed.length === 0) return;
+    for (const slug of await this.removedSlugsBeneath(removed)) {
+      await this.resolveComponentReadiness(slug);
+    }
+  }
+
+  /**
+   * The stored instances this payload's top level takes: each field-group
+   * field the payload names is read against the rows its parent holds — a
+   * cleared field by every row it holds, a zone or a repeatable by the rows
+   * its sent value leaves out. Removals a level down are not discovered
+   * here: an instance the payload keeps is rewritten, not removed, and the
+   * components its fields can hold are warmed by the payload walk
+   * (`preflightLocalizedLevel`); what remains — a stored descendant of a
+   * removed instance — is collected by the depth walk beneath
+   * (`removedSlugsBeneath`).
+   */
+  private async removedInstancesOf(params: {
+    parentId: string;
+    parentTable: string;
+    fields: FieldConfig[];
+    data: Record<string, unknown>;
+  }): Promise<RemovedInstance[]> {
     const parent = {
       parentId: params.parentId,
       parentTable: params.parentTable,
@@ -1846,68 +1892,102 @@ export class FieldGroupMutationService extends BaseService {
     for (const field of this.storedFieldGroupFields(params.fields)) {
       const value = params.data[field.name];
       if (value === undefined) continue;
-      if (value === null) {
-        removed.push(...(await this.instancesHeldBy(field, parent, undefined)));
-        continue;
-      }
-      const componentData = Array.isArray(value) ? value : [value];
-      if (field.components && field.components.length > 0) {
-        const existingByTable = new Map<string, ComponentRow[]>();
-        const metaCache = new Map<string, DynamicFieldGroupRecord>();
-        for (const slug of field.components) {
-          try {
-            const meta = await this.registryService.getComponent(slug);
-            metaCache.set(slug, meta);
-            const rows = await this.getExistingInstances(
-              meta.tableName,
-              params.parentId,
-              params.parentTable,
-              field.name
-            );
-            if (rows.length > 0) existingByTable.set(meta.tableName, rows);
-          } catch {
-            // A component whose table cannot be read is judged inside the
-            // write as it always was; the discovery here only warms.
-          }
-        }
-        const globalExistingMap = new Map<
-          string,
-          { row: ComponentRow; tableName: string }
-        >();
-        for (const [tableName, rows] of existingByTable) {
-          for (const row of rows) {
-            globalExistingMap.set(row.id, { row, tableName });
-          }
-        }
-        removed.push(
-          ...zoneLeftOut(
-            globalExistingMap,
-            metaCache,
-            resolveZoneInstances(field, componentData)
-          )
-        );
-        continue;
-      }
-      if (!field.component || !field.repeatable) continue;
-      const meta = await this.registryService.getComponent(field.component);
-      const existing = await this.getExistingInstances(
-        meta.tableName,
-        params.parentId,
-        params.parentTable,
-        field.name
-      );
-      removed.push(
-        ...listLeftOut(existing, componentData, {
-          slug: meta.slug,
-          fields: meta.fields,
-          tableName: meta.tableName,
-        })
-      );
+      removed.push(...(await this.fieldRemovalsOf(field, value, parent)));
     }
-    if (removed.length === 0) return;
+    return removed;
+  }
+
+  /**
+   * What one field the payload names takes from its parent: a cleared field
+   * takes every row it holds, a zone or a repeatable the rows its sent value
+   * leaves out, and a single-instance or virtual field nothing — a value
+   * sent for one replaces the only row it could have taken.
+   */
+  private async fieldRemovalsOf(
+    field: FieldGroupFieldConfig,
+    value: unknown,
+    parent: { parentId: string; parentTable: string }
+  ): Promise<RemovedInstance[]> {
+    if (value === null) {
+      return this.instancesHeldBy(field, parent, undefined);
+    }
+    if (field.components && field.components.length > 0) {
+      const sent = resolveZoneInstances(field, value);
+      return this.zoneRemovalsOf(field, sent, parent);
+    }
+    if (!field.component || !field.repeatable) return [];
+    const sent = Array.isArray(value) ? value : [value];
+    return this.listRemovalsOf(field, field.component, sent, parent);
+  }
+
+  /**
+   * The rows a zone's sent value leaves out, across every component the
+   * field may place: each placed type's stored rows read against what is
+   * sent. A component whose table cannot be read is judged inside the write
+   * as it always was; the discovery here only warms.
+   */
+  private async zoneRemovalsOf(
+    field: FieldGroupFieldConfig,
+    sent: ComponentInstanceData[],
+    parent: { parentId: string; parentTable: string }
+  ): Promise<RemovedInstance[]> {
+    const existingByTable = new Map<string, ComponentRow[]>();
+    const metaCache = new Map<string, DynamicFieldGroupRecord>();
+    for (const slug of field.components ?? []) {
+      try {
+        const meta = await this.registryService.getComponent(slug);
+        metaCache.set(slug, meta);
+        const rows = await this.getExistingInstances(
+          meta.tableName,
+          parent.parentId,
+          parent.parentTable,
+          field.name
+        );
+        if (rows.length > 0) existingByTable.set(meta.tableName, rows);
+      } catch {
+        // A component whose table cannot be read is judged inside the
+        // write as it always was; the discovery here only warms.
+      }
+    }
+    return zoneLeftOut(storedById(existingByTable), metaCache, sent);
+  }
+
+  /**
+   * The rows a repeatable field's sent value leaves out: the rows its parent
+   * holds, read against the instances sent.
+   */
+  private async listRemovalsOf(
+    field: FieldGroupFieldConfig,
+    componentSlug: string,
+    componentData: readonly unknown[],
+    parent: { parentId: string; parentTable: string }
+  ): Promise<RemovedInstance[]> {
+    const meta = await this.registryService.getComponent(componentSlug);
+    const existing = await this.getExistingInstances(
+      meta.tableName,
+      parent.parentId,
+      parent.parentTable,
+      field.name
+    );
+    return listLeftOut(existing, componentData, {
+      slug: meta.slug,
+      fields: meta.fields,
+      tableName: meta.tableName,
+    });
+  }
+
+  /**
+   * The field groups of everything a removal takes: `removed`'s own slugs,
+   * and, a stored level at a time beneath them until a level adds nothing,
+   * each descendant's — wherever the definitions place them now, since a
+   * component no current definition places is reached only through stored
+   * rows: the payload walk warms what the definitions still name.
+   */
+  private async removedSlugsBeneath(
+    removed: readonly RemovedInstance[]
+  ): Promise<Set<string>> {
     const listed = await this.registryService.getAllDefinitionsOn(undefined);
     const slugs = new Set<string>();
-    let level: RemovedInstance[] = removed;
     const seen = new Set(
       removed.map(r => `${r.tableName}:${String(r.row.id)}`)
     );
@@ -1915,6 +1995,7 @@ export class FieldGroupMutationService extends BaseService {
     // Beneath the removed ones, and beneath those, until a level adds
     // nothing: each depth's slugs are resolved with the level above them,
     // before the transaction can ask for their translations.
+    let level: RemovedInstance[] = [...removed];
     for (let depth = 0; level.length > 0 && depth < 32; depth += 1) {
       const beneath = await this.storedBeneath(level, listed, undefined);
       const next: RemovedInstance[] = [];
@@ -1927,23 +2008,7 @@ export class FieldGroupMutationService extends BaseService {
       }
       level = next;
     }
-    for (const slug of slugs) {
-      const meta = await this.registryService.getComponent(slug);
-      if (!storesPerLanguage(meta)) continue;
-      const schema = buildCompanionSchema({
-        slug: meta.slug,
-        tableName: meta.tableName,
-        fields: meta.fields as { name: string; type: string }[],
-        dialect: this.adapter.dialect,
-        status: false,
-      });
-      if (!schema) continue;
-      await resolveCompanionReadiness(this.adapter, {
-        companionTableName: schema.companionTableName,
-        mainTableName: meta.tableName,
-        localizedColumns: schema.localizedFields.map(f => f.column),
-      });
-    }
+    return slugs;
   }
 
   /**
@@ -4703,10 +4768,11 @@ export class FieldGroupMutationService extends BaseService {
    * Whether a field group's translated values cannot be judged by this
    * write: it stores per language, a companion schema builds for it, and the
    * transaction's readiness holds no verdict for that companion. The
-   * verdicts the removal discovered are resolved before the transaction
-   * opens (`warmRemovalReadiness`); one missing here is an unmigrated
-   * companion, or a stored descendant the discovery did not reach — either
-   * way its translations are not passed by unjudged.
+   * verdicts the write's discovery could settle are resolved before the
+   * transaction opens, in the caller's preflight
+   * (`assertLocalizedFieldGroupsWritable`); one missing here is an unmigrated
+   * companion, or a stored descendant a pre-transaction discovery did not
+   * reach — either way its translations are not passed by unjudged.
    */
   private async translationsUnjudgedInTransaction(
     slug: string
@@ -4753,11 +4819,11 @@ export class FieldGroupMutationService extends BaseService {
     if (companion === undefined || !this.localization) {
       // Inside a transaction whose readiness holds no verdict for this field
       // group's companion, its translated values cannot be judged: refuse the
-      // write rather than pass a removal of them. The verdicts the write
-      // could discover are resolved before the transaction opens
-      // (`warmRemovalReadiness`); one missing here is a companion this
-      // process never judged — an unmigrated one among them — and the
-      // remedy is the migration the message names.
+      // write rather than pass a removal of them. The verdicts the write's
+      // discovery could settle are resolved before the transaction opens, in
+      // the caller's preflight (`assertLocalizedFieldGroupsWritable`); one
+      // missing here is a companion this process never judged — an unmigrated
+      // one among them — and the remedy is the migration the message names.
       if (
         companion === undefined &&
         this.localization !== undefined &&

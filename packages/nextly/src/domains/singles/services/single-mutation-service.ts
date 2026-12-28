@@ -5140,11 +5140,18 @@ export class SingleMutationService extends BaseService {
       // waiting for a connection that cannot be released until it finishes. It also
       // keeps the refusal exactly as raised: errors leaving a transaction callback
       // pass through the adapter's error classification, which rewraps anything that
-      // is not already a `DatabaseError`.
+      // is not already a `DatabaseError`. The document the save writes is named
+      // besides, so the removals the payload would make are discovered here too,
+      // on the pool, with the companions of everything they take resolved beside
+      // the payload's own — the write inside the transaction can only read their
+      // verdicts, never settle them. A first write holds no stored document, so
+      // the discovery reads nothing there.
       await this.fieldGroupDataService?.assertLocalizedFieldGroupsWritable({
         fields: fieldConfigs,
         data: componentFieldData,
         locale: options.locale,
+        parentId: String(documentId),
+        parentTable: singleMeta.tableName,
       });
 
       // The in-transaction handlers, asked once for this save: the same set
