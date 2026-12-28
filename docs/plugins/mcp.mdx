@@ -43,9 +43,10 @@ on the hostnames in `NEXTLY_ALLOWED_ORIGINS` and Vercel's own addresses, else on
 only, never on every host. The package README covers the
 address checks and the protocol revisions it serves.
 
-Turned on, the plugin also keeps a table of the AI apps the site knows, `mcp__apps`. When you
-turn it on, run `nextly plugins install @nextlyhq/plugin-mcp`, which creates it. If the endpoint
-was already on before you upgraded to a release with the table, run `nextly migrate`.
+Turned on, the plugin also keeps two tables: the AI apps the site knows, `mcp__apps`, and the
+connections people make with them, `mcp__connections`, which stays empty until sign-in is served.
+When you turn it on, run `nextly plugins install @nextlyhq/plugin-mcp`, which creates them. If the
+endpoint was already on before you upgraded to a release with either table, run `nextly migrate`.
 
 ## Apps added by hand (`@experimental`)
 
@@ -131,7 +132,8 @@ The table is where apps will be looked up when sign-in is served. As it works to
   added by hand doesn't change: to give it other return addresses, remove it and add it again.
 - **Stored apps aren't cleaned up.** Each app the site looks up by its published details keeps a
   row in `mcp__apps`, and a removed app's row stays, so its client ID is never given out again.
-  Nothing removes these rows. Each holds a few kilobytes at most.
+  Nothing removes these rows. Each holds a few kilobytes at most. A connection's row says who
+  connected which app and what they allowed; it goes when the person's account is deleted.
 - **Names lose their joiners.** The zero-width joiner and non-joiner are taken out of an app's
   name, except inside an emoji, so Persian and Sinhala words that use them can show differently
   from how they were typed.

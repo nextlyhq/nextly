@@ -317,17 +317,17 @@ export async function removeAppByHand(
   return changed > 0 ? byHandAppOf(row) : null;
 }
 
-/** Whether `id` is an app added by hand that has been removed. */
-async function isRemovedAppByHand(
+/** The client ID of the app added by hand with `id`, removed; null for any other. */
+async function removedClientId(
   db: PluginContext["db"],
   id: string
-): Promise<boolean> {
+): Promise<string | null> {
   const table = db.table(apps);
   const row = await db
     .select(apps)
     .where(allOf(eq(table.id, id), eq(table.kind, "by-hand")))
     .first();
-  return row !== null && row.removedAt !== null;
+  return row !== null && row.removedAt !== null ? row.clientId : null;
 }
 
 /** The list's query, as the admin sends it. */
@@ -348,10 +348,10 @@ const ADD_BODY = z.strictObject({
 /** An app's id as the path names it; anything else is no app. */
 const APP_ID = z.string().min(1).max(36);
 
-/** Ends every connection of the app whose row is `appId`. */
+/** Ends every connection of the app with this client ID. */
 export type EndConnections = (
   ctx: PluginRouteContext,
-  appId: string
+  clientId: string
 ) => Promise<void>;
 
 /**
@@ -468,12 +468,10 @@ export function appsByHandRoutes(
         // After the removal, so none is made behind it; and for an app
         // removed before too, so a removal that failed part way through is
         // finished by asking again.
-        if (
-          id.success &&
-          endConnections !== undefined &&
-          (removed !== null || (await isRemovedAppByHand(ctx.db, id.data)))
-        ) {
-          await endConnections(ctx, id.data);
+        if (id.success && endConnections !== undefined) {
+          const clientId =
+            removed?.clientId ?? (await removedClientId(ctx.db, id.data));
+          if (clientId !== null) await endConnections(ctx, clientId);
         }
         if (removed === null) throw NextlyError.notFound();
         return respondMutation("The app is removed.", { id: removed.id });

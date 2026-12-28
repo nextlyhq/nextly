@@ -111,7 +111,7 @@ describe("the plugin is published and inert", () => {
     expect(mcpPlugin({ enabled: true }).contributes?.routes).toHaveLength(6);
   });
 
-  it("brings its table, its limits and its audit kinds only with the endpoint", () => {
+  it("brings its tables, its limits and its audit kinds only with the endpoint", () => {
     // A site that never turns the endpoint on gains no table and runs no
     // migration for it; one that does gets all of them together.
     const off = mcpPlugin();
@@ -119,9 +119,10 @@ describe("the plugin is published and inert", () => {
     expect(off.contributes?.schema).toBeUndefined();
 
     const on = mcpPlugin({ enabled: true });
-    expect(on.schemaVersion).toBe(1);
+    expect(on.schemaVersion).toBe(2);
     expect(on.contributes?.schema?.tables?.map(table => table.name)).toEqual([
       "apps",
+      "connections",
     ]);
     expect(Object.keys(on.contributes?.limits ?? {}).sort()).toEqual([
       "client-document",

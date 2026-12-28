@@ -1,6 +1,6 @@
 /**
- * The MCP plugin's own table: the AI apps the site knows, one row per app
- * identity.
+ * The MCP plugin's own tables: the AI apps the site knows, one row per app
+ * identity, and the connections people made with them.
  *
  * An app is known in one of two ways. It publishes a client metadata
  * document at an https address, which is its client ID, and the site keeps
@@ -9,8 +9,9 @@
  * that publishes no document, and the site gave it an opaque client ID to
  * paste into the app.
  *
- * Created as `mcp__apps` on every dialect. No admin screen, REST route or
- * Direct API path reads it: only this plugin does, through `ctx.db`.
+ * Created as `mcp__apps` and `mcp__connections` on every dialect. No REST
+ * route of core's or Direct API path reads them: only this plugin does,
+ * through `ctx.db`.
  *
  * @module schema/tables
  */
@@ -28,10 +29,13 @@ export const SCHEMA_PREFIX = "mcp";
  * The schema version the database must have applied before the plugin starts.
  * It moves with every migration module.
  */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** A person's id, as core stores it. */
 const PERSON_ID = 36;
+
+/** The width of core's own account id, which {@link connections} is keyed to. */
+const ACCOUNT_ID = 191;
 
 /** The columns of {@link apps}, as `defineTable` checks and publishes them. */
 type AppsColumns = {
@@ -112,5 +116,90 @@ export const apps: TableDefinition<"apps", AppsColumns> = defineTable<
   }
 );
 
+/** The columns of {@link connections}. */
+type ConnectionsColumns = {
+  readonly id: ColumnBuilder<number, false, true> & {
+    readonly kind: "serial";
+  };
+  readonly connectionId: ColumnBuilder<string, false, false>;
+  readonly userId: ColumnBuilder<string, false, false>;
+  readonly clientId: ColumnBuilder<string, false, false>;
+  readonly clientKey: ColumnBuilder<string, false, false>;
+  readonly appName: ColumnBuilder<string, false, false>;
+  readonly appHost: ColumnBuilder<string, true, false>;
+  readonly detailsHash: ColumnBuilder<string, true, false>;
+  readonly level: ColumnBuilder<string, false, false>;
+  readonly collections: ColumnBuilder<string, true, false>;
+  readonly resource: ColumnBuilder<string, false, false>;
+  readonly createdAt: ColumnBuilder<Date, false, false>;
+  readonly pickedUpAt: ColumnBuilder<Date, true, false>;
+  readonly endsAt: ColumnBuilder<Date, true, false>;
+  readonly endedAt: ColumnBuilder<Date, true, false>;
+};
+
+/**
+ * One row per connection a person allowed, whether or not it still stands.
+ *
+ * - `id` is given by the database as the row is written, higher for each
+ *   later one, so it is the one order of connections, for everybody who asks.
+ *   A time can't be: MySQL and SQLite keep it to the second, and two servers'
+ *   clocks differ.
+ * - `connectionId` is the id core knows the connection's pass by.
+ * - `userId` is the person it acts for. Their account and their connections
+ *   go together, in the transaction that deletes the account, whoever deletes
+ *   it: core's passes are keyed to the account in the same way.
+ * - `clientId` and `clientKey` are the app's, as `mcp__apps` has them. The
+ *   app is named by them, not by its row there, so a connection is found
+ *   whatever became of that row.
+ * - `appName`, `appHost` and `detailsHash` are the app's details as the
+ *   person was shown them.
+ * - `level` and `collections` are what the person allowed, `collections` a
+ *   JSON list of slugs, or null for everything they can read.
+ * - `resource` is the door the connection is for, as its tokens name it.
+ * - `pickedUpAt` is when the app got its first tokens, and `endsAt` when they
+ *   end whatever their use. Both null until then.
+ * - `endedAt` is when this site ended it; null while it stands.
+ */
+export const connections: TableDefinition<"connections", ConnectionsColumns> =
+  defineTable<"connections", ConnectionsColumns>(
+    "connections",
+    {
+      id: col.serial(),
+      connectionId: col.varchar(36),
+      userId: col.varchar(ACCOUNT_ID),
+      clientId: col.longText(),
+      clientKey: col.char(64),
+      appName: col.varchar(200),
+      appHost: col.varchar(255, { nullable: true }),
+      detailsHash: col.char(64, { nullable: true }),
+      level: col.varchar(32),
+      collections: col.longText({ nullable: true }),
+      resource: col.varchar(512),
+      createdAt: col.timestamp(),
+      pickedUpAt: col.timestamp({ nullable: true }),
+      endsAt: col.timestamp({ nullable: true }),
+      endedAt: col.timestamp({ nullable: true }),
+    },
+    {
+      indexes: [
+        { columns: ["connectionId"], unique: true },
+        // One person's connections to one app; and a person's, for the key.
+        { columns: ["userId", "clientKey"] },
+        // An app's connections, whoever's they are.
+        { columns: ["clientKey"] },
+      ],
+      foreignKeys: [
+        {
+          columns: ["userId"],
+          references: { table: "users", columns: ["id"] },
+          onDelete: "cascade",
+        },
+      ],
+    }
+  );
+
 /** Every table this plugin declares, in the order its migrations create them. */
-export const MCP_TABLES: readonly [typeof apps] = [apps];
+export const MCP_TABLES: readonly [typeof apps, typeof connections] = [
+  apps,
+  connections,
+];

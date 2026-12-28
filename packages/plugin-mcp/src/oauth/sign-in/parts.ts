@@ -15,6 +15,7 @@
  */
 import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
+import { connectionRecorder } from "../../connections/recorder";
 import type { ClientDocumentFetcher } from "../document-fetch";
 
 import type { AiAccessReader, MayConnectReader } from "./access";
@@ -27,8 +28,6 @@ export interface NewConnection {
   /** The person it acts for. */
   readonly userId: string;
   readonly app: {
-    /** The app's row in `mcp__apps`. */
-    readonly id: string;
     readonly clientId: string;
     /** As the app gave it: not verified. */
     readonly name: string;
@@ -62,12 +61,26 @@ export interface ConnectionRecorder {
     ctx: PluginRouteContext,
     connectionId: string
   ): Promise<{ readonly earlier: readonly string[]; readonly later: boolean }>;
+  /**
+   * Note that the app has its tokens, which end at `endsAt` whatever their
+   * use. Told each time it gets some; the first time is the one kept.
+   */
+  pickedUp(
+    ctx: PluginRouteContext,
+    connectionId: string,
+    endsAt: Date
+  ): Promise<void>;
+  /** Note that a connection's pass has been ended. */
+  ended(ctx: PluginRouteContext, connectionId: string): Promise<void>;
   /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
-  /** The ids of an app's connections that still stand, whoever's they are. */
+  /**
+   * The ids of the connections that still stand of the app with this client
+   * ID, whoever's they are.
+   */
   connectionsOf(
     ctx: PluginRouteContext,
-    appId: string
+    clientId: string
   ): Promise<readonly string[]>;
 }
 
@@ -106,7 +119,9 @@ const PART_NAMES: Readonly<Record<keyof SignInParts, true>> = {
 };
 
 /** The parts this version of the plugin brings. */
-export const SHIPPED_SIGN_IN_PARTS: Partial<SignInParts> = {};
+export const SHIPPED_SIGN_IN_PARTS: Partial<SignInParts> = {
+  recorder: connectionRecorder,
+};
 
 /** `parts` when every one is there, or null: sign-in is then not served. */
 export function completeSignInParts(
