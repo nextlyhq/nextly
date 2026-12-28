@@ -84,6 +84,12 @@ export interface WorkingDraftWriteContext {
    */
   deferredRowIds?: readonly DeferredRowId[];
   /**
+   * The companions the update's preflight found not there yet, their values still on their field
+   * groups' own tables (`SaveComponentDataParams.preMigrationCompanions`): a held save judges what
+   * it removes from those tables, as the live write it stands in for does.
+   */
+  preMigrationCompanions?: ReadonlySet<string>;
+  /**
    * The translatable fields this save wrote, which the locale split moved
    * out of `updatePayload`: what makes a save touch its language's draft.
    */

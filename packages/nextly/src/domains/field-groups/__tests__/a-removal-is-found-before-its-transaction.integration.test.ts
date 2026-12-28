@@ -292,6 +292,18 @@ describe.each(getConfiguredTestDialects())(
               fieldGroup({ name: "one", component: "fallnote" }),
             ],
           }),
+          defineCollection({
+            // Drafts kept: a save of a published entry that sends no status
+            // is held as its working draft.
+            slug: "heldjudgedpages",
+            localized: true,
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              text({ name: "title" }),
+              fieldGroup({ name: "one", component: "fallnote" }),
+            ],
+          }),
         ],
       } as never);
       return t;
@@ -366,6 +378,50 @@ describe.each(getConfiguredTestDialects())(
 
       expect(await update(id, { one: null })).toBe("saved");
       expect((await read(id)).one ?? null).toBeNull();
+    });
+
+    it("judges a held clear of a published entry from the field group's own table too", async () => {
+      const handle = await boot();
+      await handle.adapter.executeQuery(
+        `ALTER TABLE ${q("fg_fallnote")} ADD COLUMN ${q("heading")} text`
+      );
+      const published = async (guarded: string) => {
+        const { item } = await trusted().create({
+          collection: "heldjudgedpages",
+          data: {
+            title: "Home",
+            status: "published",
+            one: { heading: "Hello", guard: guarded },
+          },
+        } as never);
+        return String((item as Doc).id);
+      };
+      const free = await published("free");
+      const kept = await published("kept");
+      const companion = "fg_fallnote_locales";
+      await handle.adapter.executeQuery(`DROP TABLE IF EXISTS ${q(companion)}`);
+      forgetCompanionReadiness(handle.adapter, companion);
+      // No status sent: each clear is held as the entry's working draft.
+      const heldClear = (id: string) =>
+        outcome(
+          trusted().update({
+            collection: "heldjudgedpages",
+            id,
+            data: { one: null, _overwrite: true },
+          } as never)
+        );
+
+      expect(await heldClear(free)).toBe("saved");
+      // Held: the live entry still holds what the draft clears.
+      const live = (await trusted().findByID({
+        collection: "heldjudgedpages",
+        id: free,
+        depth: 1,
+      } as never)) as Doc;
+      expect((live.one as Doc).guard).toBe("free");
+      expect(await heldClear(kept)).toContain(
+        "A kept guard may not be dropped"
+      );
     });
 
     it("refuses such a removal by what the field group's own table holds", async () => {

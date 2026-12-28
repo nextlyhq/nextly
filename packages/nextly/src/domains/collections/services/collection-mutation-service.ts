@@ -19235,6 +19235,11 @@ export class CollectionMutationService extends BaseService {
       // A version restore is held as a draft: its instances keep the row ids the version holds,
       // as the entry's own rows do (`restorePolicyOf`).
       malformedIds: restorePolicyOf(params.sourceVersionNo),
+      // What the update's preflight found not there yet: a removal is judged from the field
+      // group's own table, as the live write judges it.
+      ...(ctx.preMigrationCompanions === undefined
+        ? {}
+        : { preMigrationCompanions: ctx.preMigrationCompanions }),
       req: params.user ? { user: params.user } : {},
       // Who the write is made as, for each instance's own field rules: the
       // caller and trust the entry's own fields are judged with.
@@ -23546,6 +23551,7 @@ export class CollectionMutationService extends BaseService {
                     check => check.params.operation === "update"
                   ),
                   deferredRowIds,
+                  preMigrationCompanions,
                 });
                 // Refused as a write moving the entry out of its filter is,
                 // before anything of the edit is held.
