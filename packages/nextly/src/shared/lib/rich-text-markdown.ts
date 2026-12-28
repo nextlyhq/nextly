@@ -44,6 +44,7 @@ import {
   MAX_DEPTH,
   type Place,
   placeholder,
+  type StoredPlaceholder,
   writeImage,
   writeLine,
 } from "./rich-text-markdown-inline";
@@ -134,7 +135,10 @@ function writeBlock(
   place: Place,
   previous: Block | undefined
 ): Block {
-  const kept = (): Block => ({ kind: "other", text: placeholder(node, place) });
+  const kept = (): Block => ({
+    kind: "other",
+    text: placeholder(node, place, true),
+  });
   if (!isPlainRecord(node) || place.depth > MAX_DEPTH) return kept();
   switch (node.type) {
     case "paragraph":
@@ -157,14 +161,14 @@ function writeBlock(
       // the top of a file would open its front matter.
       return { kind: "other", text: "***" };
     case "image":
-      return { kind: "paragraph", text: writeImage(node, place) };
+      return { kind: "paragraph", text: writeImage(node, place, true) };
     case "table": {
-      const { conversion } = place;
-      const { placeholders } = conversion;
+      const { placeholders } = place.conversion;
+      const count = placeholders.length;
       const text = writeTable(node, place);
       if (text !== undefined) return { kind: "other", text };
       // The table is one placeholder, not those its cells would have held.
-      conversion.placeholders = placeholders;
+      placeholders.length = count;
       return kept();
     }
     default:
@@ -224,11 +228,13 @@ function itemsOf(node: StoredNode): Item[] {
       for (const inner of nodes) previous.nodes.push(inner);
       continue;
     }
-    const box = isItem && typeof child.checked === "boolean";
-    const checked =
-      box || (isItem && !isNested && node.listType === "check")
-        ? isItem && child.checked === true
-        : undefined;
+    // An item that is only there to hold a nested list has no box, though the
+    // editor stores one for it.
+    const hasBox =
+      isItem &&
+      !isNested &&
+      (node.listType === "check" || typeof child.checked === "boolean");
+    const checked = hasBox ? child.checked === true : undefined;
     items.push({ nodes, checked });
   }
   return items;
@@ -396,6 +402,31 @@ function writeCell(cell: StoredNode, place: Place): string | undefined {
 // Public API
 // ============================================================
 
+/** A document's Markdown, and what each placeholder in it stands for. */
+export interface RichTextMarkdown {
+  readonly markdown: string;
+  /** In reading order: the first is number 1. */
+  readonly placeholders: readonly StoredPlaceholder[];
+}
+
+/**
+ * Rich text as Markdown together with its placeholders, for reading the
+ * Markdown back against the same stored document.
+ *
+ * @returns `null` for a value that is not a rich text document
+ */
+export function writeRichTextMarkdown(value: unknown): RichTextMarkdown | null {
+  // The engine's `isRichTextValue`, without loading the engine's root.
+  if (!isPlainRecord(value) || !isPlainRecord(value.root)) return null;
+  const { root } = value;
+  if (root.type !== "root" || !Array.isArray(root.children)) return null;
+  const conversion: Conversion = { placeholders: [], cellRefused: false };
+  const markdown = joinBlocks(
+    readBlocks(root.children as unknown[], { conversion, depth: 0 })
+  );
+  return { markdown, placeholders: conversion.placeholders };
+}
+
 /**
  * Rich text as Markdown.
  *
@@ -404,12 +435,5 @@ function writeCell(cell: StoredNode, place: Place): string | undefined {
  *   with nothing in it, or `null` for a value that is not a rich text document
  */
 export function convertRichTextToMarkdown(value: unknown): string | null {
-  // The engine's `isRichTextValue`, without loading the engine's root.
-  if (!isPlainRecord(value) || !isPlainRecord(value.root)) return null;
-  const { root } = value;
-  if (root.type !== "root" || !Array.isArray(root.children)) return null;
-  const conversion: Conversion = { placeholders: 0, cellRefused: false };
-  return joinBlocks(
-    readBlocks(root.children as unknown[], { conversion, depth: 0 })
-  );
+  return writeRichTextMarkdown(value)?.markdown ?? null;
 }

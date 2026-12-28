@@ -31,7 +31,7 @@ import {
  * Lexical's format bits. The type is the engine's own constant, so a bit that
  * is added or renumbered there stops this file compiling.
  */
-const TEXT_FORMAT: typeof EngineTextFormat = {
+export const TEXT_FORMAT: typeof EngineTextFormat = {
   BOLD: 1,
   ITALIC: 2,
   STRIKETHROUGH: 4,
@@ -57,10 +57,23 @@ const UNKNOWN_KIND = "unknown";
 
 const LINE_ENDING = /\r\n?|\n/;
 
+/** A placeholder as it was written, and the stored node it stands for. */
+export interface StoredPlaceholder {
+  readonly number: number;
+  readonly kind: string;
+  /** The words the block shows, on one line. */
+  readonly words: string;
+  /** The whole tag, as a reader finds it again. */
+  readonly tag: string;
+  readonly node: unknown;
+  /** Whether the node is stored as a block, not inside a line of text. */
+  readonly isBlock: boolean;
+}
+
 /** What one conversion keeps between its nodes. */
 export interface Conversion {
-  /** How many placeholders the document has so far. */
-  placeholders: number;
+  /** The document's placeholders so far, in reading order. */
+  placeholders: StoredPlaceholder[];
   /** Set when a table cell holds what no cell can. */
   cellRefused: boolean;
 }
@@ -93,8 +106,8 @@ type Piece =
       isSpace?: boolean;
     }
   /** Finished Markdown: a link, an image, a placeholder. */
-  | { kind: "atom"; text: string; marks: 0 }
-  | { kind: "break"; text: ""; marks: 0 };
+  | { kind: "atom"; text: string; marks: 0; isSpace?: undefined }
+  | { kind: "break"; text: ""; marks: 0; isSpace?: undefined };
 
 interface Mark {
   readonly bit: number;
@@ -137,21 +150,33 @@ const ALL_MARKS = MARKS.reduce((bits, mark) => bits | mark.bit, 0);
 /** The formats written as delimiters, which cannot stand beside a space. */
 const DELIMITED = BOLD | ITALIC | STRIKETHROUGH;
 
-export function placeholder(node: unknown, { conversion }: Place): string {
-  conversion.placeholders += 1;
-  const kind = escapeAttribute(typeOf(node) || UNKNOWN_KIND);
-  const words = escapeAttribute(wordsOf(node));
-  return `<nextly-block number="${conversion.placeholders}" kind="${kind}"${words ? ` text="${words}"` : ""} />`;
+export function placeholder(
+  node: unknown,
+  { conversion }: Place,
+  isBlock = false
+): string {
+  const { placeholders } = conversion;
+  const number = placeholders.length + 1;
+  const kind = typeOf(node) || UNKNOWN_KIND;
+  const words = wordsOf(node);
+  const text = words ? ` text="${escapeAttribute(words)}"` : "";
+  const tag = `<nextly-block number="${number}" kind="${escapeAttribute(kind)}"${text} />`;
+  placeholders.push({ number, kind, words, tag, node, isBlock });
+  return tag;
 }
 
-export function writeImage(node: StoredNode, place: Place): string {
+export function writeImage(
+  node: StoredNode,
+  place: Place,
+  isBlock = false
+): string {
   const { src, altText, title, caption } = node;
   const alt = textOf(altText);
   const words = textOf(caption);
   // An image whose address may not be written stays as a placeholder, which
   // carries its alt text and caption.
   if (!isUrlSafe(src) || alt === undefined || words === undefined) {
-    return placeholder(node, place);
+    return placeholder(node, place, isBlock);
   }
   const image = `![${escapeOneLine(alt, { inLabel: true })}]${writeTarget(src, title)}`;
   return words
@@ -161,6 +186,7 @@ export function writeImage(node: StoredNode, place: Place): string {
 
 /** An address that can be written as `<address>`, where nothing is escaped. */
 const BARE_ADDRESS = /^https?:\/\/[^\s<>\\]+$/i;
+const BARE_MAILBOX = /^[\w.+-]+@[A-Za-z\d-]+(?:\.[A-Za-z\d-]+)+$/;
 
 /**
  * An address the editor linked as it was typed, in Markdown's own form for
@@ -168,18 +194,35 @@ const BARE_ADDRESS = /^https?:\/\/[^\s<>\\]+$/i;
  */
 function writeAutolink(node: StoredNode, url: string): string | undefined {
   const [only, ...others] = childrenOf(node);
-  const isBare =
+  const label =
     node.type === "autolink" &&
     others.length === 0 &&
     !node.title &&
     isPlainRecord(only) &&
     only.type === "text" &&
-    !only.format &&
-    only.text === url &&
+    !only.format
+      ? textOf(only.text)
+      : undefined;
+  if (label === undefined) return undefined;
+  const isWeb =
+    label === url &&
     BARE_ADDRESS.test(url) &&
     !CONTROL.test(url) &&
     !/&[#\dA-Za-z]+;/.test(url);
-  return isBare ? `<${url}>` : undefined;
+  const isMailbox = url === `mailto:${label}` && isMarkdownMailbox(label);
+  return isWeb || isMailbox ? `<${label}>` : undefined;
+}
+
+/** Whether `<label>` is an e-mail address to every Markdown reader. */
+function isMarkdownMailbox(label: string): boolean {
+  if (!BARE_MAILBOX.test(label)) return false;
+  // Between its dots a host has at most 63 characters, none of its ends a `-`.
+  const host = label.slice(label.indexOf("@") + 1);
+  return host
+    .split(".")
+    .every(
+      part => part.length <= 63 && !part.startsWith("-") && !part.endsWith("-")
+    );
 }
 
 /** Reads inline nodes into pieces, joining neighbours written the same way. */
@@ -295,13 +338,22 @@ interface Boundary {
   readonly opens: string;
 }
 
-/** For each piece and mark, where the unbroken stretch of the mark ends. */
-function stretchesOf(pieces: readonly Piece[]): Map<Mark, number[]> {
+/**
+ * For each piece and mark, where the unbroken stretch of the mark ends. A
+ * delimiter that ends before a space does not stretch over it.
+ */
+function stretchesOf(
+  pieces: readonly Piece[],
+  shared: readonly number[]
+): Map<Mark, number[]> {
+  const written = pieces.map((piece, i) =>
+    piece.isSpace ? piece.marks & (~DELIMITED | (shared[i] ?? 0)) : piece.marks
+  );
   const ends = new Map<Mark, number[]>();
   for (const mark of MARKS) {
     const end: number[] = [];
     for (let i = pieces.length - 1; i >= 0; i--) {
-      const goesOn = ((pieces[i + 1]?.marks ?? 0) & mark.bit) !== 0;
+      const goesOn = ((written[i + 1] ?? 0) & mark.bit) !== 0;
       end[i] = goesOn ? (end[i + 1] ?? i) : i;
     }
     ends.set(mark, end);
@@ -352,8 +404,8 @@ function staysOpen(
  * as possible close early and open again.
  */
 function boundariesOf(pieces: readonly Piece[]): Boundary[] {
-  const ends = stretchesOf(pieces);
   const shared = sharedPastSpaces(pieces);
+  const ends = stretchesOf(pieces, shared);
   const open: Mark[] = [];
   return [...pieces, undefined].map((piece, i) => {
     const closing = open.splice(staysOpen(open, piece, shared[i] ?? 0));
