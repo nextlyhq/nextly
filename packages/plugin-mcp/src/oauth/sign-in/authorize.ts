@@ -51,11 +51,7 @@ export async function authorize(
     return sendTo(`${SIGN_IN_PAGE}?${next.toString()}`);
   }
 
-  const handle = await keepRequest(
-    ctx.security.secrets,
-    read.request,
-    person.id
-  );
+  const handle = await keepRequest(ctx.security, read.request, person.id);
   const query = new URLSearchParams({ request: handle });
   return sendTo(`${serving.parts.consentPage}?${query.toString()}`);
 }

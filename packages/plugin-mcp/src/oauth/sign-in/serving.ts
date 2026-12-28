@@ -103,9 +103,7 @@ export async function openState(
 
 /** What a person who may not connect an app is told. */
 export function personMayNot(): NextlyError {
-  return NextlyError.forbidden({
-    logContext: { reason: "mcp-sign-in-person-may-not-connect" },
-  });
+  return signInError("MCP_SIGN_IN_NOT_ALLOWED", "person-may-not-connect");
 }
 
 /** Who is answering for an app, and the most they may allow it. */
@@ -119,9 +117,9 @@ export interface Connecting {
  * connect one. Asked before the request is read, and so before anything is
  * fetched on their behalf.
  *
- * @throws `FORBIDDEN` for a caller that isn't a signed-in person, or a person
- *   who may not connect an app; `MCP_SIGN_IN_CLOSED` while AI access is off
- *   or agents are paused
+ * @throws `FORBIDDEN` for a caller that isn't a signed-in person;
+ *   `MCP_SIGN_IN_NOT_ALLOWED` for one who may not connect an app;
+ *   `MCP_SIGN_IN_CLOSED` while AI access is off or agents are paused
  */
 export async function personConnecting(
   request: Request,

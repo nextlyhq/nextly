@@ -35,6 +35,7 @@ import {
   type Answer,
   type Credential,
   type SignInInstall,
+  READ_POSTS,
 } from "./sign-in-install";
 
 const BLOCKED = "nextlyhq-plugin-mcp.ai-app.blocked";
@@ -124,7 +125,9 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
   it("is blocked, listed and unblocked by a signed-in person who manages AI access, and by nobody else", async () => {
     const install = await bootSignIn(dialect);
     await connected(install);
-    const manager = await anotherPerson(install, "manager", "manage-ai-access");
+    const manager = await anotherPerson(install, "manager", [
+      "manage-ai-access",
+    ]);
     const editor = await anotherPerson(install);
     const { key } = await keyGranting(install.handle, "ai", [
       "manage-ai-access",
@@ -237,7 +240,7 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     });
     expect(JSON.stringify(shown.json)).not.toContain("redirectTo");
     for (const answer of [
-      { decision: "allow", ceiling: { level: "read" }, details },
+      { decision: "allow", ceiling: READ_POSTS, details },
       { decision: "deny" },
     ]) {
       const answered = await call(install, "POST", "/oauth/grant", {
@@ -437,7 +440,7 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
       body: JSON.stringify({
         request: waiting,
         decision: "allow",
-        ceiling: { level: "read" },
+        ceiling: READ_POSTS,
         details,
       }),
     });
@@ -480,7 +483,9 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
   it("stays blocked when the account of whoever blocked it is deleted", async () => {
     const install = await bootSignIn(dialect);
     await connected(install);
-    const manager = await anotherPerson(install, "manager", "manage-ai-access");
+    const manager = await anotherPerson(install, "manager", [
+      "manage-ai-access",
+    ]);
     await blocks(install, "POST", {
       credential: manager.credential,
       body: { clientId: CLIENT_ID },

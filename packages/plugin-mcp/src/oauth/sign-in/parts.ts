@@ -84,6 +84,15 @@ export interface ConnectionRecorder {
     connectionId: string,
     blockId?: string
   ): Promise<void>;
+  /**
+   * The details of the app this person was last shown and agreed to, or null
+   * when they never connected it.
+   */
+  lastShown(
+    ctx: PluginRouteContext,
+    userId: string,
+    clientId: string
+  ): Promise<{ readonly detailsHash: string | null } | null>;
   /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
   /**

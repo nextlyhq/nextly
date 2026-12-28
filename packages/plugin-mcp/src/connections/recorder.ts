@@ -11,7 +11,15 @@
  * @module connections/recorder
  */
 import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
-import { count, eq, gt, inArray, isNull, or } from "@nextlyhq/plugin-sdk/db";
+import {
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  or,
+} from "@nextlyhq/plugin-sdk/db";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
 import type { ConnectionRecorder } from "../oauth/sign-in/parts";
@@ -82,10 +90,7 @@ export const connectionRecorder: ConnectionRecorder = {
       appHost: app.host,
       detailsHash: app.detailsHash,
       level: ceiling.level,
-      collections:
-        ceiling.collections === undefined
-          ? null
-          : JSON.stringify(ceiling.collections),
+      collections: JSON.stringify(ceiling.collections),
       resource,
       createdAt: new Date(),
     });
@@ -129,6 +134,20 @@ export const connectionRecorder: ConnectionRecorder = {
       .where(
         allOf(eq(table.connectionId, connectionId), isNull(table.endedAt))
       );
+  },
+
+  async lastShown(ctx, userId, clientId) {
+    const table = ctx.db.table(connections);
+    return ctx.db
+      .select(connections)
+      .where(
+        allOf(
+          eq(table.userId, userId),
+          eq(table.clientKey, clientKeyOf(clientId))
+        )
+      )
+      .orderBy(desc(table.id))
+      .first();
   },
 
   async discard(ctx, connectionId) {

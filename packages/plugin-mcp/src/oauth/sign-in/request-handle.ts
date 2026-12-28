@@ -5,8 +5,10 @@
  *
  * A request lasts 10 minutes, is answered once, and belongs to the person who
  * was signed in when it began: anyone else presenting its handle is told what
- * someone with a used or expired one is, so a handle in the wrong hands says
- * nothing and allows nothing.
+ * someone with an expired one is, so a handle in the wrong hands says nothing
+ * and allows nothing. Its own person is told when they already answered it.
+ * Core says of a spent secret only that it is spent, so the handle is the
+ * secret and a tag bound to it and the person, which only this site can make.
  *
  * What is kept is stored in clear and holds no secret: the app's own values,
  * the public PKCE challenge and the person's id.
@@ -18,9 +20,10 @@ import { z } from "zod";
 
 import { REQUEST_ERRORS, type AuthorizeRequest } from "./authorize-request";
 import { LEVELS } from "./ceiling";
+import { signInError } from "./errors";
 
-/** The one-time secrets core lends. */
-type Secrets = PluginContext["security"]["secrets"];
+/** What core lends to keep a request with. */
+type Keeping = Pick<PluginContext["security"], "secrets" | "digests">;
 
 /** What the secrets are for, as core keeps them apart. */
 const PURPOSE = "oauth.request";
@@ -64,19 +67,29 @@ export function keptRequest(
   };
 }
 
+/** The tag that says `token` was given to the person `userId`. */
+const tagOf = ({ digests }: Keeping, token: string, userId: string) =>
+  digests.digest(PURPOSE, `${token}.${userId}`);
+
+/** A handle's secret and its tag. */
+function partsOf(handle: string): { token: string; tag: string } {
+  const [token = "", tag = ""] = handle.split(".");
+  return { token, tag };
+}
+
 /** Keep `request` for the person `userId`, and answer the handle to it. */
 export async function keepRequest(
-  secrets: Secrets,
+  keeping: Keeping,
   request: AuthorizeRequest,
   userId: string
 ): Promise<string> {
-  const { token } = await secrets.mintToken({
+  const { token } = await keeping.secrets.mintToken({
     purpose: PURPOSE,
     subject: userId,
     expiresInMs: REQUEST_LIFETIME_MS,
     data: keptRequest(request, userId),
   });
-  return token;
+  return `${token}.${await tagOf(keeping, token, userId)}`;
 }
 
 /** The request as authorize read it, when what was kept is `userId`'s. */
@@ -98,19 +111,36 @@ function requestOf(data: unknown, userId: string): AuthorizeRequest | null {
   };
 }
 
+/** A request that can still be answered. */
+export interface HeldRequest {
+  readonly request: AuthorizeRequest;
+  readonly expiresAt: Date;
+}
+
 /**
- * The request `handle` names, left as it is, when it can still be answered
- * and is `userId`'s; otherwise null, whatever the reason.
+ * The request `handle` names, left as it is, while the person `userId` can
+ * still answer it.
+ *
+ * @throws `MCP_SIGN_IN_USED` when this person answered it already;
+ *   `MCP_SIGN_IN_EXPIRED` otherwise, whatever the reason
  */
 export async function readRequest(
-  secrets: Secrets,
+  keeping: Keeping,
   handle: string,
   userId: string
-): Promise<{ request: AuthorizeRequest; expiresAt: Date } | null> {
-  const held = await secrets.peekToken({ purpose: PURPOSE, token: handle });
-  if (!held.ok) return null;
-  const request = requestOf(held.data, userId);
-  return request === null ? null : { request, expiresAt: held.expiresAt };
+): Promise<HeldRequest> {
+  const { token, tag } = partsOf(handle);
+  const held = await keeping.secrets.peekToken({ purpose: PURPOSE, token });
+  if (held.ok) {
+    const request = requestOf(held.data, userId);
+    if (request !== null) return { request, expiresAt: held.expiresAt };
+  } else if (
+    held.reason === "spent" &&
+    tag === (await tagOf(keeping, token, userId))
+  ) {
+    throw signInError("MCP_SIGN_IN_USED", "answered-already");
+  }
+  throw signInError("MCP_SIGN_IN_EXPIRED", "expired");
 }
 
 /**
@@ -119,9 +149,10 @@ export async function readRequest(
  * answered or ran out meanwhile.
  */
 export async function spendRequest(
-  secrets: Secrets,
+  { secrets }: Keeping,
   handle: string
 ): Promise<boolean> {
-  const spent = await secrets.consumeToken({ purpose: PURPOSE, token: handle });
+  const { token } = partsOf(handle);
+  const spent = await secrets.consumeToken({ purpose: PURPOSE, token });
   return spent.ok;
 }

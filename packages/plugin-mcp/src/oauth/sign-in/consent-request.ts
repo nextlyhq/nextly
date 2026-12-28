@@ -6,8 +6,12 @@
  * one of two:
  *
  * - `ask`: who the app is, where it returns, what it asked for and what may
- *   be allowed. `details` names the details shown, and the person's answer
- *   gives it back, so nobody allows an app whose details changed meanwhile.
+ *   be allowed (`offer.ts`), the collections and Singles by name as they are
+ *   now. `details` names the details shown, and the person's answer gives it
+ *   back, so nobody allows an app whose details changed meanwhile;
+ *   `detailsChanged` says they did since this person last connected it.
+ *   `aboveAsked` are the levels offered beyond what the app asked for, so the
+ *   page can say so. `startAgain` begins the request for someone else.
  * - `return`: the app's own request was wrong, and `redirectTo` takes the
  *   browser back to tell it so. There is nothing to allow, but the address is
  *   the app's, so the page shows who the app is and where it returns, and goes
@@ -25,9 +29,10 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import { returnToApp } from "./answers";
-import { isWithinLevel, LEVELS } from "./ceiling";
+import { beginAgain } from "./authorize-request";
+import { isWithinLevel, MAX_CEILING_COLLECTIONS } from "./ceiling";
 import { checkClient } from "./client-check";
-import { signInError } from "./errors";
+import { labelled, offerTo } from "./offer";
 import { readRequest } from "./request-handle";
 import {
   addressOf,
@@ -36,7 +41,7 @@ import {
   type SignInServing,
 } from "./serving";
 
-/** The longest handle read; core's are 43 characters. */
+/** The longest handle read: core's 43 characters, a dot and a tag of 64. */
 export const MAX_HANDLE_LENGTH = 128;
 
 /** Answer the consent page's read of the request it is opened with. */
@@ -64,8 +69,7 @@ export async function consentRequest(
       ],
     });
   }
-  const held = await readRequest(ctx.security.secrets, handle, userId);
-  if (held === null) throw signInError("MCP_SIGN_IN_EXPIRED", "expired");
+  const held = await readRequest(ctx.security, handle, userId);
 
   const { app, facts } = await checkClient(
     ctx,
@@ -86,12 +90,24 @@ export async function consentRequest(
     });
   }
 
+  const { levels, draftsWithheld, content } = await offerTo(ctx, highestLevel);
+  const last = await serving.parts.recorder.lastShown(
+    ctx,
+    userId,
+    app.clientId
+  );
   return respondDoc({
     status: "ask",
     app: facts,
     details: app.detailsHash,
+    detailsChanged: last !== null && last.detailsHash !== app.detailsHash,
     asked: { level: asked.level },
-    levels: LEVELS.filter(level => isWithinLevel(level, highestLevel)),
+    levels,
+    aboveAsked: levels.filter(level => !isWithinLevel(level, asked.level)),
+    draftsWithheld,
+    content: await labelled(ctx, content),
+    mostContent: MAX_CEILING_COLLECTIONS,
+    startAgain: beginAgain(held.request, address),
     expiresAt: held.expiresAt.toISOString(),
   });
 }

@@ -1,7 +1,7 @@
 /**
  * `POST <door>/oauth/grant`: the person's answer.
  *
- *   { request, decision: "allow", ceiling: { level, collections? }, details }
+ *   { request, decision: "allow", ceiling: { level, collections }, details }
  *   { request, decision: "deny" }
  *
  * Either way it answers `{ redirectTo }`, the app's return address with its
@@ -37,15 +37,11 @@ import type { SignInAddress } from "./address";
 import { returnToApp } from "./answers";
 import type { AuthorizeRequest } from "./authorize-request";
 import { refuseBlocked } from "./blocked";
-import {
-  CEILING_SCHEMA,
-  isWithinLevel,
-  type AccessCeiling,
-  type AccessLevel,
-} from "./ceiling";
+import { CEILING_SCHEMA, type AccessCeiling } from "./ceiling";
 import { checkClient, type CheckedClient } from "./client-check";
 import { MAX_HANDLE_LENGTH } from "./consent-request";
 import { signInError } from "./errors";
+import { offerTo, type Offer } from "./offer";
 import { readRequest, spendRequest } from "./request-handle";
 import { scopeOfLevel } from "./scopes";
 import {
@@ -98,9 +94,7 @@ export async function grant(
       })),
     });
   }
-  const { secrets } = ctx.security;
-  const held = await readRequest(secrets, answer.data.request, userId);
-  if (held === null) throw signInError("MCP_SIGN_IN_EXPIRED", "expired");
+  const held = await readRequest(ctx.security, answer.data.request, userId);
   const client = await checkClient(
     ctx,
     clientCheckDeps(ctx, serving),
@@ -108,11 +102,11 @@ export async function grant(
     userId
   );
   if (answer.data.decision === "allow") {
-    refuseUnlessOffered(client, answer.data, highestLevel);
+    refuseUnlessOffered(client, answer.data, await offerTo(ctx, highestLevel));
   }
 
-  if (!(await spendRequest(secrets, answer.data.request))) {
-    throw signInError("MCP_SIGN_IN_EXPIRED", "answered-meanwhile");
+  if (!(await spendRequest(ctx.security, answer.data.request))) {
+    throw signInError("MCP_SIGN_IN_USED", "answered-meanwhile");
   }
 
   // An app told of its own mistake is told that, whatever was decided.
@@ -139,18 +133,24 @@ export async function grant(
 
 /**
  * Refuse to allow what the person wasn't shown or can't give: details that
- * changed since the page read them, or a level above the one offered.
+ * changed since the page read them, a level that isn't offered, or a
+ * collection they can't read.
  */
 function refuseUnlessOffered(
   client: CheckedClient,
   answer: { readonly ceiling: AccessCeiling; readonly details: string | null },
-  highestLevel: AccessLevel
+  offer: Offer
 ): void {
   if (client.app.detailsHash !== answer.details) {
     throw signInError("MCP_SIGN_IN_DETAILS_CHANGED", "details-changed");
   }
-  if (!isWithinLevel(answer.ceiling.level, highestLevel)) {
+  const { level, collections } = answer.ceiling;
+  if (!offer.levels.includes(level)) {
     throw signInError("MCP_SIGN_IN_LEVEL_NOT_OFFERED", "level-not-offered");
+  }
+  const readable = new Set(offer.content.map(({ slug }) => slug));
+  if (!collections.every(slug => readable.has(slug))) {
+    throw signInError("MCP_SIGN_IN_CONTENT_NOT_OFFERED", "content-not-offered");
   }
 }
 

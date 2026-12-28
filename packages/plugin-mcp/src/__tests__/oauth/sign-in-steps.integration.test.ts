@@ -70,38 +70,55 @@ describe.each(getConfiguredTestDialects())("the steps (%s)", dialect => {
     ] as [string, AuthorizeRequest][])(
       "comes back as it was, %s",
       async (_what, request) => {
-        const { secrets } = (await boot()).security;
-        const token = await keepRequest(secrets, request, "person-1");
-        const held = await readRequest(secrets, token, "person-1");
-        expect(held?.request).toEqual(request);
+        const { security } = await boot();
+        const token = await keepRequest(security, request, "person-1");
+        const held = await readRequest(security, token, "person-1");
+        expect(held.request).toEqual(request);
       }
     );
 
     it("is nobody else's, and is spent once", async () => {
-      const { secrets } = (await boot()).security;
-      const token = await keepRequest(secrets, asking, "person-1");
-      expect(await readRequest(secrets, token, "person-2")).toBeNull();
-      expect(await readRequest(secrets, "not-a-handle", "person-1")).toBeNull();
+      const { security } = await boot();
+      const token = await keepRequest(security, asking, "person-1");
+      const read = (handle: string, person: string) =>
+        readRequest(security, handle, person);
+      const expired = { code: "MCP_SIGN_IN_EXPIRED" };
+      await expect(read(token, "person-2")).rejects.toMatchObject(expired);
+      await expect(read("not-a-handle", "person-1")).rejects.toMatchObject(
+        expired
+      );
       // Neither look used it up.
-      expect(await readRequest(secrets, token, "person-1")).not.toBeNull();
+      expect((await read(token, "person-1")).request).toEqual(asking);
 
       const spent = await Promise.all([
-        spendRequest(secrets, token),
-        spendRequest(secrets, token),
+        spendRequest(security, token),
+        spendRequest(security, token),
       ]);
       expect(spent.sort()).toEqual([false, true]);
-      expect(await readRequest(secrets, token, "person-1")).toBeNull();
+      // Only its own person is told that it was answered.
+      await expect(read(token, "person-1")).rejects.toMatchObject({
+        code: "MCP_SIGN_IN_USED",
+      });
+      await expect(read(token, "person-2")).rejects.toMatchObject(expired);
+      const [secret] = token.split(".");
+      await expect(read(`${secret}.`, "person-1")).rejects.toMatchObject(
+        expired
+      );
     });
 
     it("lasts 10 minutes", async () => {
-      const { secrets } = (await boot()).security;
+      const { security } = await boot();
       const start = Date.now();
-      const token = await keepRequest(secrets, asking, "person-1");
+      const token = await keepRequest(security, asking, "person-1");
       vi.useFakeTimers({ toFake: ["Date"], now: start + 9 * MINUTE });
-      expect(await readRequest(secrets, token, "person-1")).not.toBeNull();
+      expect((await readRequest(security, token, "person-1")).request).toEqual(
+        asking
+      );
       vi.setSystemTime(start + 11 * MINUTE);
-      expect(await readRequest(secrets, token, "person-1")).toBeNull();
-      expect(await spendRequest(secrets, token)).toBe(false);
+      await expect(
+        readRequest(security, token, "person-1")
+      ).rejects.toMatchObject({ code: "MCP_SIGN_IN_EXPIRED" });
+      expect(await spendRequest(security, token)).toBe(false);
     });
   });
 

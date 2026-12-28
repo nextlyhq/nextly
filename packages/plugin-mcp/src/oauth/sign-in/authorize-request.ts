@@ -27,7 +27,7 @@ import { hasAddressCharacters } from "../url-text";
 
 import type { AccessLevel } from "./ceiling";
 import { parameter } from "./parameters";
-import { levelAsked } from "./scopes";
+import { levelAsked, scopeOfLevel } from "./scopes";
 
 /** The errors an app is told at its return address for its own mistakes. */
 export const REQUEST_ERRORS = [
@@ -188,4 +188,28 @@ function readAsked(params: URLSearchParams, resource: string): Asked {
   if (level === null) return mistaken("invalid_scope");
 
   return { ok: true, codeChallenge, level };
+}
+
+/**
+ * The address that begins `request` again, for someone else at this browser:
+ * a request belongs to who was signed in when it began. Null for one that
+ * carries the app's own mistake, which isn't kept whole. A path of this site,
+ * under the endpoint at `doorPath` whose tokens name `resource`.
+ */
+export function beginAgain(
+  { clientId, redirectUri, state, asked }: AuthorizeRequest,
+  { doorPath, resource }: { doorPath: string; resource: string }
+): string | null {
+  if (!asked.ok) return null;
+  const query = new URLSearchParams({
+    response_type: "code",
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    ...(state === null ? {} : { state }),
+    code_challenge: asked.codeChallenge,
+    code_challenge_method: "S256",
+    resource,
+    scope: scopeOfLevel(asked.level),
+  });
+  return `${doorPath}/oauth/authorize?${query.toString()}`;
 }
