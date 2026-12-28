@@ -39,6 +39,7 @@ import {
   accessOptions,
   checkedCaller,
   mergeConfig,
+  requestsKeyIdFor,
   runAsCaller,
 } from "./helpers";
 
@@ -215,7 +216,9 @@ export function createWorkflowsNamespace(
         ? null
         : await operations.workflowAskerOf(
             auth,
-            args.apiKeyId,
+            // Where the request's own key decides, the asker is that key,
+            // whatever id the call gives.
+            requestsKeyIdFor(defaultConfig, args) ?? args.apiKeyId,
             accessOptions(mergeConfig(defaultConfig, args)).user
           );
     return { operations: operations.workflowOperations, asker };

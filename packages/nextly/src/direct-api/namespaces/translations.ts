@@ -27,7 +27,7 @@ import type { MutationResult } from "../types/shared";
 
 import type { NextlyContext } from "./context";
 import {
-  accessOptions,
+  callAccess,
   directApiActor,
   mergeConfig,
   runAsCaller,
@@ -124,7 +124,7 @@ function callerOf(ctx: NextlyContext, args: DirectAPIConfig): DocumentCaller {
   // the instance's setting rather than replacing it.
   const config = mergeConfig(ctx.defaultConfig, suppliedByCall(args));
   const { user, authenticatedScope, request, overrideAccess, ...fields } =
-    accessOptions(config);
+    callAccess(ctx.defaultConfig, args);
   return {
     user,
     authenticatedScope,

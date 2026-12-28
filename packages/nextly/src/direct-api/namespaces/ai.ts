@@ -51,6 +51,7 @@ import {
   checkedScope,
   mergeConfig,
   ownCallerOption,
+  requestsKeyIdFor,
   suppliedByCall,
 } from "./helpers";
 
@@ -242,6 +243,16 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
     }
     const caller = callerOf(args);
     const byKey = caller !== null && caller.authMethod === "api-key";
+    // The request's own key is known by the id its authentication gave.
+    const requestsKey =
+      parsed === undefined && byKey
+        ? requestsKeyIdFor(ctx.defaultConfig, accessOf(args))
+        : undefined;
+    if (requestsKey !== undefined && caller !== null) {
+      const keyed = { ...caller, apiKeyId: requestsKey };
+      await aiService().confirmCaller(keyed);
+      return keyed;
+    }
     if (parsed === undefined) {
       if (byKey) {
         throw apiKeyIdRefused(

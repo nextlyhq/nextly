@@ -25,7 +25,6 @@ import {
   readSubjectEvents,
   type SubjectEventsQuery,
 } from "../api/subject-events";
-import { runWithCallerScope } from "../auth/caller-scope";
 import { runAsPrincipal } from "../auth/principal-scope";
 import { withTransactionBounds } from "../database/transaction-bounds";
 import type { NextlyServiceConfig } from "../di/register";
@@ -196,6 +195,7 @@ import { resolvePluginSelf } from "./self";
 import { methodFacade } from "./service-facade";
 import {
   resolveServiceOpts,
+  runAsResolved,
   ownCollectionReads,
   withWriteTransactionToken,
   wrapCollectionsForPlugin,
@@ -308,15 +308,13 @@ async function readEventsForPlugin(
   query: SubjectEventsQuery = {},
   opts: ServiceOpts = {}
 ): ReturnType<typeof readSubjectEvents> {
-  const caller = await resolveServiceOpts(opts);
   // Pinned as `services.collections` pins its calls: the person the call names,
   // or none, and the scope it resolved, so the document's hooks judge this
   // caller rather than whichever frame the plugin was running in.
-  return runAsPrincipal(opts.principal ?? null, () =>
-    runWithCallerScope(caller.authenticatedScope, () =>
-      readEventsAs(subject, query, caller)
-    )
-  );
+  return runAsPrincipal(opts.principal ?? null, async () => {
+    const caller = await resolveServiceOpts(opts);
+    return runAsResolved(caller, () => readEventsAs(subject, query, caller));
+  });
 }
 
 /** The read itself, as the caller resolved from the plugin's options. */
