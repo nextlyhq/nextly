@@ -297,7 +297,7 @@ describe.each(getConfiguredTestDialects())(
       const install = { handlers: createDynamicHandlers() };
       const unserved = await call(install, "GET", "/oauth/nothing-here");
       const expected = await unserved.text();
-      for (const path of ["/oauth/authorize", "/oauth/request"]) {
+      for (const path of ["/oauth/authorize", "/oauth/request", "/apps"]) {
         const answer = await call(install, "GET", path);
         expect(answer.status, path).toBe(unserved.status);
         expect(await answer.text(), path).toBe(expected);

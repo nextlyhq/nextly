@@ -355,12 +355,12 @@ export type EndConnections = (
 ) => Promise<void>;
 
 /**
- * The routes, under the MCP endpoint's `path`. `endConnections` is given
- * where apps can sign in, so an app that is removed stops at once.
+ * The routes, under the MCP endpoint's `path`. An app that is removed stops
+ * at once, by `endConnections`.
  */
 export function appsByHandRoutes(
   path: string,
-  endConnections?: EndConnections
+  endConnections: EndConnections
 ): PluginRoute[] {
   const base = `${path}/apps`;
   const shared = {
@@ -470,7 +470,6 @@ export function appsByHandRoutes(
         // finished by asking again.
         if (
           id.success &&
-          endConnections !== undefined &&
           (removed !== null || (await isRemovedAppByHand(ctx.db, id.data)))
         ) {
           await endConnections(ctx, id.data);
