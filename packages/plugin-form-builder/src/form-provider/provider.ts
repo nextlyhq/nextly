@@ -271,6 +271,17 @@ function afterSendingOf(
 }
 
 /**
+ * The upload route's address told the page's language (`?locale=`, as the
+ * submit route is), so it refuses a file in it; as it is for a page in the
+ * site's default language, which names none.
+ */
+function addressIn(address: string, locale: string | undefined): string {
+  return locale === undefined
+    ? address
+    : `${address}?locale=${encodeURIComponent(locale)}`;
+}
+
+/**
  * Where a file field's files go as they are picked: the form's own upload
  * route, which keeps each as a private file a submission then claims. None
  * where the site takes no files, or cannot keep them private: the field is
@@ -297,7 +308,8 @@ function uploadAddressOf(
 function describedFields(
   parts: FormsProviderParts,
   row: FormRow,
-  words: VisitorWords
+  words: VisitorWords,
+  locale: string | undefined
 ): { fields: FormFieldDescription[]; script: boolean } {
   const stored = Array.isArray(row.fields)
     ? (row.fields as AnyFormField[])
@@ -331,7 +343,7 @@ function describedFields(
             ...described,
             provider: {
               ...described.provider,
-              "forms-upload": upload,
+              "forms-upload": addressIn(upload, locale),
               ...(described.maxSize === undefined
                 ? {}
                 : {
@@ -692,7 +704,12 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
       }
     }
     const settings = normalizeFormSettings(row.settings);
-    const { fields, script } = describedFields(parts, row, words);
+    const { fields, script } = describedFields(
+      parts,
+      row,
+      words,
+      options.locale
+    );
     return {
       ref,
       title: textOf(row.name) ?? textOf(row.slug) ?? ref,
