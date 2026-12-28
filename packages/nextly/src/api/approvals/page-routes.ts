@@ -49,11 +49,10 @@ import {
 import type { ApprovalRequestRow } from "../../domains/agent-access/approvals/types";
 import type { effectiveAIAccessLevel } from "../../domains/command-door/ai-access-setting";
 import { NextlyError } from "../../errors/nextly-error";
-import type {
-  OperationHandOver,
-  OperationPermission,
-} from "../../operations/definition";
+import type { OperationHandOver } from "../../operations/definition";
+import type { ListedOperation } from "../../operations/list";
 import { MANAGE_BACKGROUND_JOBS } from "../../operations/run/access";
+import { namedEntityOf } from "../../operations/run/entity-permission";
 import { readBoundedJsonBody } from "../read-json-body";
 import {
   privateToSession,
@@ -166,13 +165,16 @@ async function decisionOf(request: Request): Promise<boolean> {
 }
 
 /**
- * What the approving person must hold for a run of an operation declaring
- * `permission`, whatever identity the run itself acts as (a key's scope
+ * What the approving person must hold for a run of `op` on `input`, the
+ * request item's own, whatever identity the run itself acts as (a key's scope
  * included), so a person can approve only what they could do:
  *
  * - `permission`: that stored permission;
  * - `background-run`: the permission to follow every background run, since
  *   the page can't tell which run the item reads or steers;
+ * - `entity`: the stored permission on the collection or Single the item's
+ *   input names, made as the run makes it; never, where it names no one of
+ *   them, since there is nothing to hold;
  * - `own-data` and `own-approval-requests`: to be the person the run acts
  *   for, and no more;
  * - `project` and `maintenance`: never, since no site door runs them and the
@@ -185,12 +187,25 @@ type ApproverNeed =
   | { readonly kind: "the-person" }
   | { readonly kind: "never" };
 
-function approverNeedOf(permission: OperationPermission): ApproverNeed {
+async function approverNeedOf(
+  op: Pick<ListedOperation, "permission" | "input">,
+  input: unknown
+): Promise<ApproverNeed> {
+  const { permission } = op;
   switch (permission.kind) {
     case "permission":
       return { kind: "permission", name: permission.name };
     case "background-run":
       return { kind: "permission", name: MANAGE_BACKGROUND_JOBS };
+    case "entity": {
+      // Parsed as the run parses it, so what is approved is what will run.
+      const parsed = await op.input["~standard"].validate(input);
+      if (parsed.issues !== undefined) return { kind: "never" };
+      const named = namedEntityOf(permission.action, parsed.value);
+      return "problem" in named
+        ? { kind: "never" }
+        : { kind: "permission", name: named.permission };
+    }
     case "own-data":
     case "own-approval-requests":
       return { kind: "the-person" };
@@ -233,7 +248,7 @@ async function mayApprove(
     if (
       op === undefined ||
       !(await approverHolds(
-        approverNeedOf(op.permission),
+        await approverNeedOf(op, item.input),
         request,
         personId,
         holds

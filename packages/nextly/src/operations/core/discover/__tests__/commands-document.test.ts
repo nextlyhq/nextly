@@ -30,9 +30,11 @@ import { pluginOperationSources } from "../../../../plugins/plugin-operations";
 import type { PluginOperationDefinition } from "../../../../plugins/plugin-operations";
 import { SHARED_EXIT_CODES } from "../../../definition";
 import { assembleOperationList, type ListedOperation } from "../../../list";
+import { readOperation } from "../../../__tests__/fixtures";
 import { derivedToolName } from "../../../tool-names";
 import { CORE_OPERATIONS } from "../../index";
 import { catalogueDocument } from "../catalogue";
+import { commandsListOperation, narrowedDocument } from "../commands";
 import {
   CommandsDocumentSchema,
   commandsDocumentJsonSchema,
@@ -215,6 +217,53 @@ describe("the commands document of a project", () => {
     // The control: the same document whole is valid (the test above), so only the fact differs.
     expect(commands).not.toEqual(document.commands);
     expect(againstPublished({ ...document, commands }).valid).toBe(false);
+  });
+});
+
+describe("an operation judged on the collection or Single its input names", () => {
+  /** The document of a list holding one, as core's content operations declare it. */
+  async function documentOf() {
+    const list = await assembleOperationList({
+      core: [
+        readOperation({
+          id: "content.list",
+          command: ["content", "list"],
+          input: z.object({ collection: z.string() }),
+          examples: [{ summary: "Posts", input: { collection: "posts" } }],
+          permission: {
+            kind: "entity",
+            action: "read",
+            reason: "Needs read on the collection it names.",
+          },
+        }),
+      ],
+    });
+    return catalogueDocument({
+      version: "0.0.2-alpha.0",
+      scope: { kind: "project", folder: "/app", config: "nextly.config.ts" },
+      operations: list.operations,
+      hand: [],
+    });
+  }
+
+  it("shows its kind, its action and its reason, valid against the published schema", async () => {
+    const document = await documentOf();
+    const [entry] = document.commands;
+    expect(entry.kind === "operation" && entry.permission).toEqual({
+      kind: "entity",
+      action: "read",
+      reason: "Needs read on the collection it names.",
+    });
+    expect(againstPublished(document)).toEqual({ valid: true, errors: [] });
+  });
+
+  it("shows as text the shape of the permission it needs, never that it needs none", async () => {
+    const shown = narrowedDocument(await documentOf(), {
+      words: ["content", "list"],
+    });
+    const text = (commandsListOperation.text?.(shown) ?? []).join("\n");
+    expect(text).toContain("read-<the collection or Single named>");
+    expect(text).not.toContain("none (");
   });
 });
 

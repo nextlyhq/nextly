@@ -23,6 +23,9 @@ import type { OperationRunsDependency } from "../long/runs";
 import type { OperationRunActivity } from "./activity";
 import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
 
+/** What a slug names on a site. */
+export type EntityKind = "collection" | "single";
+
 /**
  * Who asks for a run, as the door that took the request names them. The door
  * finds the person; the run path asks about them only through this.
@@ -37,6 +40,16 @@ export type RunCaller =
       holds(permission: string): Promise<boolean>;
       /** Whether they hold the super-admin role. */
       isSuperAdmin(): Promise<boolean>;
+      /**
+       * Whether the site has a collection or a Single under `slug`, or null
+       * for neither. The access step asks it only of someone who holds the
+       * permission on `slug`, so its answer, and the time it takes, tell no
+       * one else which slugs exist. A door that leaves it out can't run an
+       * operation judged on a collection (`entity`).
+       *
+       * @experimental
+       */
+      entityKindOf?(slug: string): Promise<EntityKind | null>;
     }
   /** A deploy pipeline acting as itself, holding no person's permissions. */
   | { readonly kind: "deployment"; readonly name: string }

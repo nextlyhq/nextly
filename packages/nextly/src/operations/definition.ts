@@ -83,6 +83,26 @@ export interface OperationEffects {
 }
 
 /**
+ * What an operation judged on the collection or Single its input names (`entity`) does to it, as
+ * the stored permission's action: `read` on `posts` is `read-posts`.
+ *
+ * @experimental
+ */
+export const ENTITY_PERMISSION_ACTIONS = Object.freeze([
+  "read",
+  "create",
+  "update",
+  "delete",
+  "publish",
+  "unpublish",
+  "restore",
+  "empty",
+] as const);
+
+/** @experimental */
+export type EntityPermissionAction = (typeof ENTITY_PERMISSION_ACTIONS)[number];
+
+/**
  * What a run needs from the person it acts as, or why it needs nothing.
  *
  * - `permission`: a stored permission, spelled as stored (`read-posts`).
@@ -103,6 +123,13 @@ export interface OperationEffects {
  *   sign-in hands them, so on any other door, and for an API key, the run is
  *   refused. Only core's `approvals.` operations may declare it.
  *   Experimental: its name and what it hands may change.
+ * - `entity`: the stored permission for `action` on the collection or Single
+ *   the run's input names (`collection` or `single`): `read-posts` for a read
+ *   of `posts`. Made from the parsed input at the access step and asked as
+ *   every stored permission is, before anything of the entry is read and
+ *   before the operation's code is called. Input that names neither, both, or
+ *   something that is not a slug is refused. Only core's `content.` and
+ *   `trash.` operations may declare it. Experimental.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
@@ -117,6 +144,12 @@ export type OperationPermission =
         | "background-run"
         /** @experimental */
         | "own-approval-requests";
+      readonly reason: string;
+    }
+  /** @experimental */
+  | {
+      readonly kind: "entity";
+      readonly action: EntityPermissionAction;
       readonly reason: string;
     };
 

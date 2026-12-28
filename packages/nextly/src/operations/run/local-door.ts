@@ -23,7 +23,7 @@ import type { AccessOperation } from "../../services/access/types";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
 import { isStoredPermission } from "../start-up-checks";
 
-import type { RunCaller } from "./request";
+import type { EntityKind, RunCaller } from "./request";
 
 /** The actions a collection's or a Single's gate judges, its code rules included. */
 const ENTITY_ACTIONS: ReadonlySet<string> = new Set<AccessOperation>([
@@ -34,6 +34,38 @@ const ENTITY_ACTIONS: ReadonlySet<string> = new Set<AccessOperation>([
   "publish",
   "unpublish",
 ]);
+
+/**
+ * What `config` declares under `slug`: a collection first, as the access rules are registered, or
+ * null for neither.
+ */
+function declaredKindOf(
+  slug: string,
+  config: RuleContextConfig
+): EntityKind | null {
+  if ((config.collections ?? []).some(c => c.slug === slug)) {
+    return "collection";
+  }
+  return (config.singles ?? []).some(s => s.slug === slug) ? "single" : null;
+}
+
+/**
+ * What the site has under `slug`: what the configuration declares, which the database may not hold
+ * yet, else what the database holds, such as a collection made in the Schema Builder.
+ */
+async function entityKindOf(
+  adapter: DrizzleAdapter,
+  slug: string,
+  config: RuleContextConfig
+): Promise<EntityKind | null> {
+  const declared = declaredKindOf(slug, config);
+  if (declared !== null) return declared;
+  // Loaded only for the one kind of operation that asks, never as the command line starts.
+  const { findSlugOwner } = await import(
+    "../../services/lib/resource-slug-guard"
+  );
+  return (await findSlugOwner(adapter, slug))?.resourceType ?? null;
+}
 
 /**
  * What holding `permission`, spelled as stored (`update-posts`), asks of the
@@ -56,12 +88,8 @@ function needOf(
   const action = permission.slice(0, split);
   const resource = permission.slice(split + 1);
   if (ENTITY_ACTIONS.has(action)) {
-    const kind = (config.collections ?? []).some(c => c.slug === resource)
-      ? "collection"
-      : (config.singles ?? []).some(s => s.slug === resource)
-        ? "single"
-        : undefined;
-    if (kind !== undefined) {
+    const kind = declaredKindOf(resource, config);
+    if (kind !== null) {
       return {
         kind: "entity",
         action: action as AccessOperation,
@@ -105,6 +133,7 @@ export function localCaller(
         },
         isSuperAdmin: () =>
           isSuperAdminOrRefuse(person.userId, adapter.getDrizzle()),
+        entityKindOf: slug => entityKindOf(adapter, slug, config),
       };
     }
   }

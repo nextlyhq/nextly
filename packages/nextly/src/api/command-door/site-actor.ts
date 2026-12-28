@@ -55,6 +55,7 @@ import type { RunCaller, SiteHandles } from "../../operations/run/request";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { pluginOperationSources } from "../../plugins/plugin-operations";
 import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
+import { findSlugOwner } from "../../services/lib/resource-slug-guard";
 
 import { apiKeysForRun } from "./api-keys-for-run";
 import type { CommandDoorCaller } from "./authenticate";
@@ -180,7 +181,7 @@ export function personHolds(
 
 /** The run path's caller for `acting`, asked of the site's access decision. */
 function runCallerOf(
-  adapter: Pick<DrizzleAdapter, "getDrizzle">,
+  adapter: Pick<DrizzleAdapter, "getDrizzle" | "selectOne">,
   acting: Acting,
   person: RunPerson
 ): RunCaller {
@@ -194,6 +195,9 @@ function runCallerOf(
       acting.scope === undefined
         ? isSuperAdminOrRefuse(acting.userId, adapter.getDrizzle())
         : Promise.resolve(scopeHoldsSuperAdmin(acting.scope)),
+    // A started site holds every collection and Single it serves in its database.
+    entityKindOf: async slug =>
+      (await findSlugOwner(adapter, slug))?.resourceType ?? null,
   };
 }
 
@@ -228,7 +232,7 @@ function siteFor(acting: Acting): SiteHandles {
  * @experimental
  */
 export function siteActorFor(
-  adapter: Pick<DrizzleAdapter, "select" | "getDrizzle">
+  adapter: Pick<DrizzleAdapter, "select" | "selectOne" | "getDrizzle">
 ): (
   caller: CommandDoorCaller,
   approval?: OperationRunCredential["approval"]

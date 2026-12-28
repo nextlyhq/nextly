@@ -595,6 +595,88 @@ describe("an operation judged on the background run it reads or steers", () => {
   });
 });
 
+describe("an operation judged on the collection or Single its input names", () => {
+  /** A read of what the input names, as core's content operations declare it. */
+  const readsWhatItNames = {
+    kind: "entity",
+    action: "read",
+    reason: "Needs the permission on the collection or Single it names.",
+  } as const;
+  const ONLY_CORE =
+    "it is judged on the collection or Single its input names (entity), which only core's own content.* and trash.* operations may be";
+
+  it("is refused to a plugin's operation, whatever its ID", async () => {
+    const problems = await refusal({
+      core: [],
+      plugins: [
+        {
+          name: SEO_PLUGIN,
+          owns: SEO_OWNS,
+          operations: [
+            fromPlugin(
+              readOperation({
+                id: "content.peek",
+                // Under a noun of the plugin's own, so this is the one refusal.
+                command: ["seo", "peek"],
+                permission: readsWhatItNames,
+              })
+            ),
+          ],
+        },
+      ],
+    });
+    expect(problems).toEqual([
+      `Operation "content.peek" from plugin "${SEO_PLUGIN}": ${ONLY_CORE}`,
+    ]);
+  });
+
+  it.each(["posts.list", "contents.list"])(
+    "is refused to a core operation outside the content and trash operations: %s",
+    async id => {
+      const problems = await refusal({
+        core: [readOperation({ id, permission: readsWhatItNames })],
+      });
+      expect(problems).toEqual([`Operation "${id}" from core: ${ONLY_CORE}`]);
+    }
+  );
+
+  it("is refused for an action no stored permission names, and without its reason", async () => {
+    const problems = await refusal({
+      core: [
+        readOperation({
+          id: "content.list",
+          command: ["content", "list"],
+          permission: {
+            ...readsWhatItNames,
+            action: "manage",
+            reason: "",
+          } as unknown as OperationDefinition["permission"],
+        }),
+      ],
+    });
+    expect(problems).toEqual([
+      'Operation "content.list" from core: it needs no permission (entity) but gives no reason',
+      'Operation "content.list" from core: its permission\'s action is "manage", not one of read, create, update, delete, publish, unpublish, restore, empty',
+    ]);
+  });
+
+  it.each(["content.list", "trash.list"])(
+    "is accepted for core's own %s (control)",
+    async id => {
+      const list = await assembleOperationList({
+        core: [
+          readOperation({
+            id,
+            command: id.split("."),
+            permission: readsWhatItNames,
+          }),
+        ],
+      });
+      expect(list.byId(id)?.permission).toEqual(readsWhatItNames);
+    }
+  );
+});
+
 describe("a long operation", () => {
   it("writes, since every run records a background run, so a read-level one must offer a dry run", async () => {
     const problems = await refusal({
