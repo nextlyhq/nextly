@@ -135,6 +135,8 @@ class WatchedRecorder implements ConnectionRecorder {
 
   lastShown: ConnectionRecorder["lastShown"] = (ctx, userId, clientId) =>
     connectionRecorder.lastShown(ctx, userId, clientId);
+  connectionsUnder: ConnectionRecorder["connectionsUnder"] = (ctx, blockId) =>
+    connectionRecorder.connectionsUnder(ctx, blockId);
 
   connectionsOf: ConnectionRecorder["connectionsOf"] = (ctx, clientId) =>
     connectionRecorder.connectionsOf(ctx, clientId);
