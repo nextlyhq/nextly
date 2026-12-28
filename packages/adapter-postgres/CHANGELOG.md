@@ -1,6 +1,6 @@
 # @nextlyhq/adapter-postgres
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.6
 
 ### Patch Changes
 
@@ -13,7 +13,7 @@
 - [#6624](https://github.com/nextlyhq/nextly/pull/6624) [`ca0eb43`](https://github.com/nextlyhq/nextly/commit/ca0eb43115b4e092600e4e69ebb5bf942b774a80) Thanks [@muzzamil-rx](https://github.com/muzzamil-rx)! - Word styles and Site text, four fixes. A word style on code inside a code block now shows while the code is being edited, not only on the published page. A site's stored word styles or Site text stuffed with unknown parts, or with a very long list of problems, are now refused with a short report, and a long report no longer overflows the call stack when the site's styles are checked. For word styles, the first few unknown parts are named and the rest counted, and the whole list stops at 100 issues with a count of the rest. For Site text, the first few unknown rows, and the first few unknown parts of each row, are named and the rest counted, and the report stops at 50 issues with a count of the rest, though every refused row is still named. The full text editor offers the Word style button only where its editor can set one. While the full editor's word-style list is open, the list is held to a fifth of the screen and the page to the room left, so on a short screen Done and Cancel stay on screen even with a long passage. The page and the list scroll past that.
 
 - Updated dependencies [[`79f622d`](https://github.com/nextlyhq/nextly/commit/79f622d5023cad45101811e62406c5d5b103c9a7), [`b58f609`](https://github.com/nextlyhq/nextly/commit/b58f609f7624c4ef7ea94776332aa88699d3e231), [`706b14a`](https://github.com/nextlyhq/nextly/commit/706b14a3b1c26a985467d8538633b40ecaab0dbc), [`ca0eb43`](https://github.com/nextlyhq/nextly/commit/ca0eb43115b4e092600e4e69ebb5bf942b774a80)]:
-  - @nextlyhq/adapter-drizzle@0.0.2-alpha.107
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106.6
 
 ## 0.0.2-alpha.106.5
 
