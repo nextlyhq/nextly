@@ -278,14 +278,16 @@ describe("whether the rail's Settings entry is a way to a hosted page", () => {
   );
 
   it("is so for a reader who may open one, though no core destination", () => {
-    expect(canOpenHostedSettings(ai, holding("manage-ai"))).toBe(true);
+    expect(
+      canOpenHostedSettings(settingsNavWithHosted(ai), holding("manage-ai"))
+    ).toBe(true);
   });
 
   it("is not for a reader the page would refuse, nor where no page is hosted", () => {
-    expect(canOpenHostedSettings(ai, holding("read-settings"))).toBe(false);
-    expect(canOpenHostedSettings({ groups: [], pages: [] }, everyone)).toBe(
-      false
-    );
+    expect(
+      canOpenHostedSettings(settingsNavWithHosted(ai), holding("read-settings"))
+    ).toBe(false);
+    expect(canOpenHostedSettings(WITHOUT_AI, everyone)).toBe(false);
   });
 
   it("is so for a page in a group core has, which counts as a hosted page", () => {
@@ -293,8 +295,9 @@ describe("whether the rail's Settings entry is a way to a hosted page", () => {
       [{ id: "people", label: "People" }],
       [{ group: "people", path: "teams", requiredPermission: "manage-teams" }]
     );
-    expect(canOpenHostedSettings(people, holding("manage-teams"))).toBe(true);
-    expect(canOpenHostedSettings(people, holding("read-users"))).toBe(false);
+    const nav = settingsNavWithHosted(people);
+    expect(canOpenHostedSettings(nav, holding("manage-teams"))).toBe(true);
+    expect(canOpenHostedSettings(nav, holding("read-users"))).toBe(false);
   });
 });
 
@@ -314,7 +317,6 @@ describe("the rail's Settings entry", () => {
       resolveSettingsEntry({
         access: holding("manage-ai"),
         nav,
-        hosted: ai,
         coreReachable: false,
         pluginItems: [reportItem],
       })
@@ -326,7 +328,6 @@ describe("the rail's Settings entry", () => {
       resolveSettingsEntry({
         access: holding("manage-ai"),
         nav,
-        hosted: ai,
         coreReachable: false,
         pluginItems: [],
       }).pluginReachable
@@ -338,7 +339,6 @@ describe("the rail's Settings entry", () => {
       resolveSettingsEntry({
         access: holding(),
         nav,
-        hosted: ai,
         coreReachable: false,
         pluginItems: [reportItem],
       })
@@ -350,7 +350,6 @@ describe("the rail's Settings entry", () => {
       resolveSettingsEntry({
         access: holding(),
         nav,
-        hosted: ai,
         coreReachable: false,
         pluginItems: [],
       })
@@ -391,12 +390,36 @@ describe("the pages the AI plugins host, with core's AI access page", () => {
     );
   });
 
+  it("are a way into Settings for a reader who may open one while AI is on alone", () => {
+    const entry = (
+      nav: ReturnType<typeof settingsNavFor>,
+      pluginItems: Parameters<typeof resolveSettingsEntry>[0]["pluginItems"]
+    ) =>
+      resolveSettingsEntry({
+        access: holding("manage-ai"),
+        nav,
+        coreReachable: false,
+        pluginItems,
+      });
+    const off = placeHosted(plugins, settingsNavFor(true));
+    const report = { label: "Report", to: "/admin/plugins/acme/report" };
+    expect(entry(on, [report])).toEqual({
+      href: "/admin/settings/ai/models",
+      pluginReachable: true,
+    });
+    // Nothing in the panel is theirs then: no entry, or the menu item's.
+    expect(entry(off, []).pluginReachable).toBe(false);
+    expect(entry(off, [report])).toEqual({
+      href: "/admin/plugins/acme/report",
+      pluginReachable: true,
+    });
+  });
+
   it("bring a reader who holds nothing into Settings, onto Access, while AI is on alone", () => {
     const entry = (nav: ReturnType<typeof settingsNavFor>) =>
       resolveSettingsEntry({
         access: holding(),
         nav,
-        hosted: plugins,
         coreReachable: false,
         pluginItems: [{ label: "Report", to: "/admin/plugins/acme/report" }],
       }).href;

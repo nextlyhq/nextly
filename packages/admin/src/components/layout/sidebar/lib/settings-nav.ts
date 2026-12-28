@@ -88,6 +88,8 @@ export interface SettingsNavItem {
    * is a prefix of its siblings'.
    */
   exact?: boolean;
+  /** Set on a page a plugin hosts in Settings, placed among core's own. */
+  hosted?: true;
 }
 
 export interface SettingsNavGroup {
@@ -512,17 +514,19 @@ export function settingsNavWithHosted(
 }
 
 /**
- * Whether the reader may open any page plugins host in Settings, by the
- * panel's own gate: the hosted pages alone, placed in no core group. The
+ * Whether the reader may open any page plugins host in Settings, of those the
+ * panel lists: a page in a group standing as a line (`absent`) is not one. The
  * rail's Settings entry is those pages' only way in, so it is shown for them
  * as it is for core's destinations.
  */
 export function canOpenHostedSettings(
-  hosted: Pick<HostedSettings, "groups" | "pages">,
+  nav: readonly SettingsNavGroup[],
   access: SettingsNavAccess
 ): boolean {
-  return (
-    visibleSettingsNav(access, settingsNavWithHosted(hosted, [])).length > 0
+  return nav.some(group =>
+    group.items.some(
+      item => item.hosted === true && isSettingsNavItemVisible(item, access)
+    )
   );
 }
 
@@ -535,6 +539,7 @@ function hostedNavItem(page: HostedSettingsPage): SettingsNavItem {
       (page.icon === undefined ? undefined : iconByName(page.icon)) ?? Package,
     href: page.href,
     gate: hostedGate(page.requiredPermission),
+    hosted: true,
   };
 }
 

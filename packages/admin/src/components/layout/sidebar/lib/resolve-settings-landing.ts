@@ -21,7 +21,6 @@
  * @module components/layout/sidebar/lib/resolve-settings-landing
  */
 import { ROUTES } from "@admin/constants/routes";
-import type { HostedSettings } from "@admin/lib/plugins/hosted-settings";
 import { firstMenuLink } from "@admin/lib/plugins/menu";
 import type { PluginMenuItemMeta } from "@admin/types/branding";
 
@@ -87,8 +86,6 @@ export interface SettingsEntryInputs {
   access: SettingsNavAccess;
   /** The panel, the pages plugins host in Settings placed in it. */
   nav: readonly SettingsNavGroup[];
-  /** The pages plugins host in Settings. */
-  hosted: Pick<HostedSettings, "groups" | "pages">;
   /** Whether the reader reaches any of core's own destinations. */
   coreReachable: boolean;
   /** The plugin menu items placed in Settings or Users the reader may open. */
@@ -110,7 +107,7 @@ export function resolveSettingsEntry(inputs: SettingsEntryInputs): {
   href: string;
   pluginReachable: boolean;
 } {
-  const hostedReachable = canOpenHostedSettings(inputs.hosted, inputs.access);
+  const hostedReachable = canOpenHostedSettings(inputs.nav, inputs.access);
   const [firstItem] = inputs.pluginItems;
   const landsOnItem =
     !inputs.coreReachable &&

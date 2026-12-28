@@ -24,7 +24,7 @@ import {
 } from "@admin/lib/plugins/hosted-settings";
 
 /** The groups and pages the enabled plugins host in Settings. */
-export function useHostedSettings(): HostedSettings {
+function useHostedSettings(): HostedSettings {
   const plugins = useBranding().plugins;
   return useMemo(() => hostedSettings(plugins, SETTINGS_NAV), [plugins]);
 }
