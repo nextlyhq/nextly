@@ -80,6 +80,9 @@ import {
 import { recordContentEvent } from "../content-events/record";
 import type { LiveFieldGroupReadPass } from "../field-groups/live-read-access";
 import { configuredLocales } from "../i18n/configured-locales";
+import { withLinksById } from "../versions/links-by-id";
+import { resolveComponentSchemas } from "../versions/restore-version";
+import { snapshotRecord } from "../versions/shared-publish-base";
 import { readDocumentRevision } from "../versions/stale-version";
 import {
   VersionsRepository,
@@ -1442,10 +1445,19 @@ async function hiddenInPart(
   shown: VersionRow
 ): Promise<{ changed: string[]; hidden: string[] }> {
   const baseline = await reviewBaselineOn(tx, c.input.document, entry);
+  const fields = [...c.table.fields];
+  const schemas = await resolveComponentSchemas(fields, tx.getDrizzle());
+  // Each link by its id, on both sides.
+  const linksById = (version: VersionRow) =>
+    withLinksById(
+      snapshotRecord(version.snapshot),
+      fields,
+      slug => schemas.get(slug)?.fields
+    );
   const changed = changedFields(
     c.input.document,
-    shown.snapshot,
-    baseline?.snapshot,
+    linksById(shown),
+    baseline && linksById(baseline),
     c.workflow.onEdit.exemptFields
   );
   const hidden = await hiddenFrom(

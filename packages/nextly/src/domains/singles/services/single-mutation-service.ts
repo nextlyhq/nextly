@@ -374,6 +374,7 @@ import {
 } from "../../versions/draft-components";
 import {
   comparedSharedFields,
+  fieldsSent,
   inFieldShape,
   mayChangeShared,
   namedFieldShapes,
@@ -423,6 +424,7 @@ import {
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { leftOverAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
+import { withLinksById } from "../../versions/links-by-id";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -996,7 +998,12 @@ export class SingleMutationService extends BaseService {
       translated.whole,
       args.singleMeta
     )
-      ? await this.sharedValuesSaveChanges(tx, { ...args, values, touched })
+      ? await this.sharedValuesSaveChanges(tx, {
+          ...args,
+          values,
+          touched,
+          linksAsSent: fieldsSent(args.fieldConfigs, args.save),
+        })
       : [];
     const links = await this.linksChanged(tx, {
       singleMeta: args.singleMeta,
@@ -1013,6 +1020,8 @@ export class SingleMutationService extends BaseService {
     args: Parameters<SingleMutationService["sharedFieldsSaveChanges"]>[1] & {
       values: Record<string, unknown>;
       touched: ReadonlySet<string>;
+      /** The fields whose links are compared as sent (`fieldsSent`). */
+      linksAsSent: ReadonlySet<string>;
       /**
        * The document the save's values are laid over, and the fields judged: the live one and the
        * fields the save sends, unless a promoted draft is judged.
@@ -1021,6 +1030,13 @@ export class SingleMutationService extends BaseService {
     }
   ): Promise<string[]> {
     const { values, touched } = args;
+    const linksById = (document: Record<string, unknown>) =>
+      withLinksById(
+        document,
+        args.fieldConfigs,
+        slug => args.componentSchemas?.get(slug)?.fields,
+        args.linksAsSent
+      );
     const { live, shared, views } = args.liveShared
       ? await args.liveShared()
       : await this.liveSharedDocument(
@@ -1037,16 +1053,20 @@ export class SingleMutationService extends BaseService {
     const components = args.fieldGroupsAsSaved
       ? await args.fieldGroupsAsSaved(args.save.components, base, live)
       : args.save.components;
-    const intended = mergeComponentPatches(
-      { ...base, ...values },
-      tagComponentTypes(
-        components,
+    // Each link by its id, on both sides, but as sent in a field the save sends.
+    const intended = linksById(
+      mergeComponentPatches(
+        { ...base, ...values },
+        tagComponentTypes(
+          components,
+          args.fieldConfigs,
+          slug => args.componentSchemas?.get(slug)?.fields
+        ),
         args.fieldConfigs,
-        slug => args.componentSchemas?.get(slug)?.fields
-      ),
-      args.fieldConfigs,
-      args.componentSchemas
+        args.componentSchemas
+      )
     );
+    const compared = linksById(live);
     // Each structured container by its shared structure alone: its text is its language's.
     return [
       ...differingFields(
@@ -1054,7 +1074,7 @@ export class SingleMutationService extends BaseService {
           name => judged.has(name)
         ),
         intended,
-        live,
+        compared,
         views
       ),
       // Each container's shape read with the components it places, as the write splits it, and
@@ -1071,7 +1091,7 @@ export class SingleMutationService extends BaseService {
           slug => args.componentSchemas?.get(slug)?.fields
         ) as Record<string, unknown>,
         tagNestedComponentTypes(
-          live,
+          compared,
           args.fieldConfigs,
           slug => args.componentSchemas?.get(slug)?.fields
         ) as Record<string, unknown>,
@@ -5876,6 +5896,11 @@ export class SingleMutationService extends BaseService {
             throw errorFromServiceEnvelope(sharedSaveRefusal);
           }
           const changesLiveShared = sharedEdited && !takesLanguageDown;
+          // Asked before a held change is folded into this save, which then holds its values too.
+          const linksAsSent = fieldsSent(fieldConfigs, {
+            values: mainPayload,
+            components: attemptComponentFields,
+          });
           // Whether the held change a publish promotes changes a shared value: kept by part, a
           // waiting shared draft whose values differ from the live ones; kept whole, the
           // language's own draft where its shared values do.
@@ -5923,6 +5948,7 @@ export class SingleMutationService extends BaseService {
               fieldGroupsAsSaved,
               values,
               touched,
+              linksAsSent,
               against: {
                 base: { ...live, ...document },
                 judged: new Set([...Object.keys(document), ...touched]),
@@ -6259,7 +6285,7 @@ export class SingleMutationService extends BaseService {
                 : undefined;
             // A structured field's held share is laid over the Single as read
             // before this write, in the language it publishes.
-            const pendingDraft = promoteParts
+            const storedChange = promoteParts
               ? promoteKeys
                 ? {
                     snapshot: combinedDraft({}, promoteParts, {
@@ -6287,9 +6313,18 @@ export class SingleMutationService extends BaseService {
                   promoteRef,
                   singleDraftLocale
                 );
+            // Each link by its id.
+            const pendingDraft = storedChange && {
+              snapshot: withLinksById(
+                snapshotRecord(storedChange.snapshot),
+                fieldConfigs,
+                componentSlug =>
+                  singleComponentSchemas?.get(componentSlug)?.fields
+              ),
+            };
             if (pendingDraft) {
               heldRowIds = heldRowIdsOf(
-                snapshotRecord(pendingDraft.snapshot),
+                pendingDraft.snapshot,
                 fieldConfigs,
                 componentSlug =>
                   singleComponentSchemas?.get(componentSlug)?.fields
@@ -6299,7 +6334,7 @@ export class SingleMutationService extends BaseService {
               // tagged as a draft holds them. Built once, so the gate judges
               // exactly the values the component save below persists.
               const promotedComponents = promotedComponentsOver(
-                pendingDraft.snapshot as Record<string, unknown>
+                pendingDraft.snapshot
               );
               // Judged here, on the draft this transaction has LOCKED, and
               // after the hooks that decide the status. Before the
@@ -6390,7 +6425,7 @@ export class SingleMutationService extends BaseService {
                   shared: sharedFieldsJudged(shared, byHand),
                   live,
                   pending: {
-                    ...snapshotRecord(pendingDraft.snapshot),
+                    ...pendingDraft.snapshot,
                     ...currentData,
                     ...promotedComponents,
                   },
@@ -6424,7 +6459,7 @@ export class SingleMutationService extends BaseService {
               // holds them, against the draft itself. A component patch
               // counts merged, and an echo of the draft, or a system field
               // the write ignores, is no edit.
-              const pendingDocument = snapshotRecord(pendingDraft.snapshot);
+              const pendingDocument = pendingDraft.snapshot;
               const callerCarriesContent = editsOver({
                 entity: "single",
                 draft: pendingDocument,
@@ -6610,6 +6645,7 @@ export class SingleMutationService extends BaseService {
                           ? promoteGate.status
                           : undefined,
                       fieldRulesOnly: true,
+                      linksAsSent,
                       liveStoredFor: () => Promise.resolve(standing),
                     })
                   );
@@ -7654,7 +7690,12 @@ export class SingleMutationService extends BaseService {
                 fieldConfigs,
                 componentResolver
               ) as Record<string, unknown>;
-            const replaces = existingDraft ? base : recordNested(base);
+            // Each link by its id.
+            const linksById = (document: Record<string, unknown>) =>
+              withLinksById(document, fieldConfigs, componentResolver);
+            const replaces = linksById(
+              existingDraft ? base : recordNested(base)
+            );
             let pending: Record<string, unknown> = { ...replaces };
             // The fields this save supplies, as opposed to those carried over
             // from the draft or the live document it builds on: an edit to a
@@ -7725,6 +7766,7 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas
               );
             }
+            pending = linksById(pending);
             // A new field-group instance nobody filled in is left out of the held change, in both
             // layouts, before anything else reads it: nothing of it is recorded, judged or
             // published.
@@ -8035,6 +8077,7 @@ export class SingleMutationService extends BaseService {
                 ...(options.restoredFrom
                   ? { restoredFrom: options.restoredFrom }
                   : {}),
+                linksById,
                 maxPerDoc: singleMeta.versions?.maxPerDoc,
                 // The parts this save held values in: its language's, the
                 // shared part's, or the one part of a Single without

@@ -17,6 +17,7 @@
  */
 import {
   currentRedactionSchema,
+  keepLinksById,
   readableHistoryLocales,
   redactSnapshotForUser,
   type RedactionSchema,
@@ -391,11 +392,11 @@ function once<T>(
  * reader may read every language and field, so each snapshot goes, but never
  * with a password in it (`stripVersionPasswords`): capture leaves them out, but a
  * snapshot taken before a field became a password still holds that field's value
- * as it was then. For a person, the languages they may read each
- * document in (`readableHistoryLocales`), then the versions API's redaction,
- * which strips passwords and the fields the person may not read, each judged
- * in the snapshot's language. The current schema is read once per collection
- * or Single.
+ * as it was then. Each names its links by id (`keepLinksById`), as the redaction
+ * leaves them. For a person, the languages they may read each document in
+ * (`readableHistoryLocales`), then the versions API's redaction, which strips
+ * passwords and the fields the person may not read, each judged in the
+ * snapshot's language. The current schema is read once per collection or Single.
  */
 export function snapshotRedaction(readAs: ReadAs): SnapshotRedaction {
   const schemas = new Map<string, Promise<RedactionSchema>>();
@@ -406,7 +407,9 @@ export function snapshotRedaction(readAs: ReadAs): SnapshotRedaction {
   if (readAs.overrideAccess) {
     return async ({ snapshot }, scopeKind, slug) => {
       if (typeof snapshot === "object" && snapshot !== null) {
-        await stripVersionPasswords(snapshot, await schemaOf(scopeKind, slug));
+        const schema = await schemaOf(scopeKind, slug);
+        await stripVersionPasswords(snapshot, schema);
+        keepLinksById(snapshot, schema);
       }
       return true;
     };

@@ -10,7 +10,7 @@ import type { TestNextly } from "../../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../../routeHandler";
 
 export type Doc = Record<string, unknown>;
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /** The one instance, whether it is given in a list or by itself. */
 export const one = (value: unknown): Doc | undefined =>
