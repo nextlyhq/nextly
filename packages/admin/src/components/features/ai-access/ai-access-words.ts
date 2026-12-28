@@ -13,7 +13,7 @@ export const AI_ACCESS_LEVEL_LINES: Readonly<Record<AIAccessLevel, string>> = {
     "Agents can read content, media and settings. They change nothing.",
   drafts:
     "Agents can also create and edit drafts and upload media. Nothing goes live.",
-  full: "Agents can do what their person can. Publishing, permanent deletes, changes to people, roles and keys, and sending data out or changing security settings wait for that person's approval.",
+  full: "Agents can do what their person can. Publishing, changes to people, roles and keys, and sending data out or changing security settings wait for that person's approval.",
 };
 
 const nameOf = (level: AIAccessLevel): string => AI_ACCESS_LEVEL_LABELS[level];
@@ -43,7 +43,7 @@ export const AI_ACCESS_WORDS = {
     `Your change could not be confirmed. AI access is now ${nameOf(now)}.`,
   fullTitle: "Set AI access to Full?",
   fullBody:
-    "Agents can then do what their person can, such as deleting into the trash and changing many entries at once. Publishing, permanent deletes, changes to people, roles and keys, and sending data out or changing security settings still wait for that person's approval. Every owner gets an email.",
+    "Agents can then do what their person can, such as deleting into the trash and changing up to 25 entries at once. Publishing, changes to people, roles and keys, and sending data out or changing security settings still wait for that person's approval. Every owner gets an email.",
   fullConfirm: "Set to Full",
   cancel: "Cancel",
 } as const;
