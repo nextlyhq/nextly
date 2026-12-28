@@ -17,6 +17,10 @@ import {
   type MockInstance,
 } from "vitest";
 
+import {
+  clearPluginPages,
+  registerPluginPage,
+} from "@admin/lib/plugins/plugin-route-registry";
 import * as unframed from "@admin/lib/plugins/unframed-document";
 
 import { useRouter } from "../useRouter";
@@ -24,6 +28,8 @@ import { useRouter } from "../useRouter";
 vi.mock("../useHydration", () => ({ useHydration: () => true }));
 
 const UNFRAMED = "/admin/alone/acme/consent";
+/** The component of the plugin page declared at that address. */
+const CONSENT = "@acme/plugin/admin#Consent";
 
 let load: MockInstance<typeof unframed.loadThisAddress>;
 
@@ -47,6 +53,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  clearPluginPages();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
@@ -106,13 +113,33 @@ describe("a move to a page nobody may frame", () => {
     expect(unframed.unframedStanding("/admin/alone/acme/other")).toBe("load");
   });
 
-  it("isn't drawn at an address whose load was tried and not confirmed", () => {
-    window.history.replaceState({ nextlyLoadedAsDocument: true }, "", UNFRAMED);
-    documentLoadedAt("/admin/login");
-    const { unmount } = renderHook(() => useRouter());
-    expect(load).not.toHaveBeenCalled();
-    unmount();
-  });
+  it.each([
+    ["isn't drawn", "names another address", "/admin/login", undefined],
+    ["isn't drawn", "can't say what it loaded", null, undefined],
+    ["is drawn", "names its own", UNFRAMED, CONSENT],
+  ])(
+    "%s after its load was tried, where the browser %s",
+    (_drawn, _says, at, component) => {
+      registerPluginPage({
+        slug: "acme",
+        path: "consent",
+        component: CONSENT,
+        forbidsFraming: true,
+      });
+      window.history.replaceState(
+        { nextlyLoadedAsDocument: true },
+        "",
+        UNFRAMED
+      );
+      documentLoadedAt(at);
+      const { result, unmount } = renderHook(() => useRouter());
+      expect(load).not.toHaveBeenCalled();
+      expect(result.current.pathname).toBe(UNFRAMED);
+      expect(result.current.route).not.toBeNull();
+      expect(result.current.route?.pluginComponentPath).toBe(component);
+      unmount();
+    }
+  );
 
   it("leaves every other move as it was", async () => {
     documentLoadedAt("/admin/login");
