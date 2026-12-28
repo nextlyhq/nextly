@@ -176,6 +176,45 @@ export function formatMissingCoreTablesWarning(
   return lines.join("\n");
 }
 
+/** Why the core tables of a database were left as they are. */
+export interface CoreLeftAlone {
+  /** What the database's stamp says, as a clause. */
+  because: string;
+  /** Each change that could break a site running an earlier version, in words. */
+  changes: string[];
+}
+
+/** What is not there yet beside `left`'s own changes, by name. */
+export function missingBeside(
+  { changes }: CoreLeftAlone,
+  missing: MissingCore
+): string[] {
+  return coreElementNames({ ...missing, changes: [] }).filter(
+    name => !changes.some(change => change.startsWith(`${name} `))
+  );
+}
+
+/** The warning of a start that left the core tables as they are, naming each change. */
+export function formatCoreTablesLeftAlone(
+  left: CoreLeftAlone,
+  missing: MissingCore
+): string {
+  const absent = missingBeside(left, missing);
+  return [
+    `[nextly] Nextly's own tables are behind this version, and this start left them as they are: ${left.because}, and a site running an earlier version on it could break.`,
+    "",
+    "  Would change:",
+    ...left.changes.map(change => `  ${change}`),
+    ...(absent.length > 0
+      ? ["", "  Not added either:", ...absent.map(name => `  ${name}`)]
+      : []),
+    "",
+    "  Until then, features using them may fail or silently do nothing; background jobs may be one.",
+    "  A live site's database gets them from `nextly migrate`, with the deploy that brings the new version.",
+    "  If this is your development database, run `nextly db:sync --production-database`.",
+  ].join("\n");
+}
+
 /**
  * The one warning of a development start that could not bring everything up to
  * date. With nothing left out, the next start has nothing to notice, so only

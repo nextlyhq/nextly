@@ -113,6 +113,11 @@ export interface ReconcileCoreDeps {
    */
   consent?: DataLossConsent;
   /**
+   * Runs the work that fills in rows, in one transaction whose handle it gives it, for a caller
+   * that bounds how long that work waits for a row another session holds. Absent, it runs on `db`.
+   */
+  inDataTransaction?: <T>(work: (db: unknown) => Promise<T>) => Promise<T>;
+  /**
    * NEXTLY_DROP_RETIRED_AUTH_TABLES=1: drop the retired `accounts`,
    * `sessions` and `user_permission_cache` tables. Its own flag rather than `allowDestructive`, which
    * accepts destructive changes to the core schema — a different decision,
@@ -435,6 +440,44 @@ export function columnChangesBetween(
       ? [`${op.tableName}.${op.columnName} (becomes required)`]
       : [];
   });
+}
+
+/**
+ * What bringing `live` to `desired` could break for a site that still runs an earlier version on
+ * the same database, in words: each column change (`columnChangesBetween`), a new column a write
+ * must fill, and a new unique index that can refuse a row that version writes. An index over a new
+ * column that starts empty refuses none: empty values never meet in it.
+ *
+ * `live` read with its indexes (`introspectLiveSnapshot`); without them, no index is compared.
+ */
+export function riskyChangesBetween(
+  live: NextlySchemaSnapshot,
+  desired: NextlySchemaSnapshot
+): string[] {
+  const ops = diffSnapshots(live, desired);
+  const startsEmpty = new Set<string>();
+  const risky: string[] = [];
+  for (const op of ops) {
+    if (op.type !== "add_column") continue;
+    const { name, nullable, default: value, autoIncrement } = op.column;
+    if (nullable && value === undefined) {
+      startsEmpty.add(`${op.tableName}.${name}`);
+    } else if (!nullable && value === undefined && autoIncrement !== true) {
+      risky.push(
+        `${op.tableName}.${name} (new, and required without a default)`
+      );
+    }
+  }
+  for (const op of ops) {
+    if (op.type !== "add_index" || !op.index.unique) continue;
+    if (op.index.columns.some(c => startsEmpty.has(`${op.tableName}.${c}`))) {
+      continue;
+    }
+    risky.push(
+      `${op.tableName} (${op.index.columns.join(", ") || op.index.name} becomes unique)`
+    );
+  }
+  return [...columnChangesBetween(live, desired), ...risky];
 }
 
 /**
@@ -931,6 +974,14 @@ function withRetainedSizesColumn(
  *   (`domains/webhooks/seal-stored-urls`).
  */
 async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
+  const { inDataTransaction } = deps;
+  return inDataTransaction === undefined
+    ? runDataSteps(deps)
+    : inDataTransaction(db => runDataSteps({ ...deps, db }));
+}
+
+/** `fillCoreData`'s steps on `deps.db`; whether any changed a row. */
+async function runDataSteps(deps: ReconcileCoreDeps): Promise<boolean> {
   let changed = false;
   // In order, each to the end: a step's line is what it changed, or null when
   // it found nothing to do.

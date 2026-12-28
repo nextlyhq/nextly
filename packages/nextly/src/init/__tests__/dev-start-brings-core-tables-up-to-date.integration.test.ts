@@ -28,6 +28,8 @@ import {
   laterOnesMissing,
   limitedAccess,
   setBack,
+  stampAs,
+  withoutDraftKeyIndex,
   writeColumnsOfOthers,
   writeEarlierRows,
 } from "../../__tests__/helpers/core-tables-behind";
@@ -38,12 +40,16 @@ import {
   registerServices,
   shutdownServices,
 } from "../../di/register";
+import type { SiteEnvironment } from "../../domains/environments/environments";
 import { defineJob, JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { runJobs } from "../../domains/jobs/run-jobs";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
 import { col } from "../../domains/schema/extension/dsl";
-import { readMissingCore } from "../../domains/schema/migrate/core-in-development";
+import {
+  coreLeftAlone,
+  readMissingCore,
+} from "../../domains/schema/migrate/core-in-development";
 import {
   LOCK_DIALECTS,
   lockWorld,
@@ -564,6 +570,131 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       expect(posts.items).toEqual([]);
     },
     240_000
+  );
+
+  // The site a stamp speaks for may run an earlier version on the same database.
+  describe.each<[string, SiteEnvironment | "unreadable", string?]>([
+    ["stamped production", "production"],
+    ["stamped staging", "staging"],
+    ["whose stamp cannot be read", "unreadable"],
+    ["whose stamp and NEXTLY_ENV don't agree", "local", "staging"],
+  ])("on a database %s", (_name, stamp, env) => {
+    beforeEach(async () => {
+      await stampAs(beside, stamp);
+      if (env !== undefined) vi.stubEnv("NEXTLY_ENV", env);
+    });
+
+    it("adds what is missing where nothing else is needed", async () => {
+      const said = await firstRunOn(beside);
+
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(said.warnings).toEqual([]);
+      expect(await coreLeftAlone(beside)).toBeUndefined();
+    }, 120_000);
+
+    it("changes nothing where a type would change, and names it all once", async () => {
+      await asEarlierDeclared(beside, "description");
+      const type = (await earlierKey(beside)).type;
+
+      const { warnings: said } = await firstRunOn(beside);
+
+      expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+      expect((await earlierKey(beside)).type).toBe(type);
+      expect(await coreChangesRecorded(beside)).toBe(0);
+      expect(said).toHaveLength(1);
+      expect(said[0]).toMatch(
+        /left them as they are[^]*api_keys\.description \(type changes[^]*nextly_recent_items/
+      );
+      expect(said[0]).toContain("nextly db:sync --production-database");
+    }, 120_000);
+  });
+
+  it.each([
+    ["stamped local", "local" as const],
+    ["with no stamp", undefined],
+  ])(
+    "changes a type on a database %s",
+    async (_name, stamp) => {
+      await stampAs(beside, stamp);
+      await asEarlierDeclared(beside, "description");
+
+      await firstRunOn(beside);
+
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(await readMissingCore(beside)).toMatchObject({ changes: [] });
+    },
+    120_000
+  );
+
+  it.each([
+    ["without", false],
+    ["with", true],
+  ])(
+    "serves a site stamped production and leaves its tables alone, %s a migrations folder",
+    async (_name, folder) => {
+      if (folder) {
+        mkdirSync(join(project, DEFAULT_MIGRATIONS_DIR), { recursive: true });
+      }
+      await stampAs(beside, "production");
+      await withoutDraftKeyIndex(beside);
+
+      const t = await start();
+
+      expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+      expect(await coreChangesRecorded(beside)).toBe(0);
+      expect(
+        coreWarnings().filter(line => line.includes("left them as they are"))
+      ).toEqual([
+        expect.stringContaining("nextly_versions (draft_key becomes unique)"),
+      ]);
+      const posts = (await t.nextly.find({
+        collection: "posts" as never,
+        overrideAccess: true,
+      })) as { items: unknown[] };
+      expect(posts.items).toEqual([]);
+    },
+    240_000
+  );
+
+  // SQLite holds the whole database, which the test above covers.
+  it.skipIf(dialect === "sqlite")(
+    "adds what is missing and says why where another session holds a row it fills in",
+    async () => {
+      // One column behind, on a table the held row has no key to: MySQL makes a table that refers
+      // to `users` wait for the row's transaction too.
+      await firstRunOn(beside);
+      await beside.executeQuery(
+        `ALTER TABLE nextly_jobs DROP COLUMN alerted_at`
+      );
+      await beside.executeQuery(
+        `UPDATE users SET email_verified = now(), email_verified_via = NULL`
+      );
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "3");
+      let free = () => {};
+      let held = () => {};
+      const isHeld = new Promise<void>(resolve => (held = resolve));
+      const freed = new Promise<void>(resolve => (free = resolve));
+      const holding = beside.transaction(async tx => {
+        await tx.execute(`SELECT id FROM users FOR UPDATE`);
+        held();
+        await freed;
+      });
+      await isHeld;
+      const adapter = await world.connect();
+      try {
+        const said = await firstRunOn(adapter);
+        expect(await laterOnesMissing(adapter)).toEqual([]);
+        expect(said.warnings).toEqual([
+          expect.stringMatching(/could not be brought up to date: .*lock/i),
+        ]);
+      } finally {
+        free();
+        await holding;
+        await adapter.disconnect();
+      }
+    },
+    120_000
   );
 
   it.each([

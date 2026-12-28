@@ -31,6 +31,7 @@ import {
   limitedAccess,
   quoted,
   setBack,
+  stampAs,
   writeColumnsOfOthers,
   writeEarlierRows,
 } from "../../../__tests__/helpers/core-tables-behind";
@@ -390,6 +391,50 @@ describe.each(LOCK_DIALECTS)("nextly db:sync on %s", dialect => {
       expect(await coreChangesRecorded(beside)).toBe(recorded);
     },
     3 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "leaves a database stamped production as it is where a type would change, until told",
+    async () => {
+      await stampAs(beside, "production");
+      await asEarlierDeclared(beside, "description");
+      const type = (await earlierKey(beside)).type;
+
+      const refused = await sync();
+
+      expect(refused.status, refused.all).toBe(1);
+      expect(refused.stderr).toContain("CORE_TABLES_NOT_RECONCILED");
+      expect(refused.stderr).toMatch(
+        /stamped production[^]*api_keys\.description \(type changes[^]*nextly_recent_items/
+      );
+      expect(refused.stderr).toContain("--production-database");
+      expect(refused.stdout).not.toContain("completed");
+      expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+      expect((await earlierKey(beside)).type).toBe(type);
+
+      const told = await sync(["--production-database"]);
+
+      expect(told.status, told.all).toBe(0);
+      expect(await laterOnesMissing(beside)).toEqual([]);
+      expect(await earlierKey(beside)).toMatchObject({
+        type: expect.stringMatching(/^text$/i),
+        row: { description: "kept" },
+      });
+    },
+    3 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "adds what is missing to a database stamped production where nothing else is needed",
+    async () => {
+      await stampAs(beside, "production");
+
+      const run = await sync();
+
+      expect(run.status, run.all).toBe(0);
+      expect(await laterOnesMissing(beside)).toEqual([]);
+    },
+    2 * NEXTLY_RUN_TIMEOUT
   );
 
   it(

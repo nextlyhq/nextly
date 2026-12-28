@@ -8,8 +8,12 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type {
+  ColumnSpec,
+  NextlySchemaSnapshot,
+} from "../../pipeline/diff/types";
 import { startBusyTableBounds } from "../core-in-development";
-import { columnChangesBetween } from "../core-reconcile";
+import { columnChangesBetween, riskyChangesBetween } from "../core-reconcile";
 
 const column = (type: string, nullable = true) => ({
   name: "payload",
@@ -46,6 +50,72 @@ describe("columnChangesBetween", () => {
     expect(columnChangesBetween(tables("longtext"), tables("json"))).toEqual(
       []
     );
+  });
+});
+
+describe("riskyChangesBetween", () => {
+  const id = { name: "id", type: "text", nullable: false, primaryKey: true };
+  const shaped = (
+    columns: ColumnSpec[],
+    unique: string[][] = []
+  ): NextlySchemaSnapshot => ({
+    tables: [
+      {
+        name: "nextly_jobs",
+        columns: [id, ...columns],
+        indexes: unique.map(of => ({
+          name: `uq_${of.join("_")}`,
+          columns: of,
+          unique: true,
+        })),
+      },
+    ],
+  });
+  const slug = { name: "slug", type: "text", nullable: true };
+  const kind = { name: "kind", type: "text", nullable: true };
+
+  it.each<[string, ColumnSpec, string[]]>([
+    ["starts empty", kind, []],
+    ["has a default", { ...kind, nullable: false, default: "'a'" }, []],
+    [
+      "a write must fill",
+      { ...kind, nullable: false },
+      ["nextly_jobs.kind (new, and required without a default)"],
+    ],
+  ])("judges a new column that %s", (_name, added, risky) => {
+    expect(riskyChangesBetween(shaped([slug]), shaped([slug, added]))).toEqual(
+      risky
+    );
+  });
+
+  it("names a unique index over columns that are there, and none over a new one that starts empty", () => {
+    expect(
+      riskyChangesBetween(shaped([slug]), shaped([slug], [["slug"]]))
+    ).toEqual(["nextly_jobs (slug becomes unique)"]);
+    expect(
+      riskyChangesBetween(shaped([slug]), shaped([slug, kind], [["kind"]]))
+    ).toEqual([]);
+    // A default gives every old row the same value, whether or not the column may be empty.
+    for (const nullable of [false, true]) {
+      expect(
+        riskyChangesBetween(
+          shaped([slug]),
+          shaped([slug, { ...kind, nullable, default: "'a'" }], [["kind"]])
+        ),
+        `nullable: ${nullable}`
+      ).toEqual(["nextly_jobs (kind becomes unique)"]);
+    }
+  });
+
+  it("names a change of type too, and nothing for a new table", () => {
+    const later = { ...slug, type: "json" };
+    const fresh: NextlySchemaSnapshot = {
+      tables: [{ name: "nextly_later", columns: [id], indexes: [] }],
+    };
+    expect(riskyChangesBetween(shaped([slug]), shaped([later]))).toEqual([
+      "nextly_jobs.slug (type changes from text to json)",
+    ]);
+    expect(riskyChangesBetween({ tables: [] }, fresh)).toEqual([]);
   });
 });
 

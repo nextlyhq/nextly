@@ -8,6 +8,7 @@
  * @module cli/errors/areas/commands
  */
 
+import type { CoreLeftAlone } from "../../../init/core-schema-drift";
 import { CliError } from "../cli-error";
 import { defineCodes } from "../define";
 import { asSentence, deepestMessage } from "../messages";
@@ -331,6 +332,25 @@ export function coreTablesNotReconciled(
     },
     cause instanceof Error ? cause : undefined
   );
+}
+
+/**
+ * A sync left the core tables as they are: the database is stamped staging or production, or may
+ * be, and `left` names what could break a site running an earlier version on it. `notAdded` names
+ * what else is not there yet.
+ */
+export function coreTablesLeftAlone(
+  left: CoreLeftAlone,
+  notAdded: readonly string[]
+): CliError {
+  return new CliError("CORE_TABLES_NOT_RECONCILED", {
+    what: "Nextly's own tables were left as they are, so nothing was synced.",
+    why:
+      asSentence(left.because) +
+      ` A site running an earlier version on it could break by: ${left.changes.join("; ")}.` +
+      (notAdded.length > 0 ? ` Not added either: ${notAdded.join("; ")}.` : ""),
+    next: "On a live site's database, run `nextly migrate` with the deploy that brings the new version. On your development database, run `nextly db:sync --production-database`.",
+  });
 }
 
 /** The catalog read that names the field-group registry failed, so nothing was created. */

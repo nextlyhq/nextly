@@ -34,3 +34,5 @@ After an upgrade, a development database gets the tables and columns the new ver
 Before, a project without migration files kept the old tables: the start warned and named `nextly migrate`, which refused such a project, `db:sync` said "completed" with columns still missing, and background jobs failed.
 
 `nextly db:sync` now exits with code 1 and `CORE_TABLES_NOT_RECONCILED`, naming each table and column, when it can't bring them up to date. A start that can't warns once, with the reason, and goes on. The start-up warning about missing columns also shows every column name; some appeared as `[redacted]`. Production is unchanged: run `nextly migrate`.
+
+On a database stamped `production` or `staging`, a start and `db:sync` only add. Where the new version would also change a column's type, make one required or make a value unique, they change nothing and name each change, since a site still running the earlier version there could break. `nextly db:sync --production-database` makes the changes on your own development database.

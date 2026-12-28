@@ -266,6 +266,12 @@ A new version can add tables and columns to the ones Nextly keeps for itself, su
   or makes it required, a line names the column before the change. Where the database refuses,
   the start warns once and goes on, and `db:sync` stops with
   [`CORE_TABLES_NOT_RECONCILED`](/docs/cli/errors/core-tables-not-reconciled).
+- **A database [stamped](/docs/environments#the-stamp) `production` or `staging` gets additions
+  only.** A hosted development database usually carries the stamp `production`, and its tables are
+  added to as above. But where the new version also changes a column's type, makes one required or
+  makes a value unique, a start and `db:sync` change nothing and name each change: a site that
+  still runs the earlier version on that database could break. On your own development database,
+  `npx nextly db:sync --production-database` makes the changes.
 - **On a production database, run `nextly migrate`**, as step 4 does. A production start adds
   nothing itself, unless your configuration runs migrations at start (`db.runMigrationsOnBoot`).
 

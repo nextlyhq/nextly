@@ -8,10 +8,15 @@ import { randomBytes } from "node:crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { expect } from "vitest";
 
+import type { SiteEnvironment } from "../../domains/environments/environments";
+import { MetaService } from "../../domains/meta/services/meta-service";
 import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
 
 import { createMysqlUser } from "./mysql-user";
+
+const quiet = () => undefined;
+const silentLogger = { debug: quiet, info: quiet, warn: quiet, error: quiet };
 
 /** Columns later releases added, by table. */
 export const LATER_COLUMNS: Readonly<Record<string, readonly string[]>> = {
@@ -360,4 +365,45 @@ export async function limitedAccess(
       await run(`DROP ROLE "${name}"`);
     },
   };
+}
+
+/** What a database's stamp says, as a site's start or a deploy's migrate leaves it; `undefined` for none. */
+export async function stampAs(
+  adapter: DrizzleAdapter,
+  stamp: SiteEnvironment | "unreadable" | undefined
+): Promise<void> {
+  const meta = new MetaService(adapter, silentLogger);
+  if (stamp === undefined) return meta.delete("site.stamp");
+  await meta.upsert(
+    "site.stamp",
+    stamp === "unreadable"
+      ? { v: 2 }
+      : {
+          v: 1,
+          stamp: {
+            environment: stamp,
+            environmentSource: "config",
+            siteId: null,
+            stampedAt: "2026-01-02T03:04:05.000Z",
+            stampedBy: "migrate",
+            hostProject: null,
+            storageFingerprint: null,
+            databaseFingerprint: null,
+            adoptedFrom: null,
+          },
+          developmentMark: null,
+        }
+  );
+}
+
+/** Take away a unique index over a column every release since had, as before it was declared. */
+export async function withoutDraftKeyIndex(
+  adapter: DrizzleAdapter
+): Promise<void> {
+  const index = quoted(adapter, "nextly_versions_working_draft_uidx");
+  await adapter.executeQuery(
+    adapter.dialect === "mysql"
+      ? `DROP INDEX ${index} ON ${quoted(adapter, "nextly_versions")}`
+      : `DROP INDEX ${index}`
+  );
 }

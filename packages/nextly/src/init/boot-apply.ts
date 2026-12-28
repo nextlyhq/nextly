@@ -859,9 +859,9 @@ export async function migrateAtDevBoot<
   const { siteDefaultLanguage } = await import(
     "../domains/i18n/migration/transition-recorder"
   );
-  const { boundedReconcileCore, startBusyTableBounds } = await import(
-    "../domains/schema/migrate/core-in-development"
-  );
+  const { boundedReconcileCore, startBusyTableBounds, unlessCoreLeftAlone } =
+    await import("../domains/schema/migrate/core-in-development");
+  const warn = (line: string) => consoleLogger.warn(`${label} ${line}`);
   return args.migrateCore({
     extensionSchema: args.extensionSchema,
     ...args.pluginMigrations,
@@ -877,12 +877,13 @@ export async function migrateAtDevBoot<
       junctions: args.junctionsByEntity,
       tables: args.declaredTables,
     },
-    // The development boot lets the core reconcile make destructive changes.
+    // The development boot lets the core reconcile make destructive changes,
+    // but none on a database stamped staging or production.
     allowDestructive: true,
-    reconcileCoreFn: boundedReconcileCore(
+    reconcileCoreFn: unlessCoreLeftAlone(
       adapter,
-      startBusyTableBounds(),
-      line => consoleLogger.warn(`${label} ${line}`)
+      boundedReconcileCore(adapter, startBusyTableBounds(), warn),
+      warn
     ),
     defaultLanguage: () =>
       siteDefaultLanguage(adapter, { localization: args.localization }),

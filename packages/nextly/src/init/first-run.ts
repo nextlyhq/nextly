@@ -856,6 +856,12 @@ async function bringCoreTablesUpToDate(
         `[nextly] Brought Nextly's own tables up to date with this version. Added: ${added.join(", ")}.`
       );
     }
+    if (update.leftAlone !== undefined) {
+      logger.warn(
+        words.formatCoreTablesLeftAlone(update.leftAlone, update.missing)
+      );
+      return true;
+    }
     ({ missing, failure } = update);
   } catch (error) {
     failure = error;

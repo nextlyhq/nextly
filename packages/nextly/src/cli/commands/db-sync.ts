@@ -146,6 +146,13 @@ import { upgradeSiteOf } from "./upgrade-steps/localisation-site";
  */
 export interface DbSyncCommandOptions {
   /**
+   * Change Nextly's own tables also where the database is stamped staging or
+   * production and the change could break a site running an earlier version
+   * @default false
+   */
+  productionDatabase?: boolean;
+
+  /**
    * Watch for config file changes
    * @default false
    */

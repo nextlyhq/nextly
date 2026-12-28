@@ -94,7 +94,7 @@ import {
 import { resolveSingleTableName } from "../../domains/singles/services/resolve-single-table-name";
 import { describeError, immediateMessage } from "../../errors/index";
 import { NextlyError } from "../../errors/nextly-error";
-import { coreElementNames } from "../../init/core-schema-drift";
+import { coreElementNames, missingBeside } from "../../init/core-schema-drift";
 import { strandedDropReason } from "../../init/underscored-single-columns";
 import { getProductionNotifier } from "../../runtime/notifications/index";
 import type { FieldDefinition } from "../../schemas/dynamic-collections";
@@ -113,6 +113,7 @@ import type { CommandContext } from "../context";
 import { exitWithError } from "../errors";
 import {
   coreTablesNotCreated,
+  coreTablesLeftAlone,
   coreTablesNotReconciled,
   databaseCatalogUnreadable,
   schemaSyncInProduction,
@@ -331,29 +332,31 @@ export async function ensureCoreTables(
     if (mayChangeSchema) {
       // The lock first, so a run refused on a held lock, or on a storage migration in flight, has
       // changed nothing.
-      const { added, missing, failure } = await withMigrationExcluded(
-        {
-          adapter: drizzleAdapter,
-          logger,
-          label: "core table reconcile",
-          // A command-line run: a held schema lock is waited for, about a minute, and then
-          // the run stops naming its holder.
-          whenHeld: "wait",
-          mayCreateLock: mayChangeSchema,
-          // Idempotent table creation, and the documented way to stop a sync
-          // is Ctrl+C — a claim stuck behind a dead process is the worse
-          // outcome, which is the trade a sync already makes.
-          releaseOnInterrupt: true,
-        },
-        async () => {
-          await publishSchema();
-          return updateCoreTables({
+      const { added, missing, failure, leftAlone } =
+        await withMigrationExcluded(
+          {
             adapter: drizzleAdapter,
             logger,
-            bounds: busyTableBounds({ env: process.env }),
-          });
-        }
-      );
+            label: "core table reconcile",
+            // A command-line run: a held schema lock is waited for, about a minute, and then
+            // the run stops naming its holder.
+            whenHeld: "wait",
+            mayCreateLock: mayChangeSchema,
+            // Idempotent table creation, and the documented way to stop a sync
+            // is Ctrl+C — a claim stuck behind a dead process is the worse
+            // outcome, which is the trade a sync already makes.
+            releaseOnInterrupt: true,
+          },
+          async () => {
+            await publishSchema();
+            return updateCoreTables({
+              adapter: drizzleAdapter,
+              logger,
+              bounds: busyTableBounds({ env: process.env }),
+              changeStamped: options.productionDatabase === true,
+            });
+          }
+        );
 
       // Dropped as soon as the claim is: the resolver memoises per adapter for
       // the process's life, and this scope releases its lock before `db:sync`
@@ -367,6 +370,9 @@ export async function ensureCoreTables(
         logger.success(
           `Brought Nextly's own tables up to date. Added: ${names.join(", ")}`
         );
+      }
+      if (leftAlone !== undefined) {
+        throw coreTablesLeftAlone(leftAlone, missingBeside(leftAlone, missing));
       }
       // Every later step reads the tables this version declares. Thrown, so the caller records
       // the sync as failed.
