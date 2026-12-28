@@ -4,7 +4,7 @@
  * under it stay where they are when its steps arrive. How tall the lines
  * stand is the browser's to say (`e2e/tests/loading-frame.spec`).
  */
-import { render, screen } from "@testing-library/react";
+import { render, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { CardSkeleton } from "../states";
@@ -24,16 +24,25 @@ describe("a checklist card's loading state", () => {
     expect(container.querySelector('[data-shape="checklist"]')).not.toBeNull();
   });
 
-  it("holds the room of the email step's hint and buttons, unseen", () => {
-    const { container } = render(<CardSkeleton shape="checklist" />);
-    const email = container.querySelectorAll("ol > li")[1];
-    const words = screen.getByText(/^Settings → Email, with a test send \(/);
-    const button = screen.getByText("Open email settings");
-    for (const held of [words, button]) {
-      expect(email).toContainElement(held);
-      expect(held.closest(".invisible")).not.toBeNull();
+  it.each([
+    [
+      "email",
+      1,
+      /^Settings → Email, with a test send \(/,
+      "Open email settings",
+    ],
+    ["style", 2, "Comes with the style presets", "Later"],
+  ])(
+    "holds the room of the %s step's hint and buttons, unseen",
+    (_, place, hint, action) => {
+      const { container } = render(<CardSkeleton shape="checklist" />);
+      const step = container.querySelectorAll<HTMLElement>("ol > li")[place];
+      for (const words of [hint, action, "Skip"]) {
+        const held = within(step).getByText(words);
+        expect(held.closest(".invisible")).not.toBeNull();
+      }
     }
-  });
+  );
 
   it("is hidden from assistive technology but says it is loading", () => {
     const { getByText, container } = render(<CardSkeleton shape="checklist" />);

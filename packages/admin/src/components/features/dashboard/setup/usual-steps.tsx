@@ -14,10 +14,11 @@ import {
   type SetupStep,
   type SetupStepKind,
 } from "nextly/config";
+import type { ReactNode } from "react";
 
 import type { ChecklistOutlineStep } from "@admin/components/shared/checklist";
 
-import { STEP_BUTTON, STEP_GHOST_BUTTON } from "./step-buttons";
+import { STEP_BUTTON, STEP_GHOST_BUTTON, STEP_LATER } from "./step-buttons";
 import { stepPresentation } from "./step-presentation";
 
 /**
@@ -27,30 +28,45 @@ import { stepPresentation } from "./step-presentation";
 const NOT_USUAL: ReadonlySet<SetupStepKind> = new Set(["storage", "sample"]);
 
 /**
- * "Set up email" as a project with one plugin that sends email is told it. Its hint is the one
- * long enough to wrap beside its buttons, so its words and buttons hold their room. The reason is
- * the plugin's own, not known here: these words are never seen, and are as long as a short one.
+ * The steps whose hint can wrap beside what stands at its right, so their words and buttons hold
+ * their room: "Set up email" as a project with one plugin that sends email is told it, and "Pick a
+ * style", on a phone. The email reason is the plugin's own, not known here: these words are never
+ * seen, and are as long as a short one.
  */
-const EMAIL: SetupStep = {
-  kind: "email",
-  status: "open",
-  neededBy: ["a plugin sends emails"],
+const WRAPPING: Partial<
+  Record<
+    SetupStepKind,
+    { step: SetupStep; action: (label?: string) => ReactNode }
+  >
+> = {
+  email: {
+    step: {
+      kind: "email",
+      status: "open",
+      neededBy: ["a plugin sends emails"],
+    },
+    action: label => (
+      <Button type="button" variant="outline" size="sm" className={STEP_BUTTON}>
+        {label}
+      </Button>
+    ),
+  },
+  style: {
+    step: { kind: "style", status: "open", later: true },
+    action: () => <span className={STEP_LATER}>Later</span>,
+  },
 };
 
-function emailOutline(): ChecklistOutlineStep {
-  const { detail, action } = stepPresentation(EMAIL);
+/** What the outline of a step of `kind` holds room for: nothing where its hint is one line. */
+function outlineOf(kind: SetupStepKind): ChecklistOutlineStep {
+  const wrapping = WRAPPING[kind];
+  if (wrapping === undefined) return {};
+  const { detail, action } = stepPresentation(wrapping.step);
   return {
     hint: detail,
     actions: (
       <>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className={STEP_BUTTON}
-        >
-          {action}
-        </Button>
+        {wrapping.action(action)}
         <Button
           type="button"
           variant="ghost"
@@ -66,6 +82,4 @@ function emailOutline(): ChecklistOutlineStep {
 
 /** One entry for each step a project is usually offered, in the card's order. */
 export const USUAL_SETUP_STEPS: readonly ChecklistOutlineStep[] =
-  SETUP_STEP_KINDS.filter(kind => !NOT_USUAL.has(kind)).map(kind =>
-    kind === "email" ? emailOutline() : {}
-  );
+  SETUP_STEP_KINDS.filter(kind => !NOT_USUAL.has(kind)).map(outlineOf);
