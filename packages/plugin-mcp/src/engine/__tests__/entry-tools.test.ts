@@ -38,20 +38,22 @@ const SHOWN = {
   richText: z.enum(["markdown"]).optional(),
 };
 
+const LIST_INPUT = z
+  .object({
+    collection: z.string(),
+    ...SHOWN,
+    limit: z.number().int().optional(),
+    after: z.string().optional(),
+    all: z.boolean().optional(),
+  })
+  .strict();
+
 const LIST: AgentOperation = {
   ...FIND_ENTRIES,
   id: "entries.list",
   description: "Lists entries; `all` follows every page.",
   content: "read",
-  input: z
-    .object({
-      collection: z.string(),
-      ...SHOWN,
-      limit: z.number().int().optional(),
-      after: z.string().optional(),
-      all: z.boolean().optional(),
-    })
-    .strict(),
+  input: LIST_INPUT,
   output: z.object({
     items: z.array(ENTRY),
     meta: z.object({ limit: z.number(), next: z.string().nullable() }),
@@ -183,10 +185,7 @@ describe("what a tool's row takes away", () => {
 
   it.each([
     ["strict", LIST],
-    [
-      "one that lets any name through",
-      { ...LIST, input: (LIST.input as z.ZodObject).loose() },
-    ],
+    ["one that lets any name through", { ...LIST, input: LIST_INPUT.loose() }],
   ] as const)(
     "refuses an input it doesn't take, on a schema that is %s",
     async (_kind, list) => {
