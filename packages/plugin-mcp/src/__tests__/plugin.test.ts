@@ -134,6 +134,13 @@ describe("the plugin is published and inert", () => {
     ]);
   });
 
+  it("asks for no capability while it serves no sign-in", () => {
+    // A site must list a plugin that asks for AI-app passes before it starts,
+    // so asking early would stop every site that has the endpoint on.
+    expect(mcpPlugin({ enabled: true }).capabilities).toBeUndefined();
+    expect(mcpPlugin({ enabled: true }).init).toBeUndefined();
+  });
+
   it("reports as disabled through the rule core actually applies", () => {
     // Core decides with `plugin.enabled !== false`, so a definition that omits
     // the field reports as ENABLED. That is the shape this package must not
@@ -209,6 +216,25 @@ describe("the endpoint path names one address", () => {
     // construction, an operator sees it on the first boot; deferred, they see a
     // 404 and have nothing to connect it to.
     expect(() => mcpPlugin({ enabled: false, path: "/mcp/:id" })).toThrow();
+  });
+});
+
+describe("where the site serves Nextly", () => {
+  it.each(["/admin/api", "/admin/nextly/api"])("takes %s", apiRoute => {
+    expect(() => mcpPlugin({ apiRoute })).not.toThrow();
+  });
+
+  it.each([
+    // Outside the admin the browser sends no session, so nobody could allow
+    // an app.
+    ["/api", /inside `\/admin`/],
+    ["/admin", /inside `\/admin`/],
+    ["/adminx/api", /inside `\/admin`/],
+    ["/admin/api/", /plain path/],
+    ["/admin//api", /plain path/],
+    ["/admin/../api", /plain path/],
+  ])("refuses %s, naming why", (apiRoute, why) => {
+    expect(() => mcpPlugin({ apiRoute })).toThrow(why);
   });
 });
 

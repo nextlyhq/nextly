@@ -9,10 +9,12 @@
  * submits for review. No resource and no prompt is registered, and no tool
  * approves, requests changes, publishes or changes a workflow.
  *
- * Beside the endpoint is the start of AI apps signing in with OAuth: the
- * table of apps the site knows (`mcp__apps`), the rules a client ID and a
- * return address are held to, and apps a person who manages AI access adds by
- * hand (`oauth/`). No sign-in endpoint is served yet.
+ * Beside the endpoint is AI apps signing in with OAuth (`oauth/`): the table
+ * of apps the site knows (`mcp__apps`), the rules a client ID and a return
+ * address are held to, apps a person who manages AI access adds by hand, and
+ * the steps by which a person connects one (`oauth/sign-in/`). Those steps are
+ * served only with every part they need (`oauth/sign-in/parts.ts`), and this
+ * version doesn't bring them all, so no sign-in address exists yet.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -33,6 +35,18 @@ import {
 
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
+import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
+import {
+  completeSignInParts,
+  SHIPPED_SIGN_IN_PARTS,
+  type SignInParts,
+} from "./oauth/sign-in/parts";
+import { signInRoutes } from "./oauth/sign-in/routes";
+import {
+  endConnectionsOf,
+  passesOf,
+  type SignInServing,
+} from "./oauth/sign-in/serving";
 import { mcpSchema, mcpSchemaPlugin } from "./schema/definition";
 import { resolveAllowedHosts } from "./transport/allowed-hosts";
 import { mcpEndpointRoutes } from "./transport/endpoint";
@@ -46,6 +60,9 @@ const PLUGIN_VERSION: string = mcpSchemaPlugin.version;
 
 /** The endpoint's address within the host application's Nextly handler mount. */
 const DEFAULT_ENDPOINT_PATH = "/mcp";
+
+/** Where a scaffolded application mounts its Nextly handlers. */
+const DEFAULT_API_ROUTE = "/admin/api";
 
 export interface McpPluginOptions {
   /**
@@ -92,6 +109,18 @@ export interface McpPluginOptions {
    * serve; `/mcp` is the default because it is one.
    */
   path?: string;
+  /**
+   * Where the host application mounts its Nextly handlers. Defaults to
+   * `/admin/api`, as a scaffolded project does.
+   *
+   * Only AI apps signing in needs it: the tokens they are given name the
+   * endpoint by its whole address, which the plugin can't learn from its own
+   * routes. It must be inside `/admin`, where the browser sends the admin's
+   * session, since a person allows an app while signed in there.
+   *
+   * @experimental
+   */
+  apiRoute?: string;
 }
 
 /**
@@ -135,14 +164,79 @@ function endpointPathOrRefuse(path: string): string {
 }
 
 /**
+ * Refuse a handler mount no signed-in person's session reaches, or one that
+ * isn't written as a request reaches it, while the config is evaluated.
+ */
+function apiRouteOrRefuse(apiRoute: string): string {
+  const problem = !apiRoute.startsWith("/admin/")
+    ? "must be inside `/admin`"
+    : !/^(?:\/[A-Za-z0-9_-]+)+$/.test(apiRoute)
+      ? "must be a plain path, with no trailing `/`"
+      : null;
+  if (problem === null) return apiRoute;
+  // A plain error, for the reason `endpointPathOrRefuse` gives.
+  throw new Error(
+    `@nextlyhq/plugin-mcp: \`apiRoute\` ${problem}. Received ${JSON.stringify(apiRoute)}.`
+  );
+}
+
+/** What AI apps signing in adds to the plugin's definition. */
+type SignInAdditions = Pick<PluginDefinition, "capabilities" | "init">;
+
+/**
+ * Sign-in, for a plugin whose endpoint is on: what it adds to the
+ * definition, and what its routes are built from.
+ *
+ * The door's address is registered in `init`, the one time core takes it,
+ * and core's answer is the one string sign-in names it by from then on.
+ */
+function signInOf(
+  parts: SignInParts,
+  allowedHosts: readonly string[],
+  doorPath: string
+): { additions: SignInAdditions; serving: SignInServing } {
+  let address: SignInAddress | null = null;
+  return {
+    additions: {
+      // Asked only where sign-in is served: a site must list a plugin that
+      // asks (`auth.aiAppPassPlugins`) before it starts.
+      capabilities: { auth: { aiAppPasses: true } },
+      init: ctx => {
+        address = signInAddress(passesOf(ctx).registerAudience(doorPath));
+      },
+    },
+    serving: { parts, allowedHosts, address: () => address },
+  };
+}
+
+/**
  * The Nextly plugin.
  *
  * Takes its options now so that enabling the surface later is a value change
  * rather than a signature change for everyone who has already installed it.
  */
 export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
+  return buildMcpPlugin(options, SHIPPED_SIGN_IN_PARTS);
+}
+
+/**
+ * The plugin with the sign-in parts given. Not part of the package's public
+ * surface: `index.ts` doesn't re-export it, so a site's plugin always has the
+ * parts this version ships, and only a test names others.
+ */
+export function buildMcpPlugin(
+  options: McpPluginOptions,
+  parts: Partial<SignInParts>
+): PluginDefinition {
   const { enabled = false } = options;
   const path = endpointPathOrRefuse(options.path ?? DEFAULT_ENDPOINT_PATH);
+  const apiRoute = apiRouteOrRefuse(options.apiRoute ?? DEFAULT_API_ROUTE);
+  const allowedHosts = resolveAllowedHosts(options.allowedHosts);
+  const complete = enabled ? completeSignInParts(parts) : null;
+  const signIn =
+    complete === null
+      ? null
+      : signInOf(complete, allowedHosts, `${apiRoute}${path}`);
 
   return definePlugin({
     // Carried on the definition, not merely resolved. Core reads an OMITTED
@@ -185,16 +279,23 @@ export function mcpPlugin(options: McpPluginOptions = {}): PluginDefinition {
     // is followed by `nextly plugins install`, which applies the migration.
     ...(enabled
       ? {
+          ...signIn?.additions,
           schemaVersion: mcpSchemaPlugin.schemaVersion,
           contributes: {
             routes: [
               ...mcpEndpointRoutes({
-                allowedHosts: resolveAllowedHosts(options.allowedHosts),
+                allowedHosts,
                 path,
                 version: PLUGIN_VERSION,
               }),
               // Apps added by hand, under the endpoint's own address.
-              ...appsByHandRoutes(path),
+              ...appsByHandRoutes(
+                path,
+                signIn === null
+                  ? undefined
+                  : (ctx, appId) => endConnectionsOf(ctx, signIn.serving, appId)
+              ),
+              ...(signIn === null ? [] : signInRoutes(path, signIn.serving)),
             ],
             schema: mcpSchema,
             // What a client metadata document fetch reserves on.

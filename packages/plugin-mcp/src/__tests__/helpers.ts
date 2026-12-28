@@ -261,7 +261,10 @@ export async function ownerOf(handle: TestNextly): Promise<string> {
  * install has not seeded it: a workflow's named action, such as `sign-off`, has no seeded row.
  * The resource is the part after the last `-`, which holds for the one-word slugs used here.
  */
-async function permissionId(handle: TestNextly, slug: string) {
+export async function permissionId(
+  handle: TestNextly,
+  slug: string
+): Promise<string> {
   const api = handle.nextly as unknown as RbacApi;
   const found = (await api.permissions.find({ limit: 1000 })).items.find(
     permission => permission.slug === slug
