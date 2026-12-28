@@ -57,11 +57,13 @@ export interface WellKnownRoute {
 }
 
 /**
- * The headers passed on: what the site needs to tell who is calling, for its
- * request limits, and nothing that says who is signed in. The documents are
- * the same for everyone.
+ * What is kept back of the caller's headers: everything that says who is
+ * signed in, since the documents are the same for everyone, and Nextly's own,
+ * which would tell the handler to answer for another address. The rest is
+ * passed on, for the site to tell who is calling, for its request limits.
  */
-const NOT_PASSED_ON = ["cookie", "authorization"] as const;
+const isKeptBack = (name: string): boolean =>
+  name === "cookie" || name === "authorization" || name.startsWith("x-nextly-");
 
 /** Whether an answer is the document, or a refusal worth passing on as it is. */
 function isPassedOn(status: number): boolean {
@@ -91,8 +93,9 @@ async function askPlugin(
   const route = `${options.path ?? "/mcp"}/oauth/metadata/${address.document}`;
   const url = new URL(`${apiRoute}${route}`, request.url);
   if (address.for !== undefined) url.searchParams.set("for", address.for);
-  const headers = new Headers(request.headers);
-  for (const name of NOT_PASSED_ON) headers.delete(name);
+  const headers = new Headers(
+    [...request.headers].filter(([name]) => !isKeptBack(name))
+  );
   const answer = await handlers.GET(new Request(url, { headers }), {
     params: Promise.resolve({ params: route.split("/").slice(1) }),
   });

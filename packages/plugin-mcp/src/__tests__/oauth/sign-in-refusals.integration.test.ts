@@ -815,6 +815,8 @@ describe.each(getConfiguredTestDialects())(
           body: "grant_type=refresh_token",
         });
         expect(basic.status).toBe(401);
+        // Told the scheme it used, as RFC 6749 §5.2 asks.
+        expect(basic.headers.get("www-authenticate")).toMatch(/^Basic /);
         // Neither reached the token, which still works.
         expect((await refresh(install, refreshToken)).status).toBe(200);
       });

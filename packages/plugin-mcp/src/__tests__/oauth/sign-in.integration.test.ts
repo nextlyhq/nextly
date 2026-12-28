@@ -310,10 +310,12 @@ describe.each(getConfiguredTestDialects())(
       const { item } = (await added.json()) as {
         item: { id: string; clientId: string };
       };
-      const accessToken = await passFor(install, {
-        clientId: item.clientId,
-        redirectUri: LOOPBACK,
-      });
+      const app = { client_id: item.clientId, redirect_uri: LOOPBACK };
+      const { code } = appAnswer(
+        await allow(install, await begin(install, app))
+      );
+      const tokens = await exchange(install, code ?? "", app);
+      const accessToken = String(tokens.json.access_token);
       const remove = async () =>
         (
           await call(install, "DELETE", `/apps/${item.id}`, {

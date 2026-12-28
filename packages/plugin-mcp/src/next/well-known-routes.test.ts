@@ -38,6 +38,7 @@ describe("the authorization server's route file", () => {
           headers: {
             cookie: "nextly_session=x",
             authorization: "Bearer y",
+            "X-Nextly-Rewrite": "/admin/api/mcp/oauth/metadata/resource",
             "x-forwarded-for": "192.0.2.1",
           },
         }
@@ -50,6 +51,8 @@ describe("the authorization server's route file", () => {
     });
     expect(asked[0]?.headers.has("cookie")).toBe(false);
     expect(asked[0]?.headers.has("authorization")).toBe(false);
+    // Nextly's own, which would have the handler answer for another address.
+    expect(asked[0]?.headers.has("x-nextly-rewrite")).toBe(false);
     // Kept, so the site's request limits still tell callers apart.
     expect(asked[0]?.headers.get("x-forwarded-for")).toBe("192.0.2.1");
   });

@@ -166,6 +166,11 @@ const WAIT_SECONDS = 60;
 export function tokenError(error: TokenError, retryAfterMs?: number): Response {
   const [status, description] = TOKEN_ERRORS[error];
   const headers = new Headers(TOKEN_HEADERS);
+  if (status === 401) {
+    // Every 401 names a scheme (RFC 9110 §15.5.2), and a client that sent its
+    // secret in a header is told the one it used (RFC 6749 §5.2).
+    headers.set("www-authenticate", 'Basic realm="token endpoint"');
+  }
   if (status === 429 || status === 503) {
     const seconds =
       retryAfterMs === undefined
