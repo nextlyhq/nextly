@@ -174,6 +174,7 @@ describe("what makes two fields different", () => {
     ["a label", { label: "Heading" }, { label: "Title" }],
     ["a length", { maxLength: 80 }, { maxLength: 60 }],
     ["whether it is required", { required: true }, {}],
+    ["whether it is unique", { unique: true }, {}],
     ["a validation", { validation: { pattern: undefined } }, {}],
     [
       "a choice's label",
@@ -193,6 +194,17 @@ describe("what makes two fields different", () => {
   it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ["its type", { type: "upload" }, { type: "json" }],
     ["whether it is translated", { localized: true }, {}],
+    ["whether it is stored", { virtual: true }, {}],
+    [
+      "whether a group is stored, by its own spelling",
+      { type: "group", options: { virtual: true }, fields: [field("a")] },
+      { type: "group", fields: [field("a")] },
+    ],
+    [
+      "whether a field inside it is stored",
+      { type: "group", fields: [field("a", { virtual: true })] },
+      { type: "group", fields: [field("a")] },
+    ],
     [
       "whether it holds several",
       { type: "upload", hasMany: true },

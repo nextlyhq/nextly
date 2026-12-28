@@ -24,8 +24,13 @@
  * @module domains/media/usage/code-and-database
  */
 import type { FieldConfig } from "../../../collections/fields/types";
+import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
-import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
+import {
+  classifyFieldKind,
+  fieldsStoredOnRow,
+  isTextStorageKind,
+} from "../../schema/services/field-column-descriptor";
 
 /** The kinds of type the comparison reads. */
 export type DefinitionKind = "collection" | "single" | "field group";
@@ -94,16 +99,27 @@ function shapeOf(field: FieldConfig): string {
     options?: unknown;
     fields?: unknown;
   };
-  const { target, relationType } = (options ?? {}) as Record<string, unknown>;
+  const { target, relationType, junctionTable } = (options ?? {}) as Record<
+    string,
+    unknown
+  >;
+  // The one rule for a field's column, a `virtual` field's having none included.
+  const column = classifyFieldKind(
+    field as unknown as FieldDefinition,
+    "codeFirst"
+  );
   const { single, many } = extractFieldGroupReferences(field);
   return JSON.stringify([
     type,
+    // How wide a text column is says nothing of what it holds.
+    isTextStorageKind(column) ? "text" : column,
     // Left out and `false` are stored apart, and say the same.
     localized ?? false,
     hasMany ?? false,
     relationTo,
     target,
     relationType,
+    junctionTable,
     single,
     many,
     Array.isArray(fields) ? [...shapesByName(fields)].sort() : undefined,
