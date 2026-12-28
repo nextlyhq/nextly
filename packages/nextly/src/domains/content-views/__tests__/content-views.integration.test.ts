@@ -45,6 +45,8 @@ import {
   type TestDialect,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { registerHook, unregisterHook } from "../../../hooks";
+import type { HookHandler } from "../../../hooks/types";
 import { createDynamicHandlers } from "../../../routeHandler";
 import { ATTENTION_MAX_COLLECTIONS } from "../../../services/dashboard/attention-source";
 import { sanitizeConfig } from "../../../shared/types/config";
@@ -240,7 +242,16 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     cookie: string,
     limit = 50
   ): Promise<ViewRow[]> {
-    const rows: ViewRow[] = [];
+    return (await walkPages(view, cookie, limit)).flat();
+  }
+
+  /** Every page of a View for the person behind `cookie`, each as its rows. */
+  async function walkPages(
+    view: string,
+    cookie: string,
+    limit: number
+  ): Promise<ViewRow[][]> {
+    const pages: ViewRow[][] = [];
     let before: string | undefined;
     for (let page = 0; page < 20; page++) {
       const query = `limit=${limit}${before ? `&before=${encodeURIComponent(before)}` : ""}`;
@@ -250,9 +261,9 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
         items: ViewRow[];
         meta: { nextBefore?: string; hasNext: boolean };
       };
-      rows.push(...body.items);
+      pages.push(body.items);
       before = body.meta.nextBefore;
-      if (!before) return rows;
+      if (!before) return pages;
     }
     throw new Error("the View never ended");
   }
@@ -542,6 +553,92 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
       whole.map(row => row.entryId)
     );
     expect(new Set(paged.map(row => row.entryId)).size).toBe(5);
+  });
+
+  it("pages Drafts from the last row each read returned, though a read hook turns the page around", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const made: string[] = [];
+    for (const minutes of [10, 20, 30, 40]) {
+      made.push(
+        await create(
+          t,
+          ANA,
+          PAGES,
+          { title: `Draft ${minutes}`, status: "draft" },
+          at(minutes)
+        )
+      );
+    }
+    // A read hook hands each list back oldest first. A read of one document
+    // is handed back as it is.
+    const turnAround: HookHandler = ctx =>
+      Array.isArray(ctx.data) ? [...ctx.data].reverse() : ctx.data;
+    registerHook("afterRead", PAGES, turnAround);
+
+    try {
+      const pages = await walkPages("drafts", admin, 2);
+      // The first read returns the three newest, and the hook turns them
+      // around. The page sets them back in its own order and is full: the
+      // read stopped at the third newest, the last row it returned. Taken from
+      // the last row the hook left, the newest, the page could list nothing
+      // past it, and each page would hold one draft.
+      expect(pages.map(page => page.map(row => row.entryId))).toEqual([
+        [made[0], made[1]],
+        [made[2], made[3]],
+      ]);
+    } finally {
+      unregisterHook("afterRead", PAGES, turnAround);
+    }
+  });
+
+  it("pages Drafts past a read whose hook handed back fewer rows, without skipping another type's draft or listing one twice", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const pageDrafts: string[] = [];
+    for (const minutes of [10, 20, 30, 40]) {
+      pageDrafts.push(
+        await create(
+          t,
+          ANA,
+          PAGES,
+          { title: `Draft ${minutes}`, status: "draft" },
+          at(minutes)
+        )
+      );
+    }
+    // Older than every page draft, in a collection with no hook.
+    const postDraft = await create(
+      t,
+      ANA,
+      POSTS,
+      { title: "Post draft", team: "public", status: "draft" },
+      at(50)
+    );
+    // A read hook hands back only the first row of each list. A read of one
+    // document is handed back as it is.
+    const firstOnly: HookHandler = ctx =>
+      Array.isArray(ctx.data) ? ctx.data.slice(0, 1) : ctx.data;
+    registerHook("afterRead", PAGES, firstOnly);
+
+    try {
+      const pages = await walkPages("drafts", admin, 2);
+      // The first read of pages returns the three newest and the hook keeps
+      // the newest. That read stopped short of the end, so the first page
+      // lists nothing past its third newest (not the older post draft) and
+      // the next page starts there: it reaches the oldest page draft, then
+      // the post draft, once. The two the hook kept out stay out. Counted
+      // after the hook, the first page would look like the end, and the
+      // oldest page draft would never be reached.
+      expect(pages.map(page => page.map(row => row.entryId))).toEqual([
+        [pageDrafts[0]],
+        [pageDrafts[3], postDraft],
+      ]);
+    } finally {
+      unregisterHook("afterRead", PAGES, firstOnly);
+    }
   });
 
   /** A release straight into its tables: scheduled, at `when`, holding `members`. */

@@ -945,6 +945,16 @@ describe("ContentPanel", () => {
     expect(follows(box, viewsNav())).toBe(true);
     expect(follows(viewsNav(), recent)).toBe(true);
     expect(follows(recent, contentNav())).toBe(true);
+    // Waiting for my review is one of the Views, and the Content navigation
+    // draws no second way to it.
+    expect(
+      within(viewsNav()).getByRole("link", { name: /^Waiting for my review/ })
+    ).toBeTruthy();
+    expect(
+      within(contentNav()).queryByRole("link", {
+        name: /^Waiting for my review/,
+      })
+    ).toBeNull();
     // The navigation holds the headings alone.
     expect(outline()).toEqual([
       "Collections 2",

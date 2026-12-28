@@ -27,6 +27,14 @@
  * that keeps drafts for the rows after the previous page's last, one read per
  * collection, a few at a time, and keeps the newest.
  *
+ * A collection's read hooks may hand back fewer rows than its query returned,
+ * or turn them around, so where a collection's read ended is taken from the
+ * rows its query returned, before the hooks had them (`preHookRows`). A read
+ * that filled its limit has more past its last row, so a page lists nothing
+ * past that row, and when the rows left are too few to fill the page, the
+ * next page starts from it: no draft past it is skipped, and none is listed
+ * twice.
+ *
  * @module domains/content-views/drafts
  * @experimental
  */
@@ -52,6 +60,7 @@ import {
   type DocumentRef,
 } from "../../services/dashboard/readable-headings";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import { rowsReadOf, type RowsRead } from "../../types/pagination";
 import type { WhereFilter } from "../collections/query/query-operators";
 
 import {
@@ -147,16 +156,50 @@ function isoOf(value: unknown): string | undefined {
 }
 
 /**
+ * One collection's read: the drafts its hooks handed back, and, when its
+ * query filled its limit, the last row the query returned. That collection's
+ * drafts past that row are not read yet.
+ */
+interface CollectionRead {
+  drafts: FoundDraft[];
+  readTo?: FoundDraft;
+}
+
+/** A row the read handed back, as a draft; none without an instant or an id. */
+function foundOf(slug: string, doc: Record<string, unknown>): FoundDraft[] {
+  const at = isoOf(doc.updatedAt);
+  const id = doc.id;
+  return at === undefined || (typeof id !== "string" && typeof id !== "number")
+    ? []
+    : [{ kind: "collection", slug, entryId: String(id), at }];
+}
+
+/**
+ * Where a collection's read stopped short of its end: the last row its query
+ * returned, before the read's hooks, when the query filled `take`. None when
+ * the query returned fewer, since the read then reached the end.
+ */
+function readToOf(
+  slug: string,
+  rowsRead: RowsRead,
+  take: number
+): FoundDraft | undefined {
+  if (rowsRead.count < take || rowsRead.last === undefined) return undefined;
+  return foundOf(slug, rowsRead.last)[0];
+}
+
+/**
  * The newest `take` drafts of one collection after `after`, as the reader
- * reads them through the list. A refused or failed read answers none for
- * this collection alone, and is logged.
+ * reads them through the list, and where that read stopped short of the
+ * collection's end. A refused or failed read answers none for this
+ * collection alone, and is logged.
  */
 async function collectionDrafts(
   caller: ReadCaller,
   slug: string,
   take: number,
   after: DraftPosition | undefined
-): Promise<FoundDraft[]> {
+): Promise<CollectionRead> {
   const result = await getService("collectionsHandler").listEntries({
     collectionName: slug,
     // The reader, roles included, so the read gate, the read rule and the
@@ -175,6 +218,10 @@ async function collectionDrafts(
     // What the list asks by default: every lifecycle state, narrowed by the
     // Draft filter above.
     status: "all",
+    // The rows the query returned, before the read's hooks had them, so a
+    // hook that hands back fewer rows or turns them around moves neither
+    // where this read ended nor whether it reached the collection's end.
+    preHookRows: true,
   });
   if (result?.success !== true || result.data === null) {
     getNextlyLogger().warn({
@@ -182,17 +229,14 @@ async function collectionDrafts(
       source: CONTENT_VIEWS_SOURCE,
       collection: slug,
     });
-    return [];
+    return { drafts: [] };
   }
   const docs = (result.data.docs ?? []) as Record<string, unknown>[];
-  return docs.flatMap(doc => {
-    const at = isoOf(doc.updatedAt);
-    const id = doc.id;
-    return at === undefined ||
-      (typeof id !== "string" && typeof id !== "number")
-      ? []
-      : [{ kind: "collection" as const, slug, entryId: String(id), at }];
-  });
+  const readTo = readToOf(slug, result.data.rowsRead ?? rowsReadOf(docs), take);
+  return {
+    drafts: docs.flatMap(doc => foundOf(slug, doc)),
+    ...(readTo === undefined ? {} : { readTo }),
+  };
 }
 
 /** Whether a draft comes after `after` in the order. */
@@ -288,34 +332,51 @@ export async function draftsPage(
       : decodePosition(options.before, draftPosition);
   // One past the page, from every type, so "there is more" is observed.
   const take = options.limit + 1;
-  const found: FoundDraft[] = [];
+  const reads: CollectionRead[] = [];
   for (const group of authorizationGroups(types.draftCollections)) {
-    const reads = await Promise.all(
-      group.map(slug => collectionDrafts(caller, slug, take, after))
+    reads.push(
+      ...(await Promise.all(
+        group.map(slug => collectionDrafts(caller, slug, take, after))
+      ))
     );
-    found.push(...reads.flat());
   }
+  const found = reads.flatMap(read => read.drafts);
   found.push(
     ...(await singleDrafts(caller, types.draftSingles)).filter(draft =>
       isAfter(draft, after)
     )
   );
   found.sort(byDraftOrder);
-  const page = found.slice(0, options.limit);
+  // The first place a collection's read stopped short of its end. Past it
+  // that collection is not read yet, so nothing past it is listed on this
+  // page: a draft of another collection there could come after one not read.
+  const readTo = reads
+    .flatMap(read => (read.readTo === undefined ? [] : [read.readTo]))
+    .sort(byDraftOrder)[0];
+  const listable =
+    readTo === undefined
+      ? found
+      : found.filter(draft => byDraftOrder(draft, readTo) <= 0);
+  const page = listable.slice(0, options.limit);
   const rows = await draftRows(caller, page);
-  const last = page[page.length - 1];
+  // One past the page was read: where more are listable, the next page
+  // starts after this one's last; where too few are, it starts after the
+  // place the short read stopped, which a page emptied by a read hook still
+  // has, so the drafts past it are reached.
+  const next = listable.length > options.limit ? page[page.length - 1] : readTo;
   return {
     rows,
-    ...(found.length > options.limit && last
-      ? {
-          next: encodePosition({
-            at: last.at,
-            kind: last.kind,
-            slug: last.slug,
-            id: last.entryId,
-          } satisfies DraftPosition),
-        }
-      : {}),
+    ...(next === undefined ? {} : { next: encodePosition(positionOf(next)) }),
+  };
+}
+
+/** A draft's place in the order, as a page's position names it. */
+function positionOf(draft: FoundDraft): DraftPosition {
+  return {
+    at: draft.at,
+    kind: draft.kind,
+    slug: draft.slug,
+    id: draft.entryId,
   };
 }
 
