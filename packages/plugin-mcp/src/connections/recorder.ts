@@ -15,9 +15,10 @@ import { count, eq, gt, inArray, isNull, or } from "@nextlyhq/plugin-sdk/db";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
 import type { ConnectionRecorder } from "../oauth/sign-in/parts";
-import { connections } from "../schema/tables";
+import { blockedApps, connections } from "../schema/tables";
 
 type Condition = ReturnType<typeof eq>;
+type SQLWrapper = Extract<Parameters<typeof inArray>[1], { getSQL(): unknown }>;
 
 /** The connections `which` names that still stand: not ended, by us or by time. */
 function standing(ctx: PluginRouteContext, ...which: Condition[]) {
@@ -34,6 +35,19 @@ function standing(ctx: PluginRouteContext, ...which: Condition[]) {
     )
     .all();
 }
+
+/** The part of `ctx.db`'s query builder used here, as it is called. */
+interface Builder {
+  select(fields: Record<string, unknown>): { from(source: unknown): Query };
+}
+interface Query extends SQLWrapper {
+  where(condition: Condition): Query;
+  groupBy(...columns: unknown[]): Query & Promise<unknown[]>;
+  as(alias: string): Record<string, unknown>;
+}
+
+/** What `ctx.db` itself has no words for: a count per group, a query in another. */
+const builderOf = (db: PluginContext["db"]) => db.raw as unknown as Builder;
 
 /** Keeps the record of connections in the plugin's own table. */
 export const connectionRecorder: ConnectionRecorder = {
@@ -111,19 +125,20 @@ export const connectionRecorder: ConnectionRecorder = {
     );
     return rows.map(row => row.connectionId);
   },
-};
 
-/** The part of the query builder a grouped count needs, as it is called here. */
-interface GroupedSelect {
-  select(fields: Record<string, unknown>): {
-    from(source: unknown): GroupedFrom;
-  };
-}
-interface GroupedFrom {
-  where(condition: Condition): GroupedFrom;
-  groupBy(...columns: unknown[]): GroupedFrom & Promise<unknown[]>;
-  as(alias: string): Record<string, unknown>;
-}
+  async connectionsUnder(ctx, blockId) {
+    const block = ctx.db.table(blockedApps);
+    const blocked = builderOf(ctx.db)
+      .select({ key: block.clientKey })
+      .from(block)
+      .where(eq(block.id, blockId));
+    const rows = await standing(
+      ctx,
+      inArray(ctx.db.table(connections).clientKey, blocked)
+    );
+    return rows.map(row => row.connectionId);
+  },
+};
 
 /**
  * How many different people each of these blocks disconnected: counted by the
@@ -138,8 +153,7 @@ export async function peopleDisconnected(
 ): Promise<ReadonlyMap<string, number>> {
   if (blockIds.length === 0) return new Map();
   const table = db.table(connections);
-  // `ctx.db` counts whole tables only; a count per group is its builder's.
-  const raw = db.raw as unknown as GroupedSelect;
+  const raw = builderOf(db);
   const people = raw
     .select({ block: table.endedByBlock, person: table.userId })
     .from(table)

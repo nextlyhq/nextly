@@ -134,7 +134,7 @@ export function blockedAppsRoutes(
             metadata: clientFacts(app),
           });
         }
-        const left = await endBlocked(ctx, serving, app);
+        const left = await endBlocked(ctx, serving, app.id);
         const [answer] = await counted(ctx.db, [app]);
         return respondMutation(
           left === 0
@@ -157,7 +157,7 @@ export function blockedAppsRoutes(
         const app = id.success ? await blockById(ctx.db, id.data) : null;
         if (app === null) throw NextlyError.notFound();
         // One that blocking couldn't end would work again without the block.
-        if ((await endBlocked(ctx, serving, app)) > 0) {
+        if ((await endBlocked(ctx, serving, app.id)) > 0) {
           throw NextlyError.conflict({
             message:
               "The app stays blocked: not every connection it had could be ended. Try again in a few minutes.",

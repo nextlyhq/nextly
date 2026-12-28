@@ -346,11 +346,45 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     expect(await refresh(install, first.refreshToken)).toMatchObject(refused);
     expect(await standing(install, first.accessToken)).toBe("revoked");
     endsAgain();
-    vi.spyOn(install.recorder, "connectionsOf").mockRejectedValueOnce(
+    vi.spyOn(install.recorder, "connectionsUnder").mockRejectedValueOnce(
       new Error("the database went away")
     );
     expect(await refresh(install, first.refreshToken)).toMatchObject(refused);
   });
+
+  it.each([
+    ["a second block of it", 200],
+    ["its app's request for tokens", 400],
+    ["a second unblocking", 404],
+  ])(
+    "unblocked and connected again while %s is under way keeps the new connection",
+    async (under, status) => {
+      const install = await bootSignIn(dialect);
+      const old = await connected(install);
+      const id = String((await block(install)).item.id);
+      // Whoever is under way has read the block, and then waits.
+      let fresh = "";
+      const { recorder } = install;
+      const read = recorder.connectionsUnder;
+      vi.spyOn(recorder, "connectionsUnder").mockImplementationOnce(
+        async (ctx, blockId) => {
+          expect((await blocks(install, "DELETE", { id })).status).toBe(200);
+          fresh = (await connected(install)).accessToken;
+          return read(ctx, blockId);
+        }
+      );
+      const answer = await (under.startsWith("a second block")
+        ? block(install)
+        : under.startsWith("its app")
+          ? refresh(install, old.refreshToken)
+          : blocks(install, "DELETE", { id }));
+      expect(answer.status).toBe(status);
+      expect(await standing(install, fresh)).toBe("stands");
+      const rows = await install.ctx.db.select(connections).all();
+      rows.sort((a, b) => a.id - b.id);
+      expect(rows.map(row => row.endedByBlock)).toEqual([id, null]);
+    }
+  );
 
   it("has nothing ended for it by another app's request for tokens", async () => {
     const install = await bootSignIn(dialect);
@@ -578,10 +612,10 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     const both = new Promise<void>(resolve => (bothRead = resolve));
     let reading = 0;
     const { recorder } = install;
-    const read = recorder.connectionsOf;
-    vi.spyOn(recorder, "connectionsOf").mockImplementation(
-      async (ctx, clientId) => {
-        const held = await read(ctx, clientId);
+    const read = recorder.connectionsUnder;
+    vi.spyOn(recorder, "connectionsUnder").mockImplementation(
+      async (ctx, blockId) => {
+        const held = await read(ctx, blockId);
         reading += 1;
         if (reading === 2) bothRead();
         await both;
@@ -624,10 +658,10 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
       held => held.userId === second.id
     );
     const { recorder } = install;
-    const read = recorder.connectionsOf;
-    vi.spyOn(recorder, "connectionsOf").mockImplementationOnce(
-      async (ctx, clientId) => {
-        const held = await read(ctx, clientId);
+    const read = recorder.connectionsUnder;
+    vi.spyOn(recorder, "connectionsUnder").mockImplementationOnce(
+      async (ctx, blockId) => {
+        const held = await read(ctx, blockId);
         expect(held).toHaveLength(2);
         // Ended by its person, once the block has read that it stands.
         await connectionRecorder.ended(ctx, theirs?.connectionId ?? "");

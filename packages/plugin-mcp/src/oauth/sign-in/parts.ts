@@ -94,6 +94,17 @@ export interface ConnectionRecorder {
     ctx: PluginRouteContext,
     clientId: string
   ): Promise<readonly string[]>;
+  /**
+   * The ids of the connections that still stand of the app this block blocks;
+   * none once the block is lifted. The block and the connections are read in
+   * one statement, and that is what makes them its own: while a block stands
+   * nobody connects its app, so none of them was made after it was lifted,
+   * whenever they are then ended.
+   */
+  connectionsUnder(
+    ctx: PluginRouteContext,
+    blockId: string
+  ): Promise<readonly string[]>;
 }
 
 /** Everything sign-in is served with. */

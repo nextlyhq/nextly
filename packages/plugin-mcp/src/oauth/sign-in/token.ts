@@ -17,7 +17,6 @@
  */
 import type { AiAppPassTokens, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
-import type { BlockedApp } from "../../blocks/blocked-apps";
 import { appNameFacts } from "../audit-facts";
 import { knownClient, type KnownApp } from "../registry";
 import { auditOf } from "../route-help";
@@ -111,7 +110,7 @@ async function exchange(
   // Before the code or token is spent, so an app keeps it.
   if (block === "unknown") return failed("temporarily_unavailable");
   if (block !== null) {
-    await finishBlock(ctx, serving, block);
+    await finishBlock(ctx, serving, block.id);
     // And a pass that has no record.
     await passes.revoke(credential);
     return failed("invalid_grant");
@@ -162,10 +161,10 @@ async function exchange(
 async function finishBlock(
   ctx: PluginRouteContext,
   serving: SignInServing,
-  block: BlockedApp
+  blockId: string
 ): Promise<void> {
   try {
-    await endBlocked(ctx, serving, block);
+    await endBlocked(ctx, serving, blockId);
   } catch (error) {
     ctx.logger.error("A blocked AI app's connections can't be read", {
       reason: "mcp-block-connections-unread",
