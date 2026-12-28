@@ -158,8 +158,9 @@ for everyone who has it, or only those of one `occurrence` when it is given. It 
 alerts it fixed.
 
 `ctx.notices` records and fixes only the plugin's own kinds. A call that fails (another plugin's
-kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind;
-nothing else is undone. Each person's item is written on its own, so the plugin's own write stands.
+kind, data its schema refuses, the database) rejects and is logged with the plugin and the kind.
+Made outside a transaction, as every record is, nothing else is undone: each person's item is
+written on its own, so the plugin's own write stands.
 
 A record is never made inside a transaction: it reads whom it reaches first, and writes each
 person's item on its own. Inside one, a record is refused: a `ctx.db.transaction` callback, an
@@ -168,7 +169,10 @@ person's item on its own. Inside one, a record is refused: a `ctx.db.transaction
 the hook's `afterCommit`, as the example above does, or from a subscriber to an event the plugin
 emitted with `tx`, which runs then. A fix may be made inside one: pass `tx`, the handle the callback
 or in-transaction hook receives, to `ctx.notices.resolve`, and the fix stands or falls with that
-transaction; without `tx`, a fix inside a transaction is refused.
+transaction. That holds the other way too: a fix made with `tx` that fails can fail the
+transaction, and with it the plugin's own writes in it, so a plugin whose write must stand
+whatever the Inbox does fixes the alert once the transaction is over instead. Without `tx`, a fix
+inside a transaction is refused.
 
 ## Reading for the person a notice is shown to
 
