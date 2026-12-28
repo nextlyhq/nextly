@@ -286,109 +286,118 @@ const isNamed = (name: string) => (header: { key: string }) =>
  * script rules with it. Each policy of the site's is therefore sent again for
  * these pages alone, on the same condition and in the same order, with the
  * refusal beside it as a second policy: a browser holds a page to every policy
- * it is sent.
- *
- * `X-Frame-Options` is put back under the name the site wrote it by. A policy
- * whose rule can't be narrowed as it stands ({@link narrowedToUnframed}) isn't
- * sent again: the site's then stands as it is, with `X-Frame-Options` refusing
- * beside it.
+ * it is sent. `X-Frame-Options` is put back under the name the site wrote it
+ * by.
  */
-async function unframedRulesAfter(
+function unframedRulesAfter(
   own: readonly NextlyHeaderRule[]
-): Promise<NextlyHeaderRule[]> {
+): NextlyHeaderRule[] {
   const refused = own.flatMap(rule =>
     rule.headers
       .filter(isNamed("x-frame-options"))
       .map(({ key }) => ({ key, value: "DENY" }))
   );
-  const getPathMatch = await nextPathMatch();
   const policies = own.flatMap(rule => {
-    const policy = rule.headers.filter(isNamed("content-security-policy"));
-    if (policy.length === 0) return [];
-    const source = narrowedToUnframed(
-      rule.source,
-      policy.map(({ value }) => value),
-      getPathMatch
-    );
-    if (source === null) return [];
-    const headers = policy.map(({ key, value }) => ({
-      key,
-      value: `${value}, ${FRAMED_BY_NOBODY}`,
-    }));
-    return [{ ...rule, source, headers }];
+    const headers = rule.headers
+      .filter(isNamed("content-security-policy"))
+      .map(({ key, value }) => ({
+        key,
+        value: `${value}, ${FRAMED_BY_NOBODY}`,
+      }));
+    return headers.length === 0
+      ? []
+      : narrowedToUnframed(rule.source).map(source => ({
+          ...rule,
+          source,
+          headers,
+        }));
   });
   return refused.length === 0
     ? policies
     : [{ source: UNFRAMED_SOURCE, headers: refused }, ...policies];
 }
 
-/**
- * A source that starts with plain text, such as `/admin/:path*`: a check put
- * between its first slash and that text leaves the rest of it as it is.
- */
-const STARTS_WITH_TEXT = /^\/(?=[\w%~-])/;
+/** What a source's parameter matches where it gives no pattern: one segment. */
+const ONE_SEGMENT = "[^/]+?";
 
-/**
- * Whether one of `values` names a parameter of `source`, which Next.js fills
- * in from the address, as `https://:tenant.example.com` does.
- */
-function namesParameter(source: string, values: readonly string[]): boolean {
-  return [...source.matchAll(/:(\w+)/g)].some(([parameter]) =>
-    values.some(value => value.includes(parameter))
-  );
-}
+/** Holds an address, from after its first slash, to the pages nobody may frame; takes up no characters. */
+const IS_UNFRAMED = `(?=${UNFRAMED_PAGES}$)`;
 
 /**
  * A rule's `source` narrowed to the pages nobody may frame: the addresses
- * both match. One that starts with plain text keeps every parameter, so the
- * header `values` are filled in as in the site's own rule: a check that the
- * address is one of those pages, which takes up no characters, is put after
- * its first slash.
+ * both match, every parameter of it kept by name, so Next.js fills in the
+ * rule's values as it does for the site's own rule.
  *
- * In any other the first parameter takes the slash with it, which leaves no
- * place for that check. There the pattern Next.js compiles `source` to is
- * asked ahead of theirs, from after the leading slash every source starts
- * with, and with the trailing slash Next.js allows a rule's address. That
- * leaves the parameters out, so it is null where a value names one, as it is
- * where the pattern can't be read.
+ * The check that an address is one of those pages takes up no characters and
+ * stands right after the first slash. A parameter there takes the slash with
+ * it, so the check goes inside that parameter's own pattern; before anything
+ * else it is a parameter of its own.
+ *
+ * A first parameter that repeats (`/:path*`) is written as one that takes all
+ * its segments at once, since its pattern is asked of each segment, and only
+ * the first starts where the check holds. One that may be left out
+ * (`/:locale?/...`) is no place for the check where it is, so the source
+ * without it is narrowed as well, and comes first: where both match, the one
+ * with the parameter is sent, as Next.js reads the site's own.
  */
-function narrowedToUnframed(
-  source: string,
-  values: readonly string[],
-  getPathMatch: GetPathMatch | undefined
-): string | null {
-  if (STARTS_WITH_TEXT.test(source)) {
-    return source.replace(
-      STARTS_WITH_TEXT,
-      () => `/:nextlyUnframed((?=${UNFRAMED_PAGES}$))`
+function narrowedToUnframed(source: string): string[] {
+  const rest = source.slice(1);
+  const first = firstParameter(rest);
+  if (first === null) {
+    // Next.js asks for text between two parameters, or the later one's pattern.
+    const spelled = rest.replace(
+      /^(\{:\w+)(?![\w(])/,
+      (_, named: string) => `${named}(${ONE_SEGMENT})`
     );
+    return [`/:nextlyUnframed(${IS_UNFRAMED})${spelled}`];
   }
-  if (namesParameter(source, values)) return null;
-  let pattern = "";
-  try {
-    getPathMatch?.(source, {
-      strict: true,
-      regexModifier: compiled => (pattern = compiled),
-    });
-  } catch {
-    // A source Next.js cannot read: it says so itself as it loads the config.
-  }
-  if (pattern === "") return null;
-  const rest = pattern
-    .replace(/^\^/, "")
-    .replace("\\/", "")
-    .replace(/\$$/, "(?:\\/)?$");
-  return `/:nextlyUnframed((?=${withoutCaptures(rest)})${UNFRAMED_PAGES})`;
+  const { name, pattern, modifier, after } = first;
+  const segments =
+    modifier === "*" || modifier === "+"
+      ? `(?:${pattern})(?:/(?:${pattern}))*`
+      : `(?:${pattern})`;
+  const mayBeLeftOut = modifier === "*" || modifier === "?";
+  return [
+    ...(mayBeLeftOut && after.startsWith("/") ? narrowedToUnframed(after) : []),
+    `/${name}(${IS_UNFRAMED}${segments})${after}`,
+  ];
 }
 
 /**
- * A pattern with its capturing groups made plain ones, as Next.js asks of a
- * pattern inside a source. An escaped parenthesis is left as it is.
+ * The parameter `rest` starts with, as Next.js reads a source: its name
+ * (`:path`), its pattern in parentheses or one segment, or a pattern alone,
+ * and whether it may be left out or repeats. Null where it starts with none,
+ * or with one that is never closed, which Next.js refuses itself.
  */
-function withoutCaptures(pattern: string): string {
-  return pattern.replace(/\\.|\((?!\?)/g, found =>
-    found === "(" ? "(?:" : found
-  );
+function firstParameter(rest: string): {
+  name: string;
+  pattern: string;
+  modifier: string;
+  after: string;
+} | null {
+  const name = /^:\w+/.exec(rest)?.[0] ?? "";
+  const written = parenthesized(rest.slice(name.length));
+  if (written === null || (name === "" && written === "")) return null;
+  const end = name.length + written.length;
+  const modifier = /^[*+?]/.exec(rest.slice(end))?.[0] ?? "";
+  return {
+    name,
+    pattern: written === "" ? ONE_SEGMENT : written.slice(1, -1),
+    modifier,
+    after: rest.slice(end + modifier.length),
+  };
+}
+
+/** The parentheses `text` starts with and all they hold, "" where it starts with none, null where they never close. */
+function parenthesized(text: string): string | null {
+  if (!text.startsWith("(")) return "";
+  let depth = 0;
+  for (const { 0: found, index } of text.matchAll(/\\.|[()]/gs)) {
+    if (found === "(") depth += 1;
+    if (found === ")") depth -= 1;
+    if (depth === 0) return text.slice(0, index + 1);
+  }
+  return null;
 }
 
 /**
@@ -520,7 +529,7 @@ function withUploadHeaders(
       ...adminFrameRules(options.adminFrameAncestors),
       UNFRAMED_RULE,
       ...own,
-      ...(await unframedRulesAfter(own)),
+      ...unframedRulesAfter(own),
       ...uploadFileRules(undefined),
     ];
   };

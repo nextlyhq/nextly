@@ -29,6 +29,13 @@ type HeaderRule = {
   missing?: Condition[];
 };
 
+/** How Next.js compiles a header rule's source: a slash at the end allowed, unnamed parameters left out. */
+const AS_A_HEADER_RULE = {
+  strict: true,
+  removeUnnamedParams: true,
+  regexModifier: (compiled: string) => compiled.replace(/\$$/, "(?:\\/)?$"),
+};
+
 /**
  * The headers Next.js sends for `path` under `rules`, for a request carrying
  * `requestHeaders`: every matching rule, later rules winning, as the
@@ -42,7 +49,7 @@ function sentFor(
 ): Record<string, string> {
   const sent: Record<string, string> = {};
   for (const rule of rules) {
-    const matched = getPathMatch(rule.source)(path);
+    const matched = getPathMatch(rule.source, AS_A_HEADER_RULE)(path);
     if (matched === false) continue;
     // Next.js's own check of `has` and `missing`, which reads only the
     // request's headers for header conditions.
@@ -377,37 +384,68 @@ describe("the pages nobody may frame", () => {
     ).toBe("default-src 'none', frame-ancestors 'none'");
   });
 
-  it.each([
-    [
-      "/admin/alone/:plugin/:path*",
-      "connect-src https://:plugin.example.com",
-      "connect-src https://acme-connect.example.com",
-    ],
-    [
-      "/admin/:path*",
-      "default-src 'self'; report-uri /csp/:path*",
-      "default-src 'self'; report-uri /csp/alone/acme-connect/allow",
-    ],
-    [
-      "/admin/:section(alone|settings)/:rest*",
-      "report-uri /csp/:section",
-      "report-uri /csp/alone",
-    ],
-  ])(
-    "fill in what the site's policy names of the address, where its rule is %s",
-    async (source, value, filled) => {
-      const site = policy(source, value);
-      // What the site's own rule sends there, to be kept as it is.
-      expect(sentFor([site], ALONE)).toEqual({
-        "Content-Security-Policy": filled,
-      });
+  /** Every place a source's first parameter may stand, and how it may repeat or be left out. */
+  const SOURCES = [
+    "/admin/alone/:plugin/:path*",
+    "/admin/:path*",
+    "/admin/:area(alone|settings)/:path*",
+    "/:area/:path*",
+    "/:area(admin|blog)/:path+",
+    "/:path*",
+    "/:path+",
+    "/:path(.*)",
+    "/:path((?!_next).*)",
+    "/:locale?/admin/:path*",
+    "/:locale(en|de)?/:path*",
+    "/:locale?/:path*",
+    "/{:area-}?admin/:path*",
+    "/:area(admin|blog)/:rest(.*)",
+  ];
+  const VALUE =
+    "frame-ancestors 'self'; report-uri /csp/:area/:plugin/:locale/:rest/:path*";
+  const OTHERS = [
+    "/",
+    "/blog/a/b",
+    "/de/blog/a",
+    "/admin",
+    "/admin/settings/x",
+  ];
+
+  it.each(SOURCES)(
+    "keep all a site's policy says of the address, the refusal beside it, where its rule is %s",
+    async source => {
+      const site = policy(source, VALUE);
       const rules = await wrappedRules({ headers: async () => [site] });
-      expect(sentFor(rules, ALONE)).toEqual({
-        "Content-Security-Policy": `${filled}, frame-ancestors 'none'`,
-        "X-Frame-Options": "DENY",
-      });
+      for (const path of [ALONE, "/admin/alone/acme/a/b/c"]) {
+        const own = sentFor([site], path)["Content-Security-Policy"];
+        expect(own, path).toContain("frame-ancestors 'self'");
+        expect(sentFor(rules, path), path).toEqual({
+          "Content-Security-Policy": `${own}, frame-ancestors 'none'`,
+          "X-Frame-Options": "DENY",
+        });
+      }
+      // Any other page is sent the site's policy as it is, or none.
+      for (const path of OTHERS) {
+        expect(sentFor(rules, path)["Content-Security-Policy"], path).toBe(
+          sentFor([site], path)["Content-Security-Policy"]
+        );
+      }
     }
   );
+
+  it("fill in the segments a site's policy names", async () => {
+    const rules = await wrappedRules({
+      headers: async () => [
+        policy(
+          "/:area/alone/:plugin/:path*",
+          "img-src https://:plugin.test/:area/:path*"
+        ),
+      ],
+    });
+    expect(sentFor(rules, ALONE)["Content-Security-Policy"]).toBe(
+      "img-src https://acme-connect.test/admin/allow, frame-ancestors 'none'"
+    );
+  });
 
   it("fill in what the site's policy names of a condition", async () => {
     const rules = await wrappedRules({
@@ -420,18 +458,6 @@ describe("the pages nobody may frame", () => {
     expect(
       sentFor(rules, ALONE, { "x-tenant": "acme" })["Content-Security-Policy"]
     ).toBe("connect-src https://acme.example.com, frame-ancestors 'none'");
-  });
-
-  it("leave a site's policy as it is, X-Frame-Options refusing beside it, where it names its rule's first segment", async () => {
-    const rules = await wrappedRules({
-      headers: async () => [
-        policy("/:section/:rest*", "report-uri /csp/:section"),
-      ],
-    });
-    expect(sentFor(rules, ALONE)).toEqual({
-      "Content-Security-Policy": "report-uri /csp/admin",
-      "X-Frame-Options": "DENY",
-    });
   });
 
   it("are not touched by a site's rule for other pages, which gets no copy", async () => {
@@ -453,7 +479,7 @@ describe("the pages nobody may frame", () => {
         headers: async () => [
           policy("/((?!_next).*)", "default-src 'self'"),
           policy("/admin/:path*", "default-src 'self'"),
-          policy("/admin/alone/:plugin/:path*", "img-src https://:plugin.test"),
+          ...SOURCES.map(source => policy(source, VALUE)),
         ],
       });
       expect(rules.length).toBeGreaterThan(5);

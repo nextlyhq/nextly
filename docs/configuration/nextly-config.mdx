@@ -564,7 +564,7 @@ The admin's pages carry `X-Frame-Options: SAMEORIGIN`, so only your own site can
 
 A plugin's page can ask that nobody frames it, your own site included. Such pages are at `/admin/alone/`, and that address is sent `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, whatever `adminFrameAncestors` says.
 
-- **With `withNextly()`** your own `headers()` doesn't replace it. If it sends a `Content-Security-Policy` there, your policy is kept and the refusal is sent beside it as a second policy; browsers enforce both. If that policy uses a parameter of its rule's `source`, start the `source` with text, as in `/admin/:section/:path*`. In a `source` that starts with a parameter, as `/:area/:path*` does, such a policy is sent as you wrote it, with `X-Frame-Options: DENY` beside it.
+- **With `withNextly()`** it always holds. If your own `headers()` sends a `Content-Security-Policy` there, your policy is kept and the refusal is sent beside it as a second policy; browsers enforce both.
 - **With `nextlyUploadHeaders()` in your own `headers()`** it holds until a rule of yours sends one of the two headers for the same address: Next.js then sends yours alone. Add a rule for the address after all your others, with your own policy in it:
 
 ```typescript
