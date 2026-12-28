@@ -26,6 +26,7 @@ import type { ConnectionRecorder } from "../oauth/sign-in/parts";
 import { connections } from "../schema/tables";
 
 type Condition = ReturnType<typeof eq>;
+type SQLWrapper = Extract<Parameters<typeof inArray>[1], { getSQL(): unknown }>;
 
 /** The connections `which` names that still stand: not ended, by us or by time. */
 function standing(ctx: PluginRouteContext, ...which: Condition[]) {
@@ -46,17 +47,25 @@ function standing(ctx: PluginRouteContext, ...which: Condition[]) {
 /** No connection outlasts this, as core ends each 90 days after its consent. */
 const LONGEST_MS = 90 * 24 * 60 * 60_000;
 
+/** The part of `ctx.db`'s query builder used here, as it is called. */
+interface Builder {
+  select(fields: Record<string, unknown>): { from(source: unknown): Query };
+}
+interface Query extends SQLWrapper {
+  where(condition: Condition): Query;
+  groupBy(...columns: unknown[]): Query & Promise<unknown[]>;
+  as(alias: string): Record<string, unknown>;
+}
+
+/** What `ctx.db` itself has no words for: a count per group, a query in another. */
+const builderOf = (db: PluginContext["db"]) => db.raw as unknown as Builder;
+
 /**
- * Which of the apps with these client keys have a connection that may still
- * stand at `now`. One never noted as picked up may have been, so it counts
- * for as long as any connection can last.
+ * The client keys of every app with a connection that may still stand at
+ * `now`, as a query to put in another one's condition. A connection never
+ * noted as picked up may have been, so it counts for as long as any can last.
  */
-export async function clientsInUse(
-  db: PluginContext["db"],
-  clientKeys: readonly string[],
-  now: Date
-): Promise<ReadonlySet<string>> {
-  if (clientKeys.length === 0) return new Set();
+export function clientsInUse(db: PluginContext["db"], now: Date): SQLWrapper {
   const table = db.table(connections);
   const lasting = or(
     gt(table.endsAt, now),
@@ -65,17 +74,12 @@ export async function clientsInUse(
       gt(table.createdAt, new Date(now.getTime() - LONGEST_MS))
     )
   );
-  const rows = await db
-    .select(connections)
+  return builderOf(db)
+    .select({ key: table.clientKey })
+    .from(table)
     .where(
-      allOf(
-        inArray(table.clientKey, [...clientKeys]),
-        isNull(table.endedAt),
-        ...(lasting === undefined ? [] : [lasting])
-      )
-    )
-    .all();
-  return new Set(rows.map(row => row.clientKey));
+      allOf(isNull(table.endedAt), ...(lasting === undefined ? [] : [lasting]))
+    );
 }
 
 /** Keeps the record of connections in the plugin's own table. */
@@ -167,18 +171,6 @@ export const connectionRecorder: ConnectionRecorder = {
   },
 };
 
-/** The part of the query builder a grouped count needs, as it is called here. */
-interface GroupedSelect {
-  select(fields: Record<string, unknown>): {
-    from(source: unknown): GroupedFrom;
-  };
-}
-interface GroupedFrom {
-  where(condition: Condition): GroupedFrom;
-  groupBy(...columns: unknown[]): GroupedFrom & Promise<unknown[]>;
-  as(alias: string): Record<string, unknown>;
-}
-
 /**
  * How many different people each of these blocks disconnected: counted by the
  * database, in one statement for all of them, from the connections that name
@@ -192,8 +184,7 @@ export async function peopleDisconnected(
 ): Promise<ReadonlyMap<string, number>> {
   if (blockIds.length === 0) return new Map();
   const table = db.table(connections);
-  // `ctx.db` counts whole tables only; a count per group is its builder's.
-  const raw = db.raw as unknown as GroupedSelect;
+  const raw = builderOf(db);
   const people = raw
     .select({ block: table.endedByBlock, person: table.userId })
     .from(table)

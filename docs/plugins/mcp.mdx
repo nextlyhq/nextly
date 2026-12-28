@@ -131,9 +131,9 @@ The table is where apps will be looked up when sign-in is served. As it works to
   says otherwise), and uses the new details from then on. Nobody is told they changed. An app
   added by hand doesn't change: to give it other return addresses, remove it and add it again.
 - **Apps nobody uses are forgotten.** The row in `mcp__apps` of an app that publishes its own
-  details goes 30 days after the site last read them, and above 1,000 such apps the ones known
-  longest go sooner. One that someone's connection may still need stays, and a forgotten app is
-  read again when someone connects it. This runs each night as a
+  details goes 30 days after the site last read them, or sooner once 1,000 others have been met
+  after it. One that someone's connection may still need stays, so the table can hold more than
+  that. A forgotten app is read again when someone connects it. This runs each night as a
   [background job](/docs/jobs), and after a sign-in reads an app's details, so it needs no
   scheduler. The row of an app added by hand stays, also once it is removed, so its client ID is
   never given out again.
