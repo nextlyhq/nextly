@@ -46,6 +46,7 @@ import type {
 import { NextlyError } from "../errors";
 
 import { runBoundedDiagnostic } from "./bounded-diagnostic";
+import { warnOfCodingToolsDriftAtStart } from "./coding-tools-drift";
 import type { DeclaredSingle } from "./underscored-single-columns";
 
 interface AdapterLike {
@@ -890,6 +891,9 @@ export async function ensureFirstRunSetup(
   args: EnsureFirstRunSetupArgs
 ): Promise<EnsureFirstRunSetupResult> {
   const { adapter, logger } = args;
+  // A development start says when the coding tools' Nextly server is set to another version than
+  // the project has. Started, never waited for: it reads one small file and swallows every error.
+  void warnOfCodingToolsDriftAtStart(logger);
   const deps = await resolveDeps(args.deps);
 
   // Probe step. tableExists failure is rare but possible (transient

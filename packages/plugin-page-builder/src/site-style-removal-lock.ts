@@ -63,16 +63,17 @@
  * until the database refused one. So every read is a plain one, and what it
  * sees is this write's isolation. Per dialect:
  *
- * - PostgreSQL. The read is at READ COMMITTED, as the page writes are: each
- *   read sees the latest commit and waits on no row lock. A page write that
- *   held the graph lock before this one committed before it was granted, so
- *   its page is seen.
- * - MySQL. A Single's write keeps REPEATABLE READ, so the reads answer from
- *   the transaction's snapshot. A page write that committed after that
- *   snapshot changed a blocks value, so it took the graph lock and wrote the
- *   lock row, and the lock's compare-and-set refuses this write before it
- *   reads (`holdCompositionGraph`): refused as {@link DESIGN_CHANGED}, with
- *   the cause the remove routes read the Single again and retry on
+ * - PostgreSQL and MySQL. The read is at READ COMMITTED, as the page writes
+ *   are: each read sees the latest commit and waits on no row lock. A page
+ *   write that held the graph lock before this one committed before it was
+ *   granted, so its page is seen.
+ *   Where the write reads at REPEATABLE READ (a MySQL site or server that
+ *   keeps it, or a caller's own transaction), the reads answer from the
+ *   transaction's snapshot. A page write that committed after that snapshot
+ *   changed a blocks value, so it took the graph lock and wrote the lock row,
+ *   and the lock's compare-and-set refuses this write before it reads
+ *   (`holdCompositionGraph`): refused as {@link DESIGN_CHANGED}, with the
+ *   cause the remove routes read the Single again and retry on
  *   (`isGraphSnapshotRefusal`), and the retry finds the page.
  * - SQLite. One connection, on which every read runs inside this write's
  *   open transaction, which `BEGIN IMMEDIATE` let in only once every other
@@ -256,8 +257,8 @@ export async function refuseRemovalsInUse(
     await holdCompositionGraph(write.db, dialect);
   } catch (error) {
     // A page write took the lock and committed after this write's
-    // transaction first read (a Single's write keeps MySQL's REPEATABLE
-    // READ): said in the removal's own words rather than the lock's, which
+    // transaction first read, at REPEATABLE READ (a MySQL site or server that
+    // keeps it): said in the removal's own words rather than the lock's, which
     // speak of components. The cause stays, so the remove routes read the
     // Single again and try once more, as for a replaced version, and the
     // retry finds the page and refuses as in use.

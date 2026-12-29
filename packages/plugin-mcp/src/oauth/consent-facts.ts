@@ -18,9 +18,10 @@
  *   freely, since the site fetched the details from there. An app added by
  *   hand has none: the person who added it vouched for it instead.
  * - `returnsTo` is where the authorization code goes.
- * - `domainsDiffer` says when the two registrable domains differ, because an
- *   app sending codes somewhere other than where it publishes its details is
- *   the shape a borrowed identity takes.
+ * - `hostsDiffer` says when the two hosts differ, because an app sending codes
+ *   somewhere other than where it publishes its details is the shape a borrowed
+ *   identity takes; `domainsDiffer`, when their registrable domains do too, so
+ *   they need not have one owner.
  * - `returnsToThisComputer` says when the code goes to this computer, so
  *   consent can warn that whatever software listens there receives it.
  *
@@ -50,7 +51,9 @@ export interface ConsentFacts {
   readonly publishedBy: ConsentPlace | null;
   /** Where the person, and the code, are sent back to. */
   readonly returnsTo: ConsentPlace;
-  /** Whether `publishedBy` and `returnsTo` have different registrable domains. */
+  /** Whether `publishedBy` and `returnsTo` are different hosts. */
+  readonly hostsDiffer: boolean;
+  /** Whether they have different registrable domains. */
   readonly domainsDiffer: boolean;
   /** Whether the code goes to this computer. */
   readonly returnsToThisComputer: boolean;
@@ -87,6 +90,7 @@ export function consentFacts(
     name: app.name,
     publishedBy,
     returnsTo,
+    hostsDiffer: app.host !== null && app.host !== target.hostname,
     domainsDiffer:
       publishedBy !== null && publishedBy.domain !== returnsTo.domain,
     // By the host, whatever the scheme: https to this computer goes to

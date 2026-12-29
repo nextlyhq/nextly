@@ -68,25 +68,77 @@ case: adding the same name and return addresses again gives back the app already
 request sent twice never makes two apps, and the same name with other addresses is refused until
 that app is removed. Adding and removing an app are both recorded in the audit log.
 
+### The two route files (`@experimental`)
+
+No AI app signs in yet: this version serves no sign-in, and answers every address below with 404.
+It ships the two route files sign-in will need, so you can add them now or when you upgrade to the
+release that serves it.
+
+An AI app looks for two documents at your site's root, under `/.well-known`, which is outside the
+address your site serves Nextly from. Add one file for each. Neither answers any other address, so
+your site's own `/.well-known` files stay as they are:
+
+```ts title="app/.well-known/oauth-authorization-server/route.ts"
+import { authorizationServerRoute } from "@nextlyhq/plugin-mcp/next";
+import { createDynamicHandlers } from "nextly/runtime";
+
+import nextlyConfig from "../../../nextly.config";
+
+export const { GET, OPTIONS } = authorizationServerRoute(
+  createDynamicHandlers({ config: nextlyConfig })
+);
+```
+
+```ts title="app/.well-known/oauth-protected-resource/[...path]/route.ts"
+import { protectedResourceRoute } from "@nextlyhq/plugin-mcp/next";
+import { createDynamicHandlers } from "nextly/runtime";
+
+import nextlyConfig from "../../../../nextly.config";
+
+export const { GET, OPTIONS } = protectedResourceRoute(
+  createDynamicHandlers({ config: nextlyConfig })
+);
+```
+
+If your site serves Nextly somewhere other than `/admin/api`, or you gave the plugin a `path`, pass
+the same values to both, such as `authorizationServerRoute(handlers, { apiRoute, path })`, and give
+the plugin its `apiRoute` too. It must be inside `/admin`, where the browser sends a signed-in
+person's session.
+
+Sign-in will also need:
+
+- **`NEXT_PUBLIC_APP_URL`**, the address your site is served on. AI apps are given tokens for that
+  address and no other, so changing it later ends every connection. It must be https, except on
+  your own computer.
+- **Your site at the root of its host.** AI apps look for `/.well-known` there, so a Next.js
+  `basePath` keeps them from finding it.
+
 ### What the app table doesn't check
 
-With sign-in comes a table of the AI apps the site knows, `mcp__apps`. As it is built today:
+With sign-in come three tables: the AI apps the site knows, `mcp__apps`; the connections people make
+with them, `mcp__connections`; and the apps the site blocks, `mcp__blocked_apps`. As they are built
+today:
 
 - **An app can look like your site.** An app whose details are published on your site's own
   address, or on a name under it, is refused. One published on another name of your domain is
   not: with the site at `cms.example.com`, an app published at `uploads.example.com` is accepted,
-  and its domain reads as your own, `example.com`. Nor is an app whose return address is a page on
-  your site. If people can put files on another name of your domain, or a page of your site sends
-  visitors on to an address given in its link, keep that in mind before you let apps sign in. An
-  app added by hand can be removed at any time; an app that publishes its own details can't be
-  removed or blocked.
+  and its domain reads as your own, `example.com`. If people can put files on another name of your
+  domain, an app published there can look like yours: keep that in mind before you let apps sign
+  in. No app can return to a page on your own site, whatever its details say. An app added by hand
+  can be removed at any time. Blocking an app comes with sign-in.
 - **A change to an app's details isn't announced.** The site reads an app's published details
   again once its copy expires, 5 minutes to 24 hours after it was read (an hour unless the app
   says otherwise), and uses the new details from then on. Nobody is told they changed. An app
   added by hand doesn't change: to give it other return addresses, remove it and add it again.
-- **Stored apps aren't cleaned up.** Each app the site looks up by its published details keeps a
-  row in `mcp__apps`, and a removed app's row stays, so its client ID is never given out again.
-  Nothing removes these rows. Each holds a few kilobytes at most.
+- **Apps nobody uses are forgotten.** The row in `mcp__apps` of an app that publishes its own
+  details goes 30 days after the site last read them, or sooner once 1,000 others have been met
+  after it. One that someone's connection may still need stays, so the table can hold more than
+  that. A forgotten app is read again when someone connects it. This runs each night as a
+  [background job](/docs/jobs), and after a sign-in reads an app's details, so it needs no
+  scheduler. The row of an app added by hand stays, also once it is removed, so its client ID is
+  never given out again.
+- **Connections are kept.** A connection's row says who connected which app and what they allowed,
+  also after it ended. It goes when the person's account is deleted.
 - **Names lose their joiners.** The zero-width joiner and non-joiner are taken out of an app's
   name, except inside an emoji, so Persian and Sinhala words that use them can show differently
   from how they were typed.

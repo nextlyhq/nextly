@@ -407,7 +407,8 @@ describe("a plugin asking for access only the app's own config grants", () => {
         expect(added.status, added.stdout + added.stderr).toBe(0);
         expect(added.stdout).toContain("✓ types");
         expect(added.stdout).toContain("✓ health");
-        expect(site.runs()).toEqual([`add ${name}@1.0.0`]);
+        // The exact release the plan showed, not a range that takes a later one.
+        expect(site.runs()).toEqual([`add --save-exact ${name}@1.0.0`]);
         // The person's line is there once, as they wrote it: the command added none.
         const config = readFileSync(join(site.cwd, "nextly.config.ts"), "utf8");
         expect(config.split(line).length - 1).toBe(1);

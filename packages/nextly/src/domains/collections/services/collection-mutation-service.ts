@@ -1602,6 +1602,8 @@ export class CollectionMutationService extends BaseService {
        * nothing, so there is nothing to read again.
        */
       heldDraft?: boolean;
+      /** The languages a rebuild reads field groups in besides (`StoredUsageDeps`). */
+      heldLanguages?: readonly string[];
     }
   ): Promise<void> {
     if (args.heldDraft === true) return;
@@ -1636,6 +1638,7 @@ export class CollectionMutationService extends BaseService {
         {
           fieldGroupDataService: this.fieldGroupDataService,
           locales: storedLanguageCodes(this.localizationSource),
+          heldLanguages: args.heldLanguages,
           maxParams: this.adapter.getCapabilities().maxParamsPerQuery,
         },
         { kind: "collection", slug: args.collectionName, documentId: entryId },
@@ -1662,7 +1665,10 @@ export class CollectionMutationService extends BaseService {
    * read; each entry on a transaction of its own. Returns how many entries it
    * read.
    */
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
     const collection =
       await this.collectionService.getCollection(collectionName);
     const fields = collectionFields(collection);
@@ -1700,6 +1706,7 @@ export class CollectionMutationService extends BaseService {
             entryId: String(row.id),
             tableName,
             fields,
+            heldLanguages,
           });
         });
       }
@@ -29156,12 +29163,12 @@ export class CollectionMutationService extends BaseService {
   /**
    * The options a write's own transaction opens with, given the
    * in-transaction handlers it runs: with any, it reads committed on every
-   * dialect. A handler may serialize writes with a row lock and then judge
-   * what other writes stored; under MySQL's default, REPEATABLE READ, its
-   * reads would answer from the snapshot the transaction's first read took,
-   * before the writer it waited for committed. PostgreSQL reads committed
-   * already, and SQLite runs one writer at a time. A write running none keeps
-   * the dialect's default.
+   * dialect, whatever level a MySQL site keeps. A handler may serialize writes
+   * with a row lock and then judge what other writes stored; at REPEATABLE
+   * READ its reads would answer from the snapshot the transaction's first read
+   * took, before the writer it waited for committed. PostgreSQL reads
+   * committed already, and SQLite runs one writer at a time. A write running
+   * none opens at the adapter's own level.
    */
   private writeTransactionOptions(
     handlers: InTransactionHandlerSet,

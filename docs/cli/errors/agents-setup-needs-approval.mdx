@@ -1,0 +1,24 @@
+---
+title: AGENTS_SETUP_NEEDS_APPROVAL
+description: "`nextly agents setup` was run with no one at a terminal to approve its plan, or with `--json`, and without `--yes`, so it changed nothing."
+---
+
+## Cause
+
+`nextly agents setup` was run with no one at a terminal to approve its plan, or with `--json`, and without `--yes`, so it changed nothing.
+
+`nextly agents setup` shows its whole plan first: each coding tool's MCP file and permission rules file, every entry and rule it adds, changes or takes out, and the package it adds. A person at a terminal approves it by answering the one question. With no terminal, with a coding tool running the command, or with `--json`, there is nobody to ask, so the command stops after showing the plan and changes nothing.
+
+## Fix
+
+- Read the plan the command printed (with `--json`, the plan is in the document).
+- Run the command again with `--yes` to apply that plan, or with `--dry-run` to see it without being asked.
+
+## Example
+
+```text
+✗ The plan was not applied: nobody approved it. Nothing was changed.
+  Why:  There is no terminal to ask at, or a coding tool is running the command. Setting up coding tools writes their files and adds a package, so it needs `--yes` to go on without a question.
+  Next: Read the plan, then run `nextly agents setup --yes` to apply it.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-setup-needs-approval  (AGENTS_SETUP_NEEDS_APPROVAL)
+```

@@ -44,9 +44,8 @@ import { pluginTransactionInFlow } from "./database/plugin-transaction-in-flow";
 import { linkedTransaction } from "./database/plugin-transaction-link";
 
 /**
- * @experimental What every record of a plugin's Inbox item says: what it is
- * about, which occurrence, the kind's snapshot of it, and whose act it
- * reports.
+ * What every record of a plugin's Inbox item says: what it is about, which
+ * occurrence, the kind's snapshot of it, and whose act it reports.
  */
 export interface PluginNoticeRecordFields<TData> {
   /** What it is about, of the kind's subject type. */
@@ -66,9 +65,8 @@ export interface PluginNoticeRecordFields<TData> {
 }
 
 /**
- * @experimental A For-you item for the people the plugin names. Only those
- * who hold the kind's audience permission, and whom its `visible` lets see
- * it, receive it.
+ * A For-you item for the people the plugin names. Only those who hold the
+ * kind's audience permission, and whom its `visible` lets see it, receive it.
  */
 export interface PluginActivityNoticeInput<TData>
   extends PluginNoticeRecordFields<TData> {
@@ -85,10 +83,9 @@ export interface PluginActivityNoticeInput<TData>
 }
 
 /**
- * @experimental An alert: it goes to everyone who holds the kind's audience
- * permission, so the plugin names nobody. Never in the plugin's transaction:
- * the people who hold the permission are read first, and each is written on
- * their own.
+ * An alert: it goes to everyone who holds the kind's audience permission, so
+ * the plugin names nobody. Never in the plugin's transaction: the people who
+ * hold the permission are read first, and each is written on their own.
  */
 export interface PluginAlertNoticeInput<TData>
   extends PluginNoticeRecordFields<TData> {
@@ -105,18 +102,18 @@ export interface PluginAlertNoticeInput<TData>
   onRepeat?: "replace" | "reopen";
 }
 
-/** @experimental What a plugin's record call did. */
+/** What a plugin's record call did. */
 export interface PluginNoticeRecordResult {
   /** How many people were given a new item, or a changed one. */
   recorded: number;
 }
 
 /**
- * @experimental Recording and fixing this plugin's own Inbox items, of the
- * kinds it declares in `contributes.notices`. A kind it didn't declare is
- * refused. Each call that fails rejects, and is logged with the plugin and
- * the kind; nothing else is undone, so the plugin's own write stands. A
- * record is never made in the plugin's transaction; a fix may be, with `tx`.
+ * Recording and fixing this plugin's own Inbox items, of the kinds it declares
+ * in `contributes.notices`. A kind it didn't declare is refused. Each call
+ * that fails rejects, and is logged with the plugin and the kind; nothing else
+ * is undone, so the plugin's own write stands. A record is never made in the
+ * plugin's transaction; a fix may be, with `tx`.
  */
 export interface PluginNoticesApi {
   /** Record a For-you item for the people it names. */

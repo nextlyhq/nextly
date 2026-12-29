@@ -2,13 +2,22 @@
  * How a run's output is laid out. Under `--json`: exactly one document on standard output and
  * everything else on standard error, a failure still one document; standard output put back after
  * the run, whatever it did, so a later document is never sent to standard error. As text: the
- * command's own rendering, and standard output left alone.
+ * command's own rendering, alone on standard output where a program or a file takes it, and what
+ * the run prints on its way left on it at a terminal, where a question may be asked.
  *
  * Writes are captured by standing in for both streams' `write`. Vitest takes `console` over in its
  * workers, so the noise here is written straight to `process.stdout`; `console.log` and a child
  * process are in `run-rendered-child.test.ts`, which runs in a process of its own.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import { readOperation } from "../../../operations/__tests__/fixtures";
 import { CliError } from "../../errors/cli-error";
@@ -223,26 +232,65 @@ describe("runRendered under --json", () => {
   });
 });
 
+/** Says whether standard output is a terminal, for this test. */
+function onTerminal(isTerminal: boolean): void {
+  const was = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+  Object.defineProperty(process.stdout, "isTTY", {
+    value: isTerminal,
+    configurable: true,
+  });
+  onTestFinished(() => {
+    if (was === undefined) Reflect.deleteProperty(process.stdout, "isTTY");
+    else Object.defineProperty(process.stdout, "isTTY", was);
+  });
+}
+
 describe("runRendered as text", () => {
-  it("renders the outcome with the command's own text, writes no document, and leaves standard output alone", async () => {
-    const rendered: RunOutcome<unknown>[] = [];
-    const code = await runRendered({
+  /** A run that logs on its way, its result rendered as one line. */
+  const run = () =>
+    runRendered({
       operation: LIST,
       command: COMMAND,
       mode: "text",
       run: async () => {
         process.stdout.write("Loading configuration...\n");
-        return { exitCode: 0, result: { items: [] } };
+        return { exitCode: 0, result: { items: ["one"] } };
       },
       renderText: outcome => {
-        rendered.push(outcome);
+        process.stdout.write(`${JSON.stringify(outcome.result)}\n`);
       },
     });
 
-    expect(code).toBe(0);
-    expect(rendered).toEqual([{ exitCode: 0, result: { items: [] } }]);
-    expect(out.join("")).toBe("Loading configuration...\n");
+  it("leaves the command's own text alone on standard output that is no terminal, twice in one process", async () => {
+    onTerminal(false);
+    expect(await run()).toBe(0);
+    expect(await run()).toBe(0);
+    expect(out.join("")).toBe('{"items":["one"]}\n'.repeat(2));
+    expect(err.join("")).toBe("Loading configuration...\n".repeat(2));
+    expect(process.stdout.write).toBe(outCollector);
+  });
+
+  it("leaves standard output as it is at a terminal, where a question may be asked", async () => {
+    onTerminal(true);
+    expect(await run()).toBe(0);
+    expect(out.join("")).toBe('Loading configuration...\n{"items":["one"]}\n');
     expect(err).toEqual([]);
+  });
+
+  it("puts standard output back after a run that throws", async () => {
+    onTerminal(false);
+    await expect(
+      runRendered({
+        operation: LIST,
+        command: COMMAND,
+        mode: "text",
+        run: async () => {
+          throw refused;
+        },
+        renderText: () => undefined,
+      })
+    ).rejects.toBe(refused);
+    expect(process.stdout.write).toBe(outCollector);
   });
 
   it("lets a thrown error through, for the CLI's own error shape", async () => {
@@ -262,8 +310,11 @@ describe("runRendered as text", () => {
 });
 
 describe("childStdio", () => {
-  it("sends a child's standard output to standard error under --json, and shares the terminal as text", () => {
+  it("sends a child's standard output to standard error where the result stands alone, and shares the terminal", () => {
+    onTerminal(true);
     expect(childStdio("json")).toEqual(["inherit", 2, 2]);
     expect(childStdio("text")).toBe("inherit");
+    onTerminal(false);
+    expect(childStdio("text")).toEqual(["inherit", 2, 2]);
   });
 });

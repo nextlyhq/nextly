@@ -105,7 +105,7 @@ export const COMMAND_CASES = {
       "collection `posts`: only in the code: `subtitle`; only in the database: `hero`",
     ]),
   MEDIA_REINDEX_UNDECLARED_CONTENT: () =>
-    mediaReindexUndeclaredContent(["collection `pages`: `layout`"], ["fr"]),
+    mediaReindexUndeclaredContent(["collection `pages`: `layout`"]),
   MEDIA_REINDEX_OVERTAKEN: () =>
     // As `domains/media/usage/reindex-usage.ts` throws it.
     NextlyError.conflict({

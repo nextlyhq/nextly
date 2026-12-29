@@ -42,6 +42,8 @@ import { buildMcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import { ALLOWED } from "../helpers";
 
+import { EVERY_PART, LISTED } from "./every-part";
+
 const CLIENT_ID = "https://app.example.com/client.json";
 const HOUR = 60 * 60_000;
 
@@ -94,11 +96,12 @@ describe.each(getConfiguredTestDialects())(
     async function boot(): Promise<PluginContext> {
       const plugin = buildMcpPlugin(
         { enabled: true, allowedHosts: [ALLOWED] },
-        true
+        EVERY_PART
       );
       let captured: PluginContext | undefined;
       current = await createTestNextly({
         dialect,
+        pluginConsent: LISTED,
         plugins: [{ ...plugin, init: ctx => void (captured = ctx) }],
       });
       if (captured === undefined) throw new Error("the plugin did not start");

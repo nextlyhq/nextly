@@ -20,6 +20,7 @@ import type {
 import { getCoreVersion } from "../../../plugins/core-version";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import { findConfigFile } from "../../../shared/lib/config-file";
+import { onCommandLine } from "../../doors";
 import type { ListedOperation } from "../../list";
 
 import {
@@ -73,11 +74,6 @@ export interface CatalogueSources {
   readonly operations: readonly ListedOperation[];
   /** The commands still registered by hand. */
   readonly hand: readonly HandCommand[];
-}
-
-/** Whether the command line reaches `op`: through any door but a chat app's. */
-function onCommandLine(op: ListedOperation): boolean {
-  return op.doors.some(door => door !== "chat");
 }
 
 /**

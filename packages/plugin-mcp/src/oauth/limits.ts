@@ -30,10 +30,10 @@ export const SECRET_DATA_MAX_BYTES = 1024;
  * The longest value each part of a sign-in request may have, in characters.
  * Every value here must be printable ASCII by the time it is carried, so a
  * character is a byte, and none needs escaping in JSON: a quote and a
- * backslash are refused too. The client ID and return address validators here
- * refuse anything else; `state`, `scope` and the rest have no validator in
- * this plugin yet, and the step that carries them must check them the same
- * way against these caps.
+ * backslash are refused too. The client ID and return address validators
+ * refuse anything else, and `sign-in/authorize-request.ts` holds `state` and
+ * `scope` to the same rule and these caps. Of the scopes only the level they
+ * ask for is carried, which is shorter.
  *
  * - `clientId`: an app's client ID, a document address or an ID added by hand.
  * - `redirectUri`: the address the app asked to return to.

@@ -290,6 +290,23 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * bundle by design: `nextly mcp`'s install offer and its site door, which read
  * this database's environment through the dialect's tables, and a
  * request-begun start's bounds, which boots.
+ * The pins rose to 235 and 1,892 when a run measured 233 heavy files and a
+ * tail mean of 1,857, hours after CI had measured 230 and 1,852, every pinned
+ * file still among them. One of the 233, the test of who may connect an AI
+ * app, loaded the boot only to mock one function of it: it mocks that module
+ * whole now and loads 433 modules in place of 1,387, which leaves 232. The
+ * rest is growth: the service registry loads 50 modules more than at the last
+ * pin, from about thirty small additions of one to three each, such as whose
+ * key a request is judged by, the setting for AI apps, the stale marks of
+ * cache tags, the index that goes with a removed plugin's column and the text
+ * a pending change holds. Eight of the 50 are the field-level registry split
+ * into one module per area, the same code in more files. The additions that
+ * look largest by what they import were tried without their edge, and the
+ * registry then loads one module fewer or none, so no lazy import trims it.
+ * Five files joined the heavy ones: a new test that sends writes through the
+ * REST route, three that run the whole command line, whose program gained 22
+ * modules, and the production guard of the dev server, which has crossed the
+ * line before.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -297,7 +314,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 230, tailMeanModules: 1_843 };
+export const BUDGET = { heavyFiles: 235, tailMeanModules: 1_892 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",

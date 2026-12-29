@@ -27,6 +27,7 @@ import { pluginSettingsSecrets } from "../../domains/plugins/settings-service";
 import { startAddressPhase } from "../../domains/public-addresses/address-phase";
 import type { ConsentRefusal } from "../../domains/schema/ownership/schema-version-check";
 import { followRegisteredWorkflows } from "../../domains/workflows/follow-registered";
+import { workflowSeededPermissions } from "../../domains/workflows/permissions";
 import { workflowFollowHeldBack } from "../../domains/workflows/registry";
 import { recheckReleasesInWorkflowScopes } from "../../domains/workflows/release-recheck-signal";
 import {
@@ -43,6 +44,8 @@ import { maskingServiceLogger } from "../../observability/mask-emails";
 import { recordStartedAITasks } from "../../plugins/ai-tasks/registry";
 import { recordCapabilityProviders } from "../../plugins/capabilities";
 import { setInitializedPlugins } from "../../plugins/initialized-plugins";
+import { warnHyphenatedActions } from "../../plugins/permissions/action-hyphen-check";
+import { collectCustomPermissions } from "../../plugins/permissions/collect-permissions";
 import type { PluginGrants } from "../../plugins/plugin-consent";
 import { publishPluginDependencies } from "../../plugins/plugin-dependencies";
 import { leftAloneWarnings } from "../../plugins/schema/apply-contributions";
@@ -257,6 +260,10 @@ export async function registerServicesOnce(
     {
       createsSchema: structure.mayDefine,
       ...(databasePool === undefined ? {} : { pool: databasePool }),
+      // Checked by `resolveAdapter`, and applied by the MySQL adapter it
+      // builds from the environment.
+      mysqlTransactionIsolation:
+        transformedConfig.db?.mysql?.transactionIsolation,
     }
   );
 
@@ -673,6 +680,15 @@ export async function registerServicesOnce(
 
       // The workflows registered, with the Builder entities that fell back to none.
       const workflows = judgement.registered;
+
+      // A permission no check by its slug can ask for is told whoever declares it. Here, as the
+      // ones an attached workflow seeds are left out, and only now is each attachment known, a
+      // Schema Builder entity's included.
+      warnHyphenatedActions(
+        collectCustomPermissions(transformedConfig, transformedPlugins),
+        workflowSeededPermissions([...workflows.values()]),
+        resolvedLogger
+      );
 
       // A production start writes no registry row, no permission and no
       // migration status: it serves the registry `nextly migrate` wrote, and

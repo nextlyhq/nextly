@@ -36,6 +36,8 @@ import {
   type Handlers,
 } from "../helpers";
 
+import { EVERY_PART, LISTED } from "./every-part";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 
@@ -87,11 +89,12 @@ describe.each(getConfiguredTestDialects())(
     }> {
       const plugin = buildMcpPlugin(
         { enabled: true, allowedHosts: [ALLOWED] },
-        true
+        EVERY_PART
       );
       let captured: PluginContext | undefined;
       const handle = await createTestNextly({
         dialect,
+        pluginConsent: LISTED,
         plugins: [{ ...plugin, init: ctx => void (captured = ctx) }],
       });
       current = handle;
