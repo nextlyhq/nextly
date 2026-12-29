@@ -207,7 +207,51 @@ export const reviewedPlugin = {
 `,
 };
 
-const PLUGINS = [NOTES, DIFFERS, POSTINSTALL, NATIVE, ASKS, SLOW, REVIEWED];
+/** A plugin that brings a collection, whose table a build wants in a migration file. */
+const SHELVES = plugin(
+  "@acme/apply-shelves",
+  "shelvesPlugin",
+  `{
+  name: "@acme/apply-shelves",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: {
+    collections: [
+      { slug: "acme_shelves", fields: [{ name: "title", type: "text" }] },
+    ],
+  },
+}`,
+  { nextly: declared("shelvesPlugin", { collections: ["acme_shelves"] }) }
+);
+
+/** A plugin that brings a permission and no table: a migration file records it too. */
+const ALLOWS = plugin(
+  "@acme/apply-allows",
+  "allowsPlugin",
+  `{
+  name: "@acme/apply-allows",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: {
+    permissions: [
+      { action: "export", resource: "shelves", label: "Export shelves" },
+    ],
+  },
+}`,
+  { nextly: declared("allowsPlugin", { permissions: ["export-shelves"] }) }
+);
+
+const PLUGINS = [
+  NOTES,
+  DIFFERS,
+  POSTINSTALL,
+  NATIVE,
+  ASKS,
+  SLOW,
+  REVIEWED,
+  SHELVES,
+  ALLOWS,
+];
 
 /** Each plugin as the registry serves it, and the dependency that builds. */
 const PACKAGES: Record<string, unknown> = {
@@ -445,6 +489,11 @@ describe("nextly plugins add applies the plan as one step", () => {
       expect(run.stdout).toContain(
         "To remove it: nextly plugins uninstall @acme/apply-notes"
       );
+      // It brings no table, so no migration file is owed.
+      expect(run.stdout).toContain(
+        "Start your dev server (next dev) or run your build to see it."
+      );
+      expect(run.stdout).not.toContain("migrate:create");
 
       const config = readFileSync(join(site.cwd, "nextly.config.ts"), "utf8");
       expect(config).toContain(
@@ -494,6 +543,45 @@ describe("nextly plugins add applies the plan as one step", () => {
       }
     },
     NEXTLY_RUN_TIMEOUT * 3
+  );
+});
+
+describe("what to do next after a plugin whose change a migration file records", () => {
+  it.each([
+    ["a collection", "@acme/apply-shelves"],
+    ["only a permission", "@acme/apply-allows"],
+  ])(
+    "names the migration to create before a build for %s, and the build passes once it is",
+    async (_brings, name) => {
+      const site = project();
+      const migrated = await runNextly(["migrate"], site.cwd, site.env);
+      expect(migrated.status, migrated.stderr).toBe(0);
+
+      const run = await add(site, [name, "--yes"]);
+      const said = run.stdout + run.stderr;
+      expect(run.status, said).toBe(0);
+      const at = (words: string) => run.stdout.indexOf(words);
+      expect(at("Start your dev server (next dev) to see it."), said).not.toBe(
+        -1
+      );
+      expect(at("run `nextly migrate:create`")).toBeGreaterThan(
+        at("Start your dev server (next dev) to see it.")
+      );
+      expect(run.stdout).not.toContain("run your build to see it");
+
+      // As a build runs it: refused until the step it names is done.
+      const refused = await runNextly(["migrate"], site.cwd, site.env);
+      expect(refused.stdout + refused.stderr).toContain("(SCHEMA_DRIFT)");
+      const created = await runNextly(
+        ["migrate:create", "--name", "plugin"],
+        site.cwd,
+        site.env
+      );
+      expect(created.status, created.stdout + created.stderr).toBe(0);
+      const passes = await runNextly(["migrate"], site.cwd, site.env);
+      expect(passes.status, passes.stdout + passes.stderr).toBe(0);
+    },
+    NEXTLY_RUN_TIMEOUT * 5
   );
 });
 

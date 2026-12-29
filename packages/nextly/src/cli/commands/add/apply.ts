@@ -68,6 +68,10 @@ import {
   importEntry,
 } from "../plugins-add/installed-package";
 import {
+  CREATE_MIGRATION_STEP,
+  migrationOwed,
+} from "../plugins-add/migration-owed";
+import {
   differencesFromPlan,
   envAndFileNextSteps,
   type PluginAddApplied,
@@ -561,11 +565,23 @@ export async function installedPackages(
   return found;
 }
 
-/** What to do next once the plugin is added: the env vars and files still the person's, then start the site. */
-function nextSteps(plan: PluginAddPlan): string[] {
+/**
+ * What to do next once the plugin is added, in order: the env vars and files
+ * still the person's, then start the site. Where the build refuses until a
+ * migration file holds the change (`migrationOwed`), that file before a build:
+ * a development start makes the tables itself.
+ */
+async function nextSteps(
+  plan: PluginAddPlan,
+  options: ResolvedAddOptions,
+  context: CommandContext
+): Promise<string[]> {
+  const owed = await migrationOwed(options, context.logger);
   return [
     ...envAndFileNextSteps(plan),
-    "Start your dev server (next dev) or run your build to see it.",
+    ...(owed
+      ? ["Start your dev server (next dev) to see it.", CREATE_MIGRATION_STEP]
+      : ["Start your dev server (next dev) or run your build to see it."]),
   ];
 }
 
@@ -707,7 +723,7 @@ export async function apply(
   const applied: PluginAddApplied = {
     ...outcome.applied,
     differences: done ? differencesFromPlan(planned.plan, outcome.applied) : [],
-    next: done ? nextSteps(planned.plan) : [],
+    next: done ? await nextSteps(planned.plan, options, context) : [],
     remove: done ? removeCommand(pluginName(), name, cwd) : null,
   };
   return { applied, exitCode: outcome.exitCode, error: outcome.error };
