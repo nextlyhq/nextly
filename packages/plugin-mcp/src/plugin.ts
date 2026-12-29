@@ -43,6 +43,7 @@ import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
 import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
 import { SIGN_IN_AUDIT } from "./oauth/sign-in/audit";
+import { returnsToSite } from "./oauth/sign-in/client-check";
 import {
   completeSignInParts,
   SHIPPED_SIGN_IN_PARTS,
@@ -50,6 +51,7 @@ import {
 } from "./oauth/sign-in/parts";
 import { signInRoutes } from "./oauth/sign-in/routes";
 import {
+  clientCheckDeps,
   endConnections,
   passesOf,
   type SignInServing,
@@ -241,9 +243,13 @@ function aiAppsOf(
     },
     routes: [
       // Apps added by hand, under the endpoint's own address.
-      ...appsByHandRoutes(path, (ctx, clientId) =>
-        endConnections(ctx, serving, { clientId })
-      ),
+      ...appsByHandRoutes(path, {
+        endConnections: (ctx, clientId) =>
+          endConnections(ctx, serving, { clientId }),
+        // A site with no address of its own signs nobody in.
+        isOnSite: (ctx, uri) =>
+          address !== null && returnsToSite(uri, clientCheckDeps(ctx, serving)),
+      }),
       ...signInRoutes(path, serving),
       ...blockedAppsRoutes(path, serving),
     ],

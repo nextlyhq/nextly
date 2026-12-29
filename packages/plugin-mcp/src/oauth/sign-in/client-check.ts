@@ -121,8 +121,8 @@ export async function checkClient(
   };
 }
 
-/** Whether `redirectUri` is a page of this site. */
-function returnsToSite(
+/** Whether `redirectUri` is a page of this site, to which no app returns. */
+export function returnsToSite(
   redirectUri: string,
   site: Pick<ClientCheckDeps, "siteHosts" | "issuer">
 ): boolean {
