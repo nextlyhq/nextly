@@ -663,6 +663,9 @@ export {
   isSecret,
   type TxOption,
   type PluginAuthApi,
+  type PluginAllowedPart,
+  type PluginAllowedPartContributions,
+  type PluginAllowedParts,
   type PluginCapabilities,
   type CompleteLoginOptions,
   // `ctx.config` and what it lists, so a plugin can type a helper that reads

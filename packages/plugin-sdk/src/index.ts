@@ -516,6 +516,18 @@ export type {
 } from "nextly";
 
 /**
+ * The parts of a plugin that come only where the app lists it.
+ * @experimental `PluginAllowedParts` (`whenAllowed`), one part
+ *   (`PluginAllowedPart`: its own capability, contributions and `init`) and
+ *   what it may contribute (`PluginAllowedPartContributions`).
+ */
+export type {
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
+} from "nextly";
+
+/**
  * The passes AI apps hold, for a plugin that opens a door for them.
  * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
  *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
