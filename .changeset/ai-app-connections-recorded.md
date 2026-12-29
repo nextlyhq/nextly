@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The MCP plugin gains a table of the connections people make with AI apps, `mcp__connections` (`@experimental`): who connected which app, what they allowed, and when it was picked up and ended. Connecting an app again, or removing one added by hand, marks the connections that end with it, and a person's connections go with their account. The table comes with AI app sign-in, which isn't served in this version, so nothing changes for a site.
+The MCP plugin gains a table of the connections people make with AI apps, `mcp__connections` (`@experimental`): who connected which app, what they allowed, and when it was picked up and ended. Removing an app added by hand marks the connections that end with it, and a person's connections go with their account. The table comes with AI app sign-in, which isn't served in this version, so nothing changes for a site.
