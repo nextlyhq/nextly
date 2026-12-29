@@ -172,7 +172,11 @@ Once approved, the command takes a copy of every project file the plan may touch
 
 Every file step comes before the database. The run counts as done only when the health check
 passes. It then prints each step and how it ended, says where what it did differs from the plan,
-what to do next (the env vars to fill in, the files to add) and how to remove the plugin again.
+what to do next and how to remove the plugin again. What to do next names, in order, the env vars to
+fill in, the files to add, starting your dev server and, where the plugin adds something a migration
+file records (a collection, a permission), running `nextly migrate:create` before you build.
+For a plugin your config lists with `enabled: false`, it names the command that finishes the install
+once the plugin is on.
 With `--json`, the document's `result` is the plan with `applied`, what was done.
 
 Where [`nextly agents setup`](/docs/cli/agents-setup) set up your coding tools, a run that is done

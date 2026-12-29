@@ -194,6 +194,20 @@ function routeParamsFromSearch(
   return routeParams;
 }
 
+/**
+ * The route of "Connected apps and devices" the segments after `connected`
+ * name, or undefined for none. The two fixed names are never a source's,
+ * whose name holds a colon.
+ */
+function connectedMethod(rest: readonly string[]): string | undefined {
+  const [first, , ...more] = rest;
+  if (more.length > 0) return undefined;
+  if (first === undefined) return "listConnectionSources";
+  if (rest.length === 2) return "endConnection";
+  if (first === "ending") return "getConnectionsEnding";
+  return first === "end-all" ? "endAllConnections" : "listConnections";
+}
+
 export function parseRestRoute(
   params: string[],
   httpMethod: string,
@@ -662,6 +676,19 @@ export function parseRestRoute(
       httpMethod === "GET" ? "getWhoMayConnect" : "updateWhoMayConnect";
     const operation = httpMethod === "GET" ? "single" : "update";
     return { service: "aiAccess", operation, method, routeParams };
+  }
+
+  // What is connected to the site, beside them; named whatever the verb, as they are.
+  if (resource === "ai-access" && id === "connected") {
+    const method = connectedMethod(params.slice(2));
+    if (method !== undefined) {
+      if (method === "listConnections" || method === "endConnection") {
+        routeParams.source = subresource ?? "";
+        routeParams.connectionId = subId ?? "";
+      }
+      const operation = httpMethod === "GET" ? "single" : "update";
+      return { service: "aiAccess", operation, method, routeParams };
+    }
   }
 
   // The emails plugins may send the site's owners, for Settings (@experimental). Only the bare

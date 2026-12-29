@@ -45,13 +45,14 @@ const packageOf = specifier =>
     .join("/");
 
 /**
- * The packages whose modules a chunk holds, from the line the bundler writes above each module:
- * `//#region ../../node_modules/.pnpm/a@1.0.0/node_modules/a/index.js`.
+ * The packages whose modules a chunk holds, from the line the bundler writes above each module, its
+ * path alone: `// ../../node_modules/.pnpm/a@1.0.0/node_modules/a/index.js`, or the same after
+ * `//#region`, as one version of it or another does.
  */
 export function bundledPackages(code) {
   const found = new Set();
   for (const [, path] of code.matchAll(
-    /^\s*\/\/#region .*\bnode_modules\/((?:@[^/\s]+\/)?[^/\s]+)\/[^\s]*$/gm
+    /^\s*\/\/(?:#region)? \S*\bnode_modules\/((?:@[^/\s]+\/)?[^/\s]+)\/\S*$/gm
   )) {
     found.add(path);
   }
@@ -81,7 +82,7 @@ export function noticeProblems(dir, control = PARSER.specifier) {
   // Without this, a bundler that stops naming its modules would leave nothing to look for.
   if (!bundled.has(control)) {
     problems.push(
-      `no chunk names a module of ${control}: does the bundler still write "//#region" above each module?`
+      `no chunk names a module of ${control}: does the bundler still write the path of each module above it?`
     );
   }
   return problems;
