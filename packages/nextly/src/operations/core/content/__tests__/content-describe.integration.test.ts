@@ -8,7 +8,8 @@
  *   group and one of several field groups;
  * - nothing else in the answer names what was left out: a label, a help text or a choice that says
  *   a field's name or label, a collection the person may not read, among a link's targets or in
- *   words; and no default value or condition is told at all;
+ *   words, whether the registry holds that collection or only the configuration does; where the
+ *   registry can't be read no text is told; and no default value or condition is told at all;
  * - every answer says that something may be missing, the one where nothing is as well;
  * - a key is told what the key may read, narrower than its owner;
  * - a path to a field left out is refused as one to a field that isn't there, byte for byte, and
@@ -23,7 +24,7 @@
  * a mark taken from the field's type, and a count, or a sentence said only where something is
  * missing, which each tell what is.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { siteActorFor } from "../../../../api/command-door/site-actor";
 import { requireApiKeyAuth } from "../../../../auth/middleware";
@@ -572,6 +573,54 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await refusalOf(narrowKey, { collection: AUTHORS })).publicMessage
       ).toContain(`read-${AUTHORS}`);
+    });
+
+    /**
+     * What Vi and the narrow key are told while the collections' registry answers `slugs`, as it
+     * does where a table could not be made or a migration is waiting.
+     */
+    async function whileRegistryLists(
+      slugs: () => Promise<string[]>
+    ): Promise<DescribeOutput[]> {
+      const registry = t.getService("collectionRegistryService");
+      const all = vi.spyOn(registry, "getAllSlugs").mockImplementation(slugs);
+      try {
+        return [
+          await describedTo(local("vi"), { collection: POSTS }),
+          await describedTo(await signedIn("vi"), { collection: POSTS }),
+          await describedTo(narrowKey, { collection: POSTS }),
+        ];
+      } finally {
+        all.mockRestore();
+      }
+    }
+
+    it("keeps the name of a collection the site declares and the registry doesn't hold", async () => {
+      const told = await whileRegistryLists(() =>
+        Promise.resolve(
+          collections.map(({ slug }) => slug).filter(slug => slug !== VAULT)
+        )
+      );
+      for (const posts of told) {
+        expect(field(posts, "origin")).not.toHaveProperty("help");
+        expect(JSON.stringify(posts)).not.toContain(VAULT);
+        // The control: a text that names nothing kept is told as ever.
+        expect(field(posts, "title")?.help).toBe("Shown on the page.");
+      }
+    });
+
+    it("tells no text at all while the registry can't be read", async () => {
+      const told = await whileRegistryLists(() =>
+        Promise.reject(new Error("the registry can't be read"))
+      );
+      for (const posts of told) {
+        expect(names(posts)).toContain("origin");
+        for (const each of posts.fields) {
+          expect(each).not.toHaveProperty("help");
+          expect(each).not.toHaveProperty("label");
+          expect(each).not.toHaveProperty("choices");
+        }
+      }
     });
 
     it("says whether a change stays a draft, and in which languages the content is", async () => {
