@@ -1,0 +1,413 @@
+/**
+ * An install that serves sign-in, for the suites that go through it: the
+ * parts this package doesn't ship stood in for, the people who use it, and
+ * the steps an AI app and a person's browser take, each through the
+ * dispatcher that serves the routes.
+ *
+ * The site is at `https://cms.example.com`, and the app is one with a
+ * published document at `https://chat.example.net`. Each suite that boots
+ * from here calls {@link endInstall} after every test.
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { createHash } from "node:crypto";
+
+import type { AiAppPasses, PluginContext } from "@nextlyhq/plugin-sdk";
+import {
+  createTestNextly,
+  type TestDialect,
+  type TestNextly,
+} from "@nextlyhq/plugin-sdk/testing";
+import { buildClaims, signAccessToken } from "nextly/auth";
+import { createDynamicHandlers } from "nextly/runtime";
+import { expect, vi } from "vitest";
+
+import type { ClientDocumentFetcher } from "../../oauth/document-fetch";
+import type { AiAccess } from "../../oauth/sign-in/access";
+import type {
+  ConnectionRecorder,
+  NewConnection,
+  SignInParts,
+} from "../../oauth/sign-in/parts";
+import { buildMcpPlugin } from "../../plugin";
+import { ownerOf, permissionId, type Handlers } from "../helpers";
+
+export const HOST = "cms.example.com";
+export const ISSUER: string = `https://${HOST}`;
+export const RESOURCE: string = `${ISSUER}/admin/api/mcp`;
+export const CLIENT_ID = "https://chat.example.net/oauth/client.json";
+export const REDIRECT = "https://chat.example.net/callback";
+/** On this computer: an app picks its port each time it runs. */
+export const LOOPBACK = "http://127.0.0.1:33418/callback";
+const CONSENT_PAGE = "/admin/connect-ai-app";
+const PLUGIN = "@nextlyhq/plugin-mcp";
+
+/** A PKCE verifier and its S256 challenge. */
+export const VERIFIER: string = "v".repeat(20) + "-._~" + "7".repeat(24);
+export const CHALLENGE: string = createHash("sha256")
+  .update(VERIFIER)
+  .digest("base64url");
+
+const CSRF = "c".repeat(64);
+
+/** How a caller authenticates: headers to add to a request. */
+export type Credential = Record<string, string>;
+
+/** A session cookie for `userId`, with the admin's CSRF token. */
+export async function sessionOf(
+  userId: string,
+  email: string
+): Promise<Credential> {
+  const token = await signAccessToken(
+    buildClaims({
+      userId,
+      email,
+      name: email,
+      image: null,
+      roleIds: [],
+      sessionEpoch: 0,
+    }),
+    process.env.NEXTLY_SECRET ?? ""
+  );
+  return {
+    cookie: `nextly_session=${token}; nextly_csrf=${CSRF}`,
+    "x-csrf-token": CSRF,
+    origin: ISSUER,
+  };
+}
+
+/** Records connections in memory, and remembers what it was told. */
+class MemoryRecorder implements ConnectionRecorder {
+  readonly connections: Map<string, NewConnection> = new Map();
+  readonly discarded: string[] = [];
+
+  async record(_ctx: unknown, connection: NewConnection): Promise<void> {
+    this.connections.set(connection.connectionId, connection);
+  }
+
+  async othersOf(
+    _ctx: unknown,
+    connectionId: string
+  ): Promise<{ earlier: string[]; later: boolean }> {
+    const own = this.connections.get(connectionId);
+    // A map keeps the order its entries were added in.
+    const ids = [...this.connections.values()]
+      .filter(held => held.userId === own?.userId && held.app.id === own.app.id)
+      .map(held => held.connectionId);
+    const at = ids.indexOf(connectionId);
+    return { earlier: ids.slice(0, at), later: at < ids.length - 1 };
+  }
+
+  async discard(_ctx: unknown, connectionId: string): Promise<void> {
+    this.connections.delete(connectionId);
+    this.discarded.push(connectionId);
+  }
+
+  async connectionsOf(_ctx: unknown, appId: string): Promise<string[]> {
+    return [...this.connections.values()]
+      .filter(held => held.app.id === appId)
+      .map(held => held.connectionId);
+  }
+}
+
+/** The app's published document. */
+export const APP_DOCUMENT: {
+  readonly client_id: string;
+  readonly client_name: string;
+  readonly redirect_uris: readonly string[];
+  readonly token_endpoint_auth_method: string;
+} = {
+  client_id: CLIENT_ID,
+  client_name: "Chat Helper",
+  redirect_uris: [REDIRECT, LOOPBACK],
+  token_endpoint_auth_method: "none",
+};
+
+/** What a test may set about the install while it runs. */
+export interface Site {
+  /** The AI access setting, as core would answer it. */
+  aiAccess: AiAccess;
+  /**
+   * The people who may not connect an app, by id, as core would answer from
+   * the site's setting. Judged from the session of the request asking.
+   */
+  readonly mayNotConnect: Set<string>;
+}
+
+export interface SignInInstall {
+  readonly handle: TestNextly;
+  readonly ctx: PluginContext;
+  readonly handlers: Handlers;
+  readonly recorder: MemoryRecorder;
+  readonly fetchDocument: ReturnType<typeof vi.fn<ClientDocumentFetcher>>;
+  readonly site: Site;
+  readonly owner: Credential;
+  readonly ownerId: string;
+  readonly passes: AiAppPasses;
+}
+
+let current: TestNextly | undefined;
+
+/** Take down the install a test booted. */
+export async function endInstall(): Promise<void> {
+  await current?.destroy();
+  current = undefined;
+  vi.unstubAllEnvs();
+}
+
+/**
+ * Boot an install with every sign-in part, `parts` in place of the usual
+ * ones, on a site configured at `address`, or with no address when null.
+ */
+export async function bootSignIn(
+  dialect: TestDialect,
+  parts: Partial<SignInParts> = {},
+  address: string | null = ISSUER
+): Promise<SignInInstall> {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", address ?? undefined);
+  const recorder = new MemoryRecorder();
+  const site: Site = {
+    aiAccess: { level: "drafts", paused: false },
+    mayNotConnect: new Set(),
+  };
+  const fetchDocument = vi.fn<ClientDocumentFetcher>(async () => ({
+    outcome: "answered",
+    status: 200,
+    contentType: "application/json",
+    cacheControl: null,
+    body: JSON.stringify(APP_DOCUMENT),
+  }));
+  const plugin = buildMcpPlugin(
+    { enabled: true, allowedHosts: [HOST] },
+    {
+      recorder,
+      aiAccess: async () => site.aiAccess,
+      mayConnect: async (ctx, request) => {
+        const person = await ctx.auth.currentUser(request);
+        return person !== null && !site.mayNotConnect.has(person.id);
+      },
+      consentPage: CONSENT_PAGE,
+      fetchDocument,
+      storageHosts: () => ["media.example.org"],
+      doorTakesPasses: true,
+      passKeepsCeiling: true,
+      ...parts,
+    }
+  );
+  let captured: PluginContext | undefined;
+  const handle = await createTestNextly({
+    dialect,
+    pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
+    plugins: [
+      {
+        ...plugin,
+        init: async ctx => {
+          captured = ctx;
+          await plugin.init?.(ctx);
+        },
+      },
+    ],
+  });
+  current = handle;
+  const passes = captured?.auth.aiAppPasses;
+  if (captured === undefined || passes === undefined) {
+    throw new Error("the plugin did not start with its passes");
+  }
+  const ownerId = await ownerOf(handle);
+  return {
+    handle,
+    ctx: captured,
+    handlers: createDynamicHandlers(),
+    recorder,
+    fetchDocument,
+    site,
+    owner: await sessionOf(ownerId, "owner@example.com"),
+    ownerId,
+    passes,
+  };
+}
+
+/** The Direct API members {@link anotherPerson} uses, typed as called. */
+interface PeopleApi {
+  users: {
+    create(a: { data: Record<string, unknown> }): Promise<{
+      item: { id: string };
+    }>;
+  };
+  roles: {
+    create(a: { data: Record<string, unknown> }): Promise<{
+      item: { id: string };
+    }>;
+  };
+}
+
+/**
+ * Another signed-in person, in a role of their own. It may read the settings,
+ * since a role holds something, and nothing about AI apps.
+ */
+export async function anotherPerson(
+  install: SignInInstall
+): Promise<{ readonly id: string; readonly credential: Credential }> {
+  const api = install.handle.nextly as unknown as PeopleApi;
+  const role = await api.roles.create({
+    data: {
+      name: "Second's role",
+      slug: "seconds-role",
+      permissionIds: [await permissionId(install.handle, "read-settings")],
+    },
+  });
+  const created = await api.users.create({
+    data: {
+      email: "second@example.com",
+      password: "Password123!",
+      name: "Second",
+      isActive: true,
+      roles: [role.item.id],
+    },
+  });
+  const { id } = created.item;
+  return { id, credential: await sessionOf(id, "second@example.com") };
+}
+
+/** One request to a route under the endpoint's path. */
+export async function call(
+  install: Pick<SignInInstall, "handlers">,
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  init: {
+    credential?: Credential;
+    search?: string;
+    body?: BodyInit;
+    type?: string;
+  } = {}
+): Promise<Response> {
+  const headers: Record<string, string> = { host: HOST, ...init.credential };
+  if (init.type !== undefined) headers["content-type"] = init.type;
+  const search = init.search ? `?${init.search}` : "";
+  return install.handlers[method](
+    new Request(`${ISSUER}/admin/api/mcp${path}${search}`, {
+      method,
+      headers,
+      ...(init.body === undefined ? {} : { body: init.body }),
+    }),
+    {
+      params: Promise.resolve({
+        params: ["mcp", ...path.split("/").filter(part => part !== "")],
+      }),
+    }
+  );
+}
+
+/** The parameters an app sends to authorize, with `changes` made. */
+export function authorizeParams(
+  changes: Record<string, string | undefined> = {}
+): string {
+  const params = new URLSearchParams();
+  const whole = {
+    response_type: "code",
+    client_id: CLIENT_ID,
+    redirect_uri: REDIRECT,
+    state: "state-1",
+    code_challenge: CHALLENGE,
+    code_challenge_method: "S256",
+    resource: RESOURCE,
+    scope: "read drafts",
+    ...changes,
+  };
+  for (const [name, value] of Object.entries(whole)) {
+    if (value !== undefined) params.set(name, value);
+  }
+  return params.toString();
+}
+
+/** Begin a request as a signed-in person; the handle the consent page opens with. */
+export async function begin(
+  install: SignInInstall,
+  changes: Record<string, string | undefined> = {},
+  credential: Credential = install.owner
+): Promise<string> {
+  const answer = await call(install, "GET", "/oauth/authorize", {
+    credential,
+    search: authorizeParams(changes),
+  });
+  expect(answer.status, await answer.clone().text()).toBe(302);
+  const to = new URL(answer.headers.get("location") ?? "", ISSUER);
+  expect(to.pathname).toBe(CONSENT_PAGE);
+  const handle = to.searchParams.get("request");
+  expect(handle).toBeTruthy();
+  return handle ?? "";
+}
+
+/** A JSON answer: its status and body. */
+export interface Answer {
+  readonly status: number;
+  readonly json: Record<string, unknown>;
+  readonly headers: Headers;
+}
+
+async function answerOf(response: Response): Promise<Answer> {
+  return {
+    status: response.status,
+    headers: response.headers,
+    json: (await response.json()) as Record<string, unknown>,
+  };
+}
+
+/** The code of a refusal. */
+export function codeOf(answer: Answer): unknown {
+  return (answer.json.error as { code?: unknown } | undefined)?.code;
+}
+
+/** What the consent page is shown for `handle`. */
+export async function look(
+  install: SignInInstall,
+  handle: string,
+  credential: Credential = install.owner
+): Promise<Answer> {
+  return answerOf(
+    await call(install, "GET", "/oauth/request", {
+      credential,
+      search: new URLSearchParams({ request: handle }).toString(),
+    })
+  );
+}
+
+/** Send the person's answer. */
+export async function decide(
+  install: SignInInstall,
+  body: Record<string, unknown>,
+  credential: Credential = install.owner
+): Promise<Answer> {
+  return answerOf(
+    await call(install, "POST", "/oauth/grant", {
+      credential,
+      type: "application/json",
+      body: JSON.stringify(body),
+    })
+  );
+}
+
+/** Look at `handle` as the page does, then allow what it shows. */
+export async function allow(
+  install: SignInInstall,
+  handle: string,
+  ceiling: Record<string, unknown> = { level: "read" }
+): Promise<Answer> {
+  const shown = await look(install, handle);
+  expect(shown.status, JSON.stringify(shown.json)).toBe(200);
+  return decide(install, {
+    request: handle,
+    decision: "allow",
+    ceiling,
+    details: shown.json.details,
+  });
+}
+
+/** The answer an app reads from the address a person is sent back to. */
+export function appAnswer(answer: Answer): Record<string, string> {
+  expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+  const to = new URL(String(answer.json.redirectTo));
+  return Object.fromEntries(to.searchParams);
+}

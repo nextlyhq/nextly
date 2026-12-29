@@ -1,7 +1,9 @@
 /**
- * The rules of sign-in that need no database: where it is served, what an
- * authorize request may say, what a person may allow, and what the site's own
- * settings leave of it.
+ * The rules of sign-in that need no database: where it is served, what
+ * an authorize request may say, what a person may
+ * allow and what the site's AI access setting leaves of it, how an answer
+ * goes back to an app, and that sign-in is served only with every part it
+ * needs.
  */
 import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
@@ -15,6 +17,7 @@ import {
   type MayConnectReader,
 } from "../sign-in/access";
 import { signInAddress } from "../sign-in/address";
+import { problemPage, returnToApp } from "../sign-in/answers";
 import {
   readAuthorizeRequest,
   REQUEST_ERRORS,
@@ -24,7 +27,13 @@ import {
   isWithinLevel,
   MAX_CEILING_COLLECTIONS,
 } from "../sign-in/ceiling";
+import {
+  completeSignInParts,
+  SHIPPED_SIGN_IN_PARTS,
+  type SignInParts,
+} from "../sign-in/parts";
 import { keptRequest } from "../sign-in/request-handle";
+import { signInRoutes } from "../sign-in/routes";
 import { levelAsked, scopeOfLevel } from "../sign-in/scopes";
 
 const RESOURCE = "https://cms.example.com/admin/api/mcp";
@@ -32,6 +41,55 @@ const ISSUER = "https://cms.example.com";
 const CLIENT_ID = "https://chat.example.net/oauth/client.json";
 const REDIRECT = "https://chat.example.net/callback";
 const CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+/** Parts that are all there; none is called here. */
+const everyPart: SignInParts = {
+  recorder: {
+    record: async () => undefined,
+    othersOf: async () => ({ earlier: [], later: false }),
+    discard: async () => undefined,
+    connectionsOf: async () => [],
+  },
+  aiAccess: async () => ({ level: "drafts", paused: false }),
+  mayConnect: async () => true,
+  consentPage: "/admin/connect",
+  fetchDocument: async () => ({ outcome: "unreachable" }),
+  storageHosts: () => [],
+  doorTakesPasses: true,
+  passKeepsCeiling: true,
+};
+
+describe("the addresses of sign-in", () => {
+  it("have no request limit of their own, which one caller could keep used up for everyone", () => {
+    const routes = signInRoutes("/mcp", {
+      parts: everyPart,
+      allowedHosts: [],
+      address: () => null,
+    });
+    expect(routes.map(route => route.path)).toContain("/mcp/oauth/authorize");
+    for (const route of routes) {
+      expect(route.rateLimit, route.path).toBeUndefined();
+    }
+  });
+});
+
+describe("the switch", () => {
+  it("is on with every part", () => {
+    expect(completeSignInParts(everyPart)).toBe(everyPart);
+  });
+
+  it.each(Object.keys(everyPart) as (keyof SignInParts)[])(
+    "is off without %s",
+    part => {
+      const { [part]: _missing, ...rest } = everyPart;
+      expect(completeSignInParts(rest)).toBeNull();
+    }
+  );
+
+  it("is off in what ships", () => {
+    expect(completeSignInParts(SHIPPED_SIGN_IN_PARTS)).toBeNull();
+  });
+});
 
 describe("where sign-in is served", () => {
   it("reads the issuer and the door's path from the audience core made", () => {
@@ -349,5 +407,63 @@ describe("what a person allows", () => {
     expect(isWithinLevel("read", "read")).toBe(true);
     expect(isWithinLevel("draft", "draft")).toBe(true);
     expect(isWithinLevel("draft", "read")).toBe(false);
+  });
+});
+
+describe("an answer to an app", () => {
+  it("carries the code, the state and the issuer", () => {
+    const to = returnToApp(
+      { redirectUri: REDIRECT, state: "a+b/c=&d" },
+      { code: "the-code" },
+      ISSUER
+    );
+    const url = new URL(to);
+    expect(to.startsWith(`${REDIRECT}?`)).toBe(true);
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      code: "the-code",
+      state: "a+b/c=&d",
+      iss: ISSUER,
+    });
+  });
+
+  it("carries the issuer with an error too, and no state when none was sent", () => {
+    const to = returnToApp(
+      { redirectUri: REDIRECT, state: null },
+      { error: "access_denied" },
+      ISSUER
+    );
+    expect(Object.fromEntries(new URL(to).searchParams)).toEqual({
+      error: "access_denied",
+      iss: ISSUER,
+    });
+  });
+
+  it("keeps the return address as written, its own query included", () => {
+    const own = "http://127.0.0.1:33418/cb?from=a%20b";
+    const to = returnToApp(
+      { redirectUri: own, state: null },
+      { code: "x" },
+      ISSUER
+    );
+    expect(to.startsWith(`${own}&code=x`)).toBe(true);
+  });
+});
+
+describe("the page for a request that can't go on", () => {
+  it("shows its message as text, runs nothing, and is neither kept nor framed", async () => {
+    const page = problemPage(400, `<script>"x"</script> & more`);
+    const html = await page.text();
+    expect(html).toContain(
+      "&lt;script&gt;&quot;x&quot;&lt;/script&gt; &amp; more"
+    );
+    expect(html).not.toContain("<script>");
+    expect(page.headers.get("content-security-policy")).toContain(
+      "default-src 'none'"
+    );
+    expect(page.headers.get("content-security-policy")).toContain(
+      "frame-ancestors 'none'"
+    );
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(page.headers.get("referrer-policy")).toBe("no-referrer");
   });
 });

@@ -178,7 +178,11 @@ describe.each(getConfiguredTestDialects())(
           [
             'import { defineConfig } from "nextly/config";',
             `import { buildMcpPlugin } from ${JSON.stringify(join(packageRoot, "src/plugin.ts"))};`,
-            "export default defineConfig({ plugins: [buildMcpPlugin({ enabled: true }, true)] });",
+            `import { EVERY_PART } from ${JSON.stringify(join(packageRoot, "src/__tests__/oauth/every-part.ts"))};`,
+            "export default defineConfig({",
+            '  auth: { aiAppPassPlugins: ["@nextlyhq/plugin-mcp"] },',
+            "  plugins: [buildMcpPlugin({ enabled: true }, EVERY_PART)],",
+            "});",
             "",
           ].join("\n")
         );

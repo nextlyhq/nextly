@@ -1,0 +1,120 @@
+/**
+ * What signing an AI app in needs beyond this folder, and the one switch that
+ * follows from it: sign-in is served only when every part is there.
+ *
+ * With a part missing, nothing of sign-in exists: no route, no metadata
+ * naming an authorization server, no capability asked of the site. An app
+ * that looks finds what it would find on a site without the plugin, never a
+ * sign-in that starts and can't finish.
+ *
+ * {@link SHIPPED_SIGN_IN_PARTS} is what this version brings. Each part is
+ * added there by the change that brings it. No plugin option sets one, so a
+ * site can neither turn sign-in on early nor point a part at anything looser.
+ *
+ * @module oauth/sign-in/parts
+ */
+import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+
+import type { ClientDocumentFetcher } from "../document-fetch";
+
+import type { AiAccessReader, MayConnectReader } from "./access";
+import type { AccessCeiling } from "./ceiling";
+
+/** A connection a person just allowed, as it is recorded. */
+export interface NewConnection {
+  /** The id core knows the connection's pass by. */
+  readonly connectionId: string;
+  /** The person it acts for. */
+  readonly userId: string;
+  readonly app: {
+    /** The app's row in `mcp__apps`. */
+    readonly id: string;
+    readonly clientId: string;
+    /** As the app gave it: not verified. */
+    readonly name: string;
+    /** Who published its details, or null for an app added by hand. */
+    readonly host: string | null;
+    /**
+     * The hash of the details the person was shown and agreed to
+     * (`KnownApp.detailsHash`); a later sign-in compares the app's own to it.
+     */
+    readonly detailsHash: string | null;
+  };
+  /** What the person allowed: fixed from here on. */
+  readonly ceiling: AccessCeiling;
+  /** The door the connection is for, as its tokens name it. */
+  readonly resource: string;
+}
+
+/** Keeps the record of connections. */
+export interface ConnectionRecorder {
+  /**
+   * Record a connection, before its pass is made, so no pass ever stands
+   * without a record.
+   */
+  record(ctx: PluginRouteContext, connection: NewConnection): Promise<void>;
+  /**
+   * The same person's other connections to the same app that still stand, by
+   * the one order all of them were recorded in, whoever asks: the ids of those
+   * recorded before `connectionId`, and whether any was recorded after it.
+   */
+  othersOf(
+    ctx: PluginRouteContext,
+    connectionId: string
+  ): Promise<{ readonly earlier: readonly string[]; readonly later: boolean }>;
+  /** Take back the record of a connection that was not made after all. */
+  discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
+  /** The ids of an app's connections that still stand, whoever's they are. */
+  connectionsOf(
+    ctx: PluginRouteContext,
+    appId: string
+  ): Promise<readonly string[]>;
+}
+
+/** Everything sign-in is served with. */
+export interface SignInParts {
+  readonly recorder: ConnectionRecorder;
+  /** Asks core for the site's AI access setting, on every request. */
+  readonly aiAccess: AiAccessReader;
+  /** Asks core whether the person asking may connect an app, every time. */
+  readonly mayConnect: MayConnectReader;
+  /**
+   * The consent page's path on this site, inside the admin. It is opened with
+   * the request it is to answer in `request`.
+   */
+  readonly consentPage: string;
+  /** Fetches an app's published details, refusing private addresses. */
+  readonly fetchDocument: ClientDocumentFetcher;
+  /** The hostnames the site's media is served from, beside its own. */
+  readonly storageHosts: (ctx: PluginContext) => readonly string[];
+  /** The MCP endpoint accepts the tokens sign-in issues. */
+  readonly doorTakesPasses: true;
+  /** Core keeps the ceiling with a pass, and holds every call to it. */
+  readonly passKeepsCeiling: true;
+}
+
+/** Every part's name; keyed so a new part must be added here. */
+const PART_NAMES: Readonly<Record<keyof SignInParts, true>> = {
+  recorder: true,
+  aiAccess: true,
+  mayConnect: true,
+  consentPage: true,
+  fetchDocument: true,
+  storageHosts: true,
+  doorTakesPasses: true,
+  passKeepsCeiling: true,
+};
+
+/** The parts this version of the plugin brings. */
+export const SHIPPED_SIGN_IN_PARTS: Partial<SignInParts> = {};
+
+/** `parts` when every one is there, or null: sign-in is then not served. */
+export function completeSignInParts(
+  parts: Partial<SignInParts>
+): SignInParts | null {
+  const isComplete = (some: Partial<SignInParts>): some is SignInParts =>
+    (Object.keys(PART_NAMES) as (keyof SignInParts)[]).every(
+      name => some[name] !== undefined
+    );
+  return isComplete(parts) ? parts : null;
+}
