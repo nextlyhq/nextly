@@ -14,8 +14,8 @@ approves, publishes or changes content. A person reviews what an agent submits.
 The endpoint serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 `list_waiting_for_review` and `submit_for_review`. It offers no resources and no prompts.
 
-A coding tool on your own machine gets two others through `nextly mcp`, `find_entries` and
-`get_entry`, which read content as you: see [`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
+A coding tool on your own machine gets three others through `nextly mcp`, `find_entries`,
+`get_entry` and `describe_collection`, which read content as you: see [`nextly mcp`](https://nextlyhq.com/docs/cli/mcp).
 
 ## Install
 

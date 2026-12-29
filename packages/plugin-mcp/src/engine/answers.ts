@@ -152,6 +152,11 @@ export interface AnswerContext {
    * background. Written by the adapter, never from the data.
    */
   readonly lead?: readonly string[];
+  /**
+   * Leave the values out of the Markdown and give the data block alone,
+   * written closely: for an answer too long to hold both.
+   */
+  readonly dataAlone?: boolean;
 }
 
 /** `text` on one line, with the characters Markdown would read as markup escaped. */
@@ -467,8 +472,11 @@ export function answerText(data: unknown, context: AnswerContext): string {
     );
   }
   if (context.lead) lines.push(...context.lead, "");
+  const alone = context.dataAlone === true;
   lines.push(
-    ...bodyLines(data, context.adminOrigin, context.paged === true),
+    ...(alone
+      ? ["This answer is long, so it is given as data alone."]
+      : bodyLines(data, context.adminOrigin, context.paged === true)),
     ...pageLines(data, context.paged === true)
   );
   if (context.format === "concise") {
@@ -477,7 +485,8 @@ export function answerText(data: unknown, context: AnswerContext): string {
       'This is the concise answer; ask for `format: "detailed"` for every field.'
     );
   }
-  const json = JSON.stringify(data, null, 2) ?? "null";
+  const json =
+    (alone ? JSON.stringify(data) : JSON.stringify(data, null, 2)) ?? "null";
   const fence = fenceFor(json);
   lines.push("", DATA_LABEL, "", `${fence}json`, json, fence);
   return lines.join("\n");

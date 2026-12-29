@@ -469,7 +469,10 @@ async function inFormat(
   format: AnswerFormat,
   chosen: boolean
 ): Promise<{ readonly data: unknown; readonly format: AnswerFormat }> {
-  if (format !== "concise") return { data: result, format };
+  // An answer its row keeps whole is the detailed one, whatever was asked.
+  if (format !== "concise" || tool.row.whole === true) {
+    return { data: result, format: "detailed" };
+  }
   const { pageStatedIn } = tool.row;
   const cut = conciseCut(result, tool.outputSchema, chosen);
   // What the row leaves out of the answer is still part of the operation's
@@ -554,10 +557,16 @@ function answerContext(
     paged: tool.paged,
     ...(adminOrigin === undefined ? {} : { adminOrigin }),
     ...(renamed ? { renamed } : {}),
-    ...(tool.operation.content === undefined
-      ? {}
-      : { lead: [VALUES_ARE_DATA_LINE] }),
+    ...leadOf(tool),
   };
+}
+
+/** What `tool`'s answer says of the texts in it before any of them. */
+function leadOf(tool: ServedTool): Pick<AnswerContext, "lead"> {
+  const says =
+    tool.row.says ??
+    (tool.operation.content === undefined ? undefined : VALUES_ARE_DATA_LINE);
+  return says === undefined ? {} : { lead: [says] };
 }
 
 /**
@@ -610,10 +619,13 @@ function waysToAskForLess(tool: ServedTool): string {
     ...(Object.hasOwn(takes, "fields")
       ? ["name fewer fields with `fields`"]
       : []),
+    ...(Object.hasOwn(takes, "field")
+      ? ["ask for one field with `field`"]
+      : []),
     ...(tool.paged ? [`set a smaller \`${LIMIT_KEY}\``, "add a filter"] : []),
   ];
-  // The concise answer of one open record is the whole of it.
-  if (!isOpenRecord(tool.outputSchema)) {
+  // An answer that is never cut has no concise one to ask for.
+  if (tool.row.whole !== true && !isOpenRecord(tool.outputSchema)) {
     ways.push('use `format: "concise"`');
   }
   return ways.length > 1
@@ -1035,11 +1047,22 @@ export function toolSetWithTable<Caller>(
       outcome.page,
       prepared
     );
-    const text = answerText(
-      data,
-      answerContext(tool, format, binding.adminOrigin, resolved)
+    const context = answerContext(tool, format, binding.adminOrigin, resolved);
+    const text = answerText(data, context);
+    return sentAnswer(
+      server,
+      tool,
+      {
+        // Written out and as data, the same values stand in it twice: one too
+        // long for that is sent as data alone, so that it is sent at all.
+        text:
+          text.length > MAX_ANSWER_CHARACTERS
+            ? answerText(data, { ...context, dataAlone: true })
+            : text,
+        data,
+      },
+      refuse
     );
-    return sentAnswer(server, tool, { text, data }, refuse);
   }
 
   /**

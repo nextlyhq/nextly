@@ -55,10 +55,10 @@ const FORMAT_PROPERTY: JsonSchema = {
     "How much the answer carries: `concise` (the default) gives the fields that identify each item; `detailed` gives every field.",
 };
 
-/** `format` on a tool whose whole result is one open record, which is never cut. */
+/** `format` on a tool whose answer is never cut: one open record, or one its row keeps whole. */
 const WHOLE_FORMAT_PROPERTY: JsonSchema = {
   ...FORMAT_PROPERTY,
-  description: "Both formats give every field here.",
+  description: "Both formats give the whole answer here.",
 };
 
 const LIMIT_PROPERTY: JsonSchema = {
@@ -169,7 +169,7 @@ export function isOpenRecord(schema: JsonSchema): boolean {
 /** What a tool's row takes away from what its operation takes and answers. */
 export type ToolShape = Pick<
   ToolTableRow,
-  "leftOut" | "fixed" | "pageStatedIn"
+  "leftOut" | "fixed" | "pageStatedIn" | "whole"
 >;
 
 /** The names of the operation's inputs the tool doesn't take. */
@@ -871,7 +871,9 @@ export function toolSchemas(
       input,
       properties,
       paged,
-      !paged && isOpenRecord(output) ? WHOLE_FORMAT_PROPERTY : FORMAT_PROPERTY
+      shape.whole === true || (!paged && isOpenRecord(output))
+        ? WHOLE_FORMAT_PROPERTY
+        : FORMAT_PROPERTY
     ),
     output: toolOutputSchema(output, paged),
     paged,

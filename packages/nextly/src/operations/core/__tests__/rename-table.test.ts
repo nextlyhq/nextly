@@ -71,7 +71,7 @@ const RENAME_TABLE: readonly {
   })),
   { today: "upgrade", becomes: "upgrade", operation: "upgrade" },
   // New with the list, with no older name to answer to.
-  ...["list", "get"].map(verb => ({
+  ...["list", "get", "describe"].map(verb => ({
     today: `content ${verb}`,
     becomes: `content ${verb}`,
     operation: `content.${verb}`,

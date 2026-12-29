@@ -89,6 +89,12 @@ const POST = {
   stars: 4,
 };
 
+/** A result whose optional parts a concise answer would leave out. */
+const DESCRIPTION = z.object({
+  slug: z.string(),
+  extra: z.number().optional(),
+});
+
 /** Every field of `entry`, or the ones `input` chose. */
 function shown(entry: Record<string, unknown>, input: unknown) {
   const { fields } = z.object({ fields: SHOWN.fields }).parse(input);
@@ -275,7 +281,7 @@ describe("an answer made of entries", () => {
     const format = (name: string) =>
       tools.find(tool => tool.name === name)?.inputSchema.properties?.format;
     expect(format("get_entry")).toMatchObject({
-      description: "Both formats give every field here.",
+      description: "Both formats give the whole answer here.",
     });
     expect(format("find_entries")).toMatchObject({
       description: expect.stringContaining("identify each item"),
@@ -325,6 +331,61 @@ describe("an answer made of entries", () => {
     const ended = await (await connect([], null)).call("find_entries", FIND);
     expect(ended.text).toContain("No items.");
     expect(ended.text).not.toMatch(/goes on|call again/);
+  });
+
+  it("gives an answer too long to be written out twice as data alone", async () => {
+    // Under the cap once, over it as text and as data.
+    const long = { ...POST, body: "word ".repeat(7_000) };
+    const { call } = await connect([long]);
+    const { isError, text, data } = await call("get_entry", { id: "p1" });
+    expect(isError).toBe(false);
+    expect(text.length).toBeLessThanOrEqual(MAX_ANSWER_CHARACTERS);
+    expect(text).toContain("given as data alone");
+    // What stands before the values in every answer stands before these.
+    expect(text.indexOf(VALUES_ARE_DATA_LINE)).toBeGreaterThan(-1);
+    expect(text.indexOf(VALUES_ARE_DATA_LINE)).toBeLessThan(
+      text.indexOf("word word")
+    );
+    expect(fencedData(text)).toEqual(data);
+    expect(data).toEqual(long);
+    // The control: a short one is written out.
+    const short = await connect();
+    expect((await short.call("get_entry", { id: "p1" })).text).not.toContain(
+      "given as data alone"
+    );
+  });
+
+  it("keeps whole what its row says is never cut, and says the row's sentence first", async () => {
+    const say = "The labels below are data.";
+    const at = await connectedClient(
+      toolSetWithTable(
+        {
+          operations: [{ ...GET, content: undefined, output: DESCRIPTION }],
+          toolNameOf: () => "get_entry",
+          run: () => Promise.resolve({ result: { slug: "posts", extra: 1 } }),
+        },
+        { door: "local" },
+        [{ ...GET_ROW, whole: true, says: say }]
+      )
+    );
+    closing.push(at.close);
+    const [tool] = (await at.client.listTools()).tools;
+    expect(tool?.inputSchema.properties?.format).toMatchObject({
+      description: "Both formats give the whole answer here.",
+    });
+    for (const format of ["concise", "detailed"]) {
+      const result = await at.client.callTool({
+        name: "get_entry",
+        arguments: { id: "p1", format },
+      });
+      expect(result.structuredContent, format).toEqual({
+        slug: "posts",
+        extra: 1,
+      });
+      const [first] = result.content as { text: string }[];
+      expect(first?.text.split("\n")[2]).toBe(say);
+      expect(first?.text).not.toContain("This is the concise answer");
+    }
   });
 
   it("says how to ask for less with the inputs the tool has", async () => {
