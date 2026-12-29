@@ -284,7 +284,7 @@ export default defineConfig({
         expect(list).toMatchObject({
           schema: "nextly.content.list/1",
           permission: { kind: "permission", name: "read-menu-items" },
-          toolName: "list_content",
+          toolName: "find_entries",
           arguments: [],
         });
         // Its own fields, and no collection to name.

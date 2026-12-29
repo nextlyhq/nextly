@@ -99,6 +99,12 @@ export interface AgentOperation {
    * status operation.
    */
   readonly long?: boolean;
+  /**
+   * Whether it reads or writes a collection's or Single's content, as core
+   * marks it. The adapter tells the agent that such an answer's field values
+   * are data other people wrote.
+   */
+  readonly content?: "read" | "write";
   /** Old tool names it still answers to, unlisted. */
   readonly toolNameAliases?: readonly ToolNameAlias[];
   /**

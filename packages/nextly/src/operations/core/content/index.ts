@@ -4,8 +4,10 @@
  * made from these two (`./views`).
  *
  * Each needs the read permission on what it names, decided at the run path's access step before
- * anything is read, and reads as the person. What they do is loaded when one runs (`./read`); this
- * module loads with the command line, so it imports only what declaring them takes.
+ * anything is read, and reads as the person. Both are marked for agents: the MCP adapter serves
+ * them as the tools `find_entries` and `get_entry`. What they do is loaded when one runs
+ * (`./read`); this module loads with the command line, so it imports only what declaring them
+ * takes.
  *
  * @module operations/core/content
  * @experimental
@@ -50,7 +52,8 @@ const contentListOperation = defineOperation({
   // Its answer is what people wrote, so a coding tool asks before it runs this.
   showsSiteData: true,
   effects: READS,
-  doors: ["local", "site"],
+  doors: ["local", "site", "chat"],
+  chatExposed: true,
   permission: READ_NAMED,
   dryRun: false,
   long: false,
@@ -73,6 +76,7 @@ const contentListOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  toolName: "find_entries",
   run: async (context, input) => {
     const { listContent } = await import("./read");
     return listContent(context, input);
@@ -105,7 +109,8 @@ const contentGetOperation = defineOperation({
   // Its answer is what people wrote, so a coding tool asks before it runs this.
   showsSiteData: true,
   effects: READS,
-  doors: ["local", "site"],
+  doors: ["local", "site", "chat"],
+  chatExposed: true,
   permission: READ_NAMED,
   dryRun: false,
   long: false,
@@ -123,6 +128,7 @@ const contentGetOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
+  toolName: "get_entry",
   run: async (context, input) => {
     const { getContent } = await import("./read");
     return getContent(context, input);

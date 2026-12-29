@@ -71,10 +71,53 @@ While the site's AI access is Off, the command says so, naming the site, starts 
 
 The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated list that are marked for agents and run on its door, built by the same adapter as the AI-app door's, so a tool both doors serve is described the same way on each. On this machine it also serves the writes the local rules allow and the AI-app door holds back for the approval page.
 
-In this release the curated list names no operation of core's yet, so the server starts, speaks the protocol and lists no tools; tools arrive in later releases, each named in the release notes. Two limits hold as they arrive:
+Only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools, and neither is a repair or anything else that runs without checking what the person may do. An operation marked for agents that the curated list does not name is passed over.
 
-- only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools;
-- an operation marked for agents that the curated list does not name is passed over, never served.
+Two tools read your content. Both only read, and both are experimental.
+
+| Tool           | What it does                                                         | Runs                  |
+| -------------- | -------------------------------------------------------------------- | --------------------- |
+| `find_entries` | Finds the entries of one collection, newest first, a page at a time. | `nextly content list` |
+| `get_entry`    | Gets one entry by its ID, or a Single by its slug.                   | `nextly content get`  |
+
+### `find_entries`
+
+```json
+{
+  "collection": "posts",
+  "where": "{\"title\":{\"contains\":\"menu\"}}",
+  "fields": ["id", "title", "publishedAt"]
+}
+```
+
+- **`collection`:** the collection's slug, the one input it requires.
+- **`where`:** a filter as JSON text, as the [REST API](/docs/api-reference/rest-api) takes it. **`sort`** orders by a field, or several with commas between; `-` before one sorts it descending.
+- **`fields`:** the fields to return, exactly those. Without it each entry comes with what identifies it (its ID, title, name, slug and status), or with every field where `format` is `detailed`.
+- **`status`:** `published` unless you ask for `draft` or `all`. **`locale`** gives one language.
+- **`limit`** and **`after`:** 20 entries a page unless given, at most 100. While the answer's `page.next` is set there are more, even after a page with none: send it back as `after`, with the same other inputs.
+
+### `get_entry`
+
+`{ "collection": "posts", "id": "…" }` gets an entry and `{ "single": "site-settings" }` a Single, with every field; `fields`, `status` and `locale` work as above. An entry that doesn't exist and one the person may not read are answered alike.
+
+Both give rich text as Markdown and links to other entries as their IDs.
+
+### What the tools can see
+
+What the person they act for sees in a terminal, and no more:
+
+- **On this machine** that is the project's local owner, the person `nextly whoami` names, with that person's permissions and under the read rules of your collections and fields. A super-admin passes a collection's own rules here as everywhere, so a tool acting for one reads every entry of an open collection. Hidden fields and passwords are left out for everyone, a field a rule withholds from the person is left out, and a collection [closed to super-admins](/docs/permissions#collections-closed-to-super-admin-experimental) is refused to them. Drafts are read where the call asks for them.
+- **On a saved site** it is the person whose sign-in the agent pass was made from, under the site's AI access level: Read only, Drafts and Full each allow these reads, and Off allows nothing, from the next call on.
+
+A coding tool sends what it reads to its model's provider. Choose a local owner who may read only what you want it to see.
+
+### Text other people wrote
+
+An entry's text can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
+
+### Limits
+
+An answer holds at most 50,000 characters: a longer one is refused, saying how to ask for less. A call takes at most 55 seconds, then is answered with `TOOL_TIMED_OUT`; when the coding tool cancels a call, the server stops waiting at once and sends no answer.
 
 ## Standard output
 
