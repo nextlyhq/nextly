@@ -336,7 +336,7 @@
       "samples": 8,
       "compiled": 4
     },
-    "docs/plugins/mcp.mdx": {
+    "docs/plugins/mcp/index.mdx": {
       "samples": 3,
       "compiled": 3
     },
@@ -767,7 +767,7 @@
     "docs/plugins/declaration.mdx": {
       "reader-file @e105f98ea4fa error TS2307: Cannot find module './index' or its corresponding type declarations.": 1
     },
-    "docs/plugins/mcp.mdx": {
+    "docs/plugins/mcp/index.mdx": {
       "reader-file @63a893cc0fd4 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1,
       "reader-file @407f396022d4 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
     },
