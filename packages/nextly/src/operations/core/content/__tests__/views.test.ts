@@ -13,7 +13,6 @@ import { addOperationCommands } from "../../../../cli/render/build";
 import {
   defineCollection,
   defineSingle,
-  group,
   password,
   text,
 } from "../../../../config";
@@ -63,8 +62,12 @@ const ENTITIES = contentEntities({
         text({ name: "salary", access: { read: () => false } }),
         password({ name: "pin" }),
         // Hidden with all that is in it, which none of its own fields says.
-        group({ admin: { hidden: true }, fields: [text({ name: "attic" })] }),
-        group({ fields: [text({ name: "porch" })] }),
+        {
+          type: "group",
+          admin: { hidden: true },
+          fields: [text({ name: "attic" })],
+        },
+        { type: "group", fields: [text({ name: "porch" })] },
       ],
     }),
     defineCollection({ slug: "menu-items", fields: [text({ name: "title" })] }),
