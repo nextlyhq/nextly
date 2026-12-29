@@ -882,6 +882,11 @@ export { listPageNumber, listPageOf } from "./runtime/routing/slug-param";
 // @experimental
 export { nextlyTags } from "./runtime/cache/nextly-tags";
 
+// The entries a page links to, as a visitor reads them: what a page-metadata
+// provider is handed as `input.related`, for a screen that previews the page.
+// @experimental
+export { readRelatedEntries } from "./runtime/seo/related-entries";
+
 // One entry's own tag, without its collection's: what a write to that entry
 // expires, for a read that names one record by its id and should refresh
 // when that record changes, not when any of its siblings do.

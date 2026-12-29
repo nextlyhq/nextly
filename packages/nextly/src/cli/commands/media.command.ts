@@ -70,6 +70,11 @@ export function createMediaCommand(): Command {
         .description(
           "Rebuild the record of where each media item is used, from the stored content"
         )
+        .option(
+          "--accept-removed",
+          "Go on where the database holds a collection or Single with a json field, or media used in a language, that the deployed code has removed",
+          false
+        )
     ).action(
       lazyAction(async () => (await import("./media")).mediaReindexUsageAction)
     ),

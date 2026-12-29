@@ -8,15 +8,19 @@ process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
   "test-secret-must-be-at-least-32-characters-long!!";
 
-import type { PluginContext, PluginDefinition } from "@nextlyhq/plugin-sdk";
+import {
+  getCachedNextly,
+  type PluginContext,
+  type PluginDefinition,
+} from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
   getConfiguredTestDialects,
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { defineCollection, richText, text } from "nextly";
-import { afterEach, describe, expect, it } from "vitest";
+import { defineCollection, relationship, richText, text } from "nextly";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { statementsOf } from "../../__tests__/count-statements";
 import { seoPlugin } from "../../plugin";
@@ -234,6 +238,144 @@ describe.each(getConfiguredTestDialects())(
       );
       await checkSite(ctx, CHECKS);
       expect(await keptRows(ctx)).toEqual(own);
+    }, 120_000);
+
+    it("reads each author once, however many posts share them, and anew in each check", async () => {
+      const seen: { ctx?: PluginContext } = {};
+      const plugin = seoPlugin({ collections: ["posts"] });
+      const t = (current = await createTestNextly({
+        dialect,
+        // The Public role a visitor is judged by.
+        seedPublic: true,
+        plugins: [
+          {
+            ...plugin,
+            init(ctx) {
+              seen.ctx = ctx;
+              return plugin.init?.(ctx);
+            },
+          },
+        ],
+        collections: [
+          defineCollection({
+            slug: "people",
+            status: true,
+            access: { read: () => true },
+            fields: [text({ name: "title" })],
+          }),
+          defineCollection({
+            slug: "posts",
+            status: true,
+            access: { read: () => true },
+            fields: [
+              text({ name: "title" }),
+              text({ name: "slug" }),
+              // Ruled, so whether visitors may read it is asked of each post.
+              relationship({
+                name: "author",
+                relationTo: "people",
+                access: { read: () => true },
+              }),
+            ],
+            publicAddress: "/blog/{slug}",
+          }),
+        ],
+      }));
+      const ctx = seen.ctx!;
+      const checks: ProblemChecks = {
+        ...CHECKS,
+        readers: {
+          ...CHECKS.readers,
+          readStructuredDataRules: structuredDataFromSettings(
+            rulesFromOptions("https://example.com", {
+              brand: { name: "Acme" },
+              types: { posts: { type: "blogPosting" } },
+            })
+          ),
+        },
+      };
+      const authors: string[] = [];
+      for (const status of ["published", "published", "draft"]) {
+        const { item } = await t.nextly.create({
+          collection: "people",
+          data: { title: `A ${status} author`, status },
+        });
+        authors.push(String(item.id));
+      }
+      const [first = "", , draft = ""] = authors;
+      for (let at = 0; at < 12; at++) {
+        const { item } = await t.nextly.create({
+          collection: "posts",
+          data: {
+            title: `Post ${at}`,
+            slug: `post-${at}`,
+            author: authors[at % 3],
+            status: "published",
+          },
+        });
+        await checkedInTurn("posts", String(item.id));
+      }
+      // The instance core reads through.
+      const nextly = await getCachedNextly();
+      const readAsBefore = nextly.find.bind(nextly);
+      const find = vi.spyOn(nextly, "find");
+      const findByID = vi.spyOn(nextly, "findByID");
+      /** How many posts a full check finds unsigned, and its reads of people. */
+      const checked = async () => {
+        find.mockClear();
+        findByID.mockClear();
+        await checkSite(ctx, checks);
+        const unsigned = (await readPages(ctx)).filter(row =>
+          row.problems.some(problem => problem.what === "Missing: author.")
+        );
+        const reads = find.mock.calls.filter(
+          ([args]) => args.collection === "people"
+        );
+        // Each post read again for its field rules, once.
+        const judged = findByID.mock.calls.filter(
+          ([args]) => args.enforceFieldAccess === true
+        ).length;
+        return {
+          unsigned: unsigned.length,
+          reads: reads.length,
+          judged,
+          calls: reads,
+        };
+      };
+
+      // Twelve posts, three authors: one read each, a visitor's.
+      const once = await checked();
+      expect(once).toMatchObject({ unsigned: 4, reads: 3, judged: 12 });
+      for (const [args] of once.calls) {
+        expect(args).toMatchObject({
+          overrideAccess: false,
+          status: "published",
+        });
+      }
+
+      // The next check remembers nothing: it finds the author now published.
+      await t.nextly.update({
+        collection: "people",
+        id: draft,
+        data: { status: "published", _overwrite: true },
+      });
+      expect(await checked()).toMatchObject({ unsigned: 0, reads: 3 });
+
+      // A read that fails costs the page it was made for, not every post by
+      // that author: the next one asks again.
+      let failed = false;
+      find.mockImplementation(args => {
+        if (
+          !failed &&
+          args.collection === "people" &&
+          JSON.stringify(args.where).includes(first)
+        ) {
+          failed = true;
+          return Promise.reject(new Error("a fault"));
+        }
+        return readAsBefore(args);
+      });
+      expect(await checked()).toMatchObject({ unsigned: 1, reads: 4 });
     }, 120_000);
 
     it("writes a page's row again where it was removed after it was read", async () => {

@@ -462,6 +462,15 @@ export interface RegisterServicesOptions {
    */
   forPluginHooks?: boolean;
   /**
+   * `false` starts no plugin: their entities and fields are the configuration's
+   * as ever, and no `init` runs. For a command that reads the site's content
+   * and calls nothing of a plugin's, so it needs nothing a plugin opens at its
+   * start, such as a key sealed under the site's secret.
+   *
+   * @experimental
+   */
+  startPlugins?: boolean;
+  /**
    * Whether the plugins' `onReady` waits for the development start's schema
    * apply (`runBootTimeApplyIfDev`), which the caller runs right after this
    * returns. A start passes `bootApplyEnabled()`: in development the apply

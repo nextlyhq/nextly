@@ -754,7 +754,7 @@ describe("draft/published split — promote on publish (integration)", () => {
     expect(await workingDraftCount(id)).toBe(0);
   });
 
-  it("folds the draft into the live row as a draft on unpublish, clearing the sidecar", async () => {
+  it("leaves the draft waiting on unpublish, and moves the row's status alone", async () => {
     const entries = await boot();
     const ctx = { collectionName: COLLECTION, overrideAccess: true };
 
@@ -771,17 +771,27 @@ describe("draft/published split — promote on publish (integration)", () => {
       { title: "draft-t", _overwrite: true }
     );
 
-    // Unpublish names status:draft, so the accumulated draft content lands on
-    // the live row and the row itself is retracted to draft.
+    // Unpublish names status:draft alone: the row is retracted to draft with
+    // what was live, and the accumulated draft content goes on waiting.
     await entries.updateEntry(
       { ...ctx, entryId: id },
       { status: "draft", _overwrite: true }
     );
 
     const [after] = await handle!.adapter.select<LiveRow>(TABLE);
-    expect(after.title).toBe("draft-t");
+    expect(after.title).toBe("live-t");
     expect(after.body).toBe("live-b");
     expect(after.status).toBe("draft");
+    expect(await workingDraftCount(id)).toBe(1);
+
+    // The next publish puts it live.
+    await entries.updateEntry(
+      { ...ctx, entryId: id },
+      { status: "published", _overwrite: true }
+    );
+    const [published] = await handle!.adapter.select<LiveRow>(TABLE);
+    expect(published.title).toBe("draft-t");
+    expect(published.status).toBe("published");
     expect(await workingDraftCount(id)).toBe(0);
   });
 

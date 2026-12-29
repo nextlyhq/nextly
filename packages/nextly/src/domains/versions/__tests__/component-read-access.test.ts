@@ -9,10 +9,11 @@ import {
   clearFieldFunctions,
   registerFieldFunctions,
 } from "../../../shared/lib/field-level-registry";
+import { heldOverlayOf } from "../../i18n/held-text";
 import {
-  heldOverlayOf,
   splitSharedStructure,
   type SharedStructureShape,
+  UNPLACED,
 } from "../../i18n/shared-structure";
 import {
   forEachFieldGroupInstance,
@@ -22,6 +23,7 @@ import {
   applyComponentReadAccess,
   fieldsCarryingReadRules,
   nestedWithheldPaths,
+  withholdUnplaced,
 } from "../component-read-access";
 import { computeVersionDiff } from "../diff/compute-diff";
 
@@ -791,5 +793,191 @@ describe("a container that reaches itself", () => {
     expect(
       fieldsCarryingReadRules("collection", shape, components, "posts")
     ).toEqual(["banner"]);
+  });
+});
+
+describe("applyComponentReadAccess over a language's held text", () => {
+  const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const plain = [
+    { name: "words", type: "text" },
+    { name: "note", type: "text" },
+    { name: "meta", type: "group", fields: [{ name: "note", type: "text" }] },
+  ];
+  const zone = fields({
+    name: "items",
+    type: "component",
+    components: ["plain", "card"],
+    repeatable: true,
+  });
+  const known = new Map([
+    ["plain", plain as unknown as FieldConfig[]],
+    ["card", plain as unknown as FieldConfig[]],
+  ]);
+  const read = async (entry: Record<string, unknown>) => {
+    await applyComponentReadAccess(entry, zone, known, caller);
+    return entry;
+  };
+
+  it("asks the rules of a field group the field doesn't offer where the text names none", async () => {
+    registerFieldFunctions("fieldGroup", "quote", [
+      { name: "note", type: "text", access: denied },
+    ]);
+    expect(
+      await read({
+        items: { [X]: { words: "w", note: "n", meta: { note: "n" } } },
+      })
+    ).toEqual({ items: { [X]: { words: "w", meta: {} } } });
+    clearFieldFunctions();
+    registerFieldFunctions("fieldGroup", "quote", [
+      { name: "note", type: "text", access: { read: () => true } },
+    ]);
+    const whole = { items: { [X]: { words: "w", note: "n" } } };
+    expect(await read(structuredClone(whole))).toEqual(whole);
+  });
+
+  it("judges text as naming no field group whichever it names, and leaves the name", async () => {
+    registerFieldFunctions("fieldGroup", "card", [
+      { name: "note", type: "text", access: denied },
+    ]);
+    for (const type of ["plain", "card", "gone"]) {
+      const named = (values: Record<string, unknown>) => ({
+        items: { [X]: { _componentType: type, words: "w", ...values } },
+      });
+      expect(await read(named({ note: "n", undeclared: "u" })), type).toEqual(
+        named({})
+      );
+    }
+  });
+
+  // Kept without its row, whose values only a rule given them can read. The rules are of a field
+  // group the field doesn't offer; those it offers leave the name open.
+  describe("kept by its row's id", () => {
+    type Rule = (asked: {
+      id?: unknown;
+      data?: Record<string, unknown>;
+      user?: { id?: unknown };
+    }) => boolean | Promise<boolean>;
+    const shownBy = async (note: Rule) => {
+      registerFieldFunctions("fieldGroup", "quote", [
+        { name: "note", type: "text", access: { read: note } },
+      ]);
+      const entry = {
+        items: { [X]: { note: "n", id: "a value", words: "old" } },
+      };
+      await read(entry);
+      return "note" in entry.items[X];
+    };
+
+    it.each<[string, Rule]>([
+      ["a value", ({ data }) => data?.rank !== 7],
+      ["a value the text holds", ({ data }) => data?.words === "old"],
+      ["whether one is there", ({ data }) => !("rank" in data!)],
+      ["its keys", ({ data }) => Object.keys(data!).length < 9],
+      ["a copy", ({ data }) => ({ ...data }).rank === undefined],
+      [
+        "a descriptor",
+        ({ data }) => !Object.getOwnPropertyDescriptor(data, "rank"),
+      ],
+      ["its JSON", ({ data }) => !JSON.stringify(data).includes("rank")],
+      [
+        "a symbol",
+        ({ data }) =>
+          (data as Record<symbol, unknown>)[Symbol.iterator] === undefined,
+      ],
+      ["the row's id", ({ id }) => id !== "x"],
+      [
+        "a value, its error caught",
+        ({ data }) => {
+          try {
+            return (data!.rank as { of: unknown }).of === undefined;
+          } catch {
+            return true;
+          }
+        },
+      ],
+      [
+        "a value, later",
+        async ({ data }) => {
+          await Promise.resolve();
+          return data?.rank === undefined;
+        },
+      ],
+    ])("is kept back by a rule that reads %s", async (_what, rule) => {
+      expect(await shownBy(rule)).toBe(false);
+    });
+
+    it.each<[string, Rule]>([
+      ["allows by who asks", ({ user }) => user?.id === "reader"],
+      [
+        "allows who asks before it would read the row",
+        ({ user, data }) => user?.id === "reader" || data?.rank === 1,
+      ],
+      [
+        "is handed the row and reads nothing of it",
+        ({ data }) => data !== null,
+      ],
+    ])("is shown by a rule that %s", async (_what, rule) => {
+      expect(await shownBy(rule)).toBe(true);
+    });
+
+    it("is one value where it is a rich text, whatever its nodes hold", async () => {
+      registerFieldFunctions("fieldGroup", "quote", [
+        { name: "text", type: "text", access: denied },
+        { name: "url", type: "text", access: denied },
+      ]);
+      // Made anew each time: what is read is changed in place.
+      const body = (link: Record<string, unknown> = {}) => ({
+        root: { type: "root", children: [{ type: "link", ...link }] },
+      });
+      const said = { url: "/u", text: "said" };
+      const held = (words: unknown, note: unknown) => ({
+        items: { [X]: { words, note } },
+      });
+      expect(
+        await read(held(body(said), { ...body(said), text: "beside" }))
+      ).toEqual(held(body(said), body()));
+    });
+  });
+});
+
+describe("withholdUnplaced", () => {
+  const kept = { note: "n" };
+  const without = (entry: Record<string, unknown>) => {
+    withholdUnplaced(entry);
+    return entry;
+  };
+
+  it.each<[string, unknown, unknown]>([
+    ["at the top", { [UNPLACED]: kept, open: "o" }, { open: "o" }],
+    [
+      "in a list in a group",
+      { of: [{ [UNPLACED]: kept }, { open: "o" }] },
+      { of: [{}, { open: "o" }] },
+    ],
+    [
+      "in JSON text, which stays text",
+      JSON.stringify({ of: { [UNPLACED]: kept, open: "o" } }),
+      JSON.stringify({ of: { open: "o" } }),
+    ],
+    [
+      "in JSON text in JSON text",
+      JSON.stringify([JSON.stringify({ [UNPLACED]: kept })]),
+      JSON.stringify([JSON.stringify({})]),
+    ],
+  ])("removes what is laid on nothing: %s", (_where, value, left) => {
+    expect(without({ value })).toEqual({ value: left });
+  });
+
+  it("leaves everything else as it is", () => {
+    const entry = () => ({
+      spaced: '{ "a" : 1 }',
+      broken: `{"${UNPLACED}":`,
+      named: `${UNPLACED}`,
+      near: { "~unplaced ": kept },
+      none: null,
+      at: new Date(0),
+    });
+    expect(without(entry())).toEqual(entry());
+    expect(without({ ...entry(), [UNPLACED]: kept })).toEqual(entry());
   });
 });

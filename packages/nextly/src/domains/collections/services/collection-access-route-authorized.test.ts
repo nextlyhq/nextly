@@ -28,6 +28,7 @@ import {
   resetCallerAccess,
   silentLogger,
 } from "../__tests__/collection-test-helpers";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // The signed-in caller the gate looks up, set per test (`callerMay`); spied,
 // since "was the caller looked up" is what several tests here assert.
@@ -211,6 +212,7 @@ describe("checkCollectionAccess — scoped API key", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["update-posts"],
+        grants: grantsNamed(["update-posts"]),
       } as never,
     });
 
@@ -234,6 +236,7 @@ describe("checkCollectionAccess — scoped API key", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["update-posts"],
+        grants: grantsNamed(["update-posts"]),
       } as never,
     });
 
@@ -256,6 +259,7 @@ describe("checkCollectionAccess — scoped API key", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["publish-posts"],
+        grants: grantsNamed(["publish-posts"]),
       } as never,
     });
 
@@ -275,6 +279,7 @@ describe("checkCollectionAccess — scoped API key", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["publish-posts"],
+        grants: grantsNamed(["publish-posts"]),
       } as never,
     });
 
@@ -296,6 +301,7 @@ describe("checkCollectionAccess — scoped API key", () => {
       authenticatedScope: {
         actorType: "apiKey",
         permissions: ["update-posts", "publish-posts"],
+        grants: grantsNamed(["update-posts", "publish-posts"]),
       } as never,
     });
 

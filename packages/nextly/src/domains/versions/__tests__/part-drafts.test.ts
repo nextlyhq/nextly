@@ -799,10 +799,10 @@ describe("one instance of several component types, live in a list", () => {
       existing: {},
     });
     expect(leadOf(written.get(null)!)).toEqual({ ...structure, size: 2 });
-    // The text kept by the instance it was written for.
+    // The text kept by the instance it was written for, naming its field group.
     expect(written.get("es")).toEqual({
       title: "Uno",
-      lead: { [I1]: { title: "Hola 2" } },
+      lead: { [I1]: { _componentType: "hero", title: "Hola 2" } },
     });
   });
 });
