@@ -55,13 +55,13 @@ async function signOut(opens?: string): Promise<void> {
 describe("signing out", () => {
   it("opens the address given for the next person, once signed out", async () => {
     const opens = "/admin/api/mcp/oauth/authorize?state=a%26b";
-    assign.mockImplementationOnce(() => {
-      expect(post).toHaveBeenCalledWith("/auth/logout", {
-        csrfToken: "csrf-token",
-      });
-    });
     await signOut(opens);
+    // Asked out here: the hook catches what is thrown while it opens an address.
+    expect(post).toHaveBeenCalledExactlyOnceWith("/auth/logout", {
+      csrfToken: "csrf-token",
+    });
     expect(assign).toHaveBeenCalledExactlyOnceWith(opens);
+    expect(post).toHaveBeenCalledBefore(assign);
     expect(navigateTo).not.toHaveBeenCalled();
   });
 
