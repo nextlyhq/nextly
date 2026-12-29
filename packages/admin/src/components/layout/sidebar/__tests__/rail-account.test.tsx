@@ -37,11 +37,12 @@ vi.mock("@admin/hooks/useLogout", () => ({
   useLogout: () => () => {},
 }));
 vi.mock("@admin/components/features/notifications", () => ({
-  InboxButton: ({ side }: { side?: string }) => (
+  InboxButton: ({ side, align }: { side?: string; align?: string }) => (
     <button
       type="button"
       data-testid="inbox"
       data-side={side}
+      data-align={align}
       aria-label="Inbox"
     />
   ),
@@ -52,10 +53,12 @@ vi.mock("../RailHelp", () => ({
     hidden,
     pluginItems,
     side,
+    align,
   }: {
     hidden: ReadonlySet<string>;
     pluginItems: readonly { label: string }[];
     side?: string;
+    align?: string;
   }) => (
     <button
       type="button"
@@ -64,6 +67,7 @@ vi.mock("../RailHelp", () => ({
       data-hidden={[...hidden].sort().join(",")}
       data-items={pluginItems.map(item => item.label).join(",")}
       data-side={side}
+      data-align={align}
     />
   ),
 }));
@@ -72,14 +76,17 @@ vi.mock("../UserProfileDropdown", () => ({
   UserProfileDropdown: ({
     pluginItems,
     side,
+    align,
   }: {
     pluginItems: readonly { label: string }[];
     side?: string;
+    align?: string;
   }) => (
     <div
       data-testid="account-menu"
       data-items={pluginItems.map(item => item.label).join(",")}
       data-side={side}
+      data-align={align}
     />
   ),
 }));
@@ -190,12 +197,18 @@ describe("the rail's account foot", () => {
 });
 
 describe("the account controls in the phone's drawer", () => {
-  it("stack as the rail's foot does, and open above, inside the window", () => {
+  // That the open menus stay inside a phone's window is measured in a browser
+  // (`e2e/tests/user-menu.spec.ts`); this holds what puts them there.
+  it("stack as the rail's foot does, and open above, centred on their button", () => {
     mockBranding = { plugins: [], showBuilder: true } as AdminBranding;
     render(<RailAccount placement="drawer" />);
     expect(screen.getByTestId("rail-account").className).toContain("flex-col");
     for (const control of ["inbox", "help", "account-menu"]) {
       expect(screen.getByTestId(control)).toHaveAttribute("data-side", "top");
+      expect(screen.getByTestId(control)).toHaveAttribute(
+        "data-align",
+        "center"
+      );
     }
   });
 });

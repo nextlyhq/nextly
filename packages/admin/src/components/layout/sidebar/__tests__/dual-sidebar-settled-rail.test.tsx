@@ -137,6 +137,10 @@ vi.mock("../lib/remembered-menu", async importOriginal => ({
 vi.mock("../RailAccount", () => ({ RailAccount: () => null }));
 /** The page the sidebar is drawn beside; the dashboard unless a case says otherwise. */
 let routedPath = "/admin";
+/** What the permissions request failed with, where a case has it fail. */
+let permissionsError: Error | null = null;
+/** Whether a permissions request that ended brought the reader's grants. */
+let grantsRead = true;
 vi.mock("@admin/hooks/useRouter", () => ({
   useRouter: () => ({ pathname: routedPath, route: null, isHydrated: true }),
 }));
@@ -176,10 +180,11 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => ({
       canViewCollections: !answers.contentLoading,
       collections: answers.contentLoading ? {} : CONTENT_ANSWER,
     },
-    permissions: answers.permissionsLoading ? [] : ["read-media"],
-    hasPermission: () => !answers.permissionsLoading,
+    permissions:
+      answers.permissionsLoading || !grantsRead ? [] : ["read-media"],
+    hasPermission: () => !answers.permissionsLoading && grantsRead,
     isLoading: answers.permissionsLoading,
-    error: null,
+    error: permissionsError,
     content: {
       isLoading: answers.contentLoading,
       hasAnswer: !answers.contentLoading,
@@ -500,6 +505,24 @@ describe("the panel beside a plugin's own collection while its answers arrive", 
     };
     render(<DualSidebar />);
     expect(section()).not.toBe(FORMS);
+  });
+
+  it("is no section's where the permissions request failed and the plugin is hidden", () => {
+    delete (CONTENT_ANSWER as Partial<typeof readsForms>).forms;
+    answers = {
+      workspacePending: false,
+      permissionsLoading: false,
+      contentLoading: false,
+    };
+    permissionsError = new Error("the permissions could not be read");
+    grantsRead = false;
+    try {
+      render(<DualSidebar />);
+      expect(section()).not.toBe(FORMS);
+    } finally {
+      permissionsError = null;
+      grantsRead = true;
+    }
   });
 });
 

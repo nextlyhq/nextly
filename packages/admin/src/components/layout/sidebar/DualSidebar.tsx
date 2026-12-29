@@ -488,7 +488,9 @@ export function DualSidebar({
     pending: {
       site: isWorkspacePending,
       collections: isCollectionsLoading,
-      access: hasPermissionDataPending || contentAnswerPending,
+      // A permissions request that failed is an answer, as it is for the rail:
+      // a plugin it leaves hidden must not hold the page for good.
+      access: !isHydrated || isPermissionsLoading || contentAnswerPending,
     },
     plugins: standalonePlugins,
     visiblePlugins: visibleStandalonePlugins,
