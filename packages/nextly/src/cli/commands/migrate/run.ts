@@ -721,6 +721,7 @@ export async function runMigrate(
         ran === 0
           ? metadata.stillPending > 0 ||
             metadata.unreadable.length > 0 ||
+            (metadata.rowsSetBack?.length ?? 0) > 0 ||
             metadata.rowsNotWritten.length > 0 ||
             (metadata.leftoversLeft?.length ?? 0) > 0
             ? "No migration files to apply."
