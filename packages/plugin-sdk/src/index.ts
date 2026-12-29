@@ -1540,6 +1540,19 @@ export { fieldPartsHaveEditRules } from "nextly";
 export type { FieldPartsCheck } from "nextly";
 
 /**
+ * @experimental What a route's caller is shown of the suggestions AI made for
+ *   one entry (`AISuggestionAsked`: the field, the value proposed and the
+ *   fields it was made from): the field's value now, or null for one they
+ *   aren't to be told of. They are shown one where they may change its field,
+ *   and are shown the whole of that field and of every field it was made from,
+ *   by today's rules. Null is the one answer for every reason, an entry that
+ *   isn't there included, so a route passes it on as "not found" and never
+ *   counts it.
+ */
+export { aiSuggestionsShownTo } from "nextly";
+export type { AISuggestionAsked } from "nextly";
+
+/**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
  * The component-registration runtime lives on `@nextlyhq/plugin-sdk/admin`.
  *

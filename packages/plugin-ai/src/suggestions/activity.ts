@@ -1,0 +1,89 @@
+import type {
+  PluginAuditKindDeclaration,
+  PluginContext,
+} from "@nextlyhq/plugin-sdk";
+
+import type { SuggestionRow } from "./store";
+
+/** The activity-log kinds a suggestion writes, each under the package's slug. */
+export const SUGGESTION_KINDS = {
+  made: "nextlyhq-plugin-ai.suggestion-made",
+  dismissed: "nextlyhq-plugin-ai.suggestion-dismissed",
+} as const;
+
+const FACTS = [
+  "madeBy",
+  "task",
+  "collection",
+  "entryId",
+  "field",
+  "suggestionId",
+];
+
+/** Each kind, with the metadata its rows may carry: names and ids, never what was proposed. */
+export const SUGGESTION_AUDIT_KINDS: PluginAuditKindDeclaration[] = [
+  {
+    kind: SUGGESTION_KINDS.made,
+    type: "content",
+    label: "AI suggestion made",
+    metadataKeys: FACTS,
+  },
+  {
+    kind: SUGGESTION_KINDS.dismissed,
+    type: "content",
+    label: "AI suggestion dismissed",
+    metadataKeys: FACTS,
+  },
+];
+
+/** The longest name a line quotes whole, so the line fits the log. */
+const NAME_MAX = 80;
+const cut = (name: string): string =>
+  name.length > NAME_MAX ? `${name.slice(0, NAME_MAX - 1)}…` : name;
+
+/**
+ * What made a suggestion, in the log's words, beside the person it was made
+ * for: `AI (alt-text, gpt-5-mini)`, or `Docs Agent, using the site's AI` where
+ * an agent acted for them.
+ */
+export function madeByWords(
+  made: Pick<SuggestionRow, "taskName" | "model" | "agentId" | "agentName">
+): string {
+  return made.agentId === null
+    ? `AI (${cut(made.taskName)}, ${cut(made.model ?? "unknown model")})`
+    : `${cut(made.agentName ?? made.agentId)}, using the site's AI`;
+}
+
+/** Writes one line about a suggestion, as the person it was made for or who dismissed it. */
+export async function writeSuggestionLine(
+  audit: PluginContext["audit"],
+  kind: (typeof SUGGESTION_KINDS)[keyof typeof SUGGESTION_KINDS],
+  actorUserId: string | null,
+  suggestion: Pick<
+    SuggestionRow,
+    | "id"
+    | "taskOwner"
+    | "taskName"
+    | "model"
+    | "agentId"
+    | "agentName"
+    | "collection"
+    | "entryId"
+    | "field"
+  >,
+  request?: Request
+): Promise<void> {
+  await audit?.write({
+    kind,
+    actorUserId,
+    ...(request === undefined ? {} : { request }),
+    metadata: {
+      madeBy: madeByWords(suggestion),
+      task: `${suggestion.taskOwner}/${suggestion.taskName}`,
+      collection: suggestion.collection,
+      entryId: suggestion.entryId,
+      field: suggestion.field,
+      suggestionId: suggestion.id,
+    },
+  });
+}

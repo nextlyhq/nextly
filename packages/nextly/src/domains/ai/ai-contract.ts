@@ -435,6 +435,28 @@ export interface AIRunDraft {
   save(answer: unknown): Promise<AIRunDraftSaved>;
 }
 
+/**
+ * @experimental Where the run of a task whose result is a suggestion proposes it: beside one field of
+ * one entry, judged before the provider was asked. The provider keeps the suggestion.
+ */
+export interface AIRunSuggestionPlace {
+  /**
+   * The entry as the run's person would edit it, any waiting draft in place and relationships as
+   * ids, read when the run was admitted. What the model is told of the entry comes from here.
+   */
+  readonly entry: AIRunDocument;
+  /**
+   * The fields the task reads that the run's person is shown, by name. Kept with the suggestion:
+   * it may tell of any of them, so it is shown to nobody who isn't shown them whole.
+   */
+  readonly reads: readonly string[];
+  /**
+   * The value to propose, made from `answer` once core's own check passes it: the task's own words
+   * for its result, where it has any. Refused once the run has ended.
+   */
+  propose(answer: unknown): Promise<unknown>;
+}
+
 /** @experimental What core hands the provider for one run. */
 export interface AIProviderRunRequest {
   task: AITaskRef;
@@ -523,6 +545,12 @@ export interface AIProviderRunRequest {
    */
   draft?: AIRunDraft;
   /**
+   * @experimental Where the run proposes its result: set only for a task whose result goes to a
+   * suggestion. The provider keeps one and names it (`AIProviderRunOutcome.suggestionId`); a run
+   * that ends without is failed by core.
+   */
+  suggestion?: AIRunSuggestionPlace;
+  /**
    * @experimental Ask again whether the run's caller still stands as
    * authentication would judge them now: their API key not revoked, expired
    * or changed in role or grants since the run captured it, and their
@@ -541,6 +569,8 @@ export interface AIProviderRunRequest {
 export interface AIProviderRunOutcome {
   output: unknown;
   usage: AIRunUsage;
+  /** The suggestion the run kept, by its id, for a task whose result goes to one. */
+  suggestionId?: string;
 }
 
 /** @experimental A streamed run: its text as it comes, then its usage. */

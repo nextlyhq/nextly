@@ -1,0 +1,425 @@
+/**
+ * The run of a task whose result is a suggestion: a value proposed beside one field, with nothing
+ * written to the entry; and who is told of one. A proposal may hold what its task read, so it is
+ * shown only to somebody who may change its field and is shown the whole of that field and of every
+ * field it was made from.
+ *
+ * What separates a right rule from one that only looks right: a proposal that is a plain text for a
+ * group, a part that is empty now, a rule added since, a part a hook takes out, and a field the task
+ * read that isn't the one it proposes for.
+ */
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { z } from "zod";
+
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
+import {
+  defineCollection,
+  defineFieldGroup,
+  fieldGroup,
+  group,
+  password,
+  repeater,
+  text,
+} from "../../../config";
+import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import { definePlugin } from "../../../plugins/plugin-context";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { registerFieldFunctions } from "../../../shared/lib/field-level-registry";
+import type { AIProvider, AIProviderRunRequest } from "../ai-contract";
+import { aiSuggestionsShownTo } from "../ai-run-suggestions";
+
+type Doc = Record<string, unknown>;
+
+const POSTS = "ais_posts";
+const EDITOR = "ais-editor";
+/** May change the entries as the editor may, and isn't shown all of them. */
+const NARROW = "ais-narrow";
+/** Is shown the entries whole, and may change none. */
+const READER = "ais-reader";
+
+const trusted = { overrideAccess: true } as const;
+const notNarrow = ({ user }: { user?: { id?: string } | null }) =>
+  user?.id !== NARROW;
+
+const DECLARED = {
+  use: { action: "use", resource: "ai" },
+  bulk: { action: "run", resource: "bulk-ai-jobs" },
+  manage: { action: "manage", resource: "ai-settings" },
+} as const;
+
+let answer: unknown;
+let asked: AIProviderRunRequest | undefined;
+let proposed: unknown;
+let keeps = true;
+
+const provider: AIProvider = {
+  permissions: DECLARED,
+  status: () => ({ roles: { writer: true } }),
+  run: async request => {
+    asked = request;
+    const output = { value: answer };
+    if (request.suggestion !== undefined && keeps) {
+      proposed = await request.suggestion.propose(output);
+    }
+    return {
+      output: request.probe ? { cached: false } : output,
+      usage: {
+        model: "stub",
+        tokensIn: 1,
+        tokensOut: 1,
+        estimatedCostMicroUsd: null,
+      },
+      ...(keeps && !request.probe ? { suggestionId: "kept-1" } : {}),
+    };
+  },
+  stream: () => Promise.reject(new Error("not used here")),
+  embed: () => Promise.reject(new Error("not used here")),
+};
+
+const task = (name: string, reads: string[]) => ({
+  name,
+  version: 1,
+  title: name,
+  description: name,
+  input: z.object({}),
+  output: z.object({ value: z.unknown() }),
+  role: "writer" as const,
+  instructions: "Write it.",
+  resultGoesTo: "suggestion" as const,
+  reads,
+  toResult: (output: unknown) => (output as { value: unknown }).value,
+});
+
+const plugin = definePlugin({
+  name: "@test/ai",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  provides: ["ai"],
+  contributes: {
+    services: { ai: () => provider },
+    permissions: Object.values(DECLARED).map(each => ({ ...each })),
+    aiTasks: [
+      task("propose", ["title", "gone"]),
+      task("from-notes", ["title", "notes"]),
+    ],
+  },
+});
+
+/** Each kind of field that holds others, open to everybody and with a part kept from somebody. */
+const holding = (name: string, part: ReturnType<typeof text>) => [
+  group({ name: `${name}Group`, fields: [text({ name: "words" }), part] }),
+  group({
+    name: `${name}Deep`,
+    fields: [group({ name: "inner", fields: [text({ name: "words" }), part] })],
+  }),
+  repeater({ name: `${name}List`, fields: [text({ name: "words" }), part] }),
+];
+const fields = () => [
+  text({ name: "title" }),
+  text({ name: "summary" }),
+  // Kept whole from one person.
+  text({ name: "notes", access: { read: notNarrow } }),
+  // Shown changed to one person, by a hook no declaration tells of.
+  text({ name: "masked" }),
+  text({ name: "locked", access: { update: () => false } }),
+  text({ name: "sealed", admin: { hidden: true } }),
+  password({ name: "pin" }),
+  ...holding("open", text({ name: "part", access: { read: true } })),
+  ...holding("ruled", text({ name: "part", access: { read: notNarrow } })),
+  ...holding("hidden", text({ name: "part", admin: { hidden: true } })),
+  fieldGroup({ name: "openCard", component: "aisopen" }),
+  fieldGroup({ name: "ruledCard", component: "aisruled" }),
+  fieldGroup({ name: "hiddenCard", component: "aishidden" }),
+  group({
+    name: "heldCard",
+    fields: [fieldGroup({ name: "card", component: "aisruled" })],
+  }),
+];
+const KEPT_FROM_SOMEBODY = [
+  "ruledGroup",
+  "ruledDeep",
+  "ruledList",
+  "ruledCard",
+  "heldCard",
+  "hiddenGroup",
+  "hiddenDeep",
+  "hiddenList",
+  "hiddenCard",
+  "sealed",
+];
+const OPEN = ["summary", "openGroup", "openDeep", "openList", "openCard"];
+
+describeEachDialect("an AI result kept as a suggestion", dialect => {
+  let t: TestNextly;
+
+  beforeAll(async () => {
+    const card = (slug: string, part: ReturnType<typeof text>) =>
+      defineFieldGroup({ slug, fields: [text({ name: "words" }), part] });
+    t = await createTestNextly({
+      dialect,
+      localization: { locales: ["en", "de"], defaultLocale: "en" },
+      plugins: [plugin],
+      fieldGroups: [
+        card("aisopen", text({ name: "part" })),
+        card("aisruled", text({ name: "part", access: { read: notNarrow } })),
+        card("aishidden", text({ name: "part", admin: { hidden: true } })),
+      ],
+      collections: [
+        defineCollection({
+          slug: POSTS,
+          status: true,
+          hooks: {
+            afterRead: [
+              ({ doc, user }: { doc?: Doc; user?: { id?: string } }) =>
+                user?.id === NARROW && doc?.masked
+                  ? { ...doc, masked: "***" }
+                  : doc,
+            ],
+          } as never,
+          fields: fields(),
+        }),
+      ],
+    });
+    expect(t.adapter.dialect).toBe(dialect);
+    for (const id of [EDITOR, NARROW]) {
+      await userWhoMay(t, id, "read", [POSTS]);
+      await grantTo(t, id, "update", [POSTS]);
+    }
+    await userWhoMay(t, READER, "read", [POSTS]);
+  }, 300_000);
+  afterEach(() => {
+    answer = undefined;
+    asked = undefined;
+    proposed = undefined;
+    keeps = true;
+  });
+  afterAll(async () => {
+    await t?.destroy();
+  });
+
+  const make = async (data: Doc = {}): Promise<string> => {
+    const { item } = await t.nextly.create({
+      collection: POSTS,
+      data: { title: "Old", ...data },
+      ...trusted,
+    });
+    return String((item as Doc).id);
+  };
+  const run = (target: Doc, over: Doc = {}) =>
+    t.nextly.ai.run({
+      user: { id: EDITOR },
+      task: { owner: "@test/ai", name: "propose" },
+      input: {},
+      target: { collection: POSTS, ...target },
+      ...over,
+    } as never);
+  const refused = async (work: () => Promise<unknown>) => {
+    const error = await work().then(
+      () => undefined,
+      (thrown: unknown) => thrown as { code?: string; publicMessage?: string }
+    );
+    return { code: String(error?.code), paid: asked !== undefined };
+  };
+  /** Whether each person is told of a suggestion, and of which value now. */
+  const toldOf = async (
+    id: string,
+    field: string,
+    value: unknown,
+    reads: readonly string[] = ["title"]
+  ) => {
+    const told: Record<string, unknown> = {};
+    for (const who of [EDITOR, NARROW, READER]) {
+      const [one] = await aiSuggestionsShownTo(
+        { user: { id: who } } as never,
+        { collection: POSTS, id },
+        [{ field, proposed: value, reads }]
+      );
+      told[who] = one === null ? "nothing" : one;
+    }
+    return told;
+  };
+  const NOBODY = {
+    [EDITOR]: "nothing",
+    [NARROW]: "nothing",
+    [READER]: "nothing",
+  };
+
+  describe("a run", () => {
+    it("proposes the task's result and writes nothing to the entry", async () => {
+      const id = await make({ summary: "Before" });
+      const before = JSON.stringify(
+        await t.adapter.select<Doc>(`dc_${POSTS}`, {})
+      );
+      answer = "From AI";
+      expect(await run({ id, field: "summary" })).toMatchObject({
+        suggestion: { id: "kept-1" },
+      });
+      expect(proposed).toBe("From AI");
+      expect(asked?.draft).toBeUndefined();
+      expect(asked?.suggestion).toMatchObject({
+        entry: { id, summary: "Before" },
+        // Only what the entry has, and the person is shown.
+        reads: ["title"],
+      });
+      expect(
+        JSON.stringify(await t.adapter.select<Doc>(`dc_${POSTS}`, {}))
+      ).toBe(before);
+    });
+
+    it.each(OPEN)(
+      "may propose for %s, all of which everybody is shown",
+      async field => {
+        const id = await make();
+        answer = "anything";
+        expect(await run({ id, field })).toHaveProperty("suggestion");
+      }
+    );
+
+    it.each(KEPT_FROM_SOMEBODY)(
+      "is refused before the provider is asked for %s, part of which somebody isn't shown, empty as it is",
+      async field => {
+        const id = await make();
+        expect(await refused(() => run({ id, field }))).toEqual({
+          code: "INVALID_INPUT",
+          paid: false,
+        });
+      }
+    );
+
+    it.each<[string, Doc]>([
+      ["no field", { field: undefined }],
+      ["no entry", { id: undefined }],
+      ["a field it hasn't got", { field: "Title" }],
+      ["a password", { field: "pin" }],
+      ["the status", { field: "status" }],
+      ["another language", { locale: "de" }],
+    ])("is refused where it names %s", async (_what, change) => {
+      const id = await make();
+      expect(
+        await refused(() => run({ id, field: "summary", ...change }))
+      ).toEqual({ code: "INVALID_INPUT", paid: false });
+    });
+
+    it("is refused where it names no person, and where the provider keeps none", async () => {
+      const id = await make();
+      expect(
+        await refused(() =>
+          run({ id, field: "summary" }, { user: undefined, ...trusted })
+        )
+      ).toEqual({ code: "INVALID_INPUT", paid: false });
+      keeps = false;
+      answer = "From AI";
+      expect(await refused(() => run({ id, field: "summary" }))).toEqual({
+        code: "EXTERNAL_SERVICE_ERROR",
+        paid: true,
+      });
+    });
+
+    it("asked only whether an answer is kept is told of the place, and can propose nothing", async () => {
+      const id = await make();
+      keeps = false;
+      expect(
+        await run({ id, field: "summary" }, { probe: true })
+      ).toMatchObject({ output: { cached: false } });
+      expect(asked?.suggestion?.entry).toMatchObject({ id });
+      keeps = true;
+      answer = "From AI";
+      expect(
+        await refused(() => run({ id, field: "summary" }, { probe: true }))
+      ).toMatchObject({ code: "INTERNAL_ERROR" });
+    });
+  });
+
+  describe("a suggestion", () => {
+    it("is told to whoever may change its field, beside the value it has now", async () => {
+      const id = await make({ summary: "Now" });
+      expect(await toldOf(id, "summary", "From AI")).toEqual({
+        [EDITOR]: { current: "Now" },
+        [NARROW]: { current: "Now" },
+        [READER]: "nothing",
+      });
+      expect(await toldOf(id, "locked", "From AI")).toEqual(NOBODY);
+    });
+
+    it.each(KEPT_FROM_SOMEBODY)(
+      "for %s, part of which somebody isn't shown, is told to nobody, as an object, a list or a text",
+      async field => {
+        const id = await make();
+        for (const value of [
+          { words: "w", part: "secret" },
+          [{ words: "w", part: "secret" }],
+          "the secret, in a text",
+        ]) {
+          expect(await toldOf(id, field, value)).toEqual(NOBODY);
+        }
+      }
+    );
+
+    it("made from a field somebody isn't shown is told to whoever is shown it", async () => {
+      const id = await make({ summary: "Now", notes: "the secret" });
+      expect(
+        await toldOf(id, "summary", "It says: the secret", ["title", "notes"])
+      ).toEqual({
+        [EDITOR]: { current: "Now" },
+        [NARROW]: "nothing",
+        [READER]: "nothing",
+      });
+    });
+
+    it("is told to nobody who is shown its field, or one it was made from, changed by a hook", async () => {
+      const id = await make({ summary: "Now", masked: "the secret" });
+      for (const [field, reads] of [
+        ["masked", ["title"]],
+        ["summary", ["masked"]],
+      ] as const) {
+        const told = await toldOf(id, field, "It says: the secret", reads);
+        expect(told[EDITOR]).toHaveProperty("current");
+        expect(told[NARROW]).toBe("nothing");
+      }
+    });
+
+    it("is told to nobody once a part of its field, or of one it was made from, is under a rule", async () => {
+      const id = await make({ summary: "Now" });
+      const both = async () => [
+        await toldOf(id, "openGroup", { words: "w", part: "secret" }),
+        await toldOf(id, "summary", "It says: secret", ["openGroup"]),
+      ];
+      for (const told of await both()) {
+        expect(told[NARROW]).toHaveProperty("current");
+      }
+      const ruled = fields().map(each =>
+        (each as { name?: string }).name === "openGroup"
+          ? group({
+              name: "openGroup",
+              fields: [
+                text({ name: "words" }),
+                text({ name: "part", access: { read: notNarrow } }),
+              ],
+            })
+          : each
+      );
+      registerFieldFunctions("collection", POSTS, ruled);
+      try {
+        expect(await both()).toEqual([NOBODY, NOBODY]);
+      } finally {
+        registerFieldFunctions("collection", POSTS, fields());
+      }
+    });
+
+    it("says the same of an entry that isn't there", async () => {
+      expect(await toldOf("no-such-entry", "summary", "From AI")).toEqual(
+        NOBODY
+      );
+    });
+  });
+});

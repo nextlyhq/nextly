@@ -164,6 +164,34 @@ export async function mayWriteEntry(
   });
 }
 
+/**
+ * Whether `identity` may change one field of an entry to `value`: the update gate, and the field's
+ * own update rule. A part inside it they may not set doesn't answer no, as {@link mayWriteEntry}
+ * does: a save keeps such a part back and saves the rest.
+ */
+export async function mayChangeField(
+  identity: PluginRouteIdentity,
+  change: {
+    readonly collection: string;
+    readonly id: string;
+    readonly field: string;
+    readonly value: unknown;
+  }
+): Promise<boolean> {
+  const { collection, id, field, value } = change;
+  return withRuleLanguage(registeredWriteLanguagesFor(undefined), async () => {
+    if (!(await entryGates(identity, change, undefined, undefined))) {
+      return false;
+    }
+    const refused = await refusedPaths(
+      identity,
+      { collection, id },
+      { fields: [field], data: { [field]: value } }
+    );
+    return !refused.has(field);
+  });
+}
+
 /** An entry's update gate, and its lifecycle gate where the status moves. */
 async function entryGates(
   identity: PluginRouteIdentity,
@@ -245,30 +273,50 @@ async function shownTo(
   return withoutHidden(read, await hiddenFieldPaths({ kind, slug }));
 }
 
-/**
- * Whether the field update rules an update applies refuse nothing of what is
- * named, at any depth: the same pass the write runs, as the person, over the
- * body the write would send (see the module docblock). The body is copied
- * first, since the pass removes what it refuses from the object it is handed.
- */
+/** The document a check names, and its language. */
+interface AskedDocument {
+  readonly single?: string;
+  readonly collection?: string;
+  readonly id?: string;
+  readonly locale?: string;
+}
+
+/** What a check says of the write: the fields it names, its body and its status. */
+interface AskedWrite {
+  readonly fields: readonly string[];
+  readonly data?: Readonly<Record<string, unknown>>;
+  readonly status?: string;
+}
+
+/** The fields a write sends: those it names, and those of its body. */
+const fieldsSent = ({ fields, data = {} }: AskedWrite): string[] => [
+  ...new Set([...fields, ...Object.keys(data)]),
+];
+
+/** Whether the field update rules an update applies refuse nothing of what is named, at any depth. */
 async function fieldsKept(
   identity: PluginRouteIdentity,
-  asked: {
-    readonly single?: string;
-    readonly collection?: string;
-    readonly id?: string;
-    readonly locale?: string;
-  },
-  write: {
-    readonly fields: readonly string[];
-    readonly data?: Readonly<Record<string, unknown>>;
-    readonly status?: string;
-  }
+  asked: AskedDocument,
+  write: AskedWrite
 ): Promise<boolean> {
+  const named = new Set(fieldsSent(write));
+  if (named.size === 0) return true;
+  const refused = await refusedPaths(identity, asked, write);
+  return ![...refused].some(path => named.has(path.split(".")[0] ?? path));
+}
+
+/**
+ * What the field update rules an update applies refuse of a write, each by its path: the same pass
+ * the write runs, as the person, over the body the write would send (see the module docblock). The
+ * body is copied first, since the pass removes what it refuses from the object it is handed.
+ */
+async function refusedPaths(
+  identity: PluginRouteIdentity,
+  asked: AskedDocument,
+  write: AskedWrite
+): Promise<ReadonlySet<string>> {
   const sent = write.data ?? {};
-  const fields = [...new Set([...write.fields, ...Object.keys(sent)])];
-  if (fields.length === 0) return true;
-  const named = new Set(fields);
+  const fields = fieldsSent(write);
   const data: Record<string, unknown> = {
     ...Object.fromEntries(fields.map(field => [field, null])),
     ...structuredClone(sent),
@@ -278,7 +326,7 @@ async function fieldsKept(
   // The document as stored in the write's language, which the update reads
   // its body over, so the rules here read the same document it will.
   const entry = await storedForWriteRules(document, asked.locale);
-  const refused = await fieldWritesRefused(
+  return fieldWritesRefused(
     {
       kind: document.kind,
       slug: document.slug,
@@ -293,7 +341,6 @@ async function fieldsKept(
     },
     () => shownTo(identity, document, asked.locale)
   );
-  return ![...refused].some(path => named.has(path.split(".")[0] ?? path));
 }
 
 const IDENTITY_REFUSAL =

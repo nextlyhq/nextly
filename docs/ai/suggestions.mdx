@@ -1,0 +1,67 @@
+---
+title: AI suggestions
+description: A task's result kept beside one field of an entry for a person to decide on, who is shown it, when it is outdated, how it is dismissed, and how long it waits.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The routes and their answers may change between alpha releases.
+
+A task that declares `resultGoesTo: "suggestion"` proposes its result for one field of one entry. The suggestion waits beside that field and writes nothing to the entry: what visitors see, the entry's draft and its history stay as they are. To use one, a person saves its value into the field as any other edit, under their own permissions and the field's own rules, and dismisses it.
+
+```ts
+const { suggestion } = await nextly.ai.run({
+  user: { id: personId },
+  task: { owner: "@acme/summaries", name: "summary" },
+  input: {},
+  target: { collection: "posts", id: postId, field: "summary" },
+});
+// The suggestion's id.
+suggestion?.id;
+```
+
+The value proposed is the task's `toResult`, or its checked output where it has none. A field has one suggestion waiting at a time: a newer run's takes the place of the one before it.
+
+## Who is shown a suggestion
+
+A model is told what the task reads, so what it proposes may repeat any of it. A suggestion is shown only to somebody who:
+
+- may change the field it is for, as their own save of the entry is judged; and
+- is shown the whole of that field, and of every field the task read, by the rules of the day they ask.
+
+Anybody else is told nothing: a list leaves the suggestion out without counting it, and its id is answered as one that isn't there.
+
+A run is refused before anything is sent to a model where the field it is for, or one the task reads, isn't shown whole to everybody who may see the entry: where it is hidden or a password, where something inside it, at any depth, is or has a read rule of its own, or where a hook changes what a read of it shows. A read rule on the whole field is no obstacle: whoever isn't shown the field isn't shown the suggestion.
+
+A task's `toResult` can read other content as the person the run is for. What it puts into the result is shown with the suggestion, so read there only what everybody who may change the field may see.
+
+## When the field changes
+
+A suggestion keeps a hash of the value its field had when the run began. While the field still holds that value, the suggestion is `waiting`; once it holds another, by an edit made while the model answered too, it is `outdated`, and `waiting` again if the field changes back. An edit to another field changes nothing.
+
+## The routes
+
+Under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project, for a signed-in person or an API key:
+
+| Route                                 | What it does                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------- |
+| `GET /suggestions?collection=&entry=` | The suggestions waiting for one entry that you are shown, newest first. |
+| `GET /suggestions/:id`                | One of them.                                                            |
+| `DELETE /suggestions/:id`             | Dismisses it. It is taken away at once.                                 |
+
+Each suggestion is answered beside its field as it stands now, any waiting draft in place:
+
+| Key                      | What it holds                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `proposed`               | The value proposed.                                                                                                                  |
+| `current`, `currentHash` | The field's value now, and its hash.                                                                                                 |
+| `state`                  | `waiting` or `outdated`.                                                                                                             |
+| `madeBy`                 | The task and its version, the provider and model, the person the run was for by id, the agent where one acted for them, and the run. |
+
+An API key is shown a suggestion as its own access allows, and dismisses only those made for its owner.
+
+## What is recorded
+
+The activity log has a line for each suggestion made and each one dismissed, under the person it was made for or who dismissed it. It names the task, the entry and the field, and what made the suggestion: `AI (summary, gpt-5-mini)`, or `Docs Agent, using the site's AI` where an agent acted. It never holds the value proposed.
+
+The run's line in the [usage ledger](/docs/ai/usage) says `waiting` until the suggestion goes, then `discarded`.
+
+A suggestion waits 30 days. A nightly job (`ai:suggestions-cleanup`) then takes it away.

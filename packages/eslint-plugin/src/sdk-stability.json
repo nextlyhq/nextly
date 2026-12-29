@@ -3,6 +3,7 @@
   "imports": {
     "@nextlyhq/plugin-sdk": [
       "AIAccessLevel",
+      "AISuggestionAsked",
       "AITaskAbilities",
       "AITaskContentReader",
       "AITaskContext",
@@ -423,6 +424,7 @@
       "WidgetView",
       "addressOfRequest",
       "addressableFields",
+      "aiSuggestionsShownTo",
       "callerReadOptions",
       "checkPluginPackageDeclaration",
       "collectDeclarations",

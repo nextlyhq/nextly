@@ -9,6 +9,7 @@ import {
 import { endRunSpan, startRunSpan } from "./spans";
 import { forgetCachedAnswer } from "./steps/cache";
 import type {
+  KeptSuggestion,
   ModelAnswer,
   PipelineRun,
   PipelineSteps,
@@ -134,6 +135,7 @@ export async function runPipeline(
   let leftOutFields = 0;
   let admitted = false;
   let recorded = false;
+  let suggestion: KeptSuggestion | undefined;
 
   // A record that can't be written never fails the run: a run that failed
   // has its own failure for its caller to see, and one that succeeded has
@@ -162,6 +164,7 @@ export async function runPipeline(
       leftOutFields,
       personId: run.request.personId,
       agentId: run.request.agent?.id ?? null,
+      ...(suggestion === undefined ? {} : { suggestion }),
     };
     try {
       const kept = await steps.usage(ended);
@@ -221,7 +224,10 @@ export async function runPipeline(
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    await steps.result(run, handed, raw);
+    suggestion = await steps.result(run, handed, raw, {
+      provider,
+      model: usage.model ?? run.role.model,
+    });
     await record(ended, null);
     // Core is handed back the answer it checked, never the value its check
     // made: core knows the answer it checked and hands on its own value, so
@@ -229,7 +235,11 @@ export async function runPipeline(
     // be checked again against the shape, and one that is no longer an
     // object (an answer made into a number) can't be told apart from a new
     // answer.
-    return { output: raw, usage: withLeftOut(usage, leftOutFields) };
+    return {
+      output: raw,
+      usage: withLeftOut(usage, leftOutFields),
+      ...(suggestion === undefined ? {} : { suggestionId: suggestion.id }),
+    };
   } catch (error) {
     if (!recorded) {
       await record(admitted ? "failed" : "refused", codeOf(error));
