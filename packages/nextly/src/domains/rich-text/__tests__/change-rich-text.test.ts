@@ -643,7 +643,14 @@ describe("the settings of blocks", () => {
         { text: "." },
       ],
     });
-    expect(made(change).lost).toEqual([{ formatting: "alignment", count: 1 }]);
+    expect(made(change).lost).toEqual([
+      {
+        formatting: "alignment",
+        count: 1,
+        words: "Come and see us.",
+        line: 5,
+      },
+    ]);
   });
 
   it("of an empty paragraph stay beside the block it stands next to", async () => {
@@ -732,7 +739,7 @@ describe("links and images", () => {
   it("where a link opened is named when the link went", async () => {
     const change = await edit(stored, "[our page](/a)", "our site");
     expect(made(change).lost).toEqual([
-      { formatting: "link target", count: 1 },
+      { formatting: "link target", count: 1, words: "our", line: 1 },
     ]);
   });
 
@@ -747,7 +754,7 @@ describe("links and images", () => {
       { text: "Get the film." },
     ]);
     expect(made(change).lost).toEqual([
-      { formatting: "link address", count: 1 },
+      { formatting: "link address", count: 1, words: "the", line: 1 },
     ]);
   });
 

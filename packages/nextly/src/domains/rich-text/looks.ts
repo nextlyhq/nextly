@@ -16,24 +16,47 @@ export interface FormattingLoss {
   readonly formatting: string;
   /** In how many places. */
   readonly count: number;
+  /**
+   * Where the words that had it are still in the text: those words, cut short when they are many,
+   * and the line of the new Markdown they stand on. Left out where the words went too.
+   */
+  readonly words?: string;
+  readonly line?: number;
 }
 
-/** Counts lost looks by name. */
-export class LossCount {
-  readonly #counts = new Map<string, number>();
+/** One look: its name, and the setting itself, so that two of one name can be told apart. */
+export interface Look {
+  readonly formatting: string;
+  readonly setting: string;
+}
 
-  add(looks: readonly string[], places = 1): void {
-    for (const look of looks) {
-      this.#counts.set(look, (this.#counts.get(look) ?? 0) + places);
+/** What one change loses, as its parts are carried over. */
+export class LossCount {
+  readonly #lost: { node: unknown; formatting: string; places: number }[] = [];
+  /** Paragraphs whose alignment the new Markdown says, as a table's column can. */
+  readonly saidAlignment = new Set<unknown>();
+
+  /** Looks of a stored node that has nothing to give them to. */
+  add(node: RichTextNode, looks: readonly Look[]): void {
+    for (const formatting of new Set(looks.map(look => look.formatting))) {
+      this.#lost.push({ node, formatting, places: 1 });
     }
   }
 
-  /** In the order they were met. */
-  list(): FormattingLoss[] {
-    return [...this.#counts].map(([formatting, count]) => ({
-      formatting,
-      count,
-    }));
+  addPlaces(formatting: string, places: number): void {
+    this.#lost.push({ node: undefined, formatting, places });
+  }
+
+  /** By name, in the order they were met, without those `isNamed` says are told of already. */
+  list(
+    isNamed: (node: unknown, formatting: string) => boolean
+  ): FormattingLoss[] {
+    const counts = new Map<string, number>();
+    for (const { node, formatting, places } of this.#lost) {
+      if (isNamed(node, formatting)) continue;
+      counts.set(formatting, (counts.get(formatting) ?? 0) + places);
+    }
+    return [...counts].map(([formatting, count]) => ({ formatting, count }));
   }
 }
 
@@ -48,65 +71,81 @@ const STYLES: Readonly<Record<string, string>> = {
 export const LETTER_CASE =
   TEXT_FORMAT.LOWERCASE | TEXT_FORMAT.UPPERCASE | TEXT_FORMAT.CAPITALIZE;
 
+const look = (formatting: string, ...setting: unknown[]): Look => ({
+  formatting,
+  setting: JSON.stringify(setting),
+});
+
 /** The looks of one text. */
-export function textLooks(node: RichTextNode): string[] {
-  const looks = new Set<string>();
+export function textLooks(node: RichTextNode): Look[] {
+  const looks: Look[] = [];
   if (typeof node.style === "string") {
     for (const declaration of node.style.split(";")) {
-      const property = declaration.split(":")[0]?.trim().toLowerCase();
-      if (property) looks.add(STYLES[property] ?? "text style");
+      const [name = "", ...value] = declaration.split(":");
+      const property = name.trim().toLowerCase();
+      if (!property) continue;
+      looks.push(
+        look(STYLES[property] ?? "text style", property, value.join(":").trim())
+      );
     }
   }
-  if (Number(node.format ?? 0) & LETTER_CASE) looks.add("letter case");
-  addState(node, looks);
-  return [...looks];
+  const letterCase = Number(node.format ?? 0) & LETTER_CASE;
+  if (letterCase) looks.push(look("letter case", letterCase));
+  return [...looks, ...stateLooks(node)];
 }
 
 /** The settings a node carries beside its own fields. */
-function addState(node: RichTextNode, looks: Set<string>): void {
-  if (!isPlainRecord(node.$)) return;
-  for (const key of Object.keys(node.$)) {
-    looks.add(key === "wordStyle" ? "word style" : "other settings");
-  }
+function stateLooks(node: RichTextNode): Look[] {
+  if (!isPlainRecord(node.$)) return [];
+  return Object.entries(node.$).map(([key, value]) =>
+    look(key === "wordStyle" ? "word style" : "other settings", key, value)
+  );
 }
 
 const isSet = (value: unknown): boolean =>
   value !== undefined && value !== null && value !== "" && value !== 0;
 
 /** The looks of a block, an image or a link itself, without its content. */
-export function blockLooks(node: RichTextNode): string[] {
-  const looks = new Set<string>();
-  addState(node, looks);
+export function blockLooks(node: RichTextNode): Look[] {
+  const looks = stateLooks(node);
   switch (node.type) {
     case "image":
-      if (isSet(node.width) || isSet(node.height)) looks.add("image size");
+      if (isSet(node.width) || isSet(node.height)) {
+        looks.push(look("image size", node.width, node.height));
+      }
       break;
     case "link":
     case "autolink":
       if (isFollowedLink(node) && !isUrlSafe(node.url)) {
-        looks.add("link address");
+        looks.push(look("link address", node.url));
       } else if (isSet(node.target) || isSet(node.rel)) {
-        looks.add("link target");
+        looks.push(look("link target", node.target, node.rel));
       }
       break;
     case "table":
-      if (isSet(node.colWidths)) looks.add("column widths");
+      if (isSet(node.colWidths)) {
+        looks.push(look("column widths", node.colWidths));
+      }
       break;
     case "tablerow":
-      if (isSet(node.height)) looks.add("row height");
+      if (isSet(node.height)) looks.push(look("row height", node.height));
       break;
     case "tablecell":
-      if (isSet(node.backgroundColor)) looks.add("cell colour");
-      if (Number(node.headerState ?? 0) & 2) looks.add("header column");
+      if (isSet(node.backgroundColor)) {
+        looks.push(look("cell colour", node.backgroundColor));
+      }
+      if (Number(node.headerState ?? 0) & 2) looks.push(look("header column"));
       break;
     default:
-      if (isSet(node.format)) looks.add("alignment");
-      if (node.type !== "listitem" && isSet(node.indent)) looks.add("indent");
+      if (isSet(node.format)) looks.push(look("alignment", node.format));
+      if (node.type !== "listitem" && isSet(node.indent)) {
+        looks.push(look("indent", node.indent));
+      }
   }
-  return [...looks];
+  return looks;
 }
 
 /** The looks of any node, without its content. */
-export function nodeLooks(node: RichTextNode): string[] {
+export function nodeLooks(node: RichTextNode): Look[] {
   return typeof node.text === "string" ? textLooks(node) : blockLooks(node);
 }

@@ -6,7 +6,9 @@
  * the text was written from has, and most of its words are usually still
  * there. The two are aligned block by block and word by word: what is the same
  * stays the stored node, what changed keeps the settings of what it replaced,
- * and what had no counterpart is counted as lost.
+ * and what had no counterpart is counted as lost. Words that went from their
+ * place without anything in it are counted by nobody here: whether they stand
+ * somewhere else is asked of the whole text afterwards (`standing-words.ts`).
  *
  * "The same" is judged by the converter itself: two blocks are the same when
  * their Markdown is, and their placeholders stand for the same nodes.
@@ -291,7 +293,7 @@ function loseAll(nodes: readonly RichTextNode[], carrying: Carrying): void {
   const stack = [...nodes];
   for (let node = stack.pop(); node; node = stack.pop()) {
     if (!isPlainRecord(node) || carrying.kept.has(node)) continue;
-    carrying.losses.add(nodeLooks(node));
+    carrying.losses.add(node, nodeLooks(node));
     for (const child of childrenOf(node)) stack.push(child);
   }
 }
@@ -365,7 +367,7 @@ function carryChildren(
     takeEmpties(origin.index + 1);
   });
   const dropped = empties.reduce((count, nodes) => count + nodes.length, 0);
-  if (dropped > 0) carrying.losses.add(["empty paragraphs"], dropped);
+  if (dropped > 0) carrying.losses.addPlaces("empty paragraphs", dropped);
   return out;
 }
 
@@ -456,7 +458,7 @@ function carryNode(
   if (carrying.kept.has(before) || carrying.kept.has(after)) return after;
   if (before.type !== after.type) {
     if (holdsLine(before) && holdsLine(after)) {
-      carrying.losses.add(blockLooks(before));
+      carrying.losses.add(before, blockLooks(before));
       const children = carryLine(
         childrenOf(before),
         childrenOf(after),
@@ -469,7 +471,7 @@ function carryNode(
   }
   if (before.type === "image" && before.src !== after.src) {
     // A size belongs to the picture that was there.
-    carrying.losses.add(blockLooks(before));
+    carrying.losses.add(before, blockLooks(before));
     return after;
   }
   const node = withWritten(before, after);
@@ -483,19 +485,23 @@ function carryNode(
           { type: after.type, listType: after.listType },
           carrying
         );
-  return settled(node, before, after);
+  return settled(node, before, after, carrying);
 }
 
 /** The settings of a kind that both sides have a part in. */
 function settled(
   node: RichTextNode,
   before: RichTextNode,
-  after: RichTextNode
+  after: RichTextNode,
+  { losses }: Carrying
 ): RichTextNode {
   switch (node.type) {
     case "paragraph": {
       // A table's column can say how it is aligned.
-      if (after.format) node.format = after.format;
+      if (after.format) {
+        node.format = after.format;
+        losses.saidAlignment.add(node);
+      }
       const first = childrenOf(node).find(
         ({ type }) => type === "text" || type === "tab"
       );
@@ -685,13 +691,16 @@ function carryRun(
   const looks = new Set((leaves.length > 0 ? leaves : beside).map(lookOf));
   const [look] = looks;
   const [leaf] = leaves.length > 0 ? leaves : beside;
-  if (looks.size === 1 && look && leaf) {
+  // An image or a line break has no use for a text's look.
+  if (looks.size === 1 && look && leaf && come.some(({ isText }) => isText)) {
     for (const unit of come) {
       if (unit.isText) sources.set(unit, { kind: "look", leaf });
     }
     return;
   }
-  for (const lost of new Set(leaves)) carrying.losses.add(textLooks(lost));
+  for (const lost of new Set(leaves)) {
+    carrying.losses.add(lost, textLooks(lost));
+  }
 }
 
 /** Pairs images of one address whose words changed; answers what is left. */
@@ -714,7 +723,7 @@ function carryImages(
     sources.set(unit, { kind: "same", unit: { ...old, leaf } });
   }
   for (const unit of left.filter(isImage)) {
-    carrying.losses.add(blockLooks(unit.leaf));
+    carrying.losses.add(unit.leaf, blockLooks(unit.leaf));
   }
   return left;
 }
@@ -801,7 +810,7 @@ function carryLinks(
   // Links that only went away took their settings with them.
   if (newUnits.every(unit => sources.get(unit)?.kind === "same")) return links;
   for (const link of left.keys()) {
-    if (!continued.has(link)) carrying.losses.add(blockLooks(link));
+    if (!continued.has(link)) carrying.losses.add(link, blockLooks(link));
   }
   return links;
 }

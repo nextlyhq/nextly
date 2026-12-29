@@ -32,6 +32,7 @@ import type { StoredPlaceholder } from "../../shared/lib/rich-text-markdown-inli
 
 import { carryOver } from "./carry-over";
 import { type FormattingLoss, LossCount } from "./looks";
+import { lossesOf } from "./standing-words";
 
 /** One part of a text to change. */
 export interface RichTextEdit {
@@ -73,7 +74,11 @@ export type RichTextChange =
         StoredPlaceholder,
         "number" | "kind" | "words"
       >[];
-      /** Looks the stored text had where it was rewritten. */
+      /**
+       * Looks the stored text had and the new one has not: named with their
+       * words for as long as those are in the text, counted where a rewritten
+       * part has nothing to give them to.
+       */
       readonly lost: readonly FormattingLoss[];
     }
   | { readonly ok: false; readonly problems: readonly ChangeProblem[] };
@@ -460,10 +465,11 @@ function finish(
     ...stored,
     root: { ...stored.root, children },
   };
+  const now = writeRichTextMarkdown(value);
   return {
     ok: true,
     value,
-    markdown: writeRichTextMarkdown(value)?.markdown ?? "",
+    markdown: now?.markdown ?? "",
     isChanged:
       children.length !== before.length ||
       children.some((child, i) => child !== before[i]),
@@ -472,6 +478,6 @@ function finish(
       kind,
       words,
     })),
-    lost: losses.list(),
+    lost: lossesOf(before, children, now, keptIn(written), losses),
   };
 }
