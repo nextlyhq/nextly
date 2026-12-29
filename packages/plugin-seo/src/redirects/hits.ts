@@ -10,9 +10,14 @@
  * note lost with its process (a server stopped between a hit and its write)
  * leaves the count a little low, never wrong in the other direction.
  *
+ * A write waits for the redirect's row, and may be left standing, only as long
+ * as {@link COUNT_BOUNDS} says: a serverless host can suspend a server in the
+ * middle of one, and every other server counting that redirect would wait for
+ * it. Hits whose row was busy are kept and written with the next hit.
+ *
  * @module redirects/hits
  */
-import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 
 import { redirectsSlug } from "./collection";
 import { redirectOf } from "./store";
@@ -24,8 +29,26 @@ interface Noted {
   last: string;
 }
 
+/**
+ * How long a count may stand with no statement running before the database
+ * ends it, and how long one waits for a row another server is counting on.
+ * The wait is short, since a server's Proxy may have one connection, which the
+ * next visitor's request needs.
+ */
+const COUNT_BOUNDS = { idleMs: 5_000, lockWaitMs: 1_000 } as const;
+
 /** Add `noted` to the redirect `id`'s count, under its row's lock. */
 async function writeHits(
+  ctx: PluginContext,
+  id: string,
+  noted: Noted
+): Promise<void> {
+  await ctx.db.withTransactionBounds(COUNT_BOUNDS, () =>
+    addHits(ctx, id, noted)
+  );
+}
+
+async function addHits(
   ctx: PluginContext,
   id: string,
   noted: Noted
@@ -75,13 +98,60 @@ type HitWriter = (
   noted: Noted
 ) => Promise<void>;
 
+/** `noted` added to what `held` keeps for the redirect `id`. */
+function add(held: Map<string, Noted>, id: string, noted: Noted): void {
+  const before = held.get(id);
+  held.set(id, {
+    hits: (before?.hits ?? 0) + noted.hits,
+    last:
+      before !== undefined && before.last > noted.last
+        ? before.last
+        : noted.last,
+  });
+}
+
+/**
+ * Whether a write failed for waiting, on the row or for a connection: then
+ * nothing of it is stored, so writing its hits again counts none twice. After
+ * any other failure that is not certain.
+ */
+function onlyWaited(error: unknown): boolean {
+  return NextlyError.isCode(error, "DATABASE_BUSY");
+}
+
 /**
  * A counter for one server, writing its notes as described above; `write`
  * is replaced by tests.
  */
 export function redirectHits(write: HitWriter = writeHits): RedirectHits {
   const pending = new Map<string, Noted>();
+  /** Hits whose row was busy: written again with the next hit, never in a loop. */
+  const waiting = new Map<string, Noted>();
   let writing: Promise<void> | undefined;
+  /** Said once, until a write goes through again: a busy site has a hit every moment. */
+  let failureSaid = false;
+
+  const writeOne = async (
+    ctx: PluginContext,
+    id: string,
+    noted: Noted
+  ): Promise<void> => {
+    try {
+      await write(ctx, id, noted);
+      failureSaid = false;
+    } catch (error) {
+      if (onlyWaited(error)) {
+        add(waiting, id, noted);
+        return;
+      }
+      // A count is worth less than the next request: it is let go.
+      if (failureSaid) return;
+      failureSaid = true;
+      ctx.logger.warn("The SEO plugin could not count a redirect's hits", {
+        error,
+      });
+    }
+  };
 
   const start = (ctx: PluginContext): void => {
     if (writing !== undefined) return;
@@ -89,19 +159,7 @@ export function redirectHits(write: HitWriter = writeHits): RedirectHits {
       while (pending.size > 0) {
         const batch = [...pending];
         pending.clear();
-        for (const [id, noted] of batch) {
-          try {
-            await write(ctx, id, noted);
-          } catch (error) {
-            // A count is worth less than the next request: it is let go.
-            ctx.logger.warn(
-              "The SEO plugin could not count a redirect's hits",
-              {
-                error,
-              }
-            );
-          }
-        }
+        for (const [id, noted] of batch) await writeOne(ctx, id, noted);
       }
     })().finally(() => {
       writing = undefined;
@@ -112,12 +170,9 @@ export function redirectHits(write: HitWriter = writeHits): RedirectHits {
 
   return {
     note(ctx, id, at = new Date()) {
-      const last = at.toISOString();
-      const held = pending.get(id);
-      pending.set(id, {
-        hits: (held?.hits ?? 0) + 1,
-        last: held !== undefined && held.last > last ? held.last : last,
-      });
+      add(pending, id, { hits: 1, last: at.toISOString() });
+      for (const [kept, noted] of waiting) add(pending, kept, noted);
+      waiting.clear();
       start(ctx);
     },
     async written() {
