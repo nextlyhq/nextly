@@ -10,7 +10,7 @@
  * Asked through each way a publish is made: the Direct API and REST with the status alone, REST with
  * the whole form as the admin sends it, a bulk update, and a release carried out when it is due.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   grantTo,
@@ -34,6 +34,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { createDynamicHandlers } from "../../../routeHandler";
+import type { Logger } from "../../../shared/types";
 import type { JobRegistry } from "../../jobs/job-registry";
 import { runJobsPass } from "../../jobs/jobs-runner";
 import { scheduleAsItStands } from "../../releases/__tests__/helpers/release-writes";
@@ -342,8 +343,8 @@ const publishAs = (
         named(error.publicData?.errors, error)
     );
 
-/** The editor's release of the page, scheduled and carried out: what it leaves live. */
-async function releasedWhenDue(t: TestNextly, id: string): Promise<void> {
+/** The editor's release of the page, scheduled and carried out: what of it failed, and why. */
+async function releasedWhenDue(t: TestNextly, id: string): Promise<Doc[]> {
   const release = await t.nextly.releases.create({ title: "Launch" });
   await t.nextly.releases.addMember({
     releaseId: release.id,
@@ -360,11 +361,16 @@ async function releasedWhenDue(t: TestNextly, id: string): Promise<void> {
     new Date(Date.now() - 1_000),
     "UTC"
   );
+  // The pass reports each document it could not publish, and why, in the log alone.
+  const log = vi.spyOn(container.get<Logger>("logger"), "error");
   await runJobsPass(
     current!.adapter,
     container.get<JobRegistry>("jobRegistry"),
     { retentionMs: null }
   );
+  const failed = log.mock.calls.map(([, detail]) => detail as Doc);
+  log.mockRestore();
+  return failed;
 }
 
 /** The editor's own changes, each of one part of the entry. */
@@ -791,7 +797,7 @@ describe.each(
       const t = await boot(dialect, layout, ["en", "de"]);
       const own = await published(t);
       await save(t, own, EDITOR, { title: "Theirs" });
-      await releasedWhenDue(t, own);
+      expect(await releasedWhenDue(t, own)).toEqual([]);
       expect(await read(t, own)).toMatchObject({
         title: "Theirs",
         kept: "live",
@@ -799,7 +805,15 @@ describe.each(
 
       const other = await published(t);
       await save(t, other, OWNER, { kept: "owner's", title: "Owner's" });
-      await releasedWhenDue(t, other).catch(() => undefined);
+      expect(await releasedWhenDue(t, other)).toEqual([
+        expect.objectContaining({
+          entryId: other,
+          failure: "WRITE_FAILED",
+          detail: "Validation failed.",
+        }),
+      ]);
+      // The log names no field; the same publish, asked for directly, names the one it is.
+      expect(await WAYS["the Direct API"]!(t, other)).toEqual(["kept"]);
       expect(await read(t, other)).toMatchObject({
         title: "Live",
         kept: "live",
