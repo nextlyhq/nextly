@@ -49,6 +49,7 @@ import {
 } from "../../di/register";
 import { bindIssuedTokens } from "../../domains/auth/services/token-account-binding";
 import type { SiteEnvironment } from "../../domains/environments/environments";
+import { resolveRegistryNameFromCatalog } from "../../domains/field-groups/storage/resolve-storage-names";
 import { defineJob, JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
 import { runJobs } from "../../domains/jobs/run-jobs";
@@ -970,6 +971,8 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       await boundedReconcileCore(adapter, startBusyTableBounds(), () => {})({
         db: adapter.getDrizzle(),
         dialect,
+        // As a start names it: a database just made has the registry under its current name.
+        fieldGroupRegistryTable: await resolveRegistryNameFromCatalog(adapter),
         allowDestructive: true,
         bindIssuedTokens: (db, on) =>
           bindIssuedTokens(whoseAccountLeaves(db, beside), on),
