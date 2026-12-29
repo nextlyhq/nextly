@@ -782,6 +782,10 @@ hold, so a run that stopped part-way is finished by the next one:
 
 Once the record exists, the registry rows only ever come from the migrations, never again from
 the configuration: change a declaration, then run `nextly migrate:create` and `nextly migrate`.
+Where something other than a migration has changed or deleted a row, such as a command run from
+other code than the site's, `nextly migrate` brings it in line with the newest applied migration,
+and names it with what differed. In development (`NODE_ENV=development`), where a start keeps the
+rows in step with your code, it only adds rows that are missing.
 A pending migration written by an earlier release's `migrate:create` is refused, naming the file,
 when it comes after one that carries the metadata or after the record, since nothing would
 record the registry after it. Replace it with one written by this release's

@@ -1,14 +1,18 @@
 /**
  * Runs an operation's command and lays out what it says, in the mode the run asked for.
  *
- * Under `--json`, standard output holds exactly one document and nothing else, so a script or an
- * agent can parse it whole. Everything the run prints on its way (progress, the logger's lines,
+ * Standard output that is read by a program or kept in a file holds the command's result alone, in
+ * both modes. Everything the run prints on its way (progress, the lines a site logs as it starts,
  * `console.log`, notices) is sent to standard error while it runs, and a program it starts is
- * handed standard error for its output too (`childStdio`). A run that throws still ends with one
- * document, not ok, with the error in the CLI's error shape. So does a run that ends the process
- * before its document (an interrupt ends with 130 through `process.exit`): its exit code goes in
- * the document, written as the process ends. As text, the command renders its own
- * outcome and standard output is left alone.
+ * handed standard error for its output too (`childStdio`). Text on a terminal is left as it is
+ * printed: a person reads both there, and a question, asked only at a terminal, stays on the stream
+ * the person sees.
+ *
+ * Under `--json` the result is exactly one document, so a script or an agent can parse it whole. A
+ * run that throws still ends with one document, not ok, with the error in the CLI's error shape. So
+ * does a run that ends the process before its document (an interrupt ends with 130 through
+ * `process.exit`): its exit code goes in the document, written as the process ends. As text, the
+ * command renders its own outcome once the run is over.
  *
  * @module cli/render/run-rendered
  * @experimental
@@ -34,12 +38,20 @@ export interface RunIo {
 }
 
 /**
- * The standard streams for a program a run starts (a package manager, a build): under `--json` its
- * standard output goes to standard error (file descriptor 2), where it cannot break the document;
- * as text it shares the terminal.
+ * Whether standard output is kept for the result alone: always under `--json`, and as text wherever
+ * it is no terminal.
+ */
+function resultAlone(mode: OutputMode): boolean {
+  return mode === "json" || process.stdout.isTTY !== true;
+}
+
+/**
+ * The standard streams for a program a run starts (a package manager, a build): where standard
+ * output is the result's alone, the program's goes to standard error (file descriptor 2), where it
+ * cannot break it; otherwise it shares the terminal.
  */
 export function childStdio(mode: OutputMode): StdioOptions {
-  return mode === "json" ? ["inherit", 2, 2] : "inherit";
+  return resultAlone(mode) ? ["inherit", 2, 2] : "inherit";
 }
 
 /** A write to standard output, made to standard error instead. */
@@ -152,7 +164,9 @@ export async function runRendered<Result>(args: {
 }): Promise<number> {
   const io: RunIo = { mode: args.mode, childStdio: childStdio(args.mode) };
   if (args.mode === "text") {
-    const outcome = await args.run(io);
+    const outcome = resultAlone(args.mode)
+      ? await withStandardOutputOnStandardError(() => args.run(io))
+      : await args.run(io);
     args.renderText(outcome);
     return outcome.exitCode;
   }

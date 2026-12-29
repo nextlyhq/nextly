@@ -8,6 +8,7 @@ import type { FieldConfig } from "../../../../collections/fields/types";
 import {
   compareDefinitions,
   differenceLine,
+  fieldGroupsOfCollections,
   silentJsonFields,
   type DeclaredDefinition,
   type DefinitionKind,
@@ -232,6 +233,63 @@ describe("what makes two fields different", () => {
     ],
   ])("is %s", (_what, code, database) => {
     expect(compared(field("f", code), field("f", database))).toEqual(["f"]);
+  });
+});
+
+describe("the field groups collections use", () => {
+  const using = (...slugs: string[]) =>
+    slugs.map(slug => field(slug, { type: "component", component: slug }));
+  const of = (
+    code: DeclaredDefinition[],
+    database: StoredDefinition[]
+  ): string[] =>
+    [...fieldGroupsOfCollections(new Set(["posts"]), code, database)].sort();
+
+  it("are those the code names and those the database names, at any depth, and no other's", () => {
+    expect(
+      of(
+        [
+          declared("collection", using("in_code")),
+          declared("collection", using("of_pages"), "pages"),
+          declared("single", using("of_single")),
+          declared("field group", using("inner_code"), "in_code"),
+        ],
+        [
+          stored("collection", [
+            field("rows", {
+              type: "repeater",
+              fields: [
+                field("zone", { type: "component", components: ["a", "b"] }),
+              ],
+            }),
+          ]),
+          stored("field group", using("inner_database"), { slug: "a" }),
+          stored("field group", using("unused_inner"), { slug: "unused" }),
+        ]
+      )
+    ).toEqual(["a", "b", "in_code", "inner_code", "inner_database"]);
+  });
+
+  it("end where a field group holds itself", () => {
+    expect(
+      of(
+        [],
+        [
+          stored("collection", using("a")),
+          stored("field group", using("b"), { slug: "a" }),
+          stored("field group", using("a"), { slug: "b" }),
+        ]
+      )
+    ).toEqual(["a", "b"]);
+  });
+
+  it("are the database's alone where the Schema Builder holds the type", () => {
+    expect(
+      of(
+        [declared("collection", using("in_code"))],
+        [stored("collection", using("built"), { builder: true })]
+      )
+    ).toEqual(["built"]);
   });
 });
 

@@ -35,6 +35,8 @@ const work = vi.hoisted(() => ({
 /** Each refresh the upgrade asked for, and how each answers, by whether it is a dry run. */
 const tools = vi.hoisted(() => ({
   calls: [] as { dryRun: boolean; after: string }[],
+  /** The release each run would name if it were stopped during the refresh. */
+  stoppedAt: [] as string[],
   answer: (_dryRun: boolean): unknown => undefined,
 }));
 
@@ -51,6 +53,10 @@ vi.mock("../../../../cli/commands/upgrade-coding-tools", async original => ({
   // Nothing is started here: the refresh below never runs Node.
   nodeRunner: () => () =>
     Promise.reject(new Error("no refresh is started in this suite")),
+  endStoppedAt: (version: string) => {
+    tools.stoppedAt.push(version);
+    return () => Promise.resolve();
+  },
   refreshCodingTools: (
     input: CodingToolsRefreshInput,
     deps: CodingToolsRefreshDeps
@@ -105,8 +111,6 @@ function oneReleaseBehind(raw: unknown): Promise<unknown> {
     return Promise.resolve(undefined);
   }
   args.log("Moving every Nextly package to 1.1.0:");
-  args.log("Every Nextly package is at 1.1.0.");
-  args.log(`Release notes: ${MOVED.releaseNotes ?? ""}`);
   return Promise.resolve(MOVED);
 }
 
@@ -120,7 +124,6 @@ function alreadyCurrent(raw: unknown): Promise<unknown> {
     args.report({ changes: [], notes: lines });
     return Promise.resolve(undefined);
   }
-  for (const line of lines) args.log(line);
   return Promise.resolve({
     moved: false,
     version: "1.1.0",
@@ -145,6 +148,7 @@ beforeEach(() => {
   vi.stubEnv("NEXTLY_TELEMETRY_DISABLED", "1");
   work.answer = oneReleaseBehind;
   tools.calls = [];
+  tools.stoppedAt = [];
   tools.answer = dryRun => (dryRun ? { kind: "would-refresh" } : REFRESHED);
 });
 afterEach(() => {
@@ -179,16 +183,22 @@ describe("nextly upgrade and the coding tools", () => {
       { dryRun: true, after: "upgrade" },
       { dryRun: false, after: "upgrade" },
     ]);
-    const lines = linesOf(run.stdout);
-    const moved = lineSaying(lines, "Every Nextly package is at 1.1.0.");
-    const refreshed = lineSaying(lines, REFRESHED_LINE);
-    expect(moved).toBeGreaterThanOrEqual(0);
-    expect(refreshed).toBeGreaterThan(moved);
-    // Named once, and last: after the refresh's lines, not by the package work before them.
-    expect(lines[lines.length - 1]).toContain(NEXT_LINE_START);
-    expect(lines.filter(line => line.includes(NEXT_LINE_START))).toHaveLength(
-      1
-    );
+    // A run stopped during the refresh, before the result is printed, can still say where the
+    // packages are.
+    expect(tools.stoppedAt).toEqual(["1.1.0"]);
+    // Standard output is no terminal here: the move and the refresh are said beside it as they go,
+    // and the result stands on it, printed once both are done.
+    const said = linesOf(run.stderr);
+    const moving = lineSaying(said, "Moving every Nextly package to 1.1.0:");
+    expect(moving).toBeGreaterThanOrEqual(0);
+    expect(lineSaying(said, REFRESHED_LINE)).toBeGreaterThan(moving);
+    expect(run.stderr).not.toContain(NEXT_LINE_START);
+    // The next step is named once, and last.
+    expect(linesOf(run.stdout)).toEqual([
+      "Every Nextly package is at 1.1.0.",
+      `Release notes: ${MOVED.releaseNotes ?? ""}`,
+      expect.stringContaining(NEXT_LINE_START),
+    ]);
   });
 
   it("refreshes nothing, and names no next step, where no package moved", async () => {
@@ -218,7 +228,6 @@ describe("nextly upgrade and the coding tools", () => {
       result: { ...MOVED, codingTools: REFRESHED },
     });
     expect(run.stderr).toContain(REFRESHED_LINE);
-    expect(run.stderr).toContain(NEXT_LINE_START);
   });
 
   it("plans the refresh as a step under --dry-run where a coding tool was set up, and runs none", async () => {
