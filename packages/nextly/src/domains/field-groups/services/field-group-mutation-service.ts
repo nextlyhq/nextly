@@ -559,6 +559,22 @@ interface WriteScope {
   keptTranslations?: Map<string, KeptTranslations>;
 }
 
+/** How {@link FieldGroupMutationService.storedInstance} reads a stored instance's translations. */
+interface StoredRead {
+  /**
+   * Every translated value, a plain one included, as a field rule reads them;
+   * otherwise only where a container is translated, which is all the
+   * restoring of containers reads.
+   */
+  everyTranslated?: boolean;
+  /**
+   * Its row in the write's language, taken from the one read of the
+   * translations the list or zone being saved keeps (`translationsOf`), as
+   * its drops are judged: read alone otherwise.
+   */
+  kept?: boolean;
+}
+
 /** A list's or a zone's kept instances of one field group; see `WriteScope.keptTranslations`. */
 interface KeptTranslations {
   /** Those not judged yet. */
@@ -4438,12 +4454,9 @@ export class FieldGroupMutationService extends BaseService {
     // translated values are read whole where an update rule can read them.
     const whole =
       mode === "update" && storedId !== undefined
-        ? await this.storedInstance(
-            slug,
-            storedId,
-            componentFields,
-            hasFieldAccessRule("fieldGroup", slug, "update")
-          )
+        ? await this.storedInstance(slug, storedId, componentFields, {
+            everyTranslated: hasFieldAccessRule("fieldGroup", slug, "update"),
+          })
         : undefined;
     const judge = (data: Record<string, unknown>) =>
       applyFieldWriteAccess({
@@ -4516,12 +4529,7 @@ export class FieldGroupMutationService extends BaseService {
     slug: string,
     instanceId: string,
     componentFields: readonly FieldConfig[],
-    /**
-     * Whether every translated value is read, a plain one included, as a
-     * field rule reads them; otherwise only where a container is translated
-     * (`translatedRow`), which is all the restoring of containers reads.
-     */
-    everyTranslated = false
+    read: StoredRead = {}
   ): Promise<Record<string, unknown>> {
     const instance = {
       ...storedFieldValues(
@@ -4534,7 +4542,7 @@ export class FieldGroupMutationService extends BaseService {
       slug,
       instanceId,
       componentFields,
-      everyTranslated
+      read
     );
     if (translated) {
       fillCompanionFields({
@@ -4558,8 +4566,7 @@ export class FieldGroupMutationService extends BaseService {
     slug: string,
     instanceId: string,
     componentFields: readonly FieldConfig[],
-    /** Read though no container is translated, for every translated value. */
-    everyTranslated = false
+    read: StoredRead = {}
   ): Promise<
     | {
         row: Record<string, unknown> | undefined;
@@ -4568,19 +4575,28 @@ export class FieldGroupMutationService extends BaseService {
       }
     | undefined
   > {
-    if (!everyTranslated && !holdsContainerFields(componentFields)) {
+    if (!read.everyTranslated && !holdsContainerFields(componentFields)) {
       return undefined;
     }
     const companion = await this.readyCompanion(slug);
     if (companion === undefined || !this.localization) return undefined;
     const { scope, schema } = companion;
     const locale = resolveRequestedLocale(this.localization, scope.locale);
-    const rows = await scope.select(schema.companionTableName, {
-      where: this.whereAnd({
-        [COMPANION_PARENT_COLUMN]: instanceId,
-        [COMPANION_LOCALE_COLUMN]: locale,
-      }),
-    });
+    // A kept instance's row is taken from its list's or zone's one read.
+    const rows = read.kept
+      ? (
+          (
+            await translationsOf(scope, slug, schema.companionTableName, [
+              instanceId,
+            ])
+          ).get(instanceId) ?? []
+        ).filter(row => String(row[COMPANION_LOCALE_COLUMN]) === locale)
+      : await scope.select(schema.companionTableName, {
+          where: this.whereAnd({
+            [COMPANION_PARENT_COLUMN]: instanceId,
+            [COMPANION_LOCALE_COLUMN]: locale,
+          }),
+        });
     return {
       row: rows[0],
       // With the shapes of the field groups its containers hold, as a read lays text over them.
@@ -5134,7 +5150,13 @@ export class FieldGroupMutationService extends BaseService {
       ? ((await this.storedLanguagesOf(at.slug, [at.storedId], fields)).get(
           at.storedId
         ) ?? [])
-      : [{ values: await this.storedInstance(at.slug, at.storedId, fields) }];
+      : [
+          {
+            values: await this.storedInstance(at.slug, at.storedId, fields, {
+              kept: true,
+            }),
+          },
+        ];
   }
 
   /** A write clearing a field-group field, judged as removing what it held. */

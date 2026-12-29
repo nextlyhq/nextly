@@ -660,11 +660,13 @@ describe.each(getConfiguredTestDialects())(
      * The reads of the companion asked by parent ids (`IN`) while `write`
      * runs: on the adapter, which a transaction's own reads are forwarded to,
      * so a read on the pool and one on the write's transaction are each seen
-     * once.
+     * once. Those whose query holds `asking` are counted: by default, those
+     * asked by parent ids.
      */
     async function companionReadsOf(
       handle: TestNextly,
-      write: () => Promise<unknown>
+      write: () => Promise<unknown>,
+      asking = '"op":"IN"'
     ): Promise<number> {
       let reads = 0;
       const adapter = handle.adapter as unknown as Record<string, Method>;
@@ -672,7 +674,7 @@ describe.each(getConfiguredTestDialects())(
       vi.spyOn(adapter, "select").mockImplementation((...args: unknown[]) => {
         if (
           args[0] === COMPANION &&
-          JSON.stringify(args[1] ?? {}).includes('"op":"IN"')
+          JSON.stringify(args[1] ?? {}).includes(asking)
         ) {
           reads++;
         }
@@ -760,6 +762,104 @@ describe.each(getConfiguredTestDialects())(
               _overwrite: true,
             },
           } as never)
+        );
+
+        expect(reads).toBe(1);
+        const after = (await trusted.findByID({
+          collection: "slidepages",
+          id,
+          depth: 1,
+        } as never)) as Doc;
+        expect((after[field] as Doc[]).map(each => each.heading)).toEqual([
+          "a2",
+          "b2",
+          "c2",
+        ]);
+      }
+    );
+
+    /**
+     * Its judging field shared by every language, beside translated text:
+     * each kept instance's drops are judged against its stored containers in
+     * the write's language alone, and those are read once for the whole list
+     * or zone too. Every read of the companion by parent is counted, whatever
+     * it asks, as the one-instance read asks by equality.
+     */
+    it.each(["many", "zone"])(
+      "reads the written language of every instance %s keeps in one read, its judging field shared",
+      async (field: string) => {
+        t = await createTestNextly({
+          ...(dialect === "sqlite" ? {} : { dialect }),
+          plugins: [guardPlugin],
+          localization: { locales: ["en", "de"], defaultLocale: "en" },
+          fieldGroups: [
+            defineFieldGroup({
+              slug: "slidenote",
+              localized: true,
+              fields: [
+                text({ name: "heading", localized: true }),
+                {
+                  // Shared by every language, its guard too.
+                  name: "box",
+                  type: "group",
+                  fields: [guard()],
+                } as never,
+              ],
+            }),
+          ],
+          collections: [
+            defineCollection({
+              slug: "slidepages",
+              fields: [
+                text({ name: "title" }),
+                fieldGroup({
+                  name: "many",
+                  component: "slidenote",
+                  repeatable: true,
+                }),
+                fieldGroup({
+                  name: "zone",
+                  components: ["slidenote"],
+                  repeatable: true,
+                }),
+              ],
+            }),
+          ],
+        } as never);
+        const trusted = new Nextly({ overrideAccess: true });
+        const note = (heading: string) => {
+          const instance: Doc = { heading, box: { guard: "free" } };
+          if (field === "zone") writeFieldGroupType(instance, "slidenote");
+          return instance;
+        };
+        const { item } = await trusted.create({
+          collection: "slidepages",
+          data: { title: "Home", [field]: [note("a"), note("b"), note("c")] },
+        } as never);
+        const id = String((item as Doc).id);
+        const before = (await trusted.findByID({
+          collection: "slidepages",
+          id,
+          depth: 1,
+        } as never)) as Doc;
+        const kept = before[field] as Doc[];
+        expect(kept).toHaveLength(3);
+
+        const reads = await companionReadsOf(
+          t,
+          () =>
+            trusted.update({
+              collection: "slidepages",
+              id,
+              data: {
+                [field]: kept.map(each => ({
+                  ...each,
+                  heading: `${each.heading}2`,
+                })),
+                _overwrite: true,
+              },
+            } as never),
+          '"_parent"'
         );
 
         expect(reads).toBe(1);
