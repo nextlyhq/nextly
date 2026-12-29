@@ -361,9 +361,9 @@ export class RunsRepository {
     to: string,
     now: Date,
     /**
-     * When the next pass is due, where it is put off: the hold runs from
-     * then, so a run waiting for a later pass is never taken for one whose
-     * runner stopped.
+     * When the next pass is due, where a step put the run off: the hold runs
+     * from then, so a run waiting for a later pass is never taken for one
+     * whose runner stopped.
      */
     dueAt: Date | null = null
   ): Promise<boolean> {

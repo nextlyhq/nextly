@@ -10,8 +10,9 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { scopeKeyId } from "../../../../auth/authenticated-scope";
+import { keyOfScope, scopeKeyId } from "../../../../auth/authenticated-scope";
 import { buildUserContext } from "../../../../auth/user-context";
+import { agentKeyAttribution } from "../../../agent-access/caller/agent-key";
 import type { ApiKeyStanding } from "../../../auth/services/api-key-service";
 import {
   inputWithoutRunAs,
@@ -134,6 +135,26 @@ describe("judging a run's starter before a step", () => {
     ]);
     // The scope names its key, so anything judging it again asks that key.
     expect(scopeKeyId(scope)).toBe("key-1");
+    expect(keyOfScope(scope)).toEqual({ ownerId: "u1", keyId: "key-1" });
+  });
+
+  it("says who the step's work is recorded under: the person, the key, or an agent behind its key", async () => {
+    const actorOf = async (keyId: string | null, forAgent = false) => {
+      const { reads: r } = reads({ key: activeKey({ forAgent }) });
+      const answer = await runAsResolver(r).resolve(
+        { startedBy: "u1", keyId },
+        NEEDS
+      );
+      if (!answer.stands) throw new Error(`refused: ${answer.cause}`);
+      return answer.actor;
+    };
+    expect(await actorOf(null)).toEqual({ type: "user", id: "u1" });
+    expect(await actorOf("key-1")).toEqual({ type: "apiKey", id: "key-1" });
+    expect(await actorOf("key-1", true)).toEqual({
+      type: "apiKey",
+      id: "key-1",
+      attribution: agentKeyAttribution("key-1"),
+    });
   });
 
   it("refuses a person who is deactivated or gone, before reading any key", async () => {

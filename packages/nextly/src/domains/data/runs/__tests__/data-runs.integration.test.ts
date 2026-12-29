@@ -1154,14 +1154,49 @@ describe.each(getConfiguredTestDialects())("data runs (%s)", dialect => {
     expect(handed).toMatchObject({ state: "running", step: 1 });
     expect(handed.runnerId).not.toBe(pass!.id);
 
-    // A person cancels it while it is running: asked, as a step may be in
-    // flight. Every instance left has lost the kind.
-    expect(await runs.cancel(run.id)).toMatchObject({ state: "running" });
+    // A cancel asked for as its last step ended, too late for that pass to
+    // see: recorded on the run. Every instance left has lost the kind.
+    await new RunsRepository(app.adapter).requestCancel(run.id, clock.now());
+    expect(await runs.get(run.id)).toMatchObject({ state: "running" });
     await runJobsPass(
       app.adapter,
       registryOf(app, new RunKindRegistry(), { now: clock.now }),
       { now: clock.now, retentionMs: null }
     );
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "cancelled",
+      step: 1,
+    });
+    expect(await pendingPasses(app, run.id)).toEqual([]);
+  });
+
+  it("stops a run between two passes at once when it is cancelled, and its next pass takes no step", async () => {
+    const app = await boot(dialect);
+    const dir = await folder();
+    const clock = testClock("2026-12-03T10:00:00.000Z");
+    const kinds = kindsWith(() => clock.advance(1_000));
+    const runs = runsOn(app, kinds, { now: clock.now });
+    const run = await runs.start({ kind: FIXTURE_KIND, input: input(dir) });
+    await runJobsPass(
+      app.adapter,
+      registryOf(app, kinds, { now: clock.now, marginMs: 0 }),
+      { now: clock.now, maxDurationMs: 1_500, retentionMs: null }
+    );
+    expect(await runs.get(run.id)).toMatchObject({
+      state: "running",
+      step: 1,
+      runnerStopped: false,
+      cancelsAtOnce: true,
+    });
+
+    expect(await runs.cancel(run.id)).toMatchObject({
+      state: "cancelled",
+      step: 1,
+    });
+    await runJobsPass(app.adapter, registryOf(app, kinds, { now: clock.now }), {
+      now: clock.now,
+      retentionMs: null,
+    });
     expect(await runs.get(run.id)).toMatchObject({
       state: "cancelled",
       step: 1,

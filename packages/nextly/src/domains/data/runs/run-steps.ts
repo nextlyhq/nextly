@@ -38,6 +38,7 @@
 import {
   runDetachedFromRequest,
   runWithCallerScope,
+  runWithRouteActor,
 } from "../../../auth/caller-scope";
 import { NextlyError } from "../../../errors";
 
@@ -46,6 +47,7 @@ import {
   STARTER_FELL_ERROR,
   storedKeyId,
   type RunAsResolver,
+  type StandingStarter,
 } from "./run-as";
 import { LONGEST_STEP_MS } from "./run-hold";
 import type { RunHeldEffects } from "./run-held-effects";
@@ -54,7 +56,6 @@ import {
   pauseStage,
   RUN_RETRY_AT_MOST_MS,
   type AnyRunKind,
-  type RunAsCaller,
   type RunKindRegistry,
   type RunJson,
   type RunStepOutcome,
@@ -447,23 +448,23 @@ function savedOutcome(
 }
 
 /**
- * The caller a step of `kind` acts as, rebuilt from the run's record: none
+ * Who a step of `kind` acts as, rebuilt from the run's record: nobody
  * for a kind that runs as nobody; `null` when the run's starter no longer
  * stands (or none was recorded, or nothing here can judge them), so the
  * step must not run.
  */
-async function stepCaller(
+async function stepStarter(
   deps: RunStepsDeps,
   kind: AnyRunKind,
   run: DataRunRow
-): Promise<RunAsCaller | undefined | null> {
+): Promise<StandingStarter | undefined | null> {
   if (kind.runAs === undefined) return undefined;
   if (run.startedBy === null || deps.runAs === undefined) return null;
   const answer = await deps.runAs.resolve(
     { startedBy: run.startedBy, keyId: storedKeyId(run.input) },
     kind.runAs
   );
-  return answer.stands ? answer.caller : null;
+  return answer.stands ? answer : null;
 }
 
 /**
@@ -471,14 +472,20 @@ async function stepCaller(
  * request the pass is driven from, and with a key's own scope in force for
  * everything the code calls, as a request made on that key has it. So a call
  * that names only the person is judged by the key too, never by all the
- * person may do.
+ * person may do. What it writes as its starter is recorded under them as a
+ * request of theirs is: the key by its id, never the person who made it.
  */
 function actingAs<T>(
-  runAs: RunAsCaller | undefined,
+  starter: StandingStarter | undefined,
   work: () => Promise<T>
 ): Promise<T> {
+  if (starter === undefined) return runDetachedFromRequest(work);
+  const { caller, actor } = starter;
+  const { id: userId } = caller.user;
   return runDetachedFromRequest(() =>
-    runWithCallerScope(runAs?.authenticatedScope, work, runAs?.user.id)
+    runWithRouteActor({ userId, actor }, () =>
+      runWithCallerScope(caller.authenticatedScope, work, userId)
+    )
   );
 }
 
@@ -500,8 +507,8 @@ async function takeStep(
 ): Promise<"failed" | "lost" | StepThen> {
   const { now } = time;
   try {
-    const runAs = await stepCaller(deps, kind, run);
-    if (runAs === null) {
+    const starter = await stepStarter(deps, kind, run);
+    if (starter === null) {
       const failed = await deps.store.markFailed(
         run.id,
         run.step,
@@ -511,7 +518,7 @@ async function takeStep(
       );
       return failed ? "failed" : "lost";
     }
-    return await actingAs(runAs, async () => {
+    return await actingAs(starter, async () => {
       const outcome = await kind.step({
         runId: run.id,
         runnerId,
@@ -521,7 +528,7 @@ async function takeStep(
         step: run.step,
         stepDeadline: time.stepDeadline,
         now: time.startedAt,
-        ...(runAs === undefined ? {} : { runAs }),
+        ...(starter === undefined ? {} : { runAs: starter.caller }),
       });
       const { saved, then } = savedOutcome(outcome, now());
       const committed = await deps.store.commitStep(

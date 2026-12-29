@@ -23,10 +23,12 @@ import { nextly } from "../../direct-api/nextly";
 import { APPROVAL_WAITING_NOTICE } from "../../domains/agent-access/approvals/approval-notice";
 import { approvalRunKind } from "../../domains/agent-access/approvals/approval-run-kind";
 import { createApiKeyExpiryAlertsJob } from "../../domains/auth/api-key-expiry-alerts";
+import type { ApiKeyService } from "../../domains/auth/services/api-key-service";
 import { heldRunEffects } from "../../domains/data/held-effects/end-held-run";
 import { createHeldReleaseJob } from "../../domains/data/held-effects/release-job";
 import { coreRunKinds, createDataRunJob } from "../../domains/data/runs";
 import { DataRuns } from "../../domains/data/runs/data-runs";
+import { liveRunAsReads, runAsResolver } from "../../domains/data/runs/run-as";
 import type { RunKindRegistry } from "../../domains/data/runs/run-kinds";
 import {
   createDocumentLockSweepJob,
@@ -248,6 +250,12 @@ export function registerJobServices(ctx: RegistrationContext): void {
     );
     return kinds;
   });
+  // The key a run was started on is looked up by the key service of this
+  // registration, on the database the run is kept in.
+  const runAs = () =>
+    runAsResolver(
+      liveRunAsReads(adapter, container.get<ApiKeyService>("apiKeyService"))
+    );
   container.registerSingleton<DataRuns>(
     "dataRuns",
     () =>
@@ -255,6 +263,7 @@ export function registerJobServices(ctx: RegistrationContext): void {
         adapter,
         kinds: container.get<RunKindRegistry>("dataRunKinds"),
         heldEffects: heldRunEffects,
+        runAs: runAs(),
       })
   );
 
@@ -464,6 +473,7 @@ export function registerJobServices(ctx: RegistrationContext): void {
         db: () => adapter,
         kinds: container.get<RunKindRegistry>("dataRunKinds"),
         heldEffects: heldRunEffects,
+        runAs: runAs(),
       })
     );
     // What a data run's writes held back, done once its run ends: every
