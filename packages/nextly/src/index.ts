@@ -119,6 +119,16 @@ export {
   type PluginNoticeKindDeclaration,
 } from "./domains/notices/notice-kinds";
 
+// The kinds of connection a plugin keeps on people's behalf, listed in its
+// `contributes.connections`. Re-exported by the plugin SDK.
+// @experimental
+export type { PluginConnectionSource } from "./domains/connected/plugin-sources";
+export type {
+  ConnectionMay,
+  SourceRow as ConnectionRow,
+  StandingRow as StandingConnection,
+} from "./domains/connected/source";
+
 // A plugin's emails to the site's owners: declared once with
 // `defineSuperAdminEmail`, listed in `contributes.superAdminEmails`, and sent
 // through `ctx.notify.superAdmins`. Re-exported by the plugin SDK.

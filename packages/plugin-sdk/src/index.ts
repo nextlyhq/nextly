@@ -1855,6 +1855,27 @@ export { noticeReaderFor } from "nextly";
 export { withRenamedNoticeKind } from "nextly";
 
 /**
+ * @experimental `contributes.connections` — the kinds of connection a plugin
+ * keeps on people's behalf, such as apps they approved, listed and revoked
+ * with the site's own at `/api/ai-access/connected`. Each is a
+ * `PluginConnectionSource`: its `name`, `title`, an optional line `about` it
+ * and its `kinds`, and three functions that take the plugin's `ctx` first.
+ * `list` answers one page of the connections that stand (`ConnectionRow`, with
+ * what each may do as a `ConnectionMay`), `standing` which stand
+ * (`StandingConnection`), and `end` ends exactly the ids it is given. Nextly
+ * decides who may see and end what before it asks, checks every answer,
+ * records each end with who did it, and shows a source that fails as not
+ * loaded without hiding another's. Held experimental until a first-party
+ * plugin uses it in production (see STABILITY.md).
+ */
+export type {
+  ConnectionMay,
+  ConnectionRow,
+  PluginConnectionSource,
+  StandingConnection,
+} from "nextly";
+
+/**
  * @experimental `defineSuperAdminEmail(declaration)` — declare one email the
  * plugin may send the site's owners (its super admins), and list it in
  * `contributes.superAdminEmails`: its `event`, what happened (`label`), why

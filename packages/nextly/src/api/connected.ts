@@ -35,11 +35,12 @@ import {
   type AuthContext,
 } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
-import { actorFromAuthContext } from "../auth/request-actor";
+import { actorFromAuthContext, type RequestActor } from "../auth/request-actor";
 import { container } from "../di/container";
 import { getService } from "../di/service-access";
 import { apiKeyPermissionsFor } from "../domains/auth/api-key-policy";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
+import { recordConnectionsEnded } from "../domains/command-door/ai-access-activity";
 import { listed } from "../domains/connected/asked";
 import {
   agentKeysSource,
@@ -51,10 +52,17 @@ import {
   whatWouldEnd,
   type NotEnded,
 } from "../domains/connected/ending";
-import type { AskedSource, SourceRow } from "../domains/connected/source";
+import { pluginConnectionSources } from "../domains/connected/plugin-sources";
+import {
+  SOURCE_WORDS_MAX,
+  type AskedSource,
+  type ConnectionSource,
+  type SourceRow,
+} from "../domains/connected/source";
 import { NextlyError } from "../errors/nextly-error";
 import type { ConnectionsEndingPublicData } from "../errors/public-data";
 import { getCachedNextly } from "../init";
+import { getNextlyLogger } from "../observability/logger";
 import { shownText } from "../shared/lib/shown-text";
 
 import { aiAccessCaller, MANAGE_AI_ACCESS } from "./ai-access-caller";
@@ -76,10 +84,8 @@ const REFUSAL = {
   end: { doing: "revoke connected apps and devices", route: ROUTE },
 };
 
-/** How long the words other people chose may be shown, in characters. */
+/** How long a name other people chose may be shown, in characters. */
 const NAME_MAX = 120;
-const WORDS_MAX = 80;
-const ABOUT_MAX = 200;
 
 const Of = z.enum(["mine", "everybody"]);
 const ListQuery = z.object({
@@ -122,6 +128,45 @@ interface Asking {
   sources: AskedSource[];
 }
 
+/**
+ * A plugin's source as this person may use it: they may end what they may
+ * see. Core records each end, as the plugin's own work is not in core's
+ * transaction: after it, so a record that cannot be written is logged and
+ * the end stands.
+ */
+function pluginsSource(source: ConnectionSource, actor: RequestActor) {
+  const record: AskedSource["record"] = async ended => {
+    try {
+      const adapter: DrizzleAdapter = getService("adapter");
+      await adapter.transaction(tx =>
+        recordConnectionsEnded(
+          {
+            actor,
+            source: source.name,
+            rows: ended.map(({ id, person, kind }) => ({
+              id,
+              userId: person,
+              purpose: kind,
+            })),
+          },
+          tx
+        )
+      );
+    } catch (error) {
+      getNextlyLogger().error({
+        kind: "connections-ended-unrecorded",
+        message: "Connections were revoked, and the activity log has no row.",
+        source: source.name,
+        // By whom and which, since this line is all that is left of it.
+        by: actor.id,
+        connections: ended.map(({ id }) => id),
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  };
+  return { ...source, mayEnd: true, record };
+}
+
 /** Refuse anyone who may not be here at all, before anything is looked up. */
 async function asking(
   req: Request,
@@ -133,14 +178,16 @@ async function asking(
     caller,
     apiKeyPermissionsFor("delete")
   );
+  const actor = actorFromAuthContext(caller);
   return {
     caller,
     manages,
     sources: [
-      signInsSource(liveCliCredentials(), actorFromAuthContext(caller)),
+      signInsSource(liveCliCredentials(), actor),
       agentKeysSource(container.get<ApiKeyService>("apiKeyService"), {
         mayEnd: !isErrorResponse(mayEndKeys),
       }),
+      ...pluginConnectionSources().map(each => pluginsSource(each, actor)),
     ],
   };
 }
@@ -170,14 +217,14 @@ function sourceNamed({ sources }: Asking, name: string): AskedSource {
 function wordsOf(source: AskedSource) {
   return {
     source: source.name,
-    title: shownText(source.title, WORDS_MAX) ?? source.name,
-    about: shownText(source.about, ABOUT_MAX),
+    title: shownText(source.title, SOURCE_WORDS_MAX.title) ?? source.name,
+    about: shownText(source.about, SOURCE_WORDS_MAX.about),
     kinds: Object.fromEntries(
       Object.entries(source.kinds).map(([kind, { one, many }]) => [
         kind,
         {
-          one: shownText(one, WORDS_MAX) ?? kind,
-          many: shownText(many, WORDS_MAX) ?? kind,
+          one: shownText(one, SOURCE_WORDS_MAX.kind) ?? kind,
+          many: shownText(many, SOURCE_WORDS_MAX.kind) ?? kind,
         },
       ])
     ),
