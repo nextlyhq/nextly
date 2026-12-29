@@ -8,19 +8,11 @@
  *
  * @module components/features/connected/RevokeDialogs
  */
-import {
-  AlertDialog,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  Button,
-} from "@nextlyhq/ui";
-import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
+import { Button } from "@nextlyhq/ui";
+import { useEffect, useRef, useState, type JSX } from "react";
 
 import { useAnswersAfterAMoment } from "@admin/components/features/ai-access/useAnswersAfterAMoment";
+import { ConfirmQuestion } from "@admin/components/shared/confirm-question";
 import { toast } from "@admin/components/ui/toaster";
 import {
   useConnectionsEnding,
@@ -34,132 +26,54 @@ import type {
   ConnectionSource,
 } from "@admin/services/connectedApi";
 
-import {
-  CONNECTED_WORDS,
-  endingLines,
-  nameOf,
-  revokeOneLines,
-} from "./connected-words";
-
-interface QuestionProps {
-  title: string;
-  confirm: string;
-  /** What it says: nothing to confirm while this is still being read. */
-  children: ReactNode;
-  error: Error | null;
-  /** Reads again what it couldn't say, where that is what failed. */
-  onRetry?: (() => void) | undefined;
-  busy: boolean;
-  ready: boolean;
-  onConfirm: () => void;
-  onClose: () => void;
-  returnFocus: () => void;
-}
-
-/** One question with its Cancel and its red confirm. */
-function Question({
-  title,
-  confirm,
-  children,
-  error,
-  onRetry,
-  busy,
-  ready,
-  onConfirm,
-  onClose,
-  returnFocus,
-}: QuestionProps): JSX.Element {
-  const mayAnswer = useAnswersAfterAMoment();
-  return (
-    <AlertDialog
-      open
-      onOpenChange={open => {
-        if (!open && !busy) onClose();
-      }}
-    >
-      <AlertDialogContent
-        onCloseAutoFocus={event => {
-          event.preventDefault();
-          returnFocus();
-        }}
-      >
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription asChild>
-            <div className="flex flex-col gap-2">{children}</div>
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        {error === null ? null : (
-          <p role="alert" className="text-sm text-danger-text">
-            {CONNECTED_WORDS.notRevoked}{" "}
-            {apiErrorMessage(error, "Try again in a moment.")}
-          </p>
-        )}
-        {onRetry === undefined ? null : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="sm:justify-self-start"
-            onClick={onRetry}
-          >
-            {CONNECTED_WORDS.retry}
-          </Button>
-        )}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>
-            {CONNECTED_WORDS.cancel}
-          </AlertDialogCancel>
-          <Button
-            type="button"
-            variant="destructive"
-            disabled={busy || !ready}
-            onClick={() => {
-              if (mayAnswer()) onConfirm();
-            }}
-          >
-            {busy ? CONNECTED_WORDS.revoking : confirm}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
+import { endingLines, nameOf, revokeOneLines } from "./connected-words";
+import * as CONNECTED_WORDS from "./connected-words";
 
 interface AskedProps {
   onClose: () => void;
   returnFocus: () => void;
 }
 
+/** Why nothing was revoked, or undefined where nothing was refused. */
+const refusal = (error: Error | null): string | undefined =>
+  error === null
+    ? undefined
+    : `${CONNECTED_WORDS.notRevoked} ${apiErrorMessage(error, "Try again in a moment.")}`;
+
 /** Before one connection, with what works through it, is revoked. */
 export function RevokeOneDialog({
   connection,
-  onClose,
-  returnFocus,
+  ...asked
 }: AskedProps & { connection: Connection }): JSX.Element {
   const end = useEndConnection();
+  const mayAnswer = useAnswersAfterAMoment();
   return (
-    <Question
+    <ConfirmQuestion
+      {...asked}
       title={`Revoke ${nameOf(connection)}?`}
       confirm={CONNECTED_WORDS.revoke}
-      error={end.error}
+      confirming={CONNECTED_WORDS.revoking}
+      variant="destructive"
+      error={refusal(end.error)}
       busy={end.isPending}
-      ready
-      onConfirm={() =>
-        end.mutate(connection, {
-          onSuccess: message => {
-            toast.success(message);
-            onClose();
-          },
-        })
-      }
-      onClose={onClose}
-      returnFocus={returnFocus}
+      onConfirm={() => {
+        if (mayAnswer()) end.mutate(connection, revoked(asked.onClose));
+      }}
     >
-      <p>{revokeOneLines(connection)}</p>
-    </Question>
+      {revokeOneLines(connection)}
+    </ConfirmQuestion>
   );
 }
+
+/** Says what the server ended, and closes the question. */
+const revoked = (
+  onClose: () => void
+): { onSuccess: (message: string) => void } => ({
+  onSuccess: message => {
+    toast.success(message);
+    onClose();
+  },
+});
 
 /**
  * Before everything, or everything of one's own, is revoked. The question's
@@ -170,8 +84,7 @@ export function RevokeOneDialog({
 export function RevokeAllDialog({
   sources,
   scope,
-  onClose,
-  returnFocus,
+  ...asked
 }: AskedProps & {
   sources: readonly ConnectionSource[];
   /** Whose connections the page shows. */
@@ -180,10 +93,11 @@ export function RevokeAllDialog({
   const [of] = useState(scope);
   const ending = useConnectionsEnding(of);
   const end = useEndAllConnections();
+  const mayAnswer = useAnswersAfterAMoment();
   // While an end is on its way its own answer closes the question.
   const outdated = of !== scope && !end.isPending && !end.isSuccess;
-  const close = useRef(onClose);
-  close.current = onClose;
+  const close = useRef(asked.onClose);
+  close.current = asked.onClose;
   useEffect(() => {
     if (!outdated) return;
     toast.error(CONNECTED_WORDS.scopeChanged);
@@ -194,49 +108,44 @@ export function RevokeAllDialog({
   // Counted for this question: an answer kept from the one before is not it,
   // nor is one kept because counting again failed.
   const counted = ending.isFetching || ending.isError ? undefined : ending.data;
-  const lines = counted === undefined ? [] : endingLines(sources, counted);
-  const some = counted !== undefined && counted.ends.length > 0;
+  const all = of === "everybody";
   return (
-    <Question
-      title={
-        of === "everybody"
-          ? CONNECTED_WORDS.askAllTitle
-          : CONNECTED_WORDS.askMineTitle
-      }
-      confirm={
-        of === "everybody"
-          ? CONNECTED_WORDS.revokeAll
-          : CONNECTED_WORDS.revokeAllMine
-      }
+    <ConfirmQuestion
+      {...asked}
+      title={all ? CONNECTED_WORDS.askAllTitle : CONNECTED_WORDS.askMineTitle}
+      bodyClassName="flex flex-col gap-2"
+      confirm={all ? CONNECTED_WORDS.revokeAll : CONNECTED_WORDS.revokeAllMine}
+      confirming={CONNECTED_WORDS.revoking}
+      variant="destructive"
       // With no new numbers, why there are none is what there is to say.
-      error={ending.error ?? end.error}
-      onRetry={ending.isError ? () => void ending.refetch() : undefined}
+      error={refusal(ending.error ?? end.error)}
+      after={
+        ending.isError ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="sm:justify-self-start"
+            onClick={() => void ending.refetch()}
+          >
+            {CONNECTED_WORDS.retry}
+          </Button>
+        ) : null
+      }
       busy={end.isPending}
-      ready={some}
+      ready={counted !== undefined && counted.ends.length > 0}
       onConfirm={() => {
-        if (counted === undefined) return;
-        end.mutate(
-          { of, version: counted.version },
-          {
-            onSuccess: message => {
-              toast.success(message);
-              onClose();
-            },
-          }
-        );
+        if (counted !== undefined && mayAnswer()) {
+          end.mutate({ of, version: counted.version }, revoked(asked.onClose));
+        }
       }}
-      onClose={onClose}
-      returnFocus={returnFocus}
     >
       {ending.isFetching ? (
         <p role="status">{CONNECTED_WORDS.counting}</p>
       ) : (
-        <>
-          {lines.map(line => (
-            <p key={line}>{line}</p>
-          ))}
-        </>
+        counted !== undefined &&
+        endingLines(sources, counted).map(line => <p key={line}>{line}</p>)
       )}
-    </Question>
+    </ConfirmQuestion>
   );
 }

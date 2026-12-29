@@ -66,7 +66,7 @@ vi.mock("@admin/components/ui/toaster", () => ({
 }));
 
 import { CONFIRM_ANSWERS_AFTER_MS } from "../../ai-access/useAnswersAfterAMoment";
-import { CONNECTED_WORDS } from "../connected-words";
+import * as CONNECTED_WORDS from "../connected-words";
 import { ConnectedSection } from "../ConnectedSection";
 
 const SIGN_INS = {

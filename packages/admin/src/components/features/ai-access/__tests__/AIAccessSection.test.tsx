@@ -47,7 +47,8 @@ vi.mock("@admin/components/ui/toaster", () => ({
   toast: { success: toastSuccess, error: vi.fn() },
 }));
 
-import { AI_ACCESS_LEVEL_LINES, AI_ACCESS_WORDS } from "../ai-access-words";
+import { AI_ACCESS_LEVEL_LINES } from "../ai-access-words";
+import * as AI_ACCESS_WORDS from "../ai-access-words";
 import { AIAccessSection } from "../AIAccessSection";
 import { CONFIRM_ANSWERS_AFTER_MS } from "../useAnswersAfterAMoment";
 

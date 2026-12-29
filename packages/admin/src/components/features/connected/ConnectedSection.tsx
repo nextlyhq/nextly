@@ -34,7 +34,8 @@ import type {
   ConnectionSources,
 } from "@admin/services/connectedApi";
 
-import { AGENT_KEYS, CONNECTED_WORDS, SIGN_INS } from "./connected-words";
+import { AGENT_KEYS, SIGN_INS } from "./connected-words";
+import * as CONNECTED_WORDS from "./connected-words";
 import { ConnectionRow } from "./ConnectionRow";
 import { RevokeAllDialog, RevokeOneDialog } from "./RevokeDialogs";
 

@@ -1,6 +1,8 @@
 /**
  * The words of "Connected apps and devices", kept together so the page and
  * its tests read one copy.
+ * Each is an export of its own, read as `CONNECTED_WORDS.name`: a name on an object would be
+ * shipped with every sentence, and again wherever one is used.
  *
  * @module components/features/connected/connected-words
  */
@@ -14,46 +16,46 @@ import type {
 export const SIGN_INS = "core:sign-ins";
 export const AGENT_KEYS = "core:agent-keys";
 
-export const CONNECTED_WORDS = {
-  title: "Connected apps and devices",
-  atOnce: "Revoking takes effect at once.",
-  whileOff:
-    "AI access is Off. These stay signed in but can't reach the site until it's on again.",
-  revoke: "Revoke",
-  revokeAll: "Revoke all",
-  revokeAllMine: "Revoke all mine",
-  computers: "Signed in from a computer",
-  noneOfMine: ["None yet. Yours appear here once you run", "."],
-  noneOfAnyone: [
-    "None yet. They appear here once someone runs",
-    "against this site.",
-  ],
-  none: "None yet.",
-  local: [
-    "Agents working on a copy on your own computer (",
-    ") aren't listed.",
-  ],
-  loading: "Loading…",
-  failed: "This part can't be loaded now.",
-  allFailed: "Connected apps and devices could not be loaded.",
-  retry: "Try again",
-  more: "Show more",
-  loadingMore: "Loading more…",
-  through: "Working through this sign-in",
-  unused: "Not used yet",
-  noAddress: "No address given",
-  noCollections: "No collections",
-  cancel: "Cancel",
-  revoking: "Revoking…",
-  counting: "Counting what is connected…",
-  nothing: "Nothing is connected now.",
-  nothingToRevoke: "Nothing can be revoked now.",
-  askAllTitle: "Revoke everything on this site?",
-  askMineTitle: "Revoke everything of yours?",
-  notRevoked: "Not revoked.",
-  scopeChanged:
-    "What you may see here has changed. Look at the list, then ask again.",
-} as const;
+export const title = "Connected apps and devices";
+export const atOnce = "Revoking takes effect at once.";
+export const whileOff =
+  "AI access is Off. These stay signed in but can't reach the site until it's on again.";
+export const revoke = "Revoke";
+export const revokeAll = "Revoke all";
+export const revokeAllMine = "Revoke all mine";
+export const computers = "Signed in from a computer";
+export const noneOfMine = [
+  "None yet. Yours appear here once you run",
+  ".",
+] as const;
+export const noneOfAnyone = [
+  "None yet. They appear here once someone runs",
+  "against this site.",
+] as const;
+export const none = "None yet.";
+export const local = [
+  "Agents working on a copy on your own computer (",
+  ") aren't listed.",
+] as const;
+export const loading = "Loading…";
+export const failed = "This part can't be loaded now.";
+export const allFailed = "Connected apps and devices could not be loaded.";
+export const retry = "Try again";
+export const more = "Show more";
+export const loadingMore = "Loading more…";
+export const through = "Working through this sign-in";
+export const unused = "Not used yet";
+export const noAddress = "No address given";
+export const noCollections = "No collections";
+export const revoking = "Revoking…";
+export const counting = "Counting what is connected…";
+export const nothing = "Nothing is connected now.";
+export const nothingToRevoke = "Nothing can be revoked now.";
+export const askAllTitle = "Revoke everything on this site?";
+export const askMineTitle = "Revoke everything of yours?";
+export const notRevoked = "Not revoked.";
+export const scopeChanged =
+  "What you may see here has changed. Look at the list, then ask again.";
 
 /** Which of core's own kinds a connection is, or null for a plugin's. */
 type CoreKind = "sign-in" | "agent-pass" | "agent-key" | null;
@@ -104,9 +106,7 @@ export function mayOf(
   const { may, person } = connection;
   const named = may.collections?.map(nameOf).join(", ");
   const where =
-    named === undefined
-      ? "All collections"
-      : named || CONNECTED_WORDS.noCollections;
+    named === undefined ? "All collections" : named || noCollections;
   switch (may.level) {
     case "person":
       return person.you
@@ -141,7 +141,7 @@ export function madeLine(
         : `connected ${day}`;
   // What a plugin connects names itself: it stands with the address that was
   // given for it, or with the word that there is none.
-  const from = address ?? (core === null ? CONNECTED_WORDS.noAddress : null);
+  const from = address ?? (core === null ? noAddress : null);
   const parts = [
     ...(from === null ? [] : [from]),
     ...(everybody ? [personOf(connection)] : []),
@@ -227,9 +227,7 @@ export function endingLines(
   const rest = restLines(sources, ending);
   if (ending.ends.length > 0) return [...endLines(sources, ending), ...rest];
   // Nothing ends. That nothing is connected is true only where nothing stays.
-  return rest.length === 0
-    ? [CONNECTED_WORDS.nothing]
-    : [CONNECTED_WORDS.nothingToRevoke, ...rest];
+  return rest.length === 0 ? [nothing] : [nothingToRevoke, ...rest];
 }
 
 /** What revoking one connection ends, before it is asked. */

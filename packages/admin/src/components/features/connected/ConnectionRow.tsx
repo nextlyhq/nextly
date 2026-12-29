@@ -15,7 +15,8 @@ import { useContentNames } from "@admin/hooks/useContentNames";
 import { calendarDayBefore, displayCalendarDay } from "@admin/lib/dates/format";
 import type { Connection } from "@admin/services/connectedApi";
 
-import { CONNECTED_WORDS, madeLine, mayOf, nameOf } from "./connected-words";
+import { madeLine, mayOf, nameOf } from "./connected-words";
+import * as CONNECTED_WORDS from "./connected-words";
 
 /** "Used today, 11:20", "Used yesterday" or "Used 24 Dec 2026". */
 function useUsedLine(): (iso: string) => string {

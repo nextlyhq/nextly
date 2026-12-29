@@ -25,7 +25,8 @@ import {
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { apiErrorMessage, isApiError } from "@admin/lib/api/parseApiError";
 
-import { AI_ACCESS_LEVEL_LINES, AI_ACCESS_WORDS } from "./ai-access-words";
+import { AI_ACCESS_LEVEL_LINES } from "./ai-access-words";
+import * as AI_ACCESS_WORDS from "./ai-access-words";
 import { AIAccessLevels } from "./AIAccessLevels";
 import { FullAccessDialog } from "./FullAccessDialog";
 
