@@ -18,8 +18,8 @@
  *   is answered as not in the trash.
  * - From code that isn't the database's: `list` changes no table; `restore`
  *   and `empty` refuse with exit 2, naming the fields, only where the collection they
- *   would change differs, and never write a definition. An entry deleted between that
- *   comparison and the emptying stays in the trash.
+ *   would change differs, and never write a definition. Each acts on the very
+ *   records it compared: what is deleted after that comparison stays in the trash.
  *
  * @module cli/commands/__tests__/trash-commands.integration.test
  */
@@ -707,6 +707,45 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
       );
       expect(left).toEqual([late]);
       expect(left).not.toContain(emptied);
+    }, 120_000);
+
+    it("restores the entry it compared, never one of a collection that differs trashed under its id meanwhile", async () => {
+      const id = await trashed(NOTES, "Compared");
+      // A post under the same id, still on the site.
+      await onTheSite(async nextly => {
+        const made = await nextly.create({
+          collection: POSTS,
+          data: { title: "Deleted meanwhile" },
+        });
+        await getService("adapter").update(
+          `dc_${POSTS}`,
+          { id },
+          {
+            and: [{ column: "id", op: "=", value: String(made.item.id) }],
+          }
+        );
+      });
+      afterComparing.run = async () => {
+        const site = new Nextly({ overrideAccess: true });
+        await site.trash.restore({ id, collection: NOTES });
+        await site.delete({ collection: POSTS, id });
+      };
+      onTestFinished(() => {
+        afterComparing.run = undefined;
+      });
+      const restored = await run(
+        () => trashRestoreAction(id, {}, begin("restore")),
+        [text({ name: "title" })]
+      );
+      expect(restored.code, restored.printed).toBe(1);
+      expect(restored.printed).not.toContain("Restored");
+      const left = await onTheSite(async nextly =>
+        (await nextly.trash.list()).items.map(item => [
+          item.scopeSlug,
+          item.itemId,
+        ])
+      );
+      expect(left).toEqual([[POSTS, id]]);
     }, 120_000);
 
     it("restores and empties a collection that does not differ, and writes no definition", async () => {

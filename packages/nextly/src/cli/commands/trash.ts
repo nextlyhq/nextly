@@ -463,6 +463,8 @@ function reportNotPutBack(
 
 /** A trashed item as a dry run lists it. */
 interface ListedItem {
+  /** Its trash record's own id. */
+  id: string;
   itemId: string;
   scopeSlug: string;
   label: string | null;
@@ -558,13 +560,12 @@ export async function runTrashRestoreCommand(
     // The record is read first, as the person may see it; then
     // `restore-<collection>` is asked, and the code compared, before anything
     // is written.
-    await restorable(trash, id, options.collection);
+    const { id: trashId } = await restorable(trash, id, options.collection);
+    // By its trash record, not its own id again: the record compared, never
+    // another one trashed under that id since.
     const { item: result } = await trash.nextly.trash.restore({
       user: trash.user,
-      id,
-      ...(options.collection === undefined
-        ? {}
-        : { collection: options.collection }),
+      trashId,
     });
     if (result.restored) {
       logger.success(
