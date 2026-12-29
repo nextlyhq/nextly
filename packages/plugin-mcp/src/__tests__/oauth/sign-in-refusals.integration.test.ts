@@ -64,7 +64,7 @@ describe.each(getConfiguredTestDialects())(
      */
     function coreAnswers(
       install: SignInInstall,
-      call: "issue" | "rotate",
+      call: "beginConsent" | "issue" | "rotate",
       reason: string
     ): () => void {
       const refused = async () => ({ ok: false, reason });

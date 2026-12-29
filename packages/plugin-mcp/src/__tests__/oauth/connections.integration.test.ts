@@ -270,6 +270,9 @@ describe.each(getConfiguredTestDialects())(
     it("lets both of two sign-ins at the same moment stand", async () => {
       const install = await bootSignIn(dialect);
       const handles = [await begin(install), await begin(install)];
+      // The site knows the app already: who is first to ask about a new one
+      // is no part of this.
+      expect((await look(install, await begin(install))).status).toBe(200);
       const answers = await Promise.all(
         handles.map(handle => allow(install, handle))
       );
