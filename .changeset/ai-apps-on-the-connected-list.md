@@ -30,3 +30,5 @@
 ---
 
 The AI apps people connect through the MCP plugin have their part of the list of connected apps and devices (`@experimental`): each with its host, what it may do, when it was last used and when it ends, and revoking one ends its access at every address of the site. The list comes with AI app sign-in, which isn't served in this version, so nothing changes for a site.
+
+A plugin's optional part (`whenAllowed`, `@experimental`) can bring `contributes.connections`: connections kept in the part's own tables are listed where the app lists the plugin, and a site that doesn't has no such list.
