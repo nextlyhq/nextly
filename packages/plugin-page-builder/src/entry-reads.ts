@@ -9,7 +9,7 @@
  *
  * @module entry-reads
  */
-import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import { NextlyError, type PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import type { PaginationMeta, WhereFilter } from "nextly";
 import { readableTitleText } from "nextly/config";
 import {
@@ -177,6 +177,17 @@ function workflowWhere(key: string, ids: readonly string[]): WhereFilter {
 }
 
 /**
+ * Whether a failed read of a workflow filter is core's answer to this caller
+ * rather than a fault: a condition it does not take from them, as `_inRelease`
+ * from one who may not read releases, or a read it forbids them. The one place
+ * that tells the two apart, for every screen that labels its rows by such a
+ * filter.
+ */
+function isWorkflowKeyRefusal(error: unknown): boolean {
+  return NextlyError.isValidation(error) || NextlyError.isForbidden(error);
+}
+
+/**
  * Which of `ids` core's workflow filter `key` keeps (`_pendingChange`,
  * `_inRelease`), read through `find`, a read AS THE CALLER.
  *
@@ -184,9 +195,11 @@ function workflowWhere(key: string, ids: readonly string[]): WhereFilter {
  * working draft holds changes not yet published, by the versions domain's one
  * statement of what a working draft is (the fact behind the admin's
  * `hasWorkingDraft`). Only ids are selected, and the ids already bound the
- * read. A failure is the caller's to judge, so it is thrown as it came:
- * shared by the pages search and the template preview's list, which each
- * decide what a failed read leaves out.
+ * read.
+ *
+ * None is kept where core refuses the read: the rows then go without the label
+ * the filter stands for. Any other failure is thrown as it came, and each
+ * screen decides what it leaves out.
  */
 export async function idsKeptByWorkflowKey(
   find: (args: AsCallerFindArgs) => Promise<AsCallerPage>,
@@ -195,12 +208,18 @@ export async function idsKeptByWorkflowKey(
   key: string
 ): Promise<ReadonlySet<string>> {
   if (ids.length === 0) return new Set();
-  const page = await find({
-    collection,
-    where: workflowWhere(key, ids),
-    select: { id: true },
-    limit: ids.length,
-  });
+  let page: AsCallerPage;
+  try {
+    page = await find({
+      collection,
+      where: workflowWhere(key, ids),
+      select: { id: true },
+      limit: ids.length,
+    });
+  } catch (error) {
+    if (isWorkflowKeyRefusal(error)) return new Set();
+    throw error;
+  }
   return new Set(
     page.items.flatMap(row => {
       const entry = entryOf(row, undefined);
