@@ -23,6 +23,7 @@ import { accountIsActive } from "../../auth/session/session-standing";
 import { getService } from "../../di/service-access";
 import { NextlyError } from "../../errors/nextly-error";
 import {
+  asTaskPerson,
   createAITaskContext,
   type AITaskRunDeclaration,
   type AITaskSinglesSource,
@@ -33,10 +34,14 @@ import type {
   AITaskPerson,
 } from "../../plugins/ai-tasks/types";
 import { pluginRouteScope } from "../../plugins/routes/route-caller";
-import type { PluginCollectionService } from "../../plugins/service-opts";
+import type {
+  PluginCollectionService,
+  ServiceOpts,
+} from "../../plugins/service-opts";
 import { consoleLogger } from "../../shared/types";
 import type { AuthUserId } from "../../types/auth";
 import type { ApiKeyStanding } from "../auth/services/api-key-service";
+import { appLocalization } from "../i18n/configured-locales";
 import { detachedSnapshot } from "../widgets/detached-snapshot";
 
 import {
@@ -53,6 +58,7 @@ import {
   type AIProviderRunRequest,
   type AIProviderStream,
   type AIRunContentReader,
+  type AIRunDraftSaved,
   type AIRunResult,
   type AIRunStartedBy,
   type AIRunTarget,
@@ -62,6 +68,7 @@ import {
   type AITaskStatus,
   type AIUsageEvent,
 } from "./ai-contract";
+import type { AdmittedDraft } from "./ai-run-drafts";
 // How a run started, kept in a file of its own: attribution only, never
 // authority, decided in that one place.
 import { askedOfRun, type AIRunFreshness } from "./run-asked";
@@ -134,6 +141,14 @@ export interface AIServiceDeps {
    * nothing can read, and the run's request then carries no reader.
    */
   contentSources?(): AIRunContentSources;
+  /**
+   * Judges the place a run keeps its result as a draft in, made as `caller`,
+   * before the provider is asked. Absent, such a run is refused.
+   */
+  admitDraft?(
+    caller: ServiceOpts,
+    target: AIRunTarget | null
+  ): Promise<AdmittedDraft>;
   /**
    * Where a run asks again whether its caller still stands, before each read
    * and each model call. Absent, the process's own: the key service and the
@@ -328,6 +343,8 @@ export interface AIEmbedArgs {
 export interface AIRunOutput {
   output: unknown;
   usage: AIRunUsage;
+  /** What was kept as a draft, for a task whose result goes to one. */
+  draft?: AIRunDraftSaved;
 }
 
 /** @experimental Embedded text, one vector per text, and the usage. */
@@ -575,6 +592,19 @@ function fixedArgs(args: AIRunArgs): AIRunArgs {
   return { ...args, target };
 }
 
+/** Refuse a run in any language but the site's default one, before anything is asked of a provider. */
+function refuseOtherLanguage(target: AIRunTarget | null): void {
+  const locale = target?.locale;
+  if (locale === undefined || locale === appLocalization()?.defaultLocale) {
+    return;
+  }
+  throw NextlyError.invalidInput({
+    message:
+      "An AI task runs in the site's default language only. Nothing was sent to a model.",
+    logContext: { reason: "ai-run-other-language", locale },
+  });
+}
+
 /**
  * An admitted run: its provider, its task, the task's declaration (read once,
  * so the answer is checked against the shapes the input was, and the
@@ -588,6 +618,8 @@ interface AdmittedTask {
   input: unknown;
   /** How the run started, as core derived it from the caller and the claim. */
   attribution: RunAttribution;
+  /** Where it keeps its result, for a task whose result is a draft. */
+  draft?: AdmittedDraft;
 }
 
 /**
@@ -823,6 +855,8 @@ function providerRequest(
     recheck: (caller: AuthContext) => Promise<void>;
     lease: RunLease;
     checked: CheckedAnswers;
+    /** Told what the run's draft holds, once it is saved. */
+    drafted?: (saved: AIRunDraftSaved) => void;
   },
   kind: "run" | "stream"
 ): AIProviderRunRequest {
@@ -838,7 +872,7 @@ function providerRequest(
   };
   const content =
     asked === null ? undefined : reader(asked, recheckAsked, lease);
-  const { shapes } = admitted;
+  const { shapes, draft } = admitted;
   return {
     task: { ...admitted.task },
     input: admitted.input,
@@ -861,6 +895,33 @@ function providerRequest(
               checkForProvider(shapes, checked, output)
             ),
         }),
+    ...(shapes === undefined || draft === undefined
+      ? {}
+      : {
+          draft: Object.freeze({
+            entry: draft.entry,
+            save: async (answer: unknown) => {
+              await recheckAsked();
+              const { value } =
+                checked.get(answer) ??
+                (await checkForProvider(shapes, checked, answer));
+              if (shapes.toResult !== undefined && content === undefined) {
+                throw NextlyError.internal({
+                  logContext: { reason: "ai-draft-result-without-reader" },
+                });
+              }
+              // The task's own words for its result, where it has any.
+              const result =
+                shapes.toResult === undefined || content === undefined
+                  ? value
+                  : await shapes.toResult(value, { content });
+              stillRunning(lease);
+              const saved = await draft.save(result);
+              run.drafted?.(saved);
+              return saved;
+            },
+          }),
+        }),
   };
 }
 
@@ -872,7 +933,7 @@ type RunReader = (
   asked: AskedCaller,
   recheckCaller: () => Promise<void>,
   lease: RunLease
-) => AIRunContentReader | undefined;
+) => AITaskContentReader | undefined;
 
 /**
  * How long a stopped or broken stream's usage is waited for. The provider
@@ -927,7 +988,8 @@ export function createAIService(deps: AIServiceDeps): AIService {
     };
     // The task reader's own type, held by the compiler to what the contract
     // tells a provider it is handed.
-    const forProvider: AIRunContentReader = Object.freeze(reader);
+    const forProvider: AIRunContentReader & AITaskContentReader =
+      Object.freeze(reader);
     return forProvider;
   };
 
@@ -1042,12 +1104,14 @@ export function createAIService(deps: AIServiceDeps): AIService {
   async function admitTask(
     caller: AICaller,
     args: AIRunArgs,
-    admission: Admission
+    admission: Admission,
+    asked: AskedCaller | null
   ): Promise<AdmittedTask> {
     const provider = admittedProvider(admission);
     const task = findTask(args.task);
     await requirePermission(caller, "use", provider);
     const target = args.target ?? null;
+    refuseOtherLanguage(target);
     if (caller !== null && target !== null) {
       await deps.authorizeTarget(caller, "read", target);
       if (task.writesToTarget) {
@@ -1071,7 +1135,31 @@ export function createAIService(deps: AIServiceDeps): AIService {
     if (!(await admittedRoles(provider, admission))[task.role]) {
       throw noModelError(task);
     }
-    return { provider, task, shapes, input, attribution };
+    if (shapes?.providerDeclaration.resultGoesTo !== "draft") {
+      return { provider, task, shapes, input, attribution };
+    }
+    const draft = await draftPlace(asked, target);
+    return { provider, task, shapes, input, attribution, draft };
+  }
+
+  /** Where a run keeps its result as a draft: only ever a person's own. */
+  async function draftPlace(
+    asked: AskedCaller | null,
+    target: AIRunTarget | null
+  ): Promise<AdmittedDraft> {
+    if (asked === null) {
+      throw NextlyError.invalidInput({
+        message:
+          "This AI task keeps its result as a person's draft, so its run names the person it is for. Nothing was sent to a model.",
+        logContext: { reason: "ai-draft-without-person" },
+      });
+    }
+    if (deps.admitDraft === undefined) {
+      throw NextlyError.serviceUnavailable({
+        logContext: { reason: "ai-draft-nowhere-to-keep" },
+      });
+    }
+    return deps.admitDraft(asTaskPerson(asked), target);
   }
 
   /** A run's input parsed by its task's input shape, or refused. */
@@ -1388,7 +1476,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
         async admission => {
           // Before anything is awaited: the caller as the run was asked for.
           asked = askedCaller(caller);
-          const admitted = await admitTask(caller, args, admission);
+          const admitted = await admitTask(caller, args, admission, asked);
           // Core asks again itself, once, before the provider is asked, so a
           // caller who no longer stands reaches no provider whatever the
           // provider does with `recheckCaller`.
@@ -1396,6 +1484,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
           return admitted;
         },
         async (admitted, spent) => {
+          const kept: { draft?: AIRunDraftSaved } = {};
           try {
             const outcome = readAnswer(
               runOutcomeSchema,
@@ -1403,7 +1492,14 @@ export function createAIService(deps: AIServiceDeps): AIService {
                 providerRequest(
                   args,
                   admitted,
-                  { asked, reader: runReader, recheck, lease, checked },
+                  {
+                    asked,
+                    reader: runReader,
+                    recheck,
+                    lease,
+                    checked,
+                    drafted: saved => (kept.draft = saved),
+                  },
                   "run"
                 )
               )
@@ -1419,7 +1515,18 @@ export function createAIService(deps: AIServiceDeps): AIService {
             const reused = checked.get(outcome.output);
             const { value } =
               reused ?? (await checkedOutput(admitted.shapes, outcome.output));
-            return { ...outcome, output: value };
+            if (admitted.draft !== undefined && kept.draft === undefined) {
+              throw NextlyError.externalService({
+                publicMessage:
+                  "The AI package didn't save the result as a draft, so the run was stopped.",
+                logContext: { reason: "ai-draft-not-saved" },
+              });
+            }
+            return {
+              ...outcome,
+              output: value,
+              ...kept,
+            };
           } finally {
             // Ended, however it ended: its reader and its check refuse now,
             // and nothing it checked is kept.
@@ -1441,7 +1548,14 @@ export function createAIService(deps: AIServiceDeps): AIService {
       try {
         // Before anything is awaited: the caller as the run was asked for.
         asked = askedCaller(caller);
-        admitted = await admitTask(caller, args, admission);
+        admitted = await admitTask(caller, args, admission, asked);
+        if (admitted.draft !== undefined) {
+          throw NextlyError.invalidInput({
+            message:
+              "This AI task keeps its result as a draft, which a streamed run can't. Run it instead.",
+            logContext: { reason: "ai-draft-streamed" },
+          });
+        }
         // Once by core before the provider is asked, as for a run.
         if (asked !== null) await recheck(asked.captured);
       } catch (error) {

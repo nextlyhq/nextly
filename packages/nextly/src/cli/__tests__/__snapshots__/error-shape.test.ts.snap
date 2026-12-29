@@ -729,7 +729,7 @@ exports[`each code, as a command ends with it > AI_RATE_LIMITED 1`] = `
 
 exports[`each code, as a command ends with it > AI_RESULT_TARGET_UNAVAILABLE 1`] = `
 "✗ The AI task "@acme/seo/meta-description" saves its result as a suggestion, which this version of @nextlyhq/plugin-ai can't do yet. Nothing was sent to a model, and nothing was written.
-  Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller only.
+  Why:  A task's result is kept only where the AI package can write it, as the person the run is for, and never published. This version can hand a result back to the caller or save it as a draft, but not keep a suggestion.
   Next: Upgrade @nextlyhq/plugin-ai and Nextly together, then run the task again.
   Docs: https://nextlyhq.com/docs/cli/errors/ai-result-target-unavailable  (AI_RESULT_TARGET_UNAVAILABLE)"
 `;

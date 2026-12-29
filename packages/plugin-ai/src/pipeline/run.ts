@@ -172,7 +172,7 @@ export async function runPipeline(
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    await steps.result(run, handed);
+    await steps.result(run, handed, raw);
     await record(ended, null);
     // Core is handed back the answer it checked, never the value its check
     // made: core knows the answer it checked and hands on its own value, so
