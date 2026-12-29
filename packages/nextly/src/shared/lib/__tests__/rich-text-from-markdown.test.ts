@@ -12,7 +12,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   type MarkdownReading,
-  readRichTextMarkdown,
+  type ReadMarkdownOptions,
+  readRichTextMarkdown as readMarkdown,
 } from "../rich-text-from-markdown";
 import {
   createMarkdownBudget,
@@ -21,7 +22,58 @@ import {
 import { convertRichTextToHtml } from "../rich-text-html";
 import { writeRichTextMarkdown } from "../rich-text-markdown";
 
+import { deepFrozen } from "./deep-frozen";
+
 type Json = Record<string, unknown>;
+
+/**
+ * Stored content that only a placeholder can stand for: an image without an
+ * address that may be written, and a text whose words are none.
+ */
+const KEPT = deepFrozen({
+  root: {
+    type: "root",
+    children: [
+      {
+        type: "paragraph",
+        children: [
+          { type: "image", src: "data:a", altText: "b" },
+          { type: "linebreak" },
+          { type: "text", text: { b: 1 }, format: 0 },
+        ],
+      },
+    ],
+  },
+});
+const { placeholders: KEPT_PLACEHOLDERS = [] } =
+  writeRichTextMarkdown(KEPT) ?? {};
+const [keptImage = "", keptText = ""] = KEPT_PLACEHOLDERS.map(({ tag }) => tag);
+
+/** Up to this length every text of this file is also read beside stored nodes. */
+const READ_AGAIN = 2_000;
+
+/**
+ * Reads `markdown`, and once more with each stored node before it, after it
+ * and between two of it. They are frozen, so a reader that writes to one fails
+ * the row whatever the row is about.
+ */
+async function readRichTextMarkdown(
+  markdown: string,
+  options?: ReadMarkdownOptions
+): Promise<MarkdownReading> {
+  if (options === undefined && markdown.length <= READ_AGAIN) {
+    for (const tag of [keptImage, keptText]) {
+      for (const beside of [
+        `${tag}${markdown}`,
+        `${markdown}${tag}`,
+        `${markdown}${tag}${markdown}`,
+      ]) {
+        await readMarkdown(beside, { placeholders: KEPT_PLACEHOLDERS });
+      }
+    }
+  }
+  return readMarkdown(markdown, options);
+}
 
 const lines = (...all: string[]): string => all.join("\n");
 
@@ -504,7 +556,7 @@ describe("placeholders", () => {
     tone: "b",
     children: [paragraph([text("c")])],
   };
-  const stored = {
+  const stored = deepFrozen({
     root: {
       type: "root",
       children: [
@@ -514,7 +566,7 @@ describe("placeholders", () => {
         { ...video, videoId: "3" },
       ],
     },
-  };
+  });
   const written = writeRichTextMarkdown(stored);
   const placeholders = written?.placeholders ?? [];
   const [first, second, third, fourth] = placeholders.map(({ tag }) => tag);
@@ -609,6 +661,58 @@ describe("placeholders", () => {
     if (!reading.ok) expect(reading.problems[0]?.message).toContain(words);
   });
 
+  const [image, words] =
+    KEPT.root.children[0]?.children.filter(
+      ({ type }) => type !== "linebreak"
+    ) ?? [];
+  const besideKept = (markdown: string) =>
+    readMarkdown(markdown, { placeholders: KEPT_PLACEHOLDERS });
+
+  it.each([
+    ["alone", keptImage, "<figcaption>changed</figcaption>"],
+    ["in bold", `**${keptImage}`, "<figcaption>changed</figcaption>**"],
+    ["in a cell", `|${keptImage}`, "<figcaption>changed</figcaption>|\n|-|"],
+    ["before an unclosed caption", keptImage, "<figcaption>changed"],
+  ])("keep an image's caption as it is, %s", async (_name, before, after) => {
+    const reading = await besideKept(`a\n\n${before}${after}`);
+    expect(problemsOf(reading)[0]).toBe("3 placeholder");
+    if (reading.ok) return;
+    expect(reading.problems[0]?.message).toBe(
+      "The image before this <figcaption> is kept as it is, and its caption can't be changed here. Take the <figcaption> out."
+    );
+  });
+
+  it("take a caption again where the image is written", async () => {
+    const reading = await besideKept(
+      `${keptImage}![b](/c)<figcaption>d</figcaption>`
+    );
+    expect(reading.ok && reading.value.root.children[0]?.children).toEqual([
+      image,
+      { type: "image", version: 1, src: "/c", altText: "b", caption: "d" },
+    ]);
+  });
+
+  it.each([
+    ["after a text", `a${keptText}`, [text("a"), words]],
+    ["before a text", `${keptText}a`, [words, text("a")]],
+    ["between two", `a${keptText}b`, [text("a"), words, text("b")]],
+    // Only its own format counts, so in bold it is alike the text before it.
+    [
+      "in another format",
+      `a **${keptText}** b`,
+      [text("a "), words, text(" b")],
+    ],
+    ["in a link", `[a${keptText}b](/c)`, undefined],
+  ])("are joined with no text, %s", async (_name, markdown, nodes) => {
+    const reading = await besideKept(markdown);
+    if (!reading.ok) throw new Error(JSON.stringify(reading.problems));
+    const [only] = reading.value.root.children;
+    const children = nodes ? only?.children : only?.children?.[0]?.children;
+    expect(children).toEqual(nodes ?? [text("a"), words, text("b")]);
+    // The stored node itself, which a change of the document knows it by.
+    expect(children).toContain(words);
+  });
+
   it("are refused without the document they stand for", async () => {
     expect(problemsOf(await readRichTextMarkdown(first ?? ""))).toEqual([
       "1 placeholder",
@@ -666,7 +770,7 @@ describe("the bounds", () => {
     ]);
   });
 
-  it("nesting is refused before the parse, by signs and by indent", async () => {
+  it("nesting is refused by signs and by indent", async () => {
     const nested = (levels: number): string =>
       Array.from({ length: levels }, (_, i) => `${"  ".repeat(i)}- a`).join(
         "\n"
@@ -681,6 +785,83 @@ describe("the bounds", () => {
         `Lists and quotes are more than ${depth} levels deep here.`,
       ]);
     }
+  });
+
+  // What stands in a code block, one level deeper than lists and quotes may.
+  const DEEP = `${"> ".repeat(depth + 1)}text`;
+  const LOOKS_DEEP = [
+    DEEP,
+    ...Array.from({ length: depth + 1 }, (_, i) => `${"  ".repeat(i)}- item`),
+    "| a | b |",
+    "| - | - |",
+    "~~~",
+    DEEP,
+  ];
+
+  it.each<[string, (block: Json) => Json]>([
+    ["at the top", block => block],
+    [
+      "in a quote",
+      block =>
+        element("quote", [paragraph([text("Look:")]), block], {
+          shadowRoot: true,
+        }),
+    ],
+    ["in a list item", block => bullets([item(1, [text("Look:"), block])])],
+  ])(
+    "lists, quotes and tables in a stored code block come back, %s",
+    async (_name, around) => {
+      const block = element(
+        "code",
+        LOOKS_DEEP.flatMap((line, i) =>
+          (i === 0 ? [] : [br]).concat(code(line))
+        ),
+        { language: "md" }
+      );
+      const stored = {
+        root: element("root", [around(block), paragraph([text("End")])]),
+      };
+      const markdown = writeRichTextMarkdown(stored)?.markdown ?? "";
+      expect(markdown).toContain(DEEP);
+      const reading = await readRichTextMarkdown(markdown);
+      expect(problemsOf(reading)).toEqual(["accepted"]);
+      if (reading.ok) {
+        expect(writeRichTextMarkdown(reading.value)?.markdown).toBe(markdown);
+      }
+    }
+  );
+
+  it.each<[string, string]>([
+    ["a fence that is never closed", `~~~\n${DEEP}`],
+    ["a shorter fence in a longer one", `\`\`\`\`\n\`\`\`\n${DEEP}\n\`\`\`\``],
+    ["tildes in a fence of backticks", `\`\`\`\n~~~\n${DEEP}\n\`\`\``],
+    ["a fence in a quote that goes on", `> \`\`\`\n> ${DEEP}\n> \`\`\``],
+    ["code by its indent", `a\n\n    ${DEEP}`],
+    ["a paragraph's next line, indented like code", `a\n    ${DEEP}`],
+  ])("nothing is nested in %s", async (_name, markdown) => {
+    expect(problemsOf(await readRichTextMarkdown(markdown))).toEqual([
+      "accepted",
+    ]);
+  });
+
+  /** Beginnings that look like code, after which lists and quotes are real, and the line they are on. */
+  const NO_COVER: [string, string, number][] = [
+    ["a closed fence", "```\na\n```\n", 4],
+    ["a longer fence that closes a shorter one", "```\na\n`````\n", 4],
+    ["a fence in a quote that has ended", "> ```\n\n", 3],
+    ["a fence in a list item that has ended", "- ```\n", 2],
+    ["a fence whose words hold a backtick", "``` a`b\n\n", 3],
+    ["a fence of two signs", "``\n\n", 3],
+    ["a fence set in like code", "    ```\n", 2],
+    ["code by its indent", "    a\n", 2],
+    ["a paragraph", "a\n", 2],
+    ["three spaces", "   ", 1],
+    ["one list item", "- ", 1],
+  ];
+  it.each(NO_COVER)("%s hides no nesting", async (_name, start, line) => {
+    expect(problemsOf(await readRichTextMarkdown(`${start}${DEEP}`))).toEqual([
+      `${line} limit`,
+    ]);
   });
 
   it("nothing is built that the converter would write as a placeholder", async () => {
@@ -765,6 +946,21 @@ describe("a text at full size is read or refused in time", () => {
     ["starts of a comment, each on its line", full("<!--\n")],
     ["quotes", full("> ")],
     ["quotes that go on without a sign", full("> a\nb\n")],
+    ["quotes after a closed fence", full("> ", "```\na\n```\n")],
+    ["quotes after a fence in a quote", full("> ", "> ```\n\n")],
+    ["quotes after a fence in a list item", full("> ", "- ```\n")],
+    ["quotes in a fence that never closes", full("> ", "~~~\n")],
+    ["lines of quotes in a fence", full(`${"> ".repeat(99)}\n`, "```\n")],
+    ["quotes in code by its indent", full("> ", "    ")],
+    ["list items in a fence in a quote", full("> - - a\n", "> ```\n")],
+    ["fences in quotes, each ended", full("> ```\n\n")],
+    ["quotes as deep as allowed", full(`${"> ".repeat(32)}a\n`)],
+    [
+      "lists as deep as allowed, by their indent",
+      full(
+        Array.from({ length: 31 }, (_, i) => `${"  ".repeat(i)}- a\n`).join("")
+      ),
+    ],
     ["list items on one line", full("- ")],
     ["bullets", everyLine("- ")],
     ["numbers", everyLine("1. ")],

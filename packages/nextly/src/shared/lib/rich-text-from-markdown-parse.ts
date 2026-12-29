@@ -4,10 +4,10 @@
  * The parser takes time that grows with the square of some things a text can
  * repeat: signs that open and close, the items of a list, the cells of a
  * table. Each of those has a bound, so the longest text allowed is read in
- * about a second whatever it holds. The size, the lines and the nesting are
- * checked before the parser starts. Signs in a paragraph and cells in tables
- * are counted by the parser as it meets them, and stop it before the slow
- * step, which is matching them: only the parser knows that a `*` in a code
+ * about a second whatever it holds. The size and the lines are checked before
+ * the parser starts. Lists and quotes inside one another, signs in a paragraph
+ * and cells in tables are counted by the parser as it meets them, and stop it
+ * before the slow step: only the parser knows that a `>` or a `*` in a code
  * block is not one.
  *
  * The parser is loaded on the first call and never before, so a process that
@@ -22,6 +22,7 @@ import type {
   Construct,
   Extension,
   Resolver,
+  State,
   TokenizeContext,
 } from "micromark-util-types";
 
@@ -102,9 +103,6 @@ export function tooLong(characters: number): string | undefined {
 // Before the parser
 // ============================================================
 
-/** The marker of a quote or a list item, after the spaces before it. */
-const CONTAINER = /[ \t]*(?:(>)|(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$))/y;
-
 /**
  * The first bound a text breaks that shows without parsing it. Takes the
  * text's characters off the budget.
@@ -122,8 +120,6 @@ function overLimit(
     tooLong(markdown.length) ?? spendCharacters(budget, markdown.length);
   if (long) return refuse(1, long);
   let filled = 0;
-  // The columns of the list markers a line may still be inside.
-  const markers: number[] = [];
   const lines = markdown.split(/\r\n?|\n/);
   for (const [index, line] of lines.entries()) {
     if (line.trim() === "") continue;
@@ -134,34 +130,8 @@ function overLimit(
         `The text has more than ${count(MARKDOWN_LIMITS.lines)} lines.`
       );
     }
-    if (nestingOf(line, markers) > MARKDOWN_LIMITS.depth) {
-      return refuse(
-        index + 1,
-        `Lists and quotes are more than ${MARKDOWN_LIMITS.depth} levels deep here.`
-      );
-    }
   }
   return undefined;
-}
-
-/** How deep a line may be, from its own markers and the lists open above it. */
-function nestingOf(line: string, markers: number[]): number {
-  let quotes = 0;
-  CONTAINER.lastIndex = 0;
-  for (
-    let match = CONTAINER.exec(line);
-    match !== null;
-    match = CONTAINER.exec(line)
-  ) {
-    if (match[1] !== undefined) {
-      quotes += 1;
-      continue;
-    }
-    const column = CONTAINER.lastIndex;
-    while (markers.length > 0 && (markers.at(-1) ?? 0) >= column) markers.pop();
-    markers.push(column);
-  }
-  return quotes + markers.length;
 }
 
 // ============================================================
@@ -172,6 +142,84 @@ function nestingOf(line: string, markers: number[]): number {
 type Stop = (line: number, code: MarkdownProblemCode, message: string) => never;
 
 const CODES = { exclamation: 33, question: 63 } as const;
+
+/** The signs a quote or a list item can start with. */
+const CONTAINER_SIGNS = ">*+-0123456789";
+
+/**
+ * Stops at the list or quote that stands too deep.
+ *
+ * On each line the parser first goes on in the lists and quotes that are
+ * open, then opens new ones, and it does neither inside a code block. So the
+ * depth of a line is counted by handing it the parser's own constructs, each
+ * saying when it goes on or opens.
+ */
+function boundedNesting(stop: Stop): Extension {
+  let line = 0;
+  let depth = 0;
+  let opened = -1;
+  const deeper = (context: TokenizeContext): void => {
+    const now = context.now();
+    if (now.line !== line) {
+      line = now.line;
+      depth = 0;
+    }
+    depth += 1;
+    if (depth > MARKDOWN_LIMITS.depth) {
+      stop(
+        line,
+        "limit",
+        `Lists and quotes are more than ${MARKDOWN_LIMITS.depth} levels deep here.`
+      );
+    }
+  };
+  const counted = (container: Construct): Construct => {
+    const { continuation, tokenize } = container;
+    return {
+      ...container,
+      tokenize(effects, ok, nok) {
+        const { offset } = this.now();
+        const opens: State = code => {
+          // The parser looks whether one opens here, and then opens it.
+          if (offset !== opened) deeper(this);
+          opened = offset;
+          return ok(code);
+        };
+        return tokenize.call(this, effects, opens, nok);
+      },
+      ...(continuation && {
+        continuation: {
+          ...continuation,
+          tokenize(effects, ok, nok) {
+            const goesOn: State = code => {
+              deeper(this);
+              return ok(code);
+            };
+            return continuation.tokenize.call(this, effects, goesOn, nok);
+          },
+        },
+      }),
+    };
+  };
+  const document: Record<number, Construct> = {};
+  for (const sign of CONTAINER_SIGNS) {
+    const code = sign.charCodeAt(0);
+    let containers: Construct[] | undefined;
+    const bounded: Construct = {
+      name: "bounded-nesting",
+      tokenize(effects, ok, nok) {
+        // Beside this one stand the parser's own for the sign.
+        containers ??= [this.parser.constructs.document?.[code] ?? []]
+          .flat()
+          .filter(each => each !== bounded)
+          .map(counted);
+        return effects.attempt(containers, ok, nok);
+      },
+    };
+    document[code] = bounded;
+  }
+  return { document };
+}
 
 /** Counts the signs of each paragraph as the parser meets them. */
 function boundedSigns(stop: Stop): Extension {
@@ -310,6 +358,7 @@ async function loadParser(): Promise<Parse> {
         gfmStrikethrough({ singleTilde: false }),
         gfmTaskListItem(),
         gfmAutolinkLiteral(),
+        boundedNesting(stop),
         boundedSigns(stop),
       ],
       mdastExtensions,
