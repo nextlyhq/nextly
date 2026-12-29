@@ -44,6 +44,7 @@ import {
   MAX_DEPTH,
   type Place,
   placeholder,
+  type StoredPlaceholder,
   writeImage,
   writeLine,
 } from "./rich-text-markdown-inline";
@@ -66,6 +67,14 @@ interface Block {
   readonly kind: "paragraph" | "list" | "other";
   /** For a list: whether it is numbered, and which of its two markers it has. */
   readonly list?: { readonly numbered: boolean; readonly second: boolean };
+}
+
+/** A block with the children of its container it was written from. */
+interface PlacedBlock extends Block {
+  /** The first of them. */
+  readonly from: number;
+  /** The one after the last. */
+  readonly to: number;
 }
 
 /** The nodes that are content of a line wherever they stand. */
@@ -97,7 +106,7 @@ const BLOCKS: ReadonlySet<string | undefined> = new Set([
  * node with nothing inside is taken for one of those; at the top of a
  * document each is a block of its own.
  */
-function isLineContent(node: unknown, atRoot: boolean): boolean {
+export function isLineContent(node: unknown, atRoot: boolean): boolean {
   const type = typeOf(node);
   if (LINE_CONTENT.has(type)) return true;
   if (atRoot || BLOCKS.has(type)) return false;
@@ -105,25 +114,27 @@ function isLineContent(node: unknown, atRoot: boolean): boolean {
 }
 
 /** The blocks of a container, its loose inline content as paragraphs. */
-function readBlocks(nodes: readonly unknown[], place: Place): Block[] {
-  const blocks: Block[] = [];
+function readBlocks(nodes: readonly unknown[], place: Place): PlacedBlock[] {
+  const blocks: PlacedBlock[] = [];
   let line: unknown[] = [];
-  const endLine = (): void => {
+  let lineFrom = 0;
+  const endLine = (to: number): void => {
     const text = writeLine(line, "paragraph", place);
-    if (text) blocks.push({ kind: "paragraph", text });
+    if (text) blocks.push({ kind: "paragraph", text, from: lineFrom, to });
     line = [];
   };
-  for (const node of nodes) {
-    if (node === null || node === undefined) continue;
+  nodes.forEach((node, i) => {
+    if (node === null || node === undefined) return;
     if (isLineContent(node, place.depth === 0)) {
+      if (line.length === 0) lineFrom = i;
       line.push(node);
-      continue;
+      return;
     }
-    endLine();
+    endLine(i);
     const block = writeBlock(node, below(place), blocks.at(-1));
-    if (block.text) blocks.push(block);
-  }
-  endLine();
+    if (block.text) blocks.push({ ...block, from: i, to: i + 1 });
+  });
+  endLine(nodes.length);
   return blocks;
 }
 
@@ -134,7 +145,10 @@ function writeBlock(
   place: Place,
   previous: Block | undefined
 ): Block {
-  const kept = (): Block => ({ kind: "other", text: placeholder(node, place) });
+  const kept = (): Block => ({
+    kind: "other",
+    text: placeholder(node, place, true),
+  });
   if (!isPlainRecord(node) || place.depth > MAX_DEPTH) return kept();
   switch (node.type) {
     case "paragraph":
@@ -157,14 +171,14 @@ function writeBlock(
       // the top of a file would open its front matter.
       return { kind: "other", text: "***" };
     case "image":
-      return { kind: "paragraph", text: writeImage(node, place) };
+      return { kind: "paragraph", text: writeImage(node, place, true) };
     case "table": {
-      const { conversion } = place;
-      const { placeholders } = conversion;
+      const { placeholders } = place.conversion;
+      const count = placeholders.length;
       const text = writeTable(node, place);
       if (text !== undefined) return { kind: "other", text };
       // The table is one placeholder, not those its cells would have held.
-      conversion.placeholders = placeholders;
+      placeholders.length = count;
       return kept();
     }
     default:
@@ -197,8 +211,11 @@ function writeQuote(node: StoredNode, place: Place): string {
   return prefixLines(content, content ? "> " : ">", "> ");
 }
 
+/** The empty line between two blocks. */
+const BETWEEN_BLOCKS = "\n\n";
+
 function joinBlocks(blocks: readonly Block[]): string {
-  return blocks.map(block => block.text).join("\n\n");
+  return blocks.map(block => block.text).join(BETWEEN_BLOCKS);
 }
 
 /** One item: what it holds, and the box it has in a check list. */
@@ -224,8 +241,9 @@ function itemsOf(node: StoredNode): Item[] {
       for (const inner of nodes) previous.nodes.push(inner);
       continue;
     }
-    // An item that only holds a list has no box unless one is stored for it.
-    items.push({ nodes, checked: boxOf(child, isCheckList && !isNested) });
+    // An item that is only there to hold a nested list has no box, though the
+    // editor may store one for it.
+    items.push({ nodes, checked: boxOf(child, !isNested, isCheckList) });
   }
   return items;
 }
@@ -234,12 +252,18 @@ const isListItem = (node: unknown): node is StoredNode =>
   isPlainRecord(node) && node.type === "listitem";
 
 /**
- * Whether an item's box is ticked, or `undefined` when it has none.
- * `isExpected` is whether it has one even where none is stored.
+ * Whether an item's box is ticked, or `undefined` when it has none. A box only
+ * where the item carries its own content (`standsAlone`, not one that is there
+ * only to hold a nested list): a check list gives every such item a box, and
+ * any other list gives one where a box is stored.
  */
-function boxOf(child: unknown, isExpected: boolean): boolean | undefined {
-  if (!isListItem(child)) return undefined;
-  const hasBox = isExpected || typeof child.checked === "boolean";
+function boxOf(
+  child: unknown,
+  standsAlone: boolean,
+  isCheckList: boolean
+): boolean | undefined {
+  if (!isListItem(child) || !standsAlone) return undefined;
+  const hasBox = isCheckList || typeof child.checked === "boolean";
   return hasBox ? child.checked === true : undefined;
 }
 
@@ -429,6 +453,54 @@ function writeCell(cell: StoredNode, place: Place): string | undefined {
 // Public API
 // ============================================================
 
+/** One block at the top of a document, in its Markdown and in the store. */
+export interface MarkdownBlock {
+  /** Where its Markdown starts, and where it ends. */
+  readonly start: number;
+  readonly end: number;
+  /** The document's children it was written from, `to` not among them. */
+  readonly from: number;
+  readonly to: number;
+}
+
+/** A document's Markdown, and what each placeholder in it stands for. */
+export interface RichTextMarkdown {
+  readonly markdown: string;
+  /** In reading order. A child that writes nothing is in none of them. */
+  readonly blocks: readonly MarkdownBlock[];
+  /** In reading order: the first is number 1. */
+  readonly placeholders: readonly StoredPlaceholder[];
+}
+
+/**
+ * Rich text as Markdown together with its placeholders, for reading the
+ * Markdown back against the same stored document.
+ *
+ * @returns `null` for a value that is not a rich text document
+ */
+export function writeRichTextMarkdown(value: unknown): RichTextMarkdown | null {
+  // The engine's `isRichTextValue`, without loading the engine's root.
+  if (!isPlainRecord(value) || !isPlainRecord(value.root)) return null;
+  const { root } = value;
+  if (root.type !== "root" || !Array.isArray(root.children)) return null;
+  const conversion: Conversion = { placeholders: [], cellRefused: false };
+  const written = readBlocks(root.children as unknown[], {
+    conversion,
+    depth: 0,
+  });
+  let end = -BETWEEN_BLOCKS.length;
+  const blocks = written.map(({ text, from, to }): MarkdownBlock => {
+    const start = end + BETWEEN_BLOCKS.length;
+    end = start + text.length;
+    return { start, end, from, to };
+  });
+  return {
+    markdown: joinBlocks(written),
+    blocks,
+    placeholders: conversion.placeholders,
+  };
+}
+
 /**
  * Rich text as Markdown.
  *
@@ -437,12 +509,5 @@ function writeCell(cell: StoredNode, place: Place): string | undefined {
  *   with nothing in it, or `null` for a value that is not a rich text document
  */
 export function convertRichTextToMarkdown(value: unknown): string | null {
-  // The engine's `isRichTextValue`, without loading the engine's root.
-  if (!isPlainRecord(value) || !isPlainRecord(value.root)) return null;
-  const { root } = value;
-  if (root.type !== "root" || !Array.isArray(root.children)) return null;
-  const conversion: Conversion = { placeholders: 0, cellRefused: false };
-  return joinBlocks(
-    readBlocks(root.children as unknown[], { conversion, depth: 0 })
-  );
+  return writeRichTextMarkdown(value)?.markdown ?? null;
 }

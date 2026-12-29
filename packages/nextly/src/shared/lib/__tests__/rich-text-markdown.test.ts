@@ -9,8 +9,13 @@ import { isRichTextValue, TEXT_FORMAT } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
 import { convertRichTextToHtml } from "../rich-text-html";
-import { convertRichTextToMarkdown } from "../rich-text-markdown";
+import { readRichTextMarkdown } from "../rich-text-from-markdown";
+import {
+  convertRichTextToMarkdown,
+  writeRichTextMarkdown,
+} from "../rich-text-markdown";
 
+import { deepFrozen } from "./deep-frozen";
 import { EVERY_NODE } from "./rich-text-html.fixture";
 
 type Node = Record<string, unknown>;
@@ -90,6 +95,19 @@ const lines = (...all: string[]): string => all.join("\n");
 function check(rows: Row[]): void {
   it.each(rows)("%s", (_name, children, markdown) => {
     expect(convertRichTextToMarkdown(document(...children))).toBe(markdown);
+  });
+
+  // Nothing is lost between the two directions: what is read back is written
+  // as the same Markdown. The stored document is only read, never written to.
+  it.each(rows)("%s, and back", async (_name, children) => {
+    const written = writeRichTextMarkdown(deepFrozen(document(...children)));
+    expect(written).not.toBeNull();
+    if (!written) return;
+    const { markdown, placeholders } = written;
+    const reading = await readRichTextMarkdown(markdown, { placeholders });
+    expect(reading).toMatchObject({ ok: true, missing: [] });
+    if (!reading.ok) return;
+    expect(convertRichTextToMarkdown(reading.value)).toBe(markdown);
   });
 }
 
@@ -194,6 +212,17 @@ describe("formats", () => {
       "spaces at the ends of a format, outside it",
       [paragraph(text("a"), text(" b ", BOLD), text("c"))],
       "a **b** c",
+    ],
+    [
+      "a format that runs on over a space only, as if it ended before it",
+      [
+        paragraph(
+          text("a", BOLD | UNDERLINE),
+          text(" ", BOLD),
+          text("b", ITALIC)
+        ),
+      ],
+      "<u>**a**</u> *b*",
     ],
     [
       "a space between two words of one format, inside it",
@@ -343,6 +372,17 @@ describe("lists", () => {
       lines('- <nextly-block number="1" kind="video" />', "", "  - a"),
     ],
     [
+      "a check list that starts with a nested one, whose own item has no box",
+      [
+        list(
+          "check",
+          checkItem(false, list("check", checkItem(true, text("a")))),
+          checkItem(false, text("b"))
+        ),
+      ],
+      lines("-", "  - [x] a", "- [ ] b"),
+    ],
+    [
       "a nested check list",
       [
         list(
@@ -436,6 +476,16 @@ describe("links", () => {
       "an address the editor linked as typed",
       [paragraph(autolink("https://a.example/b_c", "https://a.example/b_c"))],
       "<https://a.example/b_c>",
+    ],
+    [
+      "an e-mail address the editor linked as typed",
+      [paragraph(autolink("mailto:a.b@c.example", "a.b@c.example"))],
+      "<a.b@c.example>",
+    ],
+    [
+      "an e-mail address no reader takes for one",
+      [paragraph(autolink("mailto:a@-b.example", "a@-b.example"))],
+      "[a@-b.example](mailto:a@-b.example)",
     ],
     [
       "such an address with other words",
@@ -711,6 +761,37 @@ describe("placeholders", () => {
       ["2", "gallery", "c &quot;d&quot;"],
       ["3", "video", undefined],
     ]);
+  });
+});
+
+describe("the blocks of a document", () => {
+  it("are given with their Markdown and the children they came from", async () => {
+    const written = writeRichTextMarkdown(
+      document(
+        paragraph(),
+        paragraph(text("a")),
+        list("bullet", item(text("b")), item(text("c"))),
+        null,
+        paragraph(text("")),
+        { type: "video" }
+      )
+    );
+    const { markdown = "", blocks = [], placeholders } = written ?? {};
+    expect(
+      blocks.map(({ start, end, from, to }) => [
+        markdown.slice(start, end),
+        from,
+        to,
+      ])
+    ).toEqual([
+      ["a", 1, 2],
+      ["- b\n- c", 2, 3],
+      ['<nextly-block number="1" kind="video" />', 5, 6],
+    ]);
+    const reading = await readRichTextMarkdown(markdown, { placeholders });
+    expect(reading.ok && reading.places).toEqual(
+      blocks.map(({ start, end }) => ({ start, end }))
+    );
   });
 });
 
