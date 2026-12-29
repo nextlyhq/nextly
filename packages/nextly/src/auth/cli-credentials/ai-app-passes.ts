@@ -117,8 +117,8 @@ export interface AiAppPasses {
    * Whether the person signed in to the admin on `request` may connect AI
    * apps, as the site's setting has it now, so a consent page can say so
    * before anything is fetched. It answers only who: not whether AI access is
-   * off or paused, which `ctx.auth.aiAccess` answers. False with nobody signed
-   * in, and when it cannot be read. `beginConsent` decides again by itself.
+   * off, which `ctx.auth.aiAccess` answers. False with nobody signed in, and
+   * when it cannot be read. `beginConsent` decides again by itself.
    */
   mayConnect(request: Request): Promise<boolean>;
   /**

@@ -136,8 +136,8 @@ export interface PluginAuthApi {
   aiAppPasses?: AiAppPasses;
   /**
    * @experimental How the site's AI access stands now: the level in force,
-   * and whether an owner has paused every agent. Read on every call, so a
-   * change shows on the next one; do not keep the answer.
+   * and `paused`, which is always false in this version. Read on every call,
+   * so a change shows on the next one; do not keep the answer.
    *
    * It is for showing how things stand and for closing your door early. It is
    * not the guard: while the level is `off`, core itself refuses to begin,

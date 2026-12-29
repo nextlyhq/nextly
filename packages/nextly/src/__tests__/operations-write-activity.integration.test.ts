@@ -803,10 +803,11 @@ const LEDGER: Record<string, Entry> = {
       });
     },
   },
-  // The site's AI access level, changed by a person through its own route.
+  // The site's AI access level and who may connect AI apps, each changed by a
+  // person through its own route.
   "aiAccess.*": exempt(
     "own-suite",
-    "A change of the AI access level writes its `ai-access` activity row through `recordAIAccessChange`.",
+    "A change of the AI access level, or of who may connect AI apps, writes its `ai-access` activity row in its own transaction.",
     "src/api/__tests__/ai-access.integration.test.ts"
   ),
   // An owner turning a plugin's email to the owners off or on.

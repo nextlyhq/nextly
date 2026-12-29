@@ -31,6 +31,7 @@ vi.mock(import("../../../services/lib/permissions"), async importActual => ({
 
 const role = (id: string, isSystem: boolean, slug = id): SiteRole => ({
   id,
+  name: slug,
   slug,
   isSystem,
 });

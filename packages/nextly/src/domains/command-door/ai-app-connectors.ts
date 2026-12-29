@@ -18,7 +18,10 @@ import { z } from "zod";
 
 import { cliCredentialStore } from "../../auth/cli-credentials/store";
 import { isSuperAdminOrThrow } from "../../services/lib/permissions";
-import { AI_APP_CONNECTORS_DEFAULT } from "../ai/ai-contract";
+import {
+  AI_APP_CONNECTORS_DEFAULT,
+  AI_APP_CONNECTORS_LABELS,
+} from "../ai/ai-contract";
 import { isAssignableRole } from "../auth/services/public-role";
 import type { MetaService } from "../meta/services/meta-service";
 
@@ -33,9 +36,10 @@ export const AI_APP_CONNECTORS_META_KEY = `${AI_ACCESS_META_PREFIX}who-may-conne
 /** The most roles one choice names. */
 const ROLES_MAX = 100;
 
-/** A role as the setting judges it. */
+/** A role as the setting judges it, with its name for a person to read. */
 export interface SiteRole {
   id: string;
+  name: string;
   slug: string;
   isSystem: boolean;
 }
@@ -74,23 +78,68 @@ export function connectorsChoiceOf(
   return StoredConnectorsSchema.safeParse(entry.value).data?.choice ?? null;
 }
 
-/** The roles with these ids that can be somebody's, as the setting judges them. */
-async function rolesWith(
+/** How the setting reads now, for a person who may change it. */
+export interface AIAppConnectorsState {
+  /** The choice in force; null for a record that cannot be read. */
+  choice: AIAppConnectorsChoice | null;
+  /** The change that made it, or null when there is none: what a change names as seen. */
+  version: string | null;
+  changedAt: string | null;
+}
+
+/** The setting a meta entry holds, with the change that stored it. */
+export function connectorsStateOf(
+  entry: { present: true; value: unknown } | { present: false }
+): AIAppConnectorsState {
+  const { data } = StoredConnectorsSchema.safeParse(
+    entry.present ? entry.value : null
+  );
+  return {
+    choice: connectorsChoiceOf(entry),
+    version: data?.changeId ?? null,
+    changedAt: data?.changedAt ?? null,
+  };
+}
+
+/**
+ * A choice as a person reads it, its roles by name: those of `roles`, the ones
+ * the site still has.
+ */
+export function connectorsLabel(
+  choice: AIAppConnectorsChoice | null,
+  roles: readonly SiteRole[]
+): string {
+  if (choice === null) return "a choice that could not be read";
+  const label = AI_APP_CONNECTORS_LABELS[choice.who];
+  if (choice.who !== "chosen") return label;
+  const names = roles.filter(role => letsIn(choice, role)).map(r => r.name);
+  return `${label} (${names.join(", ") || "none left"})`;
+}
+
+/**
+ * The roles that can be somebody's, by name: all of the site's, or those with
+ * these ids.
+ */
+export async function assignableRoles(
   adapter: DrizzleAdapter,
-  ids: readonly string[]
+  ids?: readonly string[]
 ): Promise<SiteRole[]> {
-  if (ids.length === 0) return [];
+  if (ids?.length === 0) return [];
   const rows = await adapter.select<Record<keyof SiteRole, unknown>>("roles", {
-    columns: ["id", "slug", "isSystem"],
-    where: { and: [{ column: "id", op: "IN", value: [...ids] }] },
+    columns: ["id", "name", "slug", "isSystem"],
+    ...(ids && {
+      where: { and: [{ column: "id", op: "IN" as const, value: [...ids] }] },
+    }),
   });
   return rows
     .map(row => ({
       id: String(row.id),
+      name: String(row.name),
       slug: String(row.slug),
       isSystem: Boolean(row.isSystem),
     }))
-    .filter(isAssignableRole);
+    .filter(isAssignableRole)
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Whether `choice` lets a holder of `role` in. */
@@ -116,7 +165,7 @@ export async function mayConnectAIApps(
   if (choice === null) return false;
   // The roles in force now, as an AI-app pass's own are read.
   const held = await cliCredentialStore(adapter).rolesInForce(userId);
-  const roles = await rolesWith(adapter, held);
+  const roles = await assignableRoles(adapter, held);
   if (roles.some(role => letsIn(choice, role))) return true;
   return isSuperAdminOrThrow(userId, adapter.getDrizzle());
 }

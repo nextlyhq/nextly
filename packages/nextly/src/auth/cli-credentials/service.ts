@@ -208,8 +208,8 @@ export interface HeldCliCredential {
  */
 export type AiAppPassHold =
   /**
-   * The site's AI access is off or paused, or cannot be read. The connection
-   * stands, and the same code or token works once AI access is back on.
+   * The site's AI access is off, or cannot be read. The connection stands,
+   * and the same code or token works once AI access is back on.
    */
   | "ai-access-off"
   /**
