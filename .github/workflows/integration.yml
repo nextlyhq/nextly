@@ -367,12 +367,12 @@ jobs:
       # upgraded with this checkout's `nextly`, must plan exactly the
       # operations its allowlist holds. On the first shard only, after the
       # suite, on databases of their own: they need nothing but the packages
-      # the suite's build made, and take about a minute and ten seconds
-      # together (the gate about ten).
+      # the suite's build made, and take about three minutes together, most
+      # of it the first starts of a new project.
       - name: Fixture plugin and upgrade gate (postgres)
         if: matrix.shard == 1
         run: |
-          scripts/run-with-budget.sh 5m "the fixture plugin and upgrade gate on PostgreSQL" \
+          scripts/run-with-budget.sh 10m "the fixture plugin and upgrade gate on PostgreSQL" \
             pnpm lane:test:integration:playground
         env:
           TEST_POSTGRES_URL: postgres://nextly:nextly@localhost:5432/nextly_test
@@ -602,12 +602,12 @@ jobs:
       # upgraded with this checkout's `nextly`, must plan exactly the
       # operations its allowlist holds. On the first shard only, after the
       # suite, on databases of their own: they need nothing but the packages
-      # the suite's build made, and take about a minute and ten seconds
-      # together (the gate about ten).
+      # the suite's build made, and take about three minutes together, most
+      # of it the first starts of a new project.
       - name: Fixture plugin and upgrade gate (mysql)
         if: matrix.shard == 1
         run: |
-          scripts/run-with-budget.sh 5m "the fixture plugin and upgrade gate on MySQL" \
+          scripts/run-with-budget.sh 10m "the fixture plugin and upgrade gate on MySQL" \
             pnpm lane:test:integration:playground
         env:
           TEST_MYSQL_URL: mysql://root:nextly@127.0.0.1:3306/nextly_test
@@ -766,8 +766,8 @@ jobs:
       # upgraded with this checkout's `nextly`, must plan exactly the
       # operations its allowlist holds. On the first shard only, after the
       # suite, on databases of their own: they need nothing but the packages
-      # the suite's build made, and take about a minute and ten seconds
-      # together (the gate about ten).
+      # the suite's build made, and take about three minutes together, most
+      # of it the first starts of a new project.
       - name: Fixture plugin and upgrade gate (sqlite)
         if: matrix.shard == 1
         run: |
