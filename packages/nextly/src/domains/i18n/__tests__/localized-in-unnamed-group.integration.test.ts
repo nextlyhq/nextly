@@ -278,5 +278,132 @@ describeEachDialect(
         subtitle: "En español",
       });
     });
+
+    // A rich text inside the group with no name is stored per language as serialized JSON, as a
+    // top-level one is, and read back as the document it is, in one language and in every one:
+    // the read finds its definition through the group, as the translations table holds it.
+    it("reads a field group's rich text inside the group with no name back as a document", async () => {
+      const lexical = (words: string) => ({
+        root: {
+          type: "root",
+          version: 1,
+          format: "",
+          indent: 0,
+          direction: null,
+          children: [
+            {
+              type: "paragraph",
+              version: 1,
+              format: "",
+              indent: 0,
+              direction: null,
+              children: [
+                {
+                  type: "text",
+                  version: 1,
+                  text: words,
+                  format: 0,
+                  detail: 0,
+                  mode: "normal",
+                  style: "",
+                },
+              ],
+            },
+          ],
+        },
+      });
+      const fields = [
+        { name: "heading", type: "text" },
+        {
+          type: "group",
+          fields: [{ name: "body", type: "richText", localized: true }],
+        },
+      ];
+      await dispatchComponents(
+        "createComponent",
+        {},
+        {
+          slug: "lug_notes",
+          label: "Notes",
+          localized: true,
+          fields: [fields[0]],
+        }
+      );
+      const loaded = await (
+        current.getService("fieldGroupRegistryService") as unknown as {
+          getComponentBySlug(
+            slug: string
+          ): Promise<{ schemaVersion?: number } | null>;
+        }
+      ).getComponentBySlug("lug_notes");
+      await dispatchComponents(
+        "applyComponentSchemaChanges",
+        { slug: "lug_notes" },
+        { fields, confirmed: true, schemaVersion: loaded?.schemaVersion }
+      );
+      const created = await handler().createCollection({
+        name: "posts",
+        label: "Post",
+        localized: true,
+        fields: [
+          FIELDS[0],
+          { name: "note", type: "component", component: "lug_notes" },
+        ],
+      });
+      expect(created.success, JSON.stringify(created)).toBe(true);
+
+      const entries = handler().getEntryService();
+      const english = await entries.createEntry(
+        { collectionName: "posts", overrideAccess: true, locale: "en" },
+        { heading: "Hello", note: { heading: "Note", body: lexical("Said") } }
+      );
+      expect(english.success, JSON.stringify(english)).toBe(true);
+      const id = String((english.data as { id: unknown }).id);
+
+      /** Every value held under `body`, at any depth of `value`. */
+      const bodies = (value: unknown): unknown[] => {
+        if (Array.isArray(value)) return value.flatMap(bodies);
+        if (value === null || typeof value !== "object") return [];
+        return Object.entries(value).flatMap(([key, inner]) =>
+          key === "body"
+            ? inner !== null &&
+              typeof inner === "object" &&
+              !("root" in inner) &&
+              !Array.isArray(inner)
+              ? Object.values(inner) // a language-keyed map
+              : [inner]
+            : bodies(inner)
+        );
+      };
+      for (const locale of ["en", "all"]) {
+        const got = await entries.getEntry({
+          collectionName: "posts",
+          entryId: id,
+          overrideAccess: true,
+          locale,
+        });
+        expect(got.success, JSON.stringify(got)).toBe(true);
+        const found = bodies(got.data);
+        expect(
+          found.length,
+          `${locale}: ${JSON.stringify(got.data)}`
+        ).toBeGreaterThan(0);
+        // Each one a document, not its serialized text.
+        for (const body of found.filter(b => b !== null && b !== undefined)) {
+          expect(typeof body, `${locale}: ${JSON.stringify(body)}`).toBe(
+            "object"
+          );
+        }
+        expect(
+          found.some(
+            b =>
+              b !== null &&
+              typeof b === "object" &&
+              JSON.stringify(b).includes("Said")
+          ),
+          `${locale}: ${JSON.stringify(got.data)}`
+        ).toBe(true);
+      }
+    });
   }
 );

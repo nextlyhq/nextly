@@ -909,8 +909,11 @@ export class FieldGroupQueryService extends BaseService {
     dataArray: Record<string, unknown>[],
     allLocales: boolean
   ): void {
+    // Through the fields a row holds, as the translations table is built: a group with no name's
+    // JSON-backed child is decoded as one beside the group is.
+    const stored = fieldsStoredOnRow(meta.fields);
     const jsonLocalized = localizedFields.filter(lf => {
-      const def = meta.fields.find(f => "name" in f && f.name === lf.name);
+      const def = stored.find(f => "name" in f && f.name === lf.name);
       return def ? shouldTreatAsJson(def) : false;
     });
     if (jsonLocalized.length === 0) return;
