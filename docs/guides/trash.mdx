@@ -123,6 +123,7 @@ The commands run against a database on your machine, as the person `nextly whoam
 
 - `list` shows only the collections whose deleted entries that person may read, 20 at a time. When there are more, its last line prints the command for the next page, with `--after <cursor>`.
 - `restore` needs `restore-<collection>`, and `empty` needs `empty-<collection>`. Without it, the command names the permission, changes nothing, and ends with exit code 2.
+- None of them changes the stored definitions. `restore` and `empty` first compare the collections they are about to change, those of entries deleted together with them included, and the field groups those collections use, with your project's code, and where the fields differ, name them, change nothing, and end with exit code 2 ([`CODE_DIFFERS_FROM_DATABASE`](/docs/cli/errors/code-differs-from-database)).
 - A database that is not on your machine is refused with exit code 2 before anything is read. Use the admin or REST for a live site's trash.
 
 `restore` needs `--collection` only where two collections each have a trashed entry with that id.
