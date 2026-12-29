@@ -12,8 +12,8 @@
  *   override (`nextly.config.ts`) names the retired Plugins place instead, so
  *   neither its hub nor its hidden page gets a menu link and a development
  *   start warns about both. Its hub links to its hidden page. Its third page is drawn on its
- *   own, in the approval page's bar and card
- *   (`e2e/tests/plugin-solo-page.spec.ts`).
+ *   own, in the approval page's bar and card (`e2e/tests/plugin-solo-page.spec.ts`), and its
+ *   fourth may be framed by nobody (`e2e/tests/plugin-unframed-page.spec.ts`).
  *
  * @module plugins/placement-fixture/plugin
  */
@@ -126,6 +126,12 @@ export const unplacedFixturePlugin = definePlugin({
           component: COMPONENTS.solo,
           section: "none",
           frame: "solo",
+        },
+        {
+          path: UNPLACED_PAGES.unframed,
+          component: COMPONENTS.page,
+          section: "none",
+          forbidsFraming: true,
         },
       ],
     },

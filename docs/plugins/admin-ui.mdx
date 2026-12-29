@@ -541,6 +541,41 @@ export function AllowPage() {
 - When the page is the first one a tab opens, the admin's outline is shown until the
   site's plugins are known, and the page replaces it.
 
+### A page nobody may frame
+
+> **Experimental.** `forbidsFraming` may change before it is marked stable.
+
+Your own site may show the admin's pages in a frame. For a page whose one button hands
+something over, such as allowing an app to connect, forbid that too: a page laid over it
+could have a person press the button unseen. Declare it with `forbidsFraming: true`:
+
+```ts
+pages: [
+  {
+    path: "allow",
+    component: "@acme/plugin/admin#AllowPage",
+    section: "none",
+    forbidsFraming: true,
+  },
+],
+```
+
+The page is then at `/admin/alone/<plugin>/<path>` instead of `/admin/plugins/<plugin>/<path>`.
+Everything under `/admin/alone/` is sent `Content-Security-Policy: frame-ancestors 'none'` and
+`X-Frame-Options: DENY`, and nothing but such pages is served there. The headers are part of
+the site's build, so a site has them from its next build on.
+
+The headers come with the document, so the admin draws such a page only in one loaded at its own
+address: a link to it from another admin page, or signing in on the way to it, loads the page
+rather than moving to it.
+
+- A page can declare `frame: "solo"` as well, and is then drawn on its own at that address.
+- Only a page under `pages` can declare it. The app refuses to start on a page hosted in
+  Settings that does, since no such headers are sent for its address.
+- A site wrapped in `withNextly()` needs nothing more. A site that sends headers of its own
+  without it, or from its host or a proxy, has to send these for `/admin/alone/` as well: see
+  [Pages nobody may frame](/docs/configuration/nextly-config#pages-nobody-may-frame).
+
 ### Building blocks core pages use
 
 > **Experimental.** These may change before they are marked stable.
