@@ -30,7 +30,7 @@ export const SCHEMA_PREFIX = "mcp";
  * The schema version the database must have applied before the plugin starts.
  * It moves with every migration module.
  */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 1;
 
 /** A person's id, as core stores it. */
 const PERSON_ID = 36;
