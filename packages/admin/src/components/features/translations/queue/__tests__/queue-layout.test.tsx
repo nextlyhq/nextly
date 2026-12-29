@@ -14,7 +14,11 @@ import { SuggestionBlock } from "@admin/components/features/translations/page/Su
 import { renderWithProviders } from "@admin/__tests__/utils";
 
 import { countShown } from "../queue-counts";
-import { flattenQueueItems, type QueueDocumentFields } from "../queue-items";
+import {
+  flattenQueueItems,
+  type QueueDocumentFields,
+  type QueueItemKey,
+} from "../queue-items";
 import { QUEUE_WORK_LABELS, queueWorkFrom } from "../queue-params";
 import { QueueBar } from "../QueueBar";
 import {
@@ -211,11 +215,11 @@ describe("the places kept for what is not built yet", () => {
 });
 
 describe("the queue's list, row by row", () => {
-  const drawList = (onSelect = vi.fn()) =>
+  const drawList = (onSelect = vi.fn(), selected?: QueueItemKey) =>
     renderWithProviders(
       <QueueList
         pages={[{ documents: [MEMO], meta: { total: 1 } }]}
-        selected={undefined}
+        selected={selected}
         removedKeys={new Set()}
         isLoading={false}
         isError={false}
@@ -245,6 +249,29 @@ describe("the queue's list, row by row", () => {
     expect(onSelect).toHaveBeenCalledWith(
       expect.objectContaining({ field: "seo.description" })
     );
+  });
+
+  it("marks the text being worked on as the current row, and no other", () => {
+    const [title, description] = flattenQueueItems([MEMO]);
+    drawList(vi.fn(), description);
+    const current = screen.getByRole("button", {
+      name: "About, Out of date, Pages · SEO › Description",
+    });
+    const other = screen.getByRole("button", {
+      name: "About, Missing, Pages · Title",
+    });
+    // Said to assistive tech as the current row: a row picks the text to
+    // work on, it is not a toggle, so it carries no pressed state.
+    expect(current).toHaveAttribute("aria-current", "true");
+    expect(other).not.toHaveAttribute("aria-current");
+    expect(current).not.toHaveAttribute("aria-pressed");
+    expect(other).not.toHaveAttribute("aria-pressed");
+    // Drawn in the admin's selected look, not the hover fill every row has:
+    // the accent surface, with a line at its left edge.
+    expect(current.className).toMatch(/\bbg-accent\b/);
+    expect(current.className).toMatch(/inset_2px_0_0_var\(--nx-foreground\)/);
+    expect(other.className).not.toMatch(/\bbg-accent\b/);
+    expect(title.field).toBe("title");
   });
 
   it("says under the list that only documents the reader may read are listed", () => {

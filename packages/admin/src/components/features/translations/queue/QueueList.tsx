@@ -40,6 +40,82 @@ const STATE_MARK: Record<string, string> = {
 };
 
 /**
+ * One text's row: its document, its state, and its collection and field under
+ * them, as a button that hands the text back to be worked on.
+ */
+function QueueRow({
+  item,
+  active,
+  onSelect,
+}: {
+  item: QueueItemKey;
+  /** Whether this is the text the item beside the list writes. */
+  active: boolean;
+  onSelect: (item: QueueItemKey) => void;
+}): JSX.Element {
+  const state = STATE_MARK[item.state] ?? item.state;
+  const where = `${item.collectionLabel} · ${item.fieldLabel}`;
+  return (
+    <li className="border-b border-border last:border-b-0">
+      {/* Named for the document AND its state AND where the text is: titles
+          are not unique across collections, and one document holds several
+          texts. The name follows the words the button shows, in their order,
+          each part apart, so a person who says what they see reaches it.
+          The row being worked on is the current one, said as such: a row
+          picks the text the item beside the list writes, it is not a toggle,
+          so it carries no pressed state. */}
+      <button
+        type="button"
+        aria-current={active ? "true" : undefined}
+        aria-label={`${item.title}, ${state}, ${where}`}
+        onClick={() => onSelect(item)}
+        className={cn(
+          "flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left",
+          "focus-visible:outline-2 focus-visible:outline-ring",
+          // The admin's selected look, as the version history draws the
+          // version shown beside it: the accent surface, read in the accent's
+          // own ink, with a line at its left edge. The muted fill every row
+          // takes on hover could not be told from the list behind it, in
+          // either scheme.
+          active
+            ? "bg-accent text-accent-foreground hover:bg-accent shadow-[inset_2px_0_0_var(--nx-foreground)]"
+            : "hover:bg-muted"
+        )}
+      >
+        <span className="flex min-w-0 items-center justify-between gap-3">
+          <span className="truncate text-sm font-medium">{item.title}</span>{" "}
+          {/* A missing text is a filled chip, an out-of-date one an outlined chip. */}
+          <Badge
+            // A quiet chip for work nobody has written yet and a bare outline
+            // for work that has, each a look the admin's badge has.
+            variant={item.state === "missing" ? "default" : "outline"}
+            // A filled chip keeps its own surface and ink; an outlined one has
+            // no surface, so on the current row it reads in the accent's ink,
+            // as the row's text does.
+            className={cn(
+              "shrink-0",
+              active &&
+                item.state !== "missing" &&
+                "text-accent-foreground dark:text-accent-foreground"
+            )}
+          >
+            {state}
+          </Badge>
+        </span>{" "}
+        <span
+          className={cn(
+            "truncate text-xs",
+            active ? "text-accent-foreground" : "text-muted-foreground"
+          )}
+        >
+          {where}
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/**
  * Said under the list: the server lists only what the reader may read, so a
  * list without a document says nothing of whether that document has work.
  */
@@ -248,47 +324,13 @@ export function QueueList({
       <ol aria-label="Translation work" className="flex flex-col">
         {items.map(item => {
           const key = itemKeyOf(item);
-          const active = selected !== undefined && itemKeyOf(selected) === key;
-          const state = STATE_MARK[item.state] ?? item.state;
-          const where = `${item.collectionLabel} · ${item.fieldLabel}`;
           return (
-            <li key={key} className="border-b border-border last:border-b-0">
-              {/* Named for the document AND its state AND where the text is:
-                  titles are not unique across collections, and one document
-                  holds several texts. The name follows the words the button
-                  shows, in their order, each part apart, so a person who says
-                  what they see reaches it. */}
-              <button
-                type="button"
-                aria-pressed={active}
-                aria-label={`${item.title}, ${state}, ${where}`}
-                onClick={() => onSelect(item)}
-                className={cn(
-                  "flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left",
-                  "hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
-                  active && "bg-muted"
-                )}
-              >
-                <span className="flex min-w-0 items-center justify-between gap-3">
-                  <span className="truncate text-sm font-medium">
-                    {item.title}
-                  </span>{" "}
-                  {/* A missing text is a filled chip, an out-of-date one an outlined chip. */}
-                  <Badge
-                    // A quiet chip for work nobody has written yet and a bare
-                    // outline for work that has, each a look the admin's
-                    // badge has.
-                    variant={item.state === "missing" ? "default" : "outline"}
-                    className="shrink-0"
-                  >
-                    {state}
-                  </Badge>
-                </span>{" "}
-                <span className="truncate text-xs text-muted-foreground">
-                  {where}
-                </span>
-              </button>
-            </li>
+            <QueueRow
+              key={key}
+              item={item}
+              active={selected !== undefined && itemKeyOf(selected) === key}
+              onSelect={onSelect}
+            />
           );
         })}
       </ol>
