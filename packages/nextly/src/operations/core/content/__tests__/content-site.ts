@@ -391,7 +391,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
   await giveRole(
     t,
     "ed",
-    await role(t, "editor", [
+    await role(t, "content-editor", [
       ...READS,
       // Held, and refused all the same by the collection's own rule.
       ["read", SEALED],
@@ -405,7 +405,7 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
     ])
   );
   await account(t, "vi", NAMES.vi, minute(3));
-  await giveRole(t, "vi", await role(t, "viewer", READS));
+  await giveRole(t, "vi", await role(t, "content-viewer", READS));
   await grantPublic(t, [`read-${LETTERS}`]);
   const actorFor = siteActorFor(adapterOf(t));
 
