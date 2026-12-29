@@ -166,8 +166,9 @@ config and added back is reinstated by `nextly plugins install <name>`, which ca
 the data it finds. A plugin counts as installed only
 once `nextly plugins install` has finished on that database: a production boot
 refuses it before then while it is enabled, and so does the install of a plugin that depends on it.
-`nextly plugins install --all` installs every enabled plugin in your config, its
-dependencies first, and stops at the first that fails.
+`nextly plugins install --all` installs every plugin in your config, its
+dependencies first, and stops at the first that fails. A disabled plugin gets its tables
+only, as below.
 `nextly plugins add <package>` runs this install as its last step, after it has added
 the plugin to your config and to your build (see
 [Adding a Plugin](/docs/plugins#adding-a-plugin)).
@@ -229,13 +230,15 @@ run does not simulate, and it says so.
 nextly plugins uninstall @acme/notes --dry-run
 ```
 
-A disabled plugin (`enabled: false`) is not installed, by `--all` or by name, and a
-production boot does not require it to be: you can keep a plugin disabled, never
-installed, and boot. Its tables exist, because its schema still applies, but its
-`onInstall` runs only when you enable it and run `nextly plugins install <name>`.
-Once you enable it, a production boot refuses it until that install has run. A
-disabled plugin that was uninstalled, or whose uninstall stopped part way, is still
-refused, as an enabled one is.
+A disabled plugin (`enabled: false`, or an AI plugin while AI is off) keeps its schema.
+So an install of it, by `--all` or by name, applies its migration modules, with the same
+consent for one that deletes data, and says so. It runs no `onInstall`, records no
+install, and ends with exit code 0, so one build script serves the plugin on and off. A
+production boot needs those tables but no install. Once you enable a plugin that was
+never installed, the boot refuses it until `nextly plugins install <name>` has run its
+`onInstall`; one installed before stays installed and needs nothing. A disabled plugin
+that was uninstalled, or whose uninstall stopped part way, is left as it is and still
+refused at boot: enable it to install it again, or remove it from the config.
 
 ## After a migrate
 

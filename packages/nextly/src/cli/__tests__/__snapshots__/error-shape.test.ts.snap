@@ -2273,8 +2273,8 @@ exports[`each code, as a command ends with it > PLUGIN_DEPENDENCY_NOT_INSTALLED 
 
 exports[`each code, as a command ends with it > PLUGIN_DISABLED 1`] = `
 "✗ The plugin "@acme/seo" is disabled in config.
-  Why:  A disabled plugin's hooks do not run, so an install or uninstall of it could record a state its hook never produced. Nothing was changed.
-  Next: Enable it in the config to install or uninstall it.
+  Why:  A disabled plugin's hooks do not run, so an uninstall of it would record a state its hook never produced. Nothing was changed.
+  Next: Enable it in the config to uninstall it.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-disabled  (PLUGIN_DISABLED)"
 `;
 

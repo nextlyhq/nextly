@@ -204,7 +204,7 @@
   "PLUGIN_DECLARATION_INVALID": "The `nextly.plugin` declaration in a package's package.json cannot be read, or names an export that makes no plugin.",
   "PLUGIN_DECLARATION_MALFORMED": "A package's declaration in the `nextly` key of its package.json names its format, and a field in it is missing or malformed.",
   "PLUGIN_DEPENDENCY_NOT_INSTALLED": "A plugin to install depends on a plugin that is not installed on this database.",
-  "PLUGIN_DISABLED": "The plugin to install or uninstall is disabled in the configuration, so its hooks would not run.",
+  "PLUGIN_DISABLED": "The plugin to uninstall is disabled in the configuration, so its hooks would not run.",
   "PLUGIN_DOCUMENT_SURFACE_COLLISION": "Two plugins override the same document action on one collection.",
   "PLUGIN_DOCUMENT_SURFACE_INVALID": "A plugin overrides a document action it may not override, or declares a document action override or panel section with nothing to draw.",
   "PLUGIN_DOCUMENT_VIEW_COLLISION": "Two plugin document views answer the same address.",
