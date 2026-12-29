@@ -112,7 +112,7 @@ const state = vi.hoisted(() => ({
   talk: undefined as ((tool: unknown) => Promise<void>) | undefined,
   /** How many servers started, and what they wrote to their protocol stream. */
   started: 0,
-  written: () => "",
+  written: (): string => "",
   failure: undefined as unknown,
 }));
 
