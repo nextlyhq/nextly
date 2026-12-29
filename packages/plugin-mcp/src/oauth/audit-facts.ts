@@ -32,11 +32,19 @@ function redirectUriKey(index: number): string {
   return `redirectUri${index + 1}`;
 }
 
-/** The keys {@link appNameFacts} answers, as an audit kind declares them. */
+/** The keys {@link nameFacts} answers, as an audit kind declares them. */
+const NAME_AUDIT_KEYS: readonly string[] = ["appName", "appNameSha256"];
+
+/** The keys {@link appNameFacts} answers. */
 export const APP_NAME_AUDIT_KEYS: readonly string[] = [
   "appId",
-  "appName",
-  "appNameSha256",
+  ...NAME_AUDIT_KEYS,
+];
+
+/** The keys {@link clientFacts} answers. */
+export const CLIENT_AUDIT_KEYS: readonly string[] = [
+  "clientId",
+  ...NAME_AUDIT_KEYS,
 ];
 
 /**
@@ -77,18 +85,27 @@ function traceOf(value: string): string {
 }
 
 /**
- * What a row records about any app: its id, its name as shown, and the name's
- * trace, which stands even where core leaves the name out.
+ * An app's name as shown, and the name's trace, which stands even where core
+ * leaves the name out.
  */
+function nameFacts(name: string): Record<string, string> {
+  return { appName: auditValue(name), appNameSha256: traceOf(name) };
+}
+
+/** What a row records about any app the site has a row for. */
 export function appNameFacts(app: {
   readonly id: string;
   readonly name: string;
 }): Record<string, string> {
-  return {
-    appId: app.id,
-    appName: auditValue(app.name),
-    appNameSha256: traceOf(app.name),
-  };
+  return { appId: app.id, ...nameFacts(app.name) };
+}
+
+/** What a row records about an app by its client ID, which outlives its row. */
+export function clientFacts(app: {
+  readonly clientId: string;
+  readonly name: string;
+}): Record<string, string> {
+  return { clientId: auditValue(app.clientId), ...nameFacts(app.name) };
 }
 
 /** The facts a row records about an app added by hand. */

@@ -115,8 +115,9 @@ Sign-in will also need:
 
 ### What the app table doesn't check
 
-With sign-in come two tables: the AI apps the site knows, `mcp__apps`, and the connections people
-make with them, `mcp__connections`. As they are built today:
+With sign-in come three tables: the AI apps the site knows, `mcp__apps`; the connections people make
+with them, `mcp__connections`; and the apps the site blocks, `mcp__blocked_apps`. As they are built
+today:
 
 - **An app can look like your site.** An app whose details are published on your site's own
   address, or on a name under it, is refused. One published on another name of your domain is
@@ -124,8 +125,7 @@ make with them, `mcp__connections`. As they are built today:
   and its domain reads as your own, `example.com`. Nor is an app whose return address is a page on
   your site. If people can put files on another name of your domain, or a page of your site sends
   visitors on to an address given in its link, keep that in mind before you let apps sign in. An
-  app added by hand can be removed at any time; an app that publishes its own details can't be
-  removed or blocked.
+  app added by hand can be removed at any time. Blocking an app comes with sign-in.
 - **A change to an app's details isn't announced.** The site reads an app's published details
   again once its copy expires, 5 minutes to 24 hours after it was read (an hour unless the app
   says otherwise), and uses the new details from then on. Nobody is told they changed. An app

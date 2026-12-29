@@ -9,14 +9,15 @@
  *
  * @module connections/recorder
  */
-import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
-import { eq, gt, isNull, or } from "@nextlyhq/plugin-sdk/db";
+import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import { count, eq, gt, inArray, isNull, or } from "@nextlyhq/plugin-sdk/db";
 
 import { allOf, clientKeyOf } from "../oauth/registry";
 import type { ConnectionRecorder } from "../oauth/sign-in/parts";
-import { connections } from "../schema/tables";
+import { blockedApps, connections } from "../schema/tables";
 
 type Condition = ReturnType<typeof eq>;
+type SQLWrapper = Extract<Parameters<typeof inArray>[1], { getSQL(): unknown }>;
 
 /** The connections `which` names that still stand: not ended, by us or by time. */
 function standing(ctx: PluginRouteContext, ...which: Condition[]) {
@@ -33,6 +34,19 @@ function standing(ctx: PluginRouteContext, ...which: Condition[]) {
     )
     .all();
 }
+
+/** The part of `ctx.db`'s query builder used here, as it is called. */
+interface Builder {
+  select(fields: Record<string, unknown>): { from(source: unknown): Query };
+}
+interface Query extends SQLWrapper {
+  where(condition: Condition): Query;
+  groupBy(...columns: unknown[]): Query & Promise<unknown[]>;
+  as(alias: string): Record<string, unknown>;
+}
+
+/** What `ctx.db` itself has no words for: a count per group, a query in another. */
+const builderOf = (db: PluginContext["db"]) => db.raw as unknown as Builder;
 
 /** Keeps the record of connections in the plugin's own table. */
 export const connectionRecorder: ConnectionRecorder = {
@@ -83,10 +97,13 @@ export const connectionRecorder: ConnectionRecorder = {
       );
   },
 
-  async ended(ctx, connectionId) {
+  async ended(ctx, connectionId, blockId) {
     const table = ctx.db.table(connections);
     await ctx.db
-      .update(connections, { endedAt: new Date() })
+      .update(connections, {
+        endedAt: new Date(),
+        endedByBlock: blockId ?? null,
+      })
       .where(
         allOf(eq(table.connectionId, connectionId), isNull(table.endedAt))
       );
@@ -107,4 +124,45 @@ export const connectionRecorder: ConnectionRecorder = {
     );
     return rows.map(row => row.connectionId);
   },
+
+  async connectionsUnder(ctx, blockId) {
+    const block = ctx.db.table(blockedApps);
+    const blocked = builderOf(ctx.db)
+      .select({ key: block.clientKey })
+      .from(block)
+      .where(eq(block.id, blockId));
+    const rows = await standing(
+      ctx,
+      inArray(ctx.db.table(connections).clientKey, blocked)
+    );
+    return rows.map(row => row.connectionId);
+  },
 };
+
+/**
+ * How many different people each of these blocks disconnected: counted by the
+ * database, in one statement for all of them, from the connections that name
+ * the block. A block that disconnected nobody has no entry. A person whose
+ * account is deleted isn't counted any more, since their connections go with
+ * it.
+ */
+export async function peopleDisconnected(
+  db: PluginContext["db"],
+  blockIds: readonly string[]
+): Promise<ReadonlyMap<string, number>> {
+  if (blockIds.length === 0) return new Map();
+  const table = db.table(connections);
+  const raw = builderOf(db);
+  const people = raw
+    .select({ block: table.endedByBlock, person: table.userId })
+    .from(table)
+    .where(inArray(table.endedByBlock, [...blockIds]))
+    .groupBy(table.endedByBlock, table.userId)
+    .as("people");
+  const rows = (await raw
+    .select({ block: people.block, people: count() })
+    .from(people)
+    .groupBy(people.block)) as { block: string; people: unknown }[];
+  // PostgreSQL answers a count as text.
+  return new Map(rows.map(row => [row.block, Number(row.people)]));
+}

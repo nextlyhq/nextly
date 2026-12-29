@@ -105,8 +105,11 @@ class WatchedRecorder implements ConnectionRecorder {
   pickedUp: ConnectionRecorder["pickedUp"] = (ctx, connectionId, endsAt) =>
     connectionRecorder.pickedUp(ctx, connectionId, endsAt);
 
-  ended: ConnectionRecorder["ended"] = (ctx, connectionId) =>
-    connectionRecorder.ended(ctx, connectionId);
+  ended: ConnectionRecorder["ended"] = (ctx, connectionId, blockId) =>
+    connectionRecorder.ended(ctx, connectionId, blockId);
+
+  connectionsUnder: ConnectionRecorder["connectionsUnder"] = (ctx, blockId) =>
+    connectionRecorder.connectionsUnder(ctx, blockId);
 
   connectionsOf: ConnectionRecorder["connectionsOf"] = (ctx, clientId) =>
     connectionRecorder.connectionsOf(ctx, clientId);
@@ -251,30 +254,33 @@ interface PeopleApi {
 
 /**
  * Another signed-in person, in a role of their own. It may read the settings,
- * since a role holds something, and nothing about AI apps.
+ * since a role holds something, and nothing about AI apps unless `holding`
+ * says so.
  */
 export async function anotherPerson(
-  install: SignInInstall
+  install: SignInInstall,
+  who = "second",
+  holding = "read-settings"
 ): Promise<{ readonly id: string; readonly credential: Credential }> {
   const api = install.handle.nextly as unknown as PeopleApi;
   const role = await api.roles.create({
     data: {
-      name: "Second's role",
-      slug: "seconds-role",
-      permissionIds: [await permissionId(install.handle, "read-settings")],
+      name: `Role of ${who}`,
+      slug: `role-of-${who}`,
+      permissionIds: [await permissionId(install.handle, holding)],
     },
   });
   const created = await api.users.create({
     data: {
-      email: "second@example.com",
+      email: `${who}@example.com`,
       password: "Password123!",
-      name: "Second",
+      name: who,
       isActive: true,
       roles: [role.item.id],
     },
   });
   const { id } = created.item;
-  return { id, credential: await sessionOf(id, "second@example.com") };
+  return { id, credential: await sessionOf(id, `${who}@example.com`) };
 }
 
 /** One request to a route under the endpoint's path. */
@@ -526,6 +532,19 @@ export async function standing(
     audience: RESOURCE,
   });
   return checked.ok ? "stands" : checked.reason;
+}
+
+/** An app added by hand that returns to this computer. */
+export async function addedByHand(
+  install: SignInInstall
+): Promise<{ id: string; clientId: string }> {
+  const added = await call(install, "POST", "/apps", {
+    credential: install.owner,
+    type: "application/json",
+    body: JSON.stringify({ name: "Desk", redirectUris: [LOOPBACK] }),
+  });
+  return ((await added.json()) as { item: { id: string; clientId: string } })
+    .item;
 }
 
 /** The audit rows of `kind`, their metadata read. */

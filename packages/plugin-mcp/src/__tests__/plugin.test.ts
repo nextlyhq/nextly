@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
+import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
 import { SIGN_IN_AUDIT } from "../oauth/sign-in/audit";
@@ -150,19 +151,20 @@ describe("the plugin is published and inert", () => {
     expect(on.contributes?.audit?.kinds).toEqual([
       ...APPS_AUDIT.kinds,
       ...SIGN_IN_AUDIT.kinds,
+      ...BLOCKS_AUDIT.kinds,
     ]);
     const places = (routes: { method: string; path: string }[] = []) =>
       routes.map(({ method, path }) => `${method} ${path}`);
+    const serving = {
+      parts: EVERY_PART,
+      allowedHosts: [],
+      address: () => null,
+    };
     expect(places(on.contributes?.routes)).toEqual([
       ...places(mcpPlugin({ enabled: true }).contributes?.routes),
       ...places(appsByHandRoutes("/mcp", async () => {})),
-      ...places(
-        signInRoutes("/mcp", {
-          parts: EVERY_PART,
-          allowedHosts: [],
-          address: () => null,
-        })
-      ),
+      ...places(signInRoutes("/mcp", serving)),
+      ...places(blockedAppsRoutes("/mcp", serving)),
     ]);
 
     // One part short is as good as none: the same definition as shipped.

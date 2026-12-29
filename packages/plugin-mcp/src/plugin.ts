@@ -12,11 +12,11 @@
  * Beside the endpoint is AI apps signing in with OAuth (`oauth/`): the table
  * of apps the site knows (`mcp__apps`), the rules a client ID and a return
  * address are held to, apps a person who manages AI access adds by hand, the
- * record of the connections people make with them (`connections/`), and the
- * authorization server (`oauth/sign-in/`). A site is given all of it together,
- * and only with every part sign-in needs (`oauth/sign-in/parts.ts`). This
- * version doesn't bring them all, so a site has none of it yet: no table, no
- * migration, no route.
+ * record of the connections people make with them (`connections/`), the apps
+ * the site blocks (`blocks/`), and the authorization server
+ * (`oauth/sign-in/`). A site is given all of it together, and only with every
+ * part sign-in needs (`oauth/sign-in/parts.ts`). This version doesn't bring
+ * them all, so a site has none of it yet: no table, no migration, no route.
  *
  * Installing the package still changes nothing. The endpoint exists only once
  * an operator passes `enabled: true`, and while it is off the plugin
@@ -36,6 +36,7 @@ import {
   type PluginRoute,
 } from "@nextlyhq/plugin-sdk";
 
+import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
 import { signInAddress, type SignInAddress } from "./oauth/sign-in/address";
@@ -200,9 +201,9 @@ interface AiApps {
 
 /**
  * What AI apps signing in need of a site: the tables, their migrations and the
- * version they reach, the routes of apps added by hand and of sign-in, what
- * those record and reserve, and the passes asked of core. One group, so a
- * site has all of it or none.
+ * version they reach, the routes of apps added by hand, blocked apps and
+ * sign-in, what those record and reserve, and the passes asked of core. One
+ * group, so a site has all of it or none.
  *
  * A production start is refused while a plugin's migrations are behind the
  * version it declares. A site that serves the endpoint to API keys alone uses
@@ -239,12 +240,19 @@ function aiAppsOf(
         endConnectionsOf(ctx, serving, clientId)
       ),
       ...signInRoutes(path, serving),
+      ...blockedAppsRoutes(path, serving),
     ],
     contributes: {
       schema: mcpSchema,
       // What a client metadata document fetch, and a token request, reserve on.
       limits: { ...CLIENT_DOCUMENT_LIMIT_RULES, ...TOKEN_LIMIT_RULES },
-      audit: { kinds: [...APPS_AUDIT.kinds, ...SIGN_IN_AUDIT.kinds] },
+      audit: {
+        kinds: [
+          ...APPS_AUDIT.kinds,
+          ...SIGN_IN_AUDIT.kinds,
+          ...BLOCKS_AUDIT.kinds,
+        ],
+      },
     },
   };
 }

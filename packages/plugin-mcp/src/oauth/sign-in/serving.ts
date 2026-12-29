@@ -138,15 +138,17 @@ export async function personConnecting(
 
 /**
  * End a connection: its pass first, and only then is it noted as ended, so
- * one whose pass couldn't be ended is still found the next time.
+ * one whose pass couldn't be ended is still found the next time. `blockId`
+ * names the block of its app that ends it, where one does.
  */
 export async function endConnection(
   ctx: PluginRouteContext,
   serving: SignInServing,
-  connectionId: string
+  connectionId: string,
+  blockId?: string
 ): Promise<void> {
   await passesOf(ctx).end({ connectionId });
-  await serving.parts.recorder.ended(ctx, connectionId);
+  await serving.parts.recorder.ended(ctx, connectionId, blockId);
 }
 
 /** End every connection of the app with this client ID. */
@@ -159,4 +161,32 @@ export async function endConnectionsOf(
   for (const connectionId of await recorder.connectionsOf(ctx, clientId)) {
     await endConnection(ctx, serving, connectionId);
   }
+}
+
+/**
+ * End every connection of a blocked app that can be ended, in the name of its
+ * block: one that can't doesn't keep the rest. Answers how many are left.
+ * Whoever read the block a while ago may call it: once the block is lifted it
+ * ends nothing, and never a connection made since.
+ */
+export async function endBlocked(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  blockId: string
+): Promise<number> {
+  let left = 0;
+  const { recorder } = serving.parts;
+  for (const id of await recorder.connectionsUnder(ctx, blockId)) {
+    try {
+      await endConnection(ctx, serving, id, blockId);
+    } catch (error) {
+      left += 1;
+      ctx.logger.error("A blocked AI app's connection can't be ended", {
+        reason: "mcp-block-end-failed",
+        connectionId: id,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return left;
 }

@@ -30,7 +30,6 @@ import { createHash } from "node:crypto";
 
 import {
   NextlyError,
-  respondList,
   respondMutation,
   type PluginAuditDeclaration,
   type PluginContext,
@@ -49,13 +48,16 @@ import { cleanDisplayName, comparableName } from "./display-name";
 import { MAX_BY_HAND_NAME_LENGTH, MAX_REDIRECT_URIS } from "./limits";
 import { readRedirectUri, REDIRECT_URI_REFUSALS } from "./redirect-uri";
 import { allOf, clientKeyOf, storedRedirectUris } from "./registry";
-import { auditOf, jsonBody, personAsking } from "./route-help";
-
-/** The permission every route here asks, as core stores it. */
-const MANAGE_AI_ACCESS = "manage-ai-access";
-
-/** What only a signed-in person can do here, as a refusal says it. */
-const MANAGING = "manage AI apps";
+import {
+  auditOf,
+  jsonBody,
+  MANAGE_AI_ACCESS,
+  MANAGING,
+  pageAsked,
+  personAsking,
+  respondPage,
+  type Page,
+} from "./route-help";
 
 /** The audit kinds the routes write. */
 const AUDIT_KINDS = {
@@ -275,7 +277,7 @@ export async function addAppByHand(
  */
 async function listAppsByHand(
   db: PluginContext["db"],
-  page: { page: number; limit: number }
+  page: Page
 ): Promise<{ items: ByHandApp[]; total: number }> {
   const table = db.table(apps);
   const live = allOf(eq(table.kind, "by-hand"), isNull(table.removedAt));
@@ -330,12 +332,6 @@ async function removedClientId(
   return row !== null && row.removedAt !== null ? row.clientId : null;
 }
 
-/** The list's query, as the admin sends it. */
-const LIST_QUERY = z.strictObject({
-  page: z.coerce.number().int().min(1).max(10_000).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-});
-
 /**
  * The body adding an app takes. Bounded generously here, so a huge body is
  * refused before any rule runs; the rules themselves name each problem.
@@ -375,28 +371,8 @@ export function appsByHandRoutes(
       path: base,
       handler: async (request, ctx) => {
         personAsking(ctx, MANAGING);
-        const query = LIST_QUERY.safeParse(
-          Object.fromEntries(new URL(request.url).searchParams)
-        );
-        if (!query.success) {
-          throw NextlyError.validation({
-            errors: query.error.issues.map(issue => ({
-              path: issue.path.join("."),
-              code: "INVALID_QUERY",
-              message: "The page and limit must be whole numbers in range.",
-            })),
-          });
-        }
-        const { items, total } = await listAppsByHand(ctx.db, query.data);
-        const totalPages = Math.ceil(total / query.data.limit);
-        return respondList(items, {
-          total,
-          page: query.data.page,
-          limit: query.data.limit,
-          totalPages,
-          hasNext: query.data.page < totalPages,
-          hasPrev: query.data.page > 1,
-        });
+        const page = pageAsked(request);
+        return respondPage(await listAppsByHand(ctx.db, page), page);
       },
     },
     {

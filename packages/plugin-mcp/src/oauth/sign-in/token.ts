@@ -7,8 +7,8 @@
  * and the PKCE verifier; one presented wrongly or twice ends its connection.
  * This endpoint is OAuth's own form around that, in this order: the request
  * is read (`token-request.ts`), the site is open to AI apps, the attempt is
- * within the limits (`token-limits.ts`), the client is known, and only then
- * is the credential given to core.
+ * within the limits (`token-limits.ts`), the client is known and not blocked,
+ * and only then is the credential given to core.
  *
  * An app is looked up in the table alone; nothing is fetched on an app's own
  * request. Nothing an app sent is logged.
@@ -24,7 +24,8 @@ import { auditOf } from "../route-help";
 import { connectState, isPassingRefusal } from "./access";
 import { tokenAnswer, tokenError, type TokenError } from "./answers";
 import { SIGN_IN_AUDIT_KINDS } from "./audit";
-import { addressOf, passesOf, type SignInServing } from "./serving";
+import { blockState } from "./blocked";
+import { addressOf, endBlocked, passesOf, type SignInServing } from "./serving";
 import { admitTokenAttempt } from "./token-limits";
 import { readTokenRequest, type TokenRequest } from "./token-request";
 
@@ -105,6 +106,16 @@ async function exchange(
   const { credential, proof } = asked;
   const { clientId } = app;
 
+  const block = await blockState(ctx, clientId);
+  // Before the code or token is spent, so an app keeps it.
+  if (block === "unknown") return failed("temporarily_unavailable");
+  if (block !== null) {
+    await finishBlock(ctx, serving, block.id);
+    // And a pass that has no record.
+    await passes.revoke(credential);
+    return failed("invalid_grant");
+  }
+
   if (asked.namesAnotherResource) {
     // Whoever holds this code isn't using it for what was consented to. A
     // refresh token is left as it is: core issues for its own resource alone.
@@ -136,6 +147,30 @@ async function exchange(
     );
   }
   return failed("invalid_grant");
+}
+
+/**
+ * End what blocking the app couldn't, as the block would have, so that each
+ * person it disconnects is counted by it.
+ *
+ * Anybody can name the app here, and gains nothing by it: only connections the
+ * block was to end are ended, once that is done nothing is left to do, and the
+ * request stands behind the token limits like any other. What is still left
+ * doesn't change the answer.
+ */
+async function finishBlock(
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  blockId: string
+): Promise<void> {
+  try {
+    await endBlocked(ctx, serving, blockId);
+  } catch (error) {
+    ctx.logger.error("A blocked AI app's connections can't be read", {
+      reason: "mcp-block-connections-unread",
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 /**
