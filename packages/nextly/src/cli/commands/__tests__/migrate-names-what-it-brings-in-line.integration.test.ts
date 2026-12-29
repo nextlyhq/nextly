@@ -179,6 +179,19 @@ describe.each(getConfiguredTestDialects())(
       expect(again).toContain("Nothing to migrate. Database is up to date.");
     }, 120_000);
 
+    it("say that the settings differ where every field has its name in both", async () => {
+      await migrateCreate("start", project());
+      await migrate(project());
+
+      await elsewhere(
+        `UPDATE dynamic_collections SET description = 'Changed elsewhere' WHERE slug = '${PAGES}'`
+      );
+      expect(inLine(await migrate(project()))).toEqual([
+        `1 stored definition brought in line with the newest applied migration: collection "${PAGES}" (its settings differ).`,
+      ]);
+      expect(inLine(await migrate(project()))).toEqual([]);
+    }, 120_000);
+
     it("leave out what a migration of the run changes itself", async () => {
       await migrateCreate("start", project());
       await migrate(project());
