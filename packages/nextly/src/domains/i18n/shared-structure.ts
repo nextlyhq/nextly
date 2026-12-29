@@ -32,6 +32,7 @@ import { instanceHeld } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
+import { usesJunctionTable } from "../schema/field-rules";
 
 import { isBlank } from "./blank-value";
 import { isFieldLocalized, neverTranslatable } from "./classify-fields";
@@ -192,13 +193,18 @@ export function shapeBeforeComponents(
  * field's name, and whether it keeps one structure in every language with its text inside
  * (`keepsTranslationsInside`). The one answer the translations table is built from
  * (`localizedFieldRefs`) and every judgement of a translated value reads (`translatedAsStored`),
- * of a field at the entity's own level: one laid out in a group with no name has none.
+ * asked of each field a row holds (`fieldsStoredOnRow`). A group with no name has none, holding
+ * no value of its own, and neither has a relation kept in a junction (`usesJunctionTable`): its
+ * links are in one junction every language shares, whatever it declares.
  */
 export function translationColumnOf(
   field: unknown
 ): { name: string; keepsInside: boolean } | null {
   const { name } = field as { name?: unknown };
   if (typeof name !== "string" || name === "") return null;
+  if (usesJunctionTable(field as { type?: unknown; options?: unknown })) {
+    return null;
+  }
   const structured = field as StructuredField & { name: string };
   if (!hasTranslationColumn(structured, true)) return null;
   return { name, keepsInside: keepsTranslationsInside(structured, true) };
