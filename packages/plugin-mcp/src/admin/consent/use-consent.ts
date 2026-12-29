@@ -16,7 +16,6 @@ import type {
   ConsentAnswer,
   ReturnAnswer,
 } from "../../oauth/sign-in/consent-request";
-import type { SignInErrorCode } from "../../oauth/sign-in/errors";
 import { MCP_PLUGIN } from "../contract";
 
 import type { Decision } from "./AskCard";
@@ -57,11 +56,15 @@ export type Consent =
   | { readonly state: "failed"; readonly error: unknown };
 
 /** Refusals after which the same request is asked again, as things are now. */
-const ASKED_AGAIN = [
+const ASKED_AGAIN: readonly [
   "MCP_SIGN_IN_DETAILS_CHANGED",
   "MCP_SIGN_IN_CONTENT_NOT_OFFERED",
   "MCP_SIGN_IN_LEVEL_NOT_OFFERED",
-] as const satisfies readonly SignInErrorCode[];
+] = [
+  "MCP_SIGN_IN_DETAILS_CHANGED",
+  "MCP_SIGN_IN_CONTENT_NOT_OFFERED",
+  "MCP_SIGN_IN_LEVEL_NOT_OFFERED",
+];
 
 /** Those refusals: the page never tells them as the end of a request. */
 export type AskedAgain = (typeof ASKED_AGAIN)[number];
