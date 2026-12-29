@@ -312,6 +312,12 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         jobId: args.jobId,
         // Passed on as asked; core acts on it nowhere.
         fresh: args.fresh,
+        // Checked by the service: a probe spends nothing, and a deadline
+        // only shortens the run.
+        ...(args.probe === undefined ? {} : { probe: args.probe }),
+        ...(args.deadlineMs === undefined
+          ? {}
+          : { deadlineMs: args.deadlineMs }),
       }),
     stream: async args =>
       aiService().stream(await modelCallerOf(args), {
@@ -325,6 +331,12 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
         jobId: args.jobId,
         // Passed on as asked; core acts on it nowhere.
         fresh: args.fresh,
+        // Checked by the service: a probe spends nothing, and a deadline
+        // only shortens the run.
+        ...(args.probe === undefined ? {} : { probe: args.probe }),
+        ...(args.deadlineMs === undefined
+          ? {}
+          : { deadlineMs: args.deadlineMs }),
       }),
     embed: async args =>
       aiService().embed(await modelCallerOf(args), {
