@@ -1,6 +1,6 @@
 /**
  * The main menu and the Settings panel after the moves, in a real browser:
- * Email lives under Settings › Site, the panel's groups read Site, People,
+ * Email lives under Settings › Site, the panel's groups read Site, People, AI,
  * Developers in that order, and Translations shows only on a site with more
  * than one language. User fields live under Builders, with the Schema Builder:
  * `builders-panel.spec.ts` follows them there from their old addresses.
@@ -31,19 +31,20 @@ async function orderOf(page: Page, labels: string[]): Promise<string[]> {
   return tops.sort((a, b) => a.top - b.top).map(each => each.label);
 }
 
-test("Settings: Site, People, Developers, with Email under Site and no Email in the rail", async ({
+test("Settings: Site, People, AI, Developers, with Email under Site and no Email in the rail", async ({
   page,
 }) => {
   await gotoAdmin(page, "/settings");
   await expect(subSidebar(page)).toBeVisible({ timeout: 30_000 });
-  for (const label of ["Site", "People", "Developers"]) {
+  for (const label of ["Site", "People", "AI", "Developers"]) {
     await expect(
       subSidebar(page).getByText(label, { exact: true })
     ).toBeVisible();
   }
-  expect(await orderOf(page, ["Site", "People", "Developers"])).toEqual([
+  expect(await orderOf(page, ["Site", "People", "AI", "Developers"])).toEqual([
     "Site",
     "People",
+    "AI",
     "Developers",
   ]);
   // Email is a Settings destination, before People; User Fields is not one.

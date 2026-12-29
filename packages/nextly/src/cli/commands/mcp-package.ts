@@ -25,6 +25,7 @@ import {
   mcpPackageVersion,
 } from "../errors/areas/mcp";
 import type { CliError } from "../errors/cli-error";
+import { exitStopped } from "../utils/stop-with-command";
 
 import type { McpServing, McpStartOptions } from "./mcp-door";
 import { buildInstallArgs, runInstall } from "./plugins-add/run-install";
@@ -143,6 +144,21 @@ export function mcpInstallFor(
   };
 }
 
+/**
+ * Runs `install`, answering the package manager's exit code. Asked to stop while it runs, the
+ * command ends there as interrupted (exit 130), whatever code the package manager ends with, so
+ * nothing that follows an install is done after a stop; `stopped` is what it says of the state
+ * it leaves.
+ */
+export async function runMcpInstall(
+  install: McpInstall,
+  stopped: string
+): Promise<{ readonly code: number }> {
+  const ran = await runInstall(install.manager, install.args, install.root);
+  if (ran.stopped) await exitStopped(() => stopped);
+  return { code: ran.code };
+}
+
 /** The refusal for what the project holds of the package, naming the install that fixes it. */
 function packageRefusal(
   found: Exclude<FoundPackage, { kind: "found" }>,
@@ -210,9 +226,10 @@ export const REAL_OFFER_DEPS: OfferDeps = {
     return answer === true;
   },
   install: install =>
-    runInstall(install.manager, install.args, install.root).then(ran => ({
-      code: ran.code,
-    })),
+    runMcpInstall(
+      install,
+      `${MCP_PACKAGE} may be installed in part. Run \`${install.text}\` to finish.`
+    ),
   write: line => {
     process.stderr.write(`${line}\n`);
   },
