@@ -216,7 +216,8 @@ describe("what a single executes", () => {
       createErrorFromSingleResult(
         buildSingleErrorResult(
           NextlyError.notFound({ message: "Author profile not found." }),
-          "Failed to get Single document"
+          "Failed to get Single document",
+          "postgresql"
         )
       )
     );

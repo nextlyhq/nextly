@@ -1526,7 +1526,11 @@ export class SinglePublishAllService extends BaseService {
     error: NextlyError,
     refused: { denied?: SingleResult<PublishAllSingleResult> }
   ): NextlyError {
-    const result = buildSingleErrorResult(error, "Refused.");
+    const result = buildSingleErrorResult(
+      error,
+      "Refused.",
+      this.adapter.dialect
+    );
     const issues = result.errors ?? [];
     refused.denied =
       issues.length > 0
@@ -1772,7 +1776,8 @@ export class SinglePublishAllService extends BaseService {
           authenticatedScope: options.authenticatedScope,
         },
       }),
-      "Failed to publish all languages"
+      "Failed to publish all languages",
+      this.adapter.dialect
     );
   }
 

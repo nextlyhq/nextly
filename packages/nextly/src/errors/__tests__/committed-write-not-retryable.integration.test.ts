@@ -106,6 +106,38 @@ describe.each(getConfiguredTestDialects())(
       expect(await storedHeadline(nextly)).toBe("Saved once");
     });
 
+    it("after the commit, answers so too where the database refused a statement of its own accord, whose answer before it would ask for a retry or name a taken value", async () => {
+      const { nextly, adapter } = await boot();
+      await update(nextly, "Before");
+      const refusal = () =>
+        Object.assign(
+          new Error("the driver's own text"),
+          {
+            postgresql: { code: "40P01" },
+            mysql: { code: "ER_LOCK_DEADLOCK", errno: 1213 },
+            sqlite: { code: "SQLITE_CONSTRAINT_UNIQUE" },
+          }[dialect]
+        );
+      vi.spyOn(
+        SingleQueryService.prototype,
+        "expandRelationshipFields"
+      ).mockRejectedValueOnce(refusal());
+
+      const error = await rejection(update(nextly, "Saved once"));
+
+      expect(error.code).toBe("INTERNAL_ERROR");
+      expect(error.publicMessage).toMatch(/change was saved/);
+      expect(await storedHeadline(nextly)).toBe("Saved once");
+
+      // The control: before the commit nothing is saved, and the reason is answered.
+      vi.spyOn(adapter, "transaction").mockRejectedValueOnce(refusal());
+      const unsaved = await rejection(update(nextly, "Never saved"));
+      expect(unsaved.code).toBe(
+        dialect === "sqlite" ? "DUPLICATE" : "CONFLICT"
+      );
+      expect(await storedHeadline(nextly)).toBe("Saved once");
+    });
+
     it("before the commit, keeps DATABASE_BUSY and its retry hint", async () => {
       const { nextly, adapter } = await boot();
       await update(nextly, "Before");
