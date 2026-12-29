@@ -20,13 +20,14 @@
  */
 import { NextlyError } from "nextly/errors";
 
-import { VALUES_ARE_DATA_LINE } from "./answers";
-import type { AgentOperation, ToolNameAlias } from "./operation";
 import {
   GET_REVIEW_STATE_TEXT,
   GET_WORKFLOW_TEXT,
   LIST_WAITING_TEXT,
-} from "./review-texts";
+} from "../review-texts";
+
+import { VALUES_ARE_DATA_LINE } from "./answers";
+import type { AgentOperation, ToolNameAlias } from "./operation";
 
 /** The longest name a tool may have. */
 export const MAX_TOOL_NAME_LENGTH = 64;

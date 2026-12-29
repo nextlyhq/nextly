@@ -159,7 +159,7 @@ export async function personConnecting(
  * next used, so nothing waits for this.
  */
 export async function endPass(
-  ctx: PluginRouteContext,
+  ctx: PluginContext,
   connectionId: string
 ): Promise<void> {
   try {

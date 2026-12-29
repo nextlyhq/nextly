@@ -185,9 +185,13 @@ part is off.
 
 A part holds `schemaVersion`, `capabilities`, `contributes` and `init`. Its `capabilities` name the
 one it is keyed by and no other. It may contribute `schema` (`prefix`, `tables` and `migrations`),
-`routes`, `jobs`, `schedules`, `services`, `limits`, `audit`, and the `hooks` and `challenges` of
-`auth`. Anything else is refused as the configuration loads, whether or not the app lists the
-plugin, naming the plugin, the part and what stands there.
+`routes`, `jobs`, `schedules`, `services`, `limits`, `connections`, `audit`, and the `hooks` and
+`challenges` of `auth`. Anything else is refused as the configuration loads, whether or not the app
+lists the plugin, naming the plugin, the part and what stands there.
+
+[Connections](/docs/plugins/api-reference#connections-experimental) that are kept in the part's own
+tables belong in the part with them: a site without the part then has no such list, rather than one
+that can't be loaded.
 
 **Nothing the site's own migrations or roles carry can stand in a part**: no collection, Single,
 field group, permission or role, and no field or column on other content. The site writes

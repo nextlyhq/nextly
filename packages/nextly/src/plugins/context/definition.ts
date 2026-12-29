@@ -201,7 +201,7 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
    * `nextly plugins info` names each part and the line that turns it on.
    *
    * A part may hold its own tables and their migrations, routes, jobs,
-   * schedules, services, limits, audit kinds and auth hooks
+   * schedules, services, limits, connections, audit kinds and auth hooks
    * ({@link PluginAllowedPart}); everything else belongs in the plugin itself,
    * and a part that brings it is refused. See {@link PluginAllowedPart} for
    * why nothing the site's own migrations carry can stand in one.
@@ -404,6 +404,8 @@ export interface PluginAllowedPartContributions {
   schedules?: PluginContributions["schedules"];
   services?: PluginContributions["services"];
   limits?: PluginContributions["limits"];
+  /** Listed while the part is on; a site without the part has no such list. */
+  connections?: PluginContributions["connections"];
   audit?: PluginContributions["audit"];
   auth?: Pick<PluginAuthContributions, "hooks" | "challenges">;
 }

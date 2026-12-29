@@ -60,6 +60,8 @@ export const ENDED_BECAUSE = [
   "blocked",
   /** The person had more to the app than one may, and it was the longest unused. */
   "replaced",
+  /** Its person, or somebody who manages AI access, revoked it. */
+  "revoked",
   /** A code or refresh token of it came back a second time. */
   "token-reused",
   /**
@@ -105,7 +107,7 @@ export interface ConnectionRecorder {
    * What is marked first stands. Answers whether this call did it.
    */
   ended(
-    ctx: PluginRouteContext,
+    ctx: PluginContext,
     connectionId: string,
     because: EndedBecause
   ): Promise<boolean>;

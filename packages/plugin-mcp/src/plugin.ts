@@ -39,6 +39,7 @@ import {
 
 import { CONSENT_PAGE, type McpClientConfig } from "./admin/contract";
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "./blocks/routes";
+import { connectedAppsSource } from "./connections/source";
 import { APPS_AUDIT, appsByHandRoutes } from "./oauth/apps-by-hand";
 import { FORGET_SCHEDULE, forgetJob } from "./oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "./oauth/registry";
@@ -208,8 +209,9 @@ interface AiApps {
  * What AI apps signing in need of a site: the tables, their migrations and the
  * version they reach, the routes of apps added by hand, blocked apps and
  * sign-in, what those record and reserve, the page a person allows an app on,
- * the job that forgets apps nobody uses, and the passes asked of core. One
- * group, so a site has all of it or none.
+ * the connections core lists and revokes, the job that forgets apps nobody
+ * uses, and the passes asked of core. One group, so a site has all of it or
+ * none.
  *
  * A production start is refused while a plugin's migrations are behind the
  * version it declares. A site that serves the endpoint to API keys alone uses
@@ -256,6 +258,7 @@ function aiAppsOf(
     ],
     contributes: {
       schema: mcpSchema,
+      connections: [connectedAppsSource(serving)],
       // The page a person allows an app on, reached from an app's request alone.
       admin: {
         pages: [

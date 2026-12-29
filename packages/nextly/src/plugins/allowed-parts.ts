@@ -56,6 +56,7 @@ const CONTRIBUTES_KEYS: Readonly<Record<string, ReadonlySet<string> | null>> = {
   schedules: null,
   services: null,
   limits: null,
+  connections: null,
   audit: new Set(["kinds", "filters"]),
   auth: new Set(["hooks", "challenges"]),
 };
