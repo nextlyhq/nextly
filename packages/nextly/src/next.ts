@@ -31,6 +31,7 @@ import {
 } from "./domains/schema/build-schema-version";
 import { NextlyError } from "./errors/nextly-error";
 import { nextlyTracingIncludes } from "./next-runtime-includes";
+import { UNFRAMED_PAGES_PREFIX } from "./plugins/unframed-pages";
 import { statedDialect } from "./shared/lib/stated-dialect";
 import { DEFAULT_MIGRATIONS_DIR } from "./shared/types/migrations-dir-default";
 import { getSvgSecurityHeaders } from "./storage/svg-security";
@@ -162,7 +163,9 @@ export interface NextlyUploadHeadersOptions {
    * with `X-Frame-Options` beside it for `'self'` (`SAMEORIGIN`) and
    * `'none'` (`DENY`), the two values it can say. `false` sends neither.
    * Either way the rule comes first, so a header rule of the site's own
-   * sending either header on an admin page overrides it.
+   * sending either header on an admin page overrides it. It widens nothing
+   * for the pages nobody may frame (`/admin/alone/`), which keep a rule of
+   * their own.
    */
   adminFrameAncestors?: string | false;
 }
@@ -250,6 +253,153 @@ function adminFrameRules(
   return headers.length === 0 ? [] : [{ source: ADMIN_PAGES_SOURCE, headers }];
 }
 
+/** The addresses under {@link UNFRAMED_PAGES_PREFIX}, as a request may spell them. */
+const UNFRAMED_PAGES = `${UNFRAMED_PAGES_PREFIX.split("/")
+  .filter(Boolean)
+  .map(segment => asSent(segment, false))
+  .join(SENT_SLASH)}${SENT_SLASH}.+`;
+const UNFRAMED_SOURCE = `/:nextlyUnframed(${UNFRAMED_PAGES})`;
+
+const FRAMED_BY_NOBODY = "frame-ancestors 'none'";
+
+/**
+ * The rule for the pages nobody may frame, whatever `adminFrameAncestors`
+ * says: after the rule for the admin's other pages, which matches these too.
+ */
+const UNFRAMED_RULE: NextlyHeaderRule = {
+  source: UNFRAMED_SOURCE,
+  headers: [
+    { key: "Content-Security-Policy", value: FRAMED_BY_NOBODY },
+    { key: "X-Frame-Options", value: "DENY" },
+  ],
+};
+
+/** Whether a header is named `name`, in whatever case the site wrote it. */
+const isNamed = (name: string) => (header: { key: string }) =>
+  header.key.toLowerCase() === name;
+
+/**
+ * The rules that keep {@link UNFRAMED_RULE} in force after the site's own
+ * (`own`), for the pages nobody may frame. Where two rules set one header,
+ * Next.js sends the later one's value alone, so a policy of the site's would
+ * replace Nextly's there, and Nextly's, sent last, would take the site's
+ * script rules with it. Each policy of the site's is therefore sent again for
+ * these pages alone, on the same condition and in the same order, with the
+ * refusal beside it as a second policy: a browser holds a page to every policy
+ * it is sent. `X-Frame-Options` is put back under the name the site wrote it
+ * by.
+ */
+function unframedRulesAfter(
+  own: readonly NextlyHeaderRule[]
+): NextlyHeaderRule[] {
+  const refused = own.flatMap(rule =>
+    rule.headers
+      .filter(isNamed("x-frame-options"))
+      .map(({ key }) => ({ key, value: "DENY" }))
+  );
+  const policies = own.flatMap(rule => {
+    const headers = rule.headers
+      .filter(isNamed("content-security-policy"))
+      .map(({ key, value }) => ({
+        key,
+        value: `${value}, ${FRAMED_BY_NOBODY}`,
+      }));
+    return headers.length === 0
+      ? []
+      : narrowedToUnframed(rule.source).map(source => ({
+          ...rule,
+          source,
+          headers,
+        }));
+  });
+  return refused.length === 0
+    ? policies
+    : [{ source: UNFRAMED_SOURCE, headers: refused }, ...policies];
+}
+
+/** What a source's parameter matches where it gives no pattern: one segment. */
+const ONE_SEGMENT = "[^/]+?";
+
+/** Holds an address, from after its first slash, to the pages nobody may frame; takes up no characters. */
+const IS_UNFRAMED = `(?=${UNFRAMED_PAGES}$)`;
+
+/**
+ * A rule's `source` narrowed to the pages nobody may frame: the addresses
+ * both match, every parameter of it kept by name, so Next.js fills in the
+ * rule's values as it does for the site's own rule.
+ *
+ * The check that an address is one of those pages takes up no characters and
+ * stands right after the first slash. A parameter there takes the slash with
+ * it, so the check goes inside that parameter's own pattern; before anything
+ * else it is a parameter of its own.
+ *
+ * A first parameter that repeats (`/:path*`) is written as one that takes all
+ * its segments at once, since its pattern is asked of each segment, and only
+ * the first starts where the check holds. One that may be left out
+ * (`/:locale?/...`) is no place for the check where it is, so the source
+ * without it is narrowed as well, and comes first: where both match, the one
+ * with the parameter is sent, as Next.js reads the site's own.
+ */
+function narrowedToUnframed(source: string): string[] {
+  const rest = source.slice(1);
+  const first = firstParameter(rest);
+  if (first === null) {
+    // Next.js asks for text between two parameters, or the later one's pattern.
+    const spelled = rest.replace(
+      /^(\{:\w+)(?![\w(])/,
+      (_, named: string) => `${named}(${ONE_SEGMENT})`
+    );
+    return [`/:nextlyUnframed(${IS_UNFRAMED})${spelled}`];
+  }
+  const { name, pattern, modifier, after } = first;
+  const segments =
+    modifier === "*" || modifier === "+"
+      ? `(?:${pattern})(?:/(?:${pattern}))*`
+      : `(?:${pattern})`;
+  const mayBeLeftOut = modifier === "*" || modifier === "?";
+  return [
+    ...(mayBeLeftOut && after.startsWith("/") ? narrowedToUnframed(after) : []),
+    `/${name}(${IS_UNFRAMED}${segments})${after}`,
+  ];
+}
+
+/**
+ * The parameter `rest` starts with, as Next.js reads a source: its name
+ * (`:path`), its pattern in parentheses or one segment, or a pattern alone,
+ * and whether it may be left out or repeats. Null where it starts with none,
+ * or with one that is never closed, which Next.js refuses itself.
+ */
+function firstParameter(rest: string): {
+  name: string;
+  pattern: string;
+  modifier: string;
+  after: string;
+} | null {
+  const name = /^:\w+/.exec(rest)?.[0] ?? "";
+  const written = parenthesized(rest.slice(name.length));
+  if (written === null || (name === "" && written === "")) return null;
+  const end = name.length + written.length;
+  const modifier = /^[*+?]/.exec(rest.slice(end))?.[0] ?? "";
+  return {
+    name,
+    pattern: written === "" ? ONE_SEGMENT : written.slice(1, -1),
+    modifier,
+    after: rest.slice(end + modifier.length),
+  };
+}
+
+/** The parentheses `text` starts with and all they hold, "" where it starts with none, null where they never close. */
+function parenthesized(text: string): string | null {
+  if (!text.startsWith("(")) return "";
+  let depth = 0;
+  for (const { 0: found, index } of text.matchAll(/\\.|[()]/gs)) {
+    if (found === "(") depth += 1;
+    if (found === ")") depth -= 1;
+    if (depth === 0) return text.slice(0, index + 1);
+  }
+  return null;
+}
+
 /**
  * Header rules for a Next.js config's `headers()`, for media stored on local
  * disk. Next.js serves a file in `public/uploads` itself, as a static file,
@@ -266,8 +416,11 @@ function adminFrameRules(
  * like those files, so a `headers()` rule is the one place its headers can
  * be set, and this is the call every Nextly app's `headers()` already makes.
  * That rule is first in the list, so the site's own rules listed after these
- * override it on the requests they match. `withNextly` adds them; a config
- * not wrapped in it adds them itself:
+ * override it on the requests they match. The rule after it is for the pages
+ * nobody may frame, under `/admin/alone/`: a site whose own rules send a
+ * `Content-Security-Policy` or `X-Frame-Options` there overrides that one too,
+ * unless its config is wrapped in `withNextly`, which keeps both. `withNextly`
+ * adds them; a config not wrapped in it adds them itself:
  *
  * ```ts
  * import { nextlyUploadHeaders } from "nextly/next";
@@ -283,6 +436,7 @@ export function nextlyUploadHeaders(
 ): NextlyHeaderRule[] {
   return [
     ...adminFrameRules(options.adminFrameAncestors),
+    UNFRAMED_RULE,
     ...uploadFileRules(options.publicPath),
   ];
 }
@@ -348,8 +502,10 @@ function hexAnyCase(code: number): string {
 /**
  * The app's own `headers()` between Nextly's rules: the admin's rule against
  * being framed first, so any rule of the site's for the same header on an
- * admin page overrides it, and the upload rules last, so an SVG upload keeps
- * its stricter policy whatever a site-wide rule sets.
+ * admin page overrides it; after the site's, the rules that keep the pages
+ * nobody may frame refused, the site's own policy kept beside; and the upload
+ * rules last, so an SVG upload keeps its stricter policy whatever a site-wide
+ * rule sets.
  */
 function withUploadHeaders(
   nextConfig: Record<string, unknown>,
@@ -371,7 +527,9 @@ function withUploadHeaders(
     );
     return [
       ...adminFrameRules(options.adminFrameAncestors),
+      UNFRAMED_RULE,
       ...own,
+      ...unframedRulesAfter(own),
       ...uploadFileRules(undefined),
     ];
   };
@@ -636,13 +794,8 @@ interface RewritePhases {
 /** Whether a rewrite source of the site's can match `path`. */
 type SourceMatcher = (source: string, path: string) => boolean;
 
-/**
- * Next's own matcher for rewrite sources, so a pattern counts as matching
- * exactly when Next would apply it. Should a Next release move it, a source
- * with a parameter in its first segment (`/:path*`) is taken to match: the
- * site's rewrite is kept, as when it matches.
- */
-async function sourceMatcher(): Promise<SourceMatcher> {
+/** Next's own reader of a rule's `source`; none should a Next release move it. */
+async function nextPathMatch(): Promise<GetPathMatch | undefined> {
   try {
     const mod = (await import(
       "next/dist/shared/lib/router/utils/path-match.js"
@@ -650,17 +803,28 @@ async function sourceMatcher(): Promise<SourceMatcher> {
       getPathMatch?: GetPathMatch;
       default?: { getPathMatch?: GetPathMatch };
     };
-    const getPathMatch = mod.getPathMatch ?? mod.default?.getPathMatch;
-    if (getPathMatch) {
-      return (source, path) => getPathMatch(source)(path) !== false;
-    }
+    return mod.getPathMatch ?? mod.default?.getPathMatch;
   } catch {
-    // Fall through to the cautious reading below.
+    return undefined;
+  }
+}
+
+/**
+ * Next's own matcher for rewrite sources, so a pattern counts as matching
+ * exactly when Next would apply it. Should a Next release move it, a source
+ * with a parameter in its first segment (`/:path*`) is taken to match: the
+ * site's rewrite is kept, as when it matches.
+ */
+async function sourceMatcher(): Promise<SourceMatcher> {
+  const getPathMatch = await nextPathMatch();
+  if (getPathMatch) {
+    return (source, path) => getPathMatch(source)(path) !== false;
   }
   return (source, path) => source === path || /^\/[:(*]/.test(source);
 }
 type GetPathMatch = (
-  source: string
+  source: string,
+  options?: { strict?: boolean; regexModifier?: (pattern: string) => string }
 ) => (path: string) => Record<string, unknown> | false;
 
 /** The rewrites of the feed files to the handler's feed routes, around the site's own rules. */

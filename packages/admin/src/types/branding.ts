@@ -150,6 +150,8 @@ export interface PluginPageMeta {
   section?: PluginNavSectionMeta;
   /** `"solo"` for a page drawn on its own, outside the admin's frame. */
   frame?: "solo";
+  /** Set for a page nobody may frame, at an address of its own for it. */
+  forbidsFraming?: true;
 }
 
 /**

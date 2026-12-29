@@ -36,6 +36,7 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
     requiredPermission: page.requiredPermission,
     section: pluginSurfaceSection(page.section, plugin.placement, slug),
     ...(page.frame === "solo" ? { frame: page.frame } : {}),
+    ...(page.forbidsFraming === true ? { forbidsFraming: true as const } : {}),
   }));
   registerPluginPages(slug, routes);
 
@@ -49,7 +50,7 @@ function registerPluginRoutes(plugin: PluginMetadata, slug: string): string[] {
   // decides whether the admin's own is drawn around it.
   return routes.map(route =>
     JSON.stringify([
-      pluginPagePath(slug, route.path),
+      pluginPagePath(slug, route.path, route.forbidsFraming),
       route.component,
       route.requiredPermission ?? "",
       route.section ?? "",

@@ -560,6 +560,33 @@ Security configuration. All sub-sections are optional — secure defaults are ap
 
 The admin's pages carry `X-Frame-Options: SAMEORIGIN`, so only your own site can show them in a frame. It comes from `nextlyUploadHeaders()` in your `next.config`'s `headers()`, which a new project's config calls and `withNextly()` adds, as the first rule, so a header rule of your own listed after it overrides it. To send a `Content-Security-Policy: frame-ancestors` policy too, for example to let a preview origin frame the admin, pass `adminFrameAncestors` to whichever of the two your config uses: `withNextly(nextConfig, { adminFrameAncestors: "'self' https://preview.example.com" })`. `false` sends neither header.
 
+#### Pages nobody may frame
+
+A plugin's page can ask that nobody frames it, your own site included. Such pages are at `/admin/alone/`, and that address is sent `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY`, whatever `adminFrameAncestors` says.
+
+- **With `withNextly()`** it always holds. If your own `headers()` sends a `Content-Security-Policy` there, your policy is kept and the refusal is sent beside it as a second policy; browsers enforce both.
+- **With `nextlyUploadHeaders()` in your own `headers()`** it holds until a rule of yours sends one of the two headers for the same address: Next.js then sends yours alone. Add a rule for the address after all your others, with your own policy in it:
+
+```typescript
+async headers() {
+  return [
+    ...nextlyUploadHeaders(),
+    { source: "/:path*", headers: [{ key: "Content-Security-Policy", value: policy }] },
+    {
+      source: "/admin/alone/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: `${policy}, frame-ancestors 'none'` },
+        { key: "X-Frame-Options", value: "DENY" },
+      ],
+    },
+  ];
+},
+```
+
+- **A host, a CDN or a proxy** that sets either header sends its own instead of the site's. Have it send the same two for `/admin/alone/`.
+
+A browser that finds `frame-ancestors` in a policy ignores `X-Frame-Options`, so a policy that allows another site isn't mended by `DENY` beside it.
+
 ```typescript
 security: {
   cors: {

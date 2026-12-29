@@ -28,12 +28,14 @@ export const PLACED_PAGES = {
 
 /**
  * The unplaced plugin's pages: a hub, a page reached only from it, and a page
- * drawn on its own, outside the admin's frame.
+ * drawn on its own, outside the admin's frame, and one nobody may frame, at the
+ * address kept for such pages.
  */
 export const UNPLACED_PAGES = {
   hub: "hub",
   hidden: "hidden",
   solo: "solo",
+  unframed: "unframed",
 } as const;
 
 /** The admin address of one of a plugin's pages. */
