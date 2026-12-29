@@ -28,6 +28,7 @@
       "AdminTabContribution",
       "AdmittedReservation",
       "AdvisoryNotice",
+      "AiAppCeiling",
       "AiAppConsent",
       "AiAppPassRefusal",
       "AiAppPassResult",

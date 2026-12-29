@@ -4,6 +4,7 @@
  * in a type position makes the compiler error if any is missing.
  */
 import type {
+  AiAppCeiling,
   AiAppConsent,
   AiAppPasses,
   AiAppPassRefusal,
@@ -63,6 +64,7 @@ export type { _AuthSurface };
 // its reason; an accepted check names the connection and the person, never a
 // token.
 type _AiAppPassSurface = [
+  AiAppCeiling,
   AiAppConsent,
   AiAppPasses,
   AiAppPassRefusal,
@@ -84,6 +86,7 @@ const _checked: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
     expiresAt: new Date(0),
     clientId: "https://app.example/oauth/client.json",
     scope: null,
+    ceiling: { level: "draft", collections: ["posts"] },
   },
 };
 declare const _auth: PluginAuthApi;
@@ -112,6 +115,16 @@ const _rotate: Promise<AiAppPassResult<AiAppPassTokens>> | undefined =
 const _audience: string | null | undefined =
   _passes?.registerAudience("/admin/api/mcp");
 void _audience;
+// A consent records what the person allowed: read off the call's own type, so
+// a `beginConsent` that makes `ceiling` optional, or takes another shape for
+// it, fails here. `RequiredKey` is `false` for an optional member.
+type _ConsentInput = Parameters<AiAppPasses["beginConsent"]>[1];
+type RequiredKey<T, K extends keyof T> =
+  Record<never, never> extends Pick<T, K> ? false : true;
+const _ceilingIsRequired: RequiredKey<_ConsentInput, "ceiling"> = true;
+const _ceilingIsTheExportedShape: AiAppCeiling = {} as _ConsentInput["ceiling"];
+void _ceilingIsRequired;
+void _ceilingIsTheExportedShape;
 void _refused;
 void _checked;
 void _check;

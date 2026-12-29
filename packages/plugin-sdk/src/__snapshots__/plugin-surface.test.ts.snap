@@ -695,6 +695,7 @@ exports[`plugin-sdk public export surface > \`.\` (index) surface is unchanged 1
   "AdminTabContribution (type)",
   "AdmittedReservation (type)",
   "AdvisoryNotice (type)",
+  "AiAppCeiling (type)",
   "AiAppConsent (type)",
   "AiAppPassRefusal (type)",
   "AiAppPassResult (type)",

@@ -47,6 +47,12 @@
  *   only by that client. Null on every other credential.
  * - `scope` is what the person allowed, in the AI apps' door's own words,
  *   kept for the door to read back; core never interprets it.
+ * - `ceiling` is what the person allowed an AI-app pass in core's own terms, a
+ *   JSON object: the level (`read` or `draft`) and, when they named any, the
+ *   collections. A pass with none is refused. Null on every other credential.
+ * - `issued_by` is the plugin that began an AI-app pass, by its name when the
+ *   site started: only that plugin may check, renew or end the pass. A pass
+ *   with none is refused. Null on every other credential.
  *
  * @module schemas/cli-credentials/postgres
  */
@@ -99,6 +105,8 @@ export const nextlyCliCredentialsPg = pgTable(
     redirectUri: text("redirect_uri"),
     codeChallenge: varchar("code_challenge", { length: 64 }),
     scope: varchar("scope", { length: 1024 }),
+    ceiling: text("ceiling"),
+    issuedBy: varchar("issued_by", { length: 255 }),
   },
   t => [
     // A person's credentials, for listing and revoking them.

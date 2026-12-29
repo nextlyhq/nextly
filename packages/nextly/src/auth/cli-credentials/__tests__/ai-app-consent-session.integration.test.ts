@@ -7,7 +7,8 @@
  * boot built for it (`getPluginAuthApiFor`), so `verifyCsrf`, `currentUser`
  * and the session check are the production ones.
  *
- * - The consent page's same-site POST is begun as the signed-in person.
+ * - The consent page's same-site POST is begun as the signed-in person, and
+ *   the pass names the booted plugin as its issuer.
  * - A POST without the CSRF token, one from another site, and a GET are each
  *   refused, and nothing is recorded.
  * - A session ended on another instance founds no pass, though the session
@@ -43,7 +44,7 @@ import { buildAuthRouterDeps } from "../../handlers/deps-bridge";
 import { handleLogin } from "../../handlers/login";
 import { resetSessionStandingForTests } from "../../session/session-standing";
 
-import { CLIENT } from "./ai-app-client";
+import { CEILING, CLIENT } from "./ai-app-client";
 
 const ORIGIN = "http://localhost:3000";
 const CONSENT_URL = `${ORIGIN}/admin/api/plugins/ai-door/consent`;
@@ -205,7 +206,15 @@ describe.each(getConfiguredTestDialects())(
         userId: browser.userId,
         connectionId: "same-site",
         audience: AUDIENCE,
+        ceiling: JSON.stringify(CEILING),
       });
+      // Bytes on MySQL, text on the others.
+      const issuedBy = row?.issuedBy;
+      expect(
+        issuedBy instanceof Uint8Array
+          ? new TextDecoder().decode(issuedBy)
+          : issuedBy
+      ).toBe(door.name);
     });
 
     it("refuses a POST without the CSRF token, and records nothing", async () => {

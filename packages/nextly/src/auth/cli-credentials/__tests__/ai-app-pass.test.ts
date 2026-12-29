@@ -15,6 +15,11 @@
  *   and changes nothing for anything else.
  * - A plugin checks, ends and revokes only passes for audiences it
  *   registered; another plugin's change nothing.
+ * - What the person allowed is recorded with the pass and answered by a
+ *   check; a consent that names no valid ceiling is refused.
+ * - A pass answers only to the plugin that issued it, even once another
+ *   plugin serves its audience, and one that records no issuer or no ceiling
+ *   answers to nobody, though its connection can still be ended.
  * - The audience registry closes, and refuses a registration after.
  *
  * The database store, the account events and the replays are tested on
@@ -22,15 +27,22 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  getNextlyLogger,
+  setNextlyLogger,
+} from "../../../observability/logger";
 import { signAccessToken } from "../../jwt/sign";
 import { aiAppAudiences, createAiAppPasses } from "../ai-app-passes";
 import { createCliCredentialService } from "../service";
 
 import {
+  askedBy,
+  CEILING,
   CLIENT,
   CLIENT_ID,
   CODE_VERIFIER,
   EXCHANGE,
+  PLUGIN,
   REDIRECT_URI,
   RENEWAL,
 } from "./ai-app-client";
@@ -45,8 +57,6 @@ const AUDIENCE = "https://site.example/admin/api/mcp";
 const OTHER_AUDIENCE = "https://site.example/admin/api/other-door";
 /** The site's configured address, as `NEXT_PUBLIC_APP_URL` gives it. */
 const SITE = "https://site.example";
-
-const PLUGIN = "@acme/ai-door";
 
 /** The consent page's POST, as the plugin's route receives it. */
 const consentPost = () =>
@@ -95,6 +105,25 @@ function otherPlugin(setUp: ReturnType<typeof setup>) {
     siteOrigin: () => SITE,
   });
   passes.registerAudience("/admin/api/other-door");
+  return passes;
+}
+
+/**
+ * A plugin named `plugin` on the same site after a later start, where it is
+ * the one that registered `AUDIENCE`: the same stored passes, another boot's
+ * audience registry.
+ */
+function laterHolder(setUp: ReturnType<typeof setup>, plugin: string) {
+  const audiences = aiAppAudiences();
+  const passes = createAiAppPasses({
+    plugin,
+    credentials: () => setUp.service,
+    currentSession: async () => ({ id: "u1", sessionEpoch: 0 }),
+    verifyCsrf: async () => ({ valid: true }),
+    audiences: () => audiences,
+    siteOrigin: () => SITE,
+  });
+  expect(passes.registerAudience("/admin/api/mcp")).toBe(AUDIENCE);
   return passes;
 }
 
@@ -156,6 +185,8 @@ describe("a consent", () => {
       clientId: CLIENT_ID,
       redirectUri: REDIRECT_URI,
       scope: "content:read",
+      ceiling: CEILING,
+      issuedBy: PLUGIN,
     });
   });
 
@@ -224,6 +255,7 @@ describe("a consent", () => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        issuedBy: PLUGIN,
         sessionEpoch: undefined as unknown as number,
       })
     ).toEqual({ ok: false, reason: "account" });
@@ -355,6 +387,7 @@ describe("the audience", () => {
           appName: null,
           audience,
           ...CLIENT,
+          issuedBy: PLUGIN,
           sessionEpoch: 0,
         })
       ).toEqual({ ok: false, reason: "invalid" });
@@ -651,6 +684,218 @@ describe("the pass's client and scope", () => {
     expect(
       await passes.check(issued.accessToken, { audience: AUDIENCE })
     ).toEqual({ ok: false, reason: "revoked" });
+  });
+});
+
+describe("what the person allowed", () => {
+  /** A consent naming `ceiling`, whatever it is. */
+  const allowing = (
+    passes: ReturnType<typeof setup>["passes"],
+    ceiling: unknown
+  ) =>
+    passes.beginConsent(consentPost(), {
+      connectionId: "connection-1",
+      audience: AUDIENCE,
+      ...CLIENT,
+      ceiling: ceiling as typeof CEILING,
+    });
+
+  it("is recorded in one form and answered by the check", async () => {
+    const { passes, store } = setup();
+    const consent = await allowing(passes, {
+      collections: ["posts", "pages"],
+      level: "draft",
+    });
+    if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+    const ceiling = { level: "draft", collections: ["pages", "posts"] };
+    expect(store.rows.get(consent.credentialId)?.ceiling).toEqual(ceiling);
+    const issued = await passes.issue(consent.grantCode, EXCHANGE);
+    if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+    const checked = await passes.check(issued.accessToken, {
+      audience: AUDIENCE,
+    });
+    expect(checked.ok && checked.pass.ceiling).toEqual(ceiling);
+  });
+
+  it("names no collections in the check when the person named none", async () => {
+    const { passes } = setup();
+    const consent = await allowing(passes, { level: "read" });
+    if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+    const issued = await passes.issue(consent.grantCode, EXCHANGE);
+    if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+    const checked = await passes.check(issued.accessToken, {
+      audience: AUDIENCE,
+    });
+    expect(checked.ok && checked.pass.ceiling).toStrictEqual({ level: "read" });
+  });
+
+  it("refuses a consent that names no ceiling, or one core does not know, and records nothing", async () => {
+    const { passes, store } = setup();
+    for (const ceiling of [
+      undefined,
+      null,
+      { level: "publish" },
+      { level: "read", collections: [] },
+      { level: "read", operations: ["site.read"] },
+    ]) {
+      expect(await allowing(passes, ceiling)).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+    }
+    expect(store.rows.size).toBe(0);
+  });
+});
+
+describe("the plugin that issued a pass", () => {
+  it("is the only one it answers to, even once another plugin serves its audience", async () => {
+    const setUp = setup();
+    const { issued, consent } = await connect(setUp.passes);
+    const later = laterHolder(setUp, "@other/ai-door");
+    const refusal = { ok: false, reason: "invalid" };
+
+    expect(
+      await later.check(issued.accessToken, { audience: AUDIENCE })
+    ).toEqual(refusal);
+    expect(await later.rotate(issued.refreshToken, RENEWAL)).toEqual(refusal);
+    // Each of these ends the connection when its own plugin meets it: the
+    // spent code, and a refresh token from another client.
+    expect(await later.issue(consent.grantCode, EXCHANGE)).toEqual(refusal);
+    expect(
+      await later.rotate(issued.refreshToken, {
+        clientId: "https://evil.example/client.json",
+      })
+    ).toEqual(refusal);
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedAt).toBeNull();
+    // The control: the plugin that issued it, at the same later start.
+    const same = laterHolder(setUp, PLUGIN);
+    expect(
+      (await same.check(issued.accessToken, { audience: AUDIENCE })).ok
+    ).toBe(true);
+    expect((await same.rotate(issued.refreshToken, RENEWAL)).ok).toBe(true);
+  });
+
+  it("is the only one that ends or revokes it, even once another plugin serves its audience", async () => {
+    const setUp = setup();
+    const { issued, consent } = await connect(setUp.passes);
+    const later = laterHolder(setUp, "@other/ai-door");
+
+    await later.end({ connectionId: "connection-1" });
+    await later.revoke(issued.accessToken);
+    await later.revoke(issued.refreshToken);
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedAt).toBeNull();
+
+    // The control: the plugin that issued it, at the same later start.
+    await laterHolder(setUp, PLUGIN).end({ connectionId: "connection-1" });
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedReason).toBe(
+      "connection-revoked"
+    );
+  });
+
+  it("is refused by the token service when another is named, at the pass's own audience", async () => {
+    const { passes, service, store } = setup();
+    const { issued, consent } = await connect(passes);
+    const other = askedBy(AUDIENCE, "@other/ai-door");
+    expect(
+      await service.verifyAiAppPass(issued.accessToken, {
+        audience: AUDIENCE,
+        plugin: other.plugin,
+      })
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(
+      await service.renewAiAppPass(issued.refreshToken, RENEWAL, other)
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(store.rows.get(consent.credentialId)?.revokedAt).toBeNull();
+  });
+
+  it("is named by core, and never by what the plugin passes at consent", async () => {
+    const { passes, store } = setup();
+    const named = { ...CLIENT, issuedBy: "@other/ai-door" };
+    const consent = await passes.beginConsent(consentPost(), {
+      connectionId: "connection-1",
+      audience: AUDIENCE,
+      ...named,
+    });
+    if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+    expect(store.rows.get(consent.credentialId)?.issuedBy).toBe(PLUGIN);
+  });
+});
+
+describe("a pass that records no issuer or no ceiling", () => {
+  it.each(["issuedBy", "ceiling"] as const)(
+    "is refused without its %s, ending nothing, and its connection can still be ended",
+    async missing => {
+      const { passes, store } = setup();
+      const { issued, consent } = await connect(passes);
+      const row = store.rows.get(consent.credentialId);
+      if (!row) throw new Error("the pass was not stored");
+      row[missing] = null;
+      const refusal = { ok: false, reason: "invalid" };
+
+      expect(
+        await passes.check(issued.accessToken, { audience: AUDIENCE })
+      ).toEqual(refusal);
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual(
+        refusal
+      );
+      // The spent code, whose return ends the connection of a pass that
+      // records both.
+      expect(await passes.issue(consent.grantCode, EXCHANGE)).toEqual(refusal);
+      expect(row.revokedAt).toBeNull();
+
+      await passes.end({ connectionId: "connection-1" });
+      expect(row.revokedReason).toBe("connection-revoked");
+    }
+  );
+
+  it.each(["issuedBy", "ceiling"] as const)(
+    "is ended by its own token without its %s",
+    async missing => {
+      const { passes, store } = setup();
+      const { issued, consent } = await connect(passes);
+      const row = store.rows.get(consent.credentialId);
+      if (!row) throw new Error("the pass was not stored");
+      row[missing] = null;
+      await passes.revoke(issued.refreshToken);
+      expect(row.revokedReason).toBe("connection-revoked");
+    }
+  );
+});
+
+describe("a plugin's name on a pass", () => {
+  /** A consent begun by a plugin of this name, and the warnings it logged. */
+  async function begunBy(plugin: string) {
+    const setUp = setup();
+    const warn = vi.fn<(payload: object) => void>();
+    const before = getNextlyLogger();
+    setNextlyLogger({ error: vi.fn(), warn, info: vi.fn(), debug: vi.fn() });
+    try {
+      const consent = await laterHolder(setUp, plugin).beginConsent(
+        consentPost(),
+        { connectionId: "connection-1", audience: AUDIENCE, ...CLIENT }
+      );
+      return { consent, warn, store: setUp.store };
+    } finally {
+      setNextlyLogger(before);
+    }
+  }
+
+  it("holds 255 bytes", async () => {
+    // 127 "é" are 254 UTF-8 bytes, and one letter more is 255.
+    const { consent, warn } = await begunBy(`${"é".repeat(127)}a`);
+    expect(consent.ok).toBe(true);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("over 255 bytes can't begin a consent, and the log says why", async () => {
+    // 128 "é" are 128 characters but 256 bytes, one more than the column
+    // holds on MySQL.
+    const { consent, warn, store } = await begunBy("é".repeat(128));
+    expect(consent).toEqual({ ok: false, reason: "invalid" });
+    expect(store.rows.size).toBe(0);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "ai-app-plugin-name-too-long" })
+    );
   });
 });
 
