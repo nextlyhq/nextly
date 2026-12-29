@@ -21,7 +21,6 @@
 import { isDeepStrictEqual } from "node:util";
 
 import {
-  MissingRequiredClientCapabilityError,
   ProtocolError,
   ProtocolErrorCode,
   type CallToolResult,
@@ -41,8 +40,6 @@ import {
   type AnswerContext,
 } from "./answers";
 import {
-  APPROVAL_PAGE_NEXT,
-  approvalPageRefusal,
   asksPersonFirst,
   needsApprovalPage,
   REQUIRES_USER_INTERACTION,
@@ -54,10 +51,9 @@ import {
   errorAnswer,
   logSafely,
   nearestNames,
-  newRequestId,
   type ToolLogger,
 } from "./errors";
-import { hintsFor, type ToolHints } from "./hints";
+import { hintsFor } from "./hints";
 import {
   declaresTasks,
   JOB_CANCEL_OPERATION,
@@ -88,6 +84,14 @@ import type {
   SchemaResult,
 } from "./operation";
 import {
+  approvalPageAnswer,
+  failedRunAnswer,
+  refuseUndeclared,
+  requestIdFor,
+  taskRefusal,
+  unknownTask,
+} from "./refused-and-task-answers";
+import {
   AFTER_KEY,
   DEFAULT_PAGE_SIZE,
   FORMAT_KEY,
@@ -101,77 +105,22 @@ import {
   type AnswerFormat,
 } from "./schemas";
 import { TOOL_TIME_LIMIT_MS, withinLimit } from "./time-limit";
+import type {
+  ServedTool,
+  ToolBinding,
+  ToolSet,
+  ToolSetOptions,
+} from "./tool-set-types";
+
+export type {
+  ServedTool,
+  ToolBinding,
+  ToolSet,
+  ToolSetOptions,
+} from "./tool-set-types";
 
 /** The most elements (array entries and object keys) one call's arguments may hold. */
 export const DEFAULT_MAX_INPUT_ELEMENTS = 10_000;
-
-/** One tool as the door serves it, built once. */
-export interface ServedTool {
-  readonly name: string;
-  readonly title: string;
-  readonly description: string;
-  readonly inputSchema: Readonly<Record<string, unknown>>;
-  readonly outputSchema: Readonly<Record<string, unknown>>;
-  readonly annotations: ToolHints;
-  /**
-   * Whether it carries Claude Code's "requires user interaction" flag: its
-   * operation waits for the site's approval page, on a door that reaches a
-   * live site.
-   */
-  readonly requiresUserInteraction: boolean;
-  /** Whether it pages, taking `limit` and `after` and answering with `page`. */
-  readonly paged: boolean;
-  /** The old names it still answers to, unlisted. */
-  readonly oldNames: readonly string[];
-  readonly operation: AgentOperation;
-  /** Its row in the adapter's table: the inputs it sets itself, and what its answer leaves out. */
-  readonly row: ToolTableRow;
-  /** The tool's entry in `tools/list`, the same object for every request. */
-  readonly definition: Tool;
-}
-
-/** What a door decides when it builds its tools. */
-export interface ToolSetOptions {
-  /** The door these tools are for; only operations that run on it are served. */
-  readonly door: Door;
-  /** The most elements one call's arguments may hold. */
-  readonly maxInputElements?: number;
-  /** The longest one call may take, in milliseconds: 55 seconds unless given. */
-  readonly timeLimitMs?: number;
-}
-
-/** What one request binds: who is calling, and what they may use. */
-export interface ToolBinding<Caller> {
-  readonly caller: Caller;
-  /**
-   * Whether this caller may use `operation`. Leaving it out allows every
-   * served tool; the operation engine still checks permission on each run.
-   */
-  allows?(operation: AgentOperation): boolean;
-  /** The site's address, such as `https://example.com`, for admin links. */
-  readonly adminOrigin?: string;
-  readonly logger: ToolLogger;
-  /** This request's ID; a fresh one per call when left out. */
-  requestId?(): string;
-}
-
-/** A door's tools, built once. */
-export interface ToolSet<Caller> {
-  readonly door: Door;
-  /** Every tool the door serves, in the order the operations were given. */
-  readonly tools: readonly ServedTool[];
-  /**
-   * The IDs of the operations marked for agents on this door that the
-   * adapter's table does not curate, in the order given: passed over, so
-   * they get no tool and no call reaches them.
-   */
-  readonly passedOver: readonly string[];
-  /**
-   * Answers `tools/list` and `tools/call` on `server` for one caller. Call it
-   * before the server connects; it declares the tools capability.
-   */
-  serve(server: Server, binding: ToolBinding<Caller>): void;
-}
 
 /** The operation's summary without a closing full stop, as a title. */
 function titleOf(operation: AgentOperation): string {
@@ -750,22 +699,6 @@ function sentAnswer(
 }
 
 /**
- * This call's request ID: the door's, or a fresh one when the door gives none,
- * gives something that isn't text, or throws. The door's function runs before
- * anything can be answered, so a throw from it, or a value the answer can't
- * write, would reach the protocol library, which sends the thrown message to
- * the agent.
- */
-function requestIdFor(binding: ToolBinding<unknown>): string {
-  try {
-    const given: unknown = binding.requestId?.();
-    return typeof given === "string" ? given : newRequestId();
-  } catch {
-    return newRequestId();
-  }
-}
-
-/**
  * The row that curates `operation` under `name` in `table`, if one does: a row
  * of that name that names the operation's ID. A door serves only what its
  * table curates, so a tool is opt-in: an operation marked for agents with no
@@ -906,121 +839,6 @@ function jobToolProblems(
 const TASK_PARAMS = z.object({
   taskId: z.string({ error: "`taskId` must be the task's ID, as text." }),
 });
-
-/**
- * Refuses a Tasks request whose own `_meta` envelope doesn't declare the
- * extension, as the extension has a server answer one: Missing Required
- * Client Capability, naming the extension the request would need. An app
- * that didn't declare it follows its long runs through the status and
- * cancel tools instead.
- */
-function refuseUndeclared(envelope: unknown, method: string): void {
-  if (!declaresTasks(envelope)) {
-    throw new MissingRequiredClientCapabilityError(
-      { requiredCapabilities: { extensions: { [TASKS_EXTENSION]: {} } } },
-      `${method} needs the Tasks extension declared on the request.`
-    );
-  }
-}
-
-/**
- * The refusal of a task this caller can't follow: one that doesn't exist and
- * one they may not see get the same answer, as unknown tools do.
- */
-function unknownTask(): ProtocolError {
-  return new ProtocolError(
-    ProtocolErrorCode.InvalidParams,
-    "Unknown task. Use the `taskId` this server gave when the task started."
-  );
-}
-
-/**
- * The refusal of a Tasks request whose status or cancel run failed with
- * `error`: a run the engine won't show this caller, or that doesn't exist,
- * is an unknown task; anything else is logged, by its code only.
- */
-function taskRefusal(
-  error: unknown,
-  binding: ToolBinding<unknown>,
-  tool: string
-): ProtocolError {
-  if (
-    NextlyError.is(error) &&
-    (error.statusCode === 403 || error.statusCode === 404)
-  ) {
-    return unknownTask();
-  }
-  logSafely(
-    binding.logger,
-    "@nextlyhq/plugin-mcp: a run's status or cancel operation failed",
-    { tool, ...(NextlyError.is(error) ? { code: error.code } : {}) }
-  );
-  return new ProtocolError(
-    ProtocolErrorCode.InternalError,
-    "The task's state couldn't be read. Try again in a moment."
-  );
-}
-
-/**
- * A failed run's outcome: the tool error its call would have answered had
- * the run failed at once, with the engine's code and words, bounded, in the
- * error answer every refused call gets. The Tasks extension has a run that
- * ran and failed reported this way, as a completed task, and keeps a failed
- * task for a fault of the protocol itself.
- */
-function failedRunAnswer(
-  binding: ToolBinding<unknown>,
-  tool: ServedTool,
-  job: OperationJob
-): CallToolResult {
-  return errorAnswer(
-    new NextlyError({
-      code: cut(
-        job.failure?.code ?? "INTERNAL_ERROR",
-        MAX_FAILURE_CODE_CHARACTERS
-      ),
-      publicMessage: cut(
-        job.failure?.message ?? "The background run failed.",
-        MAX_FAILURE_MESSAGE_CHARACTERS
-      ),
-    }),
-    {
-      requestId: requestIdFor(binding),
-      logger: binding.logger,
-      tool: tool.name,
-    }
-  );
-}
-
-/**
- * The most characters a failed run's message and code hold in its tool
- * error. The engine's failure can carry anything a run met, and a task's
- * answer passes no answer cap, so each is bounded here.
- */
-const MAX_FAILURE_MESSAGE_CHARACTERS = 1_000;
-const MAX_FAILURE_CODE_CHARACTERS = 100;
-
-/** `text`, cut to `max` characters with an ellipsis when it is longer. */
-function cut(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
-/**
- * The answer to a call, by `name`, of an operation that needs the approval
- * page, on a door that withholds them: refused before anything runs, saying
- * where it can be done instead.
- */
-function approvalPageAnswer(
-  binding: ToolBinding<unknown>,
-  name: string
-): CallToolResult {
-  return errorAnswer(approvalPageRefusal(), {
-    requestId: requestIdFor(binding),
-    logger: binding.logger,
-    tool: name,
-    next: APPROVAL_PAGE_NEXT,
-  });
-}
 
 /**
  * Builds a door's tools from `source`, once: a tool for each operation the

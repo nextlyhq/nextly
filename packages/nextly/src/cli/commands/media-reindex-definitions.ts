@@ -32,7 +32,6 @@ import {
   SingleRegistryService,
   toCodeFirstSingleConfig,
 } from "../../domains/singles/services/single-registry-service";
-import { MEDIA_USAGE_TABLE } from "../../schemas/media-usage/table-name";
 import {
   codeDiffersFromDatabase,
   mediaReindexUndeclaredContent,
@@ -81,12 +80,13 @@ export async function assertCodeDescribesCollections(
  * describe a type's fields differently, naming each. A site keeps the stored
  * definition of a type its code has removed, so one this code does not declare
  * refuses only where it has a `json` field, whose media no code here names, and
- * not with `acceptRemoved`. A language is kept, and refused, the same way.
- * Answers what the command tells the person beside its result: every such type,
- * and what the comparison could not see.
+ * not with `acceptRemoved`. A language the code does not list refuses nothing:
+ * the rebuild reads what is stored in it (`fieldGroupLanguages`). Answers what
+ * the command tells the person beside its result: every such type, and what the
+ * comparison could not see.
  */
 export async function assertCodeDescribesDatabase(
-  config: DeclaredTypes & Pick<SanitizedNextlyConfig, "localization">,
+  config: DeclaredTypes,
   adapter: DrizzleAdapter,
   logger: Logger,
   { acceptRemoved }: { acceptRemoved: boolean }
@@ -103,14 +103,12 @@ export async function assertCodeDescribesDatabase(
     );
   }
   const unread = notInCode.filter(type => type.jsonFields.length > 0);
-  const languages = await unlistedLanguages(config, adapter);
-  if (unread.length + languages.length > 0 && !acceptRemoved) {
+  if (unread.length > 0 && !acceptRemoved) {
     throw mediaReindexUndeclaredContent(
       unread.map(
         ({ kind, slug, jsonFields }) =>
           `${kind} \`${slug}\`: ${jsonFields.map(name => `\`${name}\``).join(", ")}`
-      ),
-      languages
+      )
     );
   }
   const silent = declared.flatMap(silentJsonFields);
@@ -126,29 +124,6 @@ export async function assertCodeDescribesDatabase(
           `This code names no media for these \`json\` fields, so only media they hold by its address is found: ${silent.map(name => `\`${name}\``).join(", ")}. If the deployed code has \`mediaReferences\` on any of them, run this from that code instead.`,
         ]),
   ];
-}
-
-/**
- * The languages the record holds uses in that the configuration does not list:
- * a rebuild reads an entry's field groups only in the languages it lists. None
- * where the configuration lists no languages, as Settings then keeps them in
- * the database.
- */
-async function unlistedLanguages(
-  config: Pick<SanitizedNextlyConfig, "localization">,
-  adapter: DrizzleAdapter
-): Promise<string[]> {
-  if (config.localization === undefined) return [];
-  const listed = new Set(config.localization.locales.map(({ code }) => code));
-  const held = await adapter.select<{ locale: string }>(MEDIA_USAGE_TABLE, {
-    columns: ["locale"],
-    distinct: true,
-  });
-  // A value every language shares is recorded under no language.
-  return held
-    .map(({ locale }) => locale)
-    .filter(locale => locale !== "" && !listed.has(locale))
-    .sort();
 }
 
 /** Every type the code declares and every one the database stores, and how the two compare. */

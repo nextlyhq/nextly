@@ -256,20 +256,25 @@ test("makes Spanish the default after showing what that changes", async ({
 }) => {
   const list = await openLanguages(page);
   // How much content each language has, counted for this reader: the default
-  // its documents, Spanish how many of those it is translated in. Their
-  // presence and agreement, not their values, which follow this site's content
-  // (the values are the component and integration tests').
+  // its documents, Spanish how many of those it is translated in, or that it
+  // has nothing to translate yet where there are none. Their presence and
+  // agreement, not their values, which follow this site's content (the values
+  // are the component and integration tests').
   const rows = list.getByRole("listitem");
   const english = rows.filter({ hasText: "Default" });
   const spanish = rows.filter({ hasText: "Spanish" });
   await expect(english).toContainText(/Content\d+ documents?/);
-  await expect(spanish).toContainText(/Content\d+ of \d+ translated/);
   const documents = /(\d+) documents?/.exec(
     (await english.textContent()) ?? ""
   )?.[1];
-  expect(
-    /\d+ of (\d+) translated/.exec((await spanish.textContent()) ?? "")?.[1]
-  ).toBe(documents);
+  if (documents === "0") {
+    await expect(spanish).toContainText("ContentNothing to translate yet");
+  } else {
+    await expect(spanish).toContainText(/Content\d+ of \d+ translated/);
+    expect(
+      /\d+ of (\d+) translated/.exec((await spanish.textContent()) ?? "")?.[1]
+    ).toBe(documents);
+  }
 
   await choose(page, "Spanish", "Make default…");
   const dialog = page.getByRole("alertdialog", {

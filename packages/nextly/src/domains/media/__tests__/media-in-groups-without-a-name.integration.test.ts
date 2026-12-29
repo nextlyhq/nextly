@@ -211,15 +211,20 @@ describe.each(getConfiguredTestDialects())(
     const reindex = () =>
       reindexMediaUsage({
         adapter: t.adapter,
+        heldLanguages: async () => [],
         collections: {
           slugs: async () => ["laidposts"],
-          rebuild: slug =>
-            t.getService("collectionService").rebuildMediaUsage(slug),
+          rebuild: (slug, heldLanguages) =>
+            t
+              .getService("collectionService")
+              .rebuildMediaUsage(slug, heldLanguages),
         },
         singles: {
           slugs: async () => ["laidsite"],
-          rebuild: slug =>
-            t.getService("singleEntryService").rebuildMediaUsage(slug),
+          rebuild: (slug, heldLanguages) =>
+            t
+              .getService("singleEntryService")
+              .rebuildMediaUsage(slug, heldLanguages),
         },
         meta: meta(),
       });

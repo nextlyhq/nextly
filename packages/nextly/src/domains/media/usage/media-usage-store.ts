@@ -138,6 +138,19 @@ function subjectWhere(subject: UsageSubject): {
   };
 }
 
+/** The languages `subject`'s rows are recorded under, the shared values' none left out. */
+export async function recordedLanguages(
+  db: Pick<UsageDb, "select">,
+  subject: UsageSubject
+): Promise<string[]> {
+  const rows = await db.select<{ locale: string }>(MEDIA_USAGE_TABLE, {
+    columns: ["locale"],
+    distinct: true,
+    where: subjectWhere(subject),
+  });
+  return rows.map(({ locale }) => locale).filter(locale => locale !== "");
+}
+
 /**
  * The forms an address may name an item's own address in: itself, and for an
  * absolute address its path, since content may hold an item's address made

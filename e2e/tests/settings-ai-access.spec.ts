@@ -27,10 +27,8 @@ const WIDTHS = [390, 1024, 1440] as const;
 const READ_ONLY = "Only people who manage AI access can change this.";
 
 // One level for the whole site, set and read here; users of the site's roles.
-test.describe.configure({
-  mode: "serial",
-  lock: [LOCK.aiAccess, LOCK.usersRoles],
-});
+// Each test sets the level it starts from, so one that fails skips no other.
+test.describe.configure({ lock: [LOCK.aiAccess, LOCK.usersRoles] });
 
 let admin: APIRequestContext;
 const readers: LimitedUser[] = [];
