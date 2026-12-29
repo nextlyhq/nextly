@@ -607,6 +607,8 @@
       "AlertDescription",
       "AlertTitle",
       "ApiError",
+      "ApprovalFrame",
+      "ApprovalFrameProps",
       "Badge",
       "BadgeProps",
       "BeforeDocumentAction",

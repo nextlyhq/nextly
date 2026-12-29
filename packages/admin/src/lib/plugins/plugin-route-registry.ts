@@ -35,6 +35,8 @@ export interface RegisteredPluginPage {
    * nowhere, which lights no rail entry; absent is read the same way.
    */
   section?: ActiveNavSection;
+  /** `"solo"` for a page drawn on its own, outside the admin's frame. */
+  frame?: "solo";
   /**
    * For a page a plugin hosts in Settings, what its trail names after
    * Settings: its group's heading and its own label, as the menu draws them.
@@ -95,6 +97,7 @@ export function registerPluginPage(args: {
   component: string;
   requiredPermission?: string | string[];
   section?: ActiveNavSection;
+  frame?: "solo";
   forbidsFraming?: true;
 }): void {
   const fullPath = pluginPagePath(args.slug, args.path, args.forbidsFraming);
@@ -103,6 +106,7 @@ export function registerPluginPage(args: {
     component: args.component,
     requiredPermission: args.requiredPermission,
     section: args.section,
+    ...(args.frame === undefined ? {} : { frame: args.frame }),
   });
 }
 
@@ -114,6 +118,7 @@ export function registerPluginPages(
     component: string;
     requiredPermission?: string | string[];
     section?: ActiveNavSection;
+    frame?: "solo";
     forbidsFraming?: true;
   }>
 ): void {

@@ -8,7 +8,7 @@
  *
  * @module plugins/placement-fixture/admin
  */
-import { registerComponents } from "@nextlyhq/plugin-sdk/admin";
+import { ApprovalFrame, registerComponents } from "@nextlyhq/plugin-sdk/admin";
 
 import {
   COMPONENTS,
@@ -42,7 +42,18 @@ function Hub() {
   );
 }
 
+/** A page drawn on its own, as one that asks one thing is. */
+function Solo() {
+  return (
+    <ApprovalFrame>
+      <h1 className="text-xl font-semibold">Placement fixture: solo</h1>
+      <p className="text-sm text-muted-foreground">Asks one thing.</p>
+    </ApprovalFrame>
+  );
+}
+
 registerComponents({
   [COMPONENTS.page]: Page,
   [COMPONENTS.hub]: Hub,
+  [COMPONENTS.solo]: Solo,
 });
