@@ -102,11 +102,13 @@ export interface UpgradeCommandLine {
   /**
    * Brings the coding tools' Nextly entries in the project up to date with the release installed,
    * where any were set up, saying what it changed through the run's logger; a dry run only answers
-   * whether it would. Never throws.
+   * whether it would. Never throws. `version` is the release the packages moved to, which a run
+   * stopped meanwhile names as it ends.
    */
   refreshCodingTools: (input: {
     projectDir: string;
     dryRun: boolean;
+    version?: string;
   }) => Promise<CodingToolsRefresh>;
 }
 
@@ -172,6 +174,19 @@ async function withCodingToolsStep(
   const planned = await refresh({ projectDir: projectDir(), dryRun: true });
   if (planned.kind !== "would-refresh") return report;
   return { ...report, changes: [...report.changes, CODING_TOOLS_STEP] };
+}
+
+/** What a finished upgrade says: where the packages are now, and what to run next. */
+function upgradedLines(result: z.output<typeof OUTPUT>): string[] {
+  if (!result.moved) return [...result.notes];
+  return [
+    `Every Nextly package is at ${result.version ?? ""}.`,
+    ...result.notes,
+    ...(result.releaseNotes === null
+      ? []
+      : [`Release notes: ${result.releaseNotes}`]),
+    NEXT_LINE,
+  ];
 }
 
 const upgradeOperation = defineOperation({
@@ -271,17 +286,16 @@ const upgradeOperation = defineOperation({
     };
     if (!result.moved) return { ...result, codingTools: null };
     // The packages moved: the coding tools' entries are brought up to date by the release just
-    // installed, and only then is the next step named, so it stays the last line.
+    // installed, before the result is printed, so the next step it names stays the last line.
     const codingTools = await refreshCodingTools({
       projectDir: projectDir(),
       dryRun: false,
+      ...(result.version === null ? {} : { version: result.version }),
     });
-    logger.info(NEXT_LINE);
     return { ...result, codingTools };
   },
-  // Every line was said as the run went, while the package manager installed: nothing is left to
-  // print once it is done.
-  text: () => [],
+  // The moves and the refresh of the coding tools were said as the run went.
+  text: result => upgradedLines(result),
 });
 
 /** The upgrade, as core's list holds it. */

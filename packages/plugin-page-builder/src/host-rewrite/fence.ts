@@ -375,9 +375,10 @@ export function fenceStore(
       // refused. Neither can leave a Layout naming a deleted component.
       //
       // Tried again in a fresh transaction when the lock refuses this one as
-      // reading from a snapshot older than the last holder: under MySQL's
-      // default isolation a transaction that waited for a Layout write still
-      // reads the lock row as it was before that write committed. A fresh
+      // reading from a snapshot older than the last holder: at REPEATABLE
+      // READ, which a MySQL site or server may keep, a transaction that waited
+      // for a Layout write still reads the lock row as it was before that
+      // write committed. A fresh
       // transaction reads what it committed and takes the lock.
       for (let attempt = 1; ; attempt += 1) {
         try {
