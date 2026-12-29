@@ -489,10 +489,10 @@ describe("a bare nextly", () => {
         "fixture-site · <project>/data/nextly.db · SQLite (on this machine)
 
         Content
-          authors                          get | list
+          authors                          get | list | describe
           content                          Read the entries of a collection, or a Single (experimental)
-          posts                            get | list
-          site-settings                    get
+          posts                            get | list | describe
+          site-settings                    get | describe
 
         Core
           commands                         List every command, show one in full, or find commands by words

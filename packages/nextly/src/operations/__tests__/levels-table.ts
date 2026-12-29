@@ -259,6 +259,15 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: true,
     personOnly: false,
   },
+  // Says what a collection or a Single is made of, as the person may know it.
+  "content.describe": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site", "chat"],
+    chatExposed: true,
+    personOnly: false,
+  },
   // Read review state as whoever asks, on a site's door too, and marked for agents, whose tools they
   // are.
   "workflows.get": {

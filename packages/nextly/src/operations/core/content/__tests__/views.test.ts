@@ -100,6 +100,7 @@ describe("the commands of each collection and Single", () => {
     const every = [
       "create",
       "delete",
+      "describe",
       "get",
       "list",
       "publish",
@@ -113,10 +114,11 @@ describe("the commands of each collection and Single", () => {
     expect(verbsUnder(views, "content", "menu-items")).toEqual(undrafted);
   });
 
-  it("reads and updates a Single, and publishes one with drafts", () => {
+  it("reads, describes and updates a Single, and publishes one with drafts", () => {
     const views = viewsOf();
-    expect(verbsUnder(views, "footer")).toEqual(["get", "update"]);
+    expect(verbsUnder(views, "footer")).toEqual(["describe", "get", "update"]);
     expect(verbsUnder(views, "site_intro")).toEqual([
+      "describe",
       "get",
       "publish",
       "unpublish",
@@ -126,8 +128,8 @@ describe("the commands of each collection and Single", () => {
 
   it("makes only the commands of the operations there are", () => {
     const views = viewsOf(CORE_OPERATIONS);
-    expect(verbsUnder(views, "posts")).toEqual(["get", "list"]);
-    expect(verbsUnder(views, "footer")).toEqual(["get"]);
+    expect(verbsUnder(views, "posts")).toEqual(["describe", "get", "list"]);
+    expect(verbsUnder(views, "footer")).toEqual(["describe", "get"]);
   });
 
   it("leaves a word of core's, and a plugin's noun, to them, and reaches the collection under content", () => {
@@ -163,6 +165,7 @@ describe("the commands of each collection and Single", () => {
     ).toEqual([
       ["content.list", "find_entries"],
       ["content.get", "get_entry"],
+      ["content.describe", "describe_collection"],
     ]);
     for (const view of viewsOf()) {
       const verb = view.command.at(-1);
@@ -181,7 +184,7 @@ describe("the commands of each collection and Single", () => {
       const verb = view.command.at(-1);
       expect(view.permission).toEqual({
         kind: "permission",
-        name: `${verb === "list" || verb === "get" ? "read" : verb}-${slug}`,
+        name: `${["list", "get", "describe"].includes(verb ?? "") ? "read" : verb}-${slug}`,
       });
       const { input } = view.examples[0];
       const parsed = await view.input["~standard"].validate(input);

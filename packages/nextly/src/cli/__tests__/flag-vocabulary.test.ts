@@ -219,6 +219,7 @@ const READS = [
   "commands",
   "completion",
   "content",
+  "content describe",
   "content get",
   "content list",
   "events",

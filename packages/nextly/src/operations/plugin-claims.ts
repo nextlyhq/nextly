@@ -89,6 +89,7 @@ export interface PluginClaims {
 const GENERATED_CONTENT_VERBS: readonly string[] = Object.freeze([
   "list",
   "get",
+  "describe",
   "create",
   "update",
   "delete",

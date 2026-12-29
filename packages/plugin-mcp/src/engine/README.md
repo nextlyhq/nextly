@@ -70,9 +70,11 @@ name the new one.
 A row can also say what its tool takes away from the operation: inputs it
 doesn't offer (`leftOut`), inputs it sets itself on every call (`fixed`), and
 the property of a list's result that states its page a second time
-(`pageStatedIn`). A call sending such an input is refused, and a row naming one
-the operation doesn't have stops the door. `holdsWrittenText` says that a tool's
-answers hold text people wrote though its operation isn't one on content.
+(`pageStatedIn`). `whole` keeps a tool's answer from ever being cut to a
+concise one, and `says` is a sentence the answer says first, for a tool whose
+answer holds texts other people wrote though its operation isn't one on
+content. A call sending such an input is refused, and a row naming one the
+operation doesn't have stops the door.
 
 Curating is opt-in: an operation marked for agents with no row naming it
 gets no tool, and the door still starts. `__tests__/core-operations.test.ts`
@@ -107,12 +109,12 @@ checked against the tool's output schema.
 
 ## Limits and refusals
 
-| Limit                 | Value             | When it's exceeded                                            |
-| --------------------- | ----------------- | ------------------------------------------------------------- |
-| Answer text           | 50,000 characters | `PAYLOAD_TOO_LARGE`, no partial data, and how to ask for less |
-| Arguments in one call | 10,000 elements   | `PAYLOAD_TOO_LARGE`                                           |
-| Page size             | 100 items         | `VALIDATION_ERROR`                                            |
-| Time for one call     | 55 seconds        | `TOOL_TIMED_OUT`, and whether it is safe to call again        |
+| Limit                 | Value             | When it's exceeded                                                                                  |
+| --------------------- | ----------------- | --------------------------------------------------------------------------------------------------- |
+| Answer text           | 50,000 characters | Sent as its data alone; longer still, `PAYLOAD_TOO_LARGE`, no partial data, and how to ask for less |
+| Arguments in one call | 10,000 elements   | `PAYLOAD_TOO_LARGE`                                                                                 |
+| Page size             | 100 items         | `VALIDATION_ERROR`                                                                                  |
+| Time for one call     | 55 seconds        | `TOOL_TIMED_OUT`, and whether it is safe to call again                                              |
 
 The limit is under the 60 seconds the protocol library's own client waits, so
 such a client reads the answer rather than giving up first.

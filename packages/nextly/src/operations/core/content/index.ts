@@ -1,11 +1,11 @@
 /**
- * `nextly content list` and `nextly content get`: one operation for each kind of read, for every
- * collection and Single, named in the input. A project's own commands (`nextly posts list`) are
- * made from these two (`./views`).
+ * `nextly content list`, `nextly content get` and `nextly content describe`: one operation for each
+ * kind of read, for every collection and Single, named in the input. A project's own commands
+ * (`nextly posts list`) are made from these (`./views`).
  *
  * Each needs the read permission on what it names, decided at the run path's access step before
- * anything is read, and reads as the person. Both are marked for agents: the MCP adapter serves
- * them as the tools `find_entries` and `get_entry`. What they do is loaded when one runs
+ * anything is read, and reads as the person. Each is marked for agents: the MCP adapter serves
+ * them as the tools `find_entries`, `get_entry` and `describe_collection`. What they do is loaded when one runs
  * (`./read`); this module loads with the command line, so it imports only what declaring them
  * takes.
  *
@@ -19,8 +19,20 @@ import {
   type OperationPermission,
 } from "../../definition";
 
-import { CONTENT_ITEM, GET_INPUT, LIST_INPUT, LIST_OUTPUT } from "./input";
-import { itemLines, listColumns, printableItems } from "./text";
+import {
+  CONTENT_ITEM,
+  DESCRIBE_INPUT,
+  DESCRIBE_OUTPUT,
+  GET_INPUT,
+  LIST_INPUT,
+  LIST_OUTPUT,
+} from "./input";
+import {
+  descriptionLines,
+  itemLines,
+  listColumns,
+  printableItems,
+} from "./text";
 
 /** Reads only. */
 const READS: OperationEffects = {
@@ -132,4 +144,46 @@ const contentGetOperation = defineOperation({
   text: item => itemLines(item),
 });
 
-export const CONTENT_OPERATIONS = [contentListOperation, contentGetOperation];
+const contentDescribeOperation = defineOperation({
+  id: "content.describe",
+  version: 1,
+  command: ["content", "describe"],
+  // One field's path is the word after the command; without one, every field is shown.
+  positional: ["field"],
+  aliases: [],
+  summary: "Show a collection's or a Single's fields, and what each takes",
+  description:
+    "Says what a collection or a Single is made of: each field's name, type and label, whether it is required, holds a list, is translated or is rich text, its choices, what it links to, and, for a collection, whether content.list can filter and sort by it; also whether entries are drafts until they are published, and the languages. What is inside a group, a repeater or a field group is named, and shown by giving the field's path in field. Shows only fields you may read on every entry: hidden fields and passwords never, and that some may be missing is said in every answer. Reads only, as you: needs the read permission on the collection or Single. Shows no entry; call content.list for those.",
+  input: DESCRIBE_INPUT,
+  output: DESCRIBE_OUTPUT,
+  level: "read",
+  effects: READS,
+  doors: ["local", "site", "chat"],
+  chatExposed: true,
+  permission: READ_NAMED,
+  dryRun: false,
+  long: false,
+  examples: [
+    { summary: "The fields of posts", input: { collection: "posts" } },
+    {
+      summary: "What is inside one of them",
+      input: { collection: "posts", field: "seo" },
+    },
+    { summary: "A Single's fields", input: { single: "site-settings" } },
+  ],
+  exitCodes: [],
+  source: { kind: "core" },
+  stability: "experimental",
+  toolName: "describe_collection",
+  run: async (context, input) => {
+    const { describeContent } = await import("./describe");
+    return describeContent(context, input);
+  },
+  text: result => descriptionLines(result),
+});
+
+export const CONTENT_OPERATIONS = [
+  contentListOperation,
+  contentGetOperation,
+  contentDescribeOperation,
+];

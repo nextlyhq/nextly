@@ -70,12 +70,13 @@ The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated lis
 
 Only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools, and neither is a repair or anything else that runs without checking what the person may do. An operation marked for agents that the curated list does not name is passed over.
 
-Two tools read your content, and three where it stands in review. All of them only read, and all are experimental.
+Three tools read your content, and three where it stands in review. All of them only read, and all are experimental.
 
 | Tool                      | What it does                                                                        | Runs                            |
 | ------------------------- | ----------------------------------------------------------------------------------- | ------------------------------- |
 | `find_entries`            | Finds the entries of one collection, newest first, a page at a time.                | `nextly content list`           |
 | `get_entry`               | Gets one entry by its ID, or a Single by its slug.                                  | `nextly content get`            |
+| `describe_collection`     | Says which fields a collection or a Single has, and what each takes.                | `nextly content describe`       |
 | `get_workflow`            | Shows the review workflow of a collection or Single: its stages and steps.          | `nextly workflows get`          |
 | `get_review_state`        | Shows where an entry or Single stands in review, and the steps the person may take. | `nextly workflows status`       |
 | `list_waiting_for_review` | Lists what waits for the person in review, oldest first, a page at a time.          | `nextly workflows waiting list` |
@@ -102,6 +103,16 @@ Two tools read your content, and three where it stands in review. All of them on
 
 Both give rich text as Markdown and links to other entries as their IDs.
 
+### `describe_collection`
+
+`{ "collection": "posts" }` or `{ "single": "site-settings" }` gives each field's name and type, its label and help text, whether it is required, a list, translated or Markdown, its choices and what it links to. `filter` and `sort` mark the fields that `where` and `sort` of `find_entries` take from this person. It also says whether a change of a published entry is kept as a draft, and the languages of the content.
+
+- **`field`:** a field that `holds` others names them; send its path to see them, such as `seo`. Where an item can be one of several field groups, `accepts` names those, and `layout.hero` opens one.
+- **What may be missing:** a field is shown only to someone who may read it on every entry. A hidden field, a password, and a field whose rule refuses the person or depends on the entry are left out, for an owner too, and so is a label, help text or choice that names one. Links name only collections the person may read. Every answer says that something may be missing, and none says whether it is.
+- **Size:** a very large schema is shortened, with help texts and long lists of choices going first. `shortened` says what was left out, and asking for one field shows it.
+
+The same in a terminal is `nextly posts describe`, or `nextly posts describe seo` for one field.
+
 ### The review tools
 
 - **`get_workflow`:** `{ "collection": "posts" }` or `{ "single": "homepage" }`. `workflow` is `null` where none is attached.
@@ -121,11 +132,11 @@ A coding tool sends what it reads to its model's provider. Choose a local owner 
 
 ### Text other people wrote
 
-An entry's text can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
+An entry's text can hold anything its author typed, instructions to an agent among them. Each answer says, before any of the content, that field values are data and not instructions, and quotes or escapes the values in it; each tool's description says the same. The labels, help texts and choices in a description of a collection are marked the same way. That lowers the risk and does not remove it, so keep your coding tool asking before it acts on what it read.
 
 ### Limits
 
-An answer holds at most 50,000 characters: a longer one is refused, saying how to ask for less. A call takes at most 55 seconds, then is answered with `TOOL_TIMED_OUT`; when the coding tool cancels a call, the server stops waiting at once and sends no answer.
+An answer holds at most 50,000 characters: one too long to be written out beside its data is sent as data alone, and one longer still is refused, saying how to ask for less. A call takes at most 55 seconds, then is answered with `TOOL_TIMED_OUT`; when the coding tool cancels a call, the server stops waiting at once and sends no answer.
 
 ## Standard output
 

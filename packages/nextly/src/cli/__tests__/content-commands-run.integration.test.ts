@@ -399,6 +399,32 @@ describe.each(getConfiguredTestDialects())(
       expect(text.out).toBe("tagline: Good soup\n");
     });
 
+    it("shows a collection's and a Single's fields, and no field kept from the person", async () => {
+      const { code, document } = await nextly(["posts", "describe", "--json"]);
+      expect(code).toBe(0);
+      expect(document).toMatchObject({
+        schema: "nextly.content.describe/1",
+        command: "posts describe",
+        operation: "content.describe",
+        actor: { person: "Vi" },
+        result: { kind: "collection", slug: "posts", publishes: true },
+      });
+      expect(JSON.stringify(document)).not.toContain("secret");
+      const shown = await nextly(["posts", "describe"]);
+      expect(shown.out).toMatch(/^Collection posts: /);
+      expect(shown.out).toMatch(/^title +text .*filter; sort$/m);
+      expect(shown.out).toContain("may be missing");
+      // One field, by the word after the command.
+      const one = await nextly(["posts", "describe", "title", "--json"]);
+      expect(one.document).toMatchObject({
+        result: { field: "title", fields: [{ name: "title" }] },
+      });
+      const kept = await nextly(["posts", "describe", "secret"]);
+      expect(kept.code).not.toBe(0);
+      const single = await nextly(["site-settings", "describe"]);
+      expect(single.out).toMatch(/^tagline +text/m);
+    });
+
     it("ends alike for an entry that isn't there and one the person may not read", async () => {
       const ends = [];
       for (const id of [ids.Locked, "no-such-entry"]) {
