@@ -83,6 +83,7 @@
       "EntryVerdict",
       "ExtendedType",
       "FRAMEWORK_CRAWL_EXCLUSIONS",
+      "FieldPartsCheck",
       "FieldRewriteCopy",
       "FieldRewriteRequest",
       "FieldRewriteResult",
@@ -432,6 +433,7 @@
       "entryIdTag",
       "extractFieldGroupReferences",
       "failRenderWhenUnavailable",
+      "fieldPartsHaveEditRules",
       "firstFreeCopyValue",
       "formatWidgetChange",
       "formatWidgetNumber",
@@ -585,7 +587,8 @@
       "WidgetLoadResult",
       "archiveTestKit",
       "findSeededSecrets",
-      "runWidgetLoad"
+      "runWidgetLoad",
+      "untilSomeoneWaitsOnALock"
     ],
     "@nextlyhq/plugin-sdk/testing/admin": [
       "iconsTheAdminCannotDraw"

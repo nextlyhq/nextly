@@ -1278,6 +1278,18 @@ function builtInRenameIssues(
 }
 
 /**
+ * The block type `entry` is the default ★ of, as the Single counts the mark:
+ * a block style marked `starred: true`; none for any other class. The one
+ * reading the Single's own check (`secondStarIssues`) and the page's Publish,
+ * which sends the change taking ★ from the live default with a style taking
+ * it over, both make, so the publish never sends what the check refuses.
+ */
+export function starredBlockType(entry: NamedClass): string | undefined {
+  // `isLook` has read `blockType` as a block type's name.
+  return entry.starred === true && isLook(entry) ? entry.blockType : undefined;
+}
+
+/**
  * Each block type holding more than one default ★ once the stored classes
  * are merged with the config tier: one style per type carries it.
  */
@@ -1288,8 +1300,9 @@ function secondStarIssues(
   const merged = resolveSiteStyle(policy.defaults, { classes }).classes ?? [];
   const counts = new Map<string, number>();
   for (const entry of merged) {
-    if (entry.starred !== true || !isLook(entry)) continue;
-    const type = entry.blockType as string;
+    // Read by `starredBlockType`, as the page's Publish reads the mark.
+    const type = starredBlockType(entry);
+    if (type === undefined) continue;
     counts.set(type, (counts.get(type) ?? 0) + 1);
   }
   return [...counts]

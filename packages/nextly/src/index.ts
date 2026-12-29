@@ -1233,8 +1233,13 @@ export type {
 export { mayDeleteEntry } from "./plugins/entry-delete-access";
 export type { PluginDeleteCheck } from "./plugins/entry-delete-access";
 // The same question for a write: the update gate, the publish gate where it
-// puts the document live, and each named field's update rule.
+// puts the document live, and each named field's update rule, those inside its
+// groups and lists too.
 export { mayWriteEntry } from "./plugins/entry-write-access";
+// Whether a field holds a field group whose own fields have edit rules, which
+// that check does not judge. Here for `@nextlyhq/plugin-sdk` to publish.
+export { fieldPartsHaveEditRules } from "./plugins/field-parts-rules";
+export type { FieldPartsCheck } from "./plugins/field-parts-rules";
 // The person a plugin's notice kind reads as, asked about by id: core's own
 // notices' reader, so a plugin's notice and core's are read as one person.
 // Here for `@nextlyhq/plugin-sdk` to publish.

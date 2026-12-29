@@ -59,7 +59,8 @@ export function contentCount(
 
 /**
  * What a language's Content cell says: "3 documents" for the default, "2 of 3
- * translated" for another, or that it could not be counted, where a read
+ * translated" for another ("Nothing to translate yet" where it is out of no
+ * documents), or that it could not be counted, where a read
  * behind it failed (`counted: false`, drawn muted and in words, never by color
  * alone). Undefined while the counts are being read, and for a language the
  * answer does not name, so nothing is drawn rather than a number from another
@@ -80,6 +81,11 @@ export function contentPhrase(
       text: `${counts.documents} ${counts.documents === 1 ? "document" : "documents"}`,
       counted: true,
     };
+  }
+  // A language with no documents to be out of has nothing to translate: "0 of 0 translated" says
+  // the same thing less plainly. A language that could not be counted is answered above.
+  if (counts.of === 0) {
+    return { text: "Nothing to translate yet", counted: true };
   }
   return {
     text: `${counts.translated} of ${counts.of} translated`,

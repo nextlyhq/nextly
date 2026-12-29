@@ -2107,9 +2107,10 @@ Each run also records which tables the plugin owns and which columns,
 indexes, keys and checks its modules added to other owners' tables, so an
 install run again after one that stopped part way records whatever that run
 did not.
-`nextly plugins install --all` runs it for every enabled plugin in your config,
-in dependency order, and stops at the first that fails; a disabled plugin is
-skipped and named.
+`nextly plugins install --all` runs it for every plugin in your config, in
+dependency order, and stops at the first that fails. For a disabled plugin,
+`--all` and an install by name apply its migration modules only, so the
+production boot finds its tables.
 
 That makes the build the place to run it, against the database the build
 targets. A project from `create-nextly-app` does so already: its `build`

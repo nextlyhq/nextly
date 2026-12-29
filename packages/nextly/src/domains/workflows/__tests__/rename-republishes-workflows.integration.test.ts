@@ -16,7 +16,7 @@
  *   judgement, as a start holds back, and the gate's check still holds the draft back;
  * - a collection no workflow bears on, renamed, judges nothing again: the judgement in force is
  *   the one before the rename, and its drafts publish;
- * - a rename nested in a transaction that rolls back judges nothing again;
+ * - a rename inside an open transaction is refused, of either kind, and changes nothing;
  * - a publish addressed to the earlier slug while the workflows are judged again is refused, where
  *   a read of that slug made while the rename was uncommitted kept the earlier row in the cache;
  * - a release's approval check holds a member of an entity the judgement has not judged, as the
@@ -406,28 +406,59 @@ describe.each(getConfiguredTestDialects())(
       expect(await publishing(OPEN_RENAMED, id)).toBe("published");
     });
 
-    it("judges nothing again for a rename nested in a transaction that rolls back", async () => {
-      await boot(dialect);
-      const before = currentWorkflowJudgement();
-
-      const outcome = await app()
-        .adapter.transaction(async () => {
-          await renameCollection(NOTES, NOTES_RENAMED);
-          throw new Error("rolled back on purpose");
-        })
-        .then(
-          () => "committed",
-          (error: unknown) =>
-            error instanceof Error ? error.message : String(error)
+    it.each(["a collection", "a Single"])(
+      "refuses to rename %s inside an open transaction, changing nothing",
+      async kind => {
+        await boot(dialect);
+        await dispatchSingles(
+          "createSingle",
+          {},
+          {
+            slug: HOME,
+            label: HOME,
+            status: true,
+            versions: true,
+            workflow: "review",
+            fields: FIELDS,
+          }
         );
+        const rename = () =>
+          kind === "a collection"
+            ? renameCollection(NOTES, NOTES_RENAMED)
+            : container
+                .get<SingleRegistryService>("singleRegistryService")
+                .updateSingle(HOME, { slug: HOME_RENAMED });
+        const before = currentWorkflowJudgement();
 
-      expect(outcome).toBe("rolled back on purpose");
-      expect(currentWorkflowJudgement().registered).toBe(before.registered);
-      expect(workflowAttachedTo("collection", NOTES)?.workflow.slug).toBe(
-        "review"
-      );
-      expect(workflowAttachedTo("collection", NOTES_RENAMED)).toBeUndefined();
-    });
+        const refused = await app()
+          .adapter.transaction(async () => {
+            // Caught, so the transaction commits: what the refused rename wrote would stay.
+            return rename().then(
+              () => "renamed",
+              (error: unknown) => error
+            );
+          })
+          .catch((error: unknown) => error);
+
+        expect(refused).toMatchObject({
+          code: "INTERNAL_ERROR",
+          logMessage: expect.stringContaining("inside an open transaction"),
+        });
+        const [scope, slug, renamed] =
+          kind === "a collection"
+            ? (["collection", NOTES, NOTES_RENAMED] as const)
+            : (["single", HOME, HOME_RENAMED] as const);
+        expect(currentWorkflowJudgement().registered).toBe(before.registered);
+        expect(workflowAttachedTo(scope, slug)?.workflow.slug).toBe("review");
+        expect(workflowAttachedTo(scope, renamed)).toBeUndefined();
+
+        // Outside the transaction the same rename goes through.
+        await rename();
+        expect(workflowAttachedTo(scope, renamed)?.workflow.slug).toBe(
+          "review"
+        );
+      }
+    );
 
     it("serves no earlier row while the workflows are judged again, where a read during the rename kept it, and refuses a publish addressed to it", async () => {
       await boot(dialect);

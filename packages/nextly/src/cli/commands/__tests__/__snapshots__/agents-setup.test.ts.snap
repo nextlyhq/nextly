@@ -62,6 +62,12 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + ask Bash(bun run nextly api-keys request *--site*)
       + ask Bash(npx nextly api-keys request *--site*)
       + ask Bash(bunx nextly api-keys request *--site*)
+      + ask Bash(npx --no nextly media delete *--site*)
+      + ask Bash(pnpm exec nextly media delete *--site*)
+      + ask Bash(yarn nextly media delete *--site*)
+      + ask Bash(bun run nextly media delete *--site*)
+      + ask Bash(npx nextly media delete *--site*)
+      + ask Bash(bunx nextly media delete *--site*)
       + ask mcp__nextly__cancel_jobs
   Grok Build (formerly Cursor) (found .cursor)
     .cursor/mcp.json: create
@@ -163,6 +169,12 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + ask before bun run nextly api-keys request
       + ask before npx nextly api-keys request
       + ask before bunx nextly api-keys request
+      + ask before npx --no nextly media delete
+      + ask before pnpm exec nextly media delete
+      + ask before yarn nextly media delete
+      + ask before bun run nextly media delete
+      + ask before npx nextly media delete
+      + ask before bunx nextly media delete
   @nextlyhq/plugin-mcp 0.0.2-alpha.95: add as a development dependency (pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95).
   .nextly-agents.json: Nextly's record of the entries it writes, so a refresh changes only those; commit it beside them.
 The coding tool runs without asking a command that changes nothing and shows nothing the site holds, and asks you before one that shows content, media, people, settings or a run's result, or that changes something. These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.

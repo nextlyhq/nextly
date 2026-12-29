@@ -26,6 +26,14 @@ export {
 } from "./plugins/test-widget-load";
 
 /**
+ * A barrier for concurrency tests: resolves once another session in the test's
+ * database waits on a lock, so a test races two writes at the moment one is
+ * known to be blocked rather than after a delay. PostgreSQL and MySQL.
+ * @experimental
+ */
+export { untilSomeoneWaitsOnALock } from "./plugins/lock-wait";
+
+/**
  * A plugin's routes that declare neither a permission, `public`, a
  * `principal`, nor `siteWide: false`, and so are refused for every caller.
  * A plugin's own test asserts it is empty.

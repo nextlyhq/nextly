@@ -106,11 +106,10 @@ describe("the person's recent items at startup", () => {
     // An editor records its open while nothing shows the person's items.
     renderHook(
       () =>
-        useRecordOpen({
-          targetType: "entry",
-          targetSlug: "posts",
-          entryId: "p2",
-        }),
+        useRecordOpen(
+          { targetType: "entry", targetSlug: "posts", entryId: "p2" },
+          { title: "Opened" }
+        ),
       { wrapper }
     );
     await waitFor(() =>

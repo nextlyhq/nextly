@@ -52,6 +52,13 @@ export interface UploadMediaInput {
   size: number;
   /** Alternative text for accessibility */
   altText?: string;
+  /**
+   * Caption, stored with the upload. A replace keeps the item's own caption
+   * and tags, so it reads neither of these.
+   */
+  caption?: string;
+  /** Tags, stored with the upload. */
+  tags?: string[];
   /** Target folder ID (null for root) */
   folderId?: string | null;
 }

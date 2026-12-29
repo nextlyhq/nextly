@@ -340,8 +340,9 @@ test.describe("the translation queue", () => {
 
     // The first: saved, and the run moves on to what is listed after it.
     await selectField(page, first.title, "Biography");
+    // The row being worked on is said as the current one.
     await expect(fieldButton(page, first.title, "Biography")).toHaveAttribute(
-      "aria-pressed",
+      "aria-current",
       "true"
     );
     const afterFirst = await listedAfter(page, first.title, "Biography");

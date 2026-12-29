@@ -31,7 +31,10 @@ import {
 } from "../../domains/schema/migrate/data-loss-consent";
 import { qualifiedFilename } from "../../domains/schema/migrate/plugin/plugin-migration";
 import { tablesLeftInPlace } from "../../domains/schema/ownership/drop-guard";
-import { assertDependenciesInstalled } from "../../domains/schema/ownership/install-plan";
+import {
+  assertDependenciesInstalled,
+  missingDependencies,
+} from "../../domains/schema/ownership/install-plan";
 import {
   carriedByPlugin,
   createOwnerRegistry,
@@ -353,6 +356,10 @@ function find(plugins: LifecyclePlugin[], name: string): LifecyclePlugin {
  * the lock released between them, an uninstall could roll the new modules
  * back and mark the plugin uninstalled, and the install would then mark it
  * active again and report tables that were gone.
+ *
+ * A plugin switched off in the config is prepared instead (`prepareDisabled`):
+ * its modules are applied, and nothing else is run or recorded. So a build
+ * that names it in an install step ends the same way whether it is on or off.
  */
 export async function runPluginInstallCommand(
   name: string,
@@ -375,6 +382,10 @@ async function installPlugin(
   agreedBefore?: Agreement
 ): Promise<void> {
   const plugin = find(deps.plugins, name);
+  if (!plugin.enabled) {
+    await prepareDisabled(plugin, deps, options, agreedBefore);
+    return;
+  }
   deps.logger.info(`Installing ${plugin.name}@${plugin.version}...`);
 
   // Refused before the lock, so an install that cannot proceed makes no
@@ -456,6 +467,151 @@ async function installPlugin(
 }
 
 /**
+ * What an install does for a plugin switched off in the config: its pending
+ * migration modules are applied, under the lock and with the consent any
+ * install takes, and nothing more. `enabled: false` withholds a plugin's
+ * behaviour, not its schema: the start judges its schema version whether it is
+ * on or off, and `nextly migrate` applies its modules either way. Its
+ * `onInstall` has no context to run in, so it is not run and no install is
+ * recorded: a plugin not installed before is installed once it is on, which
+ * the start then asks for. One installed before stays recorded installed, and
+ * the access its package newly declares is written as a repeat install writes
+ * it, with no hook, so switching it on needs no other step.
+ *
+ * Its dependencies are not required to be installed, since nothing of it runs
+ * over them; its install checks them once it is on. One whose uninstall was
+ * begun or finished is left as it is: its modules would bring back what the
+ * uninstall removed.
+ */
+async function prepareDisabled(
+  plugin: LifecyclePlugin,
+  deps: PluginLifecycleDeps,
+  options: InstallOptions,
+  agreedBefore?: Agreement
+): Promise<void> {
+  const before = await readDisabled(plugin, deps);
+  if (before.uninstall !== undefined) {
+    deps.logger.warn(disabledSentence(before, "ran"));
+    return;
+  }
+  if (before.pending.length === 0 && !before.isInstalled) {
+    deps.logger.info(disabledSentence(before, "ran"));
+    return;
+  }
+  const agreed =
+    agreedBefore ?? (await judgeInstallDeletions(plugin, deps, options));
+  const done = await deps.underMigrateLock(async () => {
+    // Read again under the lock, where no uninstall or migration can change it.
+    const now = await readDisabled(plugin, deps);
+    if (now.uninstall !== undefined) return now;
+    if (now.pending.length > 0) {
+      await judgeInstallDeletions(plugin, deps, options, agreed);
+      await deps.applyMigrations(plugin);
+    }
+    if (now.isInstalled) {
+      await deps.recordLifecycle(
+        plugin,
+        { state: "installed" },
+        { recordEvent: false }
+      );
+    }
+    return now;
+  });
+  deps.logger.success(disabledSentence(done, "ran"));
+}
+
+/** A plugin switched off, as an install of it finds the database. */
+interface DisabledPlugin {
+  plugin: LifecyclePlugin;
+  /** Its modules this database has not applied, in apply order. */
+  pending: readonly string[];
+  /** Whether an install of it finished before it was switched off. */
+  isInstalled: boolean;
+  /** Its uninstall, begun or finished, or its removal from the config. */
+  uninstall: Exclude<PluginLifecycleRecord["state"], "installed"> | undefined;
+  /** What it depends on that is not installed here. */
+  missing: readonly string[];
+}
+
+async function readDisabled(
+  plugin: LifecyclePlugin,
+  deps: PluginLifecycleDeps
+): Promise<DisabledPlugin> {
+  const applied = await deps.readAppliedModules();
+  const lifecycle = await deps.readLifecycle();
+  const state = lifecycle.get(plugin.name)?.state;
+  return {
+    plugin,
+    pending: plugin.declaredModules.filter(
+      module => !applied.has(qualifiedFilename(plugin.name, module))
+    ),
+    isInstalled: state === "installed",
+    uninstall: state === "installed" ? undefined : state,
+    missing: missingDependencies({
+      pluginName: plugin.name,
+      configured: deps.plugins,
+      appliedFilenames: applied,
+      lifecycle,
+    }).map(dependency => dependency.name),
+  };
+}
+
+/** How a plugin that is switched off left the site before, in a sentence about it. */
+const LEFT_BEFORE: Readonly<
+  Record<NonNullable<DisabledPlugin["uninstall"]>, string>
+> = {
+  uninstalling: "its uninstall was begun",
+  uninstalled: "it was uninstalled",
+  orphaned: "it was uninstalled, its data kept",
+  "removed-from-code": "it was taken out of the config before",
+};
+
+/** What an install says of a plugin that is switched off, done or, in a dry run, to do. */
+function disabledSentence(
+  { plugin, pending, isInstalled, uninstall, missing }: DisabledPlugin,
+  tense: "ran" | "would run"
+): string {
+  const { name } = plugin;
+  if (uninstall !== undefined) {
+    return (
+      `${name} is switched off, and ${LEFT_BEFORE[uninstall]}: ` +
+      `nothing ${tense === "ran" ? "was changed" : "would change"}. Switch it on to install it again, or remove it from the config.`
+    );
+  }
+  const migrations =
+    pending.length === 1
+      ? "1 migration"
+      : `${String(pending.length)} migrations`;
+  if (isInstalled) {
+    const was = tense === "ran" ? "was" : "is";
+    return (
+      `${name} is installed, switched off: ` +
+      (pending.length === 0
+        ? `no migration ${was} missing`
+        : `${migrations} it ${was} missing ${tense}`) +
+      `, and any access it newly declares ${tense === "ran" ? "is" : "would be"} recorded. ` +
+      "Switching it on needs no other step."
+    );
+  }
+  const tables =
+    plugin.declaredModules.length === 0
+      ? "It has no migrations, so nothing changed."
+      : pending.length === 0
+        ? "Its tables are there."
+        : tense === "ran"
+          ? `${migrations} ran, so its tables are there.`
+          : `${migrations} would run, which makes its tables.`;
+  const needs =
+    missing.length === 0
+      ? ""
+      : ` It needs ${missing.join(" and ")}, not installed here: its install checks that.`;
+  return (
+    `${name} is switched off, so it is not installed. ${tables} ` +
+    `Once it is on, finish with "nextly plugins install ${name}".${needs}`
+  );
+}
+
+/**
  * Whether the plugin's recorded lifecycle state is `installed`, which makes
  * an install a repeat: one that changes no state. An interrupted install
  * recorded nothing, and an uninstall replaced the record, so either reads as
@@ -491,9 +647,9 @@ async function isRecordedInstalled(
  * installed; that order is the loader's to decide, not this command's.
  * Stops at the first install that fails, since a later one may depend on it.
  *
- * A disabled plugin is skipped and named: its install is refused anyway,
- * because its hooks do not run, and refusing the whole run over it would
- * leave every enabled plugin after it uninstalled.
+ * A plugin switched off in the config is prepared in its place in that order,
+ * its modules applied and nothing recorded (`prepareDisabled`), so the
+ * database has every table the start judges.
  *
  * Whether each plugin can be installed, and the data every plugin's pending
  * modules delete, are settled first, for the whole run
@@ -509,18 +665,8 @@ export async function runPluginInstallAllCommand(
     deps.logger.info("No plugins are configured.");
     return;
   }
-  const agreed = await judgeEveryInstallDeletions(
-    deps.plugins.filter(plugin => plugin.enabled),
-    deps,
-    options
-  );
+  const agreed = await judgeEveryInstallDeletions(deps.plugins, deps, options);
   for (const plugin of deps.plugins) {
-    if (!plugin.enabled) {
-      deps.logger.warn(
-        `Skipping ${plugin.name}: it is disabled in config. Enable it to install it.`
-      );
-      continue;
-    }
     await installPlugin(plugin.name, deps, options, agreed);
   }
 }
@@ -536,8 +682,9 @@ function consentNote(deletions: readonly Deletion[]): string[] {
 
 /**
  * `plugins install --dry-run`: the install's own reads, and nothing written,
- * no lock and no consent asked. Its refusals (a disabled plugin, a dependency
- * not installed) are the real install's, read through `assertInstallable`.
+ * no lock and no consent asked. Its refusal (a dependency not installed) is
+ * the real install's, read through `assertInstallable`. A plugin switched off
+ * is planned as the real run prepares it: its modules alone.
  * It names each module the install would apply with what that module
  * deletes, in the consent's own words; the owner rows a reinstall sets back
  * to active; and the lifecycle record. `onInstall` is plugin code the dry run
@@ -566,6 +713,12 @@ function withConsentNote(
     : { ...plan, notes: [...consentNote(deletions), ...(plan.notes ?? [])] };
 }
 
+/** A module a plan runs, with what it deletes under it. */
+const moduleChanges = (unit: InstallUnit): DryRunChange[] => [
+  { action: "run", target: `plugin module ${unit.label}` },
+  ...deletionChanges(unit.deletions),
+];
+
 /**
  * One plugin's install as a dry run plans it (`previewPluginInstall`), and
  * what its modules delete. The consent is left to the caller to name: for
@@ -580,17 +733,27 @@ async function planInstall(
   let deletions: Deletion[] = [];
   const plan = await plannedOrRefused(async () => {
     const plugin = find(deps.plugins, name);
-    await assertInstallable(plugin, withInstalled(deps, installedEarlier));
+    const planned = withInstalled(deps, installedEarlier);
+    if (!plugin.enabled) {
+      const found = await readDisabled(plugin, planned);
+      const units =
+        found.uninstall === undefined
+          ? await deps.installDeletions(plugin)
+          : [];
+      deletions = units.flatMap(unit => unit.deletions);
+      return {
+        changes: units.flatMap(moduleChanges),
+        notes: [disabledSentence(found, "would run")],
+      };
+    }
+    await assertInstallable(plugin, planned);
     const units = await deps.installDeletions(plugin);
     deletions = units.flatMap(unit => unit.deletions);
     // A repeat install changes no state (`runPluginInstallCommand`), so its
     // plan is the modules alone, and it says why nothing else is listed.
     if (await isRecordedInstalled(plugin, deps)) {
       return {
-        changes: units.flatMap(unit => [
-          { action: "run", target: `plugin module ${unit.label}` },
-          ...deletionChanges(unit.deletions),
-        ]),
+        changes: units.flatMap(moduleChanges),
         notes: [
           `${plugin.name} is already recorded installed: a real install applies its pending modules and any permission or role it newly declares, records no new lifecycle event, and does not run onInstall again.`,
         ],
@@ -600,10 +763,7 @@ async function planInstall(
       new SchemaOwnersRepository(deps.db, deps.dialect)
     ).listByOwner(plugin.name);
     const changes: DryRunChange[] = [
-      ...units.flatMap(unit => [
-        { action: "run", target: `plugin module ${unit.label}` },
-        ...deletionChanges(unit.deletions),
-      ]),
+      ...units.flatMap(moduleChanges),
       ...(rows.length > 0
         ? [
             {
@@ -625,12 +785,11 @@ async function planInstall(
 }
 
 /**
- * `plugins install --all --dry-run`: each enabled plugin planned in the order
- * the real run installs them, each one planned before it counting as
- * installed. A disabled plugin is skipped as the real run skips it. The plan
- * stops at the first refusal, which the real run makes before it installs
- * any plugin: such a plan lists no change, since that run makes none, and
- * keeps the plugins it would skip. The consent a plan names covers every
+ * `plugins install --all --dry-run`: each plugin planned in the order the real
+ * run takes them, each enabled one planned before it counting as installed,
+ * and one switched off planned as the real run prepares it. The plan stops at
+ * the first refusal, which the real run makes before it changes anything:
+ * such a plan lists no change and no note. The consent a plan names covers every
  * plugin's deletions together, as the real run judges them
  * (`judgeEveryInstallDeletions`).
  */
@@ -639,17 +798,9 @@ export async function previewPluginInstallAll(
 ): Promise<DryRunPlan> {
   const changes: DryRunChange[] = [];
   const notes: string[] = [];
-  // The plugins the run skips, which a refused run would skip too.
-  const skipped: string[] = [];
   const installed = new Set<string>();
   const deletions: Deletion[] = [];
   for (const plugin of deps.plugins) {
-    if (!plugin.enabled) {
-      const note = `Skipping ${plugin.name}: it is disabled in config. Enable it to install it.`;
-      notes.push(note);
-      skipped.push(note);
-      continue;
-    }
     const planned = await planInstall(plugin.name, deps, installed);
     if ((planned.plan.refusals ?? []).length > 0) {
       // Nothing the plugins before it would have changed: the real run
@@ -657,13 +808,13 @@ export async function previewPluginInstallAll(
       return {
         changes: [],
         refusals: planned.plan.refusals,
-        notes: skipped,
+        notes: [],
       };
     }
     changes.push(...planned.plan.changes);
     notes.push(...(planned.plan.notes ?? []));
     deletions.push(...planned.deletions);
-    installed.add(plugin.name);
+    if (plugin.enabled) installed.add(plugin.name);
   }
   return withConsentNote(
     {
@@ -734,6 +885,10 @@ async function judgeInstallDeletions(
  * consent that covers them, and a person at a terminal is asked once.
  * Returns what was agreed.
  *
+ * A plugin switched off has no install to refuse, so it is not checked and
+ * counts as installed for nobody; its modules run, so their deletions are
+ * judged with the others'.
+ *
  * The modules are read against the database as it stands, before any plugin
  * of the run is installed. Each install judges its own again under its lock,
  * against the database as the installs before it left it, and refuses a
@@ -747,12 +902,17 @@ async function judgeEveryInstallDeletions(
   const sources = new Map<Deletion, DeletionSource>();
   const installed = new Set<string>();
   for (const plugin of plugins) {
+    if (!plugin.enabled) continue;
     // Before the consent is judged or anyone is asked: an install that
     // cannot proceed asks nobody to agree to its deletions.
     await assertInstallable(plugin, withInstalled(deps, installed));
     installed.add(plugin.name);
   }
   for (const plugin of plugins) {
+    if (!plugin.enabled) {
+      const { uninstall } = await readDisabled(plugin, deps);
+      if (uninstall !== undefined) continue;
+    }
     for (const [deletion, source] of await installDeletionSources(
       plugin,
       deps
@@ -794,8 +954,8 @@ function judgeDeletionSources(
 }
 
 /**
- * A disabled plugin's hooks do not run, so an install or an uninstall of it
- * could record a state its hook never produced. Refused before any change.
+ * A disabled plugin's hooks do not run, so an uninstall of it would record a
+ * state its `onUninstall` never produced. Refused before any change.
  */
 function assertEnabled(plugin: LifecyclePlugin): void {
   if (plugin.enabled) return;
@@ -803,7 +963,7 @@ function assertEnabled(plugin: LifecyclePlugin): void {
     code: "PLUGIN_DISABLED",
     publicMessage:
       `The plugin "${plugin.name}" is disabled in config. Enable it in ` +
-      "the config to install or uninstall it.",
+      "the config to uninstall it.",
   });
 }
 
@@ -811,7 +971,6 @@ async function assertInstallable(
   plugin: LifecyclePlugin,
   deps: PluginLifecycleDeps
 ): Promise<void> {
-  assertEnabled(plugin);
   assertDependenciesInstalled({
     pluginName: plugin.name,
     configured: deps.plugins,

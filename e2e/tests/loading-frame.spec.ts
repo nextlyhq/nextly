@@ -885,6 +885,21 @@ test.describe("each screen's outline, held to the screen it stands for", () => {
     }
   });
 
+  test.describe("on a phone", () => {
+    ownSeat(34);
+    test.use({ viewport: { width: 390, height: 844 } });
+
+    // Its cards stand one under the other, and the setup card's hints wrap.
+    test("moves neither of the dashboard's first cards on a first visit", async ({
+      page,
+    }) => {
+      test.setTimeout(90_000);
+      await expectStillLoad(page, "", "unheld", {
+        holding: firstDashboardRows,
+      });
+    });
+  });
+
   WIDTHS.forEach((width, index) => {
     test.describe(`at ${width} px`, () => {
       // An account of its own per width, so the loads below stay inside the
