@@ -1041,6 +1041,175 @@ describe.each(getConfiguredTestDialects())(
   }
 );
 
+/** Whether the switched guard refuses a drop now; see `switchGuardPlugin`. */
+const guarding = { on: true };
+
+/**
+ * A field type judging its value being dropped, as `guardPlugin`'s does, but
+ * only while `guarding.on`: so a change can be held with the guard off and
+ * judged as it goes live with the guard on.
+ */
+const switchGuardPlugin = definePlugin({
+  name: "@test/switch-guard",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  contributes: {
+    fieldTypes: [
+      {
+        type: "switch-guard",
+        storage: "text",
+        component: "@test/switch-guard/admin#Guard",
+        validateEmpty: true,
+        validate: (_value: unknown, args: PluginFieldValidateArgs) =>
+          guarding.on && args.dropped !== undefined
+            ? "A guarded value may not be dropped"
+            : true,
+      },
+    ],
+  },
+});
+
+/**
+ * A Single's change of its shared part alone, published: its pending change
+ * holds the instance's structure and shared values, never the text kept per
+ * language, and the publish keeps each kept row's text as it is. So a kept
+ * row's translated judging field is not dropped by it, while a row the change
+ * removes is, in every language.
+ */
+describe.each(getConfiguredTestDialects())(
+  "a Single's shared part published alone, judged as it writes (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly | undefined;
+    const SLUG = "sharedguardhome";
+
+    afterEach(async () => {
+      guarding.on = true;
+      await t?.destroy();
+      t = undefined;
+    });
+
+    async function boot() {
+      t = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        plugins: [switchGuardPlugin],
+        // Drafts kept by part: the shared part's change is held apart.
+        perLanguageStorage: true,
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "slideguard",
+            localized: true,
+            fields: [
+              text({ name: "heading" }),
+              {
+                // Shared by every language, its guard kept per language.
+                name: "slides",
+                type: "repeater",
+                fields: [
+                  pluginField({
+                    name: "guard",
+                    type: "switch-guard",
+                    localized: true,
+                  }),
+                ],
+              } as never,
+            ],
+          }),
+        ],
+        singles: [
+          defineSingle({
+            slug: SLUG,
+            localized: true,
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              text({ name: "title" }),
+              text({ name: "author", localized: false }),
+              fieldGroup({ name: "one", component: "slideguard" }),
+            ],
+          }),
+        ],
+      } as never);
+      const singles = t.getService("singleEntryService");
+      const save = (data: Doc) =>
+        singles.update(
+          SLUG,
+          { ...data, _overwrite: true },
+          { overrideAccess: true, locale: "en" }
+        );
+      const live = async () =>
+        ((
+          await singles.get(SLUG, {
+            overrideAccess: true,
+            locale: "en",
+            fallbackLocale: false,
+          })
+        ).data ?? {}) as Doc;
+      const publishShared = () =>
+        singles.publishParts(
+          { slug: SLUG, overrideAccess: true, data: { _overwrite: true } },
+          { direction: "publish", locales: [], shared: true } as never
+        );
+      const first = await save({
+        title: "Home",
+        author: "Bea",
+        one: { heading: "Hello", slides: [{ guard: "kept" }] },
+        status: "published",
+      });
+      expect(first.success, JSON.stringify(first)).toBe(true);
+      return { save, live, publishShared };
+    }
+
+    /** The live document as a form sends it back: no status, so a save of it is held. */
+    function form(doc: Doc): Doc {
+      const { status: _status, ...rest } = doc;
+      return rest;
+    }
+
+    it("keeps a kept row's translated guard, which the shared part does not hold", async () => {
+      const { save, live, publishShared } = await boot();
+      const before = form(await live());
+      // The whole form, its shared author changed: held.
+      const held = await save({ ...before, author: "Ada" });
+      expect(held.success, JSON.stringify(held)).toBe(true);
+      expect((await live()).author).toBe("Bea");
+
+      const published = await publishShared();
+
+      expect(published.success, JSON.stringify(published)).toBe(true);
+      const after = await live();
+      expect(after.author).toBe("Ada");
+      expect(((after.one as Doc).slides as Doc[]).map(s => s.guard)).toEqual([
+        "kept",
+      ]);
+    });
+
+    it("still judges a row the shared part removes", async () => {
+      const { save, live, publishShared } = await boot();
+      const before = form(await live());
+      // Held with the guard off, the row taken out; judged as it goes live.
+      guarding.on = false;
+      const held = await save({
+        ...before,
+        author: "Ada",
+        one: { ...(before.one as Doc), slides: [] },
+      });
+      expect(held.success, JSON.stringify(held)).toBe(true);
+      guarding.on = true;
+
+      const said = await outcome(publishShared());
+
+      expect(said).toContain("slides[0].guard");
+      expect(said).toContain("A guarded value may not be dropped");
+      const after = await live();
+      expect(after.author).toBe("Bea");
+      expect(((after.one as Doc).slides as Doc[]).map(s => s.guard)).toEqual([
+        "kept",
+      ]);
+    });
+  }
+);
+
 /**
  * A zone holding one instance whose table holds more than one row of the
  * field group sent (a zone that held a list before its definition changed):

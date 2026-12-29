@@ -127,6 +127,11 @@ import {
   type CompanionReadiness,
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import {
+  assembleSharedStructure,
+  overlayOf,
+  type SharedStructureShape,
+} from "../../i18n/shared-structure";
 import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { shapeDefinitionsIn } from "../../versions/draft-save";
 import {
@@ -1228,6 +1233,32 @@ function heldContainers(
         : []
     )
   );
+}
+
+/**
+ * `instance` as the write of the shared part alone stores it, against one
+ * stored form of it: each container `shapes` names, its sent structure and
+ * shared values with the text `stored` holds for each row it keeps laid back
+ * over them, as that write keeps it. A row it removes takes its text, and is
+ * judged dropped as before; a text it does not send is not.
+ */
+function withKeptText(
+  instance: ComponentInstanceData,
+  stored: Record<string, unknown>,
+  shapes: ReadonlyMap<string, SharedStructureShape>
+): ComponentInstanceData {
+  const judged: ComponentInstanceData = { ...instance };
+  for (const [name, shape] of shapes) {
+    if (instance[name] === undefined || !Object.hasOwn(instance, name)) {
+      continue;
+    }
+    judged[name] = assembleSharedStructure(
+      instance[name],
+      [overlayOf(stored[name], shape)],
+      shape
+    );
+  }
+  return judged;
 }
 
 /**
@@ -5329,11 +5360,14 @@ export class FieldGroupMutationService extends BaseService {
     const own = variants.find(variant => variant.locale === undefined);
     const ownHeld =
       own === undefined ? undefined : heldContainers(own.values, names);
+    const keptText = await this.keptTextShapes(target.slug, names);
     const found: ValidationIssue[] = [];
     for (const { values, locale } of variants) {
       found.push(
         ...(await variantDropIssues(
-          instance,
+          keptText === undefined
+            ? instance
+            : withKeptText(instance, values, keptText),
           fields,
           target,
           values,
@@ -5344,6 +5378,34 @@ export class FieldGroupMutationService extends BaseService {
       );
     }
     return distinctIssues(found);
+  }
+
+  /**
+   * Where the write is of the shared part alone (`sharedPartAlone`), the
+   * shapes of the named containers keeping one structure in every language
+   * with each language's text inside, by name: that write sends their
+   * structure and shared values and keeps each kept row's text as stored, so
+   * its drops are judged with that text laid back over what it sends
+   * (`withKeptText`). None on any other write, or where the field group's
+   * translations are not stored apart.
+   */
+  private async keptTextShapes(
+    slug: string,
+    names: readonly string[]
+  ): Promise<ReadonlyMap<string, SharedStructureShape> | undefined> {
+    if (writeScope.getStore()?.sharedPartAlone !== true) return undefined;
+    const companion = await this.readyCompanion(slug);
+    if (companion === undefined) return undefined;
+    const shapes = new Map<string, SharedStructureShape>();
+    for (const ref of await withComponentShapes(
+      companion.schema.localizedFields,
+      companion.scope.executor
+    )) {
+      if (ref.sharedStructure && names.includes(ref.name)) {
+        shapes.set(ref.name, ref.sharedStructure);
+      }
+    }
+    return shapes;
   }
 
   /**
