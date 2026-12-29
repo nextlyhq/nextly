@@ -8,11 +8,13 @@
  *
  * @module components/features/content/views/ContentViewList
  */
-import { PageHeader } from "@nextlyhq/ui";
+import { PageHeader, TableCell, TableRow } from "@nextlyhq/ui";
 import { useState, type JSX } from "react";
 
 import {
   DocumentCells,
+  DocumentListLoading,
+  DocumentTable,
   ListPager,
 } from "@admin/components/features/content/list/DocumentListParts";
 import { Link } from "@admin/components/ui/link";
@@ -85,20 +87,24 @@ function ReleaseCell({ row }: { row: ContentViewListRow }): JSX.Element | null {
   );
 }
 
-/** A header cell of a View's table. */
-function HeadCell({ children }: { children: string }): JSX.Element {
-  return (
-    <th scope="col" className="px-3 py-2 font-medium">
-      {children}
-    </th>
-  );
+/**
+ * A View's column headings, in order: the document and where it lives, then
+ * what the View adds (the scheduled action and its release, or who edited it
+ * last), then when. The table's header and its loading placeholder both read
+ * this one list, so the placeholder has as many columns as the table.
+ */
+function headingsOf(view: ContentViewName): string[] {
+  const words = WORDS[view];
+  return [
+    "Title",
+    "Collection",
+    ...(view === "scheduled" ? ["Action", "Release"] : []),
+    ...(words.who === undefined ? [] : [words.who]),
+    words.when,
+  ];
 }
 
-/**
- * A View's rows as a table: each row's document and where it lives, then
- * what the View adds (the scheduled action and its release, or who edited it
- * last), then when.
- */
+/** A View's rows as a table, its columns in the order `headingsOf` gives. */
 function ViewTable({
   view,
   rows,
@@ -110,52 +116,33 @@ function ViewTable({
   const scheduled = view === "scheduled";
   const { formatDate } = useAdminDateFormatter();
   return (
-    <div className="overflow-x-auto rounded-md border border-border">
-      <table className="w-full text-sm">
-        <caption className="sr-only">{words.title}</caption>
-        <thead className="bg-muted text-left text-muted-foreground">
-          <tr>
-            <HeadCell>Title</HeadCell>
-            <HeadCell>Collection</HeadCell>
-            {scheduled ? <HeadCell>Action</HeadCell> : null}
-            {scheduled ? <HeadCell>Release</HeadCell> : null}
-            {words.who === undefined ? null : <HeadCell>{words.who}</HeadCell>}
-            <HeadCell>{words.when}</HeadCell>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(row => (
-            <tr key={row.key} className="border-t border-border">
-              <DocumentCells
-                title={row.title}
-                href={row.href}
-                where={row.where}
-              />
-              {scheduled ? (
-                <td className="px-3 py-2">
-                  {row.action === undefined ? null : ACTION_WORDS[row.action]}
-                </td>
-              ) : null}
-              {scheduled ? (
-                <td className="px-3 py-2">
-                  <ReleaseCell row={row} />
-                </td>
-              ) : null}
-              {words.who === undefined ? null : (
-                <td className="px-3 py-2">{row.by ?? ""}</td>
-              )}
-              <td className="whitespace-nowrap px-3 py-2 text-muted-foreground">
-                {formatDate(
-                  row.at,
-                  { dateStyle: "medium", timeStyle: "short" },
-                  ""
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <DocumentTable caption={words.title} headings={headingsOf(view)}>
+      {rows.map(row => (
+        <TableRow key={row.key}>
+          <DocumentCells title={row.title} href={row.href} where={row.where} />
+          {scheduled ? (
+            <TableCell>
+              {row.action === undefined ? null : ACTION_WORDS[row.action]}
+            </TableCell>
+          ) : null}
+          {scheduled ? (
+            <TableCell>
+              <ReleaseCell row={row} />
+            </TableCell>
+          ) : null}
+          {words.who === undefined ? null : (
+            <TableCell>{row.by ?? ""}</TableCell>
+          )}
+          <TableCell className="whitespace-nowrap text-muted-foreground">
+            {formatDate(
+              row.at,
+              { dateStyle: "medium", timeStyle: "short" },
+              ""
+            )}
+          </TableCell>
+        </TableRow>
+      ))}
+    </DocumentTable>
   );
 }
 
@@ -190,7 +177,12 @@ export function ContentViewList({
           {/* A window the server read past without one row the reader may
               open is not the end of the View: it says so, and the pager
               still leads on. */}
-          {!isLoading && rows.length === 0 ? (
+          {isLoading ? (
+            <DocumentListLoading
+              label={`Loading ${words.title}`}
+              columns={headingsOf(view).length}
+            />
+          ) : rows.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               Nothing you can open on this page.
             </p>

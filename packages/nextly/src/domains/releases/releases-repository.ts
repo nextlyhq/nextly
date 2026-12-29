@@ -221,11 +221,6 @@ export interface ReleasesTxApi
 }
 
 /**
- * The rows a release holds: the one selection every read of membership uses,
- * so a list, a count and the limit judged under the release lock cannot come
- * to count different sets.
- */
-/**
  * Members added after `after` in added order: a later instant, or the same
  * instant and a later id. Written with the port's own operators, which have
  * no "greater than": at or after, and not the same.
@@ -250,6 +245,11 @@ function addedAfter(after: { createdAt: Date; id: string }): ReleasesWhere {
   };
 }
 
+/**
+ * The rows a release holds: the one selection every read of membership uses,
+ * so a list, a count and the limit judged under the release lock cannot come
+ * to count different sets.
+ */
 function membersOf(releaseIds: readonly string[]) {
   // Inferred rather than annotated: it is read both through the port and
   // inside a transaction, whose where types differ only in name.

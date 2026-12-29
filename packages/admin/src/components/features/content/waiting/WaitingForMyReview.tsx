@@ -8,11 +8,13 @@
  * @module components/features/content/waiting/WaitingForMyReview
  */
 
-import { PageHeader } from "@nextlyhq/ui";
+import { PageHeader, TableCell, TableRow } from "@nextlyhq/ui";
 import { useState, type JSX } from "react";
 
 import {
   DocumentCells,
+  DocumentListLoading,
+  DocumentTable,
   ListPager,
 } from "@admin/components/features/content/list/DocumentListParts";
 import {
@@ -27,6 +29,15 @@ import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 
 /** Rows on one page of the view. */
 const PAGE_SIZE = 50;
+
+/** The view's column headings, read by its table and its loading placeholder alike. */
+const HEADINGS = [
+  "Title",
+  "Collection",
+  "Review",
+  "Waiting for",
+  "Submitted",
+] as const;
 
 /** When a part was submitted, as a short date in the reader's own locale. */
 function submittedOn(iso: string): string {
@@ -85,52 +96,42 @@ export function WaitingForMyReview(): JSX.Element {
         </p>
       ) : (
         <>
-          <p className="text-sm text-muted-foreground">
-            {total}
-            {totalCapped ? "+" : ""} waiting
-          </p>
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table className="w-full text-sm">
-              <caption className="sr-only">Waiting for my review</caption>
-              <thead className="bg-muted text-left text-muted-foreground">
-                <tr>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    Title
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    Collection
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    Review
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    Waiting for
-                  </th>
-                  <th scope="col" className="px-3 py-2 font-medium">
-                    Submitted
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
+          {/* Placeholder rows while the list is read, and no count until it
+              is: a list still loading never reads as one with nothing in it. */}
+          {isLoading ? (
+            <DocumentListLoading
+              label="Loading Waiting for my review"
+              columns={HEADINGS.length}
+            />
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">
+                {total}
+                {totalCapped ? "+" : ""} waiting
+              </p>
+              <DocumentTable
+                caption="Waiting for my review"
+                headings={HEADINGS}
+              >
                 {rows.map(row => (
-                  <tr key={row.key} className="border-t border-border">
+                  <TableRow key={row.key}>
                     <DocumentCells
                       title={row.title}
                       href={row.href}
                       where={row.where}
                     />
-                    <td className="px-3 py-2">
+                    <TableCell>
                       <WaitingStage row={row} />
-                    </td>
-                    <td className="px-3 py-2">{row.waitingFor}</td>
-                    <td className="px-3 py-2 text-muted-foreground">
+                    </TableCell>
+                    <TableCell>{row.waitingFor}</TableCell>
+                    <TableCell className="text-muted-foreground">
                       {submittedOn(row.submitted)}
-                    </td>
-                  </tr>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
-          </div>
+              </DocumentTable>
+            </>
+          )}
           <ListPager
             label="Waiting pages"
             page={page}

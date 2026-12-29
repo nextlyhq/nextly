@@ -229,6 +229,45 @@ describe("ContentViewList", () => {
     expect(screen.queryByText(/has been saved yet/)).not.toBeInTheDocument();
   });
 
+  it("draws placeholder rows while the View is read, never a header over no rows", async () => {
+    let answer: (page: unknown) => void = () => {};
+    api.get.mockReturnValue(
+      new Promise(resolve => {
+        answer = resolve;
+      })
+    );
+    render(<ContentViewList view="drafts" />);
+
+    // 🔴 Still reading: announced as loading, and no table named for the
+    // View yet, so the page never reads as an empty list.
+    expect(
+      await screen.findByRole("status", { name: "Loading Drafts" })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("table", { name: "Drafts" })
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("No drafts.")).not.toBeInTheDocument();
+
+    answer(
+      pageOf([
+        {
+          kind: "collection",
+          slug: "posts",
+          entryId: "e1",
+          locale: null,
+          title: "Spring launch",
+          at: "2026-12-20T10:00:00.000Z",
+          by: person("u-ana", "Ana"),
+        },
+      ])
+    );
+    await screen.findByRole("link", { name: "Spring launch" });
+    expect(screen.getByRole("table", { name: "Drafts" })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("status", { name: "Loading Drafts" })
+    ).not.toBeInTheDocument();
+  });
+
   it("says so when the View has nothing", async () => {
     api.get.mockResolvedValue(pageOf([]));
     render(<ContentViewList view="drafts" />);
