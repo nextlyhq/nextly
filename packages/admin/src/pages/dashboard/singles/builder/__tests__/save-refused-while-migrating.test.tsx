@@ -17,7 +17,7 @@ import type { ApiSingle } from "@admin/types/entities";
 import SingleBuilderEditPage from "../[slug]";
 
 const MIGRATION_RUNNING =
-  "A migration is running on this database, so this change was not saved. Save it again once the migration ends.";
+  "A migration or another schema change is running on this database, so this change was not saved. Save it again once that ends.";
 
 const SINGLE: ApiSingle = {
   id: "single_home",

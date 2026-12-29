@@ -22,8 +22,10 @@
  * - a Builder collection renamed since the workflows in force were judged, its states removed
  *   because they name it by its earlier slug; and one renamed with the workflows judged again
  *   since, its states left unfollowed as though they had not been;
- * - a Builder collection the judgement names as fallen back from its workflow, or whose workflow
- *   was really removed, its states kept as though the judgement had not seen it;
+ * - a Builder collection the judgement names as fallen back from the workflow its row names by
+ *   the attachment rules, or whose workflow was really removed, its states kept as though the
+ *   judgement had not seen it; and one named as fallen back for not keeping drafts, while its row
+ *   keeps them, its states removed as though that judgement had judged the row;
  * - a reconcile written beside a restore that is then refused, left behind by the rollback.
  *
  * @module domains/trash/__tests__/trash-review-states.integration.test
@@ -919,12 +921,14 @@ describe.each(getConfiguredTestDialects())(
       ).not.toContain("workflow-detached");
     });
 
-    it("removes the state of an entry whose Builder collection the judgement names as fallen back from its workflow", async () => {
+    it("keeps the state of an entry whose Builder collection the judgement names as fallen back from its workflow for not keeping drafts, where its row keeps them", async () => {
       vi.stubEnv("NODE_ENV", "development");
       const t = await boot(dialect);
-      const { jot } = await jotInTrash(t);
-      // A start that judged the jots' row found Review could not be used: none is attached, and
-      // the jots are named as fallen back from it.
+      const { jot, before } = await jotInTrash(t);
+      // A judgement of the jots' row that found Review could not be used by the `drafts` rule: none
+      // is attached, and the jots are named as fallen back from it. Their row keeps drafts (Status
+      // and Version history on), which that rule reads from the row alone, so the fallback is no
+      // answer for it.
       deployWithFallbacks(
         [
           {
@@ -932,7 +936,44 @@ describe.each(getConfiguredTestDialects())(
             slug: JOTS,
             workflow: "review",
             reason: "cannot-attach",
+            rule: "drafts",
             why: "it does not keep drafts.",
+          },
+        ],
+        registered(gated)
+      );
+
+      expect(await t.nextly.trash.restore({ id: jot })).toMatchObject({
+        item: { restored: true },
+      });
+
+      // Its own row keeps drafts and names Review: kept as it was, not removed as a detached
+      // workflow's.
+      expect(await stateOf(t, partOf(JOTS, jot, null))).toMatchObject({
+        stage: before?.stage,
+        workflow: "review",
+      });
+      expect(
+        (await workflowEvents(t, JOTS, jot)).map(event => event.kind)
+      ).not.toContain("workflow-detached");
+    });
+
+    it("removes the state of an entry whose Builder collection the judgement names as fallen back from the workflow its row names by the attachment rules", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const t = await boot(dialect);
+      const { jot } = await jotInTrash(t);
+      // A judgement that found Review could not be attached beside the other entities: none is
+      // attached, and the jots are named as fallen back from Review, the workflow their row names.
+      // That rule reads more than the row, so the fallback answers it.
+      deployWithFallbacks(
+        [
+          {
+            kind: "collection",
+            slug: JOTS,
+            workflow: "review",
+            reason: "cannot-attach",
+            rule: "attachment",
+            why: "a permission it seeds would be another entity's.",
           },
         ],
         registered(gated)

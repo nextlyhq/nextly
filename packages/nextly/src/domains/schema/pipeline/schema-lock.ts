@@ -2583,8 +2583,8 @@ function refusalFor(
     // The editor is told what to do; the holder's host and process stay in the log.
     return NextlyError.serviceUnavailable({
       publicMessage:
-        "A migration is running on this database, so this change was not saved. " +
-        "Save it again once the migration ends.",
+        "A migration or another schema change is running on this database, so this change was " +
+        "not saved. Save it again once that ends.",
       logMessage: `${options.command} refused: ${describeHolder(holder)}`,
       logContext,
     });

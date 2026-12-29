@@ -9,7 +9,7 @@
  * nothing to publish (live, with no pending draft) is not asked about, as `partStage` puts it in
  * no stage. A member coming down, and a document no workflow is attached to, is never held,
  * unless its collection's or Single's own Schema Builder row names a workflow the judgement in force
- * has not judged under its slug (`unjudgedBuilderWorkflow`): the publish gate refuses every part of
+ * has not judged the row by (`unjudgedBuilderWorkflow`): the publish gate refuses every part of
  * such a document, so the member is held whole, its finding naming that workflow (`workflow`).
  *
  * What it reads, for a batch: each scope's review states, stored statuses and pending drafts once
@@ -405,7 +405,7 @@ async function heldForApproval(
   const held = new Map<string, HeldDocument>();
   for (const entry of await attachedScopes(documents)) {
     const { scope, documents: inScope } = entry;
-    // Not judged under its slug: the gate refuses every part of each document, so each is held.
+    // Its row not judged: the gate refuses every part of each document, so each is held.
     if (entry.registered === null) {
       for (const document of inScope) {
         held.set(document.id, {

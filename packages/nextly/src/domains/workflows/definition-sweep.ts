@@ -54,11 +54,13 @@ import {
 } from "./review-state-events";
 import {
   adoptUnstampedReviewStates,
-  deleteDocumentReviewStates,
+  deleteReviewStateAsRead,
+  documentHasReviewState,
   readEntityReviewStates,
   readReviewStatesOutside,
   restampReviewStates,
   updateReviewState,
+  type FollowTransaction,
   type ReviewDocument,
   type ReviewState,
 } from "./review-state-repository";
@@ -110,24 +112,32 @@ function scopesOf(registered: RegisteredWorkflow) {
 }
 
 /**
- * Removes one detached document's review state on `tx`, releases what workflows pinned for it,
- * and records it. A collection or Single removed from code keeps its pins: freeing one is refused
- * there, and its teardown removes them with it.
+ * Removes on `tx` the review states of one detached document that `found` lists, each as it was
+ * read, and records those that went. Where the document has none left, what workflows pinned for it
+ * is released. One written or removed since it was listed stays as it is, with nothing recorded. A
+ * collection or Single removed from code keeps its pins: freeing one is refused there, and its
+ * teardown removes them with it.
  */
 async function detachDocument(
   tx: TransactionContext,
-  states: readonly ReviewState[]
+  found: readonly ReviewState[]
 ): Promise<void> {
-  const document = documentOf(states[0]);
+  const document = documentOf(found[0]);
   // The document's lock first, the order a save takes it in before it writes review state.
   await lockDocument(tx, document);
-  await deleteDocumentReviewStates(tx, document);
+  const states: ReviewState[] = [];
+  for (const state of found) {
+    if (await deleteReviewStateAsRead(tx, state)) states.push(state);
+  }
+  if (states.length === 0) return;
   const removedFromCode = await entityRemovedFromCode(
     document.scopeKind,
     document.scopeSlug,
     { executor: tx.getDrizzle() }
   );
-  if (!removedFromCode) await workflowPins.releaseAll(tx, document);
+  if (!removedFromCode && !(await documentHasReviewState(tx, document))) {
+    await workflowPins.releaseAll(tx, document);
+  }
   // Each part's review state goes, so each leaves its stage for none: an outbox event per part.
   for (const state of states) {
     await recordStageChanged(tx, {
@@ -178,10 +188,10 @@ async function detachOutside(
 
 /** Removes, in one transaction, every review state no registered workflow covers any more. */
 async function removeDetachedReviewStates(
-  adapter: DrizzleAdapter,
+  inTransaction: FollowTransaction,
   workflows: readonly RegisteredWorkflow[]
 ): Promise<void> {
-  await adapter.transaction(tx => detachOutside(tx, workflows));
+  await inTransaction(tx => detachOutside(tx, workflows));
 }
 
 /**
@@ -222,10 +232,10 @@ async function followSwitched(
  * approval would stand under a workflow that never gave it.
  */
 async function removeSwitchedReviewStates(
-  adapter: DrizzleAdapter,
+  inTransaction: FollowTransaction,
   workflows: readonly RegisteredWorkflow[]
 ): Promise<void> {
-  await adapter.transaction(async tx => {
+  await inTransaction(async tx => {
     for (const registered of workflows) {
       for (const scope of scopesOf(registered)) {
         await followSwitched(tx, registered, scope);
@@ -288,7 +298,8 @@ function hashAfterMove(
 
 /**
  * Moves one part as `move` says, on `tx`, with its outbox event. Answers whether it held an
- * approval it lost.
+ * approval it lost, or null where it was written since it was read, or is gone: nothing is moved or
+ * recorded then.
  */
 async function movePart(
   tx: TransactionContext,
@@ -296,10 +307,10 @@ async function movePart(
   move: DeployMove,
   state: ReviewState,
   beforeRenames: string
-): Promise<boolean> {
+): Promise<boolean | null> {
   const to = move.targets.get(state.stage) ?? state.stage;
   const { workflow } = registered;
-  await updateReviewState(
+  const written = await updateReviewState(
     tx,
     state,
     state.revision,
@@ -308,8 +319,10 @@ async function movePart(
       definitionHash: hashAfterMove(registered, move, state, beforeRenames),
       ...(move.withdraws ? { approval: null, enteredAt: new Date() } : {}),
     },
-    workflow.slug
+    workflow.slug,
+    state.stage
   );
+  if (!written) return null;
   // A removed stage read as the first stage, so its part enters review as though from there.
   if (move.withdraws && entersReview(workflow, workflow.firstStage, to)) {
     await pinEnteredReview(tx, documentOf(state), state.part);
@@ -328,7 +341,7 @@ async function movePart(
   return withdrawn;
 }
 
-/** Moves one document's parts as `move` says, on `tx`, and records one event per stage left. */
+/** Moves one document's parts as `move` says, on `tx`, and records one event per stage any left. */
 async function moveDocument(
   tx: TransactionContext,
   registered: RegisteredWorkflow,
@@ -339,13 +352,15 @@ async function moveDocument(
   const document = documentOf(states[0]);
   await lockDocument(tx, document);
   for (const from of [...new Set(states.map(state => state.stage))].sort()) {
-    const group = states.filter(state => state.stage === from);
+    const group: ReviewState[] = [];
     let withdrawn = false;
-    for (const state of group) {
-      if (await movePart(tx, registered, move, state, beforeRenames)) {
-        withdrawn = true;
-      }
+    for (const state of states.filter(each => each.stage === from)) {
+      const moved = await movePart(tx, registered, move, state, beforeRenames);
+      if (moved === null) continue;
+      group.push(state);
+      withdrawn ||= moved;
     }
+    if (group.length === 0) continue;
     await recordContentEvent(tx, {
       subject: {
         kind: document.scopeKind,
@@ -442,11 +457,12 @@ async function reviewStatesFollowable(
  * Brings the review state recorded under an earlier configuration into line with the workflows
  * this boot registered, as the module describes: detached states removed, renamed and mapped
  * stages followed. Run at boot, after the migrations and before approvals given under an earlier
- * definition are judged.
+ * definition are judged. Each transaction is made by `inTransaction`.
  */
 export async function followWorkflowDefinitions(
   adapter: DrizzleAdapter,
-  workflows: Iterable<RegisteredWorkflow>
+  workflows: Iterable<RegisteredWorkflow>,
+  inTransaction: FollowTransaction
 ): Promise<void> {
   const followable = await reviewStatesFollowable(
     adapter.getDrizzle(),
@@ -455,10 +471,10 @@ export async function followWorkflowDefinitions(
   if (!followable) return;
   ensureReviewStateEventKinds();
   const registered = [...workflows];
-  await removeDetachedReviewStates(adapter, registered);
-  await removeSwitchedReviewStates(adapter, registered);
+  await removeDetachedReviewStates(inTransaction, registered);
+  await removeSwitchedReviewStates(inTransaction, registered);
   for (const each of registered) {
-    await adapter.transaction(tx => followWorkflow(tx, each));
+    await inTransaction(tx => followWorkflow(tx, each));
   }
 }
 
@@ -479,15 +495,21 @@ export async function followWorkflowDefinitions(
  * The workflows are those of `judgement`, the one in force, and nothing is followed where it could
  * not read a Builder registry, as a start then holds its own follow back: the states stay as kept,
  * for the next start or `nextly migrate` to follow. So are those of a Builder collection or Single
- * the judgement has not judged under the slug it has now (`unjudgedBuilderWorkflow`).
+ * the judgement has not judged as its registry row stands (`unjudgedBuilderWorkflow`).
  */
 export async function followWorkflowsForDocuments(
   tx: TransactionContext,
   adapter: WriteEventDeps["adapter"],
   documents: readonly ReviewDocument[],
+  // With what a Builder entity may name, which the question asked of an entity the judgement
+  // records as fallen back reads (`unjudgedBuilderWorkflow`).
   judgement: Pick<
     WorkflowJudgement,
-    "registered" | "builderRowsUnread" | "fallbacks"
+    | "registered"
+    | "builderRowsUnread"
+    | "fallbacks"
+    | "candidates"
+    | "fieldsReadings"
   > = currentWorkflowJudgement()
 ): Promise<void> {
   if (documents.length === 0) return;
@@ -511,12 +533,15 @@ export async function followWorkflowsForDocuments(
 /**
  * The sweep's steps for one document, on `tx`, under `judgement`: see
  * {@link followWorkflowsForDocuments}. Nothing where the judgement attaches no workflow to its
- * collection or Single and has not judged it under the slug it has now.
+ * collection or Single and has not judged it as its registry row stands.
  */
 async function followDocument(
   tx: TransactionContext,
   adapter: WriteEventDeps["adapter"],
-  judgement: Pick<WorkflowJudgement, "registered" | "fallbacks">,
+  judgement: Pick<
+    WorkflowJudgement,
+    "registered" | "fallbacks" | "candidates" | "fieldsReadings"
+  >,
   document: ReviewDocument
 ): Promise<void> {
   const registered = [...judgement.registered.values()];
@@ -532,7 +557,7 @@ async function followDocument(
         candidate.scopeSlug === scope.scopeSlug
     )
   );
-  // Held back where the judgement has not judged the entity under the slug it has now
+  // Held back where the judgement has not judged the entity as its registry row stands
   // (`unjudgedBuilderWorkflow`, the question the publish gate asks too): its attaching nothing is
   // then no answer, and following would remove the entity's review states as a detached
   // workflow's. Asked on `tx`, so the entity's row is read as the restore wrote it.

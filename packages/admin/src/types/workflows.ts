@@ -300,6 +300,8 @@ export interface WorkflowFallback {
   /** The slug its definition names. */
   workflow: string;
   reason: "missing" | "cannot-attach";
+  /** On a `cannot-attach` one, the rule that refuses it, as the server names it. */
+  rule?: "drafts" | "fields" | "attachment";
   why: string;
 }
 

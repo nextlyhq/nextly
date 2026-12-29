@@ -798,6 +798,17 @@ export async function withBuilderWriterScope<T>(
 }
 
 /**
+ * Whether a Schema Builder change (`withBuilderWriterScope`, which every
+ * `withSchemaChangeExcluded` runs its work in) is running in this flow, rather
+ * than a command or nothing: such a change judges the review workflows itself
+ * once it is whole, so a registry row it writes leaves that to it
+ * (`workflowsFollowRowWrite`).
+ */
+export function inSchemaBuilderChange(): boolean {
+  return scope.getStore()?.whenHeld === "refuse";
+}
+
+/**
  * Run `work`, which writes migration files into `migrationsDir`, holding that
  * folder: under the hold the running writer already has, or one taken here.
  * Inside a Builder change the hold is kept to the end of that change; with no

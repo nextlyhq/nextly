@@ -13,6 +13,7 @@ import {
   createReviewState,
   deleteDocumentReviewStates,
   deleteEntityReviewStates,
+  deleteReviewStateAsRead,
   readDocumentReviewStates,
   readReviewState,
   type ReviewPart,
@@ -48,6 +49,42 @@ describe.each(getConfiguredTestDialects())(
 
     afterEach(async () => {
       await handle?.destroy();
+    });
+
+    it("removes a state as it was read, and none written since", async () => {
+      const start = (workflow: string | null) =>
+        createReviewState(
+          db,
+          SHARED,
+          { stage: "inReview", enteredAt: AT, definitionHash: "h1" },
+          workflow
+        );
+      const read = await start("review");
+
+      // Moved on since, under the same workflow.
+      await updateReviewState(db, SHARED, 1, { assignee: null }, "review");
+      expect(await deleteReviewStateAsRead(db, read)).toBe(false);
+      expect(await deleteReviewStateAsRead(db, { ...read, revision: 2 })).toBe(
+        true
+      );
+
+      // Begun again since, at the same revision: under another workflow, and for one that recorded
+      // none.
+      await start("signoff");
+      expect(await deleteReviewStateAsRead(db, read)).toBe(false);
+      expect(
+        await deleteReviewStateAsRead(db, { ...read, workflow: null })
+      ).toBe(false);
+      expect(await readReviewState(db, SHARED)).toMatchObject({
+        workflow: "signoff",
+        revision: 1,
+      });
+      await db.delete("nextly_review_states", {
+        and: [{ column: "entryId", op: "=", value: DOC.entryId }],
+      });
+      const unstamped = await start(null);
+      expect(await deleteReviewStateAsRead(db, unstamped)).toBe(true);
+      expect(await readReviewState(db, SHARED)).toBeNull();
     });
 
     it("keeps one row per part, the shared part included, and reads each back", async () => {

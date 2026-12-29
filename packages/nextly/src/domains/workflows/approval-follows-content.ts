@@ -65,6 +65,7 @@ import {
   readDocumentReviewStates,
   readReviewState,
   updateReviewState,
+  type FollowTransaction,
   type ReviewApproval,
   type ReviewDocument,
   type ReviewPart,
@@ -661,10 +662,12 @@ async function reviewStatesTableExists(
  * the person accountable it had, and a `workflow-approval-withdrawn-by-definition` event records
  * it as the system's act. A workflow that keeps approvals keeps them as they are. Nothing is read
  * on a database the review states table is not on yet (before its migrations), which holds none.
+ * Each transaction is made by `inTransaction`.
  */
 export async function withdrawApprovalsUnderEarlierDefinitions(
   adapter: DrizzleAdapter,
-  workflows: Iterable<RegisteredWorkflow>
+  workflows: Iterable<RegisteredWorkflow>,
+  inTransaction: FollowTransaction
 ): Promise<void> {
   const withdrawing = [...workflows].filter(
     registered => !registered.workflow.keepApprovals
@@ -673,11 +676,11 @@ export async function withdrawApprovalsUnderEarlierDefinitions(
   if (!(await reviewStatesTableExists(adapter))) return;
   for (const registered of withdrawing) {
     // Read on a transaction of its own: the review states surface is a transaction's.
-    const found = await adapter.transaction(tx =>
+    const found = await inTransaction(tx =>
       approvalsUnderEarlierDefinitions(tx, registered)
     );
     for (const stale of found) {
-      await adapter.transaction(tx =>
+      await inTransaction(tx =>
         withdrawUnderDefinition(tx, adapter, registered, stale)
       );
     }

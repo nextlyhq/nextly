@@ -439,6 +439,53 @@ function reachedOnlyThroughVirtualFields(
 }
 
 /**
+ * What the draft split's field rules read of an entity's own fields, and its localized flag:
+ * whether a password field is reachable there (`hasPasswordField`), the field groups those fields
+ * name, by whether a stored field reaches each or only a virtual one does
+ * (`componentsReached`, without following any group's own fields), each as a sorted slug list, and
+ * whether the entity is localized. Two entities with the same reading are judged alike by those
+ * rules against the same field groups: the reading a workflow fallback refused by them records
+ * (`WorkflowJudgement.fieldsReadings`), and what a row is compared with.
+ */
+export interface DraftSplitFieldsReading {
+  passwordReachable: boolean;
+  storedFieldGroups: readonly string[];
+  virtualFieldGroups: readonly string[];
+  localized: boolean;
+}
+
+/** The reading of `fields` and `localized` the draft split's field rules make. */
+export function draftSplitFieldsReading(
+  fields: readonly unknown[],
+  localized: boolean
+): DraftSplitFieldsReading {
+  const reached = componentsReached(fields, null);
+  return {
+    passwordReachable: hasPasswordField(
+      fields.filter(isFieldRecord) as Parameters<typeof hasPasswordField>[0]
+    ),
+    storedFieldGroups: [...reached.stored].sort(),
+    virtualFieldGroups: [...reached.virtual].sort(),
+    localized,
+  };
+}
+
+/** Whether two readings are the same reading (`draftSplitFieldsReading`). */
+export function sameDraftSplitFieldsReading(
+  a: DraftSplitFieldsReading,
+  b: DraftSplitFieldsReading
+): boolean {
+  const sameList = (x: readonly string[], y: readonly string[]) =>
+    x.length === y.length && x.every((slug, i) => slug === y[i]);
+  return (
+    a.passwordReachable === b.passwordReachable &&
+    a.localized === b.localized &&
+    sameList(a.storedFieldGroups, b.storedFieldGroups) &&
+    sameList(a.virtualFieldGroups, b.virtualFieldGroups)
+  );
+}
+
+/**
  * The components `fields` reach at any depth (inside groups and repeaters,
  * and inside the components `componentSchemas` describes), by whether a
  * stored field reaches each or only a virtual one does.

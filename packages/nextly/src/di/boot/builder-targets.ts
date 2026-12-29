@@ -615,19 +615,25 @@ async function materializeBuilderCollections(
   args: MaterializeBuilderArgs,
   runtimeTable: MaterializeKindArgs["makeRuntime"]
 ): Promise<void> {
-  const { DynamicCollectionRegistryService } = await import(
-    "../../domains/dynamic-collections/services/dynamic-collection-registry-service"
-  );
+  const [{ DynamicCollectionRegistryService }, { judgedByRun }] =
+    await Promise.all([
+      import(
+        "../../domains/dynamic-collections/services/dynamic-collection-registry-service"
+      ),
+      import("../../domains/dynamic-collections/services/judged-by-run"),
+    ]);
   const reg = new DynamicCollectionRegistryService(args.adapter, args.logger);
   await materializeBuilderKind(ctx, {
     builtBy: "collection",
     kind: "collection",
     changed: args.changed.collections,
     loaded: args.builderEntities.collections,
+    // This start judged the workflows with these fields before it writes them (`beforeWrites`).
     persist: (slug, fields) =>
-      reg.updateCollectionMetadata(slug, {
-        fields: fields as unknown as FieldDefinition[],
-      }),
+      reg.updateCollectionMetadata(
+        slug,
+        judgedByRun({ fields: fields as unknown as FieldDefinition[] })
+      ),
     makeRuntime: runtimeTable,
   });
 }
@@ -638,16 +644,18 @@ async function materializeBuilderSingles(
   args: MaterializeBuilderArgs,
   runtimeTable: MaterializeKindArgs["makeRuntime"]
 ): Promise<void> {
-  const { SingleRegistryService } = await import(
-    "../../domains/singles/services/single-registry-service"
-  );
+  const [{ SingleRegistryService }, { judgedByRun }] = await Promise.all([
+    import("../../domains/singles/services/single-registry-service"),
+    import("../../domains/dynamic-collections/services/judged-by-run"),
+  ]);
   const reg = new SingleRegistryService(args.adapter, args.logger);
   await materializeBuilderKind(ctx, {
     builtBy: "collection",
     kind: "single",
     changed: args.changed.singles,
     loaded: args.builderEntities.singles,
-    persist: (slug, fields) => reg.updateSingle(slug, { fields: fields }),
+    // This start judged the workflows with these fields before it writes them (`beforeWrites`).
+    persist: (slug, fields) => reg.updateSingle(slug, judgedByRun({ fields })),
     makeRuntime: runtimeTable,
   });
 }

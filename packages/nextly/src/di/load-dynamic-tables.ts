@@ -672,9 +672,11 @@ async function registryTableMissing(
 
 /**
  * A stored history setting as a registry read returns it: a JSON string on SQLite and from a raw
- * read, an object elsewhere; null when there is none or it cannot be read.
+ * read, an object elsewhere; null when there is none or it cannot be read. Exported for the
+ * question asked of one Builder row (`unjudgedBuilderWorkflow`) and the row writes that follow it
+ * (`workflowsFollowRowWrite`), so each reads the setting as a judgement does.
  */
-function storedVersions(
+export function storedVersions(
   value: unknown
 ): { drafts?: { enabled?: boolean } } | null {
   let parsed: unknown = value;
@@ -738,12 +740,19 @@ export function workflowSidesOf<
           (row.source === undefined || row.source === "ui") &&
           !codeOwns.has(row.slug)
       )
-      .map(row =>
-        builderWorkflowTarget({
+      .map(row => {
+        // The fields judged: those `fieldsOf` gives (a start's, plugin fields merged in, which
+        // only a development start then writes), else as stored. Where they differ, the stored
+        // ones go with them, so a fallback the `fields` rule records reads both.
+        const judged = fields?.(row.slug);
+        return builderWorkflowTarget({
           ...row,
-          fields: fields?.(row.slug) ?? row.fields,
-        })
-      );
+          fields: judged ?? row.fields,
+          ...(judged === undefined || judged === row.fields
+            ? {}
+            : { storedFields: row.fields }),
+        });
+      });
   return {
     config: code,
     builder: {
