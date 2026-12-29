@@ -104,6 +104,11 @@ export function buildServer(options: EndpointOptions): McpServer {
   const server = new McpServer(
     { name: SERVER_NAME, version: options.version },
     {
+      // The endpoint keeps nothing between requests and tells no client that
+      // its tools changed, so it does not offer to: a client that asks for
+      // such a notice is answered at once instead of being held on an open
+      // stream. The library would offer it for every server with tools.
+      capabilities: { tools: { listChanged: false } },
       // Each stated here rather than left to the library's defaults, which a
       // library release could change under an unchanged door: the revisions
       // served, the most a call's arguments may hold, and that discovery and
