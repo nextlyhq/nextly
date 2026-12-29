@@ -770,6 +770,44 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       });
     });
 
+    describe("where a read hook adds entries to a page", () => {
+      /** A list without end, each page of which holds `entries` of the rows it was asked for. */
+      const endless = (entries: (rows: number) => number) =>
+        answering(vi(), (_read, rows) => ({
+          items: Array.from({ length: entries(rows) }, (_, at) => ({
+            id: String(at),
+          })),
+          meta: { total: 1_000_000, hasNext: true },
+        }));
+
+      it("ends a run of all at 1,000 entries, the last page read again with the rows there is room for", async () => {
+        const { reads, reader } = endless(rows => rows + 1);
+        const all = await list(reader, { collection: THINNED, all: true });
+        expect(all.items).toHaveLength(1_000);
+        expect(reads.slice(-2)).toEqual([
+          [900, 100],
+          [900, 90],
+        ]);
+        // The next run starts after the rows that were answered, not after 1,000.
+        expect(cursorRead(all.meta.next ?? "")).toMatchObject({ o: 990 });
+      });
+
+      it("leaves a row to the next run where its entries don't fit", async () => {
+        const { reads, reader } = endless(rows => rows * 3);
+        const all = await list(reader, { collection: THINNED, all: true });
+        expect(all.items).toHaveLength(999);
+        expect(reads.at(-1)).toEqual([333, 1]);
+        expect(cursorRead(all.meta.next ?? "")).toMatchObject({ o: 333 });
+      });
+
+      it("answers one row whole, whatever a hook adds to it, so a run always gets on", async () => {
+        const { reader } = endless(rows => rows * 1_500);
+        const all = await list(reader, { collection: THINNED, all: true });
+        expect(all.items).toHaveLength(1_500);
+        expect(cursorRead(all.meta.next ?? "")).toMatchObject({ o: 1 });
+      });
+    });
+
     it("refuses a cursor used with another list, and a page over 100", async () => {
       const { meta } = await list(vi(), { collection: MANY, limit: 5 });
       for (const other of [
@@ -964,12 +1002,12 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
    */
   function answering(
     reader: Reader,
-    answer: (read: number) => { items: object[]; meta: object }
+    answer: (read: number, rows: number) => { items: object[]; meta: object }
   ) {
     const reads: [unknown, unknown][] = [];
     const find = ({ offset, limit }: { offset?: number; limit?: number }) => {
       reads.push([offset, limit]);
-      return Promise.resolve(answer(reads.length));
+      return Promise.resolve(answer(reads.length, limit ?? 0));
     };
     const site = { forAccess: () => ({ nextly: { find } as never }) };
     return { reads, reader: { ...reader, site } };
