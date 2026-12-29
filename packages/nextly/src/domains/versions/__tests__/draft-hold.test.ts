@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from "vitest";
 
+import { text } from "../../../config";
 import {
   _resetPerLanguageStorage,
   setPerLanguageStorage,
 } from "../../i18n/per-language-storage";
-import { text } from "../../../config";
 import {
   comparedSharedFields,
+  fieldsSent,
   inFieldShape,
   mayChangeShared,
   resolveDraftHold,
@@ -238,6 +239,24 @@ describe("inFieldShape", () => {
 });
 
 // A shared change that would wait, on a document that can keep no pending change for it.
+describe("fieldsSent", () => {
+  const fields = [text({ name: "siteTitle" }), text({ name: "other" })];
+  const sent = (values: object, components = {}) => [
+    ...fieldsSent(fields, { values: { ...values }, components }),
+  ];
+
+  it("names no field of a save that holds none, a bare publish among them", () => {
+    expect(sent({})).toEqual([]);
+    expect(sent({ status: "published", updated_at: new Date(0) })).toEqual([]);
+  });
+
+  it("names each field held by its name or its column, and each field group", () => {
+    expect(sent({ siteTitle: "a" })).toEqual(["siteTitle"]);
+    expect(sent({ site_title: null })).toEqual(["siteTitle"]);
+    expect(sent({ other: "b" }, { link: {} })).toEqual(["other", "link"]);
+  });
+});
+
 describe("resolveDraftHold refusing a shared change that cannot wait", () => {
   const localized = (): DraftHoldInput => ({
     ...base(),

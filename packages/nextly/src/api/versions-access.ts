@@ -50,6 +50,7 @@ import {
 import type { VersionDiff } from "../domains/versions/diff";
 import { hydrateDiffReferences } from "../domains/versions/diff-references";
 import { HistoryDividers } from "../domains/versions/history-dividers";
+import { withLinksById } from "../domains/versions/links-by-id";
 import { readPartIsLive } from "../domains/versions/part-liveness";
 import { hasLifecycle } from "../domains/versions/recorded-status";
 import { hydrateSnapshotReferences } from "../domains/versions/snapshot-references";
@@ -651,7 +652,7 @@ export async function currentRedactionSchema(
  * language.
  */
 export async function redactSnapshotForUser(
-  version: { snapshot: unknown; locale: string | null },
+  version: { snapshot: unknown; locale: string | null; isAutosave?: boolean },
   scopeKind: VersionScopeKind,
   slug: string,
   user: UserContext,
@@ -682,6 +683,8 @@ export async function redactSnapshotForUser(
   const current = schema ?? (await currentRedactionSchema(scopeKind, slug));
   const { fields, componentFields } = current;
   await stripVersionPasswords(entry, current);
+  // A recovery point is its author's own, and the editor tells it by its being given back as sent.
+  if (version.isAutosave !== true) keepLinksById(entry, current);
 
   const before = structuredClone(entry);
   withholdUnplaced(entry);
@@ -765,6 +768,19 @@ export async function stripVersionPasswords(
     componentFields,
     undefined,
     everyPassword
+  );
+}
+
+/** Names each link of a stored snapshot by its id, in place. */
+export function keepLinksById(
+  snapshot: object,
+  { fields, componentFields }: RedactionSchema
+): void {
+  Object.assign(
+    snapshot,
+    withLinksById(snapshot as Record<string, unknown>, fields, slug =>
+      componentFields.get(slug)
+    )
   );
 }
 

@@ -527,6 +527,7 @@ import {
 } from "../../versions/draft-components";
 import {
   comparedSharedFields,
+  fieldsSent,
   inFieldShape,
   mayChangeShared,
   namedFieldShapes,
@@ -586,6 +587,7 @@ import {
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { sharedConflictAnswered } from "../../versions/left-over-refusal";
 import { leftOverText } from "../../versions/left-over-text";
+import { withLinksById } from "../../versions/links-by-id";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
   combinedDraft,
@@ -8900,19 +8902,31 @@ export class CollectionMutationService extends BaseService {
         tx
       )
     );
-    const intended = mergeComponentPatches(
-      against.base,
-      Object.fromEntries(
-        Object.entries(sent).filter(([name]) => touched.has(name))
-      ),
-      args.fields as unknown as FieldConfig[],
+    const fieldConfigs = args.fields as unknown as FieldConfig[];
+    const componentSchemas =
       args.componentSchemas !== undefined
         ? args.componentSchemas
-        : await resolveComponentSchemas(
-            args.fields as unknown as FieldConfig[],
-            tx.getDrizzle()
-          )
+        : await resolveComponentSchemas(fieldConfigs, tx.getDrizzle());
+    // Each link by its id, on both sides, but as sent in a field the save sends.
+    const asSent = fieldsSent(fields, args.save);
+    const linksById = (document: Record<string, unknown>) =>
+      withLinksById(
+        document,
+        fieldConfigs,
+        slug => componentSchemas?.get(slug)?.fields,
+        asSent
+      );
+    const intended = linksById(
+      mergeComponentPatches(
+        against.base,
+        Object.fromEntries(
+          Object.entries(sent).filter(([name]) => touched.has(name))
+        ),
+        fieldConfigs,
+        componentSchemas
+      )
     );
+    const live = linksById(comparison.live);
     const companion = await this.fileManager.loadCompanionSchema(
       args.collectionName,
       tx.getDrizzle()
@@ -8925,7 +8939,7 @@ export class CollectionMutationService extends BaseService {
           args.collection
         ).filter(name => against.judged.has(name)),
         intended,
-        comparison.live,
+        live,
         comparison.views
       ),
       // Each container's shape read with the components it places, as the write splits it.
@@ -8935,7 +8949,7 @@ export class CollectionMutationService extends BaseService {
           tx.getDrizzle()
         ),
         intended,
-        comparison.live,
+        live,
         against.judged
       ),
     ];
@@ -15263,6 +15277,8 @@ export class CollectionMutationService extends BaseService {
       user: UserContext | undefined;
       authenticatedScope?: AuthenticatedScope;
       grants: () => Promise<CallerGrants>;
+      /** The fields whose links are compared as sent (`fieldsSent`). */
+      linksAsSent?: ReadonlySet<string>;
     }
   ): Promise<void> {
     const keys = await partKeysOf(args.fields, { executor: tx.getDrizzle() });
@@ -15320,6 +15336,7 @@ export class CollectionMutationService extends BaseService {
                 user: args.user,
                 authenticatedScope: args.authenticatedScope,
                 grants: args.grants,
+                linksAsSent: args.linksAsSent,
               }
             )
         );
@@ -15361,12 +15378,14 @@ export class CollectionMutationService extends BaseService {
       user: UserContext | undefined;
       authenticatedScope?: AuthenticatedScope;
       grants: () => Promise<CallerGrants>;
+      /** The fields whose links are compared as sent (`fieldsSent`). */
+      linksAsSent?: ReadonlySet<string>;
     }
   ): Promise<ValidationIssue[]> {
     const draftInput = buildRestorePayload(
       args.snapshot,
       shared.fields as unknown as FieldConfig[],
-      args.restoreCtx
+      { ...args.restoreCtx, linksAsSent: args.linksAsSent }
     ).payload;
     const written = this.promotedDocumentOf(shared, draftInput);
     // The fields the change and the write around it set, as the promotion builds them: nothing
@@ -15390,6 +15409,7 @@ export class CollectionMutationService extends BaseService {
         before: after,
         live: unchanged,
         callerSupplied: {},
+        linksAsSent: args.linksAsSent,
         collectionName: args.collectionName,
         storedId: args.entryId,
         user: args.user,
@@ -15464,6 +15484,7 @@ export class CollectionMutationService extends BaseService {
       storedId: args.storedId,
       fields: args.fields,
       change,
+      linksAsSent: fieldsSent(this.sharedJudgedFields(args.fields), args.save),
       locales: others,
       documents: await this.languageDocumentsOnTx(tx, {
         row: live,
@@ -18263,17 +18284,28 @@ export class CollectionMutationService extends BaseService {
     locale: string | null;
     /** The field groups' schemas the promotion resolved, by slug. */
     componentSchemas: ComponentSchemas | null | undefined;
+    /** The fields whose links are compared as sent (`fieldsSent`). */
+    linksAsSent?: ReadonlySet<string>;
   }): Promise<Record<string, unknown>> {
     // Every document judged with its declared decimals in the one form a comparison sees for each
     // number (`comparableDecimalsIn`), so a decimal held as text on one side and as a number, or
     // spelled otherwise, on another is no change.
     const decimals = (document: Record<string, unknown>) =>
       comparableDecimalsIn(document, args.fields);
+    // Each link by its id, on both sides, but as sent in a field a save sent.
+    const linksById = (document: Record<string, unknown>) =>
+      withLinksById(
+        document,
+        args.fields as unknown as FieldConfig[],
+        slug => args.componentSchemas?.get(slug)?.fields,
+        args.linksAsSent
+      );
+    const live = linksById(args.live);
     return resolvePromotedDocument({
-      before: decimals(args.before),
-      live: decimals(args.live),
-      callerSupplied: decimals(args.callerSupplied),
-      pending: args.pending === undefined ? undefined : decimals(args.pending),
+      before: decimals(linksById(args.before)),
+      live: decimals(live),
+      callerSupplied: decimals(linksById(args.callerSupplied)),
+      pending: args.pending && decimals(linksById(args.pending)),
       // The entry's own rules, then every field group's on the instances the
       // document holds: a pending change can carry a field-group edit too, and
       // a denied one is refused or kept at its live value like any other.
@@ -18289,7 +18321,7 @@ export class CollectionMutationService extends BaseService {
           grants: args.grants,
           id: args.storedId,
           // A value refused here keeps its live one.
-          entry: args.live,
+          entry: live,
         });
         await applyFieldGroupWriteAccessToDocument({
           document,
@@ -18298,7 +18330,7 @@ export class CollectionMutationService extends BaseService {
             get: slug => args.componentSchemas?.get(slug)?.fields,
           },
           access: { ...this.fieldGroupAccess(args), grants: args.grants },
-          live: args.live,
+          live,
         });
       },
       // What the schema declares, its field groups' schemas included, so a
@@ -18888,21 +18920,36 @@ export class CollectionMutationService extends BaseService {
     };
   }
 
+  /** A document at a draft's shape, each link it holds by its id. */
+  private linksById(
+    document: Record<string, unknown>,
+    ctx: WorkingDraftWriteContext
+  ): Record<string, unknown> {
+    return withLinksById(
+      document,
+      ctx.fields as unknown as FieldConfig[],
+      slug => ctx.splitComponentSchemas?.get(slug)?.fields
+    );
+  }
+
   /** The live document a held save leaves in place, at a draft's shape. */
   private async liveDocumentOf(
     tx: TransactionContext,
     ctx: WorkingDraftWriteContext
   ): Promise<Record<string, unknown>> {
-    return assembleDocument(
-      await this.snapshotPartsFor(
-        {
-          parentRow: ctx.liveParentRow,
-          components: ctx.snapshotComponents ?? {},
-          manyToMany: ctx.snapshotM2M ?? {},
-        },
-        ctx.fields,
-        tx
-      )
+    return this.linksById(
+      assembleDocument(
+        await this.snapshotPartsFor(
+          {
+            parentRow: ctx.liveParentRow,
+            components: ctx.snapshotComponents ?? {},
+            manyToMany: ctx.snapshotM2M ?? {},
+          },
+          ctx.fields,
+          tx
+        )
+      ),
+      ctx
     );
   }
 
@@ -19012,7 +19059,7 @@ export class CollectionMutationService extends BaseService {
     const replaces = existingDraft
       ? draftBase
       : await this.liveDocumentOf(tx, ctx);
-    return { draftDocument, replaces };
+    return { draftDocument: this.linksById(draftDocument, ctx), replaces };
   }
 
   /**
@@ -19326,8 +19373,20 @@ export class CollectionMutationService extends BaseService {
     // (`comparableDecimalsIn`): what the save sent, what live holds and what the pending change
     // holds. A value one side holds as text (an earlier release's, an import's) or spells otherwise
     // is then the same value, never a change.
+    // Each link by its id on every side as well.
     const fields = ctx.fields as unknown as FieldConfig[];
     const kept = ctx.keptAtStored;
+    const linksByIdAt = (path: string, value: unknown): unknown => {
+      const names = path.split(".");
+      const document = names.reduceRight<unknown>(
+        (held, name) => ({ [name]: held }),
+        value
+      );
+      return names.reduce<unknown>(
+        (held, name) => (held as Record<string, unknown>)[name],
+        this.linksById(document as Record<string, unknown>, ctx)
+      );
+    };
     keepPendingWhereDenied({
       slug: ctx.params.collectionName,
       document: draftDocument,
@@ -19337,11 +19396,11 @@ export class CollectionMutationService extends BaseService {
       ),
       kept: {
         ...kept,
-        sent: comparableDecimalsIn(kept.sent, fields),
+        sent: comparableDecimalsIn(this.linksById(kept.sent, ctx), fields),
         values: new Map(
           [...kept.values].map(([path, value]) => [
             path,
-            comparableDecimalsAt(fields, path, value),
+            comparableDecimalsAt(fields, path, linksByIdAt(path, value)),
           ])
         ),
       },
@@ -19394,7 +19453,7 @@ export class CollectionMutationService extends BaseService {
     // Which part each key belongs to, read once for the document the drafts
     // describe and for how this save is split back into them.
     const keys = await partKeysOf(fields, { executor: tx.getDrizzle() });
-    const existingDraft = parts
+    const storedDraft = parts
       ? holdsPendingChange(parts)
         ? await (async () => {
             const live = await this.liveDocumentOf(tx, ctx);
@@ -19402,6 +19461,9 @@ export class CollectionMutationService extends BaseService {
           })()
         : undefined
       : await draftRepo.findWorkingDraft(draftRef, draftLocale);
+    const existingDraft = storedDraft && {
+      snapshot: this.linksById(snapshotRecord(storedDraft.snapshot), ctx),
+    };
     // The row ids the change this save is kept beside holds judge the save's own, before anything
     // is written: see `heldRowIdsJudge`.
     const heldIds = this.heldRowIdsJudge(tx, ctx, existingDraft);
@@ -19496,7 +19558,7 @@ export class CollectionMutationService extends BaseService {
     // it the same way so the comparison is like-for-like.
     if (existingDraft) {
       priorWorkingDraftDocument = this.shapeDraftForResponse(
-        existingDraft.snapshot as Record<string, unknown>,
+        existingDraft.snapshot,
         responseDeclaredFields,
         splitComponentSchemas ?? null,
         collectionHasStatus,
@@ -19562,6 +19624,7 @@ export class CollectionMutationService extends BaseService {
       sourceVersionNo: params.sourceVersionNo ?? null,
       // Recorded per field on the save's version, where still true of it.
       ...(params.restoredFrom ? { restoredFrom: params.restoredFrom } : {}),
+      linksById: document => this.linksById(document, ctx),
       // The parts this save held values in: its language's, the shared
       // part's, or the one part of a document without languages.
       changedParts: partsWritten({

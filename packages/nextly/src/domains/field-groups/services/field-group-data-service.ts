@@ -261,6 +261,13 @@ export class FieldGroupDataService {
     );
   }
 
+  /** See `FieldGroupQueryService.followInstanceRelations`. */
+  followInstanceRelations(
+    ...args: Parameters<FieldGroupQueryService["followInstanceRelations"]>
+  ): Promise<Record<string, unknown>> {
+    return this.queryService.followInstanceRelations(...args);
+  }
+
   populateComponentDataMany(
     params: PopulateComponentDataManyParams
   ): Promise<Record<string, unknown>[]> {

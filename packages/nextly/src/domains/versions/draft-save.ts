@@ -32,6 +32,7 @@ import { readFieldGroupType } from "../field-groups/storage/field-group-type-key
 
 import { NO_PART, type ChangedParts } from "./changed-parts";
 import type { VersionsDbApi } from "./db-api";
+import type { LinksById } from "./links-by-id";
 import { draftSlotParts } from "./part-drafts";
 import { resolveComponentSchemas } from "./restore-version";
 import { sourcesHeld, type FieldSources } from "./restored-from";
@@ -65,6 +66,8 @@ export interface DraftSaveInput {
   sourceVersionNo?: number | null;
   /** The fields named as restored, and their versions; see `restored-from`. */
   restoredFrom?: FieldSources;
+  /** Names each link of a stored version by its id, as `snapshot` names its own. */
+  linksById?: LinksById;
   /**
    * The parts this save wrote, which its version records: the language it
    * held values in and whether it held shared ones (`partsWritten`), or the
@@ -163,7 +166,13 @@ export async function storeDraftSave(
 
   const recorded = withoutStatus(input.snapshot);
   const fieldSources = input.restoredFrom
-    ? await sourcesHeld(tx, input.ref, input.restoredFrom, recorded)
+    ? await sourcesHeld(
+        tx,
+        input.ref,
+        input.restoredFrom,
+        recorded,
+        input.linksById
+      )
     : undefined;
   const { versionNo } = await capture.capture(tx, {
     ref: input.ref,
