@@ -124,6 +124,17 @@ export const GENERAL_CODES = defineCodes({
           next: "Check an entry's ID with `nextly content list --collection <slug>`, and give `--status all` to read drafts too.",
         }),
       },
+      {
+        // A read of a workflow or a review state that has nothing to hand this person: what it
+        // names isn't there, or they may not read it, in the same words.
+        code: "NOT_FOUND",
+        reason: "review-state-not-found",
+        describe: error => ({
+          what: error.publicMessage,
+          why: "A collection, Single or entry that isn't there and one you may not read are answered alike.",
+          next: "Check the name, and an entry's ID with `nextly content list --collection <slug> --status all`, then run the command again.",
+        }),
+      },
     ],
   },
   IN_TRASH_WITH_OTHERS: {

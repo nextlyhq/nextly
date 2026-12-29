@@ -287,6 +287,7 @@ describe("the word lists", () => {
       "move",
       "abandon",
       "stranded",
+      "waiting",
       "audit",
       "reindex",
       "orphans",

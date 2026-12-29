@@ -73,13 +73,16 @@ The server serves the tools of the [MCP plugin](/docs/plugins/mcp)'s curated lis
 
 Only operations marked for agents are served: commands meant for the person at the terminal, such as `nextly plugins add`, are not tools, and neither is a repair or anything else that runs without checking what the person may do. An operation marked for agents that the curated list does not name is passed over.
 
-Three tools read your content. They only read, and they are experimental.
+Three tools read your content, and three where it stands in review. All of them only read, and all are experimental.
 
-| Tool                  | What it does                                                         | Runs                      |
-| --------------------- | -------------------------------------------------------------------- | ------------------------- |
-| `find_entries`        | Finds the entries of one collection, newest first, a page at a time. | `nextly content list`     |
-| `get_entry`           | Gets one entry by its ID, or a Single by its slug.                   | `nextly content get`      |
-| `describe_collection` | Says which fields a collection or a Single has, and what each takes. | `nextly content describe` |
+| Tool                      | What it does                                                                        | Runs                       |
+| ------------------------- | ----------------------------------------------------------------------------------- | -------------------------- |
+| `find_entries`            | Finds the entries of one collection, newest first, a page at a time.                | `nextly content list`      |
+| `get_entry`               | Gets one entry by its ID, or a Single by its slug.                                  | `nextly content get`       |
+| `describe_collection`     | Says which fields a collection or a Single has, and what each takes.                | `nextly content describe`  |
+| `get_workflow`            | Shows the review workflow of a collection or Single: its stages and steps.          | `nextly workflows get`     |
+| `get_review_state`        | Shows where an entry or Single stands in review, and the steps the person may take. | `nextly workflows status`  |
+| `list_waiting_for_review` | Lists what waits for the person in review, oldest first, a page at a time.          | `nextly workflows waiting` |
 
 ### `find_entries`
 
@@ -112,6 +115,14 @@ Both give rich text as Markdown and links to other entries as their IDs.
 - **Size:** a very large schema is shortened, with help texts and long lists of choices going first. `shortened` says what was left out, and asking for one field shows it.
 
 The same in a terminal is [`nextly posts describe`](/docs/cli/content#content-describe), or `nextly posts describe seo` for one field.
+
+### The review tools
+
+- **`get_workflow`:** `{ "collection": "posts" }` or `{ "single": "homepage" }`. `workflow` is `null` where none is attached.
+- **`list_waiting_for_review`:** `limit` and `after`, as above. Each item's `document` is `{ "collection", "id" }` or `{ "single" }`.
+- **`get_review_state`:** `{ "document": … }`, as the list names it. Each part, a language or `null` for the part every language shares, comes with its stage, who it waits for, its last move and each step out of its stage. A language the person may not read is left out.
+
+None of them takes a step: a person submits, approves and publishes. A workflow, document or collection that doesn't exist and one the person may not read are answered alike. The [MCP plugin](/docs/plugins/mcp)'s endpoint has tools of the same names with the same inputs, except that they take no `format` and the list pages with `page`.
 
 ### What the tools can see
 

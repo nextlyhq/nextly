@@ -1481,6 +1481,8 @@ export const nextly = {
   workflows: {
     reviewState: async args =>
       (await requireNextlyOnceStarted()).workflows.reviewState(args),
+    definitionOf: async args =>
+      (await requireNextlyOnceStarted()).workflows.definitionOf(args),
     takeStep: async args =>
       (await requireNextlyOnceStarted()).workflows.takeStep(args),
     assign: async args =>

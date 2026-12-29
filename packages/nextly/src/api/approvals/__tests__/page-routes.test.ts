@@ -164,8 +164,24 @@ const publishNamed = writeOperation({
   },
 });
 
+/** A read of review state, judged by the service as whoever asks. */
+const reviewRead = readOperation({
+  id: "workflows.peek",
+  command: ["workflows", "peek"],
+  permission: {
+    kind: "review-state",
+    reason: "The workflow service decides what the caller may see.",
+  },
+});
+
 /** Core's operations of the kinds the approver tests below hold a request to. */
-const KIND_OPERATIONS = [keyRequest, upkeep, projectWork, publishNamed];
+const KIND_OPERATIONS = [
+  keyRequest,
+  upkeep,
+  projectWork,
+  publishNamed,
+  reviewRead,
+];
 
 /** A store no test reaches: every read and write is answered by a spy. */
 function unreachable(): Promise<never> {
@@ -458,6 +474,7 @@ describe("an approval of a run that asks more than the approver holds", () => {
       ownData.id,
       [],
     ],
+    ["a read of review state, by the person it acts for", reviewRead.id, []],
   ] satisfies [string, string, string[]][])(
     "reaches the decision for %s (control)",
     async (_case, operation, held) => {

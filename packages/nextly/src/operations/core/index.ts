@@ -21,6 +21,7 @@ import { PLUGINS_OPERATIONS } from "./plugins";
 import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
 import { UPGRADE_OPERATIONS } from "./upgrade";
+import { WORKFLOWS_OPERATIONS } from "./workflows";
 
 export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...DISCOVER_OPERATIONS,
@@ -32,4 +33,5 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...PLUGINS_OPERATIONS,
   ...UPGRADE_OPERATIONS,
   ...CONTENT_OPERATIONS,
+  ...WORKFLOWS_OPERATIONS,
 ];

@@ -253,6 +253,10 @@ const READS = [
   "users",
   "whoami",
   "workflow:stranded",
+  "workflows",
+  "workflows get",
+  "workflows status",
+  "workflows waiting",
 ];
 
 describe("--dry-run and --apply by what a command does", () => {

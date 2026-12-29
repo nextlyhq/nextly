@@ -6,6 +6,8 @@
  * @module operations/core/content/text
  * @experimental
  */
+import { printable } from "../../../cli/render/printable";
+
 import type {
   ContentItem,
   DescribedOutputField,
@@ -14,22 +16,6 @@ import type {
 
 /** The columns a list prints, those its entries carry, unless `--fields` names others. */
 const LIST_COLUMNS = ["id", "title", "slug", "status", "createdAt"] as const;
-
-/**
- * The marks that turn the direction of the text after them (embeddings, overrides and isolates),
- * with which a value can be shown as another than it is. The marks ordinary Arabic and Hebrew text
- * uses, U+200E, U+200F and U+061C, turn no other text and are none of them.
- */
-const TURNS_DIRECTION = /[\u202a-\u202e\u2066-\u2069]/gu;
-
-/**
- * `value` with each control character (an escape sequence, a newline, DEL or a C1 control) as a
- * space, since one would act on the terminal or split a line, and without the marks that turn the
- * direction of text.
- */
-function printable(value: string): string {
-  return value.replace(/\p{Cc}/gu, " ").replace(TURNS_DIRECTION, "");
-}
 
 /** A value's own text: nothing for one that is absent, and JSON for an object or a list. */
 function valueText(value: unknown): string {
