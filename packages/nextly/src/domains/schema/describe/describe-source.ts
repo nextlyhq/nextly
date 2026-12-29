@@ -287,49 +287,96 @@ function namesNothingKept(
 /** The texts of a definition the caller may be told: those that name nothing kept from them. */
 type Tellable = (text: string) => boolean;
 
-/** Which collections and Singles the caller may read, of those the site has. */
-async function readableSlugs(
-  slugs: Iterable<string>,
-  caller: FieldsCaller | undefined
-): Promise<ReadonlySet<string>> {
-  if (caller !== undefined) {
-    const { entities } = await readableContent({
-      user: { id: caller.user.id },
-      ...(caller.authenticatedScope === undefined
-        ? {}
-        : { authenticatedScope: caller.authenticatedScope }),
-    });
-    return new Set(entities.map(entity => entity.slug));
+/** The collections and Singles `fields` link to, at any depth. */
+function linkedFrom(fields: readonly unknown[]): string[] {
+  const found: string[] = [];
+  for (const { relationTo } of declaredBeneath(fields)) {
+    for (const slug of [relationTo].flat()) {
+      if (typeof slug === "string" && slug !== "") found.push(slug);
+    }
   }
-  const open = new Set<string>();
-  for (const slug of slugs) if (await readsAny(slug, undefined)) open.add(slug);
-  return open;
+  return found;
 }
 
-/** What judges the words of a description for one caller. */
+/** The names of collections and Singles, by whether the caller may read them. */
+interface SourceNames {
+  readonly open: ReadonlySet<string>;
+  readonly kept: readonly string[];
+}
+
+/**
+ * Every collection and Single a text of `top` could name, sorted by whether the
+ * caller may read it; undefined where the site can't say which it has.
+ *
+ * Not the registry's alone. One whose table could not be made, or that waits
+ * for a migration, stands in the configuration and may be in no registry, and
+ * a link may name one that is in neither; its name is as much kept from the
+ * caller as any other. Those are judged as a link's target is.
+ */
+async function sourceNames(
+  top: Level,
+  caller: FieldsCaller | undefined
+): Promise<SourceNames | undefined> {
+  const { kinds, degraded } = await registeredContentSnapshot();
+  if (degraded) return undefined;
+  const { collections = [], singles = [] } = getService("config");
+  const readable =
+    caller === undefined ? new Set<string>() : await readableRegistered(caller);
+  const open = new Set<string>();
+  const kept: string[] = [];
+  for (const slug of new Set([
+    ...kinds.keys(),
+    ...[...collections, ...singles].map(entity => entity.slug),
+    ...linkedFrom(top.fields),
+  ])) {
+    const mayRead =
+      caller !== undefined && kinds.has(slug)
+        ? readable.has(slug)
+        : await readsAny(slug, caller);
+    if (mayRead) open.add(slug);
+    else kept.push(slug);
+  }
+  return { open, kept };
+}
+
+/** Which of the registered collections and Singles `caller` may read, asked of all at once. */
+async function readableRegistered(
+  caller: FieldsCaller
+): Promise<ReadonlySet<string>> {
+  const { entities } = await readableContent({
+    user: { id: caller.user.id },
+    ...(caller.authenticatedScope === undefined
+      ? {}
+      : { authenticatedScope: caller.authenticatedScope }),
+  });
+  return new Set(entities.map(entity => entity.slug));
+}
+
+/**
+ * What judges the words of a description for one caller. Where the site can't
+ * say which collections and Singles it has, no text can be held to name none
+ * of them, so none is told.
+ */
 async function tellableTo(
   top: Level,
   readable: FieldReadable,
   caller: FieldsCaller | undefined
 ): Promise<Tellable> {
+  const sources = await sourceNames(top, caller);
+  if (sources === undefined) return () => false;
   const mine = await everyReadable(top, readable);
   const readableDefinitions = new Set(mine.map(each => each.stored));
-  const kept: string[] = [];
+  const kept: string[] = sources.kept.flatMap(name => spellingsOf({ name }));
   for (const field of declaredBeneath(top.fields)) {
     if (!readableDefinitions.has(field)) kept.push(...spellingsOf(field));
   }
-  const { kinds } = await registeredContentSnapshot();
-  const known = new Set(
-    mine.flatMap(each => spellingsOf(each.stored as { name?: unknown }))
-  );
-  const open = await readableSlugs(kinds.keys(), caller);
-  for (const slug of kinds.keys()) {
-    if (open.has(slug)) known.add(slug);
-    else kept.push(...spellingsOf({ name: slug }));
-  }
+  const known = [
+    ...mine.flatMap(each => spellingsOf(each.stored as { name?: unknown })),
+    ...sources.open,
+  ];
   return namesNothingKept(
     kept.filter(name => !name.startsWith("#")),
-    new Set([...known].map(name => name.toLowerCase()))
+    new Set(known.map(name => name.toLowerCase()))
   );
 }
 
