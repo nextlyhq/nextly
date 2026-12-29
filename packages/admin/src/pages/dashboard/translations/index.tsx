@@ -67,7 +67,7 @@ export default function TranslationsPage(): JSX.Element {
         />
         <PageHeader
           title="Translations"
-          description="Every missing and out-of-date field in one language, worked through in one run."
+          description="Every missing and out-of-date text in one language, worked through in one run."
         />
         <TranslationQueue
           localeParam={localeParam}

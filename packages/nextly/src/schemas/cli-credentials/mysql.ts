@@ -59,6 +59,11 @@ export const nextlyCliCredentialsMysql = mysqlTable(
     redirectUri: text("redirect_uri"),
     codeChallenge: varchar("code_challenge", { length: 64 }),
     scope: varchar("scope", { length: 1024 }),
+    // Read by the pass's id and never compared, so an ordinary text.
+    ceiling: text("ceiling"),
+    // Bytes, as the connection id and the audience are: a plugin's name is
+    // compared exactly, so one differing only in case is another plugin.
+    issuedBy: varbinary("issued_by", { length: 255 }),
   },
   t => [
     index("ncc_user_id_idx").on(t.userId),

@@ -394,7 +394,7 @@ describe("a Single asked inside a key's request, without the key's scope", () =>
 
   it("judges the key in force, not the person who made it", async () => {
     const { result, deviations } = await recordingDeviations(() =>
-      runWithCallerScope(keyHolding(["update"]), read)
+      runWithCallerScope(keyHolding(["update"]), read, "owner")
     );
     expect(result.allowed).toBe(false);
     expect(deviations).toEqual([]);
@@ -402,9 +402,9 @@ describe("a Single asked inside a key's request, without the key's scope", () =>
 
   it("allows the key in force where it holds the grant, and the maker outside a key's request", async () => {
     // The controls: the refusal above is the key's own.
-    expect((await runWithCallerScope(keyHolding(["read"]), read)).allowed).toBe(
-      true
-    );
+    expect(
+      (await runWithCallerScope(keyHolding(["read"]), read, "owner")).allowed
+    ).toBe(true);
     expect((await read()).allowed).toBe(true);
   });
 });

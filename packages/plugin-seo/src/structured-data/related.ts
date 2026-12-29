@@ -79,13 +79,15 @@ async function linkedFields(
     .filter(read => itemsOf(read.value).some(item => item != null));
   if (held.length === 0) return [];
   const declared = await declaredFields(ctx, input);
-  return held.flatMap(({ field: path, value }) => {
-    const relation =
-      path === undefined ? undefined : relationAt(declared, path);
-    return path !== undefined && relation?.type === "relationship"
-      ? [{ path, value, target: relation.target }]
-      : [];
-  });
+  const fields: LinkedField[] = [];
+  for (const { field: path, value } of held) {
+    if (path === undefined) continue;
+    const relation = await relationAt(declared, path);
+    if (relation?.type === "relationship") {
+      fields.push({ path, value, target: relation.target });
+    }
+  }
+  return fields;
 }
 
 /** `input` with the items of each linked field as `become` answers them. */

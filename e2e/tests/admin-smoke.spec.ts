@@ -57,9 +57,13 @@ test("the seeded roles are present and readable", async ({ page }) => {
   // against this database, not that the constant lists four names.
   await gotoAdmin(page, "/security/roles");
 
+  // Each found by the page's own search: the list is in pages, and the roles
+  // other specs make on the same site can fill the first one.
+  const search = page.getByPlaceholder("Search roles by name");
   // By exact text inside the table body: the cell also carries a "System"
   // badge and a subtitle, so its accessible name is not the role's name.
   for (const role of ["Admin", "Editor", "Author", "Viewer"]) {
+    await search.fill(role);
     await expect(
       page.locator("tbody").getByText(role, { exact: true }).first()
     ).toBeVisible();

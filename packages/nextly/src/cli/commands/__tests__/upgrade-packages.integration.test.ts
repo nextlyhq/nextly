@@ -497,9 +497,10 @@ describe.skipIf(OTHER_LEG)(
               declared: NEXT_NEWEST_INSIDE,
               installed: NEXT_NEWEST_INSIDE,
             });
-            expect(run.stdout).toContain(
-              `next: ${NEXT_BELOW} → ${NEXT_NEWEST_INSIDE} (supported: ${NEXT_RANGE})`
-            );
+            // The result names the move; what is said on the way, beside it, why.
+            const moved = `next: ${NEXT_BELOW} → ${NEXT_NEWEST_INSIDE}`;
+            expect(run.stdout).toContain(moved);
+            expect(run.stderr).toContain(`${moved} (supported: ${NEXT_RANGE})`);
           },
           TIMEOUT
         );

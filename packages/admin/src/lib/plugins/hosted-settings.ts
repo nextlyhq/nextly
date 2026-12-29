@@ -11,6 +11,7 @@
  * @module lib/plugins/hosted-settings
  */
 import {
+  CORE_PAGES_IN_SHARED_GROUPS,
   CORE_SETTINGS_SEGMENTS,
   pluginSettingsPageAddress,
 } from "nextly/config";
@@ -90,7 +91,8 @@ export interface CoreSettingsGroup {
  * - A group is declared by the first plugin naming its id; a later plugin's
  *   pages join it under that heading. Where `coreGroups` has the id, core's
  *   heading is used, and core decides the group's place.
- * - A group under an address core's own pages use is left out, with its pages.
+ * - A group under an address core's own pages use is left out, with its pages,
+ *   and so is a page at the address of core's own page in a shared group.
  * - A page is hosted only in a group its own plugin declares, as start-up
  *   requires; one that is not, or that reached the admin malformed, is left
  *   out rather than drawn somewhere it did not ask to be.
@@ -184,19 +186,24 @@ function declareGroups(
   return own;
 }
 
-/** A page as hosted in `group`, or `undefined` for a path the router can't open. */
+/**
+ * A page as hosted in `group`, or `undefined` for a path the router can't
+ * open or an address one of core's own pages has.
+ */
 function hostedPage(
   plugin: string,
   page: PluginSettingsPageMeta,
   group: HostedSettingsGroup
 ): HostedSettingsPage | undefined {
   if (!SEGMENT.test(page.path)) return undefined;
+  const href = pluginSettingsPageAddress(page.group, page.path);
+  if (CORE_PAGES_IN_SHARED_GROUPS.includes(href)) return undefined;
   return {
     plugin,
     group: page.group,
     groupLabel: group.label,
     label: page.label,
-    href: pluginSettingsPageAddress(page.group, page.path),
+    href,
     component: page.component,
     ...(page.icon === undefined ? {} : { icon: page.icon }),
     order: page.order ?? DEFAULT_ORDER,

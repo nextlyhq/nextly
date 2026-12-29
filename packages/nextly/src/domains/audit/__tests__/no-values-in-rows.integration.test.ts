@@ -996,7 +996,9 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
   },
   "operation-runs": driveOperationRuns,
   // The AI access setting turned from Off to Drafts and back by the admin,
-  // through its route: each row keeps the two levels and no value.
+  // through its route: each row keeps the two levels and no value. Then who
+  // may connect AI apps moved to a role named by the marked value: its row
+  // keeps the role's id and never its name.
   "ai-access": async i => {
     for (const change of [
       { from: "off", to: "drafts" },
@@ -1007,6 +1009,21 @@ const SETTINGS_DRIVERS: Record<SettingsActivityNamespace, Driver> = {
         200
       );
     }
+    const { items } = await i.t.nextly.permissions.find({ limit: 1 });
+    const made = await i.t.nextly.roles.create({
+      data: {
+        name: `${VALUE} connects`,
+        slug: "connects-ai-apps",
+        permissionIds: items.map(permission => String(permission.id)),
+      },
+    });
+    await expectStatus(
+      await adminCall(i, "PATCH", ["ai-access", "who-may-connect"], {
+        version: null,
+        to: { who: "chosen", roleIds: [String(made.item.id)] },
+      }),
+      200
+    );
   },
   // An owner turning a plugin's email off and on again, through its route:
   // each row keeps the plugin, the event and the choice, never a value.

@@ -134,21 +134,51 @@ export interface DialectVersionInfo {
   serverVersion?: string;
 }
 
-// What: the variants that reject `SELECT ... FOR SHARE` as a syntax error.
-// Why: MariaDB spells the shared lock `LOCK IN SHARE MODE` only, and TiDB
-// refuses both spellings unless its no-op functions are switched on. MySQL
-// 8, Aurora MySQL and Vitess/PlanetScale accept `FOR SHARE`.
-const VARIANTS_WITHOUT_FOR_SHARE: ReadonlySet<DialectVariant> = new Set([
-  "mariadb",
-  "tidb",
-]);
+/**
+ * How a MySQL-dialect server is asked for a shared row lock, or for the lock
+ * that stands in for one.
+ *
+ * @experimental
+ */
+export type SharedLockClause =
+  | "FOR SHARE"
+  | "LOCK IN SHARE MODE"
+  | "FOR UPDATE";
+
+// What: the variants that reject `SELECT ... FOR SHARE` as a syntax error,
+// each with what it is asked instead.
+// Why: MariaDB spells the shared lock `LOCK IN SHARE MODE` only: the same
+// InnoDB lock, which other readers share. TiDB refuses both spellings unless
+// its no-op functions are switched on, so it takes the exclusive lock, which
+// holds all a shared one does and makes other readers of the rows wait too.
+// MySQL 8, Aurora MySQL and Vitess/PlanetScale accept `FOR SHARE`.
+const WITHOUT_FOR_SHARE: ReadonlyMap<DialectVariant, SharedLockClause> =
+  new Map([
+    ["mariadb", "LOCK IN SHARE MODE"],
+    ["tidb", "FOR UPDATE"],
+  ]);
+
+/**
+ * How a MySQL-dialect server is asked for a shared row lock, by its variant:
+ * null for MySQL itself.
+ *
+ * @experimental
+ */
+export function sharedLockClause(
+  variant: DialectVariant | null
+): SharedLockClause {
+  return (
+    (variant === null ? undefined : WITHOUT_FOR_SHARE.get(variant)) ??
+    "FOR SHARE"
+  );
+}
 
 /**
  * Whether a MySQL-dialect server accepts `SELECT ... FOR SHARE`: true for
  * MySQL itself and the variants that do, false for MariaDB and TiDB.
  */
 export function acceptsForShare(variant: DialectVariant | null): boolean {
-  return variant === null || !VARIANTS_WITHOUT_FOR_SHARE.has(variant);
+  return sharedLockClause(variant) === "FOR SHARE";
 }
 
 const POSTGRES_REGEX = /^PostgreSQL (\d+)\.(\d+)/;

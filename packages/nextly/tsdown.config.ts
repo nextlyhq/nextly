@@ -293,6 +293,11 @@ const clientEntries = [
   // an address before it is made by it, so none of them keeps a copy; it
   // imports nothing.
   "src/slugify.ts",
+  // `nextly/agent-tools`: core's one rule for which operations a door serves
+  // to agents as tools. `nextly mcp`'s server builds a door's tools by it and
+  // `nextly agents setup` writes the coding tools' rules by it, so neither
+  // keeps a copy; it imports nothing.
+  "src/operations/agent-tools.ts",
   // `nextly/zod`: the Zod generated schema files import, so they compile in an
   // app that depends on `nextly` and not on `zod`. Pure, so browser-safe.
   "src/zod.ts",

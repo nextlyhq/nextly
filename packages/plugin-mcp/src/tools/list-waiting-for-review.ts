@@ -10,6 +10,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
+import { LIST_WAITING_TEXT } from "../engine";
+
 import { answered, forCaller, type ToolCaller } from "./answer";
 
 /** The name an agent calls it by. */
@@ -50,8 +52,7 @@ export function registerListWaitingForReview(
     LIST_WAITING_TOOL,
     {
       title: "List what waits for review",
-      description:
-        "The parts of documents waiting for you: assigned to you, in a stage whose step you may take. A page at a time; read each document with `get_review_state` before acting on it.",
+      description: LIST_WAITING_TEXT,
       inputSchema: INPUT,
       outputSchema: OUTPUT,
       annotations: { readOnlyHint: true },

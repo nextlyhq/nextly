@@ -1099,10 +1099,13 @@ describe.each(getConfiguredTestDialects())(
 
         await reindexMediaUsage({
           adapter: t.adapter,
+          heldLanguages: async () => [],
           collections: {
             slugs: async () => ["replaceposts"],
-            rebuild: slug =>
-              t.getService("collectionService").rebuildMediaUsage(slug),
+            rebuild: (slug, heldLanguages) =>
+              t
+                .getService("collectionService")
+                .rebuildMediaUsage(slug, heldLanguages),
           },
           singles: { slugs: async () => [], rebuild: async () => false },
           meta,
@@ -1138,10 +1141,13 @@ describe.each(getConfiguredTestDialects())(
 
       await reindexMediaUsage({
         adapter: t.adapter,
+        heldLanguages: async () => [],
         collections: {
           slugs: async () => ["replaceposts"],
-          rebuild: slug =>
-            t.getService("collectionService").rebuildMediaUsage(slug),
+          rebuild: (slug, heldLanguages) =>
+            t
+              .getService("collectionService")
+              .rebuildMediaUsage(slug, heldLanguages),
         },
         singles: { slugs: async () => [], rebuild: async () => false },
         meta: t.getService("metaService"),
