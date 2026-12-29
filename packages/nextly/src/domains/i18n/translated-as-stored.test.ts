@@ -20,7 +20,7 @@ const FIELDS = [
   { name: "title", type: "text" },
   { name: "code", type: "text", localized: false },
   { name: "rank", type: "number" },
-  // Laid out on the shared row: the translations table holds none of its fields.
+  // Layout only: its fields are the row's own, and the translations table holds its text's.
   {
     type: "group",
     label: "Display",
@@ -52,16 +52,16 @@ describe("translatedAsStored", () => {
   it("names the fields the translations table holds, less a relation kept in a junction", () => {
     const stored = translatedAsStored(translationColumnsOf(FIELDS), FIELDS);
 
-    expect([...stored.names].sort()).toEqual(["banner", "title"]);
+    expect([...stored.names].sort()).toEqual(["banner", "subtitle", "title"]);
     // A container keeping translations inside holds shared structure too: never translated whole.
-    expect([...stored.whole]).toEqual(["title"]);
+    expect([...stored.whole].sort()).toEqual(["subtitle", "title"]);
   });
 
   it("reads a companion's own list the same way, its junction relation left out", () => {
     const stored = translatedAsStored(localizedFieldRefs(FIELDS), FIELDS);
 
-    expect([...stored.names].sort()).toEqual(["banner", "title"]);
-    expect([...stored.whole]).toEqual(["title"]);
+    expect([...stored.names].sort()).toEqual(["banner", "subtitle", "title"]);
+    expect([...stored.whole].sort()).toEqual(["subtitle", "title"]);
   });
 
   it("names none where the document keeps no translations table", () => {

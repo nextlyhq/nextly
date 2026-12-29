@@ -200,23 +200,30 @@ describe("sharedComparison", () => {
     ).toEqual(["panel"]);
   });
 
-  // A sub-field laid out in a group with no name is stored on the instance's shared row, as the
-  // component's translations table holds none of its fields, whatever it declares.
-  it("compares a translated component's text laid out in a group with no name as shared", async () => {
+  // A sub-field laid out in a group with no name is stored as one beside the group is: the
+  // component's translations table holds its text, and its number is the instance's shared row's.
+  it("compares a translated component's fields laid out in a group with no name as stored", async () => {
     const withLaid = new Map(componentFields);
     withLaid.set(
       "laidnote",
       fields(
         { name: "body", type: "text" },
-        { type: "group", fields: [{ name: "caption", type: "text" }] }
+        {
+          type: "group",
+          fields: [
+            { name: "caption", type: "text" },
+            { name: "rank", type: "number" },
+          ],
+        }
       )
     );
-    const note = (body: string, caption: string) => ({
+    const note = (body: string, caption: string, rank: number) => ({
       body,
       caption,
+      rank,
       _componentType: "laidnote",
     });
-    const base = { note: note("b", "c") };
+    const base = { note: note("b", "c", 1) };
     const { shared, views } = await sharedComparison({
       fields: fields({
         name: "note",
@@ -230,10 +237,13 @@ describe("sharedComparison", () => {
     });
 
     expect(
-      differingFields(shared, base, { note: note("otra", "c") }, views)
+      differingFields(shared, base, { note: note("otra", "c", 1) }, views)
     ).toEqual([]);
     expect(
-      differingFields(shared, base, { note: note("b", "c2") }, views)
+      differingFields(shared, base, { note: note("b", "c2", 1) }, views)
+    ).toEqual([]);
+    expect(
+      differingFields(shared, base, { note: note("b", "c", 2) }, views)
     ).toEqual(["note"]);
   });
 

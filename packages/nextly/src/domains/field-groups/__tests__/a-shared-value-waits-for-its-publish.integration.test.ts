@@ -2233,8 +2233,9 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       }
     );
 
-    // Translated or shared as the storage keeps a field, whatever it declares: a text field laid
-    // out in a group with no name is stored on the shared row, a many-to-many relation keeps its
+    // Translated or shared as the storage keeps a field, whatever it declares: a text field marked
+    // shared, laid out in a group with no name, is stored on the shared row as one beside the group
+    // is, a many-to-many relation keeps its
     // links in one junction every language shares even marked translated, and a field group's
     // shared values are every language's. A French save of one never changes it live, and a
     // publish of French alone, through the publish route or a status publish, never puts it live.
@@ -2263,8 +2264,8 @@ describeEachDialect("a shared value waits for its publish", dialect => {
     type LaidOut = (typeof LAID_OUT)[number];
     let laidOutSeeds = 0;
     /**
-     * A document with a translated `headline` and an unflagged text `subtitle` laid out in a group
-     * with no name, published in English with `subtitle` "live", and one who may only save it.
+     * A document with a translated `headline` and a shared text `subtitle` laid out in a group with
+     * no name, published in English with `subtitle` "live", and one who may only save it.
      */
     async function laidOutLiveInEnglish(kind: LaidOut): Promise<{
       path: string;
@@ -2284,7 +2285,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           {
             type: "group",
             label: "Display",
-            fields: [{ name: "subtitle", type: "text" }],
+            fields: [{ name: "subtitle", type: "text", localized: false }],
           },
         ],
       });
@@ -2309,7 +2310,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
     }
 
     it.each(LAID_OUT)(
-      "a French draft save never changes %s's unflagged text laid out in a group with no name",
+      "a French draft save never changes %s's shared text laid out in a group with no name",
       async kind => {
         const { path, onlySaver } = await laidOutLiveInEnglish(kind);
         const live = async () => (await by.read(path, "en")).subtitle;
@@ -2328,7 +2329,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
     );
 
     it.each(LAID_OUT)(
-      "a publish of French alone never puts %s's held text laid out in a group with no name live",
+      "a publish of French alone never puts %s's held shared text laid out in a group with no name live",
       async kind => {
         const { path } = await laidOutLiveInEnglish(kind);
         const live = async () => (await by.read(path, "en")).subtitle;
@@ -2506,7 +2507,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       }
     );
 
-    // All three in one collection: an unflagged text laid out in a group with no name, a field
+    // All three in one collection: a shared text laid out in a group with no name, a field
     // group, and links marked translated.
     it("a French save, and a publish of French alone, never change any of a builder entry's three shared values", async () => {
       await seedBuilderCollection(t.adapter, {
@@ -2523,7 +2524,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           {
             type: "group",
             label: "Display",
-            fields: [{ name: "subtitle", type: "text" }],
+            fields: [{ name: "subtitle", type: "text", localized: false }],
           },
           { name: "hero", type: "component", component: "wait_hero" },
           {

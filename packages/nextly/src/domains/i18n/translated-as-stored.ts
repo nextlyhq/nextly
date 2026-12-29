@@ -5,15 +5,15 @@
  * it.
  *
  * The storage keeps a value per language where its translations table has a column for it: a
- * top-level field `hasTranslationColumn` names, as the table is built (`localizedFieldRefs`). A
- * field laid out in a group with no name is stored on the shared row, whatever it declares, and a
- * many-to-many relation keeps its links in a junction every language shares, even marked
- * translated.
+ * field `hasTranslationColumn` names among the fields a row holds (`fieldsStoredOnRow`), a group
+ * with no name's among them, as the table is built (`localizedFieldRefs`). A many-to-many relation
+ * keeps its links in a junction every language shares, even marked translated.
  *
  * @module domains/i18n/translated-as-stored
  */
 
 import { usesJunctionTable } from "../schema/field-rules";
+import { fieldsStoredOnRow } from "../schema/services/field-column-descriptor";
 
 import { translationColumnOf } from "./shared-structure";
 
@@ -74,7 +74,8 @@ export function translatedAsStored(
 export function translationColumnsOf(
   fields: readonly unknown[]
 ): TranslationColumnRef[] {
-  return fields.flatMap(field => {
+  // Over the fields a row holds, as the table is built from them.
+  return fieldsStoredOnRow(fields).flatMap(field => {
     const column = translationColumnOf(field);
     if (column === null) return [];
     return [
@@ -85,10 +86,13 @@ export function translationColumnsOf(
   });
 }
 
-/** The names of the fields among `fields` whose values a junction keeps. */
+/**
+ * The names of the fields among `fields` whose values a junction keeps, a group with no name's
+ * among them (`fieldsStoredOnRow`).
+ */
 function junctionFieldNames(fields: readonly unknown[]): Set<string> {
   return new Set(
-    fields.flatMap(field => {
+    fieldsStoredOnRow(fields).flatMap(field => {
       const { name } = field as { name?: unknown };
       return typeof name === "string" &&
         usesJunctionTable(field as { type?: unknown; options?: unknown })
