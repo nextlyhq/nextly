@@ -11,6 +11,9 @@ import {
   mayChangeShared,
   resolveDraftHold,
   type DraftHoldInput,
+  type SaveAboutToWrite,
+  savesLive,
+  statusToStore,
   wholeChangeSharedEdits,
 } from "../draft-hold";
 
@@ -306,5 +309,86 @@ describe("resolveDraftHold refusing a shared change that cannot wait", () => {
         namedStatus: "published",
       }).refusesSharedEdit
     ).toBe(false);
+  });
+});
+
+describe("savesLive", () => {
+  const statuses = {
+    mainStatus: "draft",
+    ownStatus: null,
+    locale: null,
+    defaultLocale: "en",
+    perLanguageStatus: false,
+  };
+  /** A save onto the row of a document nobody sees. */
+  const save: SaveAboutToWrite = {
+    hold: false,
+    hasLifecycle: true,
+    before: statuses,
+    writtenStatus: undefined,
+    changesLiveShared: false,
+  };
+  const live = { ...statuses, mainStatus: "published" };
+  const perLanguage = { ...live, perLanguageStatus: true };
+
+  it.each<[string, Partial<SaveAboutToWrite>]>([
+    ["onto a document nobody sees", {}],
+    ["naming a status visitors don't see", { writtenStatus: "draft" }],
+    ["that creates a draft", { before: undefined }],
+    ["held beside what is live", { hold: true, before: live }],
+    [
+      "in a language that isn't live while another is",
+      { before: { ...perLanguage, locale: "de", ownStatus: "draft" } },
+    ],
+    [
+      "that begins a language",
+      { before: { ...perLanguage, locale: "de", ownStatus: null } },
+    ],
+  ])("is no for a save %s", (_, change) => {
+    expect(savesLive({ ...save, ...change })).toBe(false);
+  });
+
+  it.each<[string, Partial<SaveAboutToWrite>]>([
+    ["over what is live", { before: live }],
+    [
+      "over a live language",
+      { before: { ...perLanguage, locale: "de", ownStatus: "published" } },
+    ],
+    ["that takes what is live down", { before: live, writtenStatus: "draft" }],
+    ["that publishes", { writtenStatus: "published" }],
+    [
+      "that creates something live",
+      { before: undefined, writtenStatus: "published" },
+    ],
+    [
+      "that changes a shared value a live language shows",
+      { changesLiveShared: true },
+    ],
+    [
+      "over a draft a due release shows",
+      { before: { ...statuses, mainRevealed: true } },
+    ],
+    ["without Draft/Published", { hasLifecycle: false }],
+    [
+      "without Draft/Published, whatever a field called status holds",
+      { hasLifecycle: false, writtenStatus: "draft" },
+    ],
+  ])("is yes for a save %s", (_, change) => {
+    expect(savesLive({ ...save, ...change })).toBe(true);
+  });
+});
+
+describe("statusToStore", () => {
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ["the status named", { title: "A", status: "draft" }, "draft"],
+    ["none where none is named", { title: "A", status: undefined }, undefined],
+    ["one under another spelling", { Status: "published" }, "published"],
+    [
+      "the public one of two, whichever comes last",
+      { _status: "published", status: "draft" },
+      "published",
+    ],
+  ])("is %s", (_, data, status) => {
+    expect(statusToStore(data)).toBe(status);
   });
 });
