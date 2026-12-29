@@ -24,8 +24,8 @@
  * @module shared/lib/unreadable-field-issues
  */
 import {
+  storedLanguageFor,
   withRuleLanguage,
-  writeLanguagesFor,
   type RuleLanguage,
 } from "../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
@@ -217,13 +217,17 @@ function byDroppedContext(issues: ValidationIssue[]): {
   return { plain, dropped };
 }
 
-/** The read rules of `language`, where an issue was found in another language's stored value. */
+/**
+ * The read rules of `language`, where an issue was found in another
+ * language's stored value: that language as it is stored, an inactive one
+ * included (`storedLanguageFor`).
+ */
 function inLanguage(
   language: string | undefined
 ): Pick<IssueJudgement, "readLanguage"> {
   return language === undefined
     ? {}
-    : { readLanguage: writeLanguagesFor(appLocalization(), language) };
+    : { readLanguage: storedLanguageFor(appLocalization(), language) };
 }
 
 /**

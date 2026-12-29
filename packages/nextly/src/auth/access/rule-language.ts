@@ -139,6 +139,24 @@ export function writeLanguagesFor(
 }
 
 /**
+ * The language a stored value was found in, as the read rules judging what
+ * is told of it are told: that language itself, a configured one as a write
+ * in it is told ({@link writeLanguagesFor}), and one Settings removed and
+ * keeps inactive, with its content, as itself too. Never resolved as a
+ * request names one, which would read an inactive language as the default
+ * and judge its text by the default's rules.
+ */
+export function storedLanguageFor(
+  cfg: SanitizedLocalizationConfig | undefined,
+  stored: string
+): RuleLanguage {
+  if (!cfg) return NO_LANGUAGE;
+  return cfg.locales.some(locale => locale.code === stored)
+    ? writeLanguagesFor(cfg, stored)
+    : { locale: stored, locales: [stored] };
+}
+
+/**
  * {@link writeLanguagesFor}, for a write that keeps the language as the
  * request names it rather than resolving it: an autosave, and discarding a
  * working draft, which deletes the draft stored under that name. A language

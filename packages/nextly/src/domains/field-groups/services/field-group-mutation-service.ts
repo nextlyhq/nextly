@@ -11,7 +11,7 @@ import type {
 } from "@nextlyhq/adapter-drizzle/types";
 
 import {
-  writeLanguagesFor,
+  storedLanguageFor,
   type RuleLanguage,
 } from "../../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
@@ -4920,9 +4920,13 @@ export class FieldGroupMutationService extends BaseService {
     };
   }
 
-  /** The read rules' language for `locale`, as this service's reads ask it. */
+  /**
+   * The read rules' language for `locale`, a language a stored instance's
+   * translation was found in: that language as it is stored, an inactive one
+   * included (`storedLanguageFor`).
+   */
   private languageOf(locale: string): RuleLanguage {
-    return writeLanguagesFor(this.localization, locale);
+    return storedLanguageFor(this.localization, locale);
   }
 
   /**
