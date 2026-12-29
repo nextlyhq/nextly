@@ -34,6 +34,7 @@ import {
   reportUserMenuItemProblems,
   reportUserMenuOverflow,
 } from "../../plugins/header-item";
+import { warnHyphenatedActions } from "../../plugins/permissions/action-hyphen-check";
 import {
   collectCustomPermissions,
   collectUnresolvedPermissionTargets,
@@ -423,6 +424,14 @@ export function logRegisteredPlugins(
   transformedConfig: NextlyServiceConfig,
   logger: Logger
 ): void {
+  // A permission a route can never ask for right is told whoever declares it, the app included.
+  warnHyphenatedActions(
+    collectCustomPermissions(
+      transformedConfig,
+      transformedConfig.plugins ?? []
+    ),
+    logger
+  );
   if (!transformedConfig.plugins || transformedConfig.plugins.length === 0) {
     return;
   }
