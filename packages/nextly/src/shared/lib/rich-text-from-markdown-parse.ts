@@ -80,6 +80,24 @@ export function createMarkdownBudget(): MarkdownBudget {
 
 const count = (value: number): string => value.toLocaleString("en-US");
 
+/** Takes characters off a call's budget, or answers why there are too many. */
+export function spendCharacters(
+  budget: MarkdownBudget,
+  characters: number
+): string | undefined {
+  budget.characters -= characters;
+  return budget.characters < 0
+    ? `The texts sent together have more than ${count(MARKDOWN_LIMITS.callCharacters)} characters. Send some of them in another call.`
+    : undefined;
+}
+
+/** Why a text of this many characters is too long to be read, or nothing. */
+export function tooLong(characters: number): string | undefined {
+  return characters > MARKDOWN_LIMITS.characters
+    ? `The text has ${count(characters)} characters. At most ${count(MARKDOWN_LIMITS.characters)} can be read at once.`
+    : undefined;
+}
+
 // ============================================================
 // Before the parser
 // ============================================================
@@ -100,19 +118,9 @@ function overLimit(
     code: "limit",
     message,
   });
-  if (markdown.length > MARKDOWN_LIMITS.characters) {
-    return refuse(
-      1,
-      `The text has ${count(markdown.length)} characters. At most ${count(MARKDOWN_LIMITS.characters)} can be read at once.`
-    );
-  }
-  budget.characters -= markdown.length;
-  if (budget.characters < 0) {
-    return refuse(
-      1,
-      `The texts sent together have more than ${count(MARKDOWN_LIMITS.callCharacters)} characters. Send some of them in another call.`
-    );
-  }
+  const long =
+    tooLong(markdown.length) ?? spendCharacters(budget, markdown.length);
+  if (long) return refuse(1, long);
   let filled = 0;
   // The columns of the list markers a line may still be inside.
   const markers: number[] = [];
@@ -230,7 +238,17 @@ function boundedSigns(stop: Stop): Extension {
   return { text };
 }
 
-/** The table extension, which counts its cells before it matches them. */
+/** The token between two cells, which the bound on cells counts. */
+export const CELL_TOKEN = "tableCellDivider";
+
+/**
+ * The table extension, which counts its cells before it matches them.
+ *
+ * It wraps the extension's own `resolveAll` and counts a token by its name,
+ * neither of which the package promises to keep.
+ * `rich-text-from-markdown-parser.test.ts` fails when a new version changes
+ * one of them.
+ */
 function boundedCells(table: Extension, stop: Stop): Extension {
   const constructs = Object.values(table.flow ?? {}).flat() as Construct[];
   for (const construct of constructs) {
@@ -239,7 +257,7 @@ function boundedCells(table: Extension, stop: Stop): Extension {
     const bounded: Resolver = (events, context) => {
       let cells = 0;
       for (const [event, token] of events) {
-        if (event !== "enter" || token.type !== "tableCellDivider") continue;
+        if (event !== "enter" || token.type !== CELL_TOKEN) continue;
         cells += 1;
         if (cells > MARKDOWN_LIMITS.cells) {
           stop(
@@ -260,34 +278,24 @@ function boundedCells(table: Extension, stop: Stop): Extension {
 // The parser
 // ============================================================
 
-type MdastExtensions = NonNullable<Options["mdastExtensions"]>;
+type Parse = (markdown: string, stop: Stop) => Root;
 
-/** The parser and GitHub's additions to it, loaded on the first call. */
-async function loadParser() {
-  const [
-    { fromMarkdown },
-    { gfmTable },
-    { gfmStrikethrough },
-    { gfmTaskListItem },
-    { gfmAutolinkLiteral },
-    { gfmTableFromMarkdown },
-    { gfmStrikethroughFromMarkdown },
-    { gfmTaskListItemFromMarkdown },
-    { gfmAutolinkLiteralFromMarkdown },
-  ] = await Promise.all([
-    import("mdast-util-from-markdown"),
-    import("micromark-extension-gfm-table"),
-    import("micromark-extension-gfm-strikethrough"),
-    import("micromark-extension-gfm-task-list-item"),
-    import("micromark-extension-gfm-autolink-literal"),
-    import("mdast-util-gfm-table"),
-    import("mdast-util-gfm-strikethrough"),
-    import("mdast-util-gfm-task-list-item"),
-    import("mdast-util-gfm-autolink-literal"),
-  ]);
-  return (markdown: string, stop: Stop): Root => {
+/** The parser and GitHub's additions to it, from the file that holds them. */
+async function loadParser(): Promise<Parse> {
+  const {
+    fromMarkdown,
+    gfmAutolinkLiteral,
+    gfmAutolinkLiteralFromMarkdown,
+    gfmStrikethrough,
+    gfmStrikethroughFromMarkdown,
+    gfmTable,
+    gfmTableFromMarkdown,
+    gfmTaskListItem,
+    gfmTaskListItemFromMarkdown,
+  } = await import("./rich-text-from-markdown-parser");
+  return (markdown, stop) => {
     const autolinks = gfmAutolinkLiteralFromMarkdown();
-    const mdastExtensions: MdastExtensions = [
+    const mdastExtensions: Options["mdastExtensions"] = [
       gfmTableFromMarkdown(),
       gfmStrikethroughFromMarkdown(),
       gfmTaskListItemFromMarkdown(),
@@ -309,7 +317,19 @@ async function loadParser() {
   };
 }
 
-let parser: ReturnType<typeof loadParser> | undefined;
+let parser: Promise<Parse> | undefined;
+
+/**
+ * The parser, loaded on the first call. A load that fails is forgotten, so the
+ * next text tries again instead of failing for as long as the process runs.
+ */
+function theParser(): Promise<Parse> {
+  parser ??= loadParser().catch((error: unknown) => {
+    parser = undefined;
+    throw error;
+  });
+  return parser;
+}
 
 /** The tree of a text, or the bound it breaks. */
 export async function parseMarkdown(
@@ -318,8 +338,7 @@ export async function parseMarkdown(
 ): Promise<{ tree: Root } | { problem: MarkdownProblem }> {
   const over = overLimit(markdown, budget);
   if (over) return { problem: over };
-  parser ??= loadParser();
-  const parse = await parser;
+  const parse = await theParser();
   let problem: MarkdownProblem | undefined;
   const stop: Stop = (line, code, message) => {
     problem = { line, code, message };

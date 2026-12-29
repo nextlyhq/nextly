@@ -1,19 +1,44 @@
 /**
- * The Markdown parser is loaded when a text is read, and not before: a
- * process that imports the reader and reads nothing does not carry it.
+ * When the Markdown parser is loaded: with the first text that is read, not
+ * before, and again after a load that failed.
  */
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-const loaded = vi.hoisted(() => ({ parser: false }));
+const loads = vi.hoisted(() => ({ tried: 0, failing: false }));
 
-vi.mock("mdast-util-from-markdown", async original => {
-  loaded.parser = true;
+vi.mock("../rich-text-from-markdown-parser", async original => {
+  loads.tried += 1;
+  if (loads.failing) throw new Error("too many open files");
   return original();
 });
 
-it("loads the parser on the first text", async () => {
+beforeEach(() => {
+  vi.resetModules();
+  loads.tried = 0;
+});
+afterEach(() => {
+  loads.failing = false;
+});
+
+it("loads the parser with the first text, and once", async () => {
   const { readRichTextMarkdown } = await import("../rich-text-from-markdown");
-  expect(loaded.parser).toBe(false);
+  expect(loads.tried).toBe(0);
   await readRichTextMarkdown("a");
-  expect(loaded.parser).toBe(true);
+  expect(loads.tried).toBe(1);
+  await readRichTextMarkdown("b");
+  expect(loads.tried).toBe(1);
+});
+
+it("loads nothing for a text that is refused for its size", async () => {
+  const { readRichTextMarkdown } = await import("../rich-text-from-markdown");
+  await readRichTextMarkdown("a".repeat(200_001));
+  expect(loads.tried).toBe(0);
+});
+
+it("tries again after a load that failed", async () => {
+  const { readRichTextMarkdown } = await import("../rich-text-from-markdown");
+  loads.failing = true;
+  await expect(readRichTextMarkdown("a")).rejects.toThrow();
+  loads.failing = false;
+  await expect(readRichTextMarkdown("a")).resolves.toMatchObject({ ok: true });
 });

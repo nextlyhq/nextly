@@ -5,6 +5,11 @@ import { fileURLToPath } from "node:url";
 
 import { defineConfig, type Rolldown } from "tsdown";
 
+import {
+  NOTICES_FILE,
+  thirdPartyNotices,
+} from "../../scripts/third-party-notices.mjs";
+
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // Inject the package version so `getCoreVersion()` (plugins/core-version.ts)
@@ -35,6 +40,29 @@ const dropUnboundBuiltinImports: Rolldown.Plugin = {
         file.code = file.code.replace(/^import "node:[\w/]+";\n/gm, "");
       }
     }
+  },
+};
+
+/**
+ * The bundled packages' licences, in `dist/THIRD-PARTY-NOTICES`.
+ *
+ * A package of `devDependencies` that the source imports is bundled, so its
+ * code ships and its licence has to: the Markdown parser's are the first
+ * (`src/shared/lib/rich-text-from-markdown-parser.ts`). Written from the
+ * modules the build really bundled, so no list has to be kept.
+ * `scripts/check-bundled-packages.mjs` reads the packed package.
+ */
+const writeThirdPartyNotices: Rolldown.Plugin = {
+  name: "nextly:third-party-notices",
+  generateBundle(_options, bundle) {
+    const moduleIds = Object.values(bundle).flatMap(output =>
+      output.type === "chunk" ? output.moduleIds : []
+    );
+    this.emitFile({
+      type: "asset",
+      fileName: NOTICES_FILE,
+      source: thirdPartyNotices(moduleIds, "nextly"),
+    });
   },
 };
 
@@ -133,6 +161,10 @@ const serverEntries = [
   // Measured on `@nextlyhq/storage-vercel-blob`: 240K over 6 files became 1.3M
   // over 16 the moment the barrel import landed, and every install pays it.
   "src/storage/fetch-stored-bytes.ts",
+  // Markdown as stored rich text, for nextly's own server code. Built as an
+  // entry so that it is in the package, and left out of the `exports` map, so
+  // nothing outside the package can import it.
+  "src/shared/lib/rich-text-from-markdown.ts",
 ];
 
 // Client-safe entry points that should NOT have Node.js shims
@@ -339,7 +371,7 @@ export default defineConfig({
   // delete the declarations the other producer writes into the same folder,
   // on every rebuild under `dev`'s watch.
   clean: false,
-  plugins: [dropUnboundBuiltinImports],
+  plugins: [dropUnboundBuiltinImports, writeThirdPartyNotices],
   // No shims — output is native ESM (.mjs). A `require` shim throws "Dynamic
   // require of X is not supported" for Node builtins (events, net, etc.) when
   // loaded by Turbopack on Vercel. Code that needs __dirname already has ESM
