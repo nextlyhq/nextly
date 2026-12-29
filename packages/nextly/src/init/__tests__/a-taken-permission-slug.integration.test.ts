@@ -8,7 +8,8 @@
  * Whichever is kept out, everything else is set: the preset roles, the Public
  * role's reads and the roles the configuration declares. A role that names the
  * shared slug waits, and the Public role is not given the permission that has
- * it. What was kept out is named: as an error where the other one is left from
+ * it; one kept in step with a preset role is left whole as it is until then,
+ * its other permissions included, and a line says so. What was kept out is named: as an error where the other one is left from
  * before, which a run can do nothing about, and as the run's failure where
  * both are declared.
  */
@@ -62,6 +63,25 @@ const roles = definePlugin({
     ],
   },
 });
+
+/** A plugin's role kept in step with Viewer, naming `named` besides. */
+const keptRole = (named: string[]) =>
+  definePlugin({
+    name: "@test/clash-kept",
+    version: "1.0.0",
+    nextly: ">=0.0.1",
+    contributes: {
+      roles: [
+        {
+          slug: "kept",
+          name: "Kept",
+          level: 5,
+          basedOn: "viewer",
+          permissionSlugs: named,
+        },
+      ],
+    },
+  });
 
 const config = {
   collections: [readByAnyone("internal-documents"), readByAnyone("notices")],
@@ -121,16 +141,22 @@ describeEachDialect("a permission whose slug another one has", dialect => {
       .sort();
   }
 
-  /** What was logged as an error, and the logger to hand on. */
-  function listening(): { errors: string[]; logger: Logger } {
+  /** What was logged as an error and as a warning, and the logger to hand on. */
+  function listening(): {
+    errors: string[];
+    warnings: string[];
+    logger: Logger;
+  } {
     const errors: string[] = [];
+    const warnings: string[] = [];
     const quiet = () => undefined;
     return {
       errors,
+      warnings,
       logger: {
         debug: quiet,
         info: quiet,
-        warn: quiet,
+        warn: (message: string) => warnings.push(message),
         error: (message: string) => errors.push(message),
       } as unknown as Logger,
     };
@@ -200,6 +226,58 @@ describeEachDialect("a permission whose slug another one has", dialect => {
 
     await expectTheRestSet(t);
   }, 120_000);
+
+  it.each([
+    ["with the list it had", [SHARED, "read-notices"]],
+    ["though its other permissions changed", [SHARED, "update-notices"]],
+  ])(
+    "leaves a role kept in step as it is, and says so, %s",
+    async (_, named) => {
+      current = await createTestNextly({
+        dialect: dialect as TestDialect,
+        ...config,
+      });
+      const { adapter } = current;
+      const seed = (
+        from: Parameters<typeof seedPermissionsRolesAndPresets>[0]["config"],
+        logger: Logger
+      ) => seedPermissionsRolesAndPresets({ adapter, logger, config: from });
+      // Made while the slug names one permission: the collection's read.
+      await seed(
+        { ...config, plugins: [keptRole([SHARED, "read-notices"])] },
+        listening().logger
+      );
+      const before = await holds(current, "kept");
+      expect(before).toEqual(
+        expect.arrayContaining([
+          "read on internal-documents",
+          "read on notices",
+        ])
+      );
+
+      // Now the configuration declares the other one too.
+      const { warnings, logger } = listening();
+      await expect(
+        seed({ ...both, plugins: [keptRole(named)] }, logger)
+      ).rejects.toMatchObject({
+        logMessage: expect.stringContaining(SHARED),
+      });
+      expect(await holds(current, "kept")).toEqual(before);
+      expect(warnings.filter(line => line.includes('Role "kept"'))).toEqual([
+        expect.stringContaining(`"${SHARED}"`),
+      ]);
+
+      // And once the slug names one again, it is brought back in step.
+      await seed({ ...config, plugins: [keptRole(named)] }, listening().logger);
+      expect(await holds(current, "kept")).toEqual(
+        expect.arrayContaining([
+          "read on internal-documents",
+          named[1] === "read-notices" ? "read on notices" : "update on notices",
+        ])
+      );
+    },
+    120_000
+  );
 
   it("sets everything else at a start", async () => {
     const t = await site();
