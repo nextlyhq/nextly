@@ -2,12 +2,15 @@
  * Which Nextly commands and tools a coding tool's permission rules name, taken from the operation
  * list's risk levels, so a new operation lands in the right set by being declared.
  *
- * - Reads: every command whose operation can't write (its level is `read`, no raise rule lifts
- *   it, and it is no background run: `mayWrite`, the list's own answer) gets an allow rule, so the
- *   coding tool runs it without asking. A tool's rules match by prefix, so a read whose words
- *   start another command (a read `forms` beside a change `forms delete`, or beside a change's
- *   older name, an alias the CLI still answers) is left out: its allow rule would allow the other
- *   command too.
+ * - Quiet reads: every command whose operation can't write (its level is `read`, no raise rule
+ *   lifts it, and it is no background run: `mayWrite`, the list's own answer) and says that its
+ *   answer shows nothing the site holds (`showsSiteData: false`) gets an allow rule, so the coding
+ *   tool runs it without asking. A read that shows content, media, people, settings or a run's
+ *   result gets none: the tool asks its person first, since what it reads goes to its model's
+ *   provider. A tool's rules match by prefix, so a quiet read whose words start any other command
+ *   (a read `forms` beside a change `forms delete`, beside a change's older name, an alias the CLI
+ *   still answers, or beside a read that shows what the site holds) is left out: its allow rule
+ *   would allow the other command too.
  * - Changes on a live site: every command whose operation may write and runs on a saved site's
  *   door gets an ask rule, its aliases too, so the coding tool asks its person first whichever
  *   name the command is typed by.
@@ -29,12 +32,18 @@ import type { RiskLevel } from "../../operations/definition";
 import { onCommandLine } from "../../operations/doors";
 import { levelRank } from "../../operations/levels";
 import type { ListedOperation } from "../../operations/list";
-import { mayWrite } from "../../operations/start-up-checks";
+import {
+  mayWrite,
+  showsWhatTheSiteHolds,
+} from "../../operations/start-up-checks";
 import { toolNameMap } from "../../operations/tool-names";
 
 /** The commands and tools the rules name, each list in the operation list's order. */
 export interface RuleSets {
-  /** The command words (`jobs list`) of every operation that can't write. */
+  /**
+   * The command words (`plugins list`) of every operation that can't write and shows nothing the site
+   * holds.
+   */
   readonly reads: readonly string[];
   /** The command words of every operation that may write on a saved site, and of each of its aliases. */
   readonly siteChanges: readonly string[];
@@ -60,6 +69,7 @@ export function ruleSetsOf(
 ): RuleSets {
   const names = toolNameMap(operations).names;
   const reads: string[] = [];
+  const siteReads: string[] = [];
   const writes: string[] = [];
   const siteChanges: string[] = [];
   const riskyTools: string[] = [];
@@ -74,7 +84,7 @@ export function ruleSetsOf(
     if (!onCommandLine(operation)) return;
     const words = operation.command.join(" ");
     if (!mayWrite(operation)) {
-      reads.push(words);
+      (showsWhatTheSiteHolds(operation) ? siteReads : reads).push(words);
       return;
     }
     // Every name the CLI runs the command by: its words, then each alias's.
@@ -85,9 +95,10 @@ export function ruleSetsOf(
     writes.push(...typedAs);
     if (operation.doors.includes("site")) siteChanges.push(...typedAs);
   });
-  // Every command a read's prefix rule could reach that may write: the list's writers, and the
-  // commands registered by hand, which carry no level.
-  const others = [...writes, ...handCommands];
+  // Every command a read's prefix rule could reach that a coding tool asks before: the list's
+  // writers, its reads of what the site holds, and the commands registered by hand, which carry no
+  // level.
+  const others = [...writes, ...siteReads, ...handCommands];
   return {
     reads: reads.filter(
       words => !others.some(other => startsCommand(words, other))

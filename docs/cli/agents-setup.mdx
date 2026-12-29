@@ -69,9 +69,10 @@ Each reads only the record, and says nothing where Nextly set up no coding tool.
 
 ## The rules
 
-The rules come from the operation list's risk levels, so a new command lands in the right set by being declared:
+The rules come from what each operation declares, so a new command lands in the right set by being declared:
 
-- **Allow** each command that can't change anything (`npx --no nextly jobs list`, `npx --no nextly commands`, …), so the coding tool runs it without asking. A command whose words start another that can change something (a `forms` beside a `forms delete`, or beside an older name the CLI still answers for one) gets no allow rule, in any spelling, since the rule would reach the other command too.
+- **Allow** each command that changes nothing and shows nothing the site holds (`npx --no nextly plugins list`, `npx --no nextly commands`, …), so the coding tool runs it without asking. A command whose words start another that the tool should ask before (a `forms` beside a `forms delete`, or beside an older name the CLI still answers for one) gets no allow rule, in any spelling, since the rule would reach the other command too.
+- **No rule** for a command that shows content, media, people, settings or what a run answered, such as `nextly approvals list` and `nextly jobs list`: the coding tool asks you first, as it does for any command without a rule. What a coding tool reads goes to its model's provider.
 - **Ask** before each command that changes something on a live site, by its name and by any older name the CLI still answers for it. Claude Code asks when the command is given `--site`; Codex's rules match only the start of a command, so Codex asks before those commands on your machine too.
 - **Ask** before each tool of the local MCP server whose work others see or can't be undone (Claude Code's `mcp__nextly__<tool>`, and Codex's `approval_mode = "prompt"`).
 

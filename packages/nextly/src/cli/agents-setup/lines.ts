@@ -33,7 +33,7 @@ import { ruleSpelling } from "./rule-spellings";
  * its person before work that runs without the approval page, never what guards the page's list.
  */
 export const RULES_STATEMENT =
-  "These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.";
+  "The coding tool runs without asking a command that changes nothing and shows nothing the site holds, and asks you before one that shows content, media, people, settings or a run's result, or that changes something. These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.";
 
 /** The question, as a setup and as a refresh ask it. */
 export const SETUP_QUESTION = "Set up these coding tools?";

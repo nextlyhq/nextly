@@ -256,7 +256,7 @@ describe("nextly agents setup", () => {
       permissions: { allow: string[]; ask: string[] };
     };
     expect(settings.permissions.allow).toContain(
-      "Bash(npx --no nextly jobs list *)"
+      "Bash(npx --no nextly plugins list *)"
     );
     expect(settings.permissions.ask).toContain("mcp__nextly__cancel_jobs");
     // The record names exactly what each file was given.
@@ -353,7 +353,7 @@ describe("nextly agents setup", () => {
       ?.files.find(file => file.file === ".cursor/permissions.json");
     expect(permissions?.changes).toContainEqual({
       action: "add",
-      what: "allow npx --no nextly jobs list",
+      what: "allow npx --no nextly plugins list",
     });
     expect(permissions?.notes).toContain(CURSOR_ALLOWLIST_NOTES[0]);
     expect(seen.installs).toEqual([]);
@@ -466,8 +466,11 @@ describe("nextly agents setup", () => {
 
   it("brings its own entries up to date with --refresh, naming each rule, keeping the person's, and following the record", async () => {
     useTools(".claude");
-    // Set up while a read operation `posts list` was on the list.
-    await setup({ yes: true }, deps({}, [readOperation()]).world);
+    // Set up while a quiet read `posts list` was on the list.
+    await setup(
+      { yes: true },
+      deps({}, [readOperation({ showsSiteData: false })]).world
+    );
     expect(record()[".claude/settings.json"]?.["permissions.allow"]).toContain(
       "Bash(npx --no nextly posts list *)"
     );
@@ -494,7 +497,11 @@ describe("nextly agents setup", () => {
     const inodeBefore = statSync(join(project, ".claude", "settings.json")).ino;
     // The new release's list: `posts list` is gone, and `posts drafts` is new.
     const refresh = deps({}, [
-      readOperation({ id: "posts.drafts", command: ["posts", "drafts"] }),
+      readOperation({
+        id: "posts.drafts",
+        command: ["posts", "drafts"],
+        showsSiteData: false,
+      }),
     ]);
 
     const ran = await setup({ refresh: true, yes: true }, refresh.world);
@@ -535,13 +542,54 @@ describe("nextly agents setup", () => {
     const again = await setup(
       { refresh: true, yes: true },
       deps({}, [
-        readOperation({ id: "posts.drafts", command: ["posts", "drafts"] }),
+        readOperation({
+          id: "posts.drafts",
+          command: ["posts", "drafts"],
+          showsSiteData: false,
+        }),
       ]).world
     );
     expect(outcomeLines(again)).toEqual([
       "Nothing to change: Nextly's entries are up to date.",
     ]);
   });
+
+  it.each([
+    ["--refresh", { refresh: true, yes: true }],
+    ["a second setup", { yes: true }],
+  ] as const)(
+    "takes its own rule for a command out on %s once the command shows what the site holds, and keeps one the person wrote",
+    async (_how, flags) => {
+      useTools(".claude");
+      const list = "Bash(npx --no nextly posts list *)";
+      await setup(
+        { yes: true },
+        deps({}, [readOperation({ showsSiteData: false })]).world
+      );
+      const settings = json(".claude/settings.json") as {
+        permissions: { allow: string[] };
+      };
+      expect(settings.permissions.allow).toContain(list);
+      // The person's own, for the same command in words of their own.
+      settings.permissions.allow.push("Bash(npx --no nextly posts list)");
+      writeFileSync(
+        join(project, ".claude", "settings.json"),
+        JSON.stringify(settings)
+      );
+
+      const later = deps({}, [readOperation()]);
+      await setup(flags, later.world);
+
+      const { allow } = (json(".claude/settings.json") as typeof settings)
+        .permissions;
+      expect(allow).not.toContain(list);
+      expect(allow).toContain("Bash(npx --no nextly posts list)");
+      expect(later.seen.shown).toContain(`      - allow ${list}`);
+      expect(
+        record()[".claude/settings.json"]?.["permissions.allow"]
+      ).not.toContain(list);
+    }
+  );
 
   it("adds nothing on --refresh --yes to a file Nextly never set up, a hand rule or a hand server in it", async () => {
     useTools(".claude");
@@ -591,7 +639,7 @@ describe("nextly agents setup", () => {
       permissions: { allow: string[] };
     };
     expect(settings.permissions.allow).toContain(
-      "Bash(yarn nextly jobs list *)"
+      "Bash(yarn nextly plugins list *)"
     );
   });
 

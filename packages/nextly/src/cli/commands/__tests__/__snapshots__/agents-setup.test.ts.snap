@@ -18,22 +18,6 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + allow Bash(pnpm exec nextly completion *)
       + allow Bash(yarn nextly completion *)
       + allow Bash(bun run nextly completion *)
-      + allow Bash(npx --no nextly jobs list *)
-      + allow Bash(pnpm exec nextly jobs list *)
-      + allow Bash(yarn nextly jobs list *)
-      + allow Bash(bun run nextly jobs list *)
-      + allow Bash(npx --no nextly jobs get *)
-      + allow Bash(pnpm exec nextly jobs get *)
-      + allow Bash(yarn nextly jobs get *)
-      + allow Bash(bun run nextly jobs get *)
-      + allow Bash(npx --no nextly approvals list *)
-      + allow Bash(pnpm exec nextly approvals list *)
-      + allow Bash(yarn nextly approvals list *)
-      + allow Bash(bun run nextly approvals list *)
-      + allow Bash(npx --no nextly approvals get *)
-      + allow Bash(pnpm exec nextly approvals get *)
-      + allow Bash(yarn nextly approvals get *)
-      + allow Bash(bun run nextly approvals get *)
       + allow Bash(npx --no nextly sites list *)
       + allow Bash(pnpm exec nextly sites list *)
       + allow Bash(yarn nextly sites list *)
@@ -95,22 +79,6 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + allow pnpm exec nextly completion
       + allow yarn nextly completion
       + allow bun run nextly completion
-      + allow npx --no nextly jobs list
-      + allow pnpm exec nextly jobs list
-      + allow yarn nextly jobs list
-      + allow bun run nextly jobs list
-      + allow npx --no nextly jobs get
-      + allow pnpm exec nextly jobs get
-      + allow yarn nextly jobs get
-      + allow bun run nextly jobs get
-      + allow npx --no nextly approvals list
-      + allow pnpm exec nextly approvals list
-      + allow yarn nextly approvals list
-      + allow bun run nextly approvals list
-      + allow npx --no nextly approvals get
-      + allow pnpm exec nextly approvals get
-      + allow yarn nextly approvals get
-      + allow bun run nextly approvals get
       + allow npx --no nextly sites list
       + allow pnpm exec nextly sites list
       + allow yarn nextly sites list
@@ -151,22 +119,6 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + allow pnpm exec nextly completion
       + allow yarn nextly completion
       + allow bun run nextly completion
-      + allow npx --no nextly jobs list
-      + allow pnpm exec nextly jobs list
-      + allow yarn nextly jobs list
-      + allow bun run nextly jobs list
-      + allow npx --no nextly jobs get
-      + allow pnpm exec nextly jobs get
-      + allow yarn nextly jobs get
-      + allow bun run nextly jobs get
-      + allow npx --no nextly approvals list
-      + allow pnpm exec nextly approvals list
-      + allow yarn nextly approvals list
-      + allow bun run nextly approvals list
-      + allow npx --no nextly approvals get
-      + allow pnpm exec nextly approvals get
-      + allow yarn nextly approvals get
-      + allow bun run nextly approvals get
       + allow npx --no nextly sites list
       + allow pnpm exec nextly sites list
       + allow yarn nextly sites list
@@ -213,6 +165,6 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + ask before bunx nextly api-keys request
   @nextlyhq/plugin-mcp 0.0.2-alpha.95: add as a development dependency (pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95).
   .nextly-agents.json: Nextly's record of the entries it writes, so a refresh changes only those; commit it beside them.
-These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.
+The coding tool runs without asking a command that changes nothing and shows nothing the site holds, and asks you before one that shows content, media, people, settings or a run's result, or that changes something. These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.
 They match Nextly's commands typed as \`npx --no nextly <command>\`."
 `;

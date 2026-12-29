@@ -2,9 +2,12 @@
  * The rules' sets, taken from the operation list's risk levels, and the rules written from them,
  * over core's real list.
  *
- * - every command whose operation can't write is allowed in each spelling that runs only the
- *   project's own `nextly` (`npx --no`, `pnpm exec`, `yarn`, `bun run`), in each tool's form, and
- *   never in a spelling that may fetch (`npx nextly`, `pnpm dlx`, `yarn dlx`, `bunx`);
+ * - every command whose operation can't write and says that its answer shows nothing the site
+ *   holds is allowed in each spelling that runs only the project's own `nextly` (`npx --no`,
+ *   `pnpm exec`, `yarn`, `bun run`), in each tool's form, and never in a spelling that may fetch
+ *   (`npx nextly`, `pnpm dlx`, `yarn dlx`, `bunx`);
+ * - a read whose answer shows what the site holds, or a plugin's that doesn't say, is in no rule,
+ *   so the tool asks its person, and no other command's rule reaches it;
  * - every command whose operation may write and runs on a saved site's door is asked before, in
  *   every spelling, by its name and each alias; one that changes only this machine is in neither
  *   set;
@@ -91,6 +94,10 @@ function prefixRuleCommand(line: string): string {
     : (JSON.parse(`[${words}]`) as string[]).join(" ");
 }
 
+/** A read whose answer shows nothing the site holds. */
+const quietRead = (overrides: Partial<OperationDefinition>) =>
+  readOperation({ showsSiteData: false, ...overrides });
+
 async function setsOf(
   extra: readonly OperationDefinition[] = [],
   handCommands: readonly string[] = []
@@ -103,13 +110,16 @@ async function setsOf(
 }
 
 describe("the rules' sets, from the operation list", () => {
-  it("allows every command that changes nothing, spelled so it never fetches, in each tool's form", async () => {
+  it("allows every command that changes nothing and shows nothing of the site, spelled so it never fetches, in each tool's form", async () => {
     const { list, sets } = await setsOf();
     const reads = list.operations.filter(
-      op => op.level === "read" && op.doors.some(door => door !== "chat")
+      op =>
+        op.level === "read" &&
+        op.showsSiteData === false &&
+        op.doors.some(door => door !== "chat")
     );
     expect(reads.map(op => op.id)).toEqual(
-      expect.arrayContaining(["jobs.list", "approvals.list", "commands.list"])
+      expect.arrayContaining(["plugins.list", "commands.list"])
     );
     const rules = claudeRules(sets);
     const codexAllowed = codexRuleLines(sets)
@@ -132,6 +142,81 @@ describe("the rules' sets, from the operation list", () => {
     ];
     expect(allowed.filter(rule => !startsWithAny(rule, LOCAL))).toEqual([]);
     expect(allowed.filter(rule => startsWithAny(rule, FETCHING))).toEqual([]);
+  });
+
+  it("allows exactly these of core's reads, and writes no rule for the others", async () => {
+    // Written out, so a read that comes to show what the site holds, or stops, is seen in review.
+    const { list, sets } = await setsOf();
+    expect([...sets.reads].sort()).toEqual([
+      "commands",
+      "completion",
+      "info",
+      "plugins info",
+      "plugins list",
+      "plugins search",
+      "sites list",
+      "telemetry status",
+    ]);
+    const asked = list.operations.filter(
+      op => op.level === "read" && !sets.reads.includes(op.command.join(" "))
+    );
+    expect(asked.map(op => op.id).sort()).toEqual([
+      "approvals.get",
+      "approvals.list",
+      "jobs.get",
+      "jobs.list",
+    ]);
+    const rules = [
+      ...claudeRules(sets).allow,
+      ...claudeRules(sets).ask,
+      ...cursorEntries(sets),
+      ...codexRuleLines(sets),
+    ].join("\n");
+    for (const { command } of asked) {
+      expect(rules).not.toContain(command.join(" "));
+      expect(rules).not.toContain(
+        command.map(word => JSON.stringify(word)).join(", ")
+      );
+    }
+  });
+
+  it("allows no plugin's read that doesn't say what it shows, and one that shows nothing of the site", async () => {
+    const plugin = (
+      noun: string,
+      mark: Pick<OperationDefinition, "showsSiteData">
+    ) => {
+      const name = `@acme/plugin-${noun}`;
+      const { showsSiteData: _mark, ...read } = readOperation({
+        id: `${noun}.show`,
+        command: [noun, "show"],
+        permission: { kind: "own-data", reason: "Reads only its own data." },
+        source: { kind: "plugin", name },
+      });
+      return {
+        name,
+        owns: { collections: [], permissions: [] },
+        operations: [{ ...read, ...mark }],
+      };
+    };
+    const { operations } = await assembleOperationList({
+      core: CORE_OPERATIONS,
+      plugins: [
+        plugin("silent", {}),
+        plugin("quiet", { showsSiteData: false }),
+      ],
+    });
+    const { reads } = ruleSetsOf(operations);
+    expect(reads).toContain("quiet show");
+    expect(reads).not.toContain("silent show");
+  });
+
+  it("allows no read whose words start one that shows what the site holds", async () => {
+    const { sets } = await setsOf([
+      quietRead({ id: "forms.show", command: ["forms"] }),
+      readOperation({ id: "forms.entries", command: ["forms", "entries"] }),
+    ]);
+    expect(sets.reads).not.toContain("forms");
+    expect(sets.reads).not.toContain("forms entries");
   });
 
   it("asks before every command that changes a live site, in both spellings, and leaves out changes on this machine", async () => {
@@ -226,9 +311,9 @@ describe("the rules' sets, from the operation list", () => {
   it("allows no read whose words start a command that may write", async () => {
     const { sets } = await setsOf(
       [
-        readOperation({ id: "forms.show", command: ["forms"] }),
+        quietRead({ id: "forms.show", command: ["forms"] }),
         writeOperation({ id: "forms.delete", command: ["forms", "delete"] }),
-        readOperation({ id: "media.show", command: ["media"] }),
+        quietRead({ id: "media.show", command: ["media"] }),
       ],
       ["media orphans"]
     );
@@ -257,7 +342,7 @@ describe("the rules' sets, from the operation list", () => {
 
   it("allows no read whose words start a change's alias, and asks before the alias on a site", async () => {
     const { sets } = await setsOf([
-      readOperation({ id: "forms.show", command: ["forms"] }),
+      quietRead({ id: "forms.show", command: ["forms"] }),
       writeOperation({
         id: "entries.remove",
         command: ["entries", "remove"],
@@ -283,6 +368,7 @@ describe("the rules' sets, from the operation list", () => {
   it("puts a new operation in the right set by being declared", async () => {
     const { sets } = await setsOf([
       readOperation(),
+      quietRead({ id: "posts.fields", command: ["posts", "fields"] }),
       writeOperation({ chatExposed: true, doors: ["local", "site", "chat"] }),
       writeOperation({
         id: "posts.archive",
@@ -292,7 +378,8 @@ describe("the rules' sets, from the operation list", () => {
         level: "draft",
       }),
     ]);
-    expect(sets.reads).toContain("posts list");
+    expect(sets.reads).toContain("posts fields");
+    expect(sets.reads).not.toContain("posts list");
     expect(sets.siteChanges).toContain("posts publish");
     // A draft on this machine alone: no site to change, and no risk to ask about.
     expect(sets.siteChanges).not.toContain("posts archive");

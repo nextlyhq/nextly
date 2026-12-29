@@ -220,6 +220,7 @@ export const infoOperation = defineOperation({
   input: z.object({}),
   output: OUTPUT,
   level: "read",
+  showsSiteData: false,
   effects: READS_ONLY,
   doors: ["local"],
   permission: DISCOVERY_PERMISSION,
