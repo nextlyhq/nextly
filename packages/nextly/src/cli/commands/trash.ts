@@ -19,7 +19,8 @@
  * It serves the definitions the database stores and writes none: every start
  * here is `plan-only`, so a project whose code differs from the site's changes
  * nothing by listing. A restore and an emptying first compare the collections
- * they are about to change with the code, and refuse where the fields differ.
+ * they are about to change with the code, those of the entries a deletion took
+ * with it included, and refuse where the fields differ.
  *
  * A restore that finds a unique value taken since (another entry took the
  * slug) names it, writes nothing, and ends saying to free it and run the
@@ -180,16 +181,42 @@ function namingPermission(
 /** The trash, as the person a command acts as reaches it. */
 interface TrashAsPerson {
   /**
-   * Refuses, changing nothing, where the project's code describes one of these
-   * items' collections differently than the database does.
+   * Refuses, changing nothing, where the project's code describes one of the
+   * collections these items hold entries of differently than the database does.
    */
   assertCodeDescribes: (
-    items: readonly Pick<ListedItem, "scopeSlug">[]
+    items: readonly Pick<ListedItem, "id" | "scopeSlug">[]
   ) => Promise<void>;
   /** The Direct API, checked as the person. */
   nextly: Nextly;
   /** The person, as every call names its caller. */
   user: UserContext;
+}
+
+/**
+ * The collections these trashed items hold entries of: each item's own, and
+ * those of the entries its deletion took with it, which are restored and
+ * removed for good with it. One gone since is left out: nothing of it is left
+ * to compare, and the trash itself refuses to restore into it.
+ */
+async function collectionsIn(
+  adapter: DrizzleAdapter,
+  items: readonly Pick<ListedItem, "id" | "scopeSlug">[]
+): Promise<Set<string>> {
+  const [{ deletedWithOf }, { collectionsNowOf }] = await Promise.all([
+    import("../../domains/trash/trash-records"),
+    import("../../domains/trash/collections-now"),
+  ]);
+  const taken = await deletedWithOf(
+    adapter,
+    items.map(item => item.id)
+  );
+  const now = await collectionsNowOf([...taken.values()].flat());
+  const slugs = new Set(items.map(item => item.scopeSlug));
+  for (const collection of now.values()) {
+    if (collection !== undefined) slugs.add(collection.slug);
+  }
+  return slugs;
 }
 
 /**
@@ -269,12 +296,12 @@ async function withTrashAs<T>(
                 person: { id: person.userId, name: person.name },
               }).nextly,
               user: await callerOf(person),
-              assertCodeDescribes: items =>
+              assertCodeDescribes: async items =>
                 assertCodeDescribesCollections(
                   loaded.config,
                   adapter,
                   context.logger,
-                  new Set(items.map(item => item.scopeSlug))
+                  await collectionsIn(adapter, items)
                 ),
             })
           )

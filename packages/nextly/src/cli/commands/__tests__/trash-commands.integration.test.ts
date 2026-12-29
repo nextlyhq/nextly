@@ -17,8 +17,8 @@
  *   exit 2 and nothing changed; an entry of a collection they may not read
  *   is answered as not in the trash.
  * - From code that isn't the database's: `list` changes no table; `restore`
- *   and `empty` refuse with exit 2, naming the fields, only where the collection they
- *   would change differs, and never write a definition. Each acts on the very
+ *   and `empty` refuse with exit 2, naming the fields, only where a collection they
+ *   would change differs, one whose entry the deletion took with it included, and never write a definition. Each acts on the very
  *   records it compared: what is deleted after that comparison stays in the trash.
  *
  * @module cli/commands/__tests__/trash-commands.integration.test
@@ -119,6 +119,11 @@ import { NO_PLUGIN_CONSENT } from "../../../plugins/plugin-consent";
 import { definePlugin } from "../../../plugins/plugin-context";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import type { TestNextly } from "../../../plugins/test-nextly";
+import type {
+  DeletedWithMember,
+  TrashedEntry,
+} from "../../../schemas/trash/types";
+import { TRASH_TABLE } from "../../../schemas/trash/table-name";
 import { _resetEnvCache } from "../../../shared/lib/env";
 import { commandAt } from "../../__tests__/helpers/answer-only-invocations";
 import {
@@ -671,6 +676,81 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
         expect(refused.printed).toContain(
           "Run it from the code this database was deployed from."
         );
+        expect(refused.changed).toEqual([]);
+      },
+      120_000
+    );
+
+    /**
+     * A deleted note whose deletion took a post with it, as a relation that deletes its entry
+     * with its target leaves the two: one record, the post kept whole in the note's.
+     */
+    async function noteWithItsPost(): Promise<string> {
+      const note = await trashed(NOTES, "Took a post with it");
+      const post = await trashed(POSTS, "Taken with the note");
+      await onTheSite(async () => {
+        const db = getService("adapter");
+        const recordOf = async (itemId: string) => {
+          const [row] = await db.select<{ id: string; stored: unknown }>(
+            TRASH_TABLE,
+            {
+              columns: ["id", "stored"],
+              where: { and: [{ column: "itemId", op: "=", value: itemId }] },
+            }
+          );
+          if (row === undefined) throw new Error(`no record of ${itemId}`);
+          const text = typeof row.stored === "string";
+          const stored = (
+            text ? JSON.parse(row.stored as string) : row.stored
+          ) as TrashedEntry;
+          return { id: row.id, text, stored };
+        };
+        const kept = await recordOf(note);
+        const taken = await recordOf(post);
+        const { tables, links, languageRevisions, incoming, collectionId } =
+          taken.stored;
+        const member: DeletedWithMember = {
+          collection: POSTS,
+          ...(collectionId === undefined ? {} : { collectionId }),
+          tableName: `dc_${POSTS}`,
+          entryId: post,
+          stored: {
+            tables,
+            links,
+            incoming,
+            ...(languageRevisions === undefined ? {} : { languageRevisions }),
+          },
+        };
+        const stored: TrashedEntry = { ...kept.stored, deletedWith: [member] };
+        const by = (id: string) => ({
+          and: [{ column: "id", op: "=" as const, value: id }],
+        });
+        await db.update(
+          TRASH_TABLE,
+          { stored: kept.text ? JSON.stringify(stored) : stored },
+          by(kept.id)
+        );
+        await db.delete(TRASH_TABLE, by(taken.id));
+      });
+      return note;
+    }
+
+    it.each([
+      ["restore", {}],
+      ["restore", { dryRun: true }],
+      ["empty", {}],
+      ["empty", { dryRun: true }],
+    ] as const)(
+      "refuses to %s %o an entry whose deletion took one of a collection that differs, and changes nothing",
+      async (verb, options) => {
+        const note = await noteWithItsPost();
+        const refused = await run(() =>
+          verb === "restore"
+            ? trashRestoreAction(note, options, begin(verb))
+            : trashEmptyAction(options, begin(verb))
+        );
+        expect(refused.code, refused.printed).toBe(2);
+        expect(refused.printed).toContain(REFUSAL);
         expect(refused.changed).toEqual([]);
       },
       120_000

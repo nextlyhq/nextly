@@ -9,7 +9,7 @@ The project's code describes the fields of a collection, Single or field group d
 
 The command works on the content the database stores, with the project's code beside it: which media a `json` value names is declared in code, and so are the hooks and rules that run when an entry is restored or removed for good. It compares the two first, field by field, and stops where they differ, naming each type and field: only in the code, only in the database, or different in the two. Only what decides where a field's values are stored and which media they hold counts: its type, whether it is stored, translated or holds several values, what it relates to, and its inner fields. Labels, lengths, validation, admin settings and the order of fields are no difference, and a type made in the Schema Builder is not compared. Nothing was changed.
 
-`nextly media reindex-usage` compares every type. `nextly trash restore` and `nextly trash empty` compare only the collections whose entries they are about to change.
+`nextly media reindex-usage` compares every type. `nextly trash restore` and `nextly trash empty` compare only the collections whose entries they are about to change, those of entries deleted together with them included.
 
 One thing can't be compared, because the database does not store it: whether a `json` field names its media (`mediaReferences`). `nextly media reindex-usage` tells you which of your `json` fields name none.
 
