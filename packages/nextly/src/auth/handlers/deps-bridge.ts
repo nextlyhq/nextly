@@ -22,6 +22,7 @@ import {
   buildAuditLogWriter,
   isStrategyName,
 } from "../../domains/audit/audit-log-writer";
+import { mayConnectAIApps } from "../../domains/command-door/ai-app-connectors";
 import type { LimitStore } from "../../domains/limits/limit-store";
 import { NextlyError } from "../../errors";
 import { getHookRegistry } from "../../hooks/hook-registry";
@@ -90,6 +91,8 @@ export type BridgedAuthRouterDeps = AuthRouterDeps &
     aiAppCredentials: () => CliCredentialService;
     /** The site's AI access setting as it is now, for `ctx.auth.aiAccess`. */
     aiAccess: () => Promise<PluginAiAccess>;
+    /** Whether the site lets this person connect AI apps now. */
+    mayConnectAIApps: (userId: string) => Promise<boolean>;
   };
 
 /**
@@ -114,6 +117,7 @@ export function buildAuthRouterDeps(
     | "authUi"
     | "aiAppCredentials"
     | "aiAccess"
+    | "mayConnectAIApps"
   > = {
     // The password sign-in's lookup, attempt counting and limits — shared
     // with the Direct API's `login`, so the two count and refuse alike.
@@ -659,6 +663,11 @@ export function buildAuthRouterDeps(
         secret: env.NEXTLY_SECRET || "",
       }),
     aiAccess: () => readPluginAiAccess(getService("metaService")),
+    mayConnectAIApps: userId =>
+      mayConnectAIApps(
+        { adapter: getService("adapter"), meta: getService("metaService") },
+        userId
+      ),
   };
 }
 

@@ -211,7 +211,13 @@ export type AiAppPassHold =
    * The site's AI access is off or paused, or cannot be read. The connection
    * stands, and the same code or token works once AI access is back on.
    */
-  "ai-access-off";
+  | "ai-access-off"
+  /**
+   * The site does not let the pass's person connect AI apps at the moment, or
+   * could not tell. The connection stands, and the same code or token works
+   * once they may again.
+   */
+  | "person-not-allowed";
 
 export type CliCredentialResult<T, Held extends string = never> =
   | ({ ok: true } & T)

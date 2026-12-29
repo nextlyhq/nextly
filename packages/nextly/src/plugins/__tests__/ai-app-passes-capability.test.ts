@@ -30,6 +30,8 @@ import type { PluginDefinition } from "../plugin-context";
 
 const AUDIENCE = "https://site.example/admin/api/mcp";
 
+const SECRET = "test-secret-that-is-at-least-32-characters-long!!";
+
 /** A plugin definition, declaring the capability when asked. */
 function plugin(name: string, declares: boolean): PluginDefinition {
   return {
@@ -45,7 +47,7 @@ function boot() {
   setPluginAuthDepsResolver(
     () =>
       ({
-        secret: "test-secret-that-is-at-least-32-characters-long!!",
+        secret: SECRET,
       }) as unknown as CompleteLoginDeps
   );
 }
@@ -164,6 +166,28 @@ describe("ctx.auth.aiAccess", () => {
     boot();
     const { aiAccess } = getPluginAuthApiFor(door, decidePluginGrants([door]));
     await expect(aiAccess?.()).rejects.toBeInstanceOf(NextlyError);
+  });
+});
+
+describe("ctx.auth.aiAppPasses.mayConnect", () => {
+  it("answers false with no session on the request, and asks the site nothing", async () => {
+    const door = plugin("@acme/ai-door", true);
+    const asked = vi.fn(async (_userId: string) => true);
+    setPluginAuthDepsResolver(
+      () =>
+        ({
+          secret: SECRET,
+          mayConnectAIApps: asked,
+        }) as unknown as CompleteLoginDeps
+    );
+    const passes = getPluginAuthApiFor(
+      door,
+      decidePluginGrants([door])
+    ).aiAppPasses;
+    expect(
+      await passes?.mayConnect(new Request("https://site.example/consent"))
+    ).toBe(false);
+    expect(asked).not.toHaveBeenCalled();
   });
 });
 

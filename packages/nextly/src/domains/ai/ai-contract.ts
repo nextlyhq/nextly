@@ -86,6 +86,28 @@ export const AI_ACCESS_LEVEL_LABELS: Readonly<Record<AIAccessLevel, string>> =
     full: "Full",
   });
 
+/** Which roles let a person connect AI apps, and how a person reads it. */
+interface ConnectorRule {
+  readonly label: string;
+  readonly letsIn: (role: { isSystem: boolean }) => boolean;
+}
+
+/**
+ * The rules a default may be. A role of the site's own is not a built-in one,
+ * since a site may give it to its customers; a plugin's role based on a
+ * built-in one is.
+ */
+const CONNECTOR_RULES: Readonly<Record<"builtIn" | "every", ConnectorRule>> = {
+  builtIn: { label: "Built-in roles", letsIn: role => role.isSystem },
+  every: { label: "Everyone with a role", letsIn: () => true },
+};
+
+/**
+ * @experimental Who may connect AI apps on a site that has chosen nothing. The
+ * one place that decides it, its label with it. Super admins always may.
+ */
+export const AI_APP_CONNECTORS_DEFAULT = CONNECTOR_RULES.builtIn;
+
 /**
  * @experimental The kinds of model a task may ask for. A task names a role,
  * never a model; the owner maps each role to a model in the provider.

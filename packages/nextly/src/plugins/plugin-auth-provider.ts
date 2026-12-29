@@ -156,16 +156,17 @@ export function getPluginAuthApiFor(
   // would be whatever the plugin made it.
   const pluginName = bootNameOf(plugin);
   const prefix = `${pluginAdminSlug(pluginName)}:`;
-  // The site's setting as it is now: resolved and read on each call.
-  const aiAccess = async () => {
-    const read = resolvedDeps().aiAccess;
+  // The site's settings as they are now: resolved and read on each call.
+  const siteSetting = <K extends "aiAccess" | "mayConnectAIApps">(name: K) => {
+    const read = resolvedDeps()[name];
     if (!read) {
       throw NextlyError.internal({
-        logContext: { reason: "ai-access-without-site" },
+        logContext: { reason: "ai-access-without-site", name },
       });
     }
-    return read();
+    return read;
   };
+  const aiAccess = async () => siteSetting("aiAccess")();
   const aiAppPasses =
     grants.aiAppPasses?.includes(pluginName) === true
       ? createAiAppPasses({
@@ -188,6 +189,7 @@ export function getPluginAuthApiFor(
           // platform's production address.
           siteOrigin: () => env.NEXT_PUBLIC_APP_URL ?? null,
           aiAccess,
+          mayConnect: async userId => siteSetting("mayConnectAIApps")(userId),
         })
       : undefined;
   return {
