@@ -1503,37 +1503,88 @@ describe("where each page stands in publishing", () => {
     expect(answer.items[0]).not.toHaveProperty("state");
   });
 
-  it("tells a caller core refuses releases nothing about them, and warns no one", async () => {
-    const { reads, warn } = readsOver(
-      [record("pages", { status: true })],
-      lifecycleRows,
-      [],
-      async args => {
-        if (Object.hasOwn(args.where ?? {}, "_inRelease")) {
-          throw NextlyError.validation({
-            errors: [
-              {
-                path: "where._inRelease",
-                code: "FILTER_UNKNOWN_FIELD",
-                message: "x",
-              },
-            ],
-          });
-        }
-        return rows([{ id: "c" }]);
-      }
-    );
+  /** Answers "c" to one state filter, and fails the other as `fail` makes it. */
+  const failing =
+    (key: string, fail: () => Error) => async (args: PagesFindArgs) => {
+      if (Object.hasOwn(args.where ?? {}, key)) throw fail();
+      return rows([{ id: "c" }]);
+    };
 
-    const answer = await readPagesSearch(request(), reads);
+  /** What each filter's label leaves on "c" when the other one is not told. */
+  const LEFT_BY = {
+    _pendingChange: "scheduled",
+    _inRelease: "changed",
+  } as const;
 
-    expect(answer.items.map(item => item.state)).toEqual([
-      "draft",
-      "changed",
-      undefined,
-      undefined,
-    ]);
-    expect(warn).not.toHaveBeenCalled();
-  });
+  const refusals = (["_pendingChange", "_inRelease"] as const).flatMap(key => [
+    {
+      key,
+      kind: "an unknown condition",
+      refuse: () =>
+        NextlyError.validation({
+          errors: [
+            {
+              path: `where.${key}`,
+              code: "FILTER_UNKNOWN_FIELD",
+              message: "x",
+            },
+          ],
+        }),
+    },
+    { key, kind: "forbidden", refuse: () => NextlyError.forbidden() },
+  ]);
+
+  it.each(refusals)(
+    "keeps the list without the label when $key is refused as $kind, and warns no one",
+    async ({ key, refuse }) => {
+      const { reads, warn } = readsOver(
+        [record("pages", { status: true })],
+        lifecycleRows,
+        [],
+        failing(key, refuse)
+      );
+
+      const answer = await readPagesSearch(request(), reads);
+
+      expect(answer.items.map(item => [item.id, item.state])).toEqual([
+        ["d", "draft"],
+        ["c", LEFT_BY[key]],
+        ["p", undefined],
+        ["s", undefined],
+      ]);
+      expect(answer.items[1]?.pendingChange).toBe(
+        key === "_pendingChange" ? undefined : true
+      );
+      expect(warn).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["_pendingChange", "_inRelease"] as const)(
+    "keeps the list when the read of %s fails, and tells the operator once",
+    async key => {
+      const { reads, warn } = readsOver(
+        [record("pages", { status: true })],
+        lifecycleRows,
+        [],
+        failing(key, () => new Error("versions table missing"))
+      );
+
+      const answer = await readPagesSearch(request(), reads);
+
+      expect(answer.items.map(item => [item.id, item.state])).toEqual([
+        ["d", "draft"],
+        ["c", LEFT_BY[key]],
+        ["p", undefined],
+        ["s", undefined],
+      ]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[1]).toMatchObject({
+        collection: "pages",
+        filter: key,
+        error: "versions table missing",
+      });
+    }
+  );
 
   it("keeps the list when a state read fails, and tells the operator", async () => {
     const { reads, warn } = readsOver(
