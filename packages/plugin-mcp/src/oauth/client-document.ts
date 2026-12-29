@@ -8,11 +8,18 @@
  * - `client_id` must be exactly the address it was fetched from.
  * - `client_name` is required and becomes the name consent shows, cleaned
  *   (`display-name.ts`) and at most 100 characters.
- * - `redirect_uris` lists 1 to 10 addresses, each one `redirect-uri.ts`
- *   accepts.
- * - `token_endpoint_auth_method`, when present, must be `none`: the site
- *   serves public clients only, so an app expecting to authenticate some
- *   other way could not sign in.
+ * - `redirect_uris` is a list of addresses. The ones `redirect-uri.ts` accepts
+ *   are kept, and there must be 1 to 10 of them; an app may list others for
+ *   other places it runs, such as an app link, and those are left out, so
+ *   nothing can ever return there.
+ * - `token_endpoint_auth_method`, when present, must be `none`, or `none` must
+ *   be among its `token_endpoint_auth_methods_supported`: the site serves
+ *   public clients only. An app that prefers another method is left with
+ *   `none`, since the site's own metadata names no other
+ *   (`sign-in/metadata.ts`), and is held as any app without a secret is: by
+ *   PKCE and by returning to exactly an address on its list. One that sends a
+ *   proof of itself all the same is refused at the token endpoint, never
+ *   taken as checked (`sign-in/token-request.ts`).
  * - `grant_types` and `response_types`, when present, must include
  *   `authorization_code` and `code`, the only flow the site serves.
  * - A document holding `client_secret` is refused: the draft forbids a
@@ -33,26 +40,39 @@ import { readRedirectUri } from "./redirect-uri";
  */
 export const DOCUMENT_MAX_BYTES = 5120;
 
+/** Why a document was refused for what it is or says. */
+const DOCUMENT_REFUSALS = [
+  "too-large",
+  "not-json",
+  "not-an-object",
+  "client-id",
+  "client-name",
+  "redirect-uris",
+  "auth-method",
+  "grant-types",
+  "response-types",
+  "shared-secret",
+] as const;
+
 /** Why a fetched document was refused. */
-export type DocumentRefusal =
-  | "too-large"
-  | "not-json"
-  | "not-an-object"
-  | "client-id"
-  | "client-name"
-  | "redirect-uris"
-  | "auth-method"
-  | "grant-types"
-  | "response-types"
-  | "shared-secret";
+export type DocumentRefusal = (typeof DOCUMENT_REFUSALS)[number];
+
+/**
+ * Whether `reason` is about the document itself, which the site read, and not
+ * about reaching it.
+ */
+export function isDocumentRefusal(reason: string): boolean {
+  return (DOCUMENT_REFUSALS as readonly string[]).includes(reason);
+}
 
 /** What a valid document says, as the site keeps it. */
 export interface ClientDocument {
   readonly name: string;
+  /** The listed addresses this site can return to. */
   readonly redirectUris: readonly string[];
   /**
    * The SHA-256, as 64 hex digits, of what consent shows from the document:
-   * its name and its redirect addresses. A change to anything else in it
+   * its name and the redirect addresses kept. A change to anything else in it
    * changes nothing a person agreed to, so it does not change this.
    */
   readonly hash: string;
@@ -96,20 +116,22 @@ export function readClientDocument(
       : null;
   if (name === null) return refused("client-name");
 
-  const redirectUris = doc.redirect_uris;
-  if (
-    !Array.isArray(redirectUris) ||
-    redirectUris.length < 1 ||
-    redirectUris.length > MAX_REDIRECT_URIS ||
-    !redirectUris.every(
-      (uri): uri is string => typeof uri === "string" && readRedirectUri(uri).ok
-    )
-  ) {
+  const listed = doc.redirect_uris;
+  if (!isListOfStrings(listed)) return refused("redirect-uris");
+  const redirectUris = listed.filter(uri => readRedirectUri(uri).ok);
+  if (redirectUris.length < 1 || redirectUris.length > MAX_REDIRECT_URIS) {
     return refused("redirect-uris");
   }
 
   const method = doc.token_endpoint_auth_method;
-  if (method !== undefined && method !== "none") return refused("auth-method");
+  const methods = doc.token_endpoint_auth_methods_supported;
+  if (
+    method !== undefined &&
+    method !== "none" &&
+    !(isListOfStrings(methods) && methods.includes("none"))
+  ) {
+    return refused("auth-method");
+  }
   if (!includesWhenPresent(doc.grant_types, "authorization_code")) {
     return refused("grant-types");
   }
@@ -127,13 +149,15 @@ export function readClientDocument(
   };
 }
 
+/** Whether `value` is a list of strings and nothing else. */
+function isListOfStrings(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every(item => typeof item === "string");
+}
+
 /** Whether `value` is absent, or a list of strings holding `needed`. */
 function includesWhenPresent(value: unknown, needed: string): boolean {
-  if (value === undefined) return true;
   return (
-    Array.isArray(value) &&
-    value.every(item => typeof item === "string") &&
-    value.includes(needed)
+    value === undefined || (isListOfStrings(value) && value.includes(needed))
   );
 }
 

@@ -120,8 +120,8 @@ export interface NamedRefusal {
   message: string;
 }
 
-/** A document as review state keys it, named as a request names it. */
-const namedDocument = (document: ReviewDocument): NamedDocument =>
+/** A document as review state keys it, named as a request names it: a Single by its slug alone. */
+export const namedDocument = (document: ReviewDocument): NamedDocument =>
   document.scopeKind === "single"
     ? { single: document.scopeSlug }
     : { collection: document.scopeSlug, id: document.entryId };

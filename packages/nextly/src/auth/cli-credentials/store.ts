@@ -226,7 +226,7 @@ export interface CliCredentialStore {
    * connection (with `audienceIn`, only a pass consented for one of those
    * audiences, and with `issuedBy`, only a pass that plugin issued or one that
    * names no issuer, both decided in the same write), or everything a person
-   * holds.
+   * holds. Answers how many this call ended.
    */
   revoke(
     match:
@@ -240,7 +240,7 @@ export interface CliCredentialStore {
       | { userId: string },
     at: number,
     reason: CliCredentialRevokeReason
-  ): Promise<void>;
+  ): Promise<number>;
   /**
    * End these credentials, and with a sign-in every credential of its
    * family, answering exactly the ones this call ended: of two calls ending
@@ -1013,7 +1013,7 @@ export function cliCredentialStore(
     async revoke(match, at, reason) {
       // No audience matches nothing: answered here, since an empty IN list
       // is not valid SQL on every dialect.
-      if ("connectionId" in match && match.audienceIn?.length === 0) return;
+      if ("connectionId" in match && match.audienceIn?.length === 0) return 0;
       const matching = revokeMatching(match);
       const filtered = matching.map(condition => condition.column);
       // Read as the table is now, not as kept: a server running when
@@ -1025,8 +1025,8 @@ export function cliCredentialStore(
         condition => live.has(condition.column) || condition.orNull !== true
       );
       // Any other, such as the connection's, no row there can meet.
-      if (named.some(condition => !live.has(condition.column))) return;
-      await adapter.updateCount(
+      if (named.some(condition => !live.has(condition.column))) return 0;
+      return adapter.updateCount(
         CLI_CREDENTIALS_TABLE,
         { revokedAt: at, revokedReason: reason },
         {

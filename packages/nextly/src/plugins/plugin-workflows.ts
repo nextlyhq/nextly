@@ -45,18 +45,6 @@ type PluginWorkflowDocumentRef =
   | { collection: string; id: string }
   | { single: string };
 
-/**
- * The reference a read takes for a document the store keys by kind, slug and id: a Single is
- * named by its slug alone, as the reads name it, since it has one document.
- */
-function documentRefOf(
-  document: WaitingPart["document"]
-): PluginWorkflowDocumentRef {
-  return document.scopeKind === "single"
-    ? { single: document.scopeSlug }
-    : { collection: document.scopeSlug, id: document.entryId };
-}
-
 /** @experimental A collection or a Single, by its slug. */
 type PluginWorkflowEntityRef = { collection: string } | { single: string };
 
@@ -278,7 +266,7 @@ export function pluginWorkflowsService(): PluginWorkflowsService {
     },
     async waiting(query, opts) {
       const page = parse(WaitingInput, query ?? {});
-      const { workflowOperations } = await operations();
+      const { workflowOperations, namedDocument } = await operations();
       const listed = await asAsker(opts, asker =>
         workflowOperations.waiting(asker, page)
       );
@@ -286,7 +274,7 @@ export function pluginWorkflowsService(): PluginWorkflowsService {
         ...listed,
         items: listed.items.map(item => ({
           ...item,
-          document: documentRefOf(item.document),
+          document: namedDocument(item.document),
         })),
       };
     },

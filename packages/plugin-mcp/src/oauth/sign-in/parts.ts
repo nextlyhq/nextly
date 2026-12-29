@@ -47,9 +47,37 @@ export interface NewConnection {
   readonly ceiling: AccessCeiling;
   /** The door the connection is for, as its tokens name it. */
   readonly resource: string;
+  /** Whether the app returns to the person's own computer. */
+  readonly onThisComputer: boolean;
 }
 
-/** Keeps the record of connections. */
+/** Why a connection was ended. */
+export const ENDED_BECAUSE = [
+  /** Its app was removed. */
+  "removed",
+  /** Its app was blocked. */
+  "blocked",
+  /** The person had more to the app than one may, and it was the longest unused. */
+  "replaced",
+  /** A code or refresh token of it came back a second time. */
+  "token-reused",
+  /**
+   * Core ended its pass: the person's sessions were ended, they lost a role
+   * they held at consent, its time was over, or another client used it.
+   */
+  "pass-over",
+] as const;
+
+/** Why a connection was ended. */
+export type EndedBecause = (typeof ENDED_BECAUSE)[number];
+
+/** Every connection of an app: by its client ID, or by its block. */
+export type ConnectionsToEnd =
+  | { readonly clientId: string }
+  /** None once the block is lifted. */
+  | { readonly blockId: string };
+
+/** Keeps the record of connections, which decides whether one may be used. */
 export interface ConnectionRecorder {
   /**
    * Record a connection, before its pass is made, so no pass ever stands
@@ -57,37 +85,50 @@ export interface ConnectionRecorder {
    */
   record(ctx: PluginRouteContext, connection: NewConnection): Promise<void>;
   /**
-   * The same person's other connections to the same app that still stand, by
-   * the one order all of them were recorded in, whoever asks: the ids of those
-   * recorded before `connectionId`, and whether any was recorded after it.
-   * Null when `connectionId` no longer stands itself: whoever ended it may
-   * have come before its pass was made, and so ended no pass.
+   * Whether a connection may be used: it is on record, and not as ended. One
+   * read by a unique key.
    */
-  othersOf(
-    ctx: PluginRouteContext,
-    connectionId: string
-  ): Promise<{
-    readonly earlier: readonly string[];
-    readonly later: boolean;
-  } | null>;
+  stands(ctx: PluginRouteContext, connectionId: string): Promise<boolean>;
   /**
-   * Note that the app has its tokens, which end at `endsAt` whatever their
-   * use. Told each time it gets some; the first time is the one kept.
+   * Note that the app got tokens, and when they end. Answers `first` where it
+   * hadn't any before, and `ended`, noting nothing, for a connection that
+   * doesn't stand.
    */
-  pickedUp(
+  renewed(
     ctx: PluginRouteContext,
     connectionId: string,
-    endsAt: Date
-  ): Promise<void>;
+    ends: { readonly passEndsAt: Date; readonly unusedEndsAt: Date }
+  ): Promise<"first" | "again" | "ended">;
   /**
-   * Note that a connection's pass has been ended, and by which block of its
-   * app, where one did. What is noted first stands.
+   * Mark a connection ended, so that it is over at every address of the site.
+   * What is marked first stands. Answers whether this call did it.
    */
   ended(
     ctx: PluginRouteContext,
     connectionId: string,
-    blockId?: string
-  ): Promise<void>;
+    because: EndedBecause
+  ): Promise<boolean>;
+  /**
+   * Mark every connection of an app ended, whoever's they are and at whichever
+   * address, in as many statements however many there are. Answers the ids of
+   * some of them, whose passes are worth ending at once.
+   */
+  endAll(
+    ctx: PluginRouteContext,
+    which: ConnectionsToEnd
+  ): Promise<readonly string[]>;
+  /**
+   * Mark ended what a person has of an app beyond the most they may have, now
+   * that `connectionId` was picked up: the ones longest unused, counted from
+   * their last renewal, or from when they were made. Never `connectionId`.
+   * Answers the ones this call ended.
+   */
+  endBeyondMost(
+    ctx: PluginRouteContext,
+    connectionId: string
+  ): Promise<
+    readonly { readonly connectionId: string; readonly userId: string }[]
+  >;
   /**
    * The details of the app this person was last shown and agreed to, or null
    * when they never connected it.
@@ -99,25 +140,6 @@ export interface ConnectionRecorder {
   ): Promise<{ readonly detailsHash: string | null } | null>;
   /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
-  /**
-   * The ids of the connections that still stand of the app with this client
-   * ID, whoever's they are.
-   */
-  connectionsOf(
-    ctx: PluginRouteContext,
-    clientId: string
-  ): Promise<readonly string[]>;
-  /**
-   * The ids of the connections that still stand of the app this block blocks;
-   * none once the block is lifted. The block and the connections are read in
-   * one statement, and that is what makes them its own: while a block stands
-   * nobody connects its app, so none of them was made after it was lifted,
-   * whenever they are then ended.
-   */
-  connectionsUnder(
-    ctx: PluginRouteContext,
-    blockId: string
-  ): Promise<readonly string[]>;
 }
 
 /**

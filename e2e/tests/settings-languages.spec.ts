@@ -55,12 +55,17 @@ test("lists the declared languages read-only, saying where they are set", async 
   await expect(rows.nth(2)).toContainText("Right to left");
 
   // How much content each language has, counted on a locked list too: the
-  // default its documents, the others how many of those they are translated in.
+  // default its documents, the others how many of those they are translated in,
+  // or that they have nothing to translate yet where there are none.
   await expect(rows.nth(0)).toContainText(/Content\s*\d+ documents?/);
   const documents = Number(
     /(\d+) documents?/.exec((await rows.nth(0).textContent()) ?? "")?.[1]
   );
   for (const other of [rows.nth(1), rows.nth(2)]) {
+    if (documents === 0) {
+      await expect(other).toContainText("Nothing to translate yet");
+      continue;
+    }
     await expect(other).toContainText(/\d+ of \d+ translated/);
     // Out of the same documents the default counts, for a reader who may read
     // everything.

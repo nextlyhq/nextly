@@ -18,6 +18,7 @@ import {
   protectedResourceRoute,
 } from "../../next/index";
 import { mcpPlugin } from "../../plugin";
+import { apps } from "../../schema/tables";
 import { bearer, initialize, keyGranting, params } from "../helpers";
 
 import {
@@ -361,7 +362,7 @@ describe.each(getConfiguredTestDialects())(
           })
         ).length;
 
-      vi.spyOn(install.recorder, "connectionsOf").mockRejectedValueOnce(
+      vi.spyOn(install.recorder, "endAll").mockRejectedValueOnce(
         new Error("the database went away")
       );
       expect(await remove()).toBe(500);
@@ -374,11 +375,36 @@ describe.each(getConfiguredTestDialects())(
       expect(await removals()).toBe(1);
     });
 
-    it("connecting again ends the connection it replaces, once the new one stands", async () => {
+    it.each([
+      ["a page of the site", `${ISSUER}/callback`],
+      ["the host its media is on", "https://media.example.org/callback"],
+    ])(
+      "added by hand can't return to %s, and is refused when it is added",
+      async (_what, uri) => {
+        const install = await bootSignIn(dialect);
+        const added = await call(install, "POST", "/apps", {
+          credential: install.owner,
+          type: "application/json",
+          body: JSON.stringify({ name: "Desk", redirectUris: [LOOPBACK, uri] }),
+        });
+        expect(added.status).toBe(400);
+        expect(await added.json()).toMatchObject({
+          error: {
+            code: "VALIDATION_ERROR",
+            data: {
+              errors: [{ path: "redirectUris[1]", code: "ON_THIS_SITE" }],
+            },
+          },
+        });
+        expect(await install.ctx.db.select(apps).count()).toBe(0);
+      }
+    );
+
+    it("connected again keeps the connection it had: the two may be two computers", async () => {
       const install = await bootSignIn(dialect);
       const first = await connected(install);
       const second = await connected(install);
-      expect(await standing(install, first.accessToken)).toBe("revoked");
+      expect(await standing(install, first.accessToken)).toBe("stands");
       expect(await standing(install, second.accessToken)).toBe("stands");
     });
   }

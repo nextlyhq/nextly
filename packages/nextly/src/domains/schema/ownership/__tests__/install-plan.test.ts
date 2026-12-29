@@ -284,4 +284,23 @@ describe("assertDependenciesInstalled", () => {
       error.publicMessage.indexOf('"auth"')
     );
   });
+
+  it("says to switch a dependency on first where it is switched off, since no install of it finishes before", () => {
+    const error = (enabled: boolean) =>
+      refusal(() =>
+        assertDependenciesInstalled(
+          input({
+            configured: [
+              plugin("sso", { requires: ["auth"] }),
+              plugin("auth", { enabled }),
+            ],
+            lifecycle: recorded({}),
+          })
+        )
+      ).publicMessage;
+    expect(error(false)).toContain(
+      "switch it on, then run `nextly plugins install auth`"
+    );
+    expect(error(true)).toContain("— run `nextly plugins install auth`");
+  });
 });

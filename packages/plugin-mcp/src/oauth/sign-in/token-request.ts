@@ -6,8 +6,9 @@
  * core would take a missing return address or verifier for a wrong one, and
  * end a connection over an app's slip.
  *
- * Clients here are public: they have no secret, and one that sends one is
- * refused.
+ * Clients here are public: they have no secret, and one that sends one, or
+ * any other proof of itself, is refused rather than taken as checked. Sent
+ * without a value, such a parameter counts as not sent, as every other does.
  *
  * @module oauth/sign-in/token-request
  */
@@ -18,12 +19,14 @@ import { levelAsked } from "./scopes";
 /** The most of a token request read, in bytes: several times the longest real one. */
 export const MAX_TOKEN_REQUEST_BYTES: number = 8 * 1024;
 
-/** The parameters that carry a client's secret or its proof of one. */
-const SECRET_PARAMETERS = [
-  "client_secret",
+/** The parameters a client proves itself with by a signed assertion. */
+const ASSERTION_PARAMETERS = [
   "client_assertion",
   "client_assertion_type",
 ] as const;
+
+/** The type of an assertion that is a signed JWT (RFC 7523 §2.2). */
+const JWT_BEARER = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
 
 /** A token request, whole. */
 export interface TokenRequest {
@@ -39,10 +42,23 @@ export interface TokenRequest {
   readonly namesAnotherResource: boolean;
 }
 
+/** How a client tried to prove itself, without the proof. */
+export interface RefusedAssertion {
+  /** The client ID it came with; null without one. */
+  readonly clientId: string | null;
+  /** `jwt-bearer`, the one type there is a standard for, or `other`. */
+  readonly method: "jwt-bearer" | "other";
+}
+
 /** A token request, read. */
 export type TokenRequestReading =
   | { readonly ok: true; readonly asked: TokenRequest }
-  | { readonly ok: false; readonly error: TokenError };
+  | {
+      readonly ok: false;
+      readonly error: TokenError;
+      /** The assertion that was refused, where one was sent. */
+      readonly asserted?: RefusedAssertion;
+    };
 
 const refused = (error: TokenError): TokenRequestReading => ({
   ok: false,
@@ -56,15 +72,29 @@ export async function readTokenRequest(
 ): Promise<TokenRequestReading> {
   const form = await formOf(request);
   if (form === null) return refused("invalid_request");
-  if (
-    request.headers.has("authorization") ||
-    SECRET_PARAMETERS.some(name => form.has(name))
-  ) {
+  const isThere = (name: string): boolean => {
+    const given = parameter(form, name);
+    return given.sent || given.repeated;
+  };
+  const clientId = parameter(form, "client_id");
+  if (ASSERTION_PARAMETERS.some(isThere)) {
+    return {
+      ok: false,
+      error: "invalid_client",
+      asserted: {
+        clientId: clientId.sent ? clientId.value : null,
+        method:
+          form.get("client_assertion_type") === JWT_BEARER
+            ? "jwt-bearer"
+            : "other",
+      },
+    };
+  }
+  if (request.headers.has("authorization") || isThere("client_secret")) {
     return refused("invalid_client");
   }
 
   const grantType = parameter(form, "grant_type");
-  const clientId = parameter(form, "client_id");
   if (!grantType.sent || !clientId.sent) return refused("invalid_request");
   const target = parameter(form, "resource");
   const common = {

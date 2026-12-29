@@ -109,6 +109,7 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
       return true;
     },
     async revoke(match, at, reason) {
+      let ended = 0;
       for (const row of rows.values()) {
         const matches =
           "id" in match
@@ -127,8 +128,10 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
         if (matches && row.revokedAt === null) {
           row.revokedAt = at;
           row.revokedReason = reason;
+          ended += 1;
         }
       }
+      return ended;
     },
     async end(ids, { at, reason }) {
       const ended = [...rows.values()].filter(
