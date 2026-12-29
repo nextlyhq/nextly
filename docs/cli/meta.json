@@ -4,6 +4,7 @@
     "login",
     "sites",
     "whoami",
+    "content",
     "workflows",
     "approvals",
     "plan-run",
