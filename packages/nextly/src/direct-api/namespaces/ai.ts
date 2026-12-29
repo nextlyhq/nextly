@@ -47,10 +47,12 @@ import type { DirectAPIConfig, UserContext } from "../types/shared";
 
 import type { NextlyContext } from "./context";
 import {
+  anotherKeyNamed,
   checkedCaller,
   checkedScope,
   mergeConfig,
   ownCallerOption,
+  requestsKeyIdFor,
   suppliedByCall,
 } from "./helpers";
 
@@ -242,6 +244,16 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
     }
     const caller = callerOf(args);
     const byKey = caller !== null && caller.authMethod === "api-key";
+    // The request's own key is known by the id its authentication gave.
+    const requestsKey =
+      parsed === undefined && byKey
+        ? requestsKeyIdFor(ctx.defaultConfig, accessOf(args))
+        : undefined;
+    if (requestsKey !== undefined && caller !== null) {
+      const keyed = { ...caller, apiKeyId: requestsKey };
+      await aiService().confirmCaller(keyed);
+      return keyed;
+    }
     if (parsed === undefined) {
       if (byKey) {
         throw apiKeyIdRefused(
@@ -264,14 +276,11 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
       checkedScope(ctx.defaultConfig, accessOf(args))
     );
     if (madeFrom !== parsed.data) {
-      throw NextlyError.authRequired({
-        logContext: {
-          reason: "ai-key-scope-not-from-named-key",
-          cause: "key-mismatch",
-          userId: caller.userId,
-          apiKeyId: parsed.data,
-          ...(madeFrom === undefined ? {} : { scopeKeyId: madeFrom }),
-        },
+      throw anotherKeyNamed({
+        reason: "ai-key-scope-not-from-named-key",
+        userId: caller.userId,
+        named: parsed.data,
+        madeFor: madeFrom,
       });
     }
     const keyed = { ...caller, apiKeyId: parsed.data };

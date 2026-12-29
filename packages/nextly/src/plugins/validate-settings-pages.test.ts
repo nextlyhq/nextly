@@ -197,6 +197,46 @@ describe("validatePluginSettingsPages", () => {
   });
 });
 
+describe("the group core's AI access page sits in", () => {
+  // `@nextlyhq/plugin-ai`'s own three pages, by address.
+  const ai = { id: "ai", label: "AI", after: "people" };
+  const aiPage = (path: string) => ({
+    group: "ai",
+    path,
+    label: path,
+    component: `@acme/ai/admin#${path}`,
+  });
+
+  it("stays open to plugins: one hosting Models, Usage and Instructions there boots", () => {
+    expect(() =>
+      validatePluginSettingsPages([
+        plugin("@acme/ai", {
+          settingsGroups: [ai],
+          settingsPages: ["models", "usage", "instructions"].map(aiPage),
+        }),
+      ])
+    ).not.toThrow();
+  });
+
+  it("keeps core's page's own address: a plugin's page at it is refused, naming both", () => {
+    expect(
+      refusal(() =>
+        validatePluginSettingsPages([
+          plugin("@acme/ai", {
+            settingsGroups: [ai],
+            settingsPages: [aiPage("models"), aiPage("access")],
+          }),
+        ])
+      )
+    ).toMatchObject({
+      reason: "settings-page-address-taken",
+      message: expect.stringMatching(
+        /"@acme\/ai".*\/admin\/settings\/ai\/access/
+      ),
+    });
+  });
+});
+
 describe("the boot's menu check", () => {
   it("checks the pages hosted in Settings with the rest", () => {
     expect(

@@ -44,6 +44,11 @@ than landing as silent breaks — but **pin your versions** while we're pre-`1.0
 - Events: `EventBus`, `EventEnvelope`, `EventHandler`, `EventName`,
   `DocumentEvents` / `AuthEvents` / `MediaEvents`
 - Collection/field hook context: `HookContext`
+- Inbox kinds: `contributes.notices`, `defineNoticeKind`, `NoticeKind`,
+  `AnyNoticeKind`, `NoticeIntent`, `NoticeEmailTiming`; `ctx.notices.record` and
+  `ctx.notices.resolve`, except an alert's `onRepeat`, still experimental;
+  `noticeReaderFor` and `withRenamedNoticeKind`. See
+  [A plugin's own Inbox kinds](/docs/notices/plugins)
 - Admin: `contributes.admin` menu/pages/views, `ComponentPath`, the
   `@nextlyhq/plugin-sdk/admin` registration helpers
 - Testing: `@nextlyhq/plugin-sdk/testing` (`createTestNextly`)

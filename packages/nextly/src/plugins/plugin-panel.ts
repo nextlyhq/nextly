@@ -20,7 +20,7 @@ import type {
 } from "./admin-contributions";
 import { pluginCollectionSlugs } from "./plugin-admin-meta";
 import type { PluginDefinition } from "./plugin-context";
-import { pluginAdminSlug } from "./plugin-slug";
+import { ownPagePath, pluginAdminSlug, pluginPageAddress } from "./plugin-slug";
 import { renamedSlug } from "./served-collection-slug";
 
 /**
@@ -140,9 +140,10 @@ function pageRegistered(
 
 /**
  * Whether `to` names a page the plugin registers, when it addresses the
- * plugin's own pages, `/admin/plugins/<slug>/<path>`: matched by the page's
- * path, as the admin registers it, with a query or hash allowed after it.
- * `undefined` for an address outside them, which is not the plugin's to name.
+ * plugin's own pages, `/admin/plugins/<slug>/<path>` or, for a page nobody may
+ * frame, `/admin/alone/<slug>/<path>`: matched by the address the admin
+ * registers the page at, with a query or hash allowed after it. `undefined`
+ * for an address outside them, which is not the plugin's to name.
  */
 export function ownPageRegistered(
   plugin: PluginDefinition,
@@ -150,12 +151,13 @@ export function ownPageRegistered(
 ): boolean | undefined {
   // The address without a query or hash, which are carried through unchanged.
   const [path = ""] = to.split(/[?#]/, 1);
-  // The address the admin mounts the plugin's pages at (`pluginPagePath`).
-  const prefix = `/admin/plugins/${pluginAdminSlug(plugin.name)}/`;
-  if (!path.startsWith(prefix)) return undefined;
-  const named = path.slice(prefix.length);
+  const slug = pluginAdminSlug(plugin.name);
   const pages = plugin.contributes?.admin?.pages ?? [];
-  return pages.some(page => page.path.replace(/^\/+/, "") === named);
+  const registered = pages.some(
+    page => pluginPageAddress(slug, page.path, page.forbidsFraming) === path
+  );
+  if (registered) return true;
+  return ownPagePath(slug, path) === undefined ? undefined : false;
 }
 
 /** A child item without the fields only a top-level item is drawn with. */

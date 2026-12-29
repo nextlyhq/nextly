@@ -27,7 +27,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { CORE_TABLE_NAMES } from "../../../schemas/core-schema";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
-import { getTableName } from "../../collections/services/collection-utils";
+import { getTableName } from "../../collections/services/collection-table-name";
 import {
   dropFileHeader,
   dropFileLabel,

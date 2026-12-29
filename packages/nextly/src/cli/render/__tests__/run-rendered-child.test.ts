@@ -1,8 +1,8 @@
 /**
  * Under `--json`, standard output holds the one document and nothing else, in a real process:
  * `console.log`, the CLI's logger and a program the run starts (a package manager, say) all write
- * to standard error instead. As text, the same run's lines and its child's reach standard output,
- * which shows this test's child does write there.
+ * to standard error instead. As text into a pipe, which these processes' standard output is, the
+ * command's own text stands there alone in the same way.
  *
  * A run the process ends before it finishes still leaves its one document: Ctrl+C with nothing
  * else listening, a run that ends itself with `process.exit(130)` as the CLI's interrupt handling
@@ -83,14 +83,14 @@ describe("a run in a process of its own", () => {
     expect(ran.stderr).toContain("the child says hello");
   }, 60_000);
 
-  it("as text, the same lines and the child's reach standard output", () => {
+  it("as text into a pipe writes the command's own text alone, and every other line on standard error", () => {
     const ran = runIn("text");
 
     expect(ran.status, ran.stderr).toBe(0);
-    expect(ran.stdout).toContain("console says hello");
-    expect(ran.stdout).toContain("the logger says hello");
-    expect(ran.stdout).toContain("the child says hello");
-    expect(ran.stdout).toContain("text rendering");
+    expect(ran.stdout).toBe("text rendering\n");
+    expect(ran.stderr).toContain("console says hello");
+    expect(ran.stderr).toContain("the logger says hello");
+    expect(ran.stderr).toContain("the child says hello");
   }, 60_000);
 });
 

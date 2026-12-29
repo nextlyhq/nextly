@@ -58,6 +58,15 @@ import {
   type SitePlanAnswer,
 } from "../door-client/plan-on-site";
 import {
+  planCommandUnknown,
+  planNeedsSite,
+  planNotValid,
+  planSizeRefused,
+  plansNotOffered,
+  planTooLarge,
+  planUnreadable,
+} from "../door-client/plan-refusals";
+import {
   liveLine,
   personTokenFor,
   reachSiteChecked,
@@ -70,15 +79,6 @@ import {
 import { runTargetOf } from "../door-client/target";
 import { DRY_RUN_DONE } from "../dry-run";
 import { announceStart, runLineInColor } from "../environment";
-import {
-  planCommandUnknown,
-  planNeedsSite,
-  planNotValid,
-  planSizeRefused,
-  plansNotOffered,
-  planTooLarge,
-  planUnreadable,
-} from "../errors/areas/plans";
 import {
   siteRunConfirmationRequired,
   siteRunDeclined,

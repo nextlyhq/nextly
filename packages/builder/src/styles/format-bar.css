@@ -149,6 +149,8 @@
  * so a note fits beside its name.
  */
 .nx-word-style-choices {
+  /* Holds what its rows hide, so that scrolls with them. */
+  position: relative;
   min-width: 16rem;
   max-width: 22rem;
   /* A site keeps up to fifty: within the screen, scrolling the rest. */
