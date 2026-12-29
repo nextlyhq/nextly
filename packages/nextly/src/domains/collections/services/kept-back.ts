@@ -19,13 +19,18 @@ import { sameStoredValue } from "../../../shared/lib/same-stored-value";
 type Fields = Readonly<Record<string, unknown>>;
 type OwnRules = Parameters<typeof applyFieldWriteAccess>[0];
 
-interface KeptBack {
+interface AskedOf {
   /** The one field the update sends. */
   readonly field: string;
   /** The entry as its writer reads it. */
   readonly shown: Fields;
-  /** What was kept back, once the rules have judged the update. */
-  names?: readonly string[];
+  /** The fields inside it that a row needs, by path: a draft is saved without asking for them. */
+  readonly required: ReadonlySet<string>;
+}
+
+interface KeptBack extends AskedOf {
+  /** The paths the rules refused, once they have judged the update. */
+  refused?: readonly string[];
   /** The field's stored value, which the rules judged the update over. */
   stored?: unknown;
 }
@@ -39,11 +44,11 @@ const asked = new WeakMap<object, KeptBack>();
  */
 export function askKeptBack(
   context: Record<string, unknown>,
-  about: { readonly field: string; readonly shown: Fields }
+  about: AskedOf
 ): () => readonly string[] {
   const record: KeptBack = { ...about };
   asked.set(context, record);
-  return () => record.names ?? [];
+  return () => namesOf(record.refused ?? [], record.shown);
 }
 
 /**
@@ -56,43 +61,59 @@ export async function applyOwnFieldRules(
   context: Record<string, unknown> | undefined
 ): Promise<void> {
   const record = context && asked.get(context);
-  if (!record || record.names !== undefined) {
+  if (!record || record.refused !== undefined) {
     return applyFieldWriteAccess(rules);
   }
   record.stored = rules.entry?.[record.field];
   const refused = await fieldWritesRefused(rules, () =>
     Promise.resolve({ ...record.shown })
   );
-  const names = [...refused]
-    .filter(path => path.split(".")[0] === record.field)
-    .map(path => asShown(path, record.shown));
-  record.names = [...new Set(names)];
+  record.refused = [...refused].filter(
+    path => path.split(".")[0] === record.field
+  );
 }
 
 /**
  * Refuse, before anything is written, an update that was asked about where the rules kept back all it
- * would have changed.
+ * would have changed, or took from a row it adds a value the row needs.
  *
  * @throws NextlyError (`FORBIDDEN`) naming the parts, never a value.
  */
-export function refuseNothingLeft(
+export function refuseKeptBackWhole(
   context: Record<string, unknown> | undefined,
   left: Fields
 ): void {
   const record = context && asked.get(context);
-  if (!record?.names?.length) return;
-  const { field, names, stored } = record;
-  if (
-    Object.hasOwn(left, field) &&
-    !sameStoredValue(stored, left[field], "json")
-  ) {
-    return;
-  }
+  if (!record?.refused?.length) return;
+  const { field, refused, required, shown, stored } = record;
+  const needed = refused.filter(
+    path => required.has(path) && lacksAt(path, left)
+  );
+  const nothingLeft =
+    !Object.hasOwn(left, field) || sameStoredValue(stored, left[field], "json");
+  if (needed.length === 0 && !nothingLeft) return;
+  const names = namesOf(nothingLeft ? refused : needed, shown);
   throw new NextlyError({
     code: "FORBIDDEN",
-    publicMessage: `You may not change ${names.join(", ")}, and nothing else was left to save. Nothing was saved.`,
-    logContext: { reason: "update-kept-back-whole", field, names },
+    publicMessage: `You may not change ${names.join(", ")}, and ${nothingLeft ? "nothing else was left to save" : "a new row needs it"}. Nothing was saved.`,
+    logContext: { reason: "update-kept-back-whole", field, refused },
   });
+}
+
+/** Whether a row that would hold the field at `path` is left without a value there. */
+function lacksAt(path: string, left: Fields): boolean {
+  const above = path.split(".");
+  const name = above.pop() ?? path;
+  const rows = above.reduce(
+    (level, each) => level.flatMap(row => nestedRows(row[each])),
+    [left]
+  );
+  return rows.some(row => row[name] === undefined || row[name] === null);
+}
+
+/** The names `paths` are told by, each once (`asShown`). */
+function namesOf(paths: readonly string[], shown: Fields): string[] {
+  return [...new Set(paths.map(path => asShown(path, shown)))];
 }
 
 /** `path` as far as `shown` holds it: a part its writer isn't shown goes by what holds it. */

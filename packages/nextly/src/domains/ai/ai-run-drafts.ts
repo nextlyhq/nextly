@@ -54,7 +54,7 @@ export async function admitRunDraft(
   target: AIRunTarget | null
 ): Promise<AdmittedDraft> {
   const place = placeOf(target);
-  const holds = await refuseUnheldPlace(place);
+  const { holds, required } = await heldPlace(place);
   const read = await asCaller(caller, ({ user, authenticatedScope }) =>
     readDocumentIn(
       { kind: "collection", slug: place.collection, id: place.id },
@@ -96,7 +96,11 @@ export async function admitRunDraft(
   return Object.freeze({
     entry,
     save: (value: unknown) =>
-      saveDraft(caller, { ...place, id: entry.id }, { entry, version, value }),
+      saveDraft(
+        caller,
+        { ...place, id: entry.id },
+        { entry, version, required, value }
+      ),
   });
 }
 
@@ -104,7 +108,12 @@ export async function admitRunDraft(
 async function saveDraft(
   caller: ServiceOpts,
   place: Place,
-  save: { entry: AIRunDocument; version: string; value: unknown }
+  save: {
+    entry: AIRunDocument;
+    version: string;
+    required: ReadonlySet<string>;
+    value: unknown;
+  }
 ): Promise<AIRunDraftSaved> {
   const { collection, id, field } = place;
   if (save.value === undefined) {
@@ -115,7 +124,11 @@ async function saveDraft(
   }
   // A context of this save's own, by which what it kept back is told.
   const context: Record<string, unknown> = {};
-  const keptBack = askKeptBack(context, { field, shown: save.entry });
+  const keptBack = askKeptBack(context, {
+    field,
+    shown: save.entry,
+    required: save.required,
+  });
   const result = await asCaller(caller, resolved =>
     getService("collectionsHandler").updateEntry(
       {
@@ -169,9 +182,11 @@ function noPlace(why: string): NextlyError {
 
 /**
  * Refuse a collection no draft can wait in, and a field a result can't be written to. Answers whether
- * a change to a live entry there waits as a draft.
+ * a change to a live entry there waits as a draft, and which fields inside the field a row needs.
  */
-async function refuseUnheldPlace(place: Place): Promise<boolean> {
+async function heldPlace(
+  place: Place
+): Promise<{ holds: boolean; required: ReadonlySet<string> }> {
   const { collection, field } = place;
   const found = await getService("collectionsHandler").getCollection({
     collectionName: collection,
@@ -205,5 +220,19 @@ async function refuseUnheldPlace(place: Place): Promise<boolean> {
       `parts of "${field}" have edit rules of their own, which a draft from AI can't be held to yet`
     );
   }
-  return (await schemaDraftSplit(view)).eligible;
+  return {
+    holds: (await schemaDraftSplit(view)).eligible,
+    required: new Set(requiredInside(declared, field)),
+  };
+}
+
+/** The required fields inside the field at `path`, at any depth, each by its own path. */
+function requiredInside(field: unknown, path: string): string[] {
+  return addressableFields((field as { fields?: unknown }).fields).flatMap(
+    each => {
+      const { name, required } = each as { name?: string; required?: unknown };
+      const at = `${path}.${name}`;
+      return [...(required === true ? [at] : []), ...requiredInside(each, at)];
+    }
+  );
 }
