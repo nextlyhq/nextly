@@ -53,6 +53,7 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
     "--collection",
     "posts",
   ],
+  ["content", "describe", "--collection", "posts"],
   // Review state, read as the same person.
   ["workflows", "get", "--collection", "posts"],
   [
