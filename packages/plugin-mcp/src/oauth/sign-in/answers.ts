@@ -128,7 +128,7 @@ const TOKEN_ERRORS: Readonly<Record<TokenError, readonly [number, string]>> = {
   ],
   invalid_client: [
     401,
-    "This site doesn't know the client, or it sent a secret: clients here have none.",
+    "This site doesn't know the client, or it sent a secret or an assertion: the only method here is none.",
   ],
   invalid_grant: [
     400,

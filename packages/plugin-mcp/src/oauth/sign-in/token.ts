@@ -10,14 +10,21 @@
  * within the limits (`token-limits.ts`), the client is known and not blocked,
  * and only then is the credential given to core.
  *
+ * The record of connections has the last word (`connections/recorder.ts`): the
+ * tokens core gives for a connection that is ended there are never handed on,
+ * and its pass is ended. That is how one ended at another address of the site,
+ * whose passes core ends only for that address, is over at this one.
+ *
  * An app is looked up in the table alone; nothing is fetched on an app's own
- * request. Nothing an app sent is logged.
+ * request. Nothing an app sent is logged: a line that names an app names it as
+ * the site's own table does.
  *
  * @module oauth/sign-in/token
  */
 import type { AiAppPassTokens, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 
-import { appNameFacts } from "../audit-facts";
+import { MOST_PER_APP } from "../../connections/recorder";
+import { appNameFacts, auditValue } from "../audit-facts";
 import { knownClient, type KnownApp } from "../registry";
 import { auditOf } from "../route-help";
 
@@ -25,9 +32,13 @@ import { connectState, isPassingRefusal } from "./access";
 import { tokenAnswer, tokenError, type TokenError } from "./answers";
 import { SIGN_IN_AUDIT_KINDS } from "./audit";
 import { blockState } from "./blocked";
-import { addressOf, endBlocked, passesOf, type SignInServing } from "./serving";
+import { addressOf, endPass, passesOf, type SignInServing } from "./serving";
 import { admitTokenAttempt } from "./token-limits";
-import { readTokenRequest, type TokenRequest } from "./token-request";
+import {
+  readTokenRequest,
+  type RefusedAssertion,
+  type TokenRequest,
+} from "./token-request";
 
 /** Answer an app's token request. */
 export async function token(
@@ -36,7 +47,10 @@ export async function token(
   serving: SignInServing
 ): Promise<Response> {
   const read = await readTokenRequest(request, addressOf(serving).resource);
-  if (!read.ok) return tokenError(read.error);
+  if (!read.ok) {
+    if (read.asserted !== undefined) await logAssertion(ctx, read.asserted);
+    return tokenError(read.error);
+  }
   const { asked } = read;
 
   // Before a code or token is spent, so an app keeps it for when AI apps may
@@ -67,7 +81,9 @@ export async function token(
       return tokenError(outcome.error);
     }
     return tokenError(
-      attempt.afterTooManyFailures ? "too_many_requests" : outcome.error
+      outcome.guess && attempt.afterTooManyFailures
+        ? "too_many_requests"
+        : outcome.error
     );
   }
   await attempt.giveBack();
@@ -88,9 +104,40 @@ export async function token(
 /** What an exchange came to. */
 type ExchangeOutcome =
   | { readonly ok: true; readonly tokens: AiAppPassTokens }
-  | { readonly ok: false; readonly error: TokenError };
+  | {
+      readonly ok: false;
+      readonly error: TokenError;
+      /**
+       * Whether core didn't know the credential, or not from this client: what
+       * a guess comes to, and all that too many failures keep back.
+       */
+      readonly guess: boolean;
+    };
 
-const failed = (error: TokenError): ExchangeOutcome => ({ ok: false, error });
+const failed = (error: TokenError, guess = false): ExchangeOutcome => ({
+  ok: false,
+  error,
+  guess,
+});
+
+/**
+ * Say in the log that a known app sent a signed assertion. No assertion is
+ * checked here, so none may be taken as if it had been; the site's metadata
+ * names no method but `none`, and this tells an app that uses another anyway.
+ */
+async function logAssertion(
+  ctx: PluginRouteContext,
+  { clientId, method }: RefusedAssertion
+): Promise<void> {
+  const app = clientId === null ? null : await knownClient(ctx.db, clientId);
+  if (app === null) return;
+  ctx.logger.warn("An AI app sent a client assertion, which was refused", {
+    reason: "mcp-sign-in-client-assertion",
+    clientId: app.clientId,
+    app: app.name,
+    method,
+  });
+}
 
 /** Give the credential to core, as the client it is presented by. */
 async function exchange(
@@ -110,8 +157,7 @@ async function exchange(
   // Before the code or token is spent, so an app keeps it.
   if (block === "unknown") return failed("temporarily_unavailable");
   if (block !== null) {
-    await finishBlock(ctx, serving, block.id);
-    // And a pass that has no record.
+    // Over already by the record, which the block ended.
     await passes.revoke(credential);
     return failed("invalid_grant");
   }
@@ -127,7 +173,10 @@ async function exchange(
       ? await passes.rotate(credential, { clientId })
       : await passes.issue(credential, { ...proof, clientId });
   if (answered.ok) {
-    await notePickedUp(ctx, serving, answered);
+    if (await isOver(request, ctx, serving, app, answered)) {
+      await endPass(ctx, answered.connectionId);
+      return failed("invalid_grant");
+    }
     return { ok: true, tokens: answered };
   }
   // AI access was turned off meanwhile, or the person may not connect apps at
@@ -136,75 +185,147 @@ async function exchange(
   if (isPassingRefusal(answered.reason)) {
     return failed("temporarily_unavailable");
   }
-  if (answered.reason === "reused") {
-    await recordReuse(
-      request,
-      ctx,
-      app,
-      proof === null
-        ? SIGN_IN_AUDIT_KINDS.refreshReused
-        : SIGN_IN_AUDIT_KINDS.codeReplayed
-    );
-  }
-  return failed("invalid_grant");
-}
-
-/**
- * End what blocking the app couldn't, as the block would have, so that each
- * person it disconnects is counted by it.
- *
- * Anybody can name the app here, and gains nothing by it: only connections the
- * block was to end are ended, once that is done nothing is left to do, and the
- * request stands behind the token limits like any other. What is still left
- * doesn't change the answer.
- */
-async function finishBlock(
-  ctx: PluginRouteContext,
-  serving: SignInServing,
-  blockId: string
-): Promise<void> {
-  try {
-    await endBlocked(ctx, serving, blockId);
-  } catch (error) {
-    ctx.logger.error("A blocked AI app's connections can't be read", {
-      reason: "mcp-block-connections-unread",
-      error: error instanceof Error ? error.message : String(error),
+  if (answered.over !== undefined) {
+    await noteOver(request, ctx, serving, {
+      ...answered.over,
+      presentedBy: app,
+      reusedAs:
+        answered.reason !== "reused"
+          ? null
+          : proof === null
+            ? SIGN_IN_AUDIT_KINDS.refreshReused
+            : SIGN_IN_AUDIT_KINDS.codeReplayed,
     });
   }
+  // One that was good once is told so, however many failures came before: who
+  // holds it learns nothing new, and its app would otherwise go on trying.
+  return failed("invalid_grant", answered.reason === "invalid");
 }
 
 /**
- * Note that the app has its tokens. Told at every renewal too, so one that
- * couldn't be noted is noted at the next, and never a reason to keep back
- * tokens core has already issued: the code they came from is spent.
+ * Whether the record holds the connection of these tokens as ended, noting on
+ * it that the app has them where it doesn't. A record that can't be asked is
+ * never a reason to keep back tokens core has issued, since what they came
+ * from is spent: the app would lose its connection over a moment's fault, and
+ * the record is asked again at its next renewal and at the door.
  */
-async function notePickedUp(
+async function isOver(
+  request: Request,
   ctx: PluginRouteContext,
   serving: SignInServing,
-  { connectionId, passEndsAt }: AiAppPassTokens
-): Promise<void> {
+  app: KnownApp,
+  tokens: AiAppPassTokens
+): Promise<boolean> {
+  const { connectionId } = tokens;
   try {
-    await serving.parts.recorder.pickedUp(ctx, connectionId, passEndsAt);
+    const noted = await serving.parts.recorder.renewed(
+      ctx,
+      connectionId,
+      tokens
+    );
+    if (noted === "first") {
+      await endBeyondMost(request, ctx, serving, app, connectionId);
+    }
+    return noted === "ended";
   } catch (error) {
-    ctx.logger.error("An AI app's connection can't be noted as picked up", {
+    ctx.logger.error("An AI app's connection can't be noted as renewed", {
       reason: "mcp-connection-not-noted",
       connectionId,
       error: error instanceof Error ? error.message : String(error),
     });
+    return false;
   }
 }
 
 /**
- * Record a code or refresh token presented a second time: one of its two
- * holders isn't the app, and core has ended the connection.
+ * End what the person has of the app beyond the most they may have, now that
+ * one more was picked up, and record each on the audit log: they see an app
+ * stop on one of their computers, and this says why.
  */
-async function recordReuse(
+async function endBeyondMost(
   request: Request,
   ctx: PluginRouteContext,
+  serving: SignInServing,
   app: KnownApp,
-  kind: string
+  connectionId: string
 ): Promise<void> {
-  // Core keeps the caller's address and client from the request, and nothing
-  // of its body, which holds what was presented.
-  await auditOf(ctx).write({ kind, request, metadata: appNameFacts(app) });
+  const ended = await serving.parts.recorder.endBeyondMost(ctx, connectionId);
+  for (const { connectionId: id, userId } of ended) {
+    // Each on its own: all of them are ended on record already, so one that
+    // can't be written down keeps none of the others from it.
+    try {
+      await auditOf(ctx).write({
+        kind: SIGN_IN_AUDIT_KINDS.replaced,
+        targetUserId: userId,
+        request,
+        metadata: { ...appNameFacts(app), mostPerApp: MOST_PER_APP },
+      });
+    } catch (error) {
+      ctx.logger.error(
+        "An AI app's replaced connection isn't on the audit log",
+        {
+          reason: "mcp-connection-replaced-not-audited",
+          connectionId: id,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
+    }
+    await endPass(ctx, id);
+  }
+}
+
+/** A connection core found over, and how that was learnt. */
+interface FoundOver {
+  readonly connectionId: string;
+  readonly userId: string;
+  /** The client its pass was issued to. */
+  readonly clientId: string;
+  readonly endedNow: boolean;
+  /** The app the request named, which may be another. */
+  readonly presentedBy: KnownApp;
+  /** The audit kind of a code or token presented twice; null for another end. */
+  readonly reusedAs: string | null;
+}
+
+/**
+ * Note on the record that core holds a connection as over, and on the audit
+ * log, once, that a code or refresh token of it was presented a second time:
+ * one of its two holders isn't the app, and core has ended the connection. The
+ * row names the app the pass was issued to, and the one the request named
+ * where that is another. Never a reason to answer the app differently.
+ */
+async function noteOver(
+  request: Request,
+  ctx: PluginRouteContext,
+  serving: SignInServing,
+  over: FoundOver
+): Promise<void> {
+  const { connectionId, reusedAs, presentedBy } = over;
+  try {
+    await serving.parts.recorder.ended(
+      ctx,
+      connectionId,
+      reusedAs === null ? "pass-over" : "token-reused"
+    );
+    if (reusedAs === null || !over.endedNow) return;
+    const isOwn = presentedBy.clientId === over.clientId;
+    const app = isOwn ? presentedBy : await knownClient(ctx.db, over.clientId);
+    // Core keeps the caller's address and client from the request, and nothing
+    // of its body, which holds what was presented.
+    await auditOf(ctx).write({
+      kind: reusedAs,
+      targetUserId: over.userId,
+      request,
+      metadata: {
+        ...(app === null ? {} : appNameFacts(app)),
+        ...(isOwn ? {} : { presentedAs: auditValue(presentedBy.clientId) }),
+      },
+    });
+  } catch (error) {
+    ctx.logger.error("An AI app's connection can't be noted as over", {
+      reason: "mcp-connection-over-not-noted",
+      connectionId,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
 }

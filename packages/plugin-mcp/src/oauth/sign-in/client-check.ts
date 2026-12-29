@@ -20,6 +20,7 @@
  */
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
 
+import { isDocumentRefusal } from "../client-document";
 import { consentFacts, type ConsentFacts } from "../consent-facts";
 import type { ClientDocumentFetcher } from "../document-fetch";
 import { forgetAfterFetch } from "../document-rows";
@@ -81,9 +82,15 @@ export async function checkClient(
     { userId }
   );
   if (!resolved.ok) {
-    throw resolved.reason === "unknown"
-      ? signInError("MCP_SIGN_IN_APP_UNKNOWN", "client-unknown")
-      : signInError("MCP_SIGN_IN_APP_NOT_CHECKED", `client-${resolved.reason}`);
+    const { reason } = resolved;
+    throw signInError(
+      reason === "unknown"
+        ? "MCP_SIGN_IN_APP_UNKNOWN"
+        : isDocumentRefusal(reason)
+          ? "MCP_SIGN_IN_APP_UNUSABLE"
+          : "MCP_SIGN_IN_APP_NOT_CHECKED",
+      `client-${reason}`
+    );
   }
 
   if (resolved.from === "fetched") await forgetAfterFetch(ctx);
@@ -114,8 +121,8 @@ export async function checkClient(
   };
 }
 
-/** Whether `redirectUri` is a page of this site. */
-function returnsToSite(
+/** Whether `redirectUri` is a page of this site, to which no app returns. */
+export function returnsToSite(
   redirectUri: string,
   site: Pick<ClientCheckDeps, "siteHosts" | "issuer">
 ): boolean {
