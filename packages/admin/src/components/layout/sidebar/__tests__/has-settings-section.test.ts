@@ -59,6 +59,12 @@ describe("hasSettingsSection", () => {
     expect(hasSettingsSection(NONE, settled)).toBe(false);
   });
 
+  it("shows the entry to that reader where the panel lists a page open to everyone", () => {
+    expect(hasSettingsSection(NONE, { ...settled, openToEveryone: true })).toBe(
+      true
+    );
+  });
+
   /**
    * Shown while the grants resolve, matching the rest of the rail: an entry
    * appearing a moment after the page settles reads as the UI changing its

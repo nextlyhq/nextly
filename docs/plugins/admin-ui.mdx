@@ -2015,7 +2015,8 @@ contributes: {
 
 - **Groups are joined by `id`.** A group's `id` is the address segment after
   `/admin/settings/`. Where core's Settings menu already has a group of that id (`site`,
-  `people`, `developers`), your pages are listed after core's own, under core's heading.
+  `people`, `ai`, `developers`), your pages are listed after core's own, under core's
+  heading. The `ai` group, core's Access with it, is not in the menu while AI is turned off.
   Where another plugin declared the same id first, its heading and place are used. So
   declare every group you host pages in; your pages keep their place when core or another
   plugin later adds a group of the same id.
@@ -2033,7 +2034,9 @@ The app refuses to start on a group `id` or page `path` that is not lower-case l
 digits and single dashes starting with a letter, a group with no label or declared twice
 by one plugin, a page in a group its own plugin does not declare, and two pages, yours or
 another plugin's, at one address, and a group whose `id` is an address core's own Settings
-pages use, such as `email` or `webhooks` (`CORE_SETTINGS_SEGMENTS` from `nextly/config`).
+pages use, such as `email` or `webhooks` (`CORE_SETTINGS_SEGMENTS` from `nextly/config`), and
+a page at the address of core's own page in a group plugins share, `/admin/settings/ai/access`
+(`CORE_PAGES_IN_SHARED_GROUPS`).
 
 A reader is sent only the pages whose `requiredPermission` they hold: a page they may not
 open is not in what the admin receives, so its label, address and permission are never told
