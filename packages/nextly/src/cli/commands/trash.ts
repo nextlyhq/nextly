@@ -20,7 +20,8 @@
  * here is `plan-only`, so a project whose code differs from the site's changes
  * nothing by listing. A restore and an emptying first compare the collections
  * they are about to change with the code, those of the entries a deletion took
- * with it included, and refuse where the fields differ.
+ * with it included, and the field groups those collections use, and refuse
+ * where the fields differ.
  *
  * A restore that finds a unique value taken since (another entry took the
  * slug) names it, writes nothing, and ends saying to free it and run the
@@ -182,7 +183,8 @@ function namingPermission(
 interface TrashAsPerson {
   /**
    * Refuses, changing nothing, where the project's code describes one of the
-   * collections these items hold entries of differently than the database does.
+   * collections these items hold entries of, or a field group one uses,
+   * differently than the database does.
    */
   assertCodeDescribes: (
     items: readonly Pick<ListedItem, "id" | "scopeSlug">[]

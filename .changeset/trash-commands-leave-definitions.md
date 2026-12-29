@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-`nextly trash list` changes nothing in the database. `nextly trash restore` and `nextly trash empty` leave the stored definitions as they are and compare them with your project's code first: where the fields of a collection they are about to change differ, they stop, changing nothing, and name each field. Run them from the code the database was deployed from.
+`nextly trash list` changes nothing in the database. `nextly trash restore` and `nextly trash empty` leave the stored definitions as they are and compare them with your project's code first: where the fields of a collection they are about to change, or of a field group it uses, differ, they stop, changing nothing, and name each field. Run them from the code the database was deployed from.

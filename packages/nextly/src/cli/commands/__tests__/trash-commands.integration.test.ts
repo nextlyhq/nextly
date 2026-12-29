@@ -18,8 +18,9 @@
  *   is answered as not in the trash.
  * - From code that isn't the database's: `list` changes no table; `restore`
  *   and `empty` refuse with exit 2, naming the fields, only where a collection they
- *   would change differs, one whose entry the deletion took with it included, and never write a definition. Each acts on the very
- *   records it compared: what is deleted after that comparison stays in the trash.
+ *   would change differs, one whose entry the deletion took with it included, or a field group
+ *   such a collection uses, and never write a definition. Each acts on the very records it
+ *   compared: what is deleted after that comparison stays in the trash.
  *
  * @module cli/commands/__tests__/trash-commands.integration.test
  */
@@ -107,7 +108,13 @@ vi.mock("../media-reindex-definitions", async importOriginal => {
 });
 
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
-import { defineCollection, defineConfig, text } from "../../../config";
+import {
+  defineCollection,
+  defineConfig,
+  defineFieldGroup,
+  fieldGroup,
+  text,
+} from "../../../config";
 import { getService } from "../../../di/service-access";
 import { Nextly } from "../../../direct-api/nextly";
 import {
@@ -173,15 +180,58 @@ const notesPlugin = definePlugin({
   contributes: { collections: [notesCollection] },
 });
 
-const config = defineConfig({
-  plugins: [notesPlugin],
-  collections: [
-    defineCollection({
-      slug: POSTS,
-      fields: [text({ name: "title" }), text({ name: "slug", unique: true })],
-    }),
-  ],
-});
+/** The pages hold the first field group, which holds the second; no collection holds the third. */
+const PAGES = "clitrash_pages";
+const SEO = "clitrash_seo";
+const CARD = "clitrash_card";
+const UNUSED = "clitrash_unused";
+
+const POST_FIELDS = [
+  text({ name: "title" }),
+  text({ name: "slug", unique: true }),
+];
+
+/**
+ * The project's code: the posts with `posts`, and each field group named in
+ * `extra` with one more field than the site's.
+ */
+function projectWith(posts: typeof POST_FIELDS, extra: readonly string[] = []) {
+  const more = (slug: string) =>
+    extra.includes(slug) ? [text({ name: "laptop_only" })] : [];
+  return defineConfig({
+    plugins: [notesPlugin],
+    collections: [
+      defineCollection({ slug: POSTS, fields: posts }),
+      defineCollection({
+        slug: PAGES,
+        fields: [
+          text({ name: "title" }),
+          fieldGroup({ name: "seo", component: SEO }),
+        ],
+      }),
+    ],
+    fieldGroups: [
+      defineFieldGroup({
+        slug: SEO,
+        fields: [
+          text({ name: "summary" }),
+          fieldGroup({ name: "card", component: CARD }),
+          ...more(SEO),
+        ],
+      }),
+      defineFieldGroup({
+        slug: CARD,
+        fields: [text({ name: "headline" }), ...more(CARD)],
+      }),
+      defineFieldGroup({
+        slug: UNUSED,
+        fields: [text({ name: "headline" }), ...more(UNUSED)],
+      }),
+    ],
+  });
+}
+
+const config = projectWith(POST_FIELDS);
 
 /** A context whose logger keeps every line, by kind. */
 function contextKeeping(said: string[]): CommandContext {
@@ -616,17 +666,8 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
       text({ name: "laptop_only" }),
     ];
 
-    /** From now on the project declares the posts with `fields`. */
-    function onOtherCode(fields: typeof LAPTOP): void {
-      const other = defineConfig({
-        plugins: [notesPlugin],
-        collections: [
-          defineCollection({
-            slug: POSTS,
-            fields,
-          }),
-        ],
-      });
+    /** From now on the project's code is `other`. */
+    function onOtherCode(other: typeof config): void {
       loaded.appConfig = other;
       loaded.config = {
         ...other,
@@ -635,8 +676,12 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
     }
 
     /** How `action` ended and which tables it changed, from the other code. */
-    async function run(action: () => Promise<void>, fields = LAPTOP) {
-      onOtherCode(fields);
+    async function run(
+      action: () => Promise<void>,
+      fields = LAPTOP,
+      groups: readonly string[] = []
+    ) {
+      onOtherCode(projectWith(fields, groups));
       const before = await wholeDatabase(dialect);
       const { code, printed } = await ending(action);
       return {
@@ -677,6 +722,55 @@ describeEachDialect("nextly trash list, restore and empty", dialect => {
           "Run it from the code this database was deployed from."
         );
         expect(refused.changed).toEqual([]);
+      },
+      120_000
+    );
+
+    it.each([
+      ["restore", {}, "uses", SEO],
+      ["restore", {}, "uses through another", CARD],
+      ["restore", { dryRun: true }, "uses", SEO],
+      ["empty", {}, "uses", SEO],
+      ["empty", {}, "uses through another", CARD],
+      ["empty", { dryRun: true }, "uses", SEO],
+    ] as const)(
+      "refuses to %s %o entries of a collection that %s a field group that differs, and changes nothing",
+      async (verb, options, _how, group) => {
+        const id = await trashed(PAGES, "Deleted on the site");
+        const refused = await run(
+          () =>
+            verb === "restore"
+              ? trashRestoreAction(id, options, begin(verb))
+              : trashEmptyAction(options, begin(verb)),
+          POST_FIELDS,
+          [group]
+        );
+        expect(refused.code, refused.printed).toBe(2);
+        expect(refused.printed).toContain("(CODE_DIFFERS_FROM_DATABASE)");
+        expect(refused.printed).toContain(
+          `field group \`${group}\`: only in the code: \`laptop_only\``
+        );
+        expect(refused.changed).toEqual([]);
+      },
+      120_000
+    );
+
+    it.each(["restore", "empty"] as const)(
+      "lets %s run where only a field group the collection does not use differs",
+      async verb => {
+        const id = await trashed(PAGES, "Deleted on the site");
+        const ran = await run(
+          () =>
+            verb === "restore"
+              ? trashRestoreAction(id, {}, begin(verb))
+              : trashEmptyAction({}, begin(verb)),
+          POST_FIELDS,
+          [UNUSED]
+        );
+        expect(ran.code, ran.printed).toBeUndefined();
+        expect(ran.printed).toContain(
+          verb === "restore" ? "Restored" : "Removed 1 entry for good."
+        );
       },
       120_000
     );

@@ -4,7 +4,8 @@
  * holds (`domains/media/usage/code-and-database`). Read from the configuration
  * as loaded and the stored definitions. `nextly media reindex-usage` asks it
  * of every type, before anything of the site starts; `nextly trash restore`
- * and `nextly trash empty` of the collections they are about to change.
+ * and `nextly trash empty` of the collections they are about to change and the
+ * field groups those use.
  *
  * @module cli/commands/media-reindex-definitions
  */
@@ -20,6 +21,7 @@ import {
 import {
   compareDefinitions,
   differenceLine,
+  fieldGroupsOfCollections,
   silentJsonFields,
   type DeclaredDefinition,
   type DefinitionComparison,
@@ -45,9 +47,10 @@ type DeclaredTypes = Pick<
 
 /**
  * Refuses, changing nothing, a change to entries of the collections `slugs`
- * where the code and the database describe the fields of one differently,
- * naming each: the hooks and rules that would run are this code's, on entries
- * of the other's. Any other collection that differs refuses nothing.
+ * where the code and the database describe the fields of one, or of a field
+ * group it uses, differently, naming each: the hooks and rules that would run
+ * are this code's, on entries of the other's. Any other type that differs
+ * refuses nothing.
  */
 export async function assertCodeDescribesCollections(
   config: DeclaredTypes,
@@ -55,9 +58,16 @@ export async function assertCodeDescribesCollections(
   logger: Logger,
   slugs: ReadonlySet<string>
 ): Promise<void> {
-  const { differences } = await comparedWithDatabase(config, adapter, logger);
+  const { declared, stored, differences } = await comparedWithDatabase(
+    config,
+    adapter,
+    logger
+  );
+  const groups = fieldGroupsOfCollections(slugs, declared, stored);
   const touched = differences.filter(
-    ({ kind, slug }) => kind === "collection" && slugs.has(slug)
+    ({ kind, slug }) =>
+      (kind === "collection" && slugs.has(slug)) ||
+      (kind === "field group" && groups.has(slug))
   );
   if (touched.length === 0) return;
   throw codeDiffersFromDatabase(
@@ -141,12 +151,17 @@ async function unlistedLanguages(
     .sort();
 }
 
-/** Every type the code declares, and how each compares with what the database stores. */
+/** Every type the code declares and every one the database stores, and how the two compare. */
 async function comparedWithDatabase(
   config: DeclaredTypes,
   adapter: DrizzleAdapter,
   logger: Logger
-): Promise<DefinitionComparison & { declared: DeclaredDefinition[] }> {
+): Promise<
+  DefinitionComparison & {
+    declared: DeclaredDefinition[];
+    stored: StoredDefinition[];
+  }
+> {
   const of = (
     kind: DefinitionKind,
     types: readonly { slug: string; fields: DeclaredDefinition["fields"] }[]
@@ -200,5 +215,5 @@ async function comparedWithDatabase(
       await new FieldGroupRegistryService(adapter, logger).getAllComponents()
     ),
   ];
-  return { declared, ...compareDefinitions(declared, stored) };
+  return { declared, stored, ...compareDefinitions(declared, stored) };
 }
