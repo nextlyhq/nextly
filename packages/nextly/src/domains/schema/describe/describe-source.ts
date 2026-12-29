@@ -461,17 +461,39 @@ async function insideTold(
   return { holds: fields.map(each => each.field.name) };
 }
 
+/** Whether a field holds a list of values rather than a single one. */
+function holdsManyValues(each: Told): boolean {
+  const { field, stored } = each;
+  return (
+    field.hasMany === true ||
+    field.type === "chips" ||
+    relationHoldsReferenceList(stored as RelationshipKeyField) ||
+    isListField(field as Parameters<typeof isListField>[0])
+  );
+}
+
+/**
+ * The one-word flags a described field carries, in the order a description
+ * spells them: required, many (a list), markdown (rich text), translated.
+ */
+function fieldFlags(
+  each: Told,
+  extras: { readonly required?: boolean }
+): Partial<DescribedField> {
+  return {
+    ...(extras.required === true ? { required: true as const } : {}),
+    ...(holdsManyValues(each) ? { many: true as const } : {}),
+    ...(each.field.type === "richText" ? { markdown: true as const } : {}),
+    ...(each.translated ? { translated: true as const } : {}),
+  };
+}
+
 async function described(each: Told, asked: Asked): Promise<DescribedField> {
-  const { field, stored, translated } = each;
+  const { field, stored } = each;
   const { tellable, readable, caller } = asked;
   const extras = EXTRAS.parse(stored);
   const label = extras.label?.trim();
   const help = extras.admin?.description?.trim();
-  const holdsMany =
-    field.hasMany === true ||
-    field.type === "chips" ||
-    relationHoldsReferenceList(stored as RelationshipKeyField) ||
-    isListField(field as Parameters<typeof isListField>[0]);
   return {
     name: field.name,
     // One word for a field group, whichever its definition was stored under.
@@ -480,10 +502,7 @@ async function described(each: Told, asked: Asked): Promise<DescribedField> {
       ? { label }
       : {}),
     ...(help !== undefined && help !== "" && tellable(help) ? { help } : {}),
-    ...(extras.required === true ? { required: true as const } : {}),
-    ...(holdsMany ? { many: true as const } : {}),
-    ...(field.type === "richText" ? { markdown: true as const } : {}),
-    ...(translated ? { translated: true as const } : {}),
+    ...fieldFlags(each, extras),
     ...choicesOf(extras.options, tellable),
     ...(await targetsOf(stored, caller)),
     ...(await insideTold(insideOf(each), readable)),
@@ -544,42 +563,74 @@ export type SourceDescription =
   /** No such source, or one the caller may read nothing of. */
   | { readonly kind: "no-such-source" };
 
+/** What a path names: the level inside a field, or a field that holds none. */
+type Opened = { readonly level: Level } | { readonly field: Told };
+
 /**
- * What the path `asked` names: the level inside a field, or a field that holds
- * none; or undefined where the caller may read no such field.
+ * What the names of a path open, one after another from `level`; or undefined
+ * where the caller may read no such field.
  */
 async function openedAt(
-  top: Level,
-  asked: string,
+  level: Level,
+  [name, ...beneath]: readonly string[],
   readable: FieldReadable
-): Promise<{ readonly level: Level } | { readonly field: Told } | undefined> {
-  let level = top;
-  const names = asked.split(".");
-  for (let at = 0; at < names.length; at += 1) {
-    const found = (await readableAt(level, readable)).find(
-      each => each.field.name === names[at]
-    );
-    if (found === undefined) return undefined;
-    const inside = insideOf(found);
-    const last = at === names.length - 1;
-    if (inside.kind === "zone") {
-      if (last) return { field: found };
-      at += 1;
-      const member = inside.members.get(names[at] ?? "");
-      if (member === undefined) return undefined;
-      level = member;
-      if (at === names.length - 1) return { level };
-      continue;
-    }
-    if (last) {
-      return inside.kind === "level"
-        ? { level: inside.level }
-        : { field: found };
-    }
-    if (inside.kind === "nothing") return undefined;
-    level = inside.level;
+): Promise<Opened | undefined> {
+  const field = (await readableAt(level, readable)).find(
+    each => each.field.name === name
+  );
+  if (field === undefined) return undefined;
+  const inside = insideOf(field);
+  if (beneath.length === 0) {
+    return inside.kind === "level" ? { level: inside.level } : { field };
   }
-  return undefined;
+  switch (inside.kind) {
+    case "nothing":
+      return undefined;
+    case "level":
+      return openedAt(inside.level, beneath, readable);
+    case "zone": {
+      // The next name says which field group, and opens it by itself.
+      const [group = "", ...within] = beneath;
+      const member = inside.members.get(group);
+      if (member === undefined) return undefined;
+      return within.length === 0
+        ? { level: member }
+        : openedAt(member, within, readable);
+    }
+  }
+}
+
+/** The described fields of what a path opened: a level's fields, or the one field itself. */
+async function openedFields(
+  opened: Opened,
+  readable: FieldReadable,
+  asked: Asked
+): Promise<DescribedField[]> {
+  const found =
+    "level" in opened
+      ? await readableAt(opened.level, readable)
+      : [opened.field];
+  const fields: DescribedField[] = [];
+  for (const each of found) {
+    fields.push(await described(each, asked));
+  }
+  return fields;
+}
+
+/**
+ * The languages a source reports: none unless it keeps content per language,
+ * or a field the caller may read is translated inside a field group that does.
+ */
+function reportedLanguages(
+  record: {
+    readonly localized: boolean;
+    readonly languages: readonly string[];
+  },
+  mine: readonly Told[]
+): readonly string[] {
+  return record.localized || mine.some(each => each.translated)
+    ? record.languages
+    : [];
 }
 
 /**
@@ -610,24 +661,16 @@ export function describeSource(
     const opened =
       field === undefined
         ? { level: top }
-        : await openedAt(top, field, readable);
+        : await openedAt(top, field.split("."), readable);
     if (opened === undefined) return { kind: "no-such-field" };
     const mine = await everyReadable(top, readable);
     const tellable = await tellableTo(top, mine, caller);
     const asked = { caller, readable, tellable };
-    const fields: DescribedField[] = [];
-    for (const each of "level" in opened
-      ? await readableAt(opened.level, readable)
-      : [opened.field]) {
-      fields.push(await described(each, asked));
-    }
+    const fields = await openedFields(opened, readable, asked);
     const { label, publishes, keepsDrafts, system } = record;
     // One not marked translated has languages in a field group that is, and
     // says so where the caller may read a field of it.
-    const languages =
-      record.localized || mine.some(each => each.translated)
-        ? record.languages
-        : [];
+    const languages = reportedLanguages(record, mine);
     return {
       kind: "described",
       source: {
