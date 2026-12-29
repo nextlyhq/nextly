@@ -72,7 +72,7 @@ Passes run when something drains the jobs queue: a scheduler calling the jobs ro
 
 A step can stop its run for a while instead of going on:
 
-- **Pause** with a reason: `{ ..., pause: { reason: { code: "budget_used_up", text: "The site's AI budget is used up until 1 January." } } }`. The run is saved at the step's position and moves to `paused`, with the reason kept as its stage (`budget_used_up: The site's AI budget is used up until 1 January.`). Nothing moves it until someone resumes it. The code is lowercase letters, digits and underscores; the text is one line of plain words, at most 200 characters. Never put an error's body or anything secret in it: it is shown wherever the run is. A step that pauses with anything else, or with text that holds a key or a token Nextly knows by its shape, fails its run.
+- **Pause** with a reason: `{ ..., pause: { reason: { code: "budget_used_up", text: "The site's AI budget is used up until 1 January." } } }`. The run is saved at the step's position and moves to `paused`, with the reason kept as its stage (`budget_used_up: The site's AI budget is used up until 1 January.`). Nothing moves it until someone resumes it. The code is lowercase letters, digits and underscores; the text is one line of plain words with no control characters, at most 200 characters. Never put an error's body or anything secret in it: it is shown wherever the run is. A step that pauses with anything else, or with text that holds a key or a token Nextly knows by its shape, fails its run.
 - **Wait** until a time: `{ ..., retryAt: new Date(Date.now() + 30_000) }`. The step is saved and the run's next pass is queued for then, at most 24 hours ahead; a later time is brought forward to that. While it waits, no pass is due, `driveNow` runs nothing, and a cancel stops it at once.
 
 A step may finish, pause or wait, but only one of them.
@@ -109,7 +109,9 @@ The run keeps only who started it: the person's id and, for a caller on an API k
 - a key marked as an agent's has an end: one that never expires never stands;
 - they still hold every permission in `runAs.permissions`.
 
-What a step calls is held to its starter too. On an API key, a call that names only the person (`{ as: "user", user: runAs.user }`) is judged by the key, as in a route.
+What a step calls is held to its starter too. On an API key, a call that names only the person (`{ as: "user", user: runAs.user }`) is judged by the key, as in a route, and what it writes is recorded as the key's. For a key marked as an agent's, the agent is recorded behind it.
+
+A step's caller carries no claims, since the run keeps none. So an access rule that decides on a claim must treat a missing one as a no: a rule that lets everybody in but those with `user.restricted` lets such a step in too.
 
 Once they no longer stand, the run fails before the step, with no work done for it, and its error begins `RUN_STARTER_NO_LONGER_STANDS`. A run started by someone who doesn't stand, or lacks a permission, is refused when it is started (`FORBIDDEN`), and nothing is recorded.
 
@@ -131,3 +133,5 @@ defineRunKind({
 ```
 
 `maySteer` can only restrict: someone who may not follow the run still can't steer it, and a check that answers false or throws refuses the steer with [`BACKGROUND_RUN_STEER_REFUSED`](/docs/cli/errors/background-run-steer-refused). A kind that declares none is steered by whoever may follow it. Your own routes, which steer through `ctx.services.runs`, make their own checks.
+
+It is asked about the run, by a site that knows its kind. Someone with `manage-background-jobs` can still retry or cancel the background job that takes the run's next steps, and can steer a run whose plugin is off or gone, so that such a run can always be stopped.

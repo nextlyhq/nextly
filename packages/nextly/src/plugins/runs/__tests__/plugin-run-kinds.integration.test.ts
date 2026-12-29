@@ -28,6 +28,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { readCaller } from "../../../api/authenticated-read";
 import { defineCollection, text } from "../../../config";
+import { AGENT_KEY_AGENT } from "../../../domains/agent-access/caller/agent-key";
+import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
+import { AI_ACCESS_META_KEY } from "../../../domains/command-door/ai-access-level";
 import type { DataRuns } from "../../../domains/data/runs/data-runs";
 import { RUN_STARTER_NO_LONGER_STANDS } from "../../../domains/data/runs/run-as";
 import {
@@ -36,6 +39,7 @@ import {
 } from "../../../domains/data/runs/run-kinds";
 import { JOBS_TABLE } from "../../../domains/jobs/jobs-table";
 import {
+  giveRole,
   person,
   role,
 } from "../../../domains/workflows/__tests__/helpers/step-harness";
@@ -65,7 +69,7 @@ interface Taken {
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * The plugin under test, with four kinds, and another plugin with one. Each
+ * The plugin under test, with five kinds, and another plugin with one. Each
  * step of `test-runs.count` ends its pass (it puts the next one off until
  * now), so one `driveNow` takes one step.
  */
@@ -122,6 +126,31 @@ function plugins(taken: Taken[]) {
               stage: "done",
               counts: {},
               finished: { result: { found: found ?? "?" } },
+            };
+          },
+        }),
+        // Its step writes as its starter, naming only the person.
+        defineRunKind<Record<string, never>, { i: number }>({
+          kind: "test-runs.writing",
+          runAs: { permissions: ["create-posts"] },
+          start: async () => ({
+            position: { i: 0 },
+            stage: "writing",
+            counts: {},
+          }),
+          step: async ({ runAs }) => {
+            const made = await contexts.own?.services.collections.createEntry(
+              "posts",
+              { title: "written by a step" },
+              { as: "user", user: runAs?.user as never }
+            );
+            return {
+              position: { i: 1 },
+              stage: "done",
+              counts: {},
+              finished: {
+                result: { id: String((made?.item as { id: string }).id) },
+              },
             };
           },
         }),
@@ -274,15 +303,22 @@ async function install(dialect: string) {
 const signedIn = (userId: string): Promise<ReadCaller> =>
   readCaller({ userId, authMethod: "session", permissions: [], roles: [] });
 
-/** An API key Ed makes on his own role, and the caller a route hands on for it. */
-async function edsKey(t: TestNextly): Promise<{ id: string; as: ReadCaller }> {
+/** An API key Ed makes on a role of its own, and the caller a route hands on for it. */
+async function edsKey(
+  t: TestNextly,
+  {
+    may = [["read", "posts"]],
+    forAgent = false,
+  }: { may?: readonly [string, string][]; forAgent?: boolean } = {}
+): Promise<{ id: string; as: ReadCaller }> {
   const keys = t.getService("apiKeyService");
-  const roleId = await role(t, "ed-key-role", [["read", "posts"]]);
+  const roleId = await role(t, `ed-key-role-${String(forAgent)}`, may);
   const made = await keys.createApiKey("ed", {
     name: "ed's run key",
     tokenType: "role-based",
     roleId,
     expiresIn: "30d",
+    ...(forAgent ? { forAgent } : {}),
   });
   const id = String(made.meta.id);
   const standing = await keys.keyStandingById(id);
@@ -448,6 +484,81 @@ describe.each(getConfiguredTestDialects())(
         // Ed may read them, and his key may not.
         expect(await found(await signedIn("ed"))).toEqual({ found: "0" });
         expect(await found(key.as)).toEqual({ found: "FORBIDDEN" });
+      });
+
+      it("records what a step writes under the person, or the key it was started on, with the agent behind an agent's key", async () => {
+        const site = await install(dialect);
+        // An agent's key stands only while AI access is on.
+        recordAILock({ environment: {} });
+        try {
+          await site.t.getService("metaService").upsert(AI_ACCESS_META_KEY, {
+            changeId: "a-run-of-an-agents-key",
+            level: "full",
+            changedAt: new Date().toISOString(),
+            changedBy: null,
+            via: "settings",
+          });
+          await giveRole(
+            site.t,
+            "ed",
+            await role(site.t, "ed-writes", [["create", "posts"]])
+          );
+          const may: [string, string][] = [
+            ["read", "posts"],
+            ["create", "posts"],
+          ];
+          const key = await edsKey(site.t, { may });
+          const agents = await edsKey(site.t, { may, forAgent: true });
+
+          const writtenBy = async (as: ReadCaller) => {
+            const { id } = await site.runs.start({
+              kind: "test-runs.writing",
+              input: {},
+              as,
+            });
+            await site.runs.driveNow(id);
+            const run = await site.runs.get(id);
+            expect(run?.error ?? null).toBeNull();
+            const entry = (run?.result as { id: string }).id;
+            const [row] = await site.t.adapter.select<Record<string, unknown>>(
+              "dc_posts",
+              { where: { and: [{ column: "id", op: "=", value: entry }] } }
+            );
+            const [event] = await site.t.adapter.select<
+              Record<string, unknown>
+            >("nextly_content_events", {
+              where: {
+                and: [{ column: "subject_id", op: "=", value: entry }],
+              },
+            });
+            return {
+              row: [row?._changed_by_kind, row?._changed_by_id],
+              event: [
+                event?.actor_kind ?? event?.actorKind,
+                event?.actor_id ?? event?.actorId,
+              ],
+              agent: event?.actor_agent_name ?? event?.actorAgentName ?? null,
+            };
+          };
+
+          expect(await writtenBy(await signedIn("ed"))).toEqual({
+            row: ["person", "ed"],
+            event: ["person", "ed"],
+            agent: null,
+          });
+          expect(await writtenBy(key.as)).toEqual({
+            row: ["apiKey", key.id],
+            event: ["apiKey", key.id],
+            agent: null,
+          });
+          expect(await writtenBy(agents.as)).toEqual({
+            row: ["apiKey", agents.id],
+            event: ["apiKey", agents.id],
+            agent: AGENT_KEY_AGENT.name,
+          });
+        } finally {
+          forgetAILock();
+        }
       });
 
       it("is not started for a person who isn't signed in to ask for it, however well they are known", async () => {

@@ -328,7 +328,7 @@ export function checkedPauseReason(reason: unknown): RunPauseReason {
     !PAUSE_CODE.test(code) ||
     text.length === 0 ||
     text.length > RUN_PAUSE_TEXT_MOST ||
-    hasControlCharacter(text) ||
+    !isOnePlainLine(text) ||
     holdsKnownCredential(text)
   ) {
     throw NextlyError.invalidInput({
@@ -339,13 +339,18 @@ export function checkedPauseReason(reason: unknown): RunPauseReason {
   return { code, text };
 }
 
-/** Whether `text` holds a control character, a newline among them: not one line of plain text. */
-function hasControlCharacter(text: string): boolean {
+/**
+ * Whether `text` is one line of plain text: no control character of either
+ * set (a newline, or one that starts a terminal's own sequence, as U+009B
+ * does), and neither of the separators that break a line (U+2028, U+2029).
+ */
+function isOnePlainLine(text: string): boolean {
   for (let i = 0; i < text.length; i += 1) {
     const code = text.charCodeAt(i);
-    if (code < 0x20 || code === 0x7f) return true;
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return false;
+    if (code === 0x2028 || code === 0x2029) return false;
   }
-  return false;
+  return true;
 }
 
 /** A pause reason as the run keeps it: its stage. */

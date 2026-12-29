@@ -35,6 +35,10 @@ import { holdsPermissionAnswer } from "../../../auth/access/route-gate-adapters"
 import { apiKeyScopeFrom, scopeKeyId } from "../../../auth/authenticated-scope";
 import { getRBACService } from "../../../auth/code-access";
 import { readAccessCaller } from "../../../auth/entity-read-access";
+import {
+  actorFromAuthContext,
+  type RequestActor,
+} from "../../../auth/request-actor";
 import { buildUserContext } from "../../../auth/user-context";
 import { getService } from "../../../di/service-access";
 import { NextlyError } from "../../../errors";
@@ -43,7 +47,10 @@ import {
   resolveRunAs,
   type RunAsResult,
 } from "../../../shared/lib/resolve-run-as";
-import type { ApiKeyStanding } from "../../auth/services/api-key-service";
+import type {
+  ApiKeyService,
+  ApiKeyStanding,
+} from "../../auth/services/api-key-service";
 import { databaseRunAs, type UsersReadDb } from "../../jobs/job-run-as";
 
 import type { RunAsCaller, RunAsNeeds, RunJson } from "./run-kinds";
@@ -76,8 +83,19 @@ export type RunAsRefusal =
   | "ai-access-off"
   | "missing-permission";
 
+/** A starter who stands. */
+export interface StandingStarter {
+  caller: RunAsCaller;
+  /**
+   * Who what the step does is recorded under, as a request of theirs is: the
+   * person, or the key itself, with the agent behind it for a key an admin
+   * marked as an agent's.
+   */
+  actor: RequestActor;
+}
+
 export type RunAsAnswer =
-  | { stands: true; caller: RunAsCaller }
+  | ({ stands: true } & StandingStarter)
   | { stands: false; cause: RunAsRefusal };
 
 /** Rebuilds a run's starter and judges whether they still stand. */
@@ -114,14 +132,14 @@ const KEY_REFUSAL: Readonly<
 export function runAsResolver(reads: RunAsReads): RunAsResolver {
   return {
     async resolve(starter, needs) {
-      const caller = await standingCaller(reads, starter);
-      if ("cause" in caller) return { stands: false, cause: caller.cause };
+      const standing = await standingStarter(reads, starter);
+      if ("cause" in standing) return { stands: false, cause: standing.cause };
       for (const permission of needs.permissions) {
-        if (!(await reads.holds(caller.caller, permission))) {
+        if (!(await reads.holds(standing.caller, permission))) {
           return { stands: false, cause: "missing-permission" };
         }
       }
-      return { stands: true, caller: caller.caller };
+      return { stands: true, ...standing };
     },
   };
 }
@@ -130,10 +148,10 @@ export function runAsResolver(reads: RunAsReads): RunAsResolver {
  * The starter rebuilt as they stand now, or why they don't: the person first
  * (a deactivated person's key is refused as theirs), then their key.
  */
-async function standingCaller(
+async function standingStarter(
   reads: RunAsReads,
   starter: { startedBy: string; keyId: string | null }
-): Promise<{ caller: RunAsCaller } | { cause: RunAsRefusal }> {
+): Promise<StandingStarter | { cause: RunAsRefusal }> {
   const person = await reads.person(starter.startedBy);
   if (!person.ok) {
     return {
@@ -146,7 +164,12 @@ async function standingCaller(
   // A person with no user context resolves only for no id at all, which a
   // starter never is; refused rather than run as nobody.
   if (person.user === null) return { cause: "account-gone" };
-  if (starter.keyId === null) return { caller: { user: person.user } };
+  if (starter.keyId === null) {
+    return {
+      caller: { user: person.user },
+      actor: { type: "user", id: starter.startedBy },
+    };
+  }
 
   const key = await reads.keyStanding(starter.keyId);
   if (key.verdict !== "active") return { cause: KEY_REFUSAL[key.verdict] };
@@ -170,22 +193,37 @@ async function standingCaller(
         grants: key.grants,
         roles: key.roles,
         apiKeyId: starter.keyId,
+        userId: starter.startedBy,
       }),
       apiKeyId: starter.keyId,
     },
+    actor: actorFromAuthContext({
+      userId: starter.startedBy,
+      permissions: key.grants.map(grant => grant.slug),
+      roles: [...key.roles],
+      authMethod: "api-key",
+      apiKeyId: starter.keyId,
+      apiKeyForAgent: key.forAgent,
+    }),
   };
 }
 
 /**
  * The reads the site itself answers: the users table and the person's roles
  * on `db` (the jobs runner's run-as reads), the key service's lookup by id,
- * and the one access decision for a permission.
+ * and the one access decision for a permission. A site hands in its own key
+ * service, so a run's key is looked up beside the run; left out, as the
+ * command line leaves it, it is the process's.
  */
-export function liveRunAsReads(db: UsersReadDb): RunAsReads {
+export function liveRunAsReads(
+  db: UsersReadDb,
+  keys?: Pick<ApiKeyService, "keyStandingById">
+): RunAsReads {
   const people = databaseRunAs(db);
   return {
     person: userId => resolveRunAs(people, userId),
-    keyStanding: keyId => getService("apiKeyService").keyStandingById(keyId),
+    keyStanding: keyId =>
+      (keys ?? getService("apiKeyService")).keyStandingById(keyId),
     holds: (caller, permission) =>
       holdsPermissionAnswer(
         permission,

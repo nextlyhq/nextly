@@ -223,13 +223,15 @@ export function createDataRunJob(
           from,
           now,
           runAt: result.retryAt ?? null,
+          putOff: true,
         });
       } else if (result.outcome === "no_kind") {
         // Tried again later rather than thrown: a throw is charged to this
         // job's attempts, which a rolling deploy can use up before an
         // instance that knows the kind takes a turn, leaving the run with no
         // pass at all. A cancel asked for meanwhile is honoured by the next
-        // pass, kind or no kind.
+        // pass, kind or no kind. The retry comes well within the run's hold,
+        // so the hold runs from now: a pass that never comes shows by it.
         const later = new Date(now().getTime() + UNKNOWN_KIND_RETRY_MS);
         await queueNextPass(db, { runId, from, now, runAt: later });
       }
@@ -250,6 +252,8 @@ async function queueNextPass(
     from: { holder: string; job: string };
     now: () => Date;
     runAt: Date | null;
+    /** The run itself waits until `runAt`, so its hold runs from then. */
+    putOff?: true;
   }
 ): Promise<void> {
   const repo = new RunsRepository(db);
@@ -275,7 +279,7 @@ async function queueNextPass(
         pass.from,
         next.id,
         at,
-        pass.runAt
+        pass.putOff === true ? pass.runAt : null
       );
       if (!handed) {
         throw notOurs;

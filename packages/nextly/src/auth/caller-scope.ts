@@ -269,9 +269,9 @@ export function runWithRouteActor<T>(
 }
 
 /**
- * The actor of the plugin route request being served, if any. Nothing but the
- * plugin route dispatcher sets it, so a job, a script and the Direct API
- * answer `undefined`.
+ * The actor of the plugin route request being served, or of the data run step
+ * being taken as its starter, if any. Nothing else sets it, so any other job,
+ * a script and the Direct API answer `undefined`.
  */
 export function currentRouteActor(): RouteActor | undefined {
   return routeActor.getStore();

@@ -12,8 +12,10 @@ import { describe, expect, it, vi } from "vitest";
 
 import { apiKeyScopeFrom } from "../../../../auth/authenticated-scope";
 import {
+  currentRouteActor,
   effectiveCallerScope,
   runWithCallerScope,
+  runWithRouteActor,
 } from "../../../../auth/caller-scope";
 import { passRunner } from "../data-run-job";
 import { LONGEST_STEP_MS, RUN_HOLD_MS } from "../run-hold";
@@ -943,8 +945,7 @@ function kindAnswering(
   ) => Partial<RunStepOutcome<{ i: number }>>,
   extra: { runAs?: { permissions: string[] } } = {}
 ) {
-  const seen: Array<RunStepContext<RunJson, { i: number }>> =
-    [];
+  const seen: Array<RunStepContext<RunJson, { i: number }>> = [];
   const kinds = new RunKindRegistry();
   kinds.register(
     defineRunKind<RunJson, { i: number }>({
@@ -1002,6 +1003,13 @@ describe("runSteps, when a step pauses or puts off its run", () => {
         text: "Error: boom\n    at Object.<anonymous> (x.js:1)",
       },
       { code: "budget", text: "x".repeat(201) },
+      // What breaks a line or starts a terminal's own sequence, one of each.
+      ...["\u0000", "\u001b", "\u007f", "\u0085", "\u009b"].map(control => ({
+        code: "budget",
+        text: `Used${control}up.`,
+      })),
+      { code: "budget", text: "Used up.\u2028And more." },
+      { code: "budget", text: "Used up.\u2029And more." },
       { code: "budget", text: "  " },
       {
         code: "provider",
@@ -1127,6 +1135,8 @@ describe("runSteps, for a kind that runs as its starter", () => {
     apiKeyId: "key-1",
   };
 
+  const KEYS_ACTOR = { type: "apiKey", id: "key-1" } as const;
+
   /** A resolver that answers `stands`, and records what it was asked. */
   function resolver(stands: boolean) {
     const asked: Array<{ startedBy: string; keyId: string | null }> = [];
@@ -1134,7 +1144,7 @@ describe("runSteps, for a kind that runs as its starter", () => {
       resolve: async starter => {
         asked.push(starter);
         return stands
-          ? { stands: true, caller: CALLER }
+          ? { stands: true, caller: CALLER, actor: KEYS_ACTOR }
           : { stands: false, cause: "account-inactive" };
       },
     };
@@ -1253,7 +1263,15 @@ describe("runSteps, for a kind that runs as its starter", () => {
             heldEffects: heldEffects(),
             ...(caller === undefined
               ? {}
-              : { runAs: { resolve: async () => ({ stands: true, caller }) } }),
+              : {
+                  runAs: {
+                    resolve: async () => ({
+                      stands: true,
+                      caller,
+                      actor: KEYS_ACTOR,
+                    }),
+                  },
+                }),
           },
           { runId: "run-1", runner: runner("runner-1"), deadline: null }
         ),
@@ -1286,6 +1304,47 @@ describe("runSteps, for a kind that runs as its starter", () => {
       undefined,
       undefined,
     ]);
+  });
+
+  it("records what a step writes under its starter, and under nobody of the request that drives it", async () => {
+    const actors: unknown[] = [];
+    const note = () => actors.push(currentRouteActor());
+    const taken = async (asStarter: boolean) => {
+      actors.length = 0;
+      const memory = memoryStore(started());
+      const { kinds } = kindAnswering(
+        () => {
+          note();
+          return { finished: { result: {} } };
+        },
+        asStarter ? { runAs: { permissions: ["read-posts"] } } : {}
+      );
+      const store: RunsStore = {
+        ...memory.store,
+        commitStep: (...args) => {
+          note();
+          return memory.store.commitStep(...args);
+        },
+      };
+      await runWithRouteActor(
+        { userId: "driver", actor: { type: "user", id: "driver" } },
+        () =>
+          runSteps(
+            {
+              store,
+              kinds,
+              heldEffects: heldEffects(),
+              runAs: resolver(true).runAs,
+            },
+            { runId: "run-1", runner: runner("runner-1"), deadline: null }
+          )
+      );
+      return [...actors];
+    };
+
+    const starter = { userId: CALLER.user.id, actor: KEYS_ACTOR };
+    expect(await taken(true)).toEqual([starter, starter]);
+    expect(await taken(false)).toEqual([undefined, undefined]);
   });
 
   it("asks nothing of a kind that runs as nobody, and hands its step no caller", async () => {
