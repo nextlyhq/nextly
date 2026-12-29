@@ -6,8 +6,10 @@
  *   its own top-left corner, so the block after it stays uncovered; a tall
  *   Section at the top does the same. Under a page's header the toolbar sits
  *   above the first block, over the header, and over no page block.
- * - While the author types in a block whose toolbar is inside it, the toolbar
- *   steps aside, and comes back when the pointer moves.
+ * - While the author types in a top Heading, its toolbar holds the text
+ *   buttons below the Heading, clear of the line being typed. A List's items
+ *   have no text buttons: its toolbar steps aside, and comes back when the
+ *   pointer moves.
  * - A block locked in Layers offers "Unlock" on its toolbar, which unlocks it
  *   as one edit that undo takes back. A block inside a locked one says which
  *   block holds it, with "Select it".
@@ -113,6 +115,18 @@ function roomyHeading(id: string, words: string): Record<string, unknown> {
         base: { padding: { blockStart: "20px", blockEnd: "20px" } },
       },
     },
+  };
+}
+
+/** A List of `items`, roomy as {@link roomyHeading} is. */
+function roomyList(
+  id: string,
+  items: readonly string[]
+): Record<string, unknown> {
+  return {
+    ...roomyHeading(id, ""),
+    type: "core/list",
+    props: { items },
   };
 }
 
@@ -243,15 +257,34 @@ async function barOn(page: Page, side: string): Promise<Box> {
   return box;
 }
 
+/**
+ * Open `words` for typing with a double-click near their end, past a toolbar
+ * that sits over their start, and type. Answers where the pointer is.
+ */
+async function typeAtTheEndOf(
+  page: Page,
+  words: Locator
+): Promise<{ x: number; y: number }> {
+  const point = await glyphPoint(page, words, 0.9);
+  await page.mouse.dblclick(point.x, point.y);
+  // The element inline editing marks as the one being typed into.
+  await expect(canvasFrame(page).locator("[data-nx-editing]")).toBeVisible({
+    timeout: 30_000,
+  });
+  await page.keyboard.type(" now");
+  return point;
+}
+
 const HEADING = "a0000000-0000-4000-8000-00000000f001";
 const NEXT = "a0000000-0000-4000-8000-00000000f002";
 const SECTION = "a0000000-0000-4000-8000-00000000f003";
 const INNER = "a0000000-0000-4000-8000-00000000f004";
 const HERO = "a0000000-0000-4000-8000-00000000f005";
 const TITLE = "a0000000-0000-4000-8000-00000000f006";
+const LIST = "a0000000-0000-4000-8000-00000000f007";
 
 const LONG =
-  "A heading at the very top of the page, long enough to run well past the toolbar";
+  "The first words at the very top of the page, long enough to run well past the toolbar";
 
 test.describe("the block toolbar with no room above, and on a locked block", () => {
   test.describe.configure({ timeout: 180_000 });
@@ -382,7 +415,7 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     }
   });
 
-  test("steps aside while the author types in a top Heading, and comes back when the pointer moves", async ({
+  test("holds the text buttons below a top Heading while the author types in it, and goes back inside after", async ({
     page,
   }) => {
     const id = await createPage(page.request, [
@@ -393,15 +426,34 @@ test.describe("the block toolbar with no room above, and on a locked block", () 
     await select(page, HEADING);
     await barOn(page, "inside");
 
-    // Into the Heading's text past the toolbar, which sits over its start.
-    const words = await field(page, HEADING, "text");
-    const point = await glyphPoint(page, words, 0.9);
-    await page.mouse.dblclick(point.x, point.y);
-    // The element inline editing marks as the one being typed into.
-    await expect(canvasFrame(page).locator("[data-nx-editing]")).toBeVisible({
-      timeout: 30_000,
-    });
-    await page.keyboard.type(" now");
+    await typeAtTheEndOf(page, await field(page, HEADING, "text"));
+    // Clear of the line being typed, so it has no need to step aside.
+    const bar = await barOn(page, "below");
+    expect(overlaps(bar, await boxOf(page, HEADING))).toBe(false);
+    await expect(toolbar(page)).toHaveAccessibleName("Text formatting");
+    await expect(toolbar(page)).not.toHaveAttribute("data-typing", "");
+    await expect(toolbar(page)).toHaveCSS("opacity", "1");
+
+    await page.keyboard.press("Escape");
+    await expect(toolbar(page)).toHaveAccessibleName("Block actions");
+    await barOn(page, "inside");
+  });
+
+  test("steps aside while the author types in a top List, and comes back when the pointer moves", async ({
+    page,
+  }) => {
+    const id = await createPage(page.request, [
+      roomyList(LIST, [LONG, "A second item"]),
+      text(NEXT, "The block after it."),
+    ]);
+    await openBuilder(page, id, LIST);
+    await select(page, LIST);
+    await barOn(page, "inside");
+
+    const point = await typeAtTheEndOf(
+      page,
+      await field(page, LIST, "items.0")
+    );
     // Stepped aside: transparent, so the line being typed shows through, and
     // still focusable for Alt+F10.
     await expect(toolbar(page)).toHaveAttribute("data-typing", "");
