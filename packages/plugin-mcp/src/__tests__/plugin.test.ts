@@ -6,6 +6,7 @@ import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
 
 import { BLOCKS_AUDIT, blockedAppsRoutes } from "../blocks/routes";
 import { APPS_AUDIT, appsByHandRoutes } from "../oauth/apps-by-hand";
+import { FORGET_SCHEDULE, forgetJob } from "../oauth/document-rows";
 import { CLIENT_DOCUMENT_LIMIT_RULES } from "../oauth/registry";
 import { SIGN_IN_AUDIT } from "../oauth/sign-in/audit";
 import { signInRoutes } from "../oauth/sign-in/routes";
@@ -144,6 +145,10 @@ describe("the plugin is published and inert", () => {
     expect(on.init).toBeTypeOf("function");
     expect(on.schemaVersion).toBe(mcpSchemaPlugin.schemaVersion);
     expect(on.contributes?.schema).toBe(mcpSchema);
+    expect(on.contributes?.jobs?.map(job => job.slug)).toEqual([
+      forgetJob(() => null).slug,
+    ]);
+    expect(on.contributes?.schedules).toEqual([FORGET_SCHEDULE]);
     expect(on.contributes?.limits).toEqual({
       ...CLIENT_DOCUMENT_LIMIT_RULES,
       ...TOKEN_LIMIT_RULES,
