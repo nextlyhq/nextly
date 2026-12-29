@@ -92,7 +92,7 @@ describe.each(getConfiguredTestDialects())(
       expect(
         await adapter.select(`single_${SITE}`, {
           columns: ["title"],
-          where: { and: [{ column: "id", op: "=", value: row?.id }] },
+          where: { and: [{ column: "id", op: "=", value: String(row?.id) }] },
         })
       ).toEqual([{ title: "mine" }]);
     }, 60_000);
