@@ -132,7 +132,7 @@ export interface ReconcileCoreDeps {
    */
   leaveRows?: (found: readonly string[]) => void;
   /**
-   * Runs the work that fills in rows, or counts them for `leaveRows`, in one transaction whose
+   * Runs each step that fills in rows, or the count of them for `leaveRows`, in a transaction whose
    * handle it gives it, for a caller that bounds how long that work waits for another session. Absent, it
    * runs on `db`.
    */
@@ -142,6 +142,16 @@ export interface ReconcileCoreDeps {
    * long one may take. Absent, it runs on `db`.
    */
   inCatalogRead?: <T>(read: (db: unknown) => Promise<T>) => Promise<T>;
+  /**
+   * Records one change in the schema ledger, given the handle to write on, for a caller that bounds
+   * how long that waits. The change stands by then, so a record it cannot write is told to it
+   * (`notRecorded`) and fails nothing. Absent, a record is written on `db`, and one that fails is
+   * the run's failure.
+   */
+  ledger?: {
+    write<T>(record: (db: unknown) => Promise<T>): Promise<T>;
+    notRecorded(error: unknown): void;
+  };
   /**
    * NEXTLY_DROP_RETIRED_AUTH_TABLES=1: drop the retired `accounts`,
    * `sessions` and `user_permission_cache` tables. Its own flag rather than `allowDestructive`, which
@@ -341,7 +351,6 @@ export async function reconcileCore(
   const pushOps = ops.filter(op => !isCoreDrop(op));
 
   if (pushOps.length > 0) {
-    const repo = new SchemaEventsRepository(db, dialect);
     try {
       // 1. Apply the core schema first (drizzle-kit pushSchema over
       //    getDialectTables). The ledger is NOT in that set, so pushSchema sees
@@ -354,18 +363,9 @@ export async function reconcileCore(
       const result = await applyCore(dialect, db, bundle);
 
       // 2. Bootstrap the ledger out-of-band, after applyCore and before
-      //    recording, so recordStart has a table to write to.
-      await deps.ensureLedger?.();
-
-      // 3. Record the core_apply event.
-      const id = await repo.recordStart({
-        eventType: "core_apply",
-        source: "cli-migrate",
-        scopeKind: "core",
-      });
-      await repo.markApplied(id, {
-        statementsExecuted: result.statementsExecuted.length,
-      });
+      //    recording, so the record has a table to go to, and record the
+      //    core_apply event.
+      await recordCoreApply(deps, result.statementsExecuted.length);
       logger?.info?.(
         `Core schema reconciled (${result.statementsExecuted.length} statements).`
       );
@@ -1061,9 +1061,7 @@ async function fillCoreData(deps: ReconcileCoreDeps): Promise<boolean> {
     );
     return false;
   }
-  return inDataTransaction === undefined
-    ? runDataSteps(deps)
-    : inDataTransaction(db => runDataSteps({ ...deps, db }));
+  return runDataSteps(deps);
 }
 
 /** What `fillCoreData`'s steps would change, one line each with its count, none where nothing. */
@@ -1098,13 +1096,17 @@ async function rowsToFill({
   return found;
 }
 
-/** `fillCoreData`'s steps on `deps.db`; whether any changed a row. */
+/**
+ * `fillCoreData`'s steps; whether any changed a row. Each on a transaction of its own where the
+ * caller bounds them, so a step that cannot be finished takes back none before it.
+ */
 async function runDataSteps(deps: ReconcileCoreDeps): Promise<boolean> {
   let changed = false;
   // In order, each to the end: a step's line is what it changed, or null when
   // it found nothing to do.
+  const run = deps.inDataTransaction ?? (work => work(deps.db));
   for (const step of coreDataSteps(deps)) {
-    const line = await step();
+    const line = await run(step);
     if (line === null) continue;
     deps.logger?.info?.(line);
     changed = true;
@@ -1112,15 +1114,15 @@ async function runDataSteps(deps: ReconcileCoreDeps): Promise<boolean> {
   return changed;
 }
 
-/** `fillCoreData`'s steps, each answering with its log line or null. */
+/** `fillCoreData`'s steps, each given its handle and answering with its log line or null. */
 function coreDataSteps(
   deps: ReconcileCoreDeps
-): Array<() => Promise<string | null>> {
-  const { db, dialect } = deps;
+): Array<(db: unknown) => Promise<string | null>> {
+  const { dialect } = deps;
   const plural = (n: number, one: string, many: string) =>
     n === 1 ? one : many;
   return [
-    async () => {
+    async db => {
       const mark =
         deps.markUnrecordedVerifications ?? markUnrecordedVerifications;
       const marked = await mark(db, dialect);
@@ -1128,21 +1130,21 @@ function coreDataSteps(
         ? null
         : `Marked ${marked} previously verified email ${plural(marked, "address", "addresses")} as verified by "legacy" (no record of how).`;
     },
-    async () => {
+    async db => {
       const bind = deps.bindIssuedTokens ?? bindIssuedTokens;
       const { bound, removed } = await bind(db, dialect);
       return bound + removed === 0
         ? null
         : `Bound ${bound} outstanding password-reset or email-verification ${plural(bound, "link", "links")} to ${plural(bound, "its account", "their accounts")}; removed ${removed} that could not be tied to one safely.`;
     },
-    async () => {
+    async db => {
       const fill = deps.fillExistingNotices ?? fillExistingNotices;
       const notices = await fill(db, dialect);
       return notices === 0
         ? null
         : `Carried ${notices} existing Inbox ${plural(notices, "item", "items")} over to the Inbox's tabs.`;
     },
-    async () => {
+    async db => {
       const seal = deps.sealStoredWebhookUrls ?? sealStoredWebhookUrls;
       // The environment the command loaded (`cli/environment`), read here
       // rather than through `lib/env`, whose validation is the running site's.
@@ -1269,19 +1271,50 @@ async function recordRetiredDrop(
 ): Promise<void> {
   try {
     await deps.ensureLedger?.();
-    const repo = new SchemaEventsRepository(deps.db, deps.dialect);
-    const id = await repo.recordStart({
-      eventType: "core_apply",
-      source: "cli-migrate",
-      scopeKind: "core",
-      scopeSlug: table,
-    });
-    await repo.markApplied(id, { statementsExecuted: 1 });
+    await writeCoreApply(deps, 1, table);
   } catch (error) {
     deps.logger?.warn?.(
       `Dropped retired ${table}, but could not record it in the schema ledger: ${error instanceof Error ? error.message : String(error)}`
     );
   }
+}
+
+/** Record the push that just went through, as `ledger` says where it is given. */
+async function recordCoreApply(
+  deps: ReconcileCoreDeps,
+  statementsExecuted: number
+): Promise<void> {
+  try {
+    await deps.ensureLedger?.();
+    await writeCoreApply(deps, statementsExecuted);
+  } catch (error) {
+    if (deps.ledger === undefined) throw error;
+    deps.ledger.notRecorded(error);
+  }
+}
+
+/**
+ * Write one core change to the ledger, begun and applied: it is recorded once it stands. On
+ * `ledger`'s transaction both go in together, so no record is left saying it is still under way.
+ */
+async function writeCoreApply(
+  deps: ReconcileCoreDeps,
+  statementsExecuted: number,
+  scopeSlug?: string
+): Promise<void> {
+  const record = async (db: unknown) => {
+    const repo = new SchemaEventsRepository(db, deps.dialect);
+    const id = await repo.recordStart({
+      eventType: "core_apply",
+      source: "cli-migrate",
+      scopeKind: "core",
+      ...(scopeSlug === undefined ? {} : { scopeSlug }),
+    });
+    await repo.markApplied(id, { statementsExecuted });
+  };
+  await (deps.ledger === undefined
+    ? record(deps.db)
+    : deps.ledger.write(record));
 }
 
 /** One table's contributions, as `coreContributions` reports them. */

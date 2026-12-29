@@ -10,11 +10,13 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { describeError } from "../../../errors/describe-error";
 import { NextlyError } from "../../../errors/nextly-error";
 import {
   coreElementNames,
   findCoreSchemaDrift,
   findMissingCoreTables,
+  formatCoreChangeNotRecorded,
   formatCoreRowsLeft,
   formatCoreTablesLeftAlone,
   type CoreLeftAlone,
@@ -93,7 +95,8 @@ export function startBusyTableBounds(
 
 /**
  * `reconcileCore` bounded in every wait: its push waits for a table another session holds in tries,
- * as a migration waits, and its filling in of rows waits one such try for each row held. It passes
+ * as a migration waits, and its filling in of rows, and its record in the ledger, wait one such
+ * try for what is held. It passes
  * over the site's own tables without a word, and fails with the push's own error, whose cause names
  * what the database refused.
  */
@@ -140,6 +143,15 @@ export function boundedReconcileCore(
           readWithin(adapter, bounds.totalMs, "what its tables hold", read),
         inDataTransaction: work =>
           inBoundedTransaction(adapter, bounds.tryMs, work),
+        ledger: {
+          write: record => inBoundedTransaction(adapter, bounds.tryMs, record),
+          notRecorded: error =>
+            notify(
+              formatCoreChangeNotRecorded(
+                describeError(error, { context: false })
+              )
+            ),
+        },
       });
     } catch (error) {
       // Its other refusals are in its own words.

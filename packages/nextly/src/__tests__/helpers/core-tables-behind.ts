@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { expect } from "vitest";
 
+import { getDialectTables } from "../../database/index";
 import type { SiteEnvironment } from "../../domains/environments/environments";
 import { MetaService } from "../../domains/meta/services/meta-service";
 import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-owners-repository";
@@ -445,6 +446,103 @@ export async function writeRowsOfBefore(
     expires: new Date("2024-01-02T03:04:05.000Z"),
     userId: null,
   });
+}
+
+/** The account whose link `writeAnUnboundLink` leaves, and one verified with no record of how. */
+const [LEAVING, VERIFIED] = ["leaving", "verified-earlier"];
+
+/**
+ * A verification link of before links named their account, one that can be tied to its account,
+ * and another account whose verified address has no record of how: an earlier step's row.
+ */
+export async function writeAnUnboundLink(
+  adapter: DrizzleAdapter
+): Promise<void> {
+  const db = adapter.getDrizzle<{
+    insert(table: unknown): { values(row: unknown): Promise<unknown> };
+  }>();
+  const { users } = getDialectTables(adapter.dialect);
+  const longAgo = new Date("2024-01-02T03:04:05.000Z");
+  for (const id of [LEAVING, VERIFIED]) {
+    await db.insert(users).values({
+      id,
+      email: `${id}@example.com`,
+      isActive: true,
+      emailVerified: id === VERIFIED ? longAgo : null,
+      emailVerifiedVia: null,
+      createdAt: longAgo,
+      updatedAt: longAgo,
+    });
+  }
+  await db
+    .insert(authTokenTables(adapter.dialect).emailVerificationTokens)
+    .values({
+      identifier: `${LEAVING}@example.com`,
+      tokenHash: "hash-of-the-link-to-tie",
+      expires: new Date(Date.now() + 12 * 60 * 60 * 1000),
+      userId: null,
+    });
+}
+
+/**
+ * `db`, whose next look for the account a link belongs to finds it, and which `other` then deletes
+ * before anything else is asked: an account that goes between the reading and the tying.
+ */
+export function whoseAccountLeaves(
+  db: unknown,
+  other: DrizzleAdapter
+): unknown {
+  type Rows = Promise<Record<string, unknown>[]>;
+  type Limited = Rows & { for(strength: string): Rows };
+  type Select = (fields: Record<string, unknown>) => {
+    from(table: unknown): {
+      where(condition: unknown): Rows & { limit(rows: number): Limited };
+    };
+  };
+  const target = db as { select: Select };
+  return new Proxy(target, {
+    get(on, key) {
+      const value: unknown = Reflect.get(on, key, on);
+      if (key !== "select") {
+        return typeof value === "function" ? value.bind(on) : value;
+      }
+      // The look by address reads when the account was made and changed; no other read here does.
+      return (fields: Record<string, unknown>) =>
+        !("updatedAt" in fields)
+          ? on.select(fields)
+          : {
+              from: (table: unknown) => ({
+                where: (condition: unknown) => ({
+                  limit: async (rows: number) => {
+                    const found = await on
+                      .select(fields)
+                      .from(table)
+                      .where(condition)
+                      .limit(rows);
+                    expect(found).toHaveLength(1);
+                    await other.executeQuery(
+                      `DELETE FROM users WHERE id = '${LEAVING}'`
+                    );
+                    return found;
+                  },
+                }),
+              }),
+            };
+    },
+  });
+}
+
+/** The links of that kind left, and how the other account's address is said to be verified. */
+export async function afterTheAccountLeft(
+  adapter: DrizzleAdapter
+): Promise<{ links: number; verifiedVia: unknown }> {
+  const links = await adapter.executeQuery(
+    `SELECT id FROM email_verification_tokens`
+  );
+  const [row] = await adapter.executeQuery<Record<string, unknown>>(
+    `SELECT email_verified_via FROM users WHERE id = '${VERIFIED}'`
+  );
+  return { links: links.length, verifiedVia: row?.email_verified_via };
 }
 
 /** Those rows now: the address as stored, its prefix, and how many such links there are. */

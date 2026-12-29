@@ -206,6 +206,15 @@ export function formatCoreRowsLeft(
   ].join("\n");
 }
 
+/** The line of a change to the core tables that stands, and could not be written to the ledger. */
+export function formatCoreChangeNotRecorded(reason: string): string {
+  return [
+    "[nextly] Nextly's own tables were brought up to date, but the change could not be recorded in nextly_schema_events, the history of schema changes.",
+    `  Why:  ${reason}`,
+    "  Nothing is left to do: the next start compares the tables themselves.",
+  ].join("\n");
+}
+
 /** The warning of a start that left the core tables as they are, naming each change. */
 export function formatCoreTablesLeftAlone(
   left: CoreLeftAlone,

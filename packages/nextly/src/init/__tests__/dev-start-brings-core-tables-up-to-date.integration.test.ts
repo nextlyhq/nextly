@@ -21,6 +21,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ALL_LATER_ONES,
   ROWS_OF_BEFORE,
+  afterTheAccountLeft,
   asEarlierDeclared,
   coreChangesRecorded,
   earlierKey,
@@ -32,7 +33,9 @@ import {
   rowsOfBefore,
   setBack,
   stampAs,
+  whoseAccountLeaves,
   withoutVersionsIndex,
+  writeAnUnboundLink,
   writeColumnsOfOthers,
   writeEarlierRows,
   writeRowsOfBefore,
@@ -44,6 +47,7 @@ import {
   registerServices,
   shutdownServices,
 } from "../../di/register";
+import { bindIssuedTokens } from "../../domains/auth/services/token-account-binding";
 import type { SiteEnvironment } from "../../domains/environments/environments";
 import { defineJob, JobRegistry } from "../../domains/jobs/job-registry";
 import { JobsRepository } from "../../domains/jobs/jobs-repository";
@@ -51,8 +55,10 @@ import { runJobs } from "../../domains/jobs/run-jobs";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
 import { col } from "../../domains/schema/extension/dsl";
 import {
+  boundedReconcileCore,
   coreLeftAlone,
   readMissingCore,
+  startBusyTableBounds,
 } from "../../domains/schema/migrate/core-in-development";
 import {
   LOCK_DIALECTS,
@@ -901,6 +907,82 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     },
     120_000
   );
+
+  // SQLite's writes wait for its one connection's busy timeout, which the test above covers.
+  it.skipIf(dialect === "sqlite")(
+    "brings them up to date, and says so, where another session keeps the history of changes from being written",
+    async () => {
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
+      vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "3");
+      const recorded = await coreChangesRecorded(beside);
+      let free = () => {};
+      let held = () => {};
+      const isHeld = new Promise<void>(resolve => (held = resolve));
+      const freed = new Promise<void>(resolve => (free = resolve));
+      // Everyone may read the table, and nobody write it.
+      const holding = beside.transaction(async tx => {
+        await tx.execute(
+          dialect === "mysql"
+            ? `LOCK TABLES nextly_schema_events READ`
+            : `LOCK TABLE nextly_schema_events IN SHARE MODE`
+        );
+        held();
+        await freed;
+        if (dialect === "mysql") await tx.execute(`UNLOCK TABLES`);
+      });
+      await isHeld;
+      const adapter = await world.connect({ poolMax: 1 });
+      try {
+        const began = Date.now();
+        const said = await firstRunOn(adapter);
+        expect(Date.now() - began).toBeLessThan(20_000);
+        expect(await laterOnesMissing(adapter)).toEqual([]);
+        // The change stands, so it is not called a failure.
+        expect(said.infos).toEqual([
+          expect.stringContaining("Brought Nextly's own tables up to date"),
+        ]);
+        expect(said.warnings).toEqual([
+          expect.stringMatching(
+            /could not be recorded in nextly_schema_events[^]*Why: .*lock/i
+          ),
+        ]);
+        // The schema lock is let go: another start takes it while the table is still held.
+        const asked = Date.now();
+        await firstStartSchemaLock(adapter, { info() {}, warn() {} })(
+          async () => undefined
+        );
+        expect(Date.now() - asked).toBeLessThan(2_000);
+      } finally {
+        free();
+        await holding;
+        await adapter.disconnect();
+      }
+      expect(await coreChangesRecorded(beside)).toBe(recorded);
+    },
+    120_000
+  );
+
+  it("removes the link of an account that goes while links are tied to theirs, and keeps what it filled in before", async () => {
+    await firstRunOn(beside);
+    await writeAnUnboundLink(beside);
+    const adapter = await world.connect();
+    try {
+      await boundedReconcileCore(adapter, startBusyTableBounds(), () => {})({
+        db: adapter.getDrizzle(),
+        dialect,
+        allowDestructive: true,
+        bindIssuedTokens: (db, on) =>
+          bindIssuedTokens(whoseAccountLeaves(db, beside), on),
+      });
+    } finally {
+      await adapter.disconnect();
+    }
+
+    expect(await afterTheAccountLeft(beside)).toEqual({
+      links: 0,
+      verifiedVia: "legacy",
+    });
+  }, 120_000);
 
   it.each([
     ["in production", { NODE_ENV: "production" }],

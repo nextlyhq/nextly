@@ -331,10 +331,13 @@ const LOOKUP_BATCH = 500;
  * current code issued is never touched. Each write is conditional on the token
  * still having no account, so a run racing another changes each token once.
  *
- * Statements run one at a time rather than in one transaction, as the
- * reconcile's other data steps do. An account deleted between the read and
- * the bind fails that bind on its foreign key, and its tokens are removed
- * instead.
+ * An account deleted between the read and the bind takes its tokens with it:
+ * they are removed. Each account's row is read again and held before its
+ * tokens are bound, so in a transaction (a development start runs this in one)
+ * no deletion comes between and the bind cannot fail for it: on PostgreSQL a
+ * failed statement would end the whole transaction. Where each statement is on
+ * its own (`nextly migrate`), one still can, and fails the bind on its foreign
+ * key, which is read as the same.
  */
 export async function bindIssuedTokens(
   db: unknown,
@@ -381,6 +384,10 @@ export async function bindIssuedTokens(
     );
 
     for (const [userId, ids] of bindTo) {
+      if (!(await holdsAccount(tx, tables, dialect, userId))) {
+        remove.push(...ids);
+        continue;
+      }
       try {
         result.bound += affectedRowCount(
           await tx
@@ -414,6 +421,26 @@ export async function bindIssuedTokens(
   }
 
   return result;
+}
+
+/**
+ * Whether the account `userId` is still there, holding its row until the
+ * transaction `tx` belongs to ends, as `lockAccount` does for an address.
+ */
+async function holdsAccount(
+  tx: TokenBindingDb,
+  tables: Pick<Tables, "users">,
+  dialect: SupportedDialect,
+  userId: string
+): Promise<boolean> {
+  const { users } = tables;
+  const query = tx
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  const rows = dialect === "sqlite" ? await query : await query.for("update");
+  return rows.length > 0;
 }
 
 /**
