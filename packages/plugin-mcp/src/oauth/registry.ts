@@ -215,6 +215,8 @@ export interface ClientResolverDeps {
   /** This site's own hostnames (`site-hosts.ts`). */
   readonly siteHosts: ReadonlySet<string>;
   readonly now?: () => Date;
+  /** How long to wait for a copy another request is fetching; 3 seconds when left out. */
+  readonly waitForCopyMs?: number;
 }
 
 /** Why a client was not resolved. */
@@ -338,7 +340,11 @@ async function refreshDocument(
     clientKey,
     person.userId
   );
-  if (admitted !== true) return standIn(kept, now, admitted);
+  if (admitted !== true) {
+    const standing = standIn(kept, now, admitted);
+    if (standing.ok) return standing;
+    return (await copyKeptMeanwhile(deps, clientId, admitted)) ?? standing;
+  }
 
   const fetched = await fetchClientDocument(deps.fetchDocument, clientId);
   if (!fetched.ok) {
@@ -382,6 +388,43 @@ async function refreshDocument(
     detailsChanged:
       kept !== null && kept.metadataHash !== fetched.document.hash,
   };
+}
+
+/** How long a person waits for a copy that another request is fetching. */
+const COPY_WAIT_MS = 3_000;
+/** How long between two looks for it. */
+const COPY_LOOK_MS = 200;
+
+/**
+ * The copy of `clientId` another request keeps while this one waits, or
+ * undefined when none comes in time. Two people who connect the same new app
+ * at once ask for one document, and the limit admits one of them: the other
+ * is answered with what the first fetch kept. A limit store that did not
+ * answer admitted nobody, so nothing is waited for.
+ */
+async function copyKeptMeanwhile(
+  deps: ClientResolverDeps,
+  clientId: string,
+  refusal: ClientRefusal
+): Promise<ResolvedClient | undefined> {
+  if (!("retryAfterMs" in refusal)) return undefined;
+  // Counted in looks, not on a clock, so it ends whatever the clock does.
+  const looks = Math.ceil((deps.waitForCopyMs ?? COPY_WAIT_MS) / COPY_LOOK_MS);
+  for (let look = 0; look <= looks; look += 1) {
+    if (look > 0) {
+      await new Promise(resolve => setTimeout(resolve, COPY_LOOK_MS));
+    }
+    const row = await liveRow(deps.ctx.db, clientId);
+    const now = (deps.now ?? (() => new Date()))();
+    if (
+      row !== null &&
+      row.kind === "metadata-document" &&
+      isAfter(row.metadataExpiresAt, now)
+    ) {
+      return resolved(row, "kept");
+    }
+  }
+  return undefined;
 }
 
 /**
