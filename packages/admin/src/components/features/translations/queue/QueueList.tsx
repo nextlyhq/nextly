@@ -1,11 +1,12 @@
 "use client";
 
 /**
- * The queue's list: the loaded pages flattened into one sequence, grouped by
- * the document each field belongs to, with what the server could not check
- * named above it rather than swallowed.
+ * The queue's list: the loaded pages flattened into one sequence, one row per
+ * text as the queue is designed (the document, the text's state, and its
+ * collection and field under them), with what the server could not check named
+ * above it rather than swallowed.
  *
- * A field is a button, not a link: selecting one swaps the item beside the
+ * A text is a button, not a link: selecting one swaps the item beside the
  * list, which is not a navigation the router owns — and the queue asks before
  * a selection leaves unsaved words behind, which an anchor could not do.
  *
@@ -37,6 +38,18 @@ const STATE_MARK: Record<string, string> = {
   outOfDate: "Out of date",
   mayBeOutOfDate: "May be out of date",
 };
+
+/**
+ * Said under the list: the server lists only what the reader may read, so a
+ * list without a document says nothing of whether that document has work.
+ */
+function ReadableOnlyNote(): JSX.Element {
+  return (
+    <p className="px-1 text-xs text-muted-foreground">
+      Only documents you may read are listed.
+    </p>
+  );
+}
 
 function ListSkeleton(): JSX.Element {
   return (
@@ -220,6 +233,7 @@ export function QueueList({
         </p>
         {failed}
         {hasNextPage ? loadMore : null}
+        <ReadableOnlyNote />
       </div>
     );
   }
@@ -232,68 +246,48 @@ export function QueueList({
         remedy={meta?.unanswerableRemedy}
       />
       <ol aria-label="Translation work" className="flex flex-col">
-        {documents.map(row => {
-          const fields = flattenQueueItems([row]).filter(
-            item => !removedKeys.has(itemKeyOf(item))
-          );
-          if (fields.length === 0) return null;
+        {items.map(item => {
+          const key = itemKeyOf(item);
+          const active = selected !== undefined && itemKeyOf(selected) === key;
+          const state = STATE_MARK[item.state] ?? item.state;
+          const where = `${item.collectionLabel} · ${item.fieldLabel}`;
           return (
-            <li
-              key={`${row.collection}:${row.id}`}
-              className="border-b border-border py-2 last:border-b-0"
-            >
-              <p className="flex min-w-0 items-baseline gap-2 px-1 pb-1">
-                <span className="truncate text-sm font-medium">
-                  {row.title}
-                </span>
+            <li key={key} className="border-b border-border last:border-b-0">
+              {/* Named for the document AND its state AND where the text is:
+                  titles are not unique across collections, and one document
+                  holds several texts. The name follows the words the button
+                  shows, in their order, each part apart, so a person who says
+                  what they see reaches it. */}
+              <button
+                type="button"
+                aria-pressed={active}
+                aria-label={`${item.title}, ${state}, ${where}`}
+                onClick={() => onSelect(item)}
+                className={cn(
+                  "flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left",
+                  "hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
+                  active && "bg-muted"
+                )}
+              >
+                <span className="flex min-w-0 items-center justify-between gap-3">
+                  <span className="truncate text-sm font-medium">
+                    {item.title}
+                  </span>{" "}
+                  {/* A missing text is a filled chip, an out-of-date one an outlined chip. */}
+                  <Badge
+                    // A quiet chip for work nobody has written yet and a bare
+                    // outline for work that has, each a look the admin's
+                    // badge has.
+                    variant={item.state === "missing" ? "default" : "outline"}
+                    className="shrink-0"
+                  >
+                    {state}
+                  </Badge>
+                </span>{" "}
                 <span className="truncate text-xs text-muted-foreground">
-                  {row.collectionLabel}
+                  {where}
                 </span>
-              </p>
-              <ul className="flex flex-col">
-                {fields.map(item => {
-                  const key = itemKeyOf(item);
-                  const active =
-                    selected !== undefined && itemKeyOf(selected) === key;
-                  return (
-                    <li key={key}>
-                      {/* Named for the field AND its state AND the document:
-                          reached by keyboard, this button is read without its
-                          group, and titles are not unique across collections.
-                          The name starts with the words the button shows, so
-                          a person who says what they see reaches it. The two
-                          words are separated by a space of their own: set
-                          apart by layout alone, they read as one word that is
-                          in no name. */}
-                      <button
-                        type="button"
-                        aria-pressed={active}
-                        aria-label={`${item.fieldLabel}, ${STATE_MARK[item.state] ?? item.state}, ${item.title}, in ${item.collectionLabel}`}
-                        onClick={() => onSelect(item)}
-                        className={cn(
-                          "flex w-full items-center justify-between gap-3 rounded-md px-2 py-1.5 text-left text-sm",
-                          "hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring",
-                          active && "bg-muted"
-                        )}
-                      >
-                        <span className="truncate">{item.fieldLabel}</span>{" "}
-                        {/* A missing value is a filled chip, an out-of-date one an outlined chip. */}
-                        <Badge
-                          // A quiet chip for work nobody has written yet and a
-                          // bare outline for work that has, each a look the
-                          // admin's badge has.
-                          variant={
-                            item.state === "missing" ? "default" : "outline"
-                          }
-                          className="shrink-0"
-                        >
-                          {STATE_MARK[item.state] ?? item.state}
-                        </Badge>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
+              </button>
             </li>
           );
         })}
@@ -309,6 +303,7 @@ export function QueueList({
                 : "Nothing further is known to need work."}
             </p>
           )}
+      <ReadableOnlyNote />
     </div>
   );
 }
