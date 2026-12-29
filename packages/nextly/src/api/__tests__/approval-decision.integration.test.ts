@@ -111,7 +111,11 @@ import { sanitizeConfig } from "../../shared/types/config";
 import { approvedRunDepsOn } from "../approvals/live";
 import { createApprovalPageHandlers } from "../approvals/page-routes";
 import { createCommandDoor } from "../command-door/route";
-import { personHolds, siteActorFor } from "../command-door/site-actor";
+import {
+  personHolds,
+  personMayPerform,
+  siteActorFor,
+} from "../command-door/site-actor";
 import { commandDoorSiteReads } from "../command-door/site-state";
 import { requireRouteAuthentication } from "../route-auth";
 
@@ -464,6 +468,7 @@ for (const dialect of getConfiguredTestDialects()) {
           Promise.resolve({
             runs: () => Promise.resolve(deps),
             holds: personHolds,
+            mayPerform: personMayPerform,
             aiAccess: () => effectiveAIAccessLevel(meta),
             // Behind Cloudflare, so its location headers name the place.
             placeSources: { vercel: false, cloudflare: true },

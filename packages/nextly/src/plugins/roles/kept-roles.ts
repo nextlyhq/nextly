@@ -91,7 +91,14 @@ export async function keepRolesInStep(
   container: ServiceContainer,
   kept: readonly KeptRole[],
   logger: Logger,
-  options: { releaseUndeclared: boolean }
+  options: {
+    releaseUndeclared: boolean;
+    /**
+     * Slugs that name no one permission (`seedPluginRoles`). A role naming one
+     * waits whole, as it is: set without it, it would lose what it holds by it.
+     */
+    ambiguous?: ReadonlySet<string>;
+  }
 ): Promise<void> {
   const meta = new MetaService(adapter, logger);
   if (kept.length > 0) {
@@ -99,6 +106,15 @@ export async function keepRolesInStep(
     const all = await container.permissions.listPermissions({ limit: 100000 });
     const stored = new Map(all.data.map(p => [p.slug, p.id]));
     for (const role of kept) {
+      const shared = role.permissionSlugs.filter(slug =>
+        options.ambiguous?.has(slug)
+      );
+      if (shared.length > 0) {
+        logger.warn?.(
+          `Role "${role.slug}" (${role.owner}) was left as it is: it names ${shared.map(slug => `"${slug}"`).join(" and ")}, a slug two permissions have between them. It is kept in step with "${role.basedOn}" again once the slug names one.`
+        );
+        continue;
+      }
       try {
         await keepOne(container, meta, role, stored, logger);
       } catch (error) {

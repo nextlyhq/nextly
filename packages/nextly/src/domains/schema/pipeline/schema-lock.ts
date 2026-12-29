@@ -76,6 +76,10 @@ import {
 } from "../../../database/lease-timings";
 import { NextlyError } from "../../../errors/nextly-error";
 import { schemaLockColumnTypes } from "../../../schemas/field-group-lock";
+import {
+  raiseSignal,
+  type RaisedSignal,
+} from "../../../shared/lib/raise-signal";
 import type { Logger } from "../../../shared/types";
 import {
   isMissingTable,
@@ -1875,7 +1879,7 @@ function detachInterruptListeners(): void {
  * re-send `signal` once all of them have settled. A second interrupt meanwhile finds no listener
  * and stops the process at once, as an operator pressing it twice expects.
  */
-function releaseThenStop(signal: NodeJS.Signals): void {
+function releaseThenStop(signal: RaisedSignal): void {
   const holds = [...releasingOnInterrupt];
   releasingOnInterrupt.clear();
   detachInterruptListeners();
@@ -1890,7 +1894,7 @@ function releaseThenStop(signal: NodeJS.Signals): void {
   ])
     .catch(() => undefined)
     .finally(() => {
-      process.kill(process.pid, signal);
+      raiseSignal(signal);
     });
 }
 

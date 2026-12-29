@@ -163,7 +163,11 @@ describe("provenance survives the boundaries that rebuild", () => {
     // rejection has no typed field to lift, so the envelope it produces
     // carries nothing BUT the provenance — which is the case that was lost.
     const original = driverFailure();
-    const result = buildSingleErrorResult(original, "Operation failed");
+    const result = buildSingleErrorResult(
+      original,
+      "Operation failed",
+      "postgresql"
+    );
 
     expect(errorFromServiceEnvelope(result).cause).toBe(original);
   });

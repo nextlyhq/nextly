@@ -228,6 +228,10 @@ is still frozen and still typed readonly.
 ctx.db.transaction(work: (tx: PluginTransaction) => Promise<T>, options?: { isolation?: "snapshot" }): Promise<T>;
 // PluginTransaction = PluginDatabase without `transaction`; calling one rejects (INVALID_INPUT, nested-plugin-transaction)
 // insert / insertReturning take PluginInsert<T>: InferInsert<T> with the col.id() key optional; ctx.db fills a UUIDv7
+// no options: READ COMMITTED (PostgreSQL's default; on MySQL the level Nextly opens at), so each read sees what other
+// connections committed before it; REPEATABLE READ where a PostgreSQL database or role defaults to it, or a MySQL site
+// keeps it (db.mysql.transactionIsolation, a statement-based binary log, sessions starting with autocommit off);
+// SQLite runs transactions one at a time
 // options.isolation "snapshot": read-only, every read sees one moment (REPEATABLE READ on PostgreSQL and MySQL;
 // SQLite's transactions are serial already); a write through tx rejects (INVALID_INPUT, write-in-snapshot-transaction)
 
@@ -984,9 +988,11 @@ An existing database needs `nextly migrate` to hold both. Until then the command
 
 The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
 
-The access token lasts 15 minutes, and `check` answers its expiry as `pass.expiresAt`. The refresh token is replaced on every use and ends 30 days after its last use, and the pass ends 90 days after consent. `check` refuses the next call once the connection is ended, the person is deactivated or an administrator sets their password, or the person no longer holds a role they held at consent.
+The access token lasts 15 minutes, and `check` answers its expiry as `pass.expiresAt`. The refresh token is replaced on every use and ends 30 days after its last use, and the pass ends 90 days after consent. `issue` and `rotate` answer both ends, as `unusedEndsAt` and `passEndsAt`. `check` refuses the next call once the connection is ended, the person is deactivated or an administrator sets their password, or the person no longer holds a role they held at consent.
 
 `revoke` takes an access token, a refresh token or a one-use code and ends that pass's connection. Anything else changes nothing and answers the same, so a revocation endpoint answers 200 whatever it is given. Each other answer is `{ ok: true, ... }` or `{ ok: false, reason }`; answer every refusal alike, as an invalid or expired token, except `ai-access-off` and `person-not-allowed`, described next. An AI-app pass is refused at the command line's door, by the admin and by the REST API.
+
+For a plugin that keeps a record of its connections, a refusal of `issue` or `rotate` carries `over: { connectionId, userId, clientId, endedNow }` where the code or token was one this site issued and its connection is over: which connection, the person it acted for, the client its pass was issued to (whichever client presented it), and whether presenting it is what ended the connection. A code or token the site doesn't know, or another plugin's, carries nothing.
 
 The site's AI access setting holds for these passes too. While it is Off, `beginConsent`, `issue`, `check` and `rotate` refuse with the reason `ai-access-off`, and so they do when the setting can't be read. That refusal spends and ends nothing: the connection stands, and the same code or token works once AI access is back on. So answer it as "try again later", with a 503, and never as `invalid_grant` or an invalid token, or the app throws away a refresh token that is still good. It is given only for a code or token that is good; any other is refused as at any level. `end` and `revoke` work at every level.
 
@@ -995,12 +1001,13 @@ A site also decides who may connect AI apps. Until it chooses, that is people wi
 `mayConnect` answers it for the person signed in to the admin on a request, so your consent page can say so before it fetches anything:
 
 ```ts
-if (!(await passes.mayConnect(request))) {
-  // Say that this account can't connect AI apps on this site.
+async function mayShowConsent(request: Request): Promise<boolean> {
+  // false: say that this account can't connect AI apps on this site.
+  return passes.mayConnect(request);
 }
 ```
 
-It answers only who, not whether AI access is off. It is false with nobody signed in, and when it can't be read. `beginConsent` decides again by itself.
+It answers only who, not whether AI access is off. It is false with nobody signed in, and throws `SERVICE_UNAVAILABLE` when it can't be read: say then to try again, not that they may not. `beginConsent` decides again by itself.
 
 `ctx.auth.aiAccess()` answers how the AI access setting stands now, for the same plugins that have `aiAppPasses`:
 

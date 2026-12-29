@@ -11,11 +11,16 @@
 import { expectTypeOf } from "vitest";
 
 import type {
+  FieldPartsCheck,
   PluginDeleteCheck,
   PluginRouteIdentity,
   PluginWriteCheck,
 } from "@nextlyhq/plugin-sdk";
-import { mayDeleteEntry, mayWriteEntry } from "@nextlyhq/plugin-sdk";
+import {
+  fieldPartsHaveEditRules,
+  mayDeleteEntry,
+  mayWriteEntry,
+} from "@nextlyhq/plugin-sdk";
 
 // Asked as the person a route resolved.
 expectTypeOf(mayDeleteEntry).parameter(0).toEqualTypeOf<PluginRouteIdentity>();
@@ -47,3 +52,9 @@ expectTypeOf({
   collection: "pages",
   id: "1",
 }).not.toMatchTypeOf<PluginWriteCheck>();
+
+// What the write check does not judge: one field of one collection, yes or no.
+expectTypeOf(fieldPartsHaveEditRules)
+  .parameter(0)
+  .toEqualTypeOf<FieldPartsCheck>();
+expectTypeOf(fieldPartsHaveEditRules).returns.toEqualTypeOf<Promise<boolean>>();

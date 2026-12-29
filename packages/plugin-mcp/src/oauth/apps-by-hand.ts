@@ -344,19 +344,48 @@ const ADD_BODY = z.strictObject({
 /** An app's id as the path names it; anything else is no app. */
 const APP_ID = z.string().min(1).max(36);
 
-/** Ends every connection of the app with this client ID. */
-export type EndConnections = (
+/** What the routes ask of sign-in. */
+export interface SignInOfApps {
+  /** Ends every connection of the app with this client ID. */
+  readonly endConnections: (
+    ctx: PluginRouteContext,
+    clientId: string
+  ) => Promise<void>;
+  /** Whether an address sign-in accepts is a page of this site. */
+  readonly isOnSite: (ctx: PluginRouteContext, redirectUri: string) => boolean;
+}
+
+/**
+ * Refuse a return address on this site: sign-in sends nobody back to one,
+ * whatever an app lists, so an app added with it could never be connected.
+ */
+function refuseOnSite(
   ctx: PluginRouteContext,
-  clientId: string
-) => Promise<void>;
+  redirectUris: readonly string[],
+  { isOnSite }: SignInOfApps
+): void {
+  const errors = redirectUris.flatMap((uri, index) =>
+    readRedirectUri(uri).ok && isOnSite(ctx, uri)
+      ? [
+          {
+            path: `redirectUris[${index}]`,
+            code: "ON_THIS_SITE",
+            message:
+              "The return address is on this site. An app can't return to one of the site's own pages.",
+          },
+        ]
+      : []
+  );
+  if (errors.length > 0) throw NextlyError.validation({ errors });
+}
 
 /**
  * The routes, under the MCP endpoint's `path`. An app that is removed stops
- * at once, by `endConnections`.
+ * at once, by `signIn.endConnections`.
  */
 export function appsByHandRoutes(
   path: string,
-  endConnections: EndConnections
+  signIn: SignInOfApps
 ): PluginRoute[] {
   const base = `${path}/apps`;
   const shared = {
@@ -394,6 +423,7 @@ export function appsByHandRoutes(
             })),
           });
         }
+        refuseOnSite(ctx, body.data.redirectUris, signIn);
         const { app, created } = await addAppByHand(ctx, {
           ...body.data,
           createdBy: userId,
@@ -447,7 +477,7 @@ export function appsByHandRoutes(
         if (id.success) {
           const clientId =
             removed?.clientId ?? (await removedClientId(ctx.db, id.data));
-          if (clientId !== null) await endConnections(ctx, clientId);
+          if (clientId !== null) await signIn.endConnections(ctx, clientId);
         }
         if (removed === null) throw NextlyError.notFound();
         return respondMutation("The app is removed.", { id: removed.id });

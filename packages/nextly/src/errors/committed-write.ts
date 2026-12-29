@@ -45,8 +45,9 @@ export function afterCommittedWrite(
  * an error carrying a retry hint, a database not migrated for the entity,
  * whose remedy is to send it again, or a refusal of the database's own.
  * Decided by status, hint and origin rather than by a list of retryable codes,
- * which would miss the next transient code to be added. It covers every failure a client may send again on its own, the
- * admin's mutation retry included.
+ * which would miss the next transient code to be added. It covers every
+ * failure a client may send again on its own, the admin's mutation retry
+ * included.
  */
 function readsAsNotSaved(error: NextlyError): boolean {
   return (

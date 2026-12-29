@@ -30,3 +30,5 @@
 ---
 
 `nextly plugins add` and `nextly ai setup` end with the next steps in their order, and name `nextly migrate:create` among them where the plugin adds something a migration file records, such as a collection or a permission. Until that file exists, a build stops with `SCHEMA_DRIFT`, which the closing words didn't say.
+
+`nextly plugins add` for a plugin the config already lists with `enabled: false` now succeeds, and says what is left to do once it is on. It failed at its health check before and put the project's files back.

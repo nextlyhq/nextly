@@ -27,10 +27,8 @@ vi.mock(import("../signed-in-person"), async importActual => ({
   ...(await importActual()),
   signedInPersonWith: vi.fn(),
 }));
-vi.mock(import("../../init"), async importActual => ({
-  ...(await importActual()),
-  getCachedNextly: vi.fn(),
-}));
+// In full, not over the actual module: that one loads the whole boot.
+vi.mock("../../init", () => ({ getCachedNextly: vi.fn() }));
 vi.mock(import("../../di/service-access"), async importActual => ({
   ...(await importActual()),
   getService: vi.fn(),

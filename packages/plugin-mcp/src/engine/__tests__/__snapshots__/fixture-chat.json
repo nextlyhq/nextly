@@ -202,7 +202,7 @@
           },
           "page": {
             "type": "object",
-            "description": "Where the list stands. `next` is the cursor for the next page (send it back as `after`), or null on the last page.",
+            "description": "Where the list stands. `next` is the cursor for the next page (send it back as `after`), or null on the last page. A page can hold no items and still have a `next`: the list goes on.",
             "properties": {
               "next": {
                 "type": ["string", "null"]
