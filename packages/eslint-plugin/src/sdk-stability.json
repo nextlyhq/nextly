@@ -587,7 +587,8 @@
       "WidgetLoadResult",
       "archiveTestKit",
       "findSeededSecrets",
-      "runWidgetLoad"
+      "runWidgetLoad",
+      "untilSomeoneWaitsOnALock"
     ],
     "@nextlyhq/plugin-sdk/testing/admin": [
       "iconsTheAdminCannotDraw"
