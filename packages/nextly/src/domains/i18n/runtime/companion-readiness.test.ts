@@ -23,7 +23,7 @@ const companionColumns = vi.hoisted(() => new Map<string, string[]>());
 const columnReads = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./companion-probes", async original => ({
   ...(await original<typeof import("./companion-probes")>()),
-  companionColumnNames: (_adapter: unknown, table: string) => {
+  companionTableColumnNames: (_adapter: unknown, table: string) => {
     columnReads.count += 1;
     return Promise.resolve(companionColumns.get(table) ?? []);
   },

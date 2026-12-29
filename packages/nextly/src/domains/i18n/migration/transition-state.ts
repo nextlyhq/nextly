@@ -212,6 +212,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * avoid.
  */
 function markerKey(kind: I18nTransitionKind, slug: string): string {
+  return `${KEY_PREFIX}.${kind}.${keySlug(slug)}`;
+}
+
+/** `slug` as a part of a key, refused where it is not an identifier or holds a dot. */
+function keySlug(slug: string): string {
   requireIdentifier(slug, "slug");
   if (slug.includes(".")) {
     throw NextlyError.internal({
@@ -221,7 +226,7 @@ function markerKey(kind: I18nTransitionKind, slug: string): string {
       },
     });
   }
-  return `${KEY_PREFIX}.${kind}.${slug}`;
+  return slug;
 }
 
 /**
@@ -712,16 +717,7 @@ export interface I18nSeedPending {
 
 /** The key for one entity's pending columns, beside the transition marker's key. */
 function seedPendingKey(kind: I18nTransitionKind, slug: string): string {
-  requireIdentifier(slug, "slug");
-  if (slug.includes(".")) {
-    throw NextlyError.internal({
-      logContext: {
-        reason: "localization transition slug must not contain a dot",
-        slug,
-      },
-    });
-  }
-  return `${KEY_PREFIX}.seedPending.${kind}.${slug}`;
+  return `${KEY_PREFIX}.seedPending.${kind}.${keySlug(slug)}`;
 }
 
 /** Record `columns` as pending, joining what was already pending for the entity. */
@@ -808,8 +804,7 @@ export async function markI18nSeedPendingSeeded(
  */
 function seededFromMainKey(kind: I18nTransitionKind, slug: string): string {
   // The same rules as the pending record's key, which this sits beside.
-  seedPendingKey(kind, slug);
-  return `${KEY_PREFIX}.seededFromMain.${kind}.${slug}`;
+  return `${KEY_PREFIX}.seededFromMain.${kind}.${keySlug(slug)}`;
 }
 
 /**

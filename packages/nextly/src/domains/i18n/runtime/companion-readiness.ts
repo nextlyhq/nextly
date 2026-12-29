@@ -224,9 +224,9 @@ async function refuseMissingCompanionColumns(
     column => !cachedCompanionColumn(adapter, companionTableName, column)
   );
   if (unseen.length === 0) return;
-  const { companionColumnNames } = await import("./companion-probes");
+  const { companionTableColumnNames } = await import("./companion-probes");
   const present = new Set(
-    await companionColumnNames(adapter, companionTableName)
+    await companionTableColumnNames(adapter, companionTableName)
   );
   let seen = columnVerdicts(adapter).get(companionTableName);
   if (!seen) {

@@ -140,9 +140,9 @@ export async function companionHasColumn(
   companionTableName: string,
   column: string
 ): Promise<boolean> {
-  return (await companionColumnNames(adapter, companionTableName)).includes(
-    column
-  );
+  return (
+    await companionTableColumnNames(adapter, companionTableName)
+  ).includes(column);
 }
 
 /**
@@ -150,7 +150,7 @@ export async function companionHasColumn(
  * table that is not there. Not caught, as `companionHasColumn` is not: a list that cannot be read
  * is a failure, not an answer about the schema.
  */
-export async function companionColumnNames(
+export async function companionTableColumnNames(
   adapter: CompanionIntrospectAdapter,
   companionTableName: string
 ): Promise<string[]> {
