@@ -124,18 +124,19 @@ export function recentRoom(opensDocument: boolean): number {
 
 /**
  * The room Recent holds on the page at `pathname`: what it waited with, until
- * the person goes to another page; none where it never waited there.
+ * the person goes to another page; none where it never waited there. Coming
+ * back to a page is another visit, which holds nothing of the one before.
  */
 export function useRecentRoom(waiting: boolean): number {
   const { pathname, route } = useRouter();
   const [held, setHeld] = useState({ pathname, room: 0 });
-  const room = waiting ? recentRoom(targetOnRoute(route) !== null) : 0;
+  const kept = held.pathname === pathname ? held.room : 0;
+  const room = waiting ? recentRoom(targetOnRoute(route) !== null) : kept;
   // Set while rendering, so no frame is drawn without the room.
-  if (waiting && (held.pathname !== pathname || held.room !== room)) {
+  if (held.pathname !== pathname || held.room !== room) {
     setHeld({ pathname, room });
   }
-  if (waiting) return room;
-  return held.pathname === pathname ? held.room : 0;
+  return room;
 }
 
 /** Keep how many rows `drawn` shows, once they are known, for the next visit. */

@@ -17,6 +17,10 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RecentItem } from "@admin/hooks/queries/useRecentItems";
+import {
+  rememberLayout,
+  resetDeviceMemoryForTests,
+} from "@admin/lib/device-memory/device-memory";
 
 /** The address rule, as the test's: distinct from any hand-built link. */
 const addressOf = vi.hoisted(() =>
@@ -228,6 +232,29 @@ describe("Recent in the Content panel", () => {
     // The next page.
     rerender(<RecentItems items={[]} opened={null} isActive={() => false} />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("holds its room on the page it waited on until the person leaves it, not when they come back", () => {
+    resetDeviceMemoryForTests();
+    rememberLayout("recent-rows", 1);
+    const block = (waiting: boolean) => (
+      <RecentItems items={items} waiting={waiting} isActive={() => false} />
+    );
+    const rows = () => document.querySelectorAll("li").length;
+    router.pathname = "/admin/collections/posts/a";
+    const { rerender } = render(block(true));
+    expect(rows()).toBe(1);
+    // As many as there was room for, so nothing below moves on this page.
+    rerender(block(false));
+    expect(rows()).toBe(1);
+
+    router.pathname = "/admin/collections/posts/b";
+    rerender(block(false));
+    expect(rows()).toBe(3);
+
+    router.pathname = "/admin/collections/posts/a";
+    rerender(block(false));
+    expect(rows()).toBe(3);
   });
 
   it("records the item a click opens, wherever it opens", () => {
