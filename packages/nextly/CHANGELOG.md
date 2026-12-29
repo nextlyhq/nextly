@@ -1,6 +1,6 @@
 # nextly
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.7
 
 ### Patch Changes
 
@@ -11,11 +11,11 @@
   The link field in the admin stores the picked entry's id, whatever fields the entry has.
 
 - Updated dependencies [[`d19ce72`](https://github.com/nextlyhq/nextly/commit/d19ce7231905316ae3ca6e11f38839a3bb519041), [`9be785c`](https://github.com/nextlyhq/nextly/commit/9be785c0d2d85eec03c8704829e51bf5a617c220)]:
-  - @nextlyhq/blocks-engine@0.0.2-alpha.107
-  - @nextlyhq/adapter-drizzle@0.0.2-alpha.107
-  - @nextlyhq/adapter-postgres@0.0.2-alpha.107
-  - @nextlyhq/adapter-mysql@0.0.2-alpha.107
-  - @nextlyhq/adapter-sqlite@0.0.2-alpha.107
+  - @nextlyhq/blocks-engine@0.0.2-alpha.106.7
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106.7
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.106.7
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.106.7
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.106.7
 
 ## 0.0.2-alpha.106.6
 

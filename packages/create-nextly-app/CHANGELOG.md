@@ -1,6 +1,6 @@
 # create-nextly-app
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.7
 
 ### Patch Changes
 
