@@ -527,44 +527,41 @@ export type SourceDescription =
   /** No such source, or one the caller may read nothing of. */
   | { readonly kind: "no-such-source" };
 
+/** What a path names: the level inside a field, or a field that holds none. */
+type Opened = { readonly level: Level } | { readonly field: ReadableField };
+
 /**
- * What the path `asked` names: the level inside a field, or a field that holds
- * none; or undefined where the caller may read no such field.
+ * What the names of a path open, one after another from `level`; or undefined
+ * where the caller may read no such field.
  */
 async function openedAt(
-  top: Level,
-  asked: string,
+  level: Level,
+  [name, ...beneath]: readonly string[],
   readable: FieldReadable
-): Promise<
-  { readonly level: Level } | { readonly field: ReadableField } | undefined
-> {
-  let level = top;
-  const names = asked.split(".");
-  for (let at = 0; at < names.length; at += 1) {
-    const found = (await readableAt(level, readable)).find(
-      each => each.field.name === names[at]
-    );
-    if (found === undefined) return undefined;
-    const inside = insideOf(found);
-    const last = at === names.length - 1;
-    if (inside.kind === "zone") {
-      if (last) return { field: found };
-      at += 1;
-      const member = inside.members.get(names[at] ?? "");
-      if (member === undefined) return undefined;
-      level = member;
-      if (at === names.length - 1) return { level };
-      continue;
-    }
-    if (last) {
-      return inside.kind === "level"
-        ? { level: inside.level }
-        : { field: found };
-    }
-    if (inside.kind === "nothing") return undefined;
-    level = inside.level;
+): Promise<Opened | undefined> {
+  const field = (await readableAt(level, readable)).find(
+    each => each.field.name === name
+  );
+  if (field === undefined) return undefined;
+  const inside = insideOf(field);
+  if (beneath.length === 0) {
+    return inside.kind === "level" ? { level: inside.level } : { field };
   }
-  return undefined;
+  switch (inside.kind) {
+    case "nothing":
+      return undefined;
+    case "level":
+      return openedAt(inside.level, beneath, readable);
+    case "zone": {
+      // The next name says which field group, and opens it by itself.
+      const [group = "", ...within] = beneath;
+      const member = inside.members.get(group);
+      if (member === undefined) return undefined;
+      return within.length === 0
+        ? { level: member }
+        : openedAt(member, within, readable);
+    }
+  }
 }
 
 /**
@@ -590,7 +587,7 @@ export function describeSource(
     const opened =
       field === undefined
         ? { level: top }
-        : await openedAt(top, field, readable);
+        : await openedAt(top, field.split("."), readable);
     if (opened === undefined) return { kind: "no-such-field" };
     const tellable = await tellableTo(top, readable, caller);
     const asked = { caller, readable, tellable, localized: record.localized };
