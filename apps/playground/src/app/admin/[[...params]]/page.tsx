@@ -19,6 +19,9 @@ import "@nextlyhq/plugin-seo/admin";
 // plugin runs only on the browser suite's server, and the committed map,
 // written without it, does not import them.
 import "@nextlyhq/plugin-ai/admin";
+// The page on which a person allows an AI app, registered by the MCP plugin's
+// admin module for the same reason.
+import "@nextlyhq/plugin-mcp/admin";
 // Load the style-fixture plugin's admin component + its admin.styles
 // (side-effect: registerComponents + CSS import) for the plugin-styling e2e.
 import "../../../plugins/style-fixture/admin";
