@@ -139,6 +139,14 @@ const names = (heading: string) =>
     .filter(text => text !== "");
 
 describe("the Builders panel", () => {
+  it("is a navigation landmark of its own name, holding every entity", () => {
+    renderPanel();
+    const panel = screen.getByRole("navigation", { name: "Builders" });
+    const links = within(panel).getAllByRole("link");
+    expect(links).toEqual(screen.getAllByRole("link"));
+    expect(links.map(link => link.textContent)).toContain("Blog posts");
+  });
+
   it("lists every entity under Collections, Singles, Field groups and User fields", () => {
     renderPanel();
     expect(names("Collections")).toEqual(["Blog posts", "Authors"]);

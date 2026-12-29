@@ -26,6 +26,10 @@ import {
 } from "../busy-table/ended-waiting";
 import { boundSqliteWait } from "../busy-table/sqlite-wait";
 import { isPluginLedgerRow } from "../events/ledger-scope";
+import {
+  indexDropCheckpoint,
+  type IndexDropTarget,
+} from "../ownership/index-drop-targets";
 import { querySqlRows } from "../pipeline/classifier/count-helpers";
 import {
   assertSchemaLockHeld,
@@ -393,6 +397,11 @@ export interface MigrationUnit {
    * own.
    */
   retirements?: RetirementContext;
+  /**
+   * The indexes the unit drops by a name the history does not record: each is looked up again just
+   * before its drop runs (`indexDropCheckpoint`), as it was before the run's first file.
+   */
+  indexDrops?: readonly IndexDropTarget[];
 }
 
 /**
@@ -879,6 +888,8 @@ async function runUnitStatements(
   // way (`uniqueIndexCheckpoint`).
   const required = requiredColumnCheckpoint(statements, dialect, unit);
   const unique = uniqueIndexCheckpoint(statements, dialect, unit);
+  // A drop by name is looked up once more just before it, where the name can mean another index.
+  const named = indexDropCheckpoint(statements, dialect, unit);
   // The documents of each entity the unit retires are named just before the statement that drops
   // its table, after whatever the unit's own statements wrote there (`retirementCheckpoint`).
   const retirement = retirementCheckpoint(
@@ -890,11 +901,15 @@ async function runUnitStatements(
     tableHold(adapter, dialect)
   );
   const checkpoint =
-    required === undefined && unique === undefined && !retirement.retires
+    required === undefined &&
+    unique === undefined &&
+    named === undefined &&
+    !retirement.retires
       ? undefined
       : async (db: unknown, index: number) => {
           await required?.(db, index);
           await unique?.(db, index);
+          await named?.(db, index);
           await retirement.before(db, index);
         };
   // Each statement is marked with the lock's claim on the servers, where a run taking over a

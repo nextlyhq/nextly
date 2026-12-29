@@ -44,6 +44,12 @@ export interface QueryDatabaseParams {
   // unique-validation hook) runs on the caller's transaction connection instead
   // of the pool when the write is inside a transaction; defaults to the pool.
   executor?: unknown;
+  /**
+   * The language the write stores, which a value kept per language is unique
+   * within; `null` where the write names none (it stores the default). Set by
+   * the context the hook is handed, never by the hook.
+   */
+  locale: string | null;
 }
 
 /**
@@ -163,6 +169,18 @@ export class CollectionHookService {
      * transaction's connection (see HookContext.executor). Omitted otherwise.
      */
     executor?: unknown;
+    /**
+     * The language the write stores, `null` where it names none: a stored
+     * uniqueness hook judges a value kept per language there. Required, so no
+     * write path can leave its uniqueness checks in the wrong language.
+     */
+    locale: string | null;
+    /**
+     * The entry the write changes, `null` for a create: a stored uniqueness
+     * hook leaves it out, so an update keeping its own value is not its own
+     * duplicate. Required for the same reason as `locale`.
+     */
+    entryId: string | null;
   }): PrebuiltHookContext {
     const { collection, operation, data, queryDatabase, user, executor } =
       options;
@@ -185,10 +203,13 @@ export class CollectionHookService {
           field: params.field,
           value: params.value,
           caseInsensitive: params.caseInsensitive || false,
-          excludeId: params.excludeId,
+          // The hook's own exclusion, else the entry this write changes.
+          excludeId: params.excludeId ?? options.entryId ?? undefined,
           // Forward the context's transaction executor so the uniqueness read
           // stays on the caller's transaction connection inside a transaction.
           executor,
+          // In the language the write stores, never one the hook names.
+          locale: options.locale,
         });
       },
     };
@@ -232,6 +253,12 @@ export class CollectionHookService {
     originalData?: Record<string, unknown>;
     /** `HookContext.storedStatus`, given to the code hooks. */
     storedStatus?: string | null;
+    /** The language the write stores, `null` where it names none; see `buildPrebuiltHookContext`. */
+    locale: string | null;
+    /** The entry the write changes, `null` for a create; see `buildPrebuiltHookContext`. */
+    entryId: string | null;
+    /** `HookContext.copiedFrom`, given to the code hooks of a create that copies. */
+    copiedFrom?: HookContext["copiedFrom"];
     executor?: unknown;
   }): Promise<void> {
     const { collection, operation, data, storedHooks } = options;
@@ -247,6 +274,9 @@ export class CollectionHookService {
         ...(options.storedStatus === undefined
           ? {}
           : { storedStatus: options.storedStatus }),
+        ...(options.copiedFrom === undefined
+          ? {}
+          : { copiedFrom: options.copiedFrom }),
         user: options.user,
         context: sharedContext,
         req: options.req,
@@ -271,6 +301,8 @@ export class CollectionHookService {
         sharedContext,
         executor: options.executor,
         req: options.req,
+        locale: options.locale,
+        entryId: options.entryId,
       })
     );
     applyBeforeChangeResult(data, fromStored.data);

@@ -167,7 +167,12 @@ export class SingleEntryService extends BaseService {
       // The write's own judgement, asked when a read shows a pending change to
       // a caller who may publish and not update. Read when a read asks it,
       // after the mutation service below exists.
-      args => this.mutationService.workingDraftPromotionRefused(args)
+      args => this.mutationService.workingDraftPromotionRefused(args),
+      // The judgement a publish of one language alone is refused by when its
+      // change kept whole edits shared values, asked by the editor read of
+      // that language so both give one answer. Read when a read asks it,
+      // after the publish service below exists.
+      args => this.publishAllService.wholeChangeEditsShared(args)
     );
 
     this.mutationService = new SingleMutationService(

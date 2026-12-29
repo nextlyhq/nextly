@@ -754,7 +754,7 @@ describe("draft/published split — promote on publish (integration)", () => {
     expect(await workingDraftCount(id)).toBe(0);
   });
 
-  it("folds the draft into the live row as a draft on unpublish, clearing the sidecar", async () => {
+  it("leaves the draft waiting on unpublish, and moves the row's status alone", async () => {
     const entries = await boot();
     const ctx = { collectionName: COLLECTION, overrideAccess: true };
 
@@ -771,17 +771,27 @@ describe("draft/published split — promote on publish (integration)", () => {
       { title: "draft-t", _overwrite: true }
     );
 
-    // Unpublish names status:draft, so the accumulated draft content lands on
-    // the live row and the row itself is retracted to draft.
+    // Unpublish names status:draft alone: the row is retracted to draft with
+    // what was live, and the accumulated draft content goes on waiting.
     await entries.updateEntry(
       { ...ctx, entryId: id },
       { status: "draft", _overwrite: true }
     );
 
     const [after] = await handle!.adapter.select<LiveRow>(TABLE);
-    expect(after.title).toBe("draft-t");
+    expect(after.title).toBe("live-t");
     expect(after.body).toBe("live-b");
     expect(after.status).toBe("draft");
+    expect(await workingDraftCount(id)).toBe(1);
+
+    // The next publish puts it live.
+    await entries.updateEntry(
+      { ...ctx, entryId: id },
+      { status: "published", _overwrite: true }
+    );
+    const [published] = await handle!.adapter.select<LiveRow>(TABLE);
+    expect(published.title).toBe("draft-t");
+    expect(published.status).toBe("published");
     expect(await workingDraftCount(id)).toBe(0);
   });
 
@@ -1499,9 +1509,11 @@ describe("draft/published split — promote on publish (integration)", () => {
     const issues = (
       res as { publicData?: { errors?: Array<{ path: string }> } }
     ).publicData?.errors;
-    // The caller owns `label`, so that one is theirs to lose. `tagline` is the
-    // pending change's and is what refuses the publish.
-    expect(issues?.map(i => i.path)).toEqual(["promo.tagline"]);
+    // A save over a held change is judged on that change, so the caller's own
+    // promo is refused against the pending change's `approved: "no"` and never
+    // stands in for the pending change's: both of the pending change's promo
+    // values refuse the publish.
+    expect(issues?.map(i => i.path)).toEqual(["promo.label", "promo.tagline"]);
 
     const pending = await handle.adapter.select<{
       entryId?: unknown;
@@ -1574,10 +1586,11 @@ describe("draft/published split — promote on publish (integration)", () => {
       { approved: "no", promo: { label: "draft" }, _overwrite: true }
     );
 
-    // A non-override editor publishes, carrying a new promo but NOT `approved`: the
-    // caller-payload gate allows promo (approved absent), but the merged document
-    // carries the draft's `approved: "no"`, so the extracted component must be
-    // re-denied against that final value and NOT promoted.
+    // A non-override editor publishes, carrying a new promo but NOT `approved`.
+    // The save is judged on the held change it publishes, whose `approved: "no"`
+    // denies promo: the caller's promo is refused there, and the pending change's
+    // own promo is then refused as the publish judges what it puts live. Nothing
+    // of either is promoted, and the pending change is kept.
     const res = await entries.updateEntry(
       {
         collectionName: COLLECTION,
@@ -1587,14 +1600,19 @@ describe("draft/published split — promote on publish (integration)", () => {
       },
       { status: "published", promo: { label: "caller" }, _overwrite: true }
     );
-    expect(res.success).toBe(true);
+    expect(res.success).toBe(false);
+    expect(
+      (
+        res as { publicData?: { errors?: Array<{ path: string }> } }
+      ).publicData?.errors?.map(i => i.path)
+    ).toEqual(["promo.label"]);
 
     const readBack = await entries.getEntry({
       collectionName: COLLECTION,
       entryId: id,
       overrideAccess: true,
     });
-    expect((readBack.data as { approved?: string }).approved).toBe("no");
+    expect((readBack.data as { approved?: string }).approved).toBe("yes");
     const promo = (readBack.data as { promo?: { label?: string } }).promo;
     expect(promo?.label).toBe("live");
   });

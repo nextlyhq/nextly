@@ -303,18 +303,23 @@ function jobTimeoutOn(line) {
   return found === null ? null : Number(found[1]);
 }
 
-/** Walk `jobs:`, handing each line to a visitor once inside it. */
+/**
+ * Walk `jobs:`, handing each line to a visitor once inside it, with the line's
+ * index in the file and the file's lines for a visitor that reads ahead.
+ */
 function walkJobs(text, visit) {
   let job = null;
   let inJobs = false;
+  const lines = text.split("\n");
 
-  for (const line of text.split("\n")) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
     if (!inJobs) {
       inJobs = line.trimEnd() === "jobs:";
       continue;
     }
     job = jobKeyOn(line) ?? job;
-    visit(job, line);
+    visit(job, line, index, lines);
   }
 }
 
@@ -378,4 +383,89 @@ export function jobTimeouts(text) {
     if (minutes !== null && job !== null) timeouts.set(job, minutes);
   });
   return timeouts;
+}
+
+/**
+ * Each job's steps, keyed by job id, in file order.
+ *
+ * The same step reading as {@link workflowSteps}, started afresh at each job,
+ * so a step is credited to the job it sits in. A check over one job's steps,
+ * or over the jobs a gate needs, reads them here rather than splitting the
+ * file again, which would be a second idea of where a job begins. A job with
+ * no `run:` step is present with an empty list, not absent.
+ *
+ * @param {string} text the workflow file's contents
+ * @param {string} [source] the file's path, for the error a header it cannot
+ *   read throws
+ * @returns {Map<string, {name: string|null, block: string}[]>} job id to its
+ *   steps' scripts
+ */
+export function jobSteps(text, source = "workflow") {
+  const byJob = new Map();
+  let state = null;
+  walkJobs(text, (job, line, index, lines) => {
+    if (jobKeyOn(line) !== null) {
+      state = {
+        steps: [],
+        owner: null,
+        stepIndent: null,
+        opened: false,
+        source,
+      };
+      byJob.set(job, state.steps);
+      return;
+    }
+    if (state !== null) readStepLine(state, lines, index);
+  });
+  return byJob;
+}
+
+/** A job's own `needs:` key on this line, and what follows it on the line. */
+function needsOn(line) {
+  const found = /^ {4}needs:(.*)$/.exec(line);
+  return found === null ? null : found[1].replace(/\s+#.*$/, "").trim();
+}
+
+/**
+ * The jobs a job needs, as its `needs:` names them, or an empty list when it
+ * has none.
+ *
+ * All three ways YAML writes the key are read: one job inline
+ * (`needs: build`), a flow list (`needs: [a, b]`) and a block list of
+ * `- name` items below it. Four spaces exactly, for the reason
+ * {@link jobTimeouts} reads its key at four: a deeper `needs:` is not the
+ * job's.
+ *
+ * @param {string} text the workflow file's contents
+ * @param {string} jobId the job whose `needs` to read
+ * @returns {string[]} the ids it needs, in the order written
+ */
+export function jobNeeds(text, jobId) {
+  const needed = [];
+  walkJobs(text, (job, line, index, lines) => {
+    if (job !== jobId) return;
+    const value = needsOn(line);
+    if (value === null) return;
+    if (value.startsWith("[")) {
+      needed.push(
+        ...value
+          .replace(/^\[|\]$/g, "")
+          .split(",")
+          .map(name => name.trim())
+          .filter(Boolean)
+      );
+      return;
+    }
+    if (value !== "") {
+      needed.push(value);
+      return;
+    }
+    for (let i = index + 1; i < lines.length; i += 1) {
+      if (lines[i].trim() === "" || lines[i].trim().startsWith("#")) continue;
+      const item = /^ {6,}-\s+([A-Za-z0-9_-]+)\s*(?:#.*)?$/.exec(lines[i]);
+      if (item === null) break;
+      needed.push(item[1]);
+    }
+  });
+  return needed;
 }

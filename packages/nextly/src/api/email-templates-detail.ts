@@ -27,6 +27,7 @@ import {
 } from "../domains/auth/system-write-policy";
 import { templateVariablesSchema } from "../domains/email/template-variables";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { EmailTemplateService } from "../services/email/email-template-service";
 
 import { readJsonBody } from "./read-json-body";
@@ -120,7 +121,7 @@ export const GET = withErrorHandler(
  *
  * Response: `{ "data": EmailTemplate }`
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.emailTemplates.update.anyOf,
@@ -174,6 +175,9 @@ export const PATCH = withErrorHandler(
   }
 );
 
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);
+
 /**
  * DELETE handler for removing an email template.
  *
@@ -189,7 +193,7 @@ export const PATCH = withErrorHandler(
  *
  * Response: `{ "data": { "success": true } }`
  */
-export const DELETE = withErrorHandler(
+const handleDelete = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     const auth = await requireRouteAnyPermission(request, [
       ...SYSTEM_WRITE_POLICY.emailTemplates.delete.anyOf,
@@ -206,3 +210,6 @@ export const DELETE = withErrorHandler(
     return respondAction("Email template deleted.", { templateId: id });
   }
 );
+
+/** `handleDelete`, asked the session-write checks first (`claimedWrite`). */
+export const DELETE = claimedWrite(handleDelete);

@@ -418,6 +418,11 @@ language can then be published alone. It works on entries and Singles, in both s
 - **Versioned like a save.** Send `_rev` (or `_overwrite=true`) in the query string, as a discard
   of a pending change takes them. Updating the language is enough; no publish permission is asked.
 - **A document with no languages** has nothing shared to discard: the request is refused (409).
+- **The editor's read says when there is something to discard.** A draft read of the language
+  carries `_sharedChangesPending: true` while shared edits wait for it, and
+  `_sharedChangesKeptWhole: true` where they wait in the language's own pending change. Both are
+  told even when the only shared field changed is one you may not read: they name no field and
+  show no value.
 
 `DELETE .../versions/working-draft?part=shared` is different: it removes the whole shared draft,
 whatever it holds, and needs the shared part to keep a draft of its own, so on a Single it is

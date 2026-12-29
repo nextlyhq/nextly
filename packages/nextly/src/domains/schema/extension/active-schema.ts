@@ -82,17 +82,23 @@ export function configuredPluginNames(
 /**
  * The plugins the running configuration lists (`configuredPluginNames`), published with its
  * extension schema at boot and on each reload, and kept where nothing declares a schema and none is
- * compiled. Empty until a configuration is published: no plugin is then read as configured.
+ * compiled. Not known until a configuration is published: no plugin is then read as configured,
+ * and none as gone from the configuration, so a change's check of what it removes takes no
+ * plugin's index with a column as it would a departed plugin's (`removed-elements.ts`). A published
+ * configuration with no plugins is an empty list, and every plugin is gone from it.
  */
 const configured = processGlobal("activeConfiguredPlugins", () => ({
-  names: new Set<string>() as ReadonlySet<string>,
+  names: undefined as ReadonlySet<string> | undefined,
 }));
 
-export function setActiveConfiguredPlugins(names: ReadonlySet<string>): void {
+/** Publish the configuration's plugins; undefined puts back "not known", as a refused reload does. */
+export function setActiveConfiguredPlugins(
+  names: ReadonlySet<string> | undefined
+): void {
   configured.names = names;
 }
 
-export function getActiveConfiguredPlugins(): ReadonlySet<string> {
+export function getActiveConfiguredPlugins(): ReadonlySet<string> | undefined {
   return configured.names;
 }
 

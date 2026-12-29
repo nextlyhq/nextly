@@ -24,7 +24,13 @@
 import yaml from "js-yaml";
 import { describe, expect, it } from "vitest";
 
-import { jobIds, jobTimeouts, workflowSteps } from "./workflow-run-blocks.mjs";
+import {
+  jobIds,
+  jobNeeds,
+  jobSteps,
+  jobTimeouts,
+  workflowSteps,
+} from "./workflow-run-blocks.mjs";
 
 /** The script of the FIRST step with this name, or undefined. */
 function blockOf(steps, name) {
@@ -398,5 +404,83 @@ describe("jobIds and jobTimeouts", () => {
   it("does not read a two-space key from OUTSIDE jobs as a job", () => {
     // `on:` has `push:` at the same indentation as a job id.
     expect(jobIds(workflow)).not.toContain("push");
+  });
+});
+
+describe("jobSteps and jobNeeds", () => {
+  const workflow = [
+    "on:",
+    "  push:",
+    "    branches: [main]",
+    "jobs:",
+    "  build:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - name: Install",
+    "        run: pnpm install",
+    "      - name: Build",
+    "        run: |",
+    "          pnpm build",
+    "  test:",
+    "    needs: build",
+    "    steps:",
+    "      - name: Install",
+    "        run: pnpm install",
+    "      - run: pnpm test",
+    "  docs:",
+    "    needs: [build, test]",
+    "    steps:",
+    "      - uses: actions/checkout@v4",
+    "  gate:",
+    "    needs:",
+    "      - build",
+    "      # the tests too",
+    "      - test",
+    "    steps:",
+    "      - name: Verdict",
+    "        run: node verdict.mjs",
+    "        with:",
+    "          needs: not-the-job's",
+  ].join("\n");
+
+  // A literal block keeps its lines' indentation, as the reader documents, so
+  // both sides are compared with each line trimmed.
+  const lineByLine = block =>
+    block
+      .trimEnd()
+      .split("\n")
+      .map(line => line.trim())
+      .join("\n");
+
+  it("credits each step to the job it sits in, as a YAML parser does", () => {
+    const parsed = yaml.load(workflow).jobs;
+    const steps = jobSteps(workflow);
+    for (const [job, { steps: declared }] of Object.entries(parsed)) {
+      expect(
+        steps.get(job).map(step => ({ ...step, block: lineByLine(step.block) }))
+      ).toEqual(
+        declared
+          .filter(step => step.run !== undefined)
+          .map(step => ({
+            name: step.name ?? null,
+            block: lineByLine(step.run),
+          }))
+      );
+    }
+  });
+
+  it("keeps a job with no run step, with an empty list", () => {
+    expect(jobSteps(workflow).get("docs")).toEqual([]);
+  });
+
+  it("reads needs inline, as a flow list and as a block list", () => {
+    expect(jobNeeds(workflow, "test")).toEqual(["build"]);
+    expect(jobNeeds(workflow, "docs")).toEqual(["build", "test"]);
+    expect(jobNeeds(workflow, "gate")).toEqual(["build", "test"]);
+  });
+
+  it("answers an empty list for a job with no needs, and for one that does not exist", () => {
+    expect(jobNeeds(workflow, "build")).toEqual([]);
+    expect(jobNeeds(workflow, "nowhere")).toEqual([]);
   });
 });

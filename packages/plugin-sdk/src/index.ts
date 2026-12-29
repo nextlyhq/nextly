@@ -52,7 +52,10 @@ export { definePlugin } from "nextly";
  * and Google's controls over how it is shown; experimental with the
  * contract too. `PageArticle` is the answer's `social.article`: an
  * article's dates, authors and tags for its card; experimental with the
- * contract too. Type-only, so importing it pulls no runtime into the plugin.
+ * contract too. `PageRelatedRequest` is one entry of what the resolver's
+ * `related` asks core to read for a page, and `PageRelatedEntries` what it is
+ * handed back as `input.related`; experimental with the contract too.
+ * Type-only, so importing it pulls no runtime into the plugin.
  */
 export type {
   PageArticle,
@@ -65,6 +68,8 @@ export type {
   PageMetadataValues,
   PageListItem,
   PageQuestion,
+  PageRelatedEntries,
+  PageRelatedRequest,
   PageRobots,
   PageStructuredDataHints,
 } from "nextly/runtime";
@@ -378,6 +383,19 @@ export { isLocaleSelector } from "nextly";
  *   graduate per D55 once that ships in a release.
  */
 export { previewUrlFromTemplate, readableTitleText } from "nextly/config";
+
+/**
+ * The value a copy of a document is given where its source's would collide.
+ * @experimental `firstFreeCopyValue("Spring sale", isTaken)` answers the
+ *   first of "Spring sale (Copy)", "Spring sale (Copy 2)", … that `isTaken`
+ *   says is free, the same value the core's duplicate gives a required unique
+ *   text, so a plugin naming a copy apart from its siblings spells "a copy"
+ *   as the core does. `copyValue("Spring sale")` is the first of them, the
+ *   title a duplicate gives its copy. Intended to be stable;
+ *   `plugin-page-builder`'s template copies exercise both, and they graduate
+ *   per D55 once that ships in a release.
+ */
+export { copyValue, firstFreeCopyValue } from "nextly/config";
 
 /**
  * Whether a Single's own name is its author's.
@@ -1302,6 +1320,16 @@ export { pluginCacheTag } from "nextly";
 export { nextlyTags } from "nextly";
 
 /**
+ * @experimental The entries a page links to, by the page's field, collection
+ * and id, as a visitor reads them: what core hands a page-metadata provider
+ * as `input.related` for the page it asked about. For the provider's own
+ * preview of a page, read as someone who may see more, so the preview states
+ * nobody the page does not. A field or an entry no visitor may read is absent.
+ * Intended to be stable with the page-metadata contract.
+ */
+export { readRelatedEntries } from "nextly";
+
+/**
  * @experimental One entry's own cache tag, `nextly:{collection}:id:{id}`,
  * without its collection's: what a write to that entry expires. For a plugin
  * naming the tag of one record a cached read is built from, such as a form a
@@ -1750,6 +1778,42 @@ export {
   type NoticeIntent,
   type PluginNoticeKindDeclaration as NoticeKind,
 } from "nextly";
+
+/**
+ * `noticeReaderFor(userId)` — the person a notice kind's `readable` or
+ * `visible` hook is asked about, as the read path judges them: a
+ * `PluginRouteIdentity` to read as, or `null` for an account that is gone or
+ * deactivated, who is told nothing. Core asks those hooks by user id alone;
+ * this turns the id into the reader core's own notices read as, the stored
+ * account with what a session's user carries, so a read made with it honours
+ * a field rule that reads a claim of the user, such as its role. It is core's
+ * own reader, not a second one: a read with it is judged by the same gate as
+ * any other. A claim only a live session's sign-in adds is not there, as it
+ * is not for core's notices either.
+ *
+ * This export is intended to be stable: its name, its parameter and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { noticeReaderFor } from "nextly";
+
+/**
+ * `withRenamedNoticeKind(plugin, declaredSlug, kindFor)` — `plugin`, whose
+ * `.rename()` also replaces its notice kind (matched by key) with
+ * `kindFor(servedSlug)`, the kind built for the slug the collection named
+ * `declaredSlug` is served under. Core checks a kind's audience against the
+ * renamed collections when the site starts, so a kind still naming the
+ * declared slug would stop a renamed site; the served slug is read by the
+ * same lookup core uses for every other renamed contribution. `kindFor`
+ * should answer the same kind for the same slug.
+ *
+ * This export is intended to be stable: its name, its parameters and its
+ * answer are a compatibility promise, changed only with a major version.
+ *
+ * @public
+ */
+export { withRenamedNoticeKind } from "nextly";
 
 /**
  * @experimental `defineSuperAdminEmail(declaration)` — declare one email the

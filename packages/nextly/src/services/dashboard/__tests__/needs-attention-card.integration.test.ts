@@ -61,6 +61,7 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ReadCaller } from "../readable-resources";
 import { recordJobsPassStarted } from "../../../domains/health/scheduled-work-times";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
 
 // Prefixed for this file: on PostgreSQL and MySQL the tables outlive a run.
 const NOTES = "nac_notes";
@@ -246,6 +247,7 @@ describe.each(getConfiguredTestDialects())(
         authenticatedScope: {
           actorType: "apiKey",
           permissions: [`read-${NOTES}`],
+          grants: grantsNamed([`read-${NOTES}`]),
         },
       };
 
@@ -595,6 +597,7 @@ describe.each(getConfiguredTestDialects())(
         authenticatedScope: {
           actorType: "apiKey",
           permissions: [`read-${NOTES}`],
+          grants: grantsNamed([`read-${NOTES}`]),
         },
       };
       expect((await cardFor(asPerson, ahead("load-grants"))).ids).toEqual([

@@ -27,6 +27,7 @@ import type { BlockResolver } from "@nextlyhq/blocks-react";
 import * as React from "react";
 
 import { ShowWhen } from "../conditions/condition-controls";
+import { HELD_KINDS } from "../rights/held-kinds";
 import type { EditorState } from "../store/editor-state";
 
 import { AdvancedPanel } from "./advanced-panel";
@@ -39,6 +40,7 @@ import { commitLinkChanges } from "./content/link-control";
 import type { BlockCustomCssAccess } from "./custom-css";
 import { customCssSections } from "./custom-css-section";
 import { HeldByLock } from "./held-by-lock";
+import { HeldForRole } from "./held-for-role";
 import { HideOn, type BreakpointsStatus } from "./hide-on";
 import {
   designReadOnlyReason,
@@ -116,7 +118,15 @@ function DrawnAdvancedTab({
   const { htmlRows, visibilityRows, others } = advancedRowsBySection(
     block.sections.advanced
   );
+  // A block's own Advanced settings are its props, which the server reads
+  // a change to as words (`pageEditKinds`): held for a role that can't
+  // change them.
   const fieldsFor = (rows: readonly EditableProp[]): React.JSX.Element => (
+    <HeldForRole kind={HELD_KINDS.advancedProps}>
+      {ownFieldsFor(rows)}
+    </HeldForRole>
+  );
+  const ownFieldsFor = (rows: readonly EditableProp[]): React.JSX.Element => (
     <ContentFields
       inspection={block}
       rows={rows}
@@ -144,15 +154,18 @@ function DrawnAdvancedTab({
       )}
       {/* Which devices the block is hidden on. */}
       <SettingSlot ids={["hideOn"]}>
-        <HideOn
-          editor={editor}
-          nodeId={block.nodeId}
-          breakpoints={breakpoints}
-          editing={breakpoint ?? BASE_BREAKPOINT}
-          status={breakpointsStatus}
-          heldBy={designLocked}
-          reasonId={reasonId}
-        />
+        {/* Hiding a block on a device is layout, as the server reads it. */}
+        <HeldForRole kind={HELD_KINDS.hideOn}>
+          <HideOn
+            editor={editor}
+            nodeId={block.nodeId}
+            breakpoints={breakpoints}
+            editing={breakpoint ?? BASE_BREAKPOINT}
+            status={breakpointsStatus}
+            heldBy={designLocked}
+            reasonId={reasonId}
+          />
+        </HeldForRole>
       </SettingSlot>
       {/* Whether the block shows at all, by the entry or list item it is
           drawn with. Keyed by the block, so a row added and not yet
@@ -190,21 +203,27 @@ function DrawnAdvancedTab({
         read-only at once and points at the reason in the card, and the
         panel's own write path refuses what the save would.
       */}
-      <HeldByLock reasonId={designLocked === undefined ? undefined : reasonId}>
-        <AdvancedPanel
-          // Keyed by node, so a half-typed attribute does not travel to the
-          // next block the way an uncommitted name would. The panel holds
-          // rows locally; without this an author would select another block
-          // and find this one's unsaved row waiting there.
-          key={`${block.nodeId}:advanced`}
-          nodeId={block.nodeId}
-          cssId={block.html.cssId}
-          attributes={block.html.attributes}
-          editor={editor}
-          active={onScreen}
-          blocks={blocks}
-        />
-      </HeldByLock>
+      {/* The block's HTML id and attributes are code, as the server reads
+          them: held for a role that can't edit code. */}
+      <HeldForRole kind={HELD_KINDS.html}>
+        <HeldByLock
+          reasonId={designLocked === undefined ? undefined : reasonId}
+        >
+          <AdvancedPanel
+            // Keyed by node, so a half-typed attribute does not travel to the
+            // next block the way an uncommitted name would. The panel holds
+            // rows locally; without this an author would select another block
+            // and find this one's unsaved row waiting there.
+            key={`${block.nodeId}:advanced`}
+            nodeId={block.nodeId}
+            cssId={block.html.cssId}
+            attributes={block.html.attributes}
+            editor={editor}
+            active={onScreen}
+            blocks={blocks}
+          />
+        </HeldByLock>
+      </HeldForRole>
     </>
   );
   const node = findNode(editor.document.nodes, block.nodeId);

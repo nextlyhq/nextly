@@ -30,15 +30,11 @@ import {
   scopeGrants,
   scopeHoldsSuperAdmin,
 } from "./authenticated-scope";
-import {
-  codeAccessAllows,
-  getRBACService,
-  type ReadAccessCaller,
-} from "./code-access";
+import { getRBACService, type ReadAccessCaller } from "./code-access";
 
 // The shared halves of the decision keep their old address: every reader and
 // every test that mocks this module reaches them here.
-export { codeAccessAllows, getRBACService, type ReadAccessCaller };
+export { getRBACService, type ReadAccessCaller };
 
 /**
  * The same caller a read endpoint resolved, in the shape an ENTITY-LEVEL read
@@ -69,8 +65,8 @@ export function readAccessCaller(caller: ReadCaller): ReadAccessCaller {
       userId: caller.user.id,
       authMethod: "api-key",
       permissions: [...scope.permissions],
-      // The rows behind those slugs, where the scope carried them. A rule is
-      // handed each grant's stored slug either way.
+      // The rows behind those slugs, where the scope carried them: what the
+      // key holds.
       ...(scope.grants ? { grants: scopeGrants(scope) } : {}),
       // The key's OWN roles when authentication resolved them; a key judged
       // on its owner's roles is the same defect as one judged on its owner's
@@ -168,8 +164,9 @@ export async function entityReadFor(
  * Asked of the one access decision, as a route gate asks it: a session is
  * judged as `requirePermission` judges a route declaring the same slug, the
  * super-admin bypass and any registered rule for the named resource
- * included, and an API key on its own stamped slug alone. Where that differs
- * from the decision, the answer is kept through a named deviation.
+ * included, and an API key on its own permissions, by action and resource.
+ * Where that differs from the decision, the answer is kept through a named
+ * deviation.
  *
  * Used to decide whether a dashboard widget declaring `requiredPermission` is
  * even mentioned to this caller. That field was previously gated in the admin

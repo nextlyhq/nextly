@@ -322,7 +322,7 @@ export function FieldWrapper({
   const control = isWithheld ? (
     <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
       <Lock className="size-3.5 shrink-0" aria-hidden="true" />
-      Hidden: you don&apos;t have access to this field.
+      Hidden: you can&apos;t see this field in this version.
     </p>
   ) : (
     children

@@ -247,3 +247,37 @@ describe("versionApi.diffFromBaseline", () => {
     expect(sentQuery()).toEqual({ from: "7", to: "11", part: "shared" });
   });
 });
+
+describe("versionApi.discardSharedChanges", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    delSpy.mockResolvedValue({
+      message: "Shared changes discarded.",
+      item: { discarded: [], kept: [] },
+    });
+  });
+
+  it("DELETEs the shared changes of the entry's pending change, naming the language and the version", async () => {
+    await versionApi.discardSharedChanges(collection, "fr", "v7");
+
+    expect(delSpy).toHaveBeenCalledWith(
+      "/collections/posts/entries/e1/versions/working-draft/shared-changes?locale=fr&_rev=v7"
+    );
+  });
+
+  it("DELETEs the Single's, with no document id, as its discard does", async () => {
+    await versionApi.discardSharedChanges(single, "fr");
+
+    expect(delSpy).toHaveBeenCalledWith(
+      "/singles/settings/versions/working-draft/shared-changes?locale=fr"
+    );
+  });
+
+  it("omits the query string for the default language with no version", async () => {
+    await versionApi.discardSharedChanges(collection, null);
+
+    expect(delSpy).toHaveBeenCalledWith(
+      "/collections/posts/entries/e1/versions/working-draft/shared-changes"
+    );
+  });
+});

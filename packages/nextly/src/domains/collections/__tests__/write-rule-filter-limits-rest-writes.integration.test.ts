@@ -160,6 +160,7 @@ async function rest(
       method,
       headers: {
         cookie: `nextly_session=${token}`,
+        origin: "http://localhost",
         "content-type": "application/json",
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

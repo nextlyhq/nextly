@@ -12,7 +12,7 @@
  * @module components/features/entries/publish-parts/useDocumentPublishing
  */
 
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import type { ContributedAction } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
 import type { PartsTarget } from "@admin/hooks/queries/usePublishParts";
@@ -23,6 +23,7 @@ import { singleApi } from "@admin/services/singleApi";
 import { anyLocalePublished } from "../EntryForm/entry-address";
 import type { EntryData } from "../EntryForm/useEntryForm";
 import { languageLabelOf } from "../publishAllOutcomes";
+import type { SharedDiscardOffer } from "../shared-changes/shared-changes-copy";
 
 import type { TranslationOverview } from "./out-of-date";
 import { OutOfDateNotice } from "./OutOfDateNotice";
@@ -89,12 +90,25 @@ export interface UseDocumentPublishingOptions {
   editorPath: string;
   /** The editor's copy, so a part changed since it was read is refused. */
   shown: () => ShownCopy | undefined;
+  /** A field of the document by its label, for refusals that name fields. */
+  fieldLabelOf?: (name: string) => string;
 }
 
 export interface DocumentPublishing
   extends Pick<PublishPartsAction, "contributed" | "withoutReview" | "dialog"> {
   /** What the header's Publish runs, or undefined where it stays one click. */
   smartPublish: SmartPublish | undefined;
+  /**
+   * The editor's requests to discard the language's shared changes, from a
+   * publish refused over them: handed to the form, which opens its
+   * confirmation on each new number.
+   */
+  discardSharedChangesAsked: number;
+  /**
+   * Told by the form what its status line offers for those changes, so the
+   * dialog offers the same: stable, as the form's effect calls it.
+   */
+  onSharedDiscardOffer: (offer: SharedDiscardOffer | undefined) => void;
   /**
    * Opens the choice at the languages not on screen; undefined where there is no other language
    * or the person may not publish.
@@ -133,17 +147,27 @@ function publishesOthers(
   );
 }
 
-export function useDocumentPublishing({
-  target,
-  document,
-  lifecycleEnabled,
-  translated,
-  locales,
-  currentLocale,
-  defaultLocale,
-  editorPath,
-  shown,
-}: UseDocumentPublishingOptions): DocumentPublishing {
+/**
+ * Between the publish dialog and the editor's form, for the language's shared
+ * changes: the form says what its status line offers, which the dialog offers
+ * too, and each request from the dialog to discard them is a new number the
+ * form opens its confirmation on.
+ */
+function useSharedDiscardBridge() {
+  const [asked, setAsked] = useState(0);
+  const [offer, setOffer] = useState<SharedDiscardOffer | undefined>(undefined);
+  const request = useCallback(() => setAsked(count => count + 1), []);
+  return { asked, request, offer, setOffer };
+}
+
+export function useDocumentPublishing(
+  options: UseDocumentPublishingOptions
+): DocumentPublishing {
+  const { target, document, lifecycleEnabled, translated, locales } = options;
+  const { currentLocale, defaultLocale, editorPath, shown } = options;
+  // A publish refused over the language's shared changes asks the editor to
+  // discard them, where the editor offers that.
+  const sharedDiscard = useSharedDiscardBridge();
   const languages = translated ? locales.map(each => each.code) : [];
   const labelOf = languageLabelOf(locales);
   const onScreen = currentLocale ?? defaultLocale;
@@ -185,6 +209,9 @@ export function useDocumentPublishing({
     sharedPending,
     overview,
     onPublished,
+    onDiscardSharedChanges: sharedDiscard.request,
+    sharedDiscardOffer: sharedDiscard.offer,
+    fieldLabelOf: options.fieldLabelOf,
   });
   const smartPublish = useSmartPublish({
     target: lifecycleEnabled === true ? target : undefined,
@@ -209,6 +236,8 @@ export function useDocumentPublishing({
     withoutReview,
     dialog,
     smartPublish,
+    discardSharedChangesAsked: sharedDiscard.asked,
+    onSharedDiscardOffer: sharedDiscard.setOffer,
     publishOthers: publishesOthers(contributed, languages)
       ? publishOthers
       : undefined,

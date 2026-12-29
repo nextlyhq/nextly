@@ -49,6 +49,7 @@ import {
   RestoreAsDraftDialog,
   type RestoreAsDraftChoice,
 } from "./RestoreAsDraftDialog";
+import { restoredNotice } from "./restored-notice";
 import { versionOnScreen } from "./version-actions";
 import { versionAuthorLabel } from "./version-author";
 import {
@@ -133,8 +134,8 @@ export function DocumentHistoryPanel({
 
 /** What a restore came to: done, or refused with the reason to show. */
 export type RestoreAsDraftOutcome =
-  | { ok: true }
-  | { ok: false; message: string };
+  /** `left` names the fields the restore left as the draft has them. */
+  { ok: true; left?: readonly string[] } | { ok: false; message: string };
 
 export interface DocumentViewHistoryProviderProps {
   /** The document whose history it is, or null before its first save. */
@@ -210,6 +211,8 @@ interface RestoreTarget {
   versionNo: number;
   locale: string | null;
   savedAt: string;
+  /** The version's fields hidden from the person. */
+  withheld: readonly string[];
   /** Whether the editor held unsaved work when it was asked. */
   unsaved: boolean;
 }
@@ -266,7 +269,8 @@ function useRestoreQuestion(
    * question can be open when writes become held (a colleague's claim), and
    * an open question must not restore past a refusal that came after it.
    */
-  allowed: boolean
+  allowed: boolean,
+  fields: HistoryOfferFacts["fields"]
 ): RestoreQuestion {
   const [asking, setAsking] = useState<RestoreTarget | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -277,6 +281,7 @@ function useRestoreQuestion(
       versionNo: viewing.versionNo,
       locale: viewing.locale,
       savedAt: version.savedAt,
+      withheld: viewing.withheld,
       unsaved: unsaved(),
     });
   }, [viewing, version, unsaved]);
@@ -305,7 +310,12 @@ function useRestoreQuestion(
       setRestoring(false);
       setAsking(null);
       const message = outcome.ok
-        ? `Restored as draft from ${asking.savedAt}. Your previous draft is in History as "Before restore".`
+        ? restoredNotice(
+            asking.savedAt,
+            outcome.left ?? [],
+            fields,
+            asking.withheld
+          )
         : outcome.message;
       if (outcome.ok) {
         close();
@@ -316,7 +326,7 @@ function useRestoreQuestion(
       // Said aloud too: a toast alone may never reach a screen reader.
       announce(message);
     },
-    [asking, backToCurrent, nextCommit, restoreAsDraft, close]
+    [asking, backToCurrent, nextCommit, restoreAsDraft, close, fields]
   );
   const confirm = useCallback(
     (choice: RestoreAsDraftChoice | null) => void run(choice),
@@ -387,7 +397,8 @@ export function DocumentViewHistoryProvider({
     restoreAsDraft,
     place.close,
     shown.backToCurrent,
-    mayRestore && !writesHeld
+    mayRestore && !writesHeld,
+    facts.fields
   );
   // Offered once the version is on screen: a restore is a choice made after
   // seeing what is chosen. Held, like every write, while writes are.

@@ -13,6 +13,7 @@ import { PAGES_SLUG } from "../collections/pages";
 import { declaredSingleSlugs } from "../declared-singles";
 import { BLOCKS_TYPE, onceAsked } from "../fields/blocksField";
 import { registerRetiredSpacingOptionCleanup } from "../retired-spacing-option";
+import { stoppedByIfGiven } from "../shared-style-rescan";
 import {
   firstReadableTitle,
   sharedStyleRoutes,
@@ -190,9 +191,12 @@ export function routesForSiteStyle(
           styles: () => {
             const limits = opts.limits ?? DEFAULT_LIMITS;
             return {
-              uses: async ids =>
+              uses: async (ids, signal) =>
                 storedSharedStyleUses(
-                  storedDocumentsOf(ctx, await bootedNextly()),
+                  stoppedByIfGiven(
+                    storedDocumentsOf(ctx, await bootedNextly()),
+                    signal
+                  ),
                   limits
                 )(ids),
             };

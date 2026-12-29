@@ -269,7 +269,13 @@ describe.each(getConfiguredTestDialects())(
       const handlers = createDynamicHandlers();
       const request = new Request(`http://localhost/api/${path.join("/")}`, {
         method,
-        headers: { cookie, "content-type": "application/json" },
+        // The admin's own origin, as its pages name it: a write the session
+        // makes from nowhere the site accepts is refused before it runs.
+        headers: {
+          cookie,
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       const context = { params: Promise.resolve({ params: path }) };

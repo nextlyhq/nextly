@@ -31,6 +31,7 @@ import {
   type PageStructuredData,
   type StructuredDataProblem,
 } from "./graph";
+import { asVisitorsRead, withRelatedRead } from "./related";
 import type { ReadStructuredDataRules, StructuredDataRules } from "./rules";
 import { withSiteNodes, type SiteStructuredDataNodes } from "./site-nodes";
 
@@ -42,26 +43,30 @@ const noStructuredDataRules: ReadStructuredDataRules = () =>
  * `resolver` with each page's structured data added to its answer, worked
  * out from that answer: its title, description, address and image are the
  * head's own. `siteNodes`, the site's `structuredData.nodes`, adds the
- * site's own nodes to each page's graph.
+ * site's own nodes to each page's graph. `told`, given where the answer is
+ * the page a visitor is served, hears what was built for it.
  */
 export function withStructuredData(
   ctx: PluginContext,
   resolver: PageMetadataResolver,
   readRules: ReadStructuredDataRules = noStructuredDataRules,
-  siteNodes?: SiteStructuredDataNodes
+  siteNodes?: SiteStructuredDataNodes,
+  told?: (built: PageStructuredData, input: PageMetadataInput) => void
 ): PageMetadataResolver {
   // The head's own cache tags: structured data reads nothing they miss but
-  // the entries a relationship names, which the page's route tags, and the
+  // the entries a relationship names, tagged where they are read, and the
   // name a page built in code goes by in a breadcrumb trail, which changes
   // only with the route's code, so with a deploy. The address record a
   // trail is named from is among the head's tags.
   return overAnswer(resolver, async (answer, input) => {
+    const rules = await readRules(ctx, input.locale);
     const built = await buildStructuredData(
       ctx,
-      input,
+      await withRelatedRead(ctx, input, rules),
       answer,
-      await readRules(ctx, input.locale)
+      rules
     );
+    told?.(built, input);
     const { article } = built;
     // The site's own nodes join only the graph that is served: the SEO tab
     // and the problem list judge the plugin's own description of the page.
@@ -98,10 +103,34 @@ export interface StructuredDataReaders {
   readStructuredDataSettings?: ReadStructuredDataSettings;
 }
 
+/** Structured data's rules, as the page's own markup reads them. */
+const rulesFrom = (readers: StructuredDataReaders): ReadStructuredDataRules =>
+  structuredDataFromSettings(
+    readers.readStructuredDataRules ?? noStructuredDataRules,
+    readers.readStructuredDataSettings
+  );
+
+/**
+ * `input` as its page is served, whoever read the page: a preview built from
+ * it names nobody the page does not (`asVisitorsRead`).
+ */
+export async function asServed(
+  ctx: PluginContext,
+  input: PageMetadataInput,
+  readers: StructuredDataReaders = {}
+): Promise<PageMetadataInput> {
+  return asVisitorsRead(
+    ctx,
+    input,
+    await rulesFrom(readers)(ctx, input.locale)
+  );
+}
+
 /**
  * The structured data of the page `input` names: the type it is described
  * as and how that was decided, the types it may choose from, its nodes, and
- * the problems that keep a chosen type out.
+ * the problems that keep a chosen type out. The entries it names are read as
+ * a visitor, unless `input` came with them (`asServed`).
  */
 export async function pageStructuredData(
   ctx: PluginContext,
@@ -114,15 +143,16 @@ export async function pageStructuredData(
     ctx,
     readers.readRules ?? readSeoRules
   ).resolve(input);
-  const readStructured = structuredDataFromSettings(
-    readers.readStructuredDataRules ?? noStructuredDataRules,
-    readers.readStructuredDataSettings
-  );
+  const rules = await rulesFrom(readers)(ctx, input.locale);
+  const served =
+    input.related === undefined
+      ? await asVisitorsRead(ctx, input, rules)
+      : input;
   return buildStructuredData(
     ctx,
-    input,
+    await withRelatedRead(ctx, served, rules),
     answer,
-    await readStructured(ctx, input.locale)
+    rules
   );
 }
 

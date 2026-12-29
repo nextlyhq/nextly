@@ -439,46 +439,88 @@ describe.each(getConfiguredTestDialects())(
         // removed-plugin path, which core tests on every dialect.
         const dir = mkdtempSync(join(tmpdir(), "nextly-ai-removal-"));
         const url = `file:${join(dir, "site.db")}`;
+        // A site of its own for the start that is not production's: a database
+        // remembers the environment it ran as, and holds one started as another.
+        const localUrl = `file:${join(dir, "local.db")}`;
         // A start handed its own adapter provisions nothing, so the environment
-        // it validates names the database here, as a deployment's does.
+        // it validates names the database, as a deployment's does.
         vi.stubEnv("DB_DIALECT", "sqlite");
-        vi.stubEnv("DATABASE_URL", url);
         const server = await startStubModelServer({ alt: "unused" });
         try {
-          let ctx: PluginContext | undefined;
-          const withAI = await createTestNextly({
-            adapter: (await connectedSqlite(url)) as never,
-            plugins: [
-              capturing(ai(oneStubProvider(server.baseURL)), started => {
-                ctx = started;
-              }),
-            ],
-            seedPublic: true,
+          // Core's answer to the one question that decides whether a start
+          // keeps what it saw: where the site runs.
+          let decided: ReturnType<PluginContext["site"]["read"]> | undefined;
+          /** Starts the site at `at` with the package under `environment`, for `use`. */
+          const withAI = async (
+            at: string,
+            environment: "production" | undefined,
+            use: (keys: () => Promise<string[]>, ctx: PluginContext) => unknown
+          ) => {
+            vi.stubEnv("DATABASE_URL", at);
+            vi.stubEnv("NEXTLY_ENV", environment);
+            decided = undefined;
+            const plugin = ai(oneStubProvider(server.baseURL));
+            let ctx: PluginContext | undefined;
+            const site = await createTestNextly({
+              adapter: (await connectedSqlite(at)) as never,
+              plugins: [
+                {
+                  ...plugin,
+                  init: async (made: PluginContext) => {
+                    ctx = made;
+                    const read = () => (decided = made.site.read());
+                    const site = Object.create(made.site, {
+                      read: { value: read },
+                    });
+                    await plugin.init?.(
+                      Object.create(made, { site: { value: site } })
+                    );
+                  },
+                },
+              ],
+              seedPublic: true,
+            });
+            try {
+              if (ctx === undefined)
+                throw new Error("the package never started");
+              const { db } = ctx;
+              await use(
+                async () =>
+                  (await db.select(settings).all()).map(row => row.key),
+                ctx
+              );
+            } finally {
+              await site.destroy();
+            }
+          };
+
+          // A start that is not production's keeps nothing of its own. Waited
+          // for until it was told where it runs, however slow the start, and
+          // then given time for a row that must not follow.
+          await withAI(localUrl, undefined, async keys => {
+            await vi.waitFor(() => expect(decided).toBeDefined(), {
+              timeout: 10_000,
+            });
+            expect((await decided)?.environment).not.toBe("production");
+            await new Promise(resolve => setTimeout(resolve, 500));
+            expect(await keys()).toEqual([]);
           });
-          try {
-            if (ctx === undefined) throw new Error("the package never started");
-            const started = ctx;
-            await started.db.insert(settings, {
+
+          // A production start keeps a row: the providers it saw, as the first
+          // generation, which the next one compares the config's providers
+          // with (`settings/provider-changes.ts`). Written after the start,
+          // never holding it up, so waited for before the site goes, or the
+          // removal would race it.
+          await withAI(url, "production", async (keys, ctx) => {
+            await ctx.db.insert(settings, {
               key: "kept",
               value: { kept: true },
             });
-            // The start keeps a row of its own: the providers it saw, as the
-            // first generation, which the next start compares the config's
-            // providers with (`settings/provider-changes.ts`). Written after
-            // the start, never holding it up, so waited for before the site
-            // goes, or the removal would race it.
             await vi.waitFor(
-              async () => {
-                const keys = (await started.db.select(settings).all()).map(
-                  row => row.key
-                );
-                expect(keys).toContain(generationKey(1));
-              },
+              async () => expect(await keys()).toContain(generationKey(1)),
               { timeout: 10_000 }
             );
-          } finally {
-            await withAI.destroy();
-          }
+          });
 
           const removed = await createTestNextly({
             adapter: (await connectedSqlite(url)) as never,

@@ -16,6 +16,9 @@ import { includingHidden, test } from "./support/test";
 
 const API = "/admin/api";
 
+/** Where a form's file is sent; the address may name the page's language (`?locale=`). */
+const UPLOADS = "**/forms/*/upload*";
+
 /** A small PDF, told apart by `marker`. */
 function pdf(marker: string) {
   return {
@@ -140,7 +143,9 @@ test.describe("a page form's files, with JavaScript on", () => {
     );
     try {
       // A slow connection: each upload's answer waits.
-      await visitorPage.route("**/forms/*/upload", async route => {
+      let heldBack = 0;
+      await visitorPage.route(UPLOADS, async route => {
+        heldBack += 1;
         try {
           await new Promise(resolve => setTimeout(resolve, 1500));
           await route.continue();
@@ -160,6 +165,9 @@ test.describe("a page form's files, with JavaScript on", () => {
       await expect(
         visitorPage.getByRole("progressbar", { name: "Uploading second.pdf" })
       ).toBeVisible();
+      await expect
+        .poll(() => heldBack, { message: "an upload was held back" })
+        .toBeGreaterThan(0);
 
       // Removed while it uploads: it is gone, and never sent.
       await visitorPage
@@ -195,7 +203,7 @@ test.describe("a page form's files, with JavaScript on", () => {
       true
     );
     try {
-      await visitorPage.route("**/forms/*/upload", async route => {
+      await visitorPage.route(UPLOADS, async route => {
         try {
           await new Promise(resolve => setTimeout(resolve, 2500));
           await route.continue();
@@ -239,7 +247,7 @@ test.describe("a page form's files, with JavaScript on", () => {
     try {
       // The site losing its private storage after the page was drawn: the
       // upload route refuses as it does then.
-      await visitorPage.route("**/forms/*/upload", route =>
+      await visitorPage.route(UPLOADS, route =>
         route.fulfill({
           status: 503,
           contentType: "application/json",

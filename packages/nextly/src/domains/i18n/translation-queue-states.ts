@@ -45,6 +45,31 @@ export interface QueueField {
   sourceLocale?: string;
 }
 
+/**
+ * The state a queue unit can be in: its text is absent in the worked-on language while the
+ * default language holds one, or its record says the text it was made from moved since.
+ *
+ * @experimental
+ */
+export type QueueUnitState = "missing" | "outOfDate";
+
+/**
+ * One translatable text of one document, at any depth: a top-level field's text, or one inside
+ * a group, a repeater row or a component, named by its path. The units are the document's
+ * translation units (as the units read answers them) that are missing or out of date.
+ *
+ * @experimental
+ */
+export interface QueueUnit {
+  /** The text's path: the way down to it from the document's field, a row by its saved id. */
+  path: string;
+  /** The labels of the fields on the way down, for a person reading the list. */
+  label: string;
+  state: QueueUnitState;
+  /** Where the text in the worked-on language came from, where that is recorded. */
+  origin?: string;
+}
+
 /** One document's work in one language, as the queue's answer carries it. */
 export interface QueueDocument {
   kind: "collection" | "single";
@@ -54,6 +79,31 @@ export interface QueueDocument {
   title: string;
   updatedAt: string;
   fields: QueueField[];
+  /**
+   * Each missing or out-of-date text of the document, at any depth, by the same reading the
+   * document's translation units are read by.
+   *
+   * @experimental
+   */
+  units?: QueueUnit[];
+}
+
+/**
+ * How many texts each filter holds for the caller: the units a walk through every page of that
+ * filter would show them, counted from those units and nothing else. `exact` is false where the
+ * walk stopped short (a cap on the documents read, or a source that could not be read), and the
+ * numbers are then a floor.
+ *
+ * A floor is not a total: it can be `{ all: 0 }` while work exists further back. A screen shows a
+ * count whose `exact` is false as not fully counted, never as nothing to do.
+ *
+ * @experimental
+ */
+export interface QueueCounts {
+  all: number;
+  missing: number;
+  outOfDate: number;
+  exact: boolean;
 }
 
 /**
@@ -63,6 +113,12 @@ export interface QueueDocument {
 export interface TranslationQueueResponse {
   items: QueueDocument[];
   meta: {
+    /**
+     * Each filter's count of texts, on the first page of a run (a request with no cursor).
+     *
+     * @experimental
+     */
+    counts?: QueueCounts;
     /** Documents left across every source whose count ran, including this page's. */
     total: number;
     limit: number;

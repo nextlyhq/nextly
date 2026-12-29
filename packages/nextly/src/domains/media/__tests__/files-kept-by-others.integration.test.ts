@@ -10,6 +10,7 @@
 import type { SQL } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
   createTestNextly,
@@ -29,6 +30,9 @@ import {
 
 import { StoredFileSearchReader } from "../stored-file-search";
 import { storedFilesOf } from "../stored-files";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 /**
  * A storage that says neither where it serves a file nor its kind: these

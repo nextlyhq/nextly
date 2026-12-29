@@ -107,18 +107,19 @@ test.describe("a Text edited on the canvas", () => {
     await openBuilder(page);
     await enterWords(page);
 
-    // While words are selected, the block's toolbar holds B, I, Link, Text
-    // color, Highlight, Clear formatting and Turn into, then its ⋯ of block
-    // actions last: eight buttons, nothing more.
+    // While words are selected, the block's toolbar holds B, I, Link, Word
+    // style, the two colors, Clear formatting and Turn into, then its ⋯ of
+    // block actions last: nine buttons, nothing more.
     await selectLast(page, 5);
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar).toBeVisible();
     const buttons = bar.getByRole("button");
-    await expect(buttons).toHaveCount(8);
+    await expect(buttons).toHaveCount(9);
     const shown: readonly [string, string | null][] = [
       ["Bold", "B"],
       ["Italic", "I"],
       ["Link", "Link"],
+      ["Word style", "Word style"],
       // Icons, named in words.
       ["Text color", ""],
       ["Highlight", ""],

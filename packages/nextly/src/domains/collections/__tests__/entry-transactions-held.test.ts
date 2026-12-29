@@ -63,6 +63,8 @@ const OPENED_ALLOWED: Record<string, string> = {
     "describes a publish and rolls back; it writes nothing that stays",
   "domains/collections/services/collection-mutation-service.ts#publishPartsReads":
     "reads the entry's parts on one transaction that writes nothing and locks nothing, before a publish of chosen parts, a save that publishes or a publish of every language decides anything; the write that follows takes the hold and asks again under the row lock",
+  "domains/collections/services/collection-mutation-service.ts#wholeChangeEditsShared":
+    "compares a language's kept change with the entry's live document, for the editor to say whether it edits shared values; it writes nothing and locks nothing",
 };
 
 /** The members that take the hold for an entry write themselves, before its first row statement. */
@@ -287,8 +289,8 @@ describe("the transactions the entry write services open", () => {
       expect.arrayContaining(ENTRY_WRITE_FILES)
     );
     expect(code.problems).toEqual([]);
-    // The scan reached the writes: the seven of the mutation service and the batches' three.
-    expect(scanned.held).toHaveLength(10);
+    // The scan reached the writes: the eight of the mutation service and the batches' three.
+    expect(scanned.held).toHaveLength(11);
     expect([...new Set(scanned.opened)].sort()).toEqual(
       Object.keys(OPENED_ALLOWED).sort()
     );
