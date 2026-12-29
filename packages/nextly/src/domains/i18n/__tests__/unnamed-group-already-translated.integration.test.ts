@@ -655,6 +655,85 @@ describeEachDialect(
       ).toEqual([]);
     });
 
+    // The record of a start's copy belongs to the companion column that copy filled. Once a save
+    // has finished the move, made the field shared again (its translations column dropped, its
+    // main column back) and its shared value edited, a save that translates it again creates a
+    // new translations column: that column holds no copy, so the move copies the main value the
+    // author edited into it before the main column goes, as it does for any field joining
+    // translation. Run without a restart, so nothing in between forgets the record.
+    it("a collection: a field translated again after the move takes the shared value it was given", async () => {
+      const layout = await seedCollection();
+      expect(await developmentStart(layout)).toBe(true);
+      const { planJoiningMovesForApply } = await import(
+        "../migration/field-joins-translation"
+      );
+      const move = async () => {
+        const planned = await planJoiningMovesForApply({
+          desired: {
+            collections: {
+              posts: {
+                slug: "posts",
+                tableName: "dc_posts",
+                fields: FIELDS as Parameters<
+                  typeof planJoiningMovesForApply
+                >[0]["desired"]["collections"][string]["fields"],
+                localized: true,
+                builderOwned: true,
+              },
+            },
+            singles: {},
+            components: {},
+          },
+          operations: [
+            {
+              type: "drop_column",
+              tableName: "dc_posts",
+              columnName: "subtitle",
+            },
+          ],
+          db: adapter().getDrizzle(),
+          dialect,
+          defaultLocale: "en",
+        });
+        expect(planned.moved.map(m => m.fieldName)).toEqual(["subtitle"]);
+        for (const statement of planned.statements) await query(statement);
+      };
+
+      // The move finished: the main column is dropped after its copy.
+      await move();
+      await query(`ALTER TABLE ${q("dc_posts")} DROP COLUMN ${q("subtitle")}`);
+      expect(await translated("dc_posts_locales", layout.row)).toEqual({
+        en: "Kept",
+      });
+
+      // Made shared again: the value goes back on the main row, the translations column goes,
+      // and the author edits the shared value.
+      const shared = getColumnDescriptor(
+        { name: "subtitle", type: "text", localized: false } as Parameters<
+          typeof getColumnDescriptor
+        >[0],
+        dialect,
+        "collection"
+      );
+      if (!shared) throw new Error("subtitle has no column");
+      await query(
+        `ALTER TABLE ${q("dc_posts")} ADD COLUMN ${q("subtitle")} ${shared.dialectType}`
+      );
+      await query(
+        `ALTER TABLE ${q("dc_posts_locales")} DROP COLUMN ${q("subtitle")}`
+      );
+      await query(
+        `UPDATE ${q("dc_posts")} SET ${q("subtitle")} = 'Edited' WHERE ${q("id")} = '${layout.row}'`
+      );
+
+      // Translated again: the move creates the translations column and copies the edit into it
+      // before the main column, which holds it, goes.
+      await move();
+      expect(await translated("dc_posts_locales", layout.row)).toEqual({
+        en: "Edited",
+      });
+    });
+
     it("a collection: a development start finishes a copy a crash interrupted, and leaves a row that exists alone", async () => {
       const layout = await seedCollection();
       // Spanish has its own heading: a row that exists stays as it is, whatever the main column

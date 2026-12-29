@@ -41,7 +41,10 @@ import {
   planFieldLeavesTranslationMigration,
 } from "./plan-field-leaves-migration";
 import type { CompanionFieldLike } from "./reconcile-companion";
-import type { I18nTransitionKind } from "./transition-state";
+import type {
+  I18nTransitionKind,
+  TransitionStateStore,
+} from "./transition-state";
 import type { CompanionMigrationSpec, LocalizedColumnSpec } from "./types";
 
 /**
@@ -177,8 +180,11 @@ export function buildFieldsJoiningTranslationStatements(args: {
   const names = columns.map(c => c.name);
   // A column an earlier pass already seeded has had its copy: the companion is authoritative for
   // it, a deliberate `null` included — the refresh's COALESCE cannot tell that from an unseeded
-  // cell, so such columns stay out of the copy entirely.
-  const copying = names.filter(name => !args.alreadySeeded?.has(name));
+  // cell, so such columns stay out of the copy entirely. Only while that column stands: one this
+  // plan creates, after a save dropped the one the copy filled, holds no copy, and takes one.
+  const copying = names.filter(
+    name => !(args.alreadySeeded?.has(name) && args.companionColumns?.has(name))
+  );
   const copy =
     copying.length > 0
       ? [
@@ -419,6 +425,42 @@ export async function planJoiningMovesForApply(args: {
     );
   }
   return result;
+}
+
+/**
+ * Retires the record of each copy from a main column whose move an apply completed
+ * (`forgetI18nSeededFromMain`): the main column is gone, so its values are the translations table's
+ * alone, and a column of the same name the field gets later on main is another column, whose move
+ * copies again. Each `moved` column is named by its main table, which `desired` maps to its entity.
+ */
+export async function forgetCopiesMoved(
+  store: TransitionStateStore,
+  desired: {
+    collections: Record<string, { slug: string; tableName: string }>;
+    singles: Record<string, { slug: string; tableName: string }>;
+    components: Record<string, { slug: string; tableName: string }>;
+  },
+  moved: readonly { tableName: string; columnName: string }[]
+): Promise<void> {
+  if (moved.length === 0) return;
+  const { forgetI18nSeededFromMain } = await import("./transition-state");
+  const kinds = [
+    ["collection", desired.collections],
+    ["single", desired.singles],
+    ["fieldGroup", desired.components],
+  ] as const;
+  for (const [kind, entities] of kinds) {
+    for (const entity of Object.values(entities)) {
+      await forgetI18nSeededFromMain(
+        store,
+        kind,
+        entity.slug,
+        moved
+          .filter(m => m.tableName === entity.tableName)
+          .map(m => m.columnName)
+      );
+    }
+  }
 }
 
 /**
