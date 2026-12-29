@@ -9,7 +9,8 @@
  *   "revoke all" names what it could not end.
  * - Core records each end with who did it and whose it was. An end whose row
  *   cannot be written stays an end, and the log says which ones they were.
- * - A plugin that is turned off has no part of the list.
+ * - A plugin that is turned off has no part of the list, and neither has one
+ *   whose connections come in a part the app doesn't list it for.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -200,9 +201,24 @@ describeEachDialect("a plugin's connections on the list", dialect => {
             : [],
         },
       });
+    const unlisted = definePlugin({
+      name: "@acme/unlisted",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      whenAllowed: {
+        aiAppPasses: {
+          capabilities: { auth: { aiAppPasses: true } },
+          contributes: { connections: [connections] },
+        },
+      },
+    });
     t = await createTestNextly({
       dialect,
-      plugins: [plugin("@acme/apps", true), plugin("@acme/off", false)],
+      plugins: [
+        plugin("@acme/apps", true),
+        plugin("@acme/off", false),
+        unlisted,
+      ],
     });
     await seedAllPermissions();
     await seedRolePresets(t.adapter, consoleLogger);
