@@ -251,12 +251,25 @@ async function endBeyondMost(
 ): Promise<void> {
   const ended = await serving.parts.recorder.endBeyondMost(ctx, connectionId);
   for (const { connectionId: id, userId } of ended) {
-    await auditOf(ctx).write({
-      kind: SIGN_IN_AUDIT_KINDS.replaced,
-      targetUserId: userId,
-      request,
-      metadata: { ...appNameFacts(app), mostPerApp: MOST_PER_APP },
-    });
+    // Each on its own: all of them are ended on record already, so one that
+    // can't be written down keeps none of the others from it.
+    try {
+      await auditOf(ctx).write({
+        kind: SIGN_IN_AUDIT_KINDS.replaced,
+        targetUserId: userId,
+        request,
+        metadata: { ...appNameFacts(app), mostPerApp: MOST_PER_APP },
+      });
+    } catch (error) {
+      ctx.logger.error(
+        "An AI app's replaced connection isn't on the audit log",
+        {
+          reason: "mcp-connection-replaced-not-audited",
+          connectionId: id,
+          error: error instanceof Error ? error.message : String(error),
+        }
+      );
+    }
     await endPass(ctx, id);
   }
 }

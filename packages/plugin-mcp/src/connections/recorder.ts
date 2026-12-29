@@ -176,7 +176,7 @@ export const connectionRecorder: ConnectionRecorder = {
     if (row === null || row.endedAt !== null) return "ended";
     const now = new Date();
     const table = ctx.db.table(connections);
-    await ctx.db
+    const changed = await ctx.db
       .update(connections, {
         pickedUpAt: row.pickedUpAt ?? now,
         renewedAt: now,
@@ -186,6 +186,14 @@ export const connectionRecorder: ConnectionRecorder = {
       .where(
         allOf(eq(table.connectionId, connectionId), isNull(table.endedAt))
       );
+    // No row changed: it was ended since it was read, or a database that
+    // counts only rows whose values differ was given the same ones again.
+    if (
+      changed === 0 &&
+      !(await connectionRecorder.stands(ctx, connectionId))
+    ) {
+      return "ended";
+    }
     return row.pickedUpAt === null ? "first" : "again";
   },
 
@@ -252,9 +260,20 @@ export const connectionRecorder: ConnectionRecorder = {
     );
     const ended = [];
     for (const row of over) {
-      // Whoever ends it first, of two at the same moment, answers for it.
-      if (await connectionRecorder.ended(ctx, row.connectionId, "replaced")) {
-        ended.push({ connectionId: row.connectionId, userId: row.userId });
+      const { connectionId: id, userId } = row;
+      try {
+        // Whoever ends it first, of two at the same moment, answers for it.
+        if (await connectionRecorder.ended(ctx, id, "replaced")) {
+          ended.push({ connectionId: id, userId });
+        }
+      } catch (error) {
+        // It is still over the most, so the next pick-up ends it. The caller
+        // hears of the others, which are ended.
+        ctx.logger.error("An AI app's connection over the most still stands", {
+          reason: "mcp-connection-not-replaced",
+          connectionId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
     return ended;

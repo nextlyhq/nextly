@@ -89,6 +89,66 @@ async function record(
   }
 }
 
+/** What an update of the record sets. */
+type Changes = Partial<Row>;
+
+/**
+ * Have `instead` stand in, once, for the next update of the record that
+ * `which` picks. It is given that update, to carry out or not.
+ */
+function onUpdateOf(
+  install: SignInInstall,
+  which: (changes: Changes) => boolean,
+  instead: (carryOut: () => Promise<number>) => Promise<number>
+): void {
+  const { db } = install.ctx;
+  const update = db.update.bind(db);
+  let met = false;
+  vi.spyOn(db, "update").mockImplementation(((definition, changes) => {
+    const own = update(definition, changes);
+    if (met || (definition as unknown) !== connections) return own;
+    if (!which(changes as Changes)) return own;
+    met = true;
+    return {
+      where: (condition: Parameters<typeof own.where>[0]) =>
+        instead(async () => own.where(condition)),
+    };
+  }) as typeof db.update);
+}
+
+const isRenewal = (changes: Changes) => changes.renewedAt !== undefined;
+
+/**
+ * Two connections more than a person may have, but for the last one's pick-up:
+ * the code to pick it up with, and the ids whose passes are ended at core from
+ * now on. The two longest unused are `own 0` and `own 1`.
+ */
+async function twoOverTheMost(
+  install: SignInInstall
+): Promise<{ code: string; passesEnded: string[] }> {
+  const ctx = routeOf(install);
+  for (let i = 0; i <= MOST_PER_APP; i += 1) {
+    await record(install, connectionOf(install, `own ${i}`));
+    await connectionRecorder.renewed(ctx, `own ${i}`, endsFrom(Date.now()));
+  }
+  const { code } = appAnswer(await allow(install, await begin(install)));
+  const passesEnded: string[] = [];
+  install.ctx.auth.aiAppPasses = {
+    ...install.passes,
+    end: async which => {
+      if ("connectionId" in which) passesEnded.push(which.connectionId);
+      return install.passes.end(which);
+    },
+  };
+  return { code: code ?? "", passesEnded };
+}
+
+/** The ids of the connections ended on record, in the order they were made. */
+const endedIds = async (install: SignInInstall) =>
+  (await rowsOf(install))
+    .filter(row => row.endedAt !== null)
+    .map(row => row.connectionId);
+
 describe.each(getConfiguredTestDialects())(
   "the record of connections (%s)",
   dialect => {
@@ -290,6 +350,76 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.json).not.toHaveProperty("access_token");
       // And core's pass is ended now that it was met.
       expect(await standing(install, accessToken)).toBe("revoked");
+    });
+
+    it.each(["ended", "discard"] as const)(
+      "hands on no tokens of a connection over since the record was read: %s before the renewal was noted",
+      async over => {
+        const install = await bootSignIn(dialect);
+        const { accessToken, refreshToken } = await connected(install);
+        const [made = ""] = install.recorder.connections.keys();
+        const ctx = routeOf(install);
+        onUpdateOf(install, isRenewal, async carryOut => {
+          await (over === "discard"
+            ? connectionRecorder.discard(ctx, made)
+            : connectionRecorder.ended(ctx, made, "removed"));
+          return carryOut();
+        });
+        const answer = await refresh(install, refreshToken);
+        expect(answer).toMatchObject({
+          status: 400,
+          json: { error: "invalid_grant" },
+        });
+        expect(answer.json).not.toHaveProperty("access_token");
+        expect(await standing(install, accessToken)).toBe("revoked");
+      }
+    );
+
+    it("takes a connection that stands for renewed, though its database counts no row that kept its values", async () => {
+      const install = await bootSignIn(dialect);
+      await record(install, connectionOf(install, "one"));
+      const ctx = routeOf(install);
+      const ends = endsFrom(Date.now());
+      await connectionRecorder.renewed(ctx, "one", ends);
+      onUpdateOf(install, isRenewal, async carryOut => {
+        await carryOut();
+        return 0;
+      });
+      expect(await connectionRecorder.renewed(ctx, "one", ends)).toBe("again");
+    });
+
+    it("ends every connection over the most, and its pass, though the first can't be put on the audit log", async () => {
+      const install = await bootSignIn(dialect);
+      const { code, passesEnded } = await twoOverTheMost(install);
+      const { audit } = install.ctx;
+      if (audit === undefined) throw new Error("the plugin has no audit log");
+      vi.spyOn(audit, "write").mockRejectedValueOnce(
+        new Error("the database went away")
+      );
+      expect((await exchange(install, code)).status).toBe(200);
+      expect(await endedIds(install)).toEqual(["own 0", "own 1"]);
+      expect(passesEnded).toEqual(["own 0", "own 1"]);
+      // The second's.
+      expect(await auditRows(install, REPLACED)).toHaveLength(1);
+    });
+
+    it("ends the others over the most when one can't be marked, and that one at the next pick-up", async () => {
+      const install = await bootSignIn(dialect);
+      const { code, passesEnded } = await twoOverTheMost(install);
+      onUpdateOf(
+        install,
+        changes => changes.endedBecause === "replaced",
+        async () => {
+          throw new Error("the database went away");
+        }
+      );
+      expect((await exchange(install, code)).status).toBe(200);
+      expect(await endedIds(install)).toEqual(["own 1"]);
+      expect(passesEnded).toEqual(["own 1"]);
+      expect(await auditRows(install, REPLACED)).toHaveLength(1);
+
+      await connected(install);
+      expect(await endedIds(install)).toContain("own 0");
     });
 
     it("ends the connections of every address of the site, letter for letter the app's", async () => {
