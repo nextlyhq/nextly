@@ -177,7 +177,7 @@ const GET_ENTRY_DESCRIPTION = [
   "Gets one entry of a collection with all its fields, or a Single, which is a document there is one of, such as the site's settings. Use it to read an entry whose ID you have; find_entries finds the ID.",
   'For an entry send its collection and ID, as in {"collection": "posts", "id": "..."}; for a Single its slug alone, as in {"single": "site-settings"}.',
   "Rich text comes as Markdown. A long entry can be too large for one answer: name the `fields` you need.",
-  "Without `status` it reads what is published; an entry that was never published needs `status` draft or all. A published entry can have a draft waiting, with changes not published yet: `_draft` then says waiting, and to read the draft send `draft`: true, without `status`. `_rev`, the revision, always belongs to the words in the answer, and is left out where a waiting draft isn't shown.",
+  "Without `status` it reads what is published; an entry that was never published needs `status` draft or all. Where `_draft` says waiting, the entry has a draft with changes not published yet: to read it send `draft`: true, without `status`. The revision, `_rev`, then comes with the draft.",
   "An entry that doesn't exist and one the person it reads for may not see are answered alike. Links to other entries are their IDs. Reads only.",
   VALUES_ARE_DATA,
 ].join(" ");

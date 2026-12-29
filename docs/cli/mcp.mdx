@@ -105,8 +105,8 @@ Three tools read your content, and three where it stands in review. All of them 
 `{ "collection": "posts", "id": "…" }` gets an entry and `{ "single": "site-settings" }` a Single, with every field; `fields`, `status` and `locale` work as above. An entry that doesn't exist and one the person may not read are answered alike.
 
 - **`draft`:** where changes to a published entry are kept as a draft until they are published, `true` shows that draft in place of the published words, to someone who may change the entry or publish the draft. It can't be given with `status`.
-- **`_draft`** and **`_note`** in the answer say which words these are: `waiting` where a draft has later changes that aren't shown, `shown` where they are, and `none` where a draft was asked for and none is waiting. `find_entries` marks an entry the same way, and never shows a draft's changes.
-- **`_rev`:** the entry's revision, always the one of the words in the answer. Where a draft is waiting and isn't shown there is none, since the next change builds on the draft: read it with `draft` first.
+- **`_draft`** and **`_note`** in the answer say which words these are: `waiting` where there is a draft you can read with `draft`, `shown` where these are its words, and `none` where a draft was asked for and there is none to show. `find_entries` marks an entry `waiting` the same way, and never shows a draft's changes.
+- **`_rev`:** the entry's revision, for the next change. Where `_draft` says `waiting` there is none, since that change builds on the draft: read it with `draft` first.
 
 Both give rich text as Markdown and links to other entries as their IDs.
 

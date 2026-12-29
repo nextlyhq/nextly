@@ -70,7 +70,9 @@ nextly content get <id> --collection posts
 nextly content get --single site-settings
 ```
 
-`--status`, `--locale`, `--fields` and `--rich-text` work as for a list. A draft needs `--status draft` or `--status all`. Reading a Single nobody has opened yet doesn't create it.
+`--status`, `--locale`, `--fields` and `--rich-text` work as for a list. An entry that was never published needs `--status draft` or `--status all`. Reading a Single nobody has opened yet doesn't create it.
+
+`--draft` shows the draft of a published entry or a Single: the changes saved and not published yet, to someone who may change it or publish them. Where there is one you can read and you didn't ask for it, the answer says so and gives no revision (`_rev`); the revision comes with the draft, which the next change builds on. It can't be given together with `--status`.
 
 ## `content describe`
 

@@ -13,7 +13,7 @@
  * - rich text comes as Markdown, and text planted in a title stays data, after the sentence that
  *   says so;
  * - an entry with a draft waiting is marked in both tools, with no revision; asked for, the draft
- *   comes with its own;
+ *   comes with its own; somebody who can't be shown it is answered with the entry alone;
  * - an empty page says that the list goes on, and its cursor reaches the rest;
  * - what waits for the person is listed to them alone, each document handed to `get_review_state` as
  *   the list named it, and a workflow, a document or a collection that isn't theirs is answered as
@@ -322,6 +322,7 @@ async function fill(t: TestNextly): Promise<Record<string, string>> {
       ["read", "posts"],
       ["read", "thinned"],
       ["read", "slow"],
+      ["read", "news"],
       ["read", "site-settings"],
       ["read", "reviewed"],
       ["sign-off", "reviewed"],
@@ -862,6 +863,36 @@ describe.each(getConfiguredTestDialects())(
           _draft: "shown",
           _rev: expect.any(String),
         });
+      });
+    });
+
+    it("answer somebody who can't be shown a draft with the entry alone", async () => {
+      await mcpAs("vi", async tool => {
+        const found = await call(tool, "find_entries", { collection: "news" });
+        expect(itemsOf(found)).toEqual([
+          {
+            id: ids.Opening,
+            title: "Opening",
+            slug: "opening",
+            status: "published",
+          },
+        ]);
+        expect(found.data).not.toHaveProperty("_note");
+        const asked = { collection: "news", id: ids.Opening };
+        const entry = await call(tool, "get_entry", asked);
+        expect(entry.data).toMatchObject({
+          title: "Opening",
+          _rev: expect.any(String),
+        });
+        expect(entry.data).not.toHaveProperty("_draft");
+        expect(entry.data).not.toHaveProperty("_note");
+        const draft = await call(tool, "get_entry", { ...asked, draft: true });
+        expect(draft.data).toMatchObject({
+          title: "Opening",
+          _draft: "none",
+          _rev: entry.data._rev,
+        });
+        expect(draft.text).not.toContain("changed");
       });
     });
 

@@ -223,8 +223,8 @@ export type DescribeOutput = z.infer<typeof DESCRIBE_OUTPUT>;
 
 /**
  * An entry or a Single's document: each field by its name, as the person may read it. Beside them
- * `_draft` and `_note` say where a draft is waiting, and `_rev` is there only with the words it is
- * the revision of.
+ * `_draft` and `_note` say where a draft is waiting that the person could read, and `_rev` is then
+ * left out.
  */
 export const CONTENT_ITEM = z.record(z.string(), z.unknown());
 

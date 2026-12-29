@@ -31,4 +31,4 @@
 
 `nextly content get` shows the draft that waits to be published with `--draft` (experimental): the changes saved to a published entry or Single and not published yet, for someone who may change it or publish them. So do `nextly posts get <id> --draft` and the MCP tool `get_entry` with `draft`. It can't be given together with `--status`.
 
-A read now says which words it shows. Where a draft is waiting and isn't shown, the answer has `_draft: "waiting"` and a sentence that says so, and no revision (`_rev`); the revision comes with the draft, which the next change builds on. `nextly content list` and `find_entries` mark such an entry the same way, and the table says `draft waiting` beside its status.
+A read now says which words it shows. Someone who can read the draft and didn't ask for it is told so: the answer has `_draft: "waiting"`, a sentence that says how to read it, and no revision (`_rev`), which comes with the draft, since the next change builds on it. `nextly content list` and `find_entries` mark such an entry the same way, and the table says `draft waiting` beside its status.
