@@ -31,20 +31,26 @@ function files(byPath) {
   }
 }
 
-const region = name =>
-  `//#region ../../node_modules/.pnpm/x@1.0.0/node_modules/${name}/lib/index.js\ncode();\n//#endregion\n`;
+const pathOf = name =>
+  `../../node_modules/.pnpm/x@1.0.0/node_modules/${name}/lib/index.js`;
+const module = name => `// ${pathOf(name)}\ncode();\n`;
 const NOTICES =
   "Packages: parser\n\n----\n\nparser@1.2.3 (MIT)\n\nIts licence\n";
 
 it("reads the bundled packages from the bundler's line above each module", () => {
-  const code = `${region("a")}${region("@s/b")}//#region src/own.ts\nconst text = "node_modules/c/x.js";\n`;
+  const code = `${module("a")}${module("@s/b")}// src/own.ts\nconst text = "node_modules/c/x.js";\n// as node_modules/d/x.js does\n`;
   expect([...bundledPackages(code)]).toEqual(["a", "@s/b"]);
+});
+
+it("reads them where the bundler writes each module as a region", () => {
+  const code = `//#region ${pathOf("a")}\ncode();\n//#endregion\n//#region src/own.ts\n`;
+  expect([...bundledPackages(code)]).toEqual(["a"]);
 });
 
 describe("the licences", () => {
   it("hold when each bundled package has one", () => {
     files({
-      "dist/a.mjs": region("parser"),
+      "dist/a.mjs": module("parser"),
       "dist/THIRD-PARTY-NOTICES": NOTICES,
     });
     expect(noticeProblems(dir, "parser")).toEqual([]);
@@ -52,8 +58,8 @@ describe("the licences", () => {
 
   it("fail for a package that is bundled and not named", () => {
     files({
-      "dist/a.mjs": region("parser"),
-      "dist/deep/b.mjs": region("other"),
+      "dist/a.mjs": module("parser"),
+      "dist/deep/b.mjs": module("other"),
       "dist/THIRD-PARTY-NOTICES": NOTICES,
     });
     expect(noticeProblems(dir, "parser")).toEqual([
@@ -62,7 +68,7 @@ describe("the licences", () => {
   });
 
   it("fail when the file is not in the package", () => {
-    files({ "dist/a.mjs": region("parser") });
+    files({ "dist/a.mjs": module("parser") });
     expect(noticeProblems(dir, "parser")).toEqual([
       "the package holds no dist/THIRD-PARTY-NOTICES",
     ]);
