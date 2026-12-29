@@ -1,0 +1,478 @@
+/**
+ * "Connected apps and devices" on Settings › AI › Access: whose connections a
+ * row names and what it may do; one part that can't be loaded beside others
+ * that are; what revoking one ends, and what "revoke all" ends, counted when
+ * it is asked and asked again when it changed; no confirm for a double click;
+ * and nothing at all for somebody the server answers nothing.
+ */
+import {
+  act,
+  createTestQueryClient,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@admin/__tests__/utils";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type {
+  Connection,
+  ConnectionsEnding,
+} from "@admin/services/connectedApi";
+
+const { sources, list, ending, end, endAll, toastSuccess } = vi.hoisted(() => ({
+  sources: vi.fn(),
+  list: vi.fn(),
+  ending: vi.fn(),
+  end: vi.fn(),
+  endAll: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+
+vi.mock("@admin/services/connectedApi", () => ({
+  getConnectionSources: sources,
+  getConnections: list,
+  getConnectionsEnding: ending,
+  endConnection: end,
+  endAllConnections: endAll,
+}));
+vi.mock("@admin/hooks/queries/useAuthSession", () => ({
+  useAuthSession: () => ({ data: { isAuthenticated: true } }),
+}));
+vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
+  useGeneralSettings: () => ({ data: { timezone: "UTC" } }),
+}));
+vi.mock("@admin/components/ui/toaster", () => ({
+  toast: { success: toastSuccess, error: vi.fn() },
+}));
+
+import { CONFIRM_ANSWERS_AFTER_MS } from "../../ai-access/useAnswersAfterAMoment";
+import { CONNECTED_WORDS } from "../connected-words";
+import { ConnectedSection } from "../ConnectedSection";
+
+const SIGN_INS = {
+  source: "core:sign-ins",
+  title: "Signed in from a computer",
+  about: "Command-line sign-ins made with nextly login.",
+  kinds: {
+    "sign-in": { one: "command-line sign-in", many: "command-line sign-ins" },
+    "agent-pass": { one: "agent pass", many: "agent passes" },
+  },
+};
+const KEYS = {
+  source: "core:agent-keys",
+  title: "API keys made for agents",
+  about: "API keys marked as an agent's.",
+  kinds: {
+    "agent-key": {
+      one: "API key made for an agent",
+      many: "API keys made for agents",
+    },
+  },
+};
+const APPS = {
+  source: "mcp:apps",
+  title: "Connected by web address",
+  about: "AI apps you approved on the consent page.",
+  kinds: { app: { one: "AI app", many: "AI apps" } },
+};
+
+const row = (given: Partial<Connection> & { id: string }): Connection => ({
+  kind: "sign-in",
+  source: SIGN_INS.source,
+  person: { id: "sara", name: "Sara Malik", you: false },
+  name: "Sara's MacBook",
+  address: null,
+  may: { level: "person", collections: null },
+  madeAt: "2026-12-12T09:00:00.000Z",
+  lastUsedAt: "2026-12-20T09:00:00.000Z",
+  endsAt: null,
+  canEnd: true,
+  ...given,
+});
+const PASS = row({
+  id: "pass",
+  kind: "agent-pass",
+  name: "Claude Code",
+  may: { level: "site", collections: null },
+  lastUsedAt: null,
+});
+const KEY = row({
+  id: "key",
+  kind: "agent-key",
+  source: KEYS.source,
+  person: { id: "ada", name: "Ada Lovelace", you: true },
+  name: "Menu sync",
+  may: { level: "read", collections: null },
+  lastUsedAt: null,
+});
+
+const pageOf = (
+  items: Connection[],
+  more: { page: number; hasNext: boolean }
+) => ({
+  items,
+  meta: {
+    total: 30,
+    limit: 20,
+    totalPages: 2,
+    hasPrev: more.page > 1,
+    ...more,
+  },
+});
+const all = (items: Connection[]) => ({
+  items,
+  meta: {
+    total: items.length,
+    page: 1,
+    limit: 20,
+    totalPages: 1,
+    hasNext: false,
+    hasPrev: false,
+  },
+});
+const counted = (
+  given: Partial<ConnectionsEnding> = {}
+): ConnectionsEnding => ({
+  of: "everybody",
+  version: "v1",
+  ends: [
+    { source: SIGN_INS.source, kind: "sign-in", count: 1 },
+    { source: SIGN_INS.source, kind: "agent-pass", count: 1 },
+    { source: KEYS.source, kind: "agent-key", count: 2 },
+  ],
+  people: 3,
+  you: true,
+  leaves: [],
+  overLimit: [],
+  failed: [],
+  ...given,
+});
+const refusal = (status: number, message: string) =>
+  Object.assign(new Error(message), { status });
+
+let rows: Record<string, Connection[]>;
+beforeEach(() => {
+  rows = {
+    [SIGN_INS.source]: [row({ id: "mac", through: [PASS] })],
+    [KEYS.source]: [KEY],
+  };
+  sources.mockResolvedValue({ everybody: true, sources: [SIGN_INS, KEYS] });
+  list.mockImplementation(async (source: string) => all(rows[source] ?? []));
+  ending.mockResolvedValue(counted());
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.resetAllMocks();
+});
+
+const show = (accessOff = false) =>
+  render(<ConnectedSection accessOff={accessOff} />, {
+    queryClient: createTestQueryClient(),
+  });
+const button = (name: string | RegExp) => screen.findByRole("button", { name });
+/** Waits until the open question may be answered, then presses its confirm. */
+async function confirm(name: string): Promise<HTMLElement> {
+  const asked = await screen.findByRole("alertdialog");
+  const press = within(asked).getByRole("button", { name });
+  await waitFor(() => expect(press).toBeEnabled());
+  await act(async () => {
+    await new Promise(done => setTimeout(done, CONFIRM_ANSWERS_AFTER_MS + 50));
+  });
+  fireEvent.click(press);
+  return asked;
+}
+
+describe("the list", () => {
+  it("names whose each is, since when, what it may do and when it was used", async () => {
+    show();
+    const mac = (await screen.findByText("Sara's MacBook")).closest("li");
+    expect(mac).toHaveTextContent("Sara Malik · signed in");
+    expect(mac).toHaveTextContent("As Sara Malik");
+    expect(mac).toHaveTextContent(/Used .*20/);
+    expect(mac).toHaveTextContent("Claude Code");
+    expect(mac).toHaveTextContent(CONNECTED_WORDS.through);
+    const key = (await screen.findByText("Menu sync")).closest("li");
+    expect(key).toHaveTextContent("You · API key, made");
+    expect(key).toHaveTextContent("Read only");
+    expect(key).toHaveTextContent(CONNECTED_WORDS.unused);
+  });
+
+  it("says nothing of a pass's use, of which none is kept", async () => {
+    show();
+    const pass = (await screen.findByText("Claude Code")).closest("li");
+    expect(pass).not.toHaveTextContent(/Used|Not used/);
+  });
+
+  it("holds one's own alone for anyone else, and doesn't say whose", async () => {
+    sources.mockResolvedValue({ everybody: false, sources: [SIGN_INS, KEYS] });
+    rows = { [KEYS.source]: [KEY] };
+    show();
+    const key = (await screen.findByText("Menu sync")).closest("li");
+    expect(key).not.toHaveTextContent("You ·");
+    expect(await button(CONNECTED_WORDS.revokeAllMine)).toBeVisible();
+    expect(screen.queryByText(/everybody|other people/i)).toBeNull();
+  });
+
+  it("says that nobody is connected yet, and how that changes", async () => {
+    rows = {};
+    show();
+    expect(
+      await screen.findByText(/None yet\. They appear here once someone runs/)
+    ).toHaveTextContent("nextly login against this site.");
+    // Nothing to revoke, so nothing offers it.
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /^Revoke/ })).toBeNull()
+    );
+  });
+
+  it("still offers to revoke all where a part that can't be loaded may hold some", async () => {
+    sources.mockResolvedValue({ everybody: true, sources: [SIGN_INS, APPS] });
+    list.mockImplementation(async (source: string) => {
+      if (source === APPS.source) throw refusal(503, "down");
+      return all([]);
+    });
+    show();
+    await screen.findByText(CONNECTED_WORDS.failed);
+    expect(await button(CONNECTED_WORDS.revokeAll)).toBeVisible();
+  });
+
+  it("gives what has no name one, and a row nobody may end no button", async () => {
+    rows = {
+      [SIGN_INS.source]: [row({ id: "mac", name: null })],
+      [KEYS.source]: [{ ...KEY, canEnd: false }],
+    };
+    show();
+    expect(await button("Revoke Unnamed computer")).toBeVisible();
+    await screen.findByText("Menu sync");
+    expect(
+      screen.queryByRole("button", { name: "Revoke Menu sync" })
+    ).toBeNull();
+  });
+
+  it("shows an app's name with the host that was checked, or says it was added by hand", async () => {
+    sources.mockResolvedValue({ everybody: true, sources: [APPS] });
+    const app = { kind: "app", source: APPS.source };
+    const may = { level: "draft" as const, collections: ["posts", "pages"] };
+    rows = {
+      [APPS.source]: [
+        row({ ...app, id: "a", name: "Claude", address: "claude.ai", may }),
+        row({ ...app, id: "b", name: "Menu bot", address: null, may }),
+      ],
+    };
+    show();
+    const claude = (await screen.findByText("Claude")).closest("li");
+    expect(claude).toHaveTextContent("claude.ai · Sara Malik · connected");
+    expect(claude).toHaveTextContent("Read, and write drafts");
+    expect(claude).toHaveTextContent("posts, pages");
+    const bot = screen.getByText("Menu bot").closest("li");
+    expect(bot).toHaveTextContent("Added by hand · Sara Malik · connected");
+  });
+
+  it("shows a plugin's own line under its heading, and none where it gives none", async () => {
+    sources.mockResolvedValue({
+      everybody: true,
+      sources: [
+        APPS,
+        { ...APPS, source: "other:apps", title: "Other apps", about: null },
+      ],
+    });
+    show();
+    const part = await screen.findByRole("region", { name: APPS.title });
+    expect(within(part).getByText(APPS.about)).toBeInTheDocument();
+    const other = screen.getByRole("region", { name: "Other apps" });
+    await within(other).findByText(CONNECTED_WORDS.none);
+    expect(within(other).getAllByText(/./)).toHaveLength(2);
+  });
+
+  it("shows the other parts when one can't be loaded, and asks it again", async () => {
+    sources.mockResolvedValue({ everybody: true, sources: [SIGN_INS, APPS] });
+    list.mockImplementation(async (source: string) => {
+      if (source === APPS.source) throw refusal(503, "down");
+      return all(rows[source] ?? []);
+    });
+    show();
+    expect(await screen.findByText("Sara's MacBook")).toBeVisible();
+    const failed = await screen.findByText(CONNECTED_WORDS.failed);
+    list.mockImplementation(async () => all([]));
+    fireEvent.click(
+      within(failed.parentElement as HTMLElement).getByRole("button")
+    );
+    await waitFor(() =>
+      expect(screen.queryByText(CONNECTED_WORDS.failed)).toBeNull()
+    );
+  });
+
+  it("shows more when asked, and keeps what it showed", async () => {
+    sources.mockResolvedValue({ everybody: true, sources: [KEYS] });
+    list.mockImplementation(async (_source: string, page: number) =>
+      page === 1
+        ? pageOf([KEY], { page: 1, hasNext: true })
+        : pageOf([{ ...KEY, id: "second", name: "Stock sync" }], {
+            page: 2,
+            hasNext: false,
+          })
+    );
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.more));
+    expect(await screen.findByText("Stock sync")).toBeVisible();
+    expect(screen.getByText("Menu sync")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: CONNECTED_WORDS.more })
+    ).toBeNull();
+  });
+
+  it("says that what is connected waits while AI access is Off", async () => {
+    show(true);
+    expect(await screen.findByText(CONNECTED_WORDS.whileOff)).toBeVisible();
+  });
+
+  it("isn't there for somebody the server refuses, and says so of a fault", async () => {
+    sources.mockRejectedValue(refusal(403, "no"));
+    const { unmount } = show();
+    await waitFor(() =>
+      expect(screen.queryByText(CONNECTED_WORDS.title)).toBeNull()
+    );
+    unmount();
+    sources.mockRejectedValue(refusal(500, "down"));
+    show();
+    expect(await screen.findByText(CONNECTED_WORDS.allFailed)).toBeVisible();
+  });
+});
+
+describe("revoking one", () => {
+  it("names what ends with it, ends it, says so, and leaves the focus on the list", async () => {
+    end.mockResolvedValue("Revoked. It is refused from its next call.");
+    show();
+    fireEvent.click(await button("Revoke Sara's MacBook"));
+    const asked = await confirm(CONNECTED_WORDS.revoke);
+    expect(asked).toHaveTextContent(
+      "Sara's MacBook and the agent working through it (Claude Code) are signed out at once."
+    );
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith(
+        "Revoked. It is refused from its next call."
+      )
+    );
+    expect(end.mock.calls[0]?.[0]).toMatchObject({
+      source: SIGN_INS.source,
+      id: "mac",
+    });
+    expect(
+      await screen.findByRole("heading", { name: CONNECTED_WORDS.title })
+    ).toHaveFocus();
+  });
+
+  it("isn't confirmed by the second click of a double click", async () => {
+    show();
+    fireEvent.click(await button("Revoke Menu sync"));
+    const asked = await screen.findByRole("alertdialog");
+    fireEvent.click(within(asked).getByRole("button", { name: "Revoke" }));
+    expect(end).not.toHaveBeenCalled();
+    expect(asked).toHaveTextContent("An API key has to be made new.");
+  });
+
+  it("stays open and says why when it is refused", async () => {
+    end.mockRejectedValue(refusal(503, "This could not be revoked now."));
+    show();
+    fireEvent.click(await button("Revoke Menu sync"));
+    const asked = await confirm(CONNECTED_WORDS.revoke);
+    expect(await within(asked).findByRole("alert")).toHaveTextContent(
+      CONNECTED_WORDS.notRevoked
+    );
+    expect(toastSuccess).not.toHaveBeenCalled();
+  });
+});
+
+describe("revoking all", () => {
+  it("says how many of each it ends, of how many people, and that a key must be made new", async () => {
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    const asked = await screen.findByRole("alertdialog", {
+      name: CONNECTED_WORDS.askAllTitle,
+    });
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(
+        "1 command-line sign-in, 1 agent pass, and 2 API keys made for agents, of 3 people, are ended at once, your own included."
+      )
+    );
+    expect(asked).toHaveTextContent(
+      "People can sign in and connect again; an API key has to be made new."
+    );
+  });
+
+  it("ends exactly what it counted", async () => {
+    endAll.mockResolvedValue("Revoked: 4.");
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    await confirm(CONNECTED_WORDS.revokeAll);
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Revoked: 4.")
+    );
+    expect(endAll.mock.calls[0]?.[0]).toMatchObject({
+      of: "everybody",
+      version: "v1",
+    });
+  });
+
+  it("asks again with the new numbers when something changed meanwhile", async () => {
+    endAll.mockRejectedValue(refusal(409, "What is connected has changed."));
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    const asked = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(asked).toHaveTextContent("of 3 people"));
+    ending.mockResolvedValue(counted({ version: "v2", people: 4 }));
+    await confirm(CONNECTED_WORDS.revokeAll);
+    await waitFor(() => expect(asked).toHaveTextContent("of 4 people"));
+    expect(within(asked).getByRole("alert")).toHaveTextContent(
+      "What is connected has changed."
+    );
+    endAll.mockResolvedValue("Revoked: 4.");
+    await confirm(CONNECTED_WORDS.revokeAll);
+    await waitFor(() => expect(endAll).toHaveBeenCalledTimes(2));
+    expect(endAll.mock.calls[1]?.[0]).toMatchObject({ version: "v2" });
+  });
+
+  it("says what stays, what is over the limit and what can't be read", async () => {
+    ending.mockResolvedValue(
+      counted({
+        leaves: [
+          {
+            source: KEYS.source,
+            kind: "agent-key",
+            count: 2,
+            why: "not-allowed",
+          },
+        ],
+        overLimit: [{ source: SIGN_INS.source, count: 7 }],
+        failed: [KEYS.source],
+      })
+    );
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    const asked = await screen.findByRole("alertdialog");
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(
+        "2 API keys made for agents stay: you may not revoke them."
+      )
+    );
+    expect(asked).toHaveTextContent("7 will be left");
+    expect(asked).toHaveTextContent(
+      "Can't be read now, so nothing of it is revoked: API keys made for agents."
+    );
+  });
+
+  it("has nothing to confirm when nothing is connected", async () => {
+    ending.mockResolvedValue(counted({ ends: [], people: 0, you: false }));
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    const asked = await screen.findByRole("alertdialog");
+    expect(
+      await within(asked).findByText(CONNECTED_WORDS.nothing)
+    ).toBeVisible();
+    expect(
+      within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAll })
+    ).toBeDisabled();
+  });
+});

@@ -15,6 +15,7 @@ import { Button, FieldRow, FormSection } from "@nextlyhq/ui";
 import { AI_ACCESS_LEVEL_LABELS, type AIAccessLevel } from "nextly/ai-contract";
 import { useId, useRef, useState, type JSX } from "react";
 
+import { ConnectedSection } from "@admin/components/features/connected/ConnectedSection";
 import { AI_TURNED_OFF_LINE } from "@admin/components/layout/sidebar/lib/settings-nav";
 import { toast } from "@admin/components/ui/toaster";
 import {
@@ -67,30 +68,33 @@ export function AIAccessSection(): JSX.Element {
   const { level } = access.data;
   const manages = hasPermission(MANAGE_AI_ACCESS);
   return (
-    <FormSection label={AI_ACCESS_WORDS.section}>
-      <FieldRow
-        aside={
-          <>
-            <span
-              id={labelId}
-              className="text-sm font-semibold text-foreground"
-            >
-              {AI_ACCESS_WORDS.label}
-            </span>
-            <span className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              {AI_ACCESS_WORDS.scope}
-              {manages ? ` ${AI_ACCESS_WORDS.told}` : ""}
-            </span>
-          </>
-        }
-      >
-        {manages ? (
-          <LevelControl level={level} labelledBy={labelId} />
-        ) : (
-          <LevelShown level={level} />
-        )}
-      </FieldRow>
-    </FormSection>
+    <div className="flex flex-col gap-8">
+      <FormSection label={AI_ACCESS_WORDS.section}>
+        <FieldRow
+          aside={
+            <>
+              <span
+                id={labelId}
+                className="text-sm font-semibold text-foreground"
+              >
+                {AI_ACCESS_WORDS.label}
+              </span>
+              <span className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {AI_ACCESS_WORDS.scope}
+                {manages ? ` ${AI_ACCESS_WORDS.told}` : ""}
+              </span>
+            </>
+          }
+        >
+          {manages ? (
+            <LevelControl level={level} labelledBy={labelId} />
+          ) : (
+            <LevelShown level={level} />
+          )}
+        </FieldRow>
+      </FormSection>
+      <ConnectedSection accessOff={level === "off"} />
+    </div>
   );
 }
 

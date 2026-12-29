@@ -39,13 +39,17 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
     isLoading: reader.isLoading,
   }),
 }));
+// The list under it is its own subject (`ConnectedSection.test.tsx`).
+vi.mock("@admin/components/features/connected/ConnectedSection", () => ({
+  ConnectedSection: () => null,
+}));
 vi.mock("@admin/components/ui/toaster", () => ({
   toast: { success: toastSuccess, error: vi.fn() },
 }));
 
 import { AI_ACCESS_LEVEL_LINES, AI_ACCESS_WORDS } from "../ai-access-words";
 import { AIAccessSection } from "../AIAccessSection";
-import { CONFIRM_ANSWERS_AFTER_MS } from "../FullAccessDialog";
+import { CONFIRM_ANSWERS_AFTER_MS } from "../useAnswersAfterAMoment";
 
 const at = (level: AIAccessLevel) => ({ level, turnedOff: false });
 

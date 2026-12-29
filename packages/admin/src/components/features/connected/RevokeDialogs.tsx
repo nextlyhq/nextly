@@ -1,0 +1,202 @@
+"use client";
+
+/**
+ * The questions before a connection, or all of them, are revoked. "Revoke
+ * all" counts what it would end when it is asked, and ends exactly that: when
+ * something was connected or ended meanwhile, the server refuses, and the
+ * question stays open with the new numbers.
+ *
+ * @module components/features/connected/RevokeDialogs
+ */
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Button,
+} from "@nextlyhq/ui";
+import type { JSX, ReactNode } from "react";
+
+import { useAnswersAfterAMoment } from "@admin/components/features/ai-access/useAnswersAfterAMoment";
+import { toast } from "@admin/components/ui/toaster";
+import {
+  useConnectionsEnding,
+  useEndAllConnections,
+  useEndConnection,
+} from "@admin/hooks/queries/useConnected";
+import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import type {
+  Connection,
+  ConnectionSource,
+} from "@admin/services/connectedApi";
+
+import {
+  CONNECTED_WORDS,
+  endingLines,
+  nameOf,
+  revokeOneLines,
+} from "./connected-words";
+
+interface QuestionProps {
+  title: string;
+  confirm: string;
+  /** What it says: nothing to confirm while this is still being read. */
+  children: ReactNode;
+  error: Error | null;
+  busy: boolean;
+  ready: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+  returnFocus: () => void;
+}
+
+/** One question with its Cancel and its red confirm. */
+function Question({
+  title,
+  confirm,
+  children,
+  error,
+  busy,
+  ready,
+  onConfirm,
+  onClose,
+  returnFocus,
+}: QuestionProps): JSX.Element {
+  const mayAnswer = useAnswersAfterAMoment();
+  return (
+    <AlertDialog
+      open
+      onOpenChange={open => {
+        if (!open && !busy) onClose();
+      }}
+    >
+      <AlertDialogContent
+        onCloseAutoFocus={event => {
+          event.preventDefault();
+          returnFocus();
+        }}
+      >
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="flex flex-col gap-2">{children}</div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {error === null ? null : (
+          <p role="alert" className="text-sm text-danger-text">
+            {CONNECTED_WORDS.notRevoked}{" "}
+            {apiErrorMessage(error, "Try again in a moment.")}
+          </p>
+        )}
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={busy}>
+            {CONNECTED_WORDS.cancel}
+          </AlertDialogCancel>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={busy || !ready}
+            onClick={() => {
+              if (mayAnswer()) onConfirm();
+            }}
+          >
+            {busy ? CONNECTED_WORDS.revoking : confirm}
+          </Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+interface AskedProps {
+  onClose: () => void;
+  returnFocus: () => void;
+}
+
+/** Before one connection, with what works through it, is revoked. */
+export function RevokeOneDialog({
+  connection,
+  onClose,
+  returnFocus,
+}: AskedProps & { connection: Connection }): JSX.Element {
+  const end = useEndConnection();
+  return (
+    <Question
+      title={`Revoke ${nameOf(connection)}?`}
+      confirm={CONNECTED_WORDS.revoke}
+      error={end.error}
+      busy={end.isPending}
+      ready
+      onConfirm={() =>
+        end.mutate(connection, {
+          onSuccess: message => {
+            toast.success(message);
+            onClose();
+          },
+        })
+      }
+      onClose={onClose}
+      returnFocus={returnFocus}
+    >
+      <p>{revokeOneLines(connection)}</p>
+    </Question>
+  );
+}
+
+/** Before everything, or everything of one's own, is revoked. */
+export function RevokeAllDialog({
+  sources,
+  everybody,
+  onClose,
+  returnFocus,
+}: AskedProps & {
+  sources: readonly ConnectionSource[];
+  everybody: boolean;
+}): JSX.Element {
+  const ending = useConnectionsEnding();
+  const end = useEndAllConnections();
+  // Counted for this question: an answer kept from the one before is not it.
+  const counted = ending.isFetching ? undefined : ending.data;
+  const lines = counted === undefined ? [] : endingLines(sources, counted);
+  const some = counted !== undefined && counted.ends.length > 0;
+  return (
+    <Question
+      title={
+        everybody ? CONNECTED_WORDS.askAllTitle : CONNECTED_WORDS.askMineTitle
+      }
+      confirm={
+        everybody ? CONNECTED_WORDS.revokeAll : CONNECTED_WORDS.revokeAllMine
+      }
+      error={end.error ?? ending.error}
+      busy={end.isPending}
+      ready={some}
+      onConfirm={() => {
+        if (counted === undefined) return;
+        end.mutate(counted, {
+          onSuccess: message => {
+            toast.success(message);
+            onClose();
+          },
+        });
+      }}
+      onClose={onClose}
+      returnFocus={returnFocus}
+    >
+      {ending.isFetching ? (
+        <p role="status">{CONNECTED_WORDS.counting}</p>
+      ) : (
+        <>
+          {counted !== undefined && !some ? (
+            <p>{CONNECTED_WORDS.nothing}</p>
+          ) : null}
+          {lines.map(line => (
+            <p key={line}>{line}</p>
+          ))}
+        </>
+      )}
+    </Question>
+  );
+}
