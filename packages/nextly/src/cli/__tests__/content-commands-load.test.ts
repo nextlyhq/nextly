@@ -7,6 +7,9 @@
  *   the environment files, so a slug it takes from `.env` is a command.
  * - A word core or a plugin leads with is theirs, and the collection of that name is reached under
  *   `content`. A command core has runs nothing of the project's.
+ * - What the configuration and a plugin's setup print while they load goes where a run of one of
+ *   core's own content commands sends it: to standard error where one JSON document is asked for,
+ *   by the flag or by the variable, and to standard output as text.
  * - `NEXTLY_SITE` set only in the project's `.env` names no site for these commands either.
  * - Where the configuration can't be loaded, or `--config` names a file that isn't there, the
  *   message is the one any command that loads it prints, with no stack trace, and the word is
@@ -18,12 +21,17 @@
  * process environment's, and may name a live site; a collection that hides core's command; and a
  * failed load told as its own kind of error, or as the unknown word alone.
  */
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { configRuns, contentProject } from "./helpers/content-project";
+import {
+  configRuns,
+  contentProject,
+  writeContentConfig,
+} from "./helpers/content-project";
 import { startFixtureSite } from "./helpers/fixture-site";
 import { NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
@@ -173,6 +181,103 @@ describe("a word that already leads a command", () => {
       expect(run.stdout).toContain(`Usage: nextly content ${slug} list `);
     },
     NEXTLY_RUN_TIMEOUT
+  );
+});
+
+describe("what a project prints as it loads", () => {
+  const PRINTED = ["from the configuration", "from a plugin's setup"];
+
+  beforeEach(() => {
+    writeContentConfig(
+      project,
+      `(console.log(${JSON.stringify(PRINTED[0])}), {
+  collections: [defineCollection({ slug: "posts", fields })],
+  plugins: [
+    definePlugin({
+      name: "@acme/plugin-talks",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      setup: config => {
+        process.stdout.write(${JSON.stringify(`${PRINTED[1]}\n`)});
+        return config;
+      },
+    }),
+  ],
+})`
+    );
+  });
+
+  /** `nextly <args>`, with \`NEXTLY_OUTPUT\` as given and no database, run in \`folder\`. */
+  const run = (args: string[], output?: string, folder = project) =>
+    runNextly(args, folder, {
+      DATABASE_URL: undefined,
+      DB_DIALECT: undefined,
+      NEXTLY_SITE: undefined,
+      NEXTLY_OUTPUT: output,
+      CI: undefined,
+    });
+
+  /** Standard output is one document of `nextly posts list`, and what was printed is on the other. */
+  function expectOneDocument(ran: Awaited<ReturnType<typeof run>>): void {
+    expect(JSON.parse(ran.stdout)).toMatchObject({
+      operation: "content.list",
+      command: "posts list",
+    });
+    for (const line of PRINTED) expect(ran.stderr).toContain(line);
+  }
+
+  it.each<[string, string[], string | undefined]>([
+    ["--json", ["posts", "list", "--json"], undefined],
+    ["NEXTLY_OUTPUT=json", ["posts", "list"], "json"],
+  ])(
+    "leaves standard output to the one document %s asks for",
+    async (_how, args, output) => {
+      expectOneDocument(await run(args, output));
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "leaves it to the document the .env of the folder --cwd names asks for",
+    async () => {
+      const elsewhere = mkdtempSync(join(tmpdir(), "nextly-elsewhere-"));
+      try {
+        writeFileSync(join(project, ".env"), "NEXTLY_OUTPUT=json\n");
+        expectOneDocument(
+          await run(["--cwd", project, "posts", "list"], undefined, elsewhere)
+        );
+      } finally {
+        rmSync(elsewhere, { recursive: true, force: true });
+      }
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "goes to standard output as text, as with core's own command",
+    async () => {
+      const own = await run(["posts", "list"]);
+      const cores = await run(["content", "list", "--collection", "posts"]);
+      for (const line of PRINTED) {
+        expect(cores.stdout).toContain(line);
+        expect(own.stdout).toContain(line);
+        expect(own.stderr).not.toContain(line);
+      }
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
+  it(
+    "comes before a collection's help as text, and stays out of it where JSON is asked for",
+    async () => {
+      const text = await run(["posts", "--help"]);
+      const [help] = text.stdout.split("Usage: nextly posts ").reverse();
+      expect(text.stdout.startsWith(PRINTED[0])).toBe(true);
+      const json = await run(["posts", "--help"], "json");
+      expect(json.stdout).toBe(`Usage: nextly posts ${help}`);
+      for (const line of PRINTED) expect(json.stderr).toContain(line);
+    },
+    2 * NEXTLY_RUN_TIMEOUT
   );
 });
 
