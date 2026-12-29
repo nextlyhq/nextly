@@ -656,6 +656,7 @@ exports[`plugin-sdk public export surface > \`./testing\` surface is unchanged 1
   "runWidgetLoad (value)",
   "takeAbortedTransactionSightings (value)",
   "undeclaredPluginRoutes (value)",
+  "untilSomeoneWaitsOnALock (value)",
 ]
 `;
 

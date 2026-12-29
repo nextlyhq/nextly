@@ -22,6 +22,8 @@ import { ChecklistOutline } from "@admin/components/shared/checklist";
 import { Link } from "@admin/components/ui/link";
 import { cn } from "@admin/lib/utils";
 
+import { USUAL_SETUP_STEPS } from "../../dashboard/setup/usual-steps";
+
 import {
   FIGURE_VALUE_CLASS,
   LIST_CLASS,
@@ -129,13 +131,6 @@ function SkeletonRows({ rows, layout }: { rows: number; layout: RowsLayout }) {
 }
 
 /**
- * The steps a checklist card's loading state draws when nothing says how many:
- * four, the setup checklist's count once a project's sample content is
- * answered, which is most of its life (five before it, fewer without Singles).
- */
-const CHECKLIST_OUTLINE_STEPS = 4;
-
-/**
  * A skeleton shaped like the body that has not arrived yet: a figure where a number will be,
  * rows where a list will be. A generic block would jump into a different shape when the data
  * lands, which is the layout shift this exists to avoid.
@@ -154,13 +149,12 @@ export function CardSkeleton({
   layout?: RowsLayout;
 }): JSX.Element {
   if (shape === "checklist") {
-    // A checklist's own lines (`ChecklistOutline`), as many as it is told or
-    // the steps a project's setup has for most of its life, so the steps land
-    // at the outline's height.
+    // The setup card's usual steps, drawn by the checklist's own lines
+    // (`ChecklistOutline`), so the steps land at the outline's height.
     return (
       <div data-testid="card-skeleton" data-shape={shape}>
         <span className="sr-only">Loading</span>
-        <ChecklistOutline steps={givenRows ?? CHECKLIST_OUTLINE_STEPS} />
+        <ChecklistOutline steps={USUAL_SETUP_STEPS} />
       </div>
     );
   }
