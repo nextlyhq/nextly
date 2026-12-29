@@ -57,7 +57,7 @@ describe("a plugin's migration whose part the configuration leaves off", () => {
   const record = (name: string) => ({
     id: name,
     filename: `plugin:@acme/door/${name}`,
-    sha256: null,
+    sha256: "abc",
     status: "applied" as const,
     appliedBy: null,
     durationMs: 1,

@@ -12,7 +12,8 @@
  *   and removed once storage takes deletes again;
  * - a dry run of an upload stores no row and no file, and one of a delete deletes nothing and
  *   reports the level it would run at;
- * - a viewer who may not upload or delete is refused, the permission named, with nothing changed.
+ * - a viewer who may not upload or delete is refused, the permission named, with nothing changed;
+ * - an upload and a delete each write one row in the site's Activity log, naming the person.
  *
  * What separates these operations from plausible broken ones: caption and tags set by a second
  * write that asks for the edit permission (the uploader's run fails after storing the file), a dry
@@ -57,6 +58,10 @@ import { localStorage } from "../../../../storage/adapters/local-plugin";
 import { getMediaStorage } from "../../../../storage/storage";
 import { NO_ROWS } from "../../../__tests__/run-fixtures";
 import { assembleOperationList, type OperationList } from "../../../list";
+import {
+  SITE_ACTIVITY_LOG,
+  type OperationRunActivity,
+} from "../../../run/activity";
 import { LOCAL_AND_DEPLOY_APPROVALS } from "../../../run/approval";
 import { localCaller } from "../../../run/local-door";
 import { LOCAL_SITE } from "../../../run/local-site";
@@ -199,13 +204,14 @@ function local(
   extra: {
     dryRun?: boolean;
     boundTo?: { planId: string; fingerprint: string };
-  } = {}
+  } = {},
+  activity: OperationRunActivity = NO_ROWS
 ): Promise<OperationRunOutcome> {
   if (t === undefined) throw new Error("install() runs first");
   return list.run(
     { operation, input, door: "local", caller, ...extra },
     {
-      activity: NO_ROWS,
+      activity,
       approval: LOCAL_AND_DEPLOY_APPROVALS,
       site: LOCAL_SITE,
       runs: { record: t.getService("dataRuns"), operations: list.operations },
@@ -382,6 +388,44 @@ describe.each(getConfiguredTestDialects())(
         await n.nextly.media.findByID({ id, disableErrors: true })
       ).toBeNull();
       expect(filesIn(store)).toEqual(before);
+    });
+
+    it("records an upload and a delete in the Activity log, each naming the person", async () => {
+      const { n, list, ed } = await install(dialect);
+      const recorded = (operation: string, input: unknown) =>
+        local(list, operation, input, ed, {}, SITE_ACTIVITY_LOG);
+
+      const uploaded = await recorded("media.upload", {
+        file: fileOnDisk("menu.pdf", pdfDocument("menu")),
+      });
+      expect(uploaded.error).toBeUndefined();
+      const { id } = uploaded.result as { id: string };
+      const deleted = await recorded("media.delete", { id });
+      expect(deleted.error).toBeUndefined();
+
+      const rows = await n.adapter.select<{
+        collection: string;
+        entryId: string;
+        userId: string;
+        action: string;
+        door: string;
+      }>("activity_log");
+      const runs = rows
+        .filter(row => row.collection === "operation-runs")
+        .map(({ entryId, userId, action, door }) => [
+          entryId,
+          userId,
+          action,
+          door,
+        ]);
+      // In either order: the two can share their second, which is all MySQL keeps.
+      expect(runs).toHaveLength(2);
+      expect(runs).toEqual(
+        expect.arrayContaining([
+          ["media.upload", "ed", "run", "local"],
+          ["media.delete", "ed", "run", "local"],
+        ])
+      );
     });
 
     it("keeps the files storage would not remove on record, and removes them once it can", async () => {

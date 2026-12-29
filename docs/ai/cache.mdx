@@ -45,6 +45,27 @@ await nextly.ai.run({
 
 The model is asked, and its answer replaces the kept one for later runs. `fresh` is optional and false when left out. It changes nothing for a task that isn't cached.
 
+## Asking whether an answer is kept
+
+A run can ask only whether an answer is kept for it, without calling a model, by passing `probe: true`. A bulk job's estimate uses this to count the items that would cost nothing:
+
+```ts
+const { output } = await nextly.ai.run({
+  user: { id: personId },
+  task: { owner: "@acme/media", name: "alt-text" },
+  input: { hint: "for the gallery" },
+  target: { collection: "posts", id: postId },
+  probe: true,
+});
+// output is { cached: true } or { cached: false }
+```
+
+A probe is checked exactly as a run is: the same permission, the same read and edit checks on the target, and the content read as the person. So it is refused where the run would be, and can't tell anyone about an answer for content they can't read. It calls no model, writes no result and records nothing in the usage ledger, and its usage is none, so it never counts toward a budget. Looking doesn't count as using a kept answer, so a probe doesn't restart its 90 days. A task that isn't cached, or a probe that also asks for a new result, always answers `{ cached: false }`.
+
+## Holding a run to a deadline
+
+`deadlineMs` holds a run's call to the model to at most that many milliseconds, a whole number from 1 to 600000. The AI package never lets a run take longer than its own limit (two and a half minutes), whatever is asked, so a deadline can only shorten a run. A bulk job uses it so that one slow item fails on its own rather than outlasting the time its host gives it.
+
 ## The 90-day clean-up
 
 A kept answer stays for 90 days after it was last used; each run that reuses it starts the 90 days again. A nightly job removes answers unused for longer, in batches that fit the time a job is given, carrying on where it stopped.

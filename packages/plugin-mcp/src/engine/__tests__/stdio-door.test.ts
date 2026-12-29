@@ -112,6 +112,15 @@ describe("the local door over stdio", () => {
     expect(linesNotProtocol(pipes.written())).toEqual([]);
   });
 
+  it("offers no notice of a changed tool list, which is fixed when the door starts", async () => {
+    const { door, client } = await served(false);
+    expect(client.getServerCapabilities()?.tools).toEqual({
+      listChanged: false,
+    });
+    await client.close();
+    await door.closed;
+  });
+
   it("serves only get_initial_context before an administrator exists", async () => {
     const { door, client, runs } = await served(true);
     expect(door.tools).toEqual([SETUP_TOOL_NAME]);

@@ -163,7 +163,9 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
         return (
           <PrivateRoute signIn={signIn}>
             {confirmed => (
-              <div className="h-full min-h-0 flex-1 overflow-y-auto">
+              // No bar of the admin's stands above it, so what measures itself
+              // against that bar takes the whole window.
+              <div className="h-full min-h-0 flex-1 overflow-y-auto [--admin-bar-height:0px]">
                 {confirmed ? content : <SessionStallNotice />}
               </div>
             )}
