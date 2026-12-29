@@ -306,6 +306,46 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       }
     });
 
+    it("lists no entry in the trash, whatever status is asked for, and answers its ID as one that doesn't exist", async () => {
+      const vis = await as("vi");
+      const id = await made(site, POSTS, {
+        title: "Thrown away",
+        status: "published",
+      });
+      const listed = async (status?: string) =>
+        titles(
+          await list(vis, {
+            collection: POSTS,
+            ...(status === undefined ? {} : { status }),
+          })
+        );
+      // The control: she is shown it until it is deleted.
+      expect(await listed()).toContain("Thrown away");
+      await site.t.nextly.delete({ collection: POSTS, id });
+      const { items } = await site.t.nextly.trash.list({ collection: POSTS });
+      expect(items.map(item => item.itemId)).toContain(id);
+
+      for (const status of [undefined, "draft", "published", "all"]) {
+        expect(await listed(status), status).not.toContain("Thrown away");
+      }
+      const answers = [];
+      for (const asked of [id, "no-such-entry"]) {
+        answers.push(
+          JSON.stringify(
+            refusalOf(
+              await site.run(vis, "content.get", {
+                collection: POSTS,
+                id: asked,
+                status: "all",
+              })
+            )
+          )
+        );
+      }
+      expect(answers[0]).toBe(answers[1]);
+      expect(answers[0]).toContain("NOT_FOUND");
+    });
+
     it("leaves out hidden fields and passwords, and gives links as IDs", async () => {
       const ada = await as("ada");
       const { items } = await list(ada, { collection: POSTS });
