@@ -12,26 +12,22 @@ import type { JSX } from "react";
 
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
 import { useContentNames } from "@admin/hooks/useContentNames";
-import { displayCalendarDay } from "@admin/lib/dates/format";
+import { calendarDayBefore, displayCalendarDay } from "@admin/lib/dates/format";
 import type { Connection } from "@admin/services/connectedApi";
 
 import { CONNECTED_WORDS, madeLine, mayOf, nameOf } from "./connected-words";
-
-const DAY = 24 * 60 * 60_000;
 
 /** "Used today, 11:20", "Used yesterday" or "Used 24 Dec 2026". */
 function useUsedLine(): (iso: string) => string {
   const { formatDate } = useAdminDateFormatter();
   return iso => {
     const day = displayCalendarDay(iso);
-    if (day !== null && day === displayCalendarDay(new Date())) {
+    const today = displayCalendarDay(new Date());
+    if (day !== null && day === today) {
       const time = formatDate(iso, { hour: "2-digit", minute: "2-digit" });
       return `Used today, ${time}`;
     }
-    if (
-      day !== null &&
-      day === displayCalendarDay(new Date(Date.now() - DAY))
-    ) {
+    if (today !== null && day === calendarDayBefore(today)) {
       return "Used yesterday";
     }
     return `Used ${formatDate(iso, { year: "numeric", month: "short", day: "numeric" })}`;

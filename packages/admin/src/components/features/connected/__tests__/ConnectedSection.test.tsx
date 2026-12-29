@@ -21,17 +21,18 @@ import type {
   ConnectionsEnding,
 } from "@admin/services/connectedApi";
 
-const { menu, sources, list, ending, end, endAll, toastSuccess } = vi.hoisted(
-  () => ({
+const { menu, zone, sources, list, ending, end, endAll, toastSuccess } =
+  vi.hoisted(() => ({
     menu: vi.fn(),
+    /** The site's own time zone, as its settings have it. */
+    zone: { current: "UTC" },
     sources: vi.fn(),
     list: vi.fn(),
     ending: vi.fn(),
     end: vi.fn(),
     endAll: vi.fn(),
     toastSuccess: vi.fn(),
-  })
-);
+  }));
 
 vi.mock("@admin/services/connectedApi", () => ({
   getConnectionSources: sources,
@@ -48,7 +49,7 @@ vi.mock("@admin/hooks/queries/useAuthSession", () => ({
   useAuthSession: () => ({ data: { isAuthenticated: true } }),
 }));
 vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
-  useGeneralSettings: () => ({ data: { timezone: "UTC" } }),
+  useGeneralSettings: () => ({ data: { timezone: zone.current } }),
 }));
 vi.mock("@admin/components/ui/toaster", () => ({
   toast: { success: toastSuccess, error: vi.fn() },
@@ -173,12 +174,16 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.resetAllMocks();
+  zone.current = "UTC";
 });
 
 const show = (accessOff = false) =>
   render(<ConnectedSection accessOff={accessOff} />, {
     queryClient: createTestQueryClient(),
   });
+/** The moment the page is read at; the timers stay real. */
+const at = (now: string) =>
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
 const button = (name: string | RegExp) => screen.findByRole("button", { name });
 /** Waits until the open question may be answered, then presses its confirm. */
 async function confirm(name: string): Promise<HTMLElement> {
@@ -194,6 +199,7 @@ async function confirm(name: string): Promise<HTMLElement> {
 
 describe("the list", () => {
   it("names whose each is, since when, what it may do and when it was used", async () => {
+    at("2026-12-29T11:30:00.000Z");
     show();
     const mac = (await screen.findByText("Sara's MacBook")).closest("li");
     expect(mac).toHaveTextContent("Sara Malik · signed in");
@@ -205,6 +211,29 @@ describe("the list", () => {
     expect(key).toHaveTextContent("You · API key, made");
     expect(key).toHaveTextContent("Read only");
     expect(key).toHaveTextContent(CONNECTED_WORDS.unused);
+  });
+
+  it("says yesterday of the day before, by the calendar of the site's own zone", async () => {
+    // Half past midnight in New York, a day after its clocks went forward: a
+    // day before that is 23 hours long.
+    at("2026-03-09T04:30:00.000Z");
+    zone.current = "America/New_York";
+    sources.mockResolvedValue({ everybody: true, sources: [SIGN_INS] });
+    const used = (id: string, lastUsedAt: string) =>
+      row({ id, name: id, lastUsedAt });
+    rows = {
+      [SIGN_INS.source]: [
+        used("today", "2026-03-09T04:10:00.000Z"),
+        used("the 8th", "2026-03-08T12:00:00.000Z"),
+        used("the 7th", "2026-03-07T20:00:00.000Z"),
+      ],
+    };
+    show();
+    const of = async (name: string) =>
+      (await screen.findByText(name)).closest("li");
+    expect(await of("today")).toHaveTextContent("Used today");
+    expect(await of("the 8th")).toHaveTextContent("Used yesterday");
+    expect(await of("the 7th")).not.toHaveTextContent(/yesterday|today,/);
   });
 
   it("says nothing of a pass's use, of which none is kept", async () => {
@@ -302,6 +331,22 @@ describe("the list", () => {
     const bot = (await screen.findByText("Menu bot")).closest("li");
     await waitFor(() =>
       expect(bot).toHaveTextContent("Blog posts, Opening hours, secret-one")
+    );
+  });
+
+  it("keeps core's words for core's own, whatever a plugin calls its kinds", async () => {
+    sources.mockResolvedValue({ everybody: true, sources: [APPS] });
+    rows = {
+      [APPS.source]: [
+        row({ id: "a", kind: "sign-in", source: APPS.source, name: null }),
+      ],
+    };
+    show();
+    const line = (await screen.findByText("Unnamed connection")).closest("li");
+    expect(line).toHaveTextContent("No address given · Sara Malik · connected");
+    fireEvent.click(await button("Revoke Unnamed connection"));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(
+      "Unnamed connection is refused from its next call. This person can connect it again."
     );
   });
 
@@ -544,6 +589,37 @@ describe("revoking all", () => {
     );
   });
 
+  it.each([
+    [
+      "what stays is not this person's to end",
+      {
+        leaves: [
+          {
+            source: KEYS.source,
+            kind: "agent-key",
+            count: 2,
+            why: "not-allowed" as const,
+          },
+        ],
+      },
+    ],
+    ["a part can't be read", { failed: [KEYS.source] }],
+  ])("doesn't say that nothing is connected where %s", async (_, rest) => {
+    ending.mockResolvedValue(
+      counted({ ends: [], people: 0, you: false, ...rest })
+    );
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    const asked = await screen.findByRole("alertdialog");
+    expect(
+      await within(asked).findByText(CONNECTED_WORDS.nothingToRevoke)
+    ).toBeVisible();
+    expect(asked).not.toHaveTextContent(CONNECTED_WORDS.nothing);
+    expect(
+      within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAll })
+    ).toBeDisabled();
+  });
+
   it("has nothing to confirm when nothing is connected", async () => {
     ending.mockResolvedValue(counted({ ends: [], people: 0, you: false }));
     show();
@@ -619,6 +695,40 @@ describe("when the list can't be read again", () => {
     expect(list.mock.calls.map(call => call[1])).toEqual([2]);
   });
 
+  it("doesn't take a part that was empty for empty once it can't be read", async () => {
+    rows = { [KEYS.source]: [KEY] };
+    end.mockImplementation(async () => {
+      list.mockRejectedValue(down());
+      return "Revoked.";
+    });
+    show();
+    fireEvent.click(await button("Revoke Menu sync"));
+    await confirm(CONNECTED_WORDS.revoke);
+    await waitFor(() =>
+      expect(screen.getAllByText(CONNECTED_WORDS.failed)).toHaveLength(2)
+    );
+    expect(await button(CONNECTED_WORDS.revokeAll)).toBeVisible();
+  });
+
+  it("shows nobody else's to a person who may no longer see everybody's", async () => {
+    end.mockImplementation(async () => {
+      sources.mockResolvedValue({
+        everybody: false,
+        sources: [SIGN_INS, KEYS],
+      });
+      list.mockRejectedValue(down());
+      return "Revoked.";
+    });
+    show();
+    fireEvent.click(await button("Revoke Menu sync"));
+    await confirm(CONNECTED_WORDS.revoke);
+    expect(await button(CONNECTED_WORDS.revokeAllMine)).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getAllByText(CONNECTED_WORDS.failed)).toHaveLength(2)
+    );
+    expect(screen.queryByText("Sara's MacBook")).toBeNull();
+  });
+
   it("takes an agent just revoked from under its sign-in, which stands", async () => {
     end.mockImplementation(async () => {
       list.mockRejectedValue(down());
@@ -681,5 +791,14 @@ describe("when the list can't be read again", () => {
     expect(
       within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAll })
     ).toBeDisabled();
+
+    ending.mockResolvedValue(counted({ version: "v3", people: 4 }));
+    fireEvent.click(
+      within(asked).getByRole("button", { name: CONNECTED_WORDS.retry })
+    );
+    await waitFor(() => expect(asked).toHaveTextContent("of 4 people"));
+    expect(
+      within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAll })
+    ).toBeEnabled();
   });
 });

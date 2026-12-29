@@ -46,6 +46,8 @@ interface QuestionProps {
   /** What it says: nothing to confirm while this is still being read. */
   children: ReactNode;
   error: Error | null;
+  /** Reads again what it couldn't say, where that is what failed. */
+  onRetry?: (() => void) | undefined;
   busy: boolean;
   ready: boolean;
   onConfirm: () => void;
@@ -59,6 +61,7 @@ function Question({
   confirm,
   children,
   error,
+  onRetry,
   busy,
   ready,
   onConfirm,
@@ -90,6 +93,17 @@ function Question({
             {CONNECTED_WORDS.notRevoked}{" "}
             {apiErrorMessage(error, "Try again in a moment.")}
           </p>
+        )}
+        {onRetry === undefined ? null : (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="sm:justify-self-start"
+            onClick={onRetry}
+          >
+            {CONNECTED_WORDS.retry}
+          </Button>
         )}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>
@@ -173,6 +187,7 @@ export function RevokeAllDialog({
       }
       // With no new numbers, why there are none is what there is to say.
       error={ending.error ?? end.error}
+      onRetry={ending.isError ? () => void ending.refetch() : undefined}
       busy={end.isPending}
       ready={some}
       onConfirm={() => {
@@ -191,9 +206,6 @@ export function RevokeAllDialog({
         <p role="status">{CONNECTED_WORDS.counting}</p>
       ) : (
         <>
-          {counted !== undefined && !some ? (
-            <p>{CONNECTED_WORDS.nothing}</p>
-          ) : null}
           {lines.map(line => (
             <p key={line}>{line}</p>
           ))}

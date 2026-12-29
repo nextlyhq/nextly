@@ -38,7 +38,10 @@ const connectedKeys = {
   all: () => ["connected"] as const,
   sources: () => ["connected", "sources"] as const,
   lists: () => ["connected", "list"] as const,
-  list: (source: string) => ["connected", "list", source] as const,
+  /** One source's lists, whoever's they hold. */
+  source: (source: string) => ["connected", "list", source] as const,
+  list: (source: string, everybody: boolean) =>
+    ["connected", "list", source, everybody ? "everybody" : "mine"] as const,
   ending: () => ["connected", "ending"] as const,
 };
 
@@ -56,12 +59,17 @@ export function useConnectionSources(): UseQueryResult<
   });
 }
 
-/** One part's connections, a page at a time. */
+/**
+ * One part's connections, a page at a time: everybody's, or the person's own.
+ * What was read as everybody's is never shown to somebody who may see their
+ * own alone, whether or not that can be read.
+ */
 export function useConnections(
-  source: string
+  source: string,
+  everybody: boolean
 ): UseInfiniteQueryResult<Pages, Error> {
   return useInfiniteQuery({
-    queryKey: connectedKeys.list(source),
+    queryKey: connectedKeys.list(source, everybody),
     queryFn: ({ pageParam }) => getConnections(source, pageParam),
     initialPageParam: 1,
     getNextPageParam: ({ meta }) => (meta.hasNext ? meta.page + 1 : undefined),
@@ -128,8 +136,9 @@ export const useEndConnection = (): UseMutationResult<
   Pick<Connection, "source" | "id">
 > =>
   useEnd(endConnection, (queryClient, { source, id }) =>
-    queryClient.setQueryData<Pages>(connectedKeys.list(source), pages =>
-      pages === undefined ? undefined : without(pages, id)
+    queryClient.setQueriesData<Pages>(
+      { queryKey: connectedKeys.source(source) },
+      pages => (pages === undefined ? undefined : without(pages, id))
     )
   );
 

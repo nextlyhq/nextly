@@ -47,18 +47,41 @@ export const CONNECTED_WORDS = {
   revoking: "Revoking…",
   counting: "Counting what is connected…",
   nothing: "Nothing is connected now.",
+  nothingToRevoke: "Nothing can be revoked now.",
   askAllTitle: "Revoke everything on this site?",
   askMineTitle: "Revoke everything of yours?",
   notRevoked: "Not revoked.",
 } as const;
 
-/** What a connection with no name of its own is called. */
-export function nameOf({ name, kind }: Pick<Connection, "name" | "kind">) {
-  if (name !== null) return name;
-  if (kind === "sign-in") return "Unnamed computer";
-  if (kind === "agent-pass") return "Unnamed agent";
-  if (kind === "agent-key") return "Unnamed API key";
-  return "Unnamed app";
+/** Which of core's own kinds a connection is, or null for a plugin's. */
+type CoreKind = "sign-in" | "agent-pass" | "agent-key" | null;
+
+/**
+ * Judged by its source first: a plugin names its kinds as it likes, `sign-in`
+ * among them, and core's words are true of core's own alone.
+ */
+function coreKindOf({
+  source,
+  kind,
+}: Pick<Connection, "source" | "kind">): CoreKind {
+  if (source === AGENT_KEYS) return "agent-key";
+  if (source !== SIGN_INS) return null;
+  return kind === "agent-pass" ? "agent-pass" : "sign-in";
+}
+
+const UNNAMED = {
+  "sign-in": "Unnamed computer",
+  "agent-pass": "Unnamed agent",
+  "agent-key": "Unnamed API key",
+} as const;
+
+/** What a connection is called, one with no name of its own by what it is. */
+export function nameOf(
+  connection: Pick<Connection, "name" | "source" | "kind">
+): string {
+  if (connection.name !== null) return connection.name;
+  const core = coreKindOf(connection);
+  return core === null ? "Unnamed connection" : UNNAMED[core];
 }
 
 /** Whose it is, for whoever sees everybody's. */
@@ -106,17 +129,17 @@ export function madeLine(
   connection: Connection,
   { everybody, day }: { everybody: boolean; day: string }
 ): string {
-  const { kind, address } = connection;
+  const { address } = connection;
+  const core = coreKindOf(connection);
   const made =
-    kind === "sign-in"
+    core === "sign-in"
       ? `signed in ${day}`
-      : kind === "agent-key"
+      : core === "agent-key"
         ? `API key, made ${day}`
         : `connected ${day}`;
   // What a plugin connects names itself: it stands with the address that was
   // given for it, or with the word that there is none.
-  const core = ["sign-in", "agent-pass", "agent-key"].includes(kind);
-  const from = address ?? (core ? null : CONNECTED_WORDS.noAddress);
+  const from = address ?? (core === null ? CONNECTED_WORDS.noAddress : null);
   const parts = [
     ...(from === null ? [] : [from]),
     ...(everybody ? [personOf(connection)] : []),
@@ -130,7 +153,7 @@ export function madeLine(
 const LIST = new Intl.ListFormat("en", { type: "conjunction" });
 
 /** "1 command-line sign-in and 2 agent passes". */
-export function countsOf(
+function countsOf(
   sources: readonly ConnectionSource[],
   counts: readonly ConnectionCount[]
 ): string {
@@ -145,69 +168,83 @@ export function countsOf(
 const total = (counts: readonly { count: number }[]) =>
   counts.reduce((sum, { count }) => sum + count, 0);
 
+/** What ends, whose it is, and what it takes to have it again. */
+function endLines(
+  sources: readonly ConnectionSource[],
+  { of, ends, people, you }: ConnectionsEnding
+): string[] {
+  if (ends.length === 0) return [];
+  const all = of === "everybody";
+  const whose = all && people > 1 ? `, of ${people} people,` : "";
+  const own = all && you ? ", your own included" : "";
+  const again = [
+    ...(ends.some(({ source }) => source !== AGENT_KEYS)
+      ? ["People can sign in and connect again"]
+      : []),
+    ...(ends.some(({ source }) => source === AGENT_KEYS)
+      ? ["an API key has to be made new"]
+      : []),
+  ].join("; ");
+  return [
+    `${countsOf(sources, ends)}${whose} ${total(ends) === 1 ? "is" : "are"} ended at once${own}.`,
+    `${again.charAt(0).toUpperCase()}${again.slice(1)}.`,
+  ];
+}
+
+/** What stays, and why: not this person's to end, too many, or not read. */
+function restLines(
+  sources: readonly ConnectionSource[],
+  { leaves, overLimit, failed }: ConnectionsEnding
+): string[] {
+  const one = total(leaves) === 1;
+  const unread = sources.filter(each => failed.includes(each.source));
+  return [
+    ...(leaves.length === 0
+      ? []
+      : [
+          `${countsOf(sources, leaves)} ${one ? "stays" : "stay"}: you may not revoke ${one ? "it" : "them"}.`,
+        ]),
+    ...(overLimit.length === 0
+      ? []
+      : [
+          `There are more than one go ends: ${total(overLimit)} will be left. Revoke all again to end them.`,
+        ]),
+    ...(unread.length === 0
+      ? []
+      : [
+          `Can't be read now, so nothing of it is revoked: ${LIST.format(unread.map(each => each.title))}.`,
+        ]),
+  ];
+}
+
 /** What "revoke all" asks, a sentence for each thing to know before it. */
 export function endingLines(
   sources: readonly ConnectionSource[],
   ending: ConnectionsEnding
 ): string[] {
-  const titles = (names: readonly string[]) =>
-    LIST.format(
-      sources
-        .filter(each => names.includes(each.source))
-        .map(each => each.title)
-    );
-  const many = total(ending.ends);
-  const whose =
-    ending.of === "everybody" && ending.people > 1
-      ? `, of ${ending.people} people,`
-      : "";
-  const own =
-    ending.of === "everybody" && ending.you ? ", your own included" : "";
-  const keys = ending.ends.some(({ source }) => source === AGENT_KEYS);
-  const others = ending.ends.some(({ source }) => source !== AGENT_KEYS);
-  const again = [
-    ...(others ? ["People can sign in and connect again"] : []),
-    ...(keys ? ["an API key has to be made new"] : []),
-  ].join("; ");
-  return [
-    ...(many === 0
-      ? []
-      : [
-          `${countsOf(sources, ending.ends)}${whose} ${many === 1 ? "is" : "are"} ended at once${own}.`,
-          `${again.charAt(0).toUpperCase()}${again.slice(1)}.`,
-        ]),
-    ...(ending.leaves.length === 0
-      ? []
-      : [
-          `${countsOf(sources, ending.leaves)} ${total(ending.leaves) === 1 ? "stays" : "stay"}: you may not revoke ${total(ending.leaves) === 1 ? "it" : "them"}.`,
-        ]),
-    ...(ending.overLimit.length === 0
-      ? []
-      : [
-          `There are more than one go ends: ${total(ending.overLimit)} will be left. Revoke all again to end them.`,
-        ]),
-    ...(ending.failed.length === 0
-      ? []
-      : [
-          `Can't be read now, so nothing of it is revoked: ${titles(ending.failed)}.`,
-        ]),
-  ];
+  const rest = restLines(sources, ending);
+  if (ending.ends.length > 0) return [...endLines(sources, ending), ...rest];
+  // Nothing ends. That nothing is connected is true only where nothing stays.
+  return rest.length === 0
+    ? [CONNECTED_WORDS.nothing]
+    : [CONNECTED_WORDS.nothingToRevoke, ...rest];
 }
 
 /** What revoking one connection ends, before it is asked. */
 export function revokeOneLines(connection: Connection): string {
   const name = nameOf(connection);
+  const core = coreKindOf(connection);
   const agents = (connection.through ?? []).map(nameOf);
-  if (connection.kind === "agent-key") {
+  if (core === "agent-key") {
     return `Whatever uses ${name} is refused from its next call. An API key has to be made new.`;
   }
-  if (connection.kind === "agent-pass") {
+  if (core === "agent-pass") {
     return `${name} is refused from its next call. The computer it works on stays signed in.`;
   }
   const back = connection.person.you
     ? "You can sign in again."
     : "This person can sign in again.";
-  if (connection.kind !== "sign-in") {
+  if (core === null) {
     return `${name} is refused from its next call. ${connection.person.you ? "You can connect it again." : "This person can connect it again."}`;
   }
   if (agents.length === 0) return `${name} is signed out at once. ${back}`;

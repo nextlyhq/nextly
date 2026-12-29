@@ -30,6 +30,7 @@ import { isApiError } from "@admin/lib/api/parseApiError";
 import type {
   Connection,
   ConnectionSource,
+  ConnectionSources,
 } from "@admin/services/connectedApi";
 
 import { AGENT_KEYS, CONNECTED_WORDS, SIGN_INS } from "./connected-words";
@@ -82,6 +83,25 @@ function partsOf(sources: readonly ConnectionSource[]): Part[] {
   ];
 }
 
+/** Which sources are known to hold nothing, and saying so of one. */
+interface KnownEmpty {
+  empty: Readonly<Record<string, boolean>>;
+  onEmpty: (source: string, isEmpty: boolean) => void;
+}
+
+/** As each source answers: one not read yet, or that can't be, isn't known to. */
+function useKnownEmpty(): KnownEmpty {
+  const [empty, setEmpty] = useState<KnownEmpty["empty"]>({});
+  const onEmpty = useCallback(
+    (source: string, isEmpty: boolean) =>
+      setEmpty(before =>
+        before[source] === isEmpty ? before : { ...before, [source]: isEmpty }
+      ),
+    []
+  );
+  return { empty, onEmpty };
+}
+
 export function ConnectedSection({
   accessOff,
 }: {
@@ -91,29 +111,12 @@ export function ConnectedSection({
   const parts = useConnectionSources();
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const [asked, setAsked] = useState<Connection | "all" | null>(null);
-  // Which sources hold nothing, as each answers: one that isn't read yet, or
-  // can't be, is not known to.
-  const [empty, setEmpty] = useState<Readonly<Record<string, boolean>>>({});
-  const sayEmpty = useCallback(
-    (source: string, isEmpty: boolean) =>
-      setEmpty(before =>
-        before[source] === isEmpty ? before : { ...before, [source]: isEmpty }
-      ),
-    []
-  );
+  const [asked, setAsked] = useState<Asked | null>(null);
+  const known = useKnownEmpty();
 
   // Somebody without a role is told nothing of it, as the server answers them.
   if (isApiError(parts.error) && parts.error.status === 403) return null;
 
-  const everybody = parts.data?.everybody === true;
-  const nothing =
-    parts.data?.sources.every(each => empty[each.source] === true) ?? true;
-  const close = {
-    onClose: () => setAsked(null),
-    // The row, and its button, may be gone by the time the question closes.
-    returnFocus: () => heading.current?.focus(),
-  };
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -130,18 +133,12 @@ export function ConnectedSection({
             {accessOff ? CONNECTED_WORDS.whileOff : CONNECTED_WORDS.atOnce}
           </p>
         </div>
-        {nothing ? null : (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="text-danger-text"
-            onClick={() => setAsked("all")}
-          >
-            {everybody
-              ? CONNECTED_WORDS.revokeAll
-              : CONNECTED_WORDS.revokeAllMine}
-          </Button>
+        {parts.data === undefined ? null : (
+          <RevokeAll
+            answer={parts.data}
+            empty={known.empty}
+            onAsk={() => setAsked("all")}
+          />
         )}
       </div>
       {parts.isError ? (
@@ -150,42 +147,107 @@ export function ConnectedSection({
           onRetry={() => void parts.refetch()}
         />
       ) : null}
-      {parts.data === undefined ? (
-        parts.isError ? null : (
-          <p role="status" className="text-sm text-muted-foreground">
-            {CONNECTED_WORDS.loading}
-          </p>
-        )
-      ) : (
-        <div className="overflow-hidden rounded-lg border border-border bg-card">
-          {partsOf(parts.data.sources).map((part, at) => (
-            <PartOfList
-              key={part.name}
-              part={part}
-              first={at === 0}
-              everybody={everybody}
-              empty={empty}
-              onEmpty={sayEmpty}
-              onRevoke={setAsked}
-            />
-          ))}
-          <p className="border-t border-border px-4 py-3 text-xs leading-relaxed text-muted-foreground">
-            {CONNECTED_WORDS.local[0]}
-            <code>npx nextly mcp</code>
-            {CONNECTED_WORDS.local[1]}
-          </p>
-        </div>
-      )}
-      {asked === null || parts.data === undefined ? null : asked === "all" ? (
-        <RevokeAllDialog
-          sources={parts.data.sources}
-          everybody={everybody}
-          {...close}
-        />
-      ) : (
-        <RevokeOneDialog connection={asked} {...close} />
+      {parts.isPending ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          {CONNECTED_WORDS.loading}
+        </p>
+      ) : null}
+      {parts.data === undefined ? null : (
+        <>
+          <TheList answer={parts.data} known={known} onRevoke={setAsked} />
+          <Question
+            asked={asked}
+            answer={parts.data}
+            onClose={() => setAsked(null)}
+            // The row, and its button, may be gone by the time it closes.
+            returnFocus={() => heading.current?.focus()}
+          />
+        </>
       )}
     </section>
+  );
+}
+
+/** What a question is about: one connection, or all of them. */
+type Asked = Connection | "all";
+
+/** "Revoke all", where something may be there to revoke. */
+function RevokeAll({
+  answer,
+  empty,
+  onAsk,
+}: {
+  answer: ConnectionSources;
+  empty: KnownEmpty["empty"];
+  onAsk: () => void;
+}): JSX.Element | null {
+  if (answer.sources.every(each => empty[each.source] === true)) return null;
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="text-danger-text"
+      onClick={onAsk}
+    >
+      {answer.everybody
+        ? CONNECTED_WORDS.revokeAll
+        : CONNECTED_WORDS.revokeAllMine}
+    </Button>
+  );
+}
+
+/** Every part, and what is not in any. */
+function TheList({
+  answer,
+  known,
+  onRevoke,
+}: {
+  answer: ConnectionSources;
+  known: KnownEmpty;
+  onRevoke: (connection: Connection) => void;
+}): JSX.Element {
+  return (
+    <div className="overflow-hidden rounded-lg border border-border bg-card">
+      {partsOf(answer.sources).map((part, at) => (
+        <PartOfList
+          key={part.name}
+          part={part}
+          first={at === 0}
+          everybody={answer.everybody}
+          onRevoke={onRevoke}
+          {...known}
+        />
+      ))}
+      <p className="border-t border-border px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+        {CONNECTED_WORDS.local[0]}
+        <code>npx nextly mcp</code>
+        {CONNECTED_WORDS.local[1]}
+      </p>
+    </div>
+  );
+}
+
+/** The question that is open, if one is. */
+function Question({
+  asked,
+  answer,
+  ...close
+}: {
+  asked: Asked | null;
+  answer: ConnectionSources;
+  onClose: () => void;
+  returnFocus: () => void;
+}): JSX.Element | null {
+  if (asked === null) return null;
+  return asked === "all" ? (
+    <RevokeAllDialog
+      sources={answer.sources}
+      everybody={answer.everybody}
+      {...close}
+    />
+  ) : (
+    <RevokeOneDialog connection={asked} {...close} />
   );
 }
 
@@ -207,13 +269,10 @@ function Failed({
   );
 }
 
-interface PartProps {
+interface PartProps extends KnownEmpty {
   part: Part;
   first: boolean;
   everybody: boolean;
-  /** Which sources are known to hold nothing, and saying so of one. */
-  empty: Readonly<Record<string, boolean>>;
-  onEmpty: (source: string, isEmpty: boolean) => void;
   onRevoke: (connection: Connection) => void;
 }
 
@@ -283,8 +342,9 @@ function SourceRows({
   onRevoke: (connection: Connection) => void;
   onEmpty: (source: string, isEmpty: boolean) => void;
 }): JSX.Element | null {
-  const rows = useConnections(source);
-  const isEmpty = rows.data?.pages[0]?.meta.total === 0;
+  const rows = useConnections(source, everybody);
+  // An answer from before a read that failed says nothing of now.
+  const isEmpty = !rows.isError && rows.data?.pages[0]?.meta.total === 0;
   useEffect(() => onEmpty(source, isEmpty), [source, isEmpty, onEmpty]);
 
   if (rows.data === undefined) {
