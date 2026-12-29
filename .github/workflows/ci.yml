@@ -1915,6 +1915,19 @@ jobs:
         if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: node scripts/check-bundle-boundaries.mjs
 
+      # nextly's build puts some packages into its own files, the Markdown
+      # parser first. Packed as a release packs it and read from the tarball:
+      # their licences are in it, and no published type names a package a site
+      # does not have. The help is asked of the build above.
+      - name: Check what nextly ships of the packages it bundles
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bundled"
+          (cd packages/nextly && pnpm pack --pack-destination "$RUNNER_TEMP/bundled")
+          tar -xzf "$RUNNER_TEMP"/bundled/nextly-*.tgz -C "$RUNNER_TEMP/bundled"
+          node scripts/check-bundled-packages.mjs --package "$RUNNER_TEMP/bundled/package"
+          node scripts/check-bundled-packages.mjs --help-loads
+
       # `tsdown` alone, without the stylesheet step: the check is asked only for
       # the two kinds a development-mode build must be refused for.
       - name: The check refuses a build made in development mode

@@ -64,6 +64,7 @@ import {
   placeStandalonePlugins,
   standaloneEntryId,
 } from "./lib/place-standalone-plugins";
+import { placingInputs } from "./lib/placing-inputs";
 import { KeepSidebarMenu } from "./lib/remembered-menu";
 import { resolveItemHref as resolveItemHrefHelper } from "./lib/resolve-item-href";
 import { resolveActiveSection } from "./lib/resolve-section";
@@ -481,21 +482,35 @@ export function DualSidebar({
     contentSections.singlesLoading,
   ]);
 
+  // What the page is placed by until every answer is in, so that its panel
+  // never closes and opens again meanwhile.
+  const placing = placingInputs({
+    pending: {
+      site: isWorkspacePending,
+      collections: isCollectionsLoading,
+      // A permissions request that failed is an answer, as it is for the rail:
+      // a plugin it leaves hidden must not hold the page for good.
+      access: !isHydrated || isPermissionsLoading || contentAnswerPending,
+    },
+    plugins: standalonePlugins,
+    visiblePlugins: visibleStandalonePlugins,
+    collections: collectionsData?.items,
+  });
   const activeCategory = useMemo(
     () =>
       resolveActiveSection({
         pathname,
         from: route?.searchParams?.from,
-        collections: collectionsData?.items,
+        collections: placing.collections,
         getCollectionPlacement,
-        standalonePlugins: visibleStandalonePlugins,
+        standalonePlugins: placing.standalonePlugins,
         showBuilder,
       }) ?? "dashboard",
     [
       pathname,
-      collectionsData,
+      placing.collections,
       getCollectionPlacement,
-      visibleStandalonePlugins,
+      placing.standalonePlugins,
       route,
       showBuilder,
     ]
@@ -641,7 +656,12 @@ export function DualSidebar({
           settled={rail.settled}
           // The rail's foot: the reader's Inbox and account menu, the same on
           // every page.
-          foot={<RailAccount className="mt-4 shrink-0" />}
+          foot={
+            <RailAccount
+              placement={mobile ? "drawer" : "rail"}
+              className="mt-4 shrink-0"
+            />
+          }
           search={<RailSearchButton />}
         >
           {rail.items.map(item => {
@@ -687,7 +707,10 @@ export function DualSidebar({
           isMobile={mobile}
           {...drawer.backProps}
           selectedMain={shownMain}
-          contentAnswered={content.hasAnswer}
+          // Nor before the site's plugins and the collections are known, which
+          // decide whether the page is in a plugin's own panel instead: until
+          // then a reader of nothing but that plugin's would have no content.
+          contentAnswered={content.hasAnswer && placing.known}
           contentTitleHref={contentTitleHref}
           visibleMenuItemIds={panelIds}
           isFolderTreeVisible={isFolderTreeVisible}

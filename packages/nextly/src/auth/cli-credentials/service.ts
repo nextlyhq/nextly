@@ -71,6 +71,8 @@ import type {
   CliCredentialRevokeReason,
   CliCredentialRow,
   CliCredentialStore,
+  EndedCredential,
+  StandingFilter,
 } from "./store";
 
 /** What a sign-in or a renewal hands the command line. */
@@ -200,6 +202,19 @@ export interface HeldCliCredential {
   endsAt: Date;
 }
 
+/** A credential that stands, as a list of several people's shows it. */
+export interface StandingCliCredential extends HeldCliCredential {
+  /** Whose it is. */
+  userId: string;
+  /** The sign-in it belongs to: its own id for a sign-in. */
+  familyId: string;
+}
+
+/** Writes the record of what was ended, inside the end's own transaction. */
+export type RecordEnded = NonNullable<
+  Parameters<CliCredentialStore["end"]>[1]["record"]
+>;
+
 /**
  * Why a site serves an AI-app pass nothing for now, though the pass, its code
  * or its refresh token is good. Not a refusal of what was presented: nothing
@@ -325,15 +340,37 @@ export interface CliCredentialService {
     page: { page: number; limit: number }
   ): Promise<{ items: HeldCliCredential[]; total: number }>;
   /**
+   * The command line's credentials that stand, one person's or, with a null
+   * `person`, everybody's, newest first, with how many stand in all. Who may
+   * see whose is the caller's to decide first.
+   */
+  standing(
+    filter: Omit<StandingFilter, "door" | "now">,
+    page: { limit: number; offset: number }
+  ): Promise<{ items: StandingCliCredential[]; total: number }>;
+  /**
    * End one of a person's credentials now. Ending a sign-in ends every
    * credential issued from it; ending a pass ends that pass. False when the
    * person holds no such credential, so a known id is not enough to end
-   * someone else's.
+   * someone else's. `record` commits with the end ({@link
+   * CliCredentialService.end}).
    */
   revoke(
     input: { credentialId: string; userId: string },
-    reason: CliCredentialRevokeReason
+    reason: CliCredentialRevokeReason,
+    record?: RecordEnded
   ): Promise<boolean>;
+  /**
+   * End these credentials now, whoever holds them, as `revoke` ends one, and
+   * answer the ones this call ended. Who may end whose is the caller's to
+   * decide first. `record` runs in the end's own transaction with what it
+   * ended, so no end commits without its record.
+   */
+  end(
+    ids: readonly string[],
+    reason: CliCredentialRevokeReason,
+    record?: RecordEnded
+  ): Promise<EndedCredential[]>;
   /**
    * A person's consent to an AI-app pass for `connectionId`, the id the
    * AI-app door gave its connection: records the pass, with the roles the
@@ -1276,55 +1313,39 @@ export function createCliCredentialService(
     },
 
     async listPageFor(userId, { page, limit }) {
-      const now = Date.now();
-      const account = await store.standingOf(userId);
-      if (account?.isActive !== true) return { items: [], total: 0 };
-      const { rows, total } = await store.findStandingFor(userId, {
-        sessionEpoch: account.sessionEpoch,
-        now,
-        limit,
-        offset: (page - 1) * limit,
+      const { rows, total } = await store.findStanding(
         // The command line's own credentials only: an AI-app pass is its
         // door's to list.
-        door: "command",
-      });
-      // A pass stands only while its sign-in does: read the sign-ins this
-      // page's passes came from, so one whose sign-in was ended is left out
-      // even if its own row was missed.
-      const familyIds = [
-        ...new Set(
-          rows
-            .filter(row => row.purpose === "agent-pass")
-            .map(row => row.familyId)
-        ),
-      ];
-      const families =
-        familyIds.length === 0 ? [] : await store.find(familyIds);
-      const standingFamilies = new Set(
-        families
-          .filter(
-            row =>
-              row.sessionEpoch === account.sessionEpoch &&
-              !signInRefusal(row, now)
-          )
-          .map(row => row.id)
+        { person: userId, door: "command", now: Date.now() },
+        { limit, offset: (page - 1) * limit }
       );
-      const items = rows
-        .filter(
-          row =>
-            row.purpose !== "agent-pass" || standingFamilies.has(row.familyId)
-        )
-        .map(heldOf);
-      return { items, total };
+      return { items: rows.map(heldOf), total };
     },
 
-    async revoke({ credentialId, userId }, reason) {
+    async standing(filter, page) {
+      const { rows, total } = await store.findStanding(
+        { ...filter, door: "command", now: Date.now() },
+        page
+      );
+      return {
+        items: rows.map(row => ({
+          ...heldOf(row),
+          userId: row.userId,
+          familyId: row.familyId,
+        })),
+        total,
+      };
+    },
+
+    async revoke({ credentialId, userId }, reason, record) {
       const row = await findOne(credentialId);
       if (!row || row.userId !== userId) return false;
-      const match =
-        row.familyId === row.id ? { familyId: row.id } : { id: row.id };
-      await store.revoke(match, Date.now(), reason);
+      await store.end([row.id], { at: Date.now(), reason, record });
       return true;
+    },
+
+    async end(ids, reason, record) {
+      return store.end(ids, { at: Date.now(), reason, record });
     },
 
     async sessionEpochOf(userId) {

@@ -13,7 +13,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 
-import { GET_REVIEW_STATE_TEXT } from "../engine";
+import { GET_REVIEW_STATE_TEXT } from "../review-texts";
 
 import { answered, forCaller, type ToolCaller } from "./answer";
 import { DocumentRef } from "./inputs";

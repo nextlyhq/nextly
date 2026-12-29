@@ -12,6 +12,8 @@ import type {
   ModelAnswer,
   PipelineRun,
   PipelineSteps,
+  Prepared,
+  RunData,
   RunEnd,
   RunRecord,
 } from "./types";
@@ -38,6 +40,54 @@ const RECORD_FAILED = "nextly.ai.record_failed";
 /** The code a failed run's record and span carry: its error's own, when it has one. */
 function codeOf(error: unknown): string {
   return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
+}
+
+/** What a probe reports as used: nothing, since it sends nothing. */
+const NOTHING_USED: AIRunUsage = {
+  model: null,
+  tokensIn: 0,
+  tokensOut: 0,
+  estimatedCostMicroUsd: null,
+};
+
+/**
+ * What a run would send, gathered in the one order: the content first, then the
+ * site's instructions for it, since which of them apply depends on the content.
+ * `told` hears of the content as soon as it is gathered.
+ */
+async function gathered(
+  run: PipelineRun,
+  steps: Pick<PipelineSteps, "data" | "instructions">,
+  told?: (data: RunData) => void
+): Promise<Prepared> {
+  const data = await steps.data(run);
+  told?.(data);
+  return { data, siteInstructions: await steps.instructions(run, data) };
+}
+
+/**
+ * A probe: whether a saved answer exists for this run, found exactly as a run
+ * finds one, with nothing sent, spent or recorded.
+ *
+ * It takes the run's own first steps, in the run's order: the permissions,
+ * then the content and the site's instructions for it, gathered as the run's
+ * caller through core's reader (so a probe can learn of no content the caller
+ * couldn't read, and is refused where a run is), then the cache, keyed on
+ * what would be sent. It stops there: no budget is asked, since nothing is
+ * spent; no model is called; no result is written; and no ledger row is
+ * recorded. A task that may not be cached, or a run that asks for a new
+ * result, has nothing saved to find.
+ */
+export async function probePipeline(
+  run: PipelineRun,
+  steps: Pick<
+    PipelineSteps,
+    "permissions" | "instructions" | "data" | "cacheLook"
+  >
+): Promise<AIProviderRunOutcome> {
+  await steps.permissions(run);
+  const cached = await steps.cacheLook(run, await gathered(run, steps));
+  return { output: { cached: cached !== undefined }, usage: NOTHING_USED };
 }
 
 /**
@@ -129,10 +179,9 @@ export async function runPipeline(
     await steps.permissions(run);
     await steps.budget(run);
     admitted = true;
-    const data = await steps.data(run);
-    leftOutFields = data.leftOut.length;
-    const siteInstructions = await steps.instructions(run, data);
-    const prepared = { siteInstructions, data };
+    const prepared = await gathered(run, steps, data => {
+      leftOutFields = data.leftOut.length;
+    });
 
     // The answer, from the cache or from the model. Either goes through
     // core's own check before anything is done with it.

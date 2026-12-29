@@ -1,3 +1,4 @@
+import { sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { defineConfig, type Plugin } from "vitest/config";
@@ -5,8 +6,10 @@ import { defineConfig, type Plugin } from "vitest/config";
 // No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
 import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
 
-/** The repository's starter projects, as a path prefix. */
-const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.url));
+/** The repository's starter projects, as a prefix of the paths Vite hands out: with `/` on Windows too. */
+const TEMPLATES = fileURLToPath(new URL("../../templates/", import.meta.url))
+  .split(sep)
+  .join("/");
 const HERE = fileURLToPath(import.meta.url);
 
 /**

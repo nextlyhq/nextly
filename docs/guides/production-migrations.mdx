@@ -750,6 +750,8 @@ its file returns it is never run again and is checked against its recorded check
 `nextly migrate:status` lists it as `applied (file removed)`, as information, where an applied
 migration whose file is gone with no removal recorded shows as `applied (file missing)`. The
 `--json` output carries the same value in `status`.
+A plugin's migration (`--plugin <name>`) that belongs to a part of the plugin your configuration
+leaves off shows as `applied (part off)`: its tables are kept, and nothing is missing.
 
 With [`db.runMigrationsOnBoot`](#pattern-4-run-migrations-on-boot-opt-in), an older build's start
 stops its migrations the same way, before writing anything, but goes on starting: it logs a

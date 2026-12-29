@@ -76,6 +76,13 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_ALLOWED_PART_INVALID 1`] = `
+"✗ Plugin "door": \`whenAllowed.aiAppPasses\` brings a collection (\`contributes.collections\`: "apps").
+  Why:  A plugin's optional part is merged into it where \`nextly.config.ts\` lists the plugin, so it may hold only what can come and go with that line.
+  Next: Declare it in the plugin itself, outside the part: the site's own migrations and roles carry it, and they can't follow a line in nextly.config.ts that comes and goes.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
 exports[`each cause a documented code covers, as a command ends with it > PLUGIN_APPLIED_MIGRATION_CHANGED 1`] = `
 "✗ Plugin "@acme/seo" migration 20261020_120000_add_redirects: a plugin migration that has already been applied no longer matches what was applied.
   Why:  The database does not match the file that claims to describe it.
@@ -206,6 +213,13 @@ exports[`each cause a documented code covers, as a command ends with it > PLUGIN
 "✗ A setup transformer changed the code of plugin "reports" (init), which declares capabilities.db.rawSql.
   Why:  That capability grants the live database handle at ctx.db.raw, which reaches every table, and the app's listing covers the plugin it configured, with that plugin's own code.
   Next: Leave the definitions of plugins that declare capabilities.db.rawSql as configured in setup transformers.
+  Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
+`;
+
+exports[`each cause a documented code covers, as a command ends with it > PLUGIN_DEFINITION_UNREADABLE 1`] = `
+"✗ Plugin "door"'s definition could not be read: no licence file
+  Why:  Each plugin's definition is read once, before anything starts, and an error thrown by the definition itself stops there.
+  Next: Correct the plugin's definition, or install a release of the plugin whose definition can be read.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-resolution-error  (PLUGIN_RESOLUTION_ERROR)"
 `;
 
@@ -1115,9 +1129,9 @@ exports[`each code, as a command ends with it > CORE_TABLES_NOT_CREATED 1`] = `
 `;
 
 exports[`each code, as a command ends with it > CORE_TABLES_NOT_RECONCILED 1`] = `
-"✗ Core tables could not be reconciled.
-  Why:  Creating the system tables this version of Nextly adds failed on the existing database; \`--verbose\` shows the statement that failed.
-  Next: Run \`nextly migrate\` to repair the schema before syncing.
+"✗ Nextly's own tables could not be brought up to date, so nothing was synced.
+  Why:  Must be owner of table api_keys. Not up to date: nextly_recent_items; api_keys.for_agent.
+  Next: Fix the cause, then run \`nextly db:sync\` again.
   Docs: https://nextlyhq.com/docs/cli/errors/core-tables-not-reconciled  (CORE_TABLES_NOT_RECONCILED)"
 `;
 

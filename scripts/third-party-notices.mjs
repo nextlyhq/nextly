@@ -1,13 +1,13 @@
 /**
- * The notices of the third-party packages the admin's build bundles, as one
- * file shipped beside the chunks (`dist/THIRD-PARTY-NOTICES`).
+ * The notices of the third-party packages a build bundles, as one file shipped
+ * beside the chunks (`dist/THIRD-PARTY-NOTICES`): the admin's, and nextly's.
  *
- * A package's licence travels with its code. The bundler would otherwise keep
- * each module's `@license` banner in the chunk that holds it: `lucide-react`
- * alone repeats one per icon, about 32 KB of the shipped total. The build
- * drops the banners (`comments.legal: false` in `tsdown.config.ts`) and writes
- * every bundled package's licence here once instead, read from the package
- * itself, so the notice is the package's own text and not a summary of it.
+ * A package's licence travels with its code. Every bundled package's licence
+ * is written here once, read from the package itself, so the notice is the
+ * package's own text and not a summary of it. The bundler would otherwise keep
+ * each module's `@license` banner in the chunk that holds it, and only for the
+ * packages that write one: `lucide-react` alone repeats one per icon, about
+ * 32 KB of what the admin would ship.
  *
  * @module scripts/third-party-notices
  */
@@ -97,8 +97,11 @@ function noticeOf(dir) {
  * The notices file for the packages whose modules the build bundled, sorted
  * by name, one notice per package however many of its modules were bundled.
  * A directory with no `package.json` is not a package root and is skipped.
+ *
+ * @param {readonly string[]} moduleIds
+ * @param {string} shippedIn - the package that ships the file
  */
-export function thirdPartyNotices(moduleIds) {
+export function thirdPartyNotices(moduleIds, shippedIn) {
   const dirs = new Set(
     moduleIds
       .map(packageDirOf)
@@ -109,11 +112,11 @@ export function thirdPartyNotices(moduleIds) {
     .sort((a, b) => a.name.localeCompare(b.name));
   const names = [...new Set(notices.map(notice => notice.name))];
   const header = [
-    "Third-party notices for @nextlyhq/admin",
+    `Third-party notices for ${shippedIn}`,
     "",
-    "The admin's browser build includes code from the packages below. Each is",
-    "listed with its version and licence, followed by its licence text as the",
-    "package publishes it.",
+    "This package's build includes code from the packages below. Each is listed",
+    "with its version and licence, followed by its licence text as the package",
+    "publishes it.",
     "",
     `Packages: ${names.join(", ")}`,
   ].join("\n");

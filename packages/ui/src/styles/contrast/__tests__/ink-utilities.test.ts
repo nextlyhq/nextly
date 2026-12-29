@@ -82,6 +82,8 @@ const SCANNED = [
   // The AI plugin draws its own Settings › AI screens with the same ink
   // utilities.
   "packages/plugin-ai/src",
+  // The MCP plugin draws the page on which a person allows an AI app.
+  "packages/plugin-mcp/src",
 ];
 const EXTENSIONS = new Set([".tsx", ".ts", ".jsx", ".js"]);
 

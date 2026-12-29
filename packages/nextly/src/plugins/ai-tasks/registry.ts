@@ -44,6 +44,7 @@ import type {
   AITaskClaims,
   AITaskContentReader,
   AITaskContext,
+  AITaskCostHint,
   AITaskReadOptions,
   AITaskDeclaration,
   AITaskPerson,
@@ -189,6 +190,32 @@ function checkedForProvider(owner: string, task: AITaskDeclaration): void {
       named
     );
   }
+  if (task.bulk !== undefined && typeof task.bulk !== "boolean") {
+    throw resolutionError(
+      "ai-task-bad-bulk",
+      `Plugin "${owner}" declares the AI task "${task.name}" with a bulk that isn't true or false.`,
+      named
+    );
+  }
+  // A provider estimates a run's cost from the hint before it is sent, so a
+  // hint that isn't two whole token counts would be guessed with, not read.
+  const hint: unknown = task.costHint;
+  if (hint !== undefined && !isTokenCounts(hint)) {
+    throw resolutionError(
+      "ai-task-bad-cost-hint",
+      `Plugin "${owner}" declares the AI task "${task.name}" with a cost hint that isn't whole token counts of 0 or more (inputTokens and outputTokens).`,
+      named
+    );
+  }
+}
+
+/** Whether `hint` is a cost hint's two whole token counts, 0 or more. */
+function isTokenCounts(hint: unknown): hint is AITaskCostHint {
+  if (typeof hint !== "object" || hint === null) return false;
+  const { inputTokens, outputTokens } = hint as Partial<AITaskCostHint>;
+  return [inputTokens, outputTokens].every(
+    count => Number.isInteger(count) && (count as number) >= 0
+  );
 }
 
 /**
@@ -243,6 +270,14 @@ function describedTask(
       reads: [...(task.reads ?? [])],
       resultGoesTo: task.resultGoesTo,
       cacheable: task.cacheable === true,
+      bulk: task.bulk === true,
+      costHint:
+        task.costHint === undefined
+          ? null
+          : {
+              inputTokens: task.costHint.inputTokens,
+              outputTokens: task.costHint.outputTokens,
+            },
       abilities: {
         structuredOutput: task.abilities?.structuredOutput === true,
         imageInput: task.abilities?.imageInput === true,

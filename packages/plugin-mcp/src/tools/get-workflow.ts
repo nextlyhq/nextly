@@ -12,7 +12,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import type { PluginWorkflowEntityRef } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
-import { GET_WORKFLOW_TEXT } from "../engine";
+import { GET_WORKFLOW_TEXT } from "../review-texts";
 
 import { answered, forCaller, type ToolCaller } from "./answer";
 

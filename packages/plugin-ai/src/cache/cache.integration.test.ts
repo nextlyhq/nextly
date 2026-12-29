@@ -81,6 +81,37 @@ describe.each(getConfiguredTestDialects())(
       expect(await t.siteSpend()).toBe(RUN_COST);
     });
 
+    it("answers a probe from what is kept: no model called, no ledger row, nothing spent, and the entry's last use left as it was", async () => {
+      const calls = t.models.calls();
+      expect(await t.run("describe", { probe: true })).toEqual({
+        output: { cached: false },
+        code: null,
+      });
+      await t.run("describe");
+      const [kept] = await t.entries();
+      const rows = (await t.ledgerRows()).length;
+      const spent = await t.siteSpend();
+      // Time moves on, so a probe that counted as a use would move it.
+      await new Promise(resolve => setTimeout(resolve, 20));
+
+      expect(await t.run("describe", { probe: true })).toEqual({
+        output: { cached: true },
+        code: null,
+      });
+      expect(t.models.calls()).toBe(calls + 1);
+      expect((await t.ledgerRows()).length).toBe(rows);
+      expect(await t.siteSpend()).toBe(spent);
+      const [after] = await t.entries();
+      expect(after?.lastUsedAt).toEqual(kept?.lastUsedAt);
+
+      // A task that may not be cached has nothing kept, and asks no model.
+      expect(await t.run("uncached", { probe: true })).toEqual({
+        output: { cached: false },
+        code: null,
+      });
+      expect(t.models.calls()).toBe(calls + 1);
+    });
+
     it("calls the model every time for a task that may not be cached", async () => {
       const calls = t.models.calls();
       expect((await t.run("uncached")).code).toBeNull();
@@ -234,6 +265,9 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.code).not.toBeNull();
       expect(refused.output).toBeNull();
       expect(t.models.calls()).toBe(calls);
+      // Nor does a probe learn of the kept answer: refused as the run is.
+      const probed = await t.run("describe", { post, probe: true });
+      expect(probed).toEqual({ output: null, code: refused.code });
     });
 
     it("leaves a field the site starts never sending out of the request, and asks the model again", async () => {

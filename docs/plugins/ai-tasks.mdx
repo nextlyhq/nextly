@@ -129,6 +129,8 @@ ai({
 
 Have the server answer with JSON in your task's `output` shape, and look at what it was sent to see what your task sends: the task's instructions in one message, and in another the run's input and the fields it reads, as JSON between `<site-content>` markers. `createTestNextly` from `@nextlyhq/plugin-sdk/testing` starts the site; see [Testing plugins](/docs/plugins/testing).
 
+The AI package is told each task's `bulk` mark and `costHint` with the rest of its declaration, so it can estimate a run's cost before it is sent. The site's AI status says of each task whether it may run in a bulk job (`bulk`), so a feature knows whether to offer one.
+
 ## When a site starts
 
 Each start reads the tasks of the plugins that start. A start is refused, naming the task and its plugin, when:
@@ -140,6 +142,7 @@ Each start reads the tasks of the plugins that start. A start is refused, naming
 - a task has no `output` shape;
 - a task's `role` is missing or isn't one of the five;
 - a task's `version` isn't a whole number of 1 or more, its `instructions` are empty, its `reads` isn't a list of field names, or its `resultGoesTo` isn't one of the three;
+- a task's `bulk` isn't `true` or `false`, or its `costHint` isn't two whole token counts of 0 or more (`inputTokens` and `outputTokens`);
 - a task's `input` or `output` shape can't be described as JSON Schema, such as a lazy part that builds a new schema each time or two parts sharing one `id`.
 
 A plugin that provides AI (`provides: ["ai"]`) can't have a `setup` function, and every start refuses one that does, with AI on or off: while AI is turned off that plugin stays quiet and none of its start-up or request code runs, `setup` included, so it declares its collections, permissions, services and schema in `contributes`.

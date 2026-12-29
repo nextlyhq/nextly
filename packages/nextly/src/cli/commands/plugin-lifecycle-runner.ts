@@ -44,6 +44,7 @@ import { SchemaOwnersRepository } from "../../domains/schema/ownership/schema-ow
 import { writeRegistryRows } from "../../domains/schema/schema-version";
 import { NextlyError } from "../../errors/nextly-error";
 import { getCoreVersion } from "../../plugins/core-version";
+import { lineOfLeftOut } from "../../plugins/part-states";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { SCHEMA_OWNERS_TABLE } from "../../schemas/schema-owners";
 import { busyTableNotices } from "../busy-table-options";
@@ -384,6 +385,10 @@ async function connect(
         .filter(filename => pluginOfLedgerRow(filename) === plugin.name)
         .map(filename => filename.slice(filename.lastIndexOf("/") + 1))
         .filter(moduleName => !shipped.has(moduleName));
+      plugin.unshippedUntil =
+        source === undefined
+          ? undefined
+          : lineOfLeftOut(source, plugin.unshippedModules);
     }
   };
 
