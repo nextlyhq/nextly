@@ -507,6 +507,9 @@ export class MySqlAdapter extends DrizzleAdapter {
    */
   private takesSavepoints = true;
 
+  /** Whether the server is MySQL itself, read at connect: none of the variants it recognises. */
+  private isMySql = false;
+
   /**
    * Creates a new MySQL adapter instance.
    *
@@ -623,6 +626,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         this.enforcesCheckConstraints = enforcesCheckConstraints;
         this.serverVersion = serverVersion;
         this.takesSavepoints = variant !== "tidb";
+        this.isMySql = variant === null;
         // Asked of the server rather than read from its version: the
         // variants name their exact collation differently, and one MariaDB
         // release gave MySQL's name to a collation that pads trailing spaces.
@@ -1093,6 +1097,8 @@ export class MySqlAdapter extends DrizzleAdapter {
       maxParamsPerQuery: 65535, // MySQL limit
       maxIdentifierLength: 64, // MySQL limit
       sharedRowLock: this.sharedRowLock, // Known once connected
+      sortsJsonInMemory:
+        this.serverVersion === undefined ? undefined : this.isMySql,
       functionalIndexes: this.functionalIndexes, // Known once connected
       enforcesCheckConstraints: this.enforcesCheckConstraints, // Known once connected
       serverVersion: this.serverVersion, // Known once connected
