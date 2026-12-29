@@ -306,6 +306,41 @@ describe.each(getConfiguredTestDialects())("reading content (%s)", dialect => {
       }
     });
 
+    it("gives drafts, once asked for, to a person who may read the collection and not change it", async () => {
+      const vis = await as("vi");
+      const person = new Nextly({ user: { id: "vi" }, overrideAccess: false });
+      await expect(
+        person.update({
+          collection: POSTS,
+          id: ids.draft,
+          data: { title: "Changed", _overwrite: true },
+        })
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      for (const [status, holds] of [
+        [undefined, ["Autumn", "Spring"]],
+        ["draft", ["Winter"]],
+        ["all", ["Autumn", "Spring", "Winter"]],
+      ] as const) {
+        const asked = status === undefined ? {} : { status };
+        const shown = await list(vis, { collection: POSTS, ...asked });
+        expect(titles(shown).sort(), status).toEqual(holds);
+        const got = await site.run(vis, "content.get", {
+          collection: POSTS,
+          id: ids.draft,
+          ...asked,
+        });
+        if (status === undefined) {
+          expect(refusalOf(got).site.code).toBe("NOT_FOUND");
+        } else {
+          expect(got).toMatchObject({
+            status: "done",
+            result: { title: "Winter", status: "draft" },
+          });
+        }
+      }
+    });
+
     it("lists no entry in the trash, whatever status is asked for, and answers its ID as one that doesn't exist", async () => {
       const vis = await as("vi");
       const id = await made(site, POSTS, {

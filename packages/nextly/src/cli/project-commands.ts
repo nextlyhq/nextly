@@ -5,7 +5,8 @@
  * The entry point loads this inside a project alone, for such a word (`projectWordsTyped`), once
  * the run's environment files are read. The configuration is loaded as every command loads it, so
  * a collection added, renamed or removed there has its commands, or none, on the next run; it
- * opens no database, and nothing is printed for a project that loads.
+ * opens no database, and prints nothing of its own for a project that loads. What the
+ * configuration or a plugin's setup prints goes where the run's own printing does.
  *
  * @module cli/project-commands
  * @experimental
@@ -24,18 +25,21 @@ import { wordsNameSite } from "./door-client/target";
 import { readFurtherEnvironment } from "./environment";
 import { reportCliError } from "./errors/report";
 import { projectOutsideRun } from "./project-folder";
+import { outputModeOf } from "./render/output-mode";
+import { printingAsRun } from "./render/run-rendered";
 
 /** Said after why the project's commands can't be made, before the word is refused as unknown. */
 const CORE_ALONE =
   "The commands of the project's collections and Singles are made from its configuration, so this run knows only core's.\n";
 
 /**
- * The views of the project in `folder`, loaded there: where `--cwd` names another folder than the
+ * The views of the project in `folder`, for a run of `words`, loaded there: where `--cwd` names another folder than the
  * run's own, in that folder and with what its environment files add, as project work is.
  */
 async function viewsIn(
   folder: string,
-  configPath: string | undefined
+  configPath: string | undefined,
+  words: readonly string[]
 ): Promise<readonly ContentView[]> {
   const startedIn = process.cwd();
   const elsewhere = projectOutsideRun(folder) !== undefined;
@@ -43,13 +47,18 @@ async function viewsIn(
     readFurtherEnvironment(folder);
     process.chdir(folder);
   }
+  // Read once the folder's environment files are, which may ask for JSON too. No command is found
+  // for the words yet, so the flag is looked for among them.
+  const mode = outputModeOf({ json: words.includes("--json") }, process.env);
   try {
-    const project = await loadProjectConfig(folder, configPath, {
-      builderDefinitions: "refuse",
+    return await printingAsRun(mode, async () => {
+      const project = await loadProjectConfig(folder, configPath, {
+        builderDefinitions: "refuse",
+      });
+      return project === undefined
+        ? []
+        : (await projectOperations(project)).views;
     });
-    return project === undefined
-      ? []
-      : (await projectOperations(project)).views;
   } finally {
     if (elsewhere) process.chdir(startedIn);
   }
@@ -78,7 +87,7 @@ export async function withProjectCommands(
     color?: boolean;
   }>();
   try {
-    const views = await viewsIn(resolve(globals.cwd), globals.config);
+    const views = await viewsIn(resolve(globals.cwd), globals.config, words);
     const named = views.some(({ command }) =>
       typed.every((word, at) => command[at] === word)
     );
