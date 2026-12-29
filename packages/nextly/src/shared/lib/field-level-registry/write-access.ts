@@ -70,8 +70,6 @@ async function applyWriteAccessRec(
   level: WriteLevel
 ): Promise<Record<string, unknown> | undefined> {
   const rows: Record<string, unknown> = {};
-  // The level as sent, before the recursion redacts its rows in place.
-  const asSent = level.told ? detachData(data) : undefined;
   for (const [name, entry] of Object.entries(fns)) {
     if (!entry.fields || !(name in data)) continue;
     const left = await applyNestedWriteAccess(
@@ -92,7 +90,7 @@ async function applyWriteAccessRec(
   const judged = (name: string) => name in data || removesStored(level, name);
   const denied = await refusedUntilSettled(fns, level, { sent, judged });
   for (const name of denied) {
-    if (asSent && name in asSent) await tellRefused(level, name, asSent[name]);
+    await tellRefused(level, name);
     delete data[name];
   }
   return denied.size > 0 || rowsChanged
@@ -115,6 +113,8 @@ interface WriteLevel {
 
 /** What a caller that asks which fields are refused is told, level by level. */
 interface RefusedWrites {
+  /** The level as sent, which the pass takes nothing out of. */
+  sent: Readonly<Record<string, unknown>>;
   /** A field refused, by its path from this level. */
   refused: (path: string) => void;
   /** What the writer is shown at this level. */
@@ -132,14 +132,12 @@ type ShownLevel = Readonly<Record<string, unknown>> | "none" | undefined;
  * written whole, so it names each field in it: one sent as its writer is shown it changes nothing,
  * nor does an empty one in a row the write adds.
  */
-async function tellRefused(
-  level: WriteLevel,
-  name: string,
-  value: unknown
-): Promise<void> {
-  if (!level.told) return;
+async function tellRefused(level: WriteLevel, name: string): Promise<void> {
+  const { told } = level;
+  if (!told || !(name in told.sent)) return;
   if (!level.fieldByField) {
-    const shown = await level.told.shown();
+    const value = told.sent[name];
+    const shown = await told.shown();
     const changesNothing =
       shown === "none"
         ? value === null || value === undefined
@@ -148,7 +146,7 @@ async function tellRefused(
           sentAsShown(value, shown[name]);
     if (changesNothing) return;
   }
-  level.told.refused(name);
+  told.refused(name);
 }
 
 /** Whether a value sent holds nothing but what is shown at its place, at every depth. */
@@ -168,22 +166,26 @@ function sentAsShown(sent: unknown, shown: unknown): boolean {
   return sameStoredValue(shown, sent, "json");
 }
 
-/** What is told of the row at `at` of the container `name`, by paths from the container's level. */
-function toldOfRow(
-  told: RefusedWrites,
-  name: string,
-  value: unknown,
-  at: number
-): RefusedWrites {
-  return {
-    refused: path => told.refused(`${name}.${path}`),
-    shown: async () => {
-      const shown = await told.shown();
-      if (shown === undefined || shown === "none") return shown;
-      if (!Object.hasOwn(shown, name)) return undefined;
-      return storedRowsFor(value, shown[name])[at] ?? "none";
-    },
+/**
+ * What is told of each row of the container `name` (`nestedRows`), by paths from the container's
+ * level. The rows are paired with those shown once for them all, where the first is asked for, and
+ * as they were sent: the rows being judged lose what is refused, an id among it.
+ */
+function toldOfRows(told: RefusedWrites, name: string): RefusedWrites[] {
+  const value = told.sent[name];
+  const pair = async (): Promise<(at: number) => ShownLevel> => {
+    const shown = await told.shown();
+    if (shown === undefined || shown === "none") return () => shown;
+    if (!Object.hasOwn(shown, name)) return () => undefined;
+    const rows = storedRowsFor(value, shown[name]);
+    return at => rows[at] ?? "none";
   };
+  let paired: ReturnType<typeof pair> | undefined;
+  return nestedRows(value).map((sent, at) => ({
+    sent,
+    refused: path => told.refused(`${name}.${path}`),
+    shown: async () => (await (paired ??= pair()))(at),
+  }));
 }
 
 /**
@@ -237,6 +239,7 @@ async function applyNestedWriteAccess(
 ): Promise<unknown> {
   const rows = nestedRows(value);
   const storedRows = storedRowsFor(value, level.stored?.[name]);
+  const told = level.told && toldOfRows(level.told, name);
   const left: (Record<string, unknown> | undefined)[] = [];
   for (const [at, row] of rows.entries()) {
     left.push(
@@ -245,7 +248,7 @@ async function applyNestedWriteAccess(
         ctx: level.ctx,
         stored: storedRows[at],
         fieldByField: false,
-        ...(level.told ? { told: toldOfRow(level.told, name, value, at) } : {}),
+        told: told?.[at],
       })
     );
   }
@@ -393,6 +396,7 @@ export async function fieldWritesRefused(
   const refused = new Set<string>();
   let read: Promise<ShownLevel> | undefined;
   await judgeFieldWrites(opts, {
+    sent: detachData(opts.data),
     refused: path => refused.add(path),
     shown: () => (read ??= shown().then(document => document ?? undefined)),
   });
@@ -444,7 +448,7 @@ async function judgeFieldWrites(
     asStored: asStoredFor(opts.kind, opts.id),
     stored: opts.entry,
     fieldByField: opts.entryWrittenWhole !== true,
-    ...(told ? { told } : {}),
+    told,
   });
 }
 
