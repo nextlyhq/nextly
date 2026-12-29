@@ -36,6 +36,8 @@ import {
   look,
   REDIRECT,
   refresh,
+  siteLetsConnect,
+  siteOpens,
   standing,
   tellAddresses,
   tokenRequest,
@@ -61,7 +63,7 @@ describe.each(getConfiguredTestDialects())(
      */
     function coreAnswers(
       install: SignInInstall,
-      call: "beginConsent" | "issue" | "rotate",
+      call: "issue" | "rotate",
       reason: string
     ): () => void {
       const refused = async () => ({ ok: false, reason });
@@ -375,20 +377,27 @@ describe.each(getConfiguredTestDialects())(
         expect(install.fetchDocument).not.toHaveBeenCalled();
       });
 
-      it.each([
-        ["person-not-allowed", 403, { code: "MCP_SIGN_IN_NOT_ALLOWED" }],
+      // The site's own settings, changed once sign-in has asked its part.
+      it.each<[string, (install: SignInInstall) => Promise<void>, object]>([
         [
-          "ai-access-off",
-          403,
+          "who may connect apps is changed",
+          install => siteLetsConnect(install, () => ({ who: "super-admins" })),
+          { code: "MCP_SIGN_IN_NOT_ALLOWED" },
+        ],
+        [
+          "AI access is turned off",
+          install => siteOpens(install, "drafts", "off"),
           { code: "MCP_SIGN_IN_CLOSED", data: { reason: "off" } },
         ],
       ])(
-        "core refuses meanwhile as %s, whose record goes too",
-        async (reason, status, error) => {
+        "core refuses once %s meanwhile, whose record goes too",
+        async (_what, change, error) => {
           const install = await bootSignIn(dialect);
-          coreAnswers(install, "beginConsent", reason);
-          const answer = await allow(install, await begin(install));
-          expect(answer.status).toBe(status);
+          const { credential } = await anotherPerson(install);
+          const waiting = await begin(install, {}, credential);
+          await change(install);
+          const answer = await allow(install, waiting, READ_POSTS, credential);
+          expect(answer.status).toBe(403);
           expect(answer.json.error).toMatchObject(error);
           expect(install.recorder.connections.size).toBe(0);
           expect(install.recorder.discarded).toHaveLength(1);

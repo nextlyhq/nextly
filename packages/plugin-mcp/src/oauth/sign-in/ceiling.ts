@@ -7,7 +7,7 @@
  * once each. All of them is said by naming each: core would read a ceiling
  * without names as everything, what is added later included, which nobody was
  * shown. It is fixed at consent, and carried unchanged from the grant step to
- * the connection's record.
+ * the connection's record and to core, which keeps it with the pass.
  *
  * @module oauth/sign-in/ceiling
  */

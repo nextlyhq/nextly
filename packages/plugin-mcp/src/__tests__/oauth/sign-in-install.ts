@@ -161,13 +161,18 @@ export const APP_DOCUMENT: {
   token_endpoint_auth_method: "none",
 };
 
-/** What a test may set about the install while it runs. */
+/**
+ * What a test may set about the install while it runs, as sign-in's own parts
+ * answer it. Core reads the site's stored settings besides, which
+ * {@link siteOpens} and {@link siteLetsConnect} change: here AI access starts at
+ * Drafts, and every role {@link anotherPerson} makes is let in.
+ */
 export interface Site {
-  /** The AI access setting, as core would answer it. */
+  /** The AI access setting, as sign-in is told it. */
   aiAccess: AiAccess;
   /**
-   * The people who may not connect an app, by id, as core would answer from
-   * the site's setting. Judged from the session of the request asking.
+   * The people who may not connect an app, by id, as sign-in is told it.
+   * Judged from the session of the request asking.
    */
   readonly mayNotConnect: Set<string>;
 }
@@ -228,7 +233,9 @@ export async function bootSignIn(
       fetchDocument,
       storageHosts: () => ["media.example.org"],
       doorTakesPasses: true,
-      passKeepsCeiling: true,
+      holdToCeiling: async () => {
+        throw new Error("no door here takes a pass");
+      },
       ...parts,
     }
   );
@@ -253,17 +260,67 @@ export async function bootSignIn(
     throw new Error("the plugin did not start with its passes");
   }
   const ownerId = await ownerOf(handle);
+  const handlers = createDynamicHandlers();
+  const owner = await sessionOf(ownerId, "owner@example.com");
+  await siteOpens({ handlers, owner }, "off", "drafts");
   return {
     handle,
     ctx: captured,
-    handlers: createDynamicHandlers(),
+    handlers,
     recorder,
     fetchDocument,
     site,
-    owner: await sessionOf(ownerId, "owner@example.com"),
+    owner,
     ownerId,
     passes,
   };
+}
+
+/** The site's settings on AI apps, by their address under the handler mount. */
+type SiteSetting = "ai-access" | "ai-access/who-may-connect";
+
+/** Ask for a setting, or change it, as the site's owner does in the admin. */
+async function setting(
+  install: Pick<SignInInstall, "handlers" | "owner">,
+  method: "GET" | "PATCH",
+  path: SiteSetting,
+  body?: unknown
+): Promise<Record<string, unknown>> {
+  const answer = await install.handlers[method](
+    new Request(`${ISSUER}/admin/api/${path}`, {
+      method,
+      headers: {
+        host: HOST,
+        "content-type": "application/json",
+        ...install.owner,
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    }),
+    { params: Promise.resolve({ params: path.split("/") }) }
+  );
+  const text = await answer.text();
+  expect(answer.status, text).toBe(200);
+  return JSON.parse(text) as Record<string, unknown>;
+}
+
+/** Change the site's AI access from one level to another, as core reads it. */
+export async function siteOpens(
+  install: Pick<SignInInstall, "handlers" | "owner">,
+  from: string,
+  to: string
+): Promise<void> {
+  await setting(install, "PATCH", "ai-access", { from, to });
+}
+
+/** Change who may connect AI apps, from whatever it is now. */
+export async function siteLetsConnect(
+  install: Pick<SignInInstall, "handlers" | "owner">,
+  choose: (roleIds: readonly string[]) => Record<string, unknown>
+): Promise<void> {
+  const path = "ai-access/who-may-connect";
+  const { choice, version } = await setting(install, "GET", path);
+  const { roleIds = [] } = choice as { roleIds?: readonly string[] };
+  await setting(install, "PATCH", path, { version, to: choose(roleIds) });
 }
 
 /** The Direct API members {@link anotherPerson} uses, typed as called. */
@@ -282,7 +339,8 @@ interface PeopleApi {
 
 /**
  * Another signed-in person, in a role of their own that holds the permissions
- * `holding` names: to read the posts, unless it says otherwise.
+ * `holding` names: to read the posts, unless it says otherwise. The site lets
+ * that role connect AI apps.
  */
 export async function anotherPerson(
   install: SignInInstall,
@@ -301,6 +359,10 @@ export async function anotherPerson(
       permissionIds,
     },
   });
+  await siteLetsConnect(install, roleIds => ({
+    who: "chosen",
+    roleIds: [...roleIds, role.item.id],
+  }));
   const created = await api.users.create({
     data: {
       email: `${who}@example.com`,

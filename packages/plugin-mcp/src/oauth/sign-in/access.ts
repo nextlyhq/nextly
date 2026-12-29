@@ -17,7 +17,12 @@
  *
  * @module oauth/sign-in/access
  */
-import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import type {
+  AiAppPassHold,
+  AiAppPassRefusal,
+  PluginContext,
+  PluginRouteContext,
+} from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
 import type { AccessLevel } from "./ceiling";
@@ -108,13 +113,16 @@ export async function mayConnect(
  * Core's refusals that end nothing: the site's AI access is off, or the
  * person may not connect apps at the moment. The connection stands and what
  * was presented is unspent, so the same code or token works once that changes.
+ * Keyed by core's own type, so one core adds has to be added here.
  */
-export const PASSING_REFUSAL = {
-  closed: "ai-access-off",
-  person: "person-not-allowed",
-} as const;
+const PASSING_REFUSALS: Readonly<Record<AiAppPassHold, true>> = {
+  "ai-access-off": true,
+  "person-not-allowed": true,
+};
 
 /** Whether core refused only for now, so the app is told to try again. */
-export function isPassingRefusal(reason: string): boolean {
-  return Object.values<string>(PASSING_REFUSAL).includes(reason);
+export function isPassingRefusal(
+  reason: AiAppPassRefusal
+): reason is AiAppPassHold {
+  return Object.hasOwn(PASSING_REFUSALS, reason);
 }

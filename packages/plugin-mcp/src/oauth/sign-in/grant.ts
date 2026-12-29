@@ -32,7 +32,7 @@ import { z } from "zod";
 import { knownClient, noteConnected } from "../registry";
 import { jsonBody } from "../route-help";
 
-import { PASSING_REFUSAL } from "./access";
+import { isPassingRefusal } from "./access";
 import type { SignInAddress } from "./address";
 import { returnToApp } from "./answers";
 import type { AuthorizeRequest } from "./authorize-request";
@@ -199,6 +199,7 @@ async function connect(
       redirectUri: allowed.asked.redirectUri,
       codeChallenge: allowed.codeChallenge,
       scope: scopeOfLevel(ceiling.level),
+      ceiling,
     });
     if (!consent.ok) throw await refusedConsent(ctx, serving, consent.reason);
     await replaceEarlier(ctx, serving, app.clientId, connectionId);
@@ -273,9 +274,8 @@ async function refusedConsent(
   serving: SignInServing,
   refusal: AiAppPassRefusal
 ): Promise<NextlyError> {
-  const reason: string = refusal;
-  if (reason === PASSING_REFUSAL.person) return personMayNot();
-  if (reason === PASSING_REFUSAL.closed) {
+  if (isPassingRefusal(refusal)) {
+    if (refusal === "person-not-allowed") return personMayNot();
     // Paused is told apart from off by the setting itself.
     await openState(ctx, serving);
     return signInError("MCP_SIGN_IN_CLOSED", "closed-meanwhile", {
@@ -284,7 +284,7 @@ async function refusedConsent(
   }
   const logContext = { reason: "mcp-sign-in-pass-refused", refusal };
   // The person's session ended between this route's check and core's own.
-  return reason === "account"
+  return refusal === "account"
     ? NextlyError.authRequired({ logContext })
     : NextlyError.internal({ logContext });
 }

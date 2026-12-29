@@ -13,7 +13,11 @@
  *
  * @module oauth/sign-in/parts
  */
-import type { PluginContext, PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import type {
+  CheckedAiAppPass,
+  PluginContext,
+  PluginRouteContext,
+} from "@nextlyhq/plugin-sdk";
 
 import { connectionRecorder } from "../../connections/recorder";
 import type { ClientDocumentFetcher } from "../document-fetch";
@@ -116,6 +120,19 @@ export interface ConnectionRecorder {
   ): Promise<readonly string[]>;
 }
 
+/**
+ * Serves one call an app makes at the door, as the person its pass acts for,
+ * and able to do no more than the pass's ceiling: only in the collections it
+ * names, and no change where it allows reading alone. `serve` is given the
+ * caller to work as, and there is no other way for a call under a pass to
+ * reach the site.
+ */
+export type CeilingHolder = <T>(
+  ctx: PluginRouteContext,
+  pass: CheckedAiAppPass,
+  serve: (held: PluginRouteContext) => Promise<T>
+) => Promise<T>;
+
 /** Everything sign-in is served with. */
 export interface SignInParts {
   readonly recorder: ConnectionRecorder;
@@ -134,8 +151,8 @@ export interface SignInParts {
   readonly storageHosts: (ctx: PluginContext) => readonly string[];
   /** The MCP endpoint accepts the tokens sign-in issues. */
   readonly doorTakesPasses: true;
-  /** Core keeps the ceiling with a pass, and holds every call to it. */
-  readonly passKeepsCeiling: true;
+  /** Holds every call under a pass to what its person allowed. */
+  readonly holdToCeiling: CeilingHolder;
 }
 
 /** Every part's name; keyed so a new part must be added here. */
@@ -147,7 +164,7 @@ const PART_NAMES: Readonly<Record<keyof SignInParts, true>> = {
   fetchDocument: true,
   storageHosts: true,
   doorTakesPasses: true,
-  passKeepsCeiling: true,
+  holdToCeiling: true,
 };
 
 /** The parts this version of the plugin brings. */
