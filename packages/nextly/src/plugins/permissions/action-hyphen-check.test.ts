@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { editorial } from "../../domains/workflows/__tests__/helpers/step-workflows";
 import type { Logger } from "../../shared/types";
 import type { PluginDefinition } from "../plugin-context";
 import { parsePermissionSlug } from "../routes/permission-slug";
@@ -62,6 +63,31 @@ describe("a declared permission whose action has a hyphen", () => {
     expect(hyphenatedActionLines(all)).toEqual(hyphenatedActionLines(misread));
   });
 
+  it("is not told where a workflow of the site names the action, listed or attached, whose step asks for it by its action", () => {
+    const both = collected([
+      { action: "sign-off", resource: "orders" },
+      { action: "hand-over", resource: "orders" },
+    ]);
+    // The workflow's clear step names `sign-off`.
+    for (const site of [
+      { workflows: [editorial] },
+      { collections: [{}, { workflow: editorial }] },
+      { singles: [{ workflow: editorial }] },
+    ]) {
+      const lines = hyphenatedActionLines(both, site);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('"hand-over-orders"');
+    }
+    // A workflow without steps, or with a step not whole, is another check's to refuse.
+    for (const broken of [{}, { steps: [{ name: "send" }] }]) {
+      expect(
+        hyphenatedActionLines(both, {
+          workflows: [broken as unknown as typeof editorial],
+        })
+      ).toHaveLength(2);
+    }
+  });
+
   it("is one warning each, and none where there is none", () => {
     const said: string[] = [];
     const logger = {
@@ -69,6 +95,7 @@ describe("a declared permission whose action has a hyphen", () => {
     } as unknown as Logger;
     warnHyphenatedActions(
       collected([{ action: "export", resource: "order-lines" }]),
+      {},
       logger
     );
     expect(said).toEqual([]);
@@ -77,6 +104,7 @@ describe("a declared permission whose action has a hyphen", () => {
         { action: "sign-off", resource: "orders" },
         { action: "hand-over", resource: "orders" },
       ]),
+      {},
       logger
     );
     expect(said).toHaveLength(2);

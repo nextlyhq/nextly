@@ -430,6 +430,7 @@ export function logRegisteredPlugins(
       transformedConfig,
       transformedConfig.plugins ?? []
     ),
+    transformedConfig,
     logger
   );
   if (!transformedConfig.plugins || transformedConfig.plugins.length === 0) {
