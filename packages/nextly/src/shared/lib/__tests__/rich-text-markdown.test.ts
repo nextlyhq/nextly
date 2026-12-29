@@ -15,6 +15,7 @@ import {
   writeRichTextMarkdown,
 } from "../rich-text-markdown";
 
+import { deepFrozen } from "./deep-frozen";
 import { EVERY_NODE } from "./rich-text-html.fixture";
 
 type Node = Record<string, unknown>;
@@ -97,9 +98,9 @@ function check(rows: Row[]): void {
   });
 
   // Nothing is lost between the two directions: what is read back is written
-  // as the same Markdown.
+  // as the same Markdown. The stored document is only read, never written to.
   it.each(rows)("%s, and back", async (_name, children) => {
-    const written = writeRichTextMarkdown(document(...children));
+    const written = writeRichTextMarkdown(deepFrozen(document(...children)));
     expect(written).not.toBeNull();
     if (!written) return;
     const { markdown, placeholders } = written;

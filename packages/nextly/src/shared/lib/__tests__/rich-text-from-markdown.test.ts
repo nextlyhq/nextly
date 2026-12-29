@@ -12,7 +12,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   type MarkdownReading,
-  readRichTextMarkdown,
+  type ReadMarkdownOptions,
+  readRichTextMarkdown as readMarkdown,
 } from "../rich-text-from-markdown";
 import {
   createMarkdownBudget,
@@ -21,7 +22,58 @@ import {
 import { convertRichTextToHtml } from "../rich-text-html";
 import { writeRichTextMarkdown } from "../rich-text-markdown";
 
+import { deepFrozen } from "./deep-frozen";
+
 type Json = Record<string, unknown>;
+
+/**
+ * Stored content that only a placeholder can stand for: an image without an
+ * address that may be written, and a text whose words are none.
+ */
+const KEPT = deepFrozen({
+  root: {
+    type: "root",
+    children: [
+      {
+        type: "paragraph",
+        children: [
+          { type: "image", src: "data:a", altText: "b" },
+          { type: "linebreak" },
+          { type: "text", text: { b: 1 }, format: 0 },
+        ],
+      },
+    ],
+  },
+});
+const { placeholders: KEPT_PLACEHOLDERS = [] } =
+  writeRichTextMarkdown(KEPT) ?? {};
+const [keptImage = "", keptText = ""] = KEPT_PLACEHOLDERS.map(({ tag }) => tag);
+
+/** Up to this length every text of this file is also read beside stored nodes. */
+const READ_AGAIN = 2_000;
+
+/**
+ * Reads `markdown`, and once more with each stored node before it, after it
+ * and between two of it. They are frozen, so a reader that writes to one fails
+ * the row whatever the row is about.
+ */
+async function readRichTextMarkdown(
+  markdown: string,
+  options?: ReadMarkdownOptions
+): Promise<MarkdownReading> {
+  if (options === undefined && markdown.length <= READ_AGAIN) {
+    for (const tag of [keptImage, keptText]) {
+      for (const beside of [
+        `${tag}${markdown}`,
+        `${markdown}${tag}`,
+        `${markdown}${tag}${markdown}`,
+      ]) {
+        await readMarkdown(beside, { placeholders: KEPT_PLACEHOLDERS });
+      }
+    }
+  }
+  return readMarkdown(markdown, options);
+}
 
 const lines = (...all: string[]): string => all.join("\n");
 
@@ -503,7 +555,7 @@ describe("placeholders", () => {
     tone: "b",
     children: [paragraph([text("c")])],
   };
-  const stored = {
+  const stored = deepFrozen({
     root: {
       type: "root",
       children: [
@@ -513,7 +565,7 @@ describe("placeholders", () => {
         { ...video, videoId: "3" },
       ],
     },
-  };
+  });
   const written = writeRichTextMarkdown(stored);
   const placeholders = written?.placeholders ?? [];
   const [first, second, third, fourth] = placeholders.map(({ tag }) => tag);
@@ -606,6 +658,58 @@ describe("placeholders", () => {
     const reading = await read(...all);
     expect(problemsOf(reading)).toEqual(problems);
     if (!reading.ok) expect(reading.problems[0]?.message).toContain(words);
+  });
+
+  const [image, words] =
+    KEPT.root.children[0]?.children.filter(
+      ({ type }) => type !== "linebreak"
+    ) ?? [];
+  const besideKept = (markdown: string) =>
+    readMarkdown(markdown, { placeholders: KEPT_PLACEHOLDERS });
+
+  it.each([
+    ["alone", keptImage, "<figcaption>changed</figcaption>"],
+    ["in bold", `**${keptImage}`, "<figcaption>changed</figcaption>**"],
+    ["in a cell", `|${keptImage}`, "<figcaption>changed</figcaption>|\n|-|"],
+    ["before an unclosed caption", keptImage, "<figcaption>changed"],
+  ])("keep an image's caption as it is, %s", async (_name, before, after) => {
+    const reading = await besideKept(`a\n\n${before}${after}`);
+    expect(problemsOf(reading)[0]).toBe("3 placeholder");
+    if (reading.ok) return;
+    expect(reading.problems[0]?.message).toBe(
+      "The image before this <figcaption> is kept as it is, and its caption can't be changed here. Take the <figcaption> out."
+    );
+  });
+
+  it("take a caption again where the image is written", async () => {
+    const reading = await besideKept(
+      `${keptImage}![b](/c)<figcaption>d</figcaption>`
+    );
+    expect(reading.ok && reading.value.root.children[0]?.children).toEqual([
+      image,
+      { type: "image", version: 1, src: "/c", altText: "b", caption: "d" },
+    ]);
+  });
+
+  it.each([
+    ["after a text", `a${keptText}`, [text("a"), words]],
+    ["before a text", `${keptText}a`, [words, text("a")]],
+    ["between two", `a${keptText}b`, [text("a"), words, text("b")]],
+    // Only its own format counts, so in bold it is alike the text before it.
+    [
+      "in another format",
+      `a **${keptText}** b`,
+      [text("a "), words, text(" b")],
+    ],
+    ["in a link", `[a${keptText}b](/c)`, undefined],
+  ])("are joined with no text, %s", async (_name, markdown, nodes) => {
+    const reading = await besideKept(markdown);
+    if (!reading.ok) throw new Error(JSON.stringify(reading.problems));
+    const [only] = reading.value.root.children;
+    const children = nodes ? only?.children : only?.children?.[0]?.children;
+    expect(children).toEqual(nodes ?? [text("a"), words, text("b")]);
+    // The stored node itself, which a change of the document knows it by.
+    expect(children).toContain(words);
   });
 
   it("are refused without the document they stand for", async () => {

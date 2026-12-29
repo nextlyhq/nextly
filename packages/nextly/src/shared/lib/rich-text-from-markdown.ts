@@ -71,6 +71,11 @@ interface Reading {
   readonly markdown: string;
   readonly problems: MarkdownProblem[];
   readonly placeholders: ReadonlyMap<number, StoredPlaceholder>;
+  /**
+   * The nodes the placeholders stand for. The document holds the stored nodes
+   * themselves, so none of them is written to or joined with another.
+   */
+  readonly kept: ReadonlySet<unknown>;
   /** The placeholders the text has put somewhere, and where. */
   readonly placed: Map<number, number>;
   /** Addresses defined apart from the links that use them. */
@@ -150,11 +155,11 @@ function readInline(
         else if (open.at(-1)?.name === tag[2]) open.pop();
         else refuse(reading, node, "tag", `${node.value} closes nothing here.`);
       } else if (node.value === "<figcaption>") {
-        i = readCaption(nodes, i, out.at(-1), reading);
+        i = readCaption(nodes, i, out, reading);
       } else out.push(...readTag(node, reading, line));
       continue;
     }
-    append(out, readPhrasing(node, reading, bits, line));
+    append(out, readPhrasing(node, reading, bits, line), reading);
   }
   for (const { name, node } of open) {
     refuse(
@@ -168,15 +173,24 @@ function readInline(
 }
 
 /** Adds nodes, joining a text to the one before it in the same format. */
-function append(out: RichTextNode[], nodes: readonly RichTextNode[]): void {
+function append(
+  out: RichTextNode[],
+  nodes: readonly RichTextNode[],
+  { kept }: Reading
+): void {
   for (const node of nodes) {
     const last = out.at(-1);
     if (
       node.type === "text" &&
       last?.type === "text" &&
-      last.format === node.format
+      last.format === node.format &&
+      !kept.has(node) &&
+      !kept.has(last)
     ) {
-      last.text = (last.text ?? "") + (node.text ?? "");
+      out[out.length - 1] = {
+        ...last,
+        text: (last.text ?? "") + (node.text ?? ""),
+      };
     } else out.push(node);
   }
 }
@@ -309,16 +323,17 @@ function readReference(
 }
 
 /**
- * Reads the caption that starts at `start` into the image before it, and
- * answers where it ends.
+ * Gives the image that `out` ends with the caption that starts at `start`,
+ * and answers where the caption ends.
  */
 function readCaption(
   nodes: readonly PhrasingContent[],
   start: number,
-  image: RichTextNode | undefined,
+  out: RichTextNode[],
   reading: Reading
 ): number {
   const tag = nodes[start];
+  const image = out.at(-1);
   let end = start + 1;
   let caption = "";
   let next = nodes[end];
@@ -328,14 +343,21 @@ function readCaption(
     next = nodes[end];
   }
   const isClosed = next?.type === "html" && next.value === "</figcaption>";
-  if (tag && (!isClosed || image?.type !== "image" || image.caption)) {
+  if (tag && image?.type === "image" && reading.kept.has(image)) {
+    refuse(
+      reading,
+      tag,
+      "placeholder",
+      "The image before this <figcaption> is kept as it is, and its caption can't be changed here. Take the <figcaption> out."
+    );
+  } else if (tag && (!isClosed || image?.type !== "image" || image.caption)) {
     refuse(
       reading,
       tag,
       "tag",
       "A <figcaption> goes straight after its image, holds plain text, and ends with </figcaption>."
     );
-  } else if (image) image.caption = caption;
+  } else if (image) out[out.length - 1] = { ...image, caption };
   return isClosed ? end : end - 1;
 }
 
@@ -848,6 +870,7 @@ export async function readRichTextMarkdown(
     markdown,
     problems: [],
     placeholders: new Map(stored.map(block => [block.number, block])),
+    kept: new Set(stored.map(({ node }) => node)),
     placed: new Map(),
     definitions,
     usedDefinitions: new Set(),
