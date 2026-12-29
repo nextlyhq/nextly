@@ -875,9 +875,18 @@ function operationRunSentence(item: ActivityLogItem): Sentence {
  * A change of an AI setting, with the two levels or choices the row keeps:
  * "changed AI access from Off to Drafts", "changed who may connect AI apps
  * from Built-in roles to Chosen roles". One this admin does not know is left
- * out rather than shown as its id.
+ * out rather than shown as its id. And connections someone ended: "revoked 3
+ * connected apps and devices".
  */
 function aiAccessSentence(item: ActivityLogItem): Sentence | undefined {
+  if (textFact(item.facts, "setting") === "connected-apps-and-devices") {
+    const ended = countFact(item.facts, "ended") ?? 0;
+    return phrase(
+      ended > 1
+        ? `revoked ${counted(ended, "connected app or device", "connected apps and devices")}`
+        : "revoked a connected app or device"
+    );
+  }
   // Core's own names (`nextly/ai-contract`), never a copy.
   const connectors = textFact(item.facts, "setting") === "who-may-connect";
   const labels: Readonly<Record<string, string>> = connectors
