@@ -1552,6 +1552,33 @@ describe("@nextly/adapter-mysql", () => {
       }
     );
 
+    it.each([
+      ["8.0.33", true],
+      ["8.4.5", true],
+      ["8.0.32-PlanetScale-Vitess-v18.0.0", false],
+      ["11.4.13-MariaDB-ubu2404", false],
+      ["8.0.11-TiDB-v8.5.1", false],
+    ])(
+      "reports whether %s sorts JSON in memory once connected",
+      async (version, sorts) => {
+        mockConnection.query.mockImplementation((sql: string) =>
+          Promise.resolve(
+            sql.toLowerCase().includes("version()")
+              ? [[{ version }], []]
+              : [[], []]
+          )
+        );
+        const adapter = createMySqlAdapter({
+          url: "mysql://localhost:3306/test",
+        });
+        expect(adapter.getCapabilities().sortsJsonInMemory).toBeUndefined();
+
+        await adapter.connect();
+
+        expect(adapter.getCapabilities().sortsJsonInMemory).toBe(sorts);
+      }
+    );
+
     // The collation is the one the server answered for, asked at connect:
     // unknown before it, and never a reason the connect fails.
     it("reports the collation the server compares text exactly by once connected", async () => {
