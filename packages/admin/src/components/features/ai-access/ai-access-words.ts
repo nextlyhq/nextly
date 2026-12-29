@@ -13,7 +13,7 @@ export const AI_ACCESS_LEVEL_LINES: Readonly<Record<AIAccessLevel, string>> = {
     "Agents can read content, media and settings. They change nothing.",
   drafts:
     "Agents can also create and edit drafts and upload media. Nothing goes live.",
-  full: "Agents can do what their person can. Publishing, changes to people, roles and keys, and sending data out or changing security settings wait for that person's approval.",
+  full: "Agents can do what their person can. Publishing, changes to people, roles and keys, and sending data out or changing security settings wait for that person's approval. Deleting for good is refused on a live site.",
 };
 
 const nameOf = (level: AIAccessLevel): string => AI_ACCESS_LEVEL_LABELS[level];
@@ -25,7 +25,8 @@ export const AI_ACCESS_WORDS = {
   introLog: "Activity log",
   section: "Access",
   label: "What agents may do",
-  scope: "For every coding agent, AI app and agent's API key.",
+  scope:
+    "For coding agents and AI apps. An agent's API key is shut out at Off; at every other level it keeps its own permissions.",
   told: "Each change is logged and emailed to every owner.",
   foot: "Agents never do more than the person they work for. AI apps get at most Drafts for now.",
   keys: "Use the arrow keys to move between the levels and Space to choose one.",
@@ -43,7 +44,7 @@ export const AI_ACCESS_WORDS = {
     `Your change could not be confirmed. AI access is now ${nameOf(now)}.`,
   fullTitle: "Set AI access to Full?",
   fullBody:
-    "Agents can then do what their person can, such as deleting into the trash and changing up to 25 entries at once. Publishing, changes to people, roles and keys, and sending data out or changing security settings still wait for that person's approval. Every owner gets an email.",
+    "Agents can then do what their person can, such as deleting into the trash and changing up to 25 entries at once. Publishing, changes to people, roles and keys, and sending data out or changing security settings still wait for that person's approval. Deleting for good is refused on a live site. Every owner gets an email.",
   fullConfirm: "Set to Full",
   cancel: "Cancel",
 } as const;
