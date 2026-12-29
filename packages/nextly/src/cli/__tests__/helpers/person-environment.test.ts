@@ -24,9 +24,20 @@ describe("asPerson", () => {
         PAGER: "head -n 10000 | cat",
       },
     ],
+    [
+      "two pairs",
+      {
+        CURSOR_TRACE_ID: "3f0c",
+        PAGER: "head -n 10000 | cat",
+        REPL_ID: "3f0c",
+        REPLIT_MODE: "assistant",
+      },
+    ],
   ])("leaves no marker where the environment holds %s", (_which, marks) => {
     const person = asPerson({ ...OWN, ...marks });
-    expect(detectAgent(person)).toEqual({ run_by: "person" });
+    expect(detectAgent(person, { fileExists: () => false })).toEqual({
+      run_by: "person",
+    });
     expect(person).toMatchObject(OWN);
   });
 });
