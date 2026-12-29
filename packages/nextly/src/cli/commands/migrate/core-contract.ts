@@ -13,6 +13,7 @@ import type { MigrationOrphanScope } from "../../../domains/schema/migrate/permi
 import type { PluginEntitySources } from "../../../domains/schema/migrate/plugin/plugin-collection-sources";
 import type { PluginMigrationSet } from "../../../domains/schema/migrate/plugin/run-plugin-migrations";
 import type { reconcileMigrationMetadata } from "../../../domains/schema/migrate/reconcile-metadata";
+import type { RowBehindSource } from "../../../domains/schema/migrate/registry-writer";
 import type { StopPointHook } from "../../../domains/schema/migrate/stop-points";
 import type { EntitySettingsRecord } from "../../../domains/schema/migrate-create/entity-settings";
 import type { withMigrateLock } from "../../../domains/schema/pipeline/locks";
@@ -342,6 +343,8 @@ export interface MigrateCoreResult {
     fieldGroupsRegistered: number;
     rowsNotWritten: string[];
     rowsRemoved: string[];
+    /** Rows no migration of this run changed, set back to the newest applied one. */
+    rowsSetBack?: RowBehindSource[];
     leftoversRemoved: string[];
     /** The dropped entities whose leftovers this run could not remove, owed to the next run. */
     leftoversLeft?: string[];

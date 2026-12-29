@@ -21,18 +21,6 @@ import { addressableFields } from "../../shared/addressable-fields";
 
 const TEXT_LIKE_FIELDS = new Set(["text", "string", "textarea", "email"]);
 
-/** Whether this character would make the `<` before it open a tag. */
-function opensTag(character: string | undefined): boolean {
-  if (character === undefined) return false;
-  return (
-    character === "/" ||
-    character === "!" ||
-    character === "?" ||
-    (character >= "a" && character <= "z") ||
-    (character >= "A" && character <= "Z")
-  );
-}
-
 /**
  * Remove HTML tags from a string, collapse whitespace, and trim.
  *
@@ -63,8 +51,23 @@ function opensTag(character: string | undefined): boolean {
  * stripHtmlTags('hello <br/> world')           // 'hello world'
  * stripHtmlTags('price < 100')                 // 'price < 100'
  * stripHtmlTags('&lt;script&gt;')              // '&lt;script&gt;' (already encoded)
+ *
+ * Self-contained: it reads nothing outside itself. The forms plugin's page
+ * script carries this function as written, so a page reads a visitor's text
+ * exactly as the server keeps it before judging a condition on it.
  */
 export function stripHtmlTags(input: string): string {
+  /** Whether this character would make the `<` before it open a tag. */
+  function opensTag(character: string | undefined): boolean {
+    if (character === undefined) return false;
+    return (
+      character === "/" ||
+      character === "!" ||
+      character === "?" ||
+      (character >= "a" && character <= "z") ||
+      (character >= "A" && character <= "Z")
+    );
+  }
   const kept: string[] = [];
   for (let at = 0; at < input.length; at += 1) {
     const character = input[at];

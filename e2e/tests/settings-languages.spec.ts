@@ -4,6 +4,8 @@
  *
  * - every declared language, in the configuration's order, with its code,
  *   writing direction and fallback, and English marked as the default;
+ * - how much content each has, and nothing for translation settings, none
+ *   existing yet;
  * - the page says where the languages are set, and offers no add, edit,
  *   reorder or remove;
  * - reached from the Settings navigation;
@@ -51,6 +53,27 @@ test("lists the declared languages read-only, saying where they are set", async 
   await expect(rows.nth(1)).toContainText("English");
   await expect(rows.nth(2)).toContainText("Arabic");
   await expect(rows.nth(2)).toContainText("Right to left");
+
+  // How much content each language has, counted on a locked list too: the
+  // default its documents, the others how many of those they are translated in.
+  await expect(rows.nth(0)).toContainText(/Content\s*\d+ documents?/);
+  const documents = Number(
+    /(\d+) documents?/.exec((await rows.nth(0).textContent()) ?? "")?.[1]
+  );
+  for (const other of [rows.nth(1), rows.nth(2)]) {
+    await expect(other).toContainText(/\d+ of \d+ translated/);
+    // Out of the same documents the default counts, for a reader who may read
+    // everything.
+    expect(
+      Number(
+        /\d+ of (\d+) translated/.exec((await other.textContent()) ?? "")?.[1]
+      )
+    ).toBe(documents);
+  }
+  // No translation setting exists yet, so nothing is drawn for one.
+  await expect(
+    page.getByRole("region", { name: "Translation settings" })
+  ).toHaveCount(0);
 
   await expect(
     page.getByText(/These languages are set in this site's configuration/)

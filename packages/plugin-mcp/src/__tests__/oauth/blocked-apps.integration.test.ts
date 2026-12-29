@@ -229,7 +229,7 @@ describe.each(getConfiguredTestDialects())("a blocked app (%s)", dialect => {
     // Its details would be fetched again, were it not blocked.
     const table = install.ctx.db.table(apps);
     await install.ctx.db
-      .update(apps, { metadataExpiresAt: new Date(0) })
+      .update(apps, { metadataExpiresAt: new Date(Date.now() - 60 * 60_000) })
       .where(eq(table.clientKey, clientKeyOf(CLIENT_ID)));
 
     const shown = await look(install, waiting);

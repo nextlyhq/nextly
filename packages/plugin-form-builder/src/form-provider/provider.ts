@@ -30,7 +30,11 @@ import type {
 } from "@nextlyhq/plugin-sdk/blocks";
 import { formAvailability, trustedClientIp, type PluginContext } from "nextly";
 
-import { cutPrefillValue, hiddenPrefillOf } from "../config/hidden-prefill";
+import {
+  cutPrefillValue,
+  hiddenPrefillOf,
+  storedHiddenValue,
+} from "../config/hidden-prefill";
 import { publicBotCheck } from "../handlers/bot-check";
 import { publicOneResponse } from "../handlers/one-response";
 import { submitForm } from "../handlers/submit-form";
@@ -54,7 +58,7 @@ import {
   normalizeFormSettings,
 } from "../utils/form-settings";
 import { transformFormData } from "../utils/generate-schema";
-import { foldOtherAnswer } from "../utils/other-choice";
+import { postedPicks } from "../utils/other-choice";
 import { visitorWordsCacheTags } from "../utils/saved-visitor-words";
 import { tooLargeMessage } from "../utils/upload-rules";
 import {
@@ -64,7 +68,8 @@ import {
 } from "../utils/visitor-words";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
-import { describeField } from "./describe-fields";
+import { answerTypesOf, describeField } from "./describe-fields";
+import { postedAnswer, postedShapeOf } from "./posted-answer";
 
 /** The provider's id, stored in every Form block that picks one of its forms. */
 export const FORMS_PROVIDER_ID = "forms";
@@ -300,6 +305,31 @@ function uploadAddressOf(
 }
 
 /**
+ * A conditional field's description with the kind of answer it and each
+ * field its condition reads give (`answerTypesOf`), for the plugin's script,
+ * which reads them from the page as the server reads a post of them, and
+ * the field's name: a control's own can go (a file input posts nothing, and
+ * is named nothing, while the uploads' part lists its files).
+ */
+function withAnswerTypes(
+  described: FormFieldDescription,
+  field: AnyFormField,
+  stored: readonly AnyFormField[],
+  describedOf: (field: AnyFormField) => FormFieldDescription | undefined
+): FormFieldDescription {
+  const types = answerTypesOf(field, stored, describedOf);
+  if (types === undefined) return described;
+  return {
+    ...described,
+    provider: {
+      ...described.provider,
+      "forms-answer-types": JSON.stringify(types),
+      "forms-name": field.name,
+    },
+  };
+}
+
+/**
  * The described fields, with the hidden answers the plugin's own script
  * fills (the bot check's token, and the browser's for one response per
  * browser) and the address each file field's files upload to as they are
@@ -315,9 +345,12 @@ function describedFields(
     ? (row.fields as AnyFormField[])
     : [];
   const upload = uploadAddressOf(parts, row);
+  const describedOf = (field: AnyFormField) =>
+    describeField(field, parts.config.uploads, words);
   const fields = stored.flatMap(field => {
-    const described = describeField(field, parts.config.uploads, words);
-    if (described === undefined) return [];
+    const own = describedOf(field);
+    if (own === undefined) return [];
+    const described = withAnswerTypes(own, field, stored, describedOf);
     // Read by the script alone, which fills the field from the page.
     const prefill = hiddenPrefillOf(field);
     if (prefill !== undefined) {
@@ -376,6 +409,10 @@ function describedFields(
       field.shuffle === true ||
       field.provider?.["forms-picks-message"] !== undefined
   );
+  // Conditional fields it shows, hides and requires as the visitor answers.
+  const conditions = fields.some(
+    field => field.provider?.["forms-condition"] !== undefined
+  );
   const oneResponse = publicOneResponse(normalizeFormSettings(row.settings));
   if (oneResponse !== undefined) {
     fields.push({
@@ -389,7 +426,12 @@ function describedFields(
   if (check === undefined || check === null) {
     return {
       fields,
-      script: oneResponse !== undefined || uploads || choices || prefills,
+      script:
+        oneResponse !== undefined ||
+        uploads ||
+        choices ||
+        prefills ||
+        conditions,
     };
   }
   // The answer the bot check's widget fills in, posted with the form. The
@@ -478,12 +520,8 @@ function storedHiddenOf(row: FormRow | undefined): StoredHidden {
   for (const field of stored as Record<string, unknown>[]) {
     if (field?.type !== "hidden" || typeof field.name !== "string") continue;
     (hiddenPrefillOf(field) === undefined ? fixed : filled).add(field.name);
-    if (
-      typeof field.defaultValue === "string" ||
-      typeof field.defaultValue === "number"
-    ) {
-      values.set(field.name, String(field.defaultValue));
-    }
+    const value = storedHiddenValue(field);
+    if (value !== undefined) values.set(field.name, value);
   }
   return { values, fixed, filled };
 }
@@ -497,10 +535,13 @@ function postedValues(
   field: FormFieldDescription,
   answers: FormPost["answers"]
 ): readonly string[] {
-  const sent = (answers.get(field.name) ?? []).filter(value => value !== "");
-  return field.other === undefined
-    ? sent
-    : foldOtherAnswer(sent, answers.get(field.other.textName)?.at(-1));
+  return postedPicks(
+    answers.get(field.name) ?? [],
+    field.other === undefined
+      ? undefined
+      : answers.get(field.other.textName)?.at(-1),
+    field.other?.value
+  );
 }
 
 /** A post's answers as the plugin's JSON address takes a submission's `data`. */
@@ -520,22 +561,8 @@ function submittedData(
       data[field.name] = cutPrefillValue(values[values.length - 1] ?? "");
       continue;
     }
-    if (field.kind === "checkbox" && field.options === undefined) {
-      // A ticked box, as the plugin reads one.
-      data[field.name] = "on";
-    } else if (
-      field.kind === "checkbox" ||
-      (field.kind === "file" && field.maxFiles !== undefined)
-    ) {
-      // Every one sent: a file field taking several takes the ids of every
-      // file the page's script uploaded as they were picked, as the JSON
-      // address takes them; one taking a single file, its last.
-      data[field.name] = values;
-    } else {
-      // The last one sent: a widget filling the answer writes after the page's
-      // own empty input.
-      data[field.name] = values[values.length - 1];
-    }
+    // A ticked box, every value sent, or the last one, by the field.
+    data[field.name] = postedAnswer(postedShapeOf(field), values);
   }
   return data;
 }
@@ -727,7 +754,7 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
             script: {
               module: `${API_MOUNT}/plugins/${PLUGIN_NAME}${BOT_CHECK_SCRIPT_PATH}`,
               reason:
-                "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
+                "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, fills hidden fields from the page, and shows, hides and requires its conditional fields as they are answered.",
             },
           }
         : {}),

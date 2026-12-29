@@ -1,10 +1,14 @@
 /**
- * The queue's list as a translator works through it: every document's fields
+ * The queue's list as a translator works through it: every document's texts
  * flattened into one sequence, the item after the one being saved, and the list
  * once a save has taken its item out.
  *
+ * A text is what the server's counts count: a top-level field's text, or one
+ * inside a group, a repeater row or a component, named by its path. Where the
+ * server names no text of a field, the field stands in, a text of its own.
+ *
  * Pure, so the sequence "Save and next" follows is decided in one place — and
- * testable without a server, which is the whole of its contract: no field
+ * testable without a server, which is the whole of its contract: no text
  * twice, none skipped, none offered again once its work is saved.
  *
  * @module components/features/translations/queue/queue-items
@@ -12,7 +16,7 @@
 
 import type { QueueDocument } from "./queue-params";
 
-/** One document's fields, as the server's answer carries them. */
+/** One document's work, as the server's answer carries it. */
 export interface QueueDocumentFields {
   kind: "collection" | "single";
   collection: string;
@@ -27,14 +31,22 @@ export interface QueueDocumentFields {
     origin?: string;
     sourceLocale?: string;
   }[];
+  /** Each missing or out-of-date text, at any depth, where the server lists them. */
+  units?: readonly {
+    path: string;
+    label: string;
+    state: string;
+  }[];
 }
 
-/** One field of one document, addressed and named, in the order the list shows. */
+/** One text of one document, addressed and named, in the order the list shows. */
 export interface QueueItemKey {
   document: QueueDocument;
+  /** The text's path: a top-level field's name, or the way down to a text inside one. */
   field: string;
   title: string;
   collectionLabel: string;
+  /** The labels of the fields on the way down to the text. */
   fieldLabel: string;
   state: string;
 }
@@ -54,21 +66,50 @@ export function itemKeyOf(item: {
   return `${item.document.kind === "single" ? `single:${item.document.slug}` : `collection:${item.document.slug}:${item.document.id}`}#${item.field}`;
 }
 
-/** The fields of the loaded documents, flattened in the pages' own order. */
+/** The top-level field a text's path starts in: before its first row (`#`) or field (`.`). */
+function fieldOfPath(path: string): string {
+  return path.split(/[#.]/, 1)[0] ?? path;
+}
+
+/**
+ * A document's texts: the ones the server lists, in its order, then each field
+ * the server lists no text of, standing for its own work. A field can be work
+ * with no text to stand for it, such as a translation from before each text's
+ * origin was recorded, which may be out of date as a whole; listing only the
+ * texts would drop that work and call the document done.
+ */
+function textsOf(
+  row: QueueDocumentFields
+): readonly { path: string; label: string; state: string }[] {
+  const units = row.units ?? [];
+  const withTexts = new Set(units.map(unit => fieldOfPath(unit.path)));
+  return [
+    ...units,
+    ...row.fields
+      .filter(field => !withTexts.has(field.name))
+      .map(field => ({
+        path: field.name,
+        label: field.label,
+        state: field.state,
+      })),
+  ];
+}
+
+/** The texts of the loaded documents, flattened in the pages' own order. */
 export function flattenQueueItems(
   documents: readonly QueueDocumentFields[]
 ): QueueItemKey[] {
   const items: QueueItemKey[] = [];
   for (const row of documents) {
     const document = documentOf(row);
-    for (const field of row.fields) {
+    for (const text of textsOf(row)) {
       items.push({
         document,
-        field: field.name,
+        field: text.path,
         title: row.title,
         collectionLabel: row.collectionLabel,
-        fieldLabel: field.label,
-        state: field.state,
+        fieldLabel: text.label,
+        state: text.state,
       });
     }
   }
