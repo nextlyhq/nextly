@@ -177,6 +177,17 @@ export const OPERATION_CODES = defineCodes({
   BACKGROUND_RUN_NOT_FOUND: {
     cause:
       "No background run has the ID given, or the person asking may not follow the one that has it, so nothing was read or changed.",
+    from: [
+      {
+        code: "NOT_FOUND",
+        reason: "plugin-run-not-found",
+        describe: () => ({
+          what: "The plugin has no background run by that ID. Nothing was read or changed.",
+          why: "A plugin sees only the runs of its own kinds; another's run and one that isn't there are answered alike.",
+          next: "Run `nextly jobs list` for the runs you may follow, and check the ID.",
+        }),
+      },
+    ],
   },
   BACKGROUND_RUN_STEER_REFUSED: {
     cause:

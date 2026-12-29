@@ -185,6 +185,7 @@ describe("a plugin the app lists", () => {
   it("has every kind of thing a part may bring", () => {
     const job = { slug: "sweep" } as never;
     const schedule = { job: "sweep", cron: "* * * * *" } as never;
+    const runKind = { kind: "door.sync" } as never;
     const service = () => ({});
     const limit = { max: 1, windowSeconds: 60 } as never;
     const kind = { kind: "door.opened", metadata: [] } as never;
@@ -197,6 +198,7 @@ describe("a plugin the app lists", () => {
             contributes: {
               jobs: [job],
               schedules: [schedule],
+              runKinds: [runKind],
               services: { desk: service },
               limits: { opens: limit },
               connections: [apps],
@@ -212,6 +214,7 @@ describe("a plugin the app lists", () => {
     expect(plugin.contributes).toEqual({
       jobs: [job],
       schedules: [schedule],
+      runKinds: [runKind],
       services: { desk: service },
       limits: { knocks: limit, opens: limit },
       connections: [apps],
