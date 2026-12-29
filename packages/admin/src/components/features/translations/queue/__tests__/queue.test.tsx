@@ -255,6 +255,38 @@ describe("the queue's items, as a sequence", () => {
     );
   });
 
+  it("keeps a field's work that no text the server lists stands for", () => {
+    // A translation from before origins were recorded: its field may be out
+    // of date, and no text of it is listed, beside a text that is.
+    const legacy: QueueDocumentFields = {
+      ...row,
+      fields: [
+        { name: "title", label: "Title", state: "missing" },
+        { name: "summary", label: "Summary", state: "mayBeOutOfDate" },
+        { name: "slides", label: "Slides", state: "missing" },
+      ],
+      units: [
+        { path: "title", label: "Title", state: "missing" },
+        {
+          path: "slides#b.caption",
+          label: "Slides › Caption",
+          state: "missing",
+        },
+      ],
+    };
+    expect(
+      flattenQueueItems([legacy]).map(i => `${i.field}/${i.state}`)
+    ).toEqual([
+      "title/missing",
+      "slides#b.caption/missing",
+      "summary/mayBeOutOfDate",
+    ]);
+    // A document whose answer lists no text at all keeps every field.
+    expect(
+      flattenQueueItems([{ ...legacy, units: [] }]).map(i => i.field)
+    ).toEqual(["title", "summary", "slides"]);
+  });
+
   it("drops one item and keeps the order", () => {
     const items = flattenQueueItems([row, single]);
     const left = withoutItem(items, itemKeyOf(items[0]));
@@ -844,6 +876,32 @@ describe("the queue's item", () => {
       const box = await draw(vi.fn(), queryClient);
       await userEvent.type(box, "Dos");
       // Read again, the units no longer list the repeater's texts.
+      api.entryUnits.mockResolvedValue(UNITS);
+      await queryClient.invalidateQueries();
+      expect(
+        await screen.findByText(/no longer lists this text/)
+      ).toBeInTheDocument();
+      expect(screen.getByDisplayValue("Dos")).toBeInTheDocument();
+    });
+
+    it("keeps the words typed where a fresh read finds the repeater emptied", async () => {
+      const queryClient = new QueryClient({
+        defaultOptions: { queries: { retry: false } },
+      });
+      const box = await draw(vi.fn(), queryClient);
+      await userEvent.type(box, "Dos");
+      // Someone else cleared the repeater in every language meanwhile.
+      const live = {
+        ...LIVE,
+        slides: null,
+        _allLocales: { ...LIVE._allLocales, slides: { en: null, es: null } },
+      };
+      api.findByID.mockImplementation(
+        (_slug: string, _id: string, read: { everyLanguage?: boolean }) =>
+          Promise.resolve(
+            read.everyLanguage ? live : { ...WRITTEN, slides: null }
+          )
+      );
       api.entryUnits.mockResolvedValue(UNITS);
       await queryClient.invalidateQueries();
       expect(

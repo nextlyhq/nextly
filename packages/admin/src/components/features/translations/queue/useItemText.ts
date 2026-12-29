@@ -62,11 +62,18 @@ function foundInside(read: ItemTextRead): {
   };
 }
 
+/** A text found inside the item's container, with the levels leading to it. */
+interface FoundText {
+  found: NestedText;
+  shownLevel: TextLevel | undefined;
+}
+
 /**
  * The item's text, and the levels leading to it where it is inside a
- * container. The text last found is held while its words are unsaved: a fresh
- * read that no longer lists it (its row removed, or left out) never takes the
- * words typed in it, and `keptUnlisted` says so.
+ * container. The text last found, and the levels that led to it, are held
+ * while its words are unsaved: a fresh read that no longer lists it (its row
+ * removed, left out, or its container emptied) never takes the words typed in
+ * it, and `keptUnlisted` says so.
  */
 export function useItemText(read: ItemTextRead & { dirty: boolean }): {
   text: TranslationField | undefined;
@@ -74,23 +81,51 @@ export function useItemText(read: ItemTextRead & { dirty: boolean }): {
   keptUnlisted: boolean;
 } {
   const { level, found } = foundInside(read);
-  const [lastFound, setLastFound] = useState<NestedText | undefined>(undefined);
-  if (found !== undefined && found.path !== lastFound?.path) {
-    setLastFound(found);
+  const [last, setLast] = useState<FoundText | undefined>(undefined);
+  if (found !== undefined && found.path !== last?.found.path) {
+    setLast({ found, shownLevel: levelToFound(level, found) });
   }
   if (read.place.kind === "row") {
     return { text: read.place.row, shownLevel: undefined, keptUnlisted: false };
   }
-  const keptUnlisted =
-    found === undefined && read.dirty && lastFound !== undefined;
-  const inside = keptUnlisted ? lastFound : found;
-  if (inside === undefined || level === undefined) {
-    return { text: undefined, shownLevel: undefined, keptUnlisted };
+  if (found === undefined && read.dirty && last !== undefined) {
+    return { ...keptText(level, last), keptUnlisted: true };
+  }
+  if (found === undefined) {
+    return { text: undefined, shownLevel: undefined, keptUnlisted: false };
   }
   return {
-    text: { field: inside.field, name: inside.path, label: inside.label },
-    shownLevel: levelTo(level, inside.path),
-    keptUnlisted,
+    text: textOf(found),
+    shownLevel: levelToFound(level, found),
+    keptUnlisted: false,
+  };
+}
+
+/** The text as the item's form writes it, named by its place in the form. */
+function textOf(found: NestedText): TranslationField {
+  return { field: found.field, name: found.path, label: found.label };
+}
+
+/** The levels of `level` that lead to `found`, where `level` holds them. */
+function levelToFound(
+  level: TextLevel | undefined,
+  found: NestedText
+): TextLevel | undefined {
+  return level === undefined ? undefined : levelTo(level, found.path);
+}
+
+/**
+ * A held text, drawn in the levels a fresh read still gives it, else the ones
+ * it was last found in: a container the read finds emptied gives none, while
+ * the form still holds the row and the words typed in it.
+ */
+function keptText(
+  level: TextLevel | undefined,
+  last: FoundText
+): { text: TranslationField; shownLevel: TextLevel | undefined } {
+  return {
+    text: textOf(last.found),
+    shownLevel: levelToFound(level, last.found) ?? last.shownLevel,
   };
 }
 

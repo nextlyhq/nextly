@@ -5,8 +5,7 @@
  *
  * A text is what the server's counts count: a top-level field's text, or one
  * inside a group, a repeater row or a component, named by its path. Where the
- * server names no texts for a document, its fields stand in, each a text of
- * its own.
+ * server names no text of a field, the field stands in, a text of its own.
  *
  * Pure, so the sequence "Save and next" follows is decided in one place — and
  * testable without a server, which is the whole of its contract: no text
@@ -67,18 +66,33 @@ export function itemKeyOf(item: {
   return `${item.document.kind === "single" ? `single:${item.document.slug}` : `collection:${item.document.slug}:${item.document.id}`}#${item.field}`;
 }
 
-/** A document's texts: the server's own list, or its fields where it lists none. */
+/** The top-level field a text's path starts in: before its first row (`#`) or field (`.`). */
+function fieldOfPath(path: string): string {
+  return path.split(/[#.]/, 1)[0] ?? path;
+}
+
+/**
+ * A document's texts: the ones the server lists, in its order, then each field
+ * the server lists no text of, standing for its own work. A field can be work
+ * with no text to stand for it, such as a translation from before each text's
+ * origin was recorded, which may be out of date as a whole; listing only the
+ * texts would drop that work and call the document done.
+ */
 function textsOf(
   row: QueueDocumentFields
 ): readonly { path: string; label: string; state: string }[] {
-  return (
-    row.units ??
-    row.fields.map(field => ({
-      path: field.name,
-      label: field.label,
-      state: field.state,
-    }))
-  );
+  const units = row.units ?? [];
+  const withTexts = new Set(units.map(unit => fieldOfPath(unit.path)));
+  return [
+    ...units,
+    ...row.fields
+      .filter(field => !withTexts.has(field.name))
+      .map(field => ({
+        path: field.name,
+        label: field.label,
+        state: field.state,
+      })),
+  ];
 }
 
 /** The texts of the loaded documents, flattened in the pages' own order. */
