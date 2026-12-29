@@ -68,6 +68,17 @@ async function withStandardOutputOnStandardError<T>(
   }
 }
 
+/**
+ * `work` done before a run in `mode` starts, for it: what it prints goes where the run's own
+ * printing will, so loading what a command is made from can't break the one document either.
+ */
+export function printingAsRun<T>(
+  mode: OutputMode,
+  work: () => Promise<T>
+): Promise<T> {
+  return mode === "json" ? withStandardOutputOnStandardError(work) : work();
+}
+
 /** The run's outcome, a thrown error read as a run that could not run (exit 1). */
 async function outcomeOf<Result>(
   run: () => Promise<RunOutcome<Result>>
