@@ -10,6 +10,7 @@
 import type { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
 import type {
   Door,
+  EntityPermissionAction,
   OperationAccess,
   OperationApiKeysContext,
   OperationHandOver,
@@ -22,6 +23,23 @@ import type { OperationRunsDependency } from "../long/runs";
 
 import type { OperationRunActivity } from "./activity";
 import type { ApprovalDecider, ApprovalRequestRef } from "./approval";
+
+/** What a slug names on a site. */
+export type EntityKind = "collection" | "single";
+
+/**
+ * Whether a person may take an action on a collection or Single:
+ * - `may`: they hold the permission, and the site has it.
+ * - `lacks-permission`: they don't. Never says whether the site has it.
+ * - `not-found`: they hold the permission, and the site has nothing of that
+ *   name (`found: null`), or has one of the other kind.
+ *
+ * @experimental
+ */
+export type EntityAnswer =
+  | { readonly kind: "may" }
+  | { readonly kind: "lacks-permission" }
+  | { readonly kind: "not-found"; readonly found: EntityKind | null };
 
 /**
  * Who asks for a run, as the door that took the request names them. The door
@@ -37,6 +55,19 @@ export type RunCaller =
       holds(permission: string): Promise<boolean>;
       /** Whether they hold the super-admin role. */
       isSuperAdmin(): Promise<boolean>;
+      /**
+       * Whether they may take `action` on the collection or Single their
+       * input names. A door reached over the network asks for the permission
+       * before it looks the name up, so neither its answer nor the time it
+       * takes tells someone without it which names exist. A door that leaves
+       * this out can't run an operation judged on a collection (`entity`).
+       *
+       * @experimental
+       */
+      mayOnEntity?(
+        action: EntityPermissionAction,
+        entity: { readonly kind: EntityKind; readonly slug: string }
+      ): Promise<EntityAnswer>;
     }
   /** A deploy pipeline acting as itself, holding no person's permissions. */
   | { readonly kind: "deployment"; readonly name: string }

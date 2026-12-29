@@ -26,10 +26,16 @@ import {
 } from "../database/seeders/role-presets";
 import type { NextlyServiceConfig } from "../di/register";
 import { getService } from "../di/service-access";
-import { PermissionSeedService } from "../domains/auth/services/permission-seed-service";
-import { PermissionService } from "../domains/auth/services/permission-service";
 import {
-  permissionIdsBySlug,
+  PermissionSeedService,
+  type PermissionClash,
+} from "../domains/auth/services/permission-seed-service";
+import {
+  permissionKey,
+  PermissionService,
+} from "../domains/auth/services/permission-service";
+import {
+  permissionIdsByKey,
   recordPublicReadNotice,
   seedPublicReadGrants,
   withdrawUndeclaredPluginGrants,
@@ -56,7 +62,7 @@ import type { PluginDefinition } from "../plugins/plugin-context";
 import { collectPublicGrants } from "../plugins/public-grants/collect-public-grants";
 import { collectRoles } from "../plugins/roles/collect-roles";
 import { seedPluginRoles } from "../plugins/roles/seed-roles";
-import { permissionSlug, SYSTEM_RESOURCES } from "../schemas/_zod/rbac";
+import { SYSTEM_RESOURCES } from "../schemas/_zod/rbac";
 import { consoleLogger, type Logger } from "../shared/types";
 
 import { runBoundedDiagnostic } from "./bounded-diagnostic";
@@ -78,12 +84,17 @@ import { recordDeclaredClosedMarks } from "./record-declared-closed-marks";
  * otherwise take a partial seeding for a whole one.
  */
 export async function seedAllPermissions(): Promise<void> {
+  refuseClashes(await seedRegisteredPermissions());
+}
+
+/** {@link seedAllPermissions}, naming what a slug already held kept out rather than throwing it. */
+async function seedRegisteredPermissions(): Promise<PermissionClash[]> {
   // What a start reads and writes comes from the registered services. It adds
   // and updates, and marks nothing orphaned: a permission its build no longer
   // declares leaves only when `nextly migrate` applies the recorded migration
   // that drops it, so an older or a misconfigured build starting against the
   // database cannot take a permission away.
-  await seedDeclaredPermissions({
+  return seedDeclaredPermissions({
     permissionSeedService: getService("permissionSeedService"),
     config: getService("config"),
   });
@@ -106,12 +117,14 @@ interface PermissionSeeding {
  * declares, never from the configuration a run or a start happens to have.
  *
  * Throws once everything that could be written has been, when a seeder
- * counted a permission it could not write (see `seedAllPermissions`).
+ * counted a permission it could not write (see `seedAllPermissions`), but for
+ * one another permission's slug kept out: no later run writes that either, so
+ * it is answered, and the caller goes on with every other permission.
  */
 async function seedDeclaredPermissions({
   permissionSeedService,
   config,
-}: PermissionSeeding): Promise<void> {
+}: PermissionSeeding): Promise<PermissionClash[]> {
   const systemResult = await permissionSeedService.seedSystemPermissions();
   // Every entity's permissions against one read of the table: the start's one
   // ensuring of them, which the registry syncs leave to it.
@@ -133,11 +146,14 @@ async function seedDeclaredPermissions({
     await permissionSeedService.assignNewPermissionsToSuperAdmin(allNewIds);
   }
 
+  const results = [systemResult, collectionResult, singleResult, customResult];
+  const taken = results.flatMap(result => result.slugTaken ?? []);
+  const clashes =
+    taken.length === 0
+      ? []
+      : await permissionSeedService.slugClashes(taken, declared);
   const failed =
-    systemResult.errors +
-    collectionResult.errors +
-    singleResult.errors +
-    customResult.errors;
+    results.reduce((sum, result) => sum + result.errors, 0) - clashes.length;
   if (failed > 0) {
     throw new NextlyError({
       code: "INTERNAL_ERROR",
@@ -151,6 +167,31 @@ async function seedDeclaredPermissions({
       },
     });
   }
+  return clashes;
+}
+
+/** What `clash` leaves undone and what to do about it, as a line of its own. */
+function clashLine({
+  action,
+  resource,
+  slug,
+  heldBy,
+}: PermissionClash): string {
+  const holder = `"${heldBy.action}" on "${heldBy.resource}"`;
+  return heldBy.declared
+    ? `The permission to "${action}" on "${resource}" was not added: its slug, "${slug}", is also that of ${holder}. No role can be given it until one of the two has another action or resource.`
+    : `The permission to "${action}" on "${resource}" was not added: its slug, "${slug}", belongs to ${holder}, which nothing declares any longer. No role can be given it until that permission is deleted or renamed.`;
+}
+
+/** Throws where a permission still declared keeps another out: only a change of the configuration helps. */
+function refuseClashes(clashes: readonly PermissionClash[]): void {
+  if (clashes.length === 0) return;
+  throw new NextlyError({
+    code: "INTERNAL_ERROR",
+    publicMessage: "An unexpected error occurred.",
+    logMessage: clashes.map(clashLine).join("\n"),
+    logContext: { reason: "permission-slugs-taken", clashes },
+  });
 }
 
 /**
@@ -179,6 +220,11 @@ async function seedDeclaredPermissions({
  * declared role is made once and never revisited, so made against a partial
  * set it would lack those grants for good. A run that throws is repeated
  * whole by the next.
+ *
+ * A permission another one's slug kept out is not made by the next run either,
+ * so everything else is set first: a role naming that slug waits, and the
+ * permission is named at the end, as an error where the other one is left
+ * from before, and thrown where both are declared.
  */
 export async function seedPermissionsRolesAndPresets(args: {
   adapter: DrizzleAdapter;
@@ -211,7 +257,7 @@ export async function seedPermissionsRolesAndPresets(args: {
   );
   // Decided before anything is seeded, as a start decides it (`seedEverything`).
   await publicRole.recordNotice();
-  await seedDeclaredPermissions({
+  const clashes = await seedDeclaredPermissions({
     permissionSeedService: new PermissionSeedService(adapter, logger),
     config,
   });
@@ -241,8 +287,21 @@ export async function seedPermissionsRolesAndPresets(args: {
     adapter,
     collectRoles(config, config.plugins ?? []),
     logger,
-    { deferIncomplete: true, releaseUndeclared: takeBackUndeclared }
+    {
+      deferIncomplete: true,
+      releaseUndeclared: takeBackUndeclared,
+      ambiguous: slugsOf(clashes),
+    }
   );
+  for (const clash of clashes.filter(({ heldBy }) => !heldBy.declared)) {
+    logger.error(clashLine(clash));
+  }
+  refuseClashes(clashes.filter(({ heldBy }) => heldBy.declared));
+}
+
+/** The slugs two permissions have between them, which a role's list can't tell apart. */
+function slugsOf(clashes: readonly PermissionClash[]): ReadonlySet<string> {
+  return new Set(clashes.map(({ slug }) => slug));
 }
 
 /** What the Public role's steps read and write through. */
@@ -551,10 +610,14 @@ async function seedEverything(): Promise<void> {
       throw error;
     }
   });
-  const permissionsSeeded = await seedingStep(
-    "permissions",
-    seedAllPermissions
-  );
+  let clashes: readonly PermissionClash[] = [];
+  const permissionsSeeded = await seedingStep("permissions", async () => {
+    clashes = await seedRegisteredPermissions();
+  });
+  // Named, and everything else set: no later start writes them either.
+  for (const clash of clashes) {
+    getService("logger").error(`[Nextly] ${clashLine(clash)}`);
+  }
   await seedingStep("role presets", () =>
     seedRolePresets(
       getService("adapter"),
@@ -619,7 +682,11 @@ async function seedEverything(): Promise<void> {
         getService("adapter"),
         collectRoles(config, config.plugins ?? []),
         getService("logger"),
-        { releaseUndeclared: true }
+        {
+          releaseUndeclared: true,
+          deferIncomplete: clashes.length > 0,
+          ambiguous: slugsOf(clashes),
+        }
       );
     });
   }
@@ -719,11 +786,11 @@ function publicGrantSeeding(
       return [...bySlug.values()];
     },
     permissionIds: () =>
-      permissionIdsBySlug(new PermissionService(adapter, logger)),
+      permissionIdsByKey(new PermissionService(adapter, logger)),
     publicHolds: async roleId =>
       new Set(
         (await grants.listRolePermissions(roleId)).map(({ action, resource }) =>
-          permissionSlug(action, resource)
+          permissionKey(action, resource)
         )
       ),
     holdsFiles: slug =>

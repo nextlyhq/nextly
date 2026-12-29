@@ -172,19 +172,33 @@ export function DynamicCollectionNav({
                 onClick={e => {
                   e.preventDefault();
                   e.stopPropagation();
-                  togglePin(collection.name);
+                  // Named in a toast, as the row names it, should the pin
+                  // not save.
+                  togglePin(collection.name, displayName);
                   e.currentTarget.blur();
                 }}
+                // Named for the collection it pins ("Pin Posts").
                 aria-label={
-                  collectionPinned ? "Unpin collection" : "Pin collection"
+                  collectionPinned
+                    ? `Unpin ${displayName}`
+                    : `Pin ${displayName}`
                 }
                 aria-pressed={collectionPinned}
-                title={collectionPinned ? "Unpin collection" : "Pin collection"}
-                className={
+                title={
                   collectionPinned
-                    ? "opacity-100 text-sidebar-accent-foreground"
-                    : ""
+                    ? `Unpin ${displayName}`
+                    : `Pin ${displayName}`
                 }
+                // Always shown where nothing can hover (a touch screen), as
+                // well as on hover and keyboard focus. A 24px target, the
+                // smallest a pointer target may be (WCAG 2.5.8), centred in
+                // the 32px row.
+                className={cn(
+                  "w-6 top-1 peer-data-[size=default]/menu-button:top-1",
+                  "[@media(hover:none)]:opacity-100",
+                  collectionPinned &&
+                    "opacity-100 text-sidebar-accent-foreground"
+                )}
               >
                 <Bookmark
                   className={

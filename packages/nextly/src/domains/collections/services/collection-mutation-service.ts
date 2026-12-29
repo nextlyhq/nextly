@@ -84,6 +84,7 @@ import {
   errorEnvelopeFields,
   errorFromServiceEnvelope,
 } from "../../../errors/from-service-envelope";
+import { refusedByDatabase } from "../../../errors/refused-by-database";
 import { emitDocumentEvent } from "../../../events/domain-events";
 import {
   detachedForListeners,
@@ -1602,6 +1603,8 @@ export class CollectionMutationService extends BaseService {
        * nothing, so there is nothing to read again.
        */
       heldDraft?: boolean;
+      /** The languages a rebuild reads field groups in besides (`StoredUsageDeps`). */
+      heldLanguages?: readonly string[];
     }
   ): Promise<void> {
     if (args.heldDraft === true) return;
@@ -1636,6 +1639,7 @@ export class CollectionMutationService extends BaseService {
         {
           fieldGroupDataService: this.fieldGroupDataService,
           locales: storedLanguageCodes(this.localizationSource),
+          heldLanguages: args.heldLanguages,
           maxParams: this.adapter.getCapabilities().maxParamsPerQuery,
         },
         { kind: "collection", slug: args.collectionName, documentId: entryId },
@@ -1662,7 +1666,10 @@ export class CollectionMutationService extends BaseService {
    * read; each entry on a transaction of its own. Returns how many entries it
    * read.
    */
-  async rebuildMediaUsage(collectionName: string): Promise<number> {
+  async rebuildMediaUsage(
+    collectionName: string,
+    heldLanguages: readonly string[]
+  ): Promise<number> {
     const collection =
       await this.collectionService.getCollection(collectionName);
     const fields = collectionFields(collection);
@@ -1700,6 +1707,7 @@ export class CollectionMutationService extends BaseService {
             entryId: String(row.id),
             tableName,
             fields,
+            heldLanguages,
           });
         });
       }
@@ -7348,7 +7356,8 @@ export class CollectionMutationService extends BaseService {
             { written: committed }
           ),
           { defaultMessage: "Failed to rewrite the field" },
-          this.dialect
+          this.dialect,
+          { written: committed }
         ),
         committed,
       };
@@ -11657,7 +11666,8 @@ export class CollectionMutationService extends BaseService {
             { written: committedWrite }
           ),
           { defaultMessage: "Failed to create entry" },
-          this.dialect
+          this.dialect,
+          { written: committedWrite }
         ),
         eventRecorded,
         revalidationIntent,
@@ -14714,7 +14724,13 @@ export class CollectionMutationService extends BaseService {
         // A typed error keeps its own status and code. Hardcoding 500 reported
         // a hook's refusal or rate limit as a server fault, and left a boundary
         // nothing to rebuild it from.
-        ...errorEnvelopeFields(thrown),
+        // What the database refused of its own accord names its reason too,
+        // while nothing is published.
+        ...errorEnvelopeFields(
+          refusedByDatabase(thrown, this.dialect, {
+            written: committedWrite,
+          }) ?? thrown
+        ),
         committed: committedWrite,
         // Set only once the publish has committed, so its tags flush whatever
         // failed after it.
@@ -24565,7 +24581,8 @@ export class CollectionMutationService extends BaseService {
             { written: committedWrite }
           ),
           { defaultMessage: "Failed to update entry" },
-          this.dialect
+          this.dialect,
+          { written: committedWrite }
         ),
         eventRecorded,
         revalidationIntent,
@@ -24729,7 +24746,7 @@ export class CollectionMutationService extends BaseService {
       gate.executor === undefined ? {} : { executor: gate.executor };
     // The scope the gate itself judges by: the one named, else the one the
     // calling request authenticated, so a key's own grant answers for it.
-    const scope = effectiveCallerScope(gate.authenticatedScope);
+    const scope = effectiveCallerScope(gate.authenticatedScope, gate.user?.id);
     const byKey = keyHoldsPermission(scope, "delete", gate.collectionName);
     if (byKey !== null) return byKey;
     if (gate.user) {
@@ -26773,15 +26790,18 @@ export class CollectionMutationService extends BaseService {
     // still wrote that field. Pinning covers every gate below, including the
     // ones added next.
     // A create moves the shared part (`WHOLE_DOCUMENT`), as its hooks are told.
-    return runWithCallerScope(params.authenticatedScope, () =>
-      withWriteParts(WHOLE_DOCUMENT, () =>
-        this.createEntryWrite(tx, params, body, {
-          enforceCollectionAccess: true,
-          runHooks: true,
-          shapeCallerObject: true,
-          failureMessage: "Failed to create entry in transaction",
-        })
-      )
+    return runWithCallerScope(
+      params.authenticatedScope,
+      () =>
+        withWriteParts(WHOLE_DOCUMENT, () =>
+          this.createEntryWrite(tx, params, body, {
+            enforceCollectionAccess: true,
+            runHooks: true,
+            shapeCallerObject: true,
+            failureMessage: "Failed to create entry in transaction",
+          })
+        ),
+      params.user?.id
     );
   }
 
@@ -29153,12 +29173,12 @@ export class CollectionMutationService extends BaseService {
   /**
    * The options a write's own transaction opens with, given the
    * in-transaction handlers it runs: with any, it reads committed on every
-   * dialect. A handler may serialize writes with a row lock and then judge
-   * what other writes stored; under MySQL's default, REPEATABLE READ, its
-   * reads would answer from the snapshot the transaction's first read took,
-   * before the writer it waited for committed. PostgreSQL reads committed
-   * already, and SQLite runs one writer at a time. A write running none keeps
-   * the dialect's default.
+   * dialect, whatever level a MySQL site keeps. A handler may serialize writes
+   * with a row lock and then judge what other writes stored; at REPEATABLE
+   * READ its reads would answer from the snapshot the transaction's first read
+   * took, before the writer it waited for committed. PostgreSQL reads
+   * committed already, and SQLite runs one writer at a time. A write running
+   * none opens at the adapter's own level.
    */
   private writeTransactionOptions(
     handlers: InTransactionHandlerSet,
@@ -29461,22 +29481,25 @@ export class CollectionMutationService extends BaseService {
     // ones added next.
     // Its hooks are told whether it moves the shared part, read on the
     // caller's transaction; it writes the default language.
-    return runWithCallerScope(params.authenticatedScope, () =>
-      this.inUpdateParts(
-        {
-          collectionName: params.collectionName,
-          body,
-          locale: undefined,
-          executor: tx.getDrizzle(),
-        },
-        () =>
-          this.updateEntryWrite(tx, params, params.entryId, body, {
-            rowGate: "access-service",
-            runHooks: true,
-            identifyMissingEntry: false,
-            failureMessage: "Failed to update entry in transaction",
-          })
-      )
+    return runWithCallerScope(
+      params.authenticatedScope,
+      () =>
+        this.inUpdateParts(
+          {
+            collectionName: params.collectionName,
+            body,
+            locale: undefined,
+            executor: tx.getDrizzle(),
+          },
+          () =>
+            this.updateEntryWrite(tx, params, params.entryId, body, {
+              rowGate: "access-service",
+              runHooks: true,
+              identifyMissingEntry: false,
+              failureMessage: "Failed to update entry in transaction",
+            })
+        ),
+      params.user?.id
     );
   }
 
@@ -31711,15 +31734,18 @@ export class CollectionMutationService extends BaseService {
     // still wrote that field. Pinning covers every gate below, including the
     // ones added next.
     // A delete moves the shared part (`WHOLE_DOCUMENT`), as its hooks are told.
-    return runWithCallerScope(params.authenticatedScope, () =>
-      withWriteParts(WHOLE_DOCUMENT, () =>
-        this.deleteEntryWrite(tx, params, params.entryId, {
-          rowGate: "access-service",
-          runHooks: true,
-          identifyMissingEntry: false,
-          failureMessage: "Failed to delete entry in transaction",
-        })
-      )
+    return runWithCallerScope(
+      params.authenticatedScope,
+      () =>
+        withWriteParts(WHOLE_DOCUMENT, () =>
+          this.deleteEntryWrite(tx, params, params.entryId, {
+            rowGate: "access-service",
+            runHooks: true,
+            identifyMissingEntry: false,
+            failureMessage: "Failed to delete entry in transaction",
+          })
+        ),
+      params.user?.id
     );
   }
 
@@ -32252,15 +32278,18 @@ export class CollectionMutationService extends BaseService {
     skipHooks: boolean
   ): Promise<CollectionServiceResult<unknown>> {
     // A create moves the shared part (`WHOLE_DOCUMENT`), as its hooks are told.
-    return runWithCallerScope(params.authenticatedScope, () =>
-      withWriteParts(WHOLE_DOCUMENT, () =>
-        this.createEntryWrite(tx, params, body, {
-          enforceCollectionAccess: false,
-          runHooks: !skipHooks,
-          shapeCallerObject: false,
-          failureMessage: "Failed to create entry",
-        })
-      )
+    return runWithCallerScope(
+      params.authenticatedScope,
+      () =>
+        withWriteParts(WHOLE_DOCUMENT, () =>
+          this.createEntryWrite(tx, params, body, {
+            enforceCollectionAccess: false,
+            runHooks: !skipHooks,
+            shapeCallerObject: false,
+            failureMessage: "Failed to create entry",
+          })
+        ),
+      params.user?.id
     );
   }
 
@@ -32290,22 +32319,25 @@ export class CollectionMutationService extends BaseService {
   ): Promise<CollectionServiceResult<unknown>> {
     // Each entry's hooks are told what its own body moves, as a single
     // update's are; a batch writes the default language.
-    return runWithCallerScope(params.authenticatedScope, () =>
-      this.inUpdateParts(
-        {
-          collectionName: params.collectionName,
-          body,
-          locale: undefined,
-          executor: tx.getDrizzle(),
-        },
-        () =>
-          this.updateEntryWrite(tx, params, entryId, body, {
-            rowGate,
-            runHooks: !skipHooks,
-            identifyMissingEntry: true,
-            failureMessage: "Failed to update entry",
-          })
-      )
+    return runWithCallerScope(
+      params.authenticatedScope,
+      () =>
+        this.inUpdateParts(
+          {
+            collectionName: params.collectionName,
+            body,
+            locale: undefined,
+            executor: tx.getDrizzle(),
+          },
+          () =>
+            this.updateEntryWrite(tx, params, entryId, body, {
+              rowGate,
+              runHooks: !skipHooks,
+              identifyMissingEntry: true,
+              failureMessage: "Failed to update entry",
+            })
+        ),
+      params.user?.id
     );
   }
 
@@ -32422,15 +32454,18 @@ export class CollectionMutationService extends BaseService {
       | DeleteRowLanguages = "batch-hoisted"
   ): Promise<CollectionServiceResult<{ deleted: boolean }>> {
     // A delete moves the shared part (`WHOLE_DOCUMENT`), as its hooks are told.
-    return runWithCallerScope(params.authenticatedScope, () =>
-      withWriteParts(WHOLE_DOCUMENT, () =>
-        this.deleteEntryWrite(tx, params, entryId, {
-          rowGate,
-          runHooks: !skipHooks,
-          identifyMissingEntry: true,
-          failureMessage: "Failed to delete entry",
-        })
-      )
+    return runWithCallerScope(
+      params.authenticatedScope,
+      () =>
+        withWriteParts(WHOLE_DOCUMENT, () =>
+          this.deleteEntryWrite(tx, params, entryId, {
+            rowGate,
+            runHooks: !skipHooks,
+            identifyMissingEntry: true,
+            failureMessage: "Failed to delete entry",
+          })
+        ),
+      params.user?.id
     );
   }
 }

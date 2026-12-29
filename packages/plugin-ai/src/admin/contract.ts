@@ -38,7 +38,8 @@ export const AI_SETTINGS_GROUP = {
 export const MODELS_PAGE = {
   path: "models",
   label: "Models",
-  icon: "Bot",
+  // Not "Bot", which core's Access, first in the same group, wears.
+  icon: "Cpu",
   order: 10,
   component: "@nextlyhq/plugin-ai/admin#AIModelsPage",
 } as const;

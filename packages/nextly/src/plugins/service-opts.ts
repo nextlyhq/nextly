@@ -3,6 +3,7 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { runWithAccessMemo } from "../auth/access/request-memo";
 import type { AuthenticatedScope } from "../auth/authenticated-scope";
 import {
+  actorOfKey,
   currentRouteActor,
   effectiveCallerScope,
   runWithCallerScope,
@@ -297,11 +298,28 @@ export async function runAsCalled<T>(
   // A refusal of a call that relied on the old trusted default says so
   // (`serviceGuidedOnRefusal`).
   return serviceGuidedOnRefusal(named, async () => {
-    const resolved = await resolveServiceOpts(named);
-    return runAsPrincipal(named.principal ?? null, () =>
-      runWithCallerScope(resolved.authenticatedScope, () => run(resolved))
-    );
+    // Resolved in the call's own frame: inside an operation made as a
+    // plugin-defined person, the person this call names is another.
+    return runAsPrincipal(named.principal ?? null, async () => {
+      const resolved = await resolveServiceOpts(named);
+      return runAsResolved(resolved, () => run(resolved));
+    });
   });
+}
+
+/**
+ * Run `operation` as the caller a plugin's call resolved to: under the scope
+ * it is made with, for the person it names.
+ */
+export function runAsResolved<T>(
+  resolved: Awaited<ReturnType<typeof resolveServiceOpts>>,
+  operation: () => T
+): T {
+  return runWithCallerScope(
+    resolved.authenticatedScope,
+    operation,
+    resolved.user?.id
+  );
 }
 
 /** The `as` values a plugin service call may name. */
@@ -430,8 +448,6 @@ export async function resolveServiceOpts(
     return { overrideAccess: false, ...carried };
   }
 
-  const authenticatedScope = effectiveCallerScope(opts.authenticatedScope);
-
   // No caller, rules still enforced: asked for by name, or the call names no
   // caller and asks for no trust (below), which is judged the same way.
   if (as === "public") {
@@ -446,6 +462,10 @@ export async function resolveServiceOpts(
         logContext: { reason: "service-opts-user-missing" },
       });
     }
+    const authenticatedScope = effectiveCallerScope(
+      keysScope(opts.authenticatedScope),
+      user.id
+    );
     return {
       overrideAccess: false,
       user: callerFor(
@@ -458,7 +478,7 @@ export async function resolveServiceOpts(
       ),
       ...carried,
       ...(authenticatedScope ? { authenticatedScope } : {}),
-      ...requestActorFor(user),
+      ...requestActorFor(user, authenticatedScope),
     };
   }
   // A call that asks for nothing is checked, never trusted: with no caller it
@@ -484,14 +504,25 @@ export async function resolveServiceOpts(
   return { overrideAccess: true, ...carried };
 }
 
+/** A scope that is a key's. One of another kind names no key, and the call is the person's. */
+function keysScope(
+  scope: AuthenticatedScope | undefined
+): AuthenticatedScope | undefined {
+  return scope?.actorType === "apiKey" ? scope : undefined;
+}
+
 /**
- * The actor a write made as `user` is recorded under, when it is the plugin
- * route request's own user: the API key itself when one authenticated, as a
- * REST write records it. A write as anybody else, or made outside a route's
- * request (a job, boot, the system), names none and is recorded as before,
- * by its user or as the system.
+ * The actor a write made as `user` is recorded under: the API key whose scope
+ * it is made with, as a REST write records it, or the plugin route request's
+ * own user. A write as anybody else, or made outside a route's request (a job,
+ * boot, the system), names none and is recorded by its user or as the system.
  */
-function requestActorFor(user: AuthUser): { actor?: RequestActor } {
+function requestActorFor(
+  user: AuthUser,
+  scope: AuthenticatedScope | undefined
+): { actor?: RequestActor } {
+  const key = actorOfKey(scope);
+  if (key !== undefined) return { actor: key };
   const route = currentRouteActor();
   return route !== undefined && route.userId === user.id
     ? { actor: route.actor }
@@ -1171,12 +1202,15 @@ function translateServiceOpts(
         // on the pool, its roles would be another connection's, blind to a
         // role the transaction changed, and a field rule reading
         // `req.user.roles` would judge the write by them.
-        const resolved = await resolveServiceOpts(
-          opts,
-          deps,
-          IN_TRANSACTION.has(prop as string)
-            ? (args[0] as TransactionContext).getDrizzle()
-            : readsOn?.getDrizzle()
+        // In the call's own frame, as `runAsCalled` resolves one.
+        const resolved = await runAsPrincipal(opts.principal ?? null, () =>
+          resolveServiceOpts(
+            opts,
+            deps,
+            IN_TRANSACTION.has(prop as string)
+              ? (args[0] as TransactionContext).getDrizzle()
+              : readsOn?.getDrizzle()
+          )
         );
         // Nothing past the context travels. The context is the last argument
         // a plugin may name; a parameter the service accepts after it (the
@@ -1219,7 +1253,7 @@ function translateServiceOpts(
         const call = () =>
           withCurrentLanguages(() =>
             runAsPrincipal(opts.principal ?? null, () =>
-              runWithCallerScope(resolved.authenticatedScope, () =>
+              runAsResolved(resolved, () =>
                 (fn as (...a: unknown[]) => Promise<unknown>).apply(
                   target,
                   next
@@ -1424,9 +1458,12 @@ export type OwnCollectionReadOpts = Pick<
  * own (a lock row each of its writes takes first, say) that reads rows
  * another writer may be updating: a locking read waits for that writer, and
  * when the writer is itself waiting for the caller's lock the two wait on
- * each other until the database refuses one of them. Under READ COMMITTED
- * (PostgreSQL's default) the plain read sees the latest committed rows;
- * under REPEATABLE READ (MySQL's default) it answers from the transaction's
+ * each other until the database refuses one of them. Under READ COMMITTED,
+ * PostgreSQL's default and the level Nextly opens its MySQL transactions at,
+ * the plain read sees the latest committed rows. Under REPEATABLE READ, where
+ * a PostgreSQL database or role defaults to it, or a MySQL site keeps it
+ * (`db.mysql.transactionIsolation`, a statement-based binary log, or sessions
+ * that start with autocommit off), it answers from the transaction's
  * snapshot, which may predate a commit the caller's lock was meant to order
  * it after, and the caller must guard against that itself. SQLite has one
  * connection and takes no row locks, so there the three read alike.

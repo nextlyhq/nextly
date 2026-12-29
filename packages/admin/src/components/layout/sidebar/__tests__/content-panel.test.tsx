@@ -1036,3 +1036,102 @@ describe("ContentPanel — Removed, on one of its pages", () => {
     });
   });
 });
+
+/**
+ * The person's pins read answers with `pins`, newest first as the server
+ * lists them; the other reads are answered as before.
+ */
+function pinsRead(
+  pins: readonly {
+    targetType: "collection-list" | "single" | "collection";
+    targetSlug: string;
+    entryId?: string;
+  }[]
+): void {
+  const others = api.get.getMockImplementation();
+  api.get.mockImplementation(path =>
+    path === "/dashboard/pins"
+      ? Promise.resolve({
+          items: pins.map((pin, at) => ({
+            entryId: "",
+            title: pin.targetSlug,
+            pinnedAt: new Date(
+              Date.UTC(2026, 0, 1, 0, 0, 60 - at)
+            ).toISOString(),
+            ...pin,
+          })),
+          unreadableCount: 0,
+        })
+      : (others?.(path) ?? Promise.reject(new Error(`unexpected ${path}`)))
+  );
+}
+
+describe("ContentPanel — Pinned", () => {
+  it("draws Pinned in the order the person pinned, and each pinned item not again in its group", async () => {
+    // Newest first, as the server answers: Homepage was pinned after Posts.
+    pinsRead([
+      { targetType: "single", targetSlug: "homepage" },
+      { targetType: "collection-list", targetSlug: "posts" },
+    ]);
+    await renderPanel();
+
+    expect(within(contentNav()).getByText("Pinned")).toBeTruthy();
+    expect(outline()).toEqual([
+      "Posts",
+      "Homepage Single",
+      "Collections 1",
+      "Authors",
+      "Singles 1",
+      "Footer Single",
+    ]);
+  });
+
+  it("hides Pinned when the person has no pins", async () => {
+    pinsRead([]);
+    await renderPanel();
+
+    expect(within(contentNav()).queryByText("Pinned")).toBeNull();
+    expect(outline()).toEqual([
+      "Collections 2",
+      "Authors",
+      "Posts",
+      "Singles 2",
+      "Footer Single",
+      "Homepage Single",
+    ]);
+  });
+
+  it("leaves the dashboard's entry pins out of Pinned: only collections and Singles", async () => {
+    pinsRead([
+      { targetType: "collection", targetSlug: "posts", entryId: "e1" },
+      { targetType: "collection-list", targetSlug: "authors" },
+    ]);
+    await renderPanel();
+
+    expect(outline().slice(0, 2)).toEqual(["Authors", "Collections 1"]);
+  });
+
+  it("hides Pinned when its only pin is a collection removed from code, which stays under Removed", async () => {
+    lists.collections = [
+      { id: "c1", name: "posts", label: "Posts" },
+      { id: "c9", name: "retired", label: "Retired", removedFromCode: true },
+    ];
+    pinsRead([{ targetType: "collection-list", targetSlug: "retired" }]);
+    await renderPanel();
+
+    expect(within(contentNav()).queryByText("Pinned")).toBeNull();
+    expect(heading("Removed")).toBeTruthy();
+  });
+
+  it("draws Pinned before the Views' place and the headings", async () => {
+    scope.reviews = true;
+    pinsRead([{ targetType: "collection-list", targetSlug: "authors" }]);
+    await renderPanel();
+
+    expect(outline().slice(0, 3)).toEqual([
+      "Authors",
+      "Waiting for my review",
+      "Collections 1",
+    ]);
+  });
+});

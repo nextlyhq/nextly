@@ -56,6 +56,15 @@ const TEXT_FORM_FIELDS = new Set([
 ]);
 
 /**
+ * Whether the server cleans a field type's answer of markup before keeping
+ * or judging it (`sanitizeSubmissionData`). The plugin's page script is told
+ * the same of each answer it reads (`answerTypesOf`).
+ */
+export function isSanitizedFieldType(type: string): boolean {
+  return TEXT_FORM_FIELDS.has(type);
+}
+
+/**
  * Sanitize form submission data by stripping HTML tags from free-text fields.
  *
  * Iterates over the form's field definitions and applies `stripHtmlTags()`
@@ -73,7 +82,7 @@ export function sanitizeSubmissionData(
 ): void {
   for (const field of fields) {
     // Plugin field types are not in TEXT_FORM_FIELDS, so they skip naturally.
-    if (!TEXT_FORM_FIELDS.has(field.type)) continue;
+    if (!isSanitizedFieldType(field.type)) continue;
 
     const value = data[field.name];
     if (typeof value !== "string") continue;

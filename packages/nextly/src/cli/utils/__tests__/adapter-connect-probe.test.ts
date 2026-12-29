@@ -39,6 +39,8 @@ vi.mock("../../../database/factory", () => ({
     run.events.push("opened");
     return {
       getDrizzle: () => ({}),
+      // Read once the adapter has connected, for its transaction-level warnings: none here.
+      getCapabilities: () => ({ dialect: "sqlite" }),
       disconnect: async () => {
         run.events.push("disconnected");
         if (run.disconnectFails) throw new Error("already closed");

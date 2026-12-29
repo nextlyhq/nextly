@@ -94,6 +94,11 @@ interface CommandInput {
     /** The hidden flag declared under the field's own name, only to refuse it. */
     readonly refused: { readonly flag: string; readonly attribute: string };
   })[];
+  /**
+   * The fields the command itself decides: the collection a collection's own command is of. Its
+   * schema doesn't name them, so `--data` giving one is refused as a field it does not take.
+   */
+  readonly preset: Readonly<Record<string, string>>;
 }
 
 /**
@@ -208,6 +213,15 @@ function inputShapeOf(input: unknown): InputShape {
 }
 
 /**
+ * Whether an input can take the field `name`: false only for a schema that names its fields and
+ * not this one. The flags every list shares are offered by it, so a command shows none it refuses.
+ */
+export function inputTakes(input: unknown, name: string): boolean {
+  const shape = inputShapeOf(input);
+  return shape.kind !== "object" || shape.open || shape.fields.has(name);
+}
+
+/**
  * The flag for the field `name`: its words in lower case with hyphens (`postId` is `--post-id`),
  * or undefined for a name a flag can't spell back to it, given through `--data` instead.
  */
@@ -300,7 +314,7 @@ export function addInputFlags(
   command: Command,
   operation: Partial<
     Pick<OperationDefinition, "input" | "positional" | "secretInputs">
-  >
+  > & { readonly preset?: Readonly<Record<string, string>> }
 ): void {
   if (operation.input === undefined) return;
   const shape = inputShapeOf(operation.input);
@@ -337,7 +351,13 @@ export function addInputFlags(
       refused: { flag, attribute: refused.attributeName() },
     };
   });
-  inputOfCommand.set(command, { shape, fieldFlags, positional, secrets });
+  inputOfCommand.set(command, {
+    shape,
+    fieldFlags,
+    positional,
+    secrets,
+    preset: operation.preset ?? {},
+  });
 }
 
 /** Each field's own description, as the input's JSON Schema publishes it, by its name. */
@@ -533,7 +553,8 @@ export function commandInput(
       { twice }
     );
   }
-  return { ...data, ...flagged };
+  // Last, so what the command is of is never what was typed.
+  return { ...data, ...flagged, ...recorded?.preset };
 }
 
 /**
