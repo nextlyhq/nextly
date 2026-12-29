@@ -266,6 +266,11 @@ function handTheUpgradeItsCommandLine(): void {
       announceStart: () => {},
       planSteps: report => dryRunLines(report),
       logger: () => ({ info: () => {} }),
+      // As a project no coding tool was set up in answers.
+      refreshCodingTools: input => {
+        if (!input.dryRun) throw new Error("the sweep makes dry runs only");
+        return Promise.resolve({ kind: "not-set-up" });
+      },
     })
   );
 }
