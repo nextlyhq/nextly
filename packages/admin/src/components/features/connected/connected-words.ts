@@ -51,6 +51,8 @@ export const CONNECTED_WORDS = {
   askAllTitle: "Revoke everything on this site?",
   askMineTitle: "Revoke everything of yours?",
   notRevoked: "Not revoked.",
+  scopeChanged:
+    "What you may see here has changed. Look at the list, then ask again.",
 } as const;
 
 /** Which of core's own kinds a connection is, or null for a plugin's. */

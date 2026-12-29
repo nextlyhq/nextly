@@ -29,6 +29,7 @@ import {
 import { isApiError } from "@admin/lib/api/parseApiError";
 import type {
   Connection,
+  ConnectionScope,
   ConnectionSource,
   ConnectionSources,
 } from "@admin/services/connectedApi";
@@ -168,6 +169,10 @@ export function ConnectedSection({
   );
 }
 
+/** Whose connections the page shows, as it asks the server for them. */
+const scopeOf = (everybody: boolean): ConnectionScope =>
+  everybody ? "everybody" : "mine";
+
 /** What a question is about: one connection, or all of them. */
 type Asked = Connection | "all";
 
@@ -243,7 +248,7 @@ function Question({
   return asked === "all" ? (
     <RevokeAllDialog
       sources={answer.sources}
-      everybody={answer.everybody}
+      scope={scopeOf(answer.everybody)}
       {...close}
     />
   ) : (
@@ -342,7 +347,7 @@ function SourceRows({
   onRevoke: (connection: Connection) => void;
   onEmpty: (source: string, isEmpty: boolean) => void;
 }): JSX.Element | null {
-  const rows = useConnections(source, everybody);
+  const rows = useConnections(source, scopeOf(everybody));
   // An answer from before a read that failed says nothing of now.
   const isEmpty = !rows.isError && rows.data?.pages[0]?.meta.total === 0;
   useEffect(() => onEmpty(source, isEmpty), [source, isEmpty, onEmpty]);

@@ -20,6 +20,7 @@ import {
 } from "@tanstack/react-query";
 
 import { useAuthSession } from "@admin/hooks/queries/useAuthSession";
+import { isApiError } from "@admin/lib/api/parseApiError";
 import type { ListResponse } from "@admin/lib/api/response-types";
 import {
   endAllConnections,
@@ -28,6 +29,7 @@ import {
   getConnectionsEnding,
   getConnectionSources,
   type Connection,
+  type ConnectionScope,
   type ConnectionsEnding,
   type ConnectionSources,
 } from "@admin/services/connectedApi";
@@ -40,10 +42,31 @@ const connectedKeys = {
   lists: () => ["connected", "list"] as const,
   /** One source's lists, whoever's they hold. */
   source: (source: string) => ["connected", "list", source] as const,
-  list: (source: string, everybody: boolean) =>
-    ["connected", "list", source, everybody ? "everybody" : "mine"] as const,
-  ending: () => ["connected", "ending"] as const,
+  list: (source: string, of: ConnectionScope) =>
+    ["connected", "list", source, of] as const,
+  ending: (of: ConnectionScope) => ["connected", "ending", of] as const,
 };
+
+/**
+ * For a read that says whose connections it asks for. Refused, the person may
+ * not see everybody's any more, so what they may see is asked again and the
+ * page follows it.
+ */
+function useScopedRead(): <T>(read: () => Promise<T>) => Promise<T> {
+  const queryClient = useQueryClient();
+  return async read => {
+    try {
+      return await read();
+    } catch (error) {
+      if (isApiError(error) && error.status === 403) {
+        void queryClient.invalidateQueries({
+          queryKey: connectedKeys.sources(),
+        });
+      }
+      throw error;
+    }
+  };
+}
 
 /** The parts of the list, read fresh on every visit. */
 export function useConnectionSources(): UseQueryResult<
@@ -66,25 +89,36 @@ export function useConnectionSources(): UseQueryResult<
  */
 export function useConnections(
   source: string,
-  everybody: boolean
+  of: ConnectionScope
 ): UseInfiniteQueryResult<Pages, Error> {
+  const scoped = useScopedRead();
   return useInfiniteQuery({
-    queryKey: connectedKeys.list(source, everybody),
-    queryFn: ({ pageParam }) => getConnections(source, pageParam),
+    queryKey: connectedKeys.list(source, of),
+    queryFn: ({ pageParam }) =>
+      scoped(() => getConnections(source, pageParam, of)),
     initialPageParam: 1,
     getNextPageParam: ({ meta }) => (meta.hasNext ? meta.page + 1 : undefined),
     gcTime: 0,
   });
 }
 
-/** What "revoke all" would end now, counted anew each time it is asked. */
-export function useConnectionsEnding(): UseQueryResult<
-  ConnectionsEnding,
-  Error
-> {
+/**
+ * What "revoke all" of `of`'s connections would end now, counted anew each
+ * time it is asked. A count of anybody else's is no answer to that.
+ */
+export function useConnectionsEnding(
+  of: ConnectionScope
+): UseQueryResult<ConnectionsEnding, Error> {
+  const scoped = useScopedRead();
   return useQuery<ConnectionsEnding, Error>({
-    queryKey: connectedKeys.ending(),
-    queryFn: getConnectionsEnding,
+    queryKey: connectedKeys.ending(of),
+    queryFn: async () => {
+      const counted = await scoped(() => getConnectionsEnding(of));
+      if (counted.of !== of) {
+        throw new Error("What would be revoked couldn't be counted.");
+      }
+      return counted;
+    },
     gcTime: 0,
     staleTime: 0,
   });

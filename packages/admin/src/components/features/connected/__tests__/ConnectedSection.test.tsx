@@ -21,18 +21,28 @@ import type {
   ConnectionsEnding,
 } from "@admin/services/connectedApi";
 
-const { menu, zone, sources, list, ending, end, endAll, toastSuccess } =
-  vi.hoisted(() => ({
-    menu: vi.fn(),
-    /** The site's own time zone, as its settings have it. */
-    zone: { current: "UTC" },
-    sources: vi.fn(),
-    list: vi.fn(),
-    ending: vi.fn(),
-    end: vi.fn(),
-    endAll: vi.fn(),
-    toastSuccess: vi.fn(),
-  }));
+const {
+  menu,
+  zone,
+  sources,
+  list,
+  ending,
+  end,
+  endAll,
+  toastSuccess,
+  toastError,
+} = vi.hoisted(() => ({
+  menu: vi.fn(),
+  /** The site's own time zone, as its settings have it. */
+  zone: { current: "UTC" },
+  sources: vi.fn(),
+  list: vi.fn(),
+  ending: vi.fn(),
+  end: vi.fn(),
+  endAll: vi.fn(),
+  toastSuccess: vi.fn(),
+  toastError: vi.fn(),
+}));
 
 vi.mock("@admin/services/connectedApi", () => ({
   getConnectionSources: sources,
@@ -52,7 +62,7 @@ vi.mock("@admin/hooks/queries/useGeneralSettings", () => ({
   useGeneralSettings: () => ({ data: { timezone: zone.current } }),
 }));
 vi.mock("@admin/components/ui/toaster", () => ({
-  toast: { success: toastSuccess, error: vi.fn() },
+  toast: { success: toastSuccess, error: toastError },
 }));
 
 import { CONFIRM_ANSWERS_AFTER_MS } from "../../ai-access/useAnswersAfterAMoment";
@@ -800,5 +810,115 @@ describe("when the list can't be read again", () => {
     expect(
       within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAll })
     ).toBeEnabled();
+  });
+});
+
+describe("whose connections a question is about", () => {
+  const mineOnly = { everybody: false, sources: [SIGN_INS, KEYS] };
+  const everybodys = { everybody: true, sources: [SIGN_INS, KEYS] };
+  const askAll = async (label: string): Promise<HTMLElement> => {
+    fireEvent.click(await button(label));
+    return screen.findByRole("alertdialog");
+  };
+  beforeEach(() => {
+    // As the server answers: whose it is asked for, or, asked for nobody's in
+    // particular, everybody's to a person who may see them.
+    ending.mockImplementation(async (of: "mine" | "everybody" = "everybody") =>
+      counted({ of, version: of, people: of === "mine" ? 1 : 3 })
+    );
+    endAll.mockResolvedValue("Revoked.");
+  });
+
+  it("asks for, counts and ends one's own where the page shows one's own, though the person may see everybody's by now", async () => {
+    sources.mockResolvedValue(mineOnly);
+    show();
+    const asked = await askAll(CONNECTED_WORDS.revokeAllMine);
+    expect(asked).toHaveTextContent(CONNECTED_WORDS.askMineTitle);
+    await confirm(CONNECTED_WORDS.revokeAllMine);
+    await waitFor(() => expect(endAll).toHaveBeenCalledTimes(1));
+    expect(endAll.mock.calls[0]?.[0]).toEqual({ of: "mine", version: "mine" });
+    expect(list.mock.calls.map(call => call[2])).not.toContain("everybody");
+    expect(list.mock.calls.map(call => call[2])).toContain("mine");
+  });
+
+  it("confirms no count of anybody else's than it asks about", async () => {
+    sources.mockResolvedValue(mineOnly);
+    ending.mockResolvedValue(counted({ of: "everybody" }));
+    show();
+    const asked = await askAll(CONNECTED_WORDS.revokeAllMine);
+    expect(
+      await within(asked).findByRole("button", { name: CONNECTED_WORDS.retry })
+    ).toBeVisible();
+    expect(asked).not.toHaveTextContent("of 3 people");
+    expect(
+      within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAllMine })
+    ).toBeDisabled();
+  });
+
+  it.each([
+    [
+      "loses the right to everybody's",
+      everybodys,
+      mineOnly,
+      CONNECTED_WORDS.revokeAll,
+      CONNECTED_WORDS.revokeAllMine,
+      refusal(403, "You may not do this."),
+    ],
+    [
+      "gains the right to everybody's",
+      mineOnly,
+      everybodys,
+      CONNECTED_WORDS.revokeAllMine,
+      CONNECTED_WORDS.revokeAll,
+      refusal(409, "What is connected has changed."),
+    ],
+  ])(
+    "closes, and says so, when the person %s while it is open",
+    async (_, before, after, label, then, refused) => {
+      sources.mockResolvedValue(before);
+      endAll.mockImplementation(async () => {
+        sources.mockResolvedValue(after);
+        throw refused;
+      });
+      show();
+      await askAll(label);
+      await confirm(label);
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(toastError).toHaveBeenCalledWith(CONNECTED_WORDS.scopeChanged);
+      expect(await button(then)).toBeVisible();
+      expect(endAll).toHaveBeenCalledTimes(1);
+      expect(endAll.mock.calls[0]?.[0]).toMatchObject({
+        of: before.everybody ? "everybody" : "mine",
+      });
+    }
+  );
+
+  it("says what was revoked, and nothing else, when the right changed as it was", async () => {
+    sources.mockResolvedValue(everybodys);
+    endAll.mockImplementation(async () => {
+      sources.mockResolvedValue(mineOnly);
+      return "Revoked: 4.";
+    });
+    show();
+    await askAll(CONNECTED_WORDS.revokeAll);
+    await confirm(CONNECTED_WORDS.revokeAll);
+    await waitFor(() =>
+      expect(toastSuccess).toHaveBeenCalledWith("Revoked: 4.")
+    );
+    expect(toastError).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("follows the person's own right once everybody's is refused", async () => {
+    sources.mockResolvedValueOnce(everybodys).mockResolvedValue(mineOnly);
+    list.mockImplementation(
+      async (source: string, _page: number, of: "mine" | "everybody") => {
+        if (of !== "mine") throw refusal(403, "You may not do this.");
+        return all(rows[source] ?? []);
+      }
+    );
+    show();
+    expect(await button(CONNECTED_WORDS.revokeAllMine)).toBeVisible();
+    expect(await screen.findByText("Menu sync")).toBeVisible();
   });
 });

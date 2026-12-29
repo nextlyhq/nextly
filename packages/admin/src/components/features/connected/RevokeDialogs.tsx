@@ -18,7 +18,7 @@ import {
   AlertDialogTitle,
   Button,
 } from "@nextlyhq/ui";
-import type { JSX, ReactNode } from "react";
+import { useEffect, useRef, useState, type JSX, type ReactNode } from "react";
 
 import { useAnswersAfterAMoment } from "@admin/components/features/ai-access/useAnswersAfterAMoment";
 import { toast } from "@admin/components/ui/toaster";
@@ -30,6 +30,7 @@ import {
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type {
   Connection,
+  ConnectionScope,
   ConnectionSource,
 } from "@admin/services/connectedApi";
 
@@ -160,18 +161,36 @@ export function RevokeOneDialog({
   );
 }
 
-/** Before everything, or everything of one's own, is revoked. */
+/**
+ * Before everything, or everything of one's own, is revoked. The question's
+ * words, its numbers and what is ended are all of the scope it was opened
+ * with. Where the page comes to show another one, it closes: a question is
+ * never re-worded under its confirm.
+ */
 export function RevokeAllDialog({
   sources,
-  everybody,
+  scope,
   onClose,
   returnFocus,
 }: AskedProps & {
   sources: readonly ConnectionSource[];
-  everybody: boolean;
-}): JSX.Element {
-  const ending = useConnectionsEnding();
+  /** Whose connections the page shows. */
+  scope: ConnectionScope;
+}): JSX.Element | null {
+  const [of] = useState(scope);
+  const ending = useConnectionsEnding(of);
   const end = useEndAllConnections();
+  // While an end is on its way its own answer closes the question.
+  const outdated = of !== scope && !end.isPending && !end.isSuccess;
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    if (!outdated) return;
+    toast.error(CONNECTED_WORDS.scopeChanged);
+    close.current();
+  }, [outdated]);
+  if (outdated) return null;
+
   // Counted for this question: an answer kept from the one before is not it,
   // nor is one kept because counting again failed.
   const counted = ending.isFetching || ending.isError ? undefined : ending.data;
@@ -180,10 +199,14 @@ export function RevokeAllDialog({
   return (
     <Question
       title={
-        everybody ? CONNECTED_WORDS.askAllTitle : CONNECTED_WORDS.askMineTitle
+        of === "everybody"
+          ? CONNECTED_WORDS.askAllTitle
+          : CONNECTED_WORDS.askMineTitle
       }
       confirm={
-        everybody ? CONNECTED_WORDS.revokeAll : CONNECTED_WORDS.revokeAllMine
+        of === "everybody"
+          ? CONNECTED_WORDS.revokeAll
+          : CONNECTED_WORDS.revokeAllMine
       }
       // With no new numbers, why there are none is what there is to say.
       error={ending.error ?? end.error}
@@ -192,12 +215,15 @@ export function RevokeAllDialog({
       ready={some}
       onConfirm={() => {
         if (counted === undefined) return;
-        end.mutate(counted, {
-          onSuccess: message => {
-            toast.success(message);
-            onClose();
-          },
-        });
+        end.mutate(
+          { of, version: counted.version },
+          {
+            onSuccess: message => {
+              toast.success(message);
+              onClose();
+            },
+          }
+        );
       }}
       onClose={onClose}
       returnFocus={returnFocus}

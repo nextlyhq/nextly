@@ -68,9 +68,17 @@ export interface ConnectionCount {
   count: number;
 }
 
+/**
+ * Whose connections are asked for. Always said, never left to the server to
+ * choose: it would answer by what the person may see now, which can be another
+ * thing than what the page shows. Everybody's is refused to whoever may not
+ * see it.
+ */
+export type ConnectionScope = "mine" | "everybody";
+
 /** What "revoke all" would end now, with the version of exactly that. */
 export interface ConnectionsEnding {
-  of: "mine" | "everybody";
+  of: ConnectionScope;
   version: string;
   ends: ConnectionCount[];
   people: number;
@@ -91,10 +99,11 @@ export async function getConnectionSources(): Promise<ConnectionSources> {
 /** One page of one part. */
 export async function getConnections(
   source: string,
-  page: number
+  page: number,
+  of: ConnectionScope
 ): Promise<ListResponse<Connection>> {
   return fetcher<ListResponse<Connection>>(
-    `${at(source)}?page=${page}`,
+    `${at(source)}?of=${of}&page=${page}`,
     { cache: "no-store" },
     true
   );
@@ -116,9 +125,11 @@ export async function endConnection(connection: {
 }
 
 /** What "revoke all" would end now. */
-export async function getConnectionsEnding(): Promise<ConnectionsEnding> {
+export async function getConnectionsEnding(
+  of: ConnectionScope
+): Promise<ConnectionsEnding> {
   return fetcher<ConnectionsEnding>(
-    `${BASE}/ending`,
+    `${BASE}/ending?of=${of}`,
     { cache: "no-store" },
     true
   );
