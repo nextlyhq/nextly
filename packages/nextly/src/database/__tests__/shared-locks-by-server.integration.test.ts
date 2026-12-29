@@ -7,6 +7,10 @@
  * told at its connect that it is on such a server, whose words MySQL 8 takes too, and as the server
  * under the test is. Every statement is read as it was sent.
  *
+ * Only the write itself is read, never what makes it ready, which takes the same lock on the same
+ * collection. And each lock is looked for on the table whose rows the write shares: another table's,
+ * or another write's, never answers for it.
+ *
  * What separates a correct lock from a plausible broken one: a caller that writes its own reaches
  * the server as `FOR SHARE`, which MariaDB and TiDB refuse; and a read that asks for the exclusive
  * lock where the same transaction already shares the row deadlocks with another doing the same,
@@ -77,205 +81,271 @@ function wordsOf(version = ""): string {
   return /tidb/i.test(version) ? "FOR UPDATE" : "FOR SHARE";
 }
 
-/** Each write, what must stand after it, and whether it always takes a shared lock. */
+/** A write, once it is ready to be made. */
+interface Ready {
+  /** The write alone: what it sends is what is read. */
+  write: () => Promise<unknown>;
+  /** What must stand once it is made. */
+  stands?: () => Promise<void>;
+}
+
 interface Write {
-  make: (site: Site) => Promise<unknown>;
-  locks: boolean;
+  /** The tables whose rows it reads under a shared lock. */
+  shares: readonly string[];
+  /** Makes what the write needs, and answers it. */
+  ready: (site: Site) => Promise<Ready> | Ready;
 }
 
 interface Site {
   t: TestNextly;
   ctx: PluginContext;
   note: (title: string) => Promise<string>;
+  page: (title: string) => Promise<string>;
 }
+
+/** The collections' registry: every entry's write shares its collection's row. */
+const REGISTRY = "dynamic_collections";
 
 const WRITES: Record<string, Write> = {
   "an entry's create": {
-    locks: true,
-    make: async ({ t, note }) => {
-      const id = await note("made");
-      expect(await titleOf(t, NOTES, id)).toBe("made");
+    shares: [REGISTRY],
+    ready: ({ t, note }) => {
+      let id = "";
+      return {
+        write: async () => {
+          id = await note("made");
+        },
+        stands: async () => expect(await titleOf(t, NOTES, id)).toBe("made"),
+      };
     },
   },
   "an entry's update": {
-    locks: true,
-    make: async ({ t, note }) => {
+    shares: [REGISTRY],
+    ready: async ({ t, note }) => {
       const id = await note("before");
-      await t.nextly.update({
-        collection: NOTES,
-        id,
-        overrideAccess: true,
-        data: { title: "after", _overwrite: true },
-      });
-      expect(await titleOf(t, NOTES, id)).toBe("after");
+      return {
+        write: () => retitle(t, id, "after"),
+        stands: async () => expect(await titleOf(t, NOTES, id)).toBe("after"),
+      };
     },
   },
   "an entry's delete": {
-    locks: true,
-    make: async ({ t, note }) => {
+    shares: [REGISTRY],
+    ready: async ({ t, note }) => {
       const id = await note("gone");
-      await t.nextly.delete({ collection: NOTES, id, overrideAccess: true });
-      expect(await titleOf(t, NOTES, id)).toBeUndefined();
+      return {
+        write: () => remove(t, NOTES, id),
+        stands: async () => expect(await titleOf(t, NOTES, id)).toBeUndefined(),
+      };
     },
   },
-  "a delete to the trash and its restore": {
-    locks: true,
-    make: async ({ t }) => {
-      const made = await t.nextly.create({
-        collection: PAGES,
-        overrideAccess: true,
-        data: { title: "back", status: "published" },
-      });
-      const id = String(made.item.id);
-      await t.nextly.delete({ collection: PAGES, id, overrideAccess: true });
-      await t.nextly.trash.restore({ collection: PAGES, id });
-      expect(await titleOf(t, PAGES, id)).toBe("back");
+  "a delete to the trash": {
+    shares: [REGISTRY],
+    ready: async ({ t, page }) => {
+      const id = await page("away");
+      return {
+        write: () => remove(t, PAGES, id),
+        stands: async () => expect(await titleOf(t, PAGES, id)).toBeUndefined(),
+      };
+    },
+  },
+  "a restore from the trash": {
+    shares: [REGISTRY],
+    ready: async ({ t, page }) => {
+      const id = await page("back");
+      await remove(t, PAGES, id);
+      return {
+        write: () => t.nextly.trash.restore({ collection: PAGES, id }),
+        stands: async () => expect(await titleOf(t, PAGES, id)).toBe("back"),
+      };
     },
   },
   "a bulk delete": {
-    locks: true,
-    make: async ({ t, note }) => {
+    shares: [REGISTRY],
+    ready: async ({ t, note }) => {
       const ids = [await note("one"), await note("two")];
-      const { failures } = await t.nextly.bulkDelete({
-        collection: NOTES,
-        ids,
-      });
-      expect(failures).toEqual([]);
-      for (const id of ids) {
-        expect(await titleOf(t, NOTES, id)).toBeUndefined();
-      }
+      return {
+        write: async () => {
+          const { failures } = await t.nextly.bulkDelete({
+            collection: NOTES,
+            ids,
+          });
+          expect(failures).toEqual([]);
+        },
+        stands: async () => {
+          for (const id of ids) {
+            expect(await titleOf(t, NOTES, id)).toBeUndefined();
+          }
+        },
+      };
     },
   },
   "a publish": {
-    locks: true,
-    make: async ({ t }) => {
-      const made = await t.nextly.create({
-        collection: PAGES,
-        overrideAccess: true,
-        data: { title: "draft" },
-      });
-      const id = String(made.item.id);
-      const published = await t.nextly.update({
-        collection: PAGES,
-        id,
-        overrideAccess: true,
-        data: { title: "live", status: "published", _overwrite: true },
-      });
-      expect(published.item).toMatchObject({
-        title: "live",
-        status: "published",
-      });
+    shares: [REGISTRY],
+    ready: async ({ t, page }) => {
+      const id = await page("draft");
+      return {
+        write: async () => {
+          const published = await t.nextly.update({
+            collection: PAGES,
+            id,
+            overrideAccess: true,
+            data: { title: "live", status: "published", _overwrite: true },
+          });
+          expect(published.item).toMatchObject({
+            title: "live",
+            status: "published",
+          });
+        },
+      };
     },
   },
   "a Single's save": {
-    locks: false,
-    make: async ({ t }) => {
-      for (const title of ["home", "home again"]) {
-        await t.nextly.updateSingle({
+    shares: [],
+    ready: async ({ t }) => {
+      const save = (title: string) =>
+        t.nextly.updateSingle({
           slug: HOME,
           overrideAccess: true,
           data: { title, _overwrite: true },
         });
-      }
-      const home = await t.nextly.findSingle({
-        slug: HOME,
-        overrideAccess: true,
-      });
-      expect(home).toMatchObject({ title: "home again" });
+      await save("home");
+      return {
+        write: () => save("home again"),
+        stands: async () => {
+          const home = await t.nextly.findSingle({
+            slug: HOME,
+            overrideAccess: true,
+          });
+          expect(home).toMatchObject({ title: "home again" });
+        },
+      };
     },
   },
   "a plugin's hold of an entry": {
-    locks: true,
-    make: async ({ ctx, note }) => {
+    shares: [REGISTRY, `dc_${NOTES}`],
+    ready: async ({ ctx, note }) => {
       const id = await note("held");
       const { collections } = ctx.services;
-      expect(
-        await collections.withTransaction(tx =>
-          collections.holdEntryInTransaction(tx, NOTES, id)
-        )
-      ).toBe(true);
+      return {
+        write: async () => {
+          const held = await collections.withTransaction(tx =>
+            collections.holdEntryInTransaction(tx, NOTES, id)
+          );
+          expect(held).toBe(true);
+        },
+      };
     },
   },
   "a plugin's `ctx.db` lock": {
-    locks: true,
-    make: async ({ ctx }) => {
+    shares: ["sls__counters"],
+    ready: async ({ ctx }) => {
       await ctx.db.insert(counters, { name: "a" });
-      const rows = await ctx.db.transaction(tx =>
-        tx.select(counters).lock("share").all()
-      );
-      expect(rows.map(row => row.name)).toContain("a");
+      return {
+        write: async () => {
+          const rows = await ctx.db.transaction(tx =>
+            tx.select(counters).lock("share").all()
+          );
+          expect(rows.map(row => row.name)).toContain("a");
+        },
+      };
     },
   },
   "a version's mark": {
-    locks: true,
-    make: async ({ t, note }) => {
+    shares: [REGISTRY],
+    ready: async ({ t, note }) => {
       const entryId = await note("marked");
       const ref = {
         scopeKind: "collection" as const,
         scopeSlug: NOTES,
         entryId,
       };
-      await adapterOf(t).transaction((tx: TransactionContext) =>
-        marks.pin(tx, { ref, slot: "seen", versionNo: 1 })
-      );
+      return {
+        write: () =>
+          adapterOf(t).transaction((tx: TransactionContext) =>
+            marks.pin(tx, { ref, slot: "seen", versionNo: 1 })
+          ),
+      };
     },
   },
   "the last super-admin's check": {
-    locks: true,
-    make: async ({ t }) => {
+    shares: ["role_inherits", "user_roles"],
+    ready: async ({ t }) => {
       const role = await superAdminRole(t);
       const { userRoles } = new ServiceContainer(t.adapter);
-      expect(await userRoles.unassignRoleFromUser("ben", role)).toMatchObject({
-        success: true,
-      });
-      await expect(
-        userRoles.unassignRoleFromUser("ada", role)
-      ).rejects.toMatchObject({ code: "CONFLICT" });
       await makeSuperAdmin(t, "ben");
+      return {
+        write: async () => {
+          expect(
+            await userRoles.unassignRoleFromUser("ben", role)
+          ).toMatchObject({ success: true });
+          await expect(
+            userRoles.unassignRoleFromUser("ada", role)
+          ).rejects.toMatchObject({ code: "CONFLICT" });
+        },
+      };
     },
   },
   "two writers of one collection at once": {
-    locks: true,
-    make: async ({ t, note }) => {
+    shares: [REGISTRY],
+    ready: async ({ t, note }) => {
       const ids = [await note("ana"), await note("bea")];
-      for (const round of [1, 2, 3]) {
-        await Promise.all(
-          ids.map(id =>
-            t.nextly.update({
-              collection: NOTES,
-              id,
-              overrideAccess: true,
-              data: { title: `round ${round}`, _overwrite: true },
-            })
-          )
-        );
-      }
-      for (const id of ids) expect(await titleOf(t, NOTES, id)).toBe("round 3");
+      return {
+        write: async () => {
+          for (const round of [1, 2, 3]) {
+            await Promise.all(ids.map(id => retitle(t, id, `round ${round}`)));
+          }
+        },
+        stands: async () => {
+          for (const id of ids) {
+            expect(await titleOf(t, NOTES, id)).toBe("round 3");
+          }
+        },
+      };
     },
   },
   "two deletes to one collection's trash at once": {
-    locks: true,
-    make: async ({ t }) => {
-      const ids: string[] = [];
-      for (const title of ["left", "right"]) {
-        const made = await t.nextly.create({
-          collection: PAGES,
-          overrideAccess: true,
-          data: { title, status: "published" },
-        });
-        ids.push(String(made.item.id));
-      }
-      await Promise.all(
-        ids.map(id =>
-          t.nextly.delete({ collection: PAGES, id, overrideAccess: true })
-        )
-      );
-      for (const id of ids) {
-        expect(await titleOf(t, PAGES, id)).toBeUndefined();
-      }
+    shares: [REGISTRY],
+    ready: async ({ t, page }) => {
+      const ids = [await page("left"), await page("right")];
+      return {
+        write: () => Promise.all(ids.map(id => remove(t, PAGES, id))),
+        stands: async () => {
+          for (const id of ids) {
+            expect(await titleOf(t, PAGES, id)).toBeUndefined();
+          }
+        },
+      };
     },
   },
 };
+
+const retitle = (t: TestNextly, id: string, title: string) =>
+  t.nextly.update({
+    collection: NOTES,
+    id,
+    overrideAccess: true,
+    data: { title, _overwrite: true },
+  });
+
+const remove = (t: TestNextly, collection: string, id: string) =>
+  t.nextly.delete({ collection, id, overrideAccess: true });
+
+/**
+ * The words each locked read of `sent` ended in, by the table its rows are of, and in no table's
+ * name where it reads none.
+ */
+function locksByTable(sent: readonly string[]): Map<string, Set<string>> {
+  const locks = new Map<string, Set<string>>();
+  for (const statement of sent) {
+    const words = LOCK.exec(statement)?.[1];
+    if (words === undefined) continue;
+    const table = /\bfrom\s+`([^`]+)`/i.exec(statement)?.[1] ?? "";
+    const known = locks.get(table) ?? new Set<string>();
+    locks.set(table, known.add(words.replace(/\s+/g, " ").toUpperCase()));
+  }
+  return locks;
+}
 
 /** The entry's title as stored, or undefined where there is no such entry. */
 async function titleOf(
@@ -328,20 +398,25 @@ async function boot(dialect: TestDialect): Promise<Site> {
       }),
     ],
   });
-  if (ctx === undefined) throw new Error("the plugin never started");
-  await account(t, "ada", "Ada", minute(1));
-  await account(t, "ben", "Ben", minute(2));
-  await makeSuperAdmin(t, "ada");
-  await makeSuperAdmin(t, "ben");
-  const note = async (title: string) => {
+  try {
+    if (ctx === undefined) throw new Error("the plugin never started");
+    await account(t, "ada", "Ada", minute(1));
+    await account(t, "ben", "Ben", minute(2));
+    await makeSuperAdmin(t, "ada");
+  } catch (error) {
+    // Nobody is handed this site, so nobody else would end it.
+    await t.destroy();
+    throw error;
+  }
+  const making = (collection: string) => async (title: string) => {
     const made = await t.nextly.create({
-      collection: NOTES,
+      collection,
       overrideAccess: true,
       data: { title },
     });
     return String(made.item.id);
   };
-  return { t, ctx, note };
+  return { t, ctx, note: making(NOTES), page: making(PAGES) };
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -385,24 +460,30 @@ describe.each(getConfiguredTestDialects())(
         it.each(Object.keys(WRITES))(
           "%s is made",
           async name => {
-            const { make, locks } = WRITES[name]!;
+            const { shares, ready } = WRITES[name]!;
+            const { write, stands } = await ready(site);
             const recorder = await recordStatements(adapterOf(site.t), dialect);
             try {
-              await make(site);
+              await write();
             } finally {
               recorder.uninstall();
             }
+            await stands?.();
             // PostgreSQL's words are its own, and SQLite has no row locks.
             if (expected === undefined) return;
-            const sent = recorder.statements.flatMap(
-              each =>
-                LOCK.exec(each)?.[1]?.replace(/\s+/g, " ").toUpperCase() ?? []
+            const locks = locksByTable(recorder.statements);
+            // On each table the write shares, this server's words and no others.
+            expect(
+              Object.fromEntries(
+                shares.map(table => [table, [...(locks.get(table) ?? [])]])
+              )
+            ).toEqual(
+              Object.fromEntries(shares.map(table => [table, [expected]]))
             );
-            // A shared lock in this server's words alone, beside the exclusive
-            // ones, which are the same words everywhere.
+            // Anywhere else, no other words for a shared lock than this server's.
             const known = ["FOR UPDATE", expected];
+            const sent = [...locks.values()].flatMap(words => [...words]);
             expect(sent.filter(each => !known.includes(each))).toEqual([]);
-            if (locks) expect(sent).toContain(expected);
           },
           60_000
         );

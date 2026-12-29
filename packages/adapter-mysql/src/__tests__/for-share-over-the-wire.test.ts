@@ -95,12 +95,16 @@ async function connectedTo(
     url: `mysql://someone@127.0.0.1:${port}/site`,
     pool: { max: 1 },
   });
+  // Known before the connect, so a connect that fails leaves no server listening.
+  close = async () => {
+    try {
+      await adapter.disconnect();
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    }
+  };
   await adapter.connect();
   adapter.setTableResolver({ getTable: () => posts } as never);
-  close = async () => {
-    await adapter.disconnect();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  };
   return { adapter, received };
 }
 

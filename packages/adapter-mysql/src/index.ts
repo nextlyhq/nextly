@@ -464,6 +464,13 @@ export class MySqlAdapter extends DrizzleAdapter {
    */
   private pool: Pool | null = null;
 
+  /**
+   * Each pool a `connect` is opening, whose server is not known yet. Nothing
+   * is handed out on one: a handle on it could ask for a lock the server
+   * rejects.
+   */
+  private readonly opening = new Set<Pool>();
+
   /** Stops closing the pool's idle connections; a no-op until a pool exists. */
   private stopIdleSweep: () => void = () => {};
 
@@ -535,6 +542,8 @@ export class MySqlAdapter extends DrizzleAdapter {
       logger: this.config.logger,
     });
 
+    // Handed out only once the server is known (`opening`).
+    let opened: Pool | undefined;
     try {
       // Warned once, here, rather than on every session configuration the
       // standalone connections build: the configuration cannot change
@@ -581,7 +590,8 @@ export class MySqlAdapter extends DrizzleAdapter {
         this.config.logger
       );
       // Cast to our Pool interface - mysql2's mixin types don't resolve properly
-      this.pool = pool as unknown as Pool;
+      opened = pool as unknown as Pool;
+      this.opening.add(opened);
 
       // Verify connection with smoke test, then check dialect version.
       // Why: F17 hard-fails at connect on real MySQL <8.0 (no variant
@@ -589,7 +599,7 @@ export class MySqlAdapter extends DrizzleAdapter {
       // PlanetScale, Vitess) log a warning via the adapter logger and
       // proceed. Truly unparseable strings hard-fail so users see the
       // issue at boot rather than mid-apply.
-      const connection = await this.pool.getConnection();
+      const connection = await opened.getConnection();
       try {
         await connection.query("SELECT 1");
         const {
@@ -623,13 +633,18 @@ export class MySqlAdapter extends DrizzleAdapter {
           connection,
           variant
         ).catch(() => undefined);
-        this.connected = true;
-
         if (this.config.logger?.info) {
           this.config.logger.info("MySQL connection established", {
             host: this.config.host ?? "from URL",
             database: this.config.database ?? "from URL",
           });
+        }
+
+        this.connected = true;
+        // Not one a disconnect closed meanwhile. In this server's words, so
+        // every handle on it asks for a lock the server has.
+        if (this.opening.delete(opened)) {
+          this.pool = this.inServersWords?.(opened) ?? opened;
         }
       } finally {
         connection.release();
@@ -637,9 +652,8 @@ export class MySqlAdapter extends DrizzleAdapter {
     } catch (error) {
       // Clean up on failure
       this.stopIdleSweep();
-      if (this.pool) {
-        await this.pool.end().catch(() => {});
-        this.pool = null;
+      if (opened && this.opening.delete(opened)) {
+        await opened.end().catch(() => {});
       }
       throw this.classifyError(error);
     }
@@ -649,18 +663,12 @@ export class MySqlAdapter extends DrizzleAdapter {
    * From here on, a shared row lock is asked for in the words of the server
    * its version tells of. MySQL 8, Aurora MySQL and Vitess take `FOR SHARE`,
    * so nothing stands before the driver there. MariaDB and TiDB reject it, so
-   * everything after the connect goes through a view of the pool
-   * (`for-share`). A Drizzle handle made while the version was being read is
-   * on the driver's own pool, and is not handed out again.
+   * everything goes through a view of the pool (`for-share`).
    */
   private askInWordsOf(variant: DialectVariant | null): void {
     const clause = sharedLockClause(variant);
     this.inServersWords =
       clause === "FOR SHARE" ? undefined : viewsInServersWords(clause);
-    if (this.inServersWords === undefined || this.pool === null) return;
-    this.pool = this.inServersWords(this.pool);
-    this.drizzleBare = undefined;
-    this.drizzleByRelations = new WeakMap();
   }
 
   /**
@@ -677,21 +685,24 @@ export class MySqlAdapter extends DrizzleAdapter {
     // this closes the repopulation window where a concurrent getDrizzle()
     // call during the (async) pool.end() could cache an instance wrapping
     // the closing pool.
-    const pool = this.pool;
+    // One a `connect` is still opening is closed with it.
+    const pools = [...this.opening];
+    if (this.pool) pools.push(this.pool);
+    this.opening.clear();
     this.pool = null;
     // The pool's end closes every connection; the sweep must not close one
     // under it.
     this.stopIdleSweep();
     this.drizzleBare = undefined;
     this.drizzleByRelations = new WeakMap();
-    if (!pool) {
+    if (pools.length === 0) {
       return;
     }
 
     try {
       // With the pool detached no session starts; those running end first.
       await Promise.allSettled([...this.sessions]);
-      await pool.end();
+      await Promise.all(pools.map(pool => pool.end()));
 
       if (this.config.logger?.info) {
         this.config.logger.info("MySQL connection closed");

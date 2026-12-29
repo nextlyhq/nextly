@@ -28,6 +28,8 @@ const server = vi.hoisted(() => ({
   beforeVersion: undefined as undefined | (() => void),
   /** The driver's own pool, as it was made. */
   pool: undefined as undefined | { pool: object },
+  /** How many of the driver's pools were ended, which send nothing any more. */
+  ended: 0,
 }));
 
 // The rule as it is, and whether it was put before the driver at all.
@@ -77,8 +79,10 @@ vi.mock("mysql2/promise", () => {
   const createPool = () => {
     const listeners: ((connection: Connection) => void)[] = [];
     let connection: Connection | undefined;
+    let ended = false;
     /** The pool's one connection, announced when it opens, before anyone is handed it. */
     const opened = () => {
+      if (ended) throw new Error("Pool is closed.");
       if (connection === undefined) {
         connection = new Connection();
         for (const listen of listeners) listen(connection);
@@ -92,7 +96,10 @@ vi.mock("mysql2/promise", () => {
         opened()
           .promise()
           .query(...args),
-      end: async () => undefined,
+      end: async () => {
+        ended = true;
+        server.ended += 1;
+      },
       pool: {
         config: {},
         _allConnections: { length: 0 },
@@ -137,6 +144,7 @@ beforeEach(() => {
   server.version = "8.0.40";
   server.sent.length = 0;
   server.beforeVersion = undefined;
+  server.ended = 0;
   vi.mocked(viewsInServersWords).mockClear();
 });
 
@@ -229,30 +237,67 @@ describe.each([
   });
 });
 
-describe("a Drizzle handle asked for while the version is being read", () => {
-  const during = async (version: string) => {
-    server.version = version;
+describe.each([
+  ["MySQL 8", "8.0.40", "FOR SHARE"],
+  ["MariaDB", "11.4.13-MariaDB-ubu2404", "LOCK IN SHARE MODE"],
+])("an adapter used while it connects to %s", (_server, version, clause) => {
+  /** An adapter, and what asking it for a Drizzle handle as the version is read answered. */
+  function connecting(as: string) {
+    server.version = as;
     const adapter = createMySqlAdapter({ url: "mysql://localhost:3306/test" });
-    let handle: MySql2Database | undefined;
+    const early: { handle?: MySql2Database; error?: unknown } = {};
     server.beforeVersion = () => {
-      handle ??= adapter.getDrizzle<MySql2Database>();
+      server.beforeVersion = undefined;
+      try {
+        early.handle = adapter.getDrizzle<MySql2Database>();
+      } catch (error) {
+        early.error = error;
+      }
     };
-    await adapter.connect();
-    server.sent.length = 0;
-    return { adapter, handle };
-  };
+    return { adapter, early };
+  }
 
-  it("is not handed out again on MariaDB, which it would ask for a lock it rejects", async () => {
-    const { adapter, handle } = await during("11.4.13-MariaDB-ubu2404");
-    const after = adapter.getDrizzle<MySql2Database>();
-    expect(after).not.toBe(handle);
-    await after.select().from(posts).for("share");
-    expect(lockSent()).toBe("LOCK IN SHARE MODE");
+  it("gives no handle that would ask for a lock in other words than the server's", async () => {
+    const { adapter, early } = connecting(version);
+    await adapter.connect();
+    expect(early.handle).toBeUndefined();
+    expect(early.error).toMatchObject({ kind: "connection" });
+    server.sent.length = 0;
+    await adapter
+      .getDrizzle<MySql2Database>()
+      .select()
+      .from(posts)
+      .for("share");
+    expect(lockSent()).toBe(clause);
   });
 
-  it("is the one handed out on MySQL", async () => {
-    const { adapter, handle } = await during("8.0.40");
-    expect(adapter.getDrizzle<MySql2Database>()).toBe(handle);
+  it("gives a handle on its new pool once a connect that failed is made again", async () => {
+    const { adapter } = connecting("no version at all");
+    await expect(adapter.connect()).rejects.toThrow();
+    expect(server.ended).toBe(1);
+    expect(adapter.isConnected()).toBe(false);
+    server.version = version;
+    await adapter.connect();
+    await adapter
+      .getDrizzle<MySql2Database>()
+      .select()
+      .from(posts)
+      .for("share");
+    expect(lockSent()).toBe(clause);
+  });
+
+  it("closes the pool it was opening where it is disconnected meanwhile", async () => {
+    server.version = version;
+    const adapter = createMySqlAdapter({ url: "mysql://localhost:3306/test" });
+    let closed: Promise<void> | undefined;
+    server.beforeVersion = () => {
+      server.beforeVersion = undefined;
+      closed = adapter.disconnect();
+    };
+    await adapter.connect().catch(() => undefined);
+    await closed;
+    expect(server.ended).toBe(1);
+    expect(adapter.isConnected()).toBe(false);
   });
 });
 
@@ -343,20 +388,62 @@ describe("a view of the driver's pool", () => {
 
 describe("the text of a statement", () => {
   it.each([
+    ["a user variable named `for`", "SELECT @for share"],
+    ["a system variable's name", "SELECT @@for share"],
+    ["a name with a dollar sign", "SELECT * FROM foo$for share"],
+    ["a name past ASCII", "SELECT * FROM caf\u00e9for share"],
+    ["a column named `for`", "SELECT t.for share"],
+    ["a column named `for`, apart from its table", "SELECT t . for share"],
+    ["a space that is part of a name", "SELECT * FROM for\u00a0share"],
+    ["a word that only ends like it", "SELECT 1 FROM before share"],
+    ["a name that begins with a digit", "SELECT * FROM 1for share"],
     ["a value that ends in the words", "SELECT 'take it for share'"],
-    ["a name that does", "SELECT 1 AS `for share`"],
+    ["a value in double quotes", 'SELECT "take it for share"'],
+    ["a name in backticks", "SELECT 1 AS `for share`"],
     ["the words inside it", "SELECT 'for share' FROM `posts` WHERE `id` = ?"],
+    ["a comment to the end of the line", "SELECT 1 -- for share"],
+    ["a comment after a number sign", "SELECT 1 # not for share"],
+    ["a comment in brackets", "SELECT 1 /* for share */"],
+    [
+      "a comment after a value that holds a quote",
+      "SELECT 'it\\'s' -- for share",
+    ],
     ["a lock that skips what is held", "SELECT 1 FOR SHARE SKIP LOCKED"],
     ["a lock that doesn't wait", "SELECT 1 FOR SHARE NOWAIT"],
     ["a lock inside brackets", "SELECT * FROM (SELECT 1 FOR SHARE) AS x"],
-    ["a word that only ends like it", "SELECT 1 FROM before share"],
   ])("is left as it is with %s", (_case, text) => {
     expect(withSharedLock(text, "LOCK IN SHARE MODE")).toBe(text);
   });
 
-  it("keeps what follows the lock", () => {
-    expect(withSharedLock("SELECT 1 for  share ;\n", "FOR UPDATE")).toBe(
-      "SELECT 1 FOR UPDATE ;\n"
+  it.each([
+    ["at its end", "SELECT 1 ", "FOR SHARE", ""],
+    ["in small letters", "SELECT 1 ", "for share", ""],
+    ["over two lines", "SELECT 1\n", "FOR\n  SHARE", ""],
+    ["with what follows it", "SELECT 1 ", "for  share", " ;\n"],
+    ["after a subquery", "SELECT * FROM (SELECT 1) AS x ", "FOR SHARE", ""],
+    ["beside a name in backticks", "SELECT * FROM `posts`", "FOR SHARE", ""],
+    ["beside a value", "SELECT 1 FROM t WHERE a = 'b'", "FOR SHARE", ""],
+    ["beside a bracket", "SELECT 1 FROM t WHERE (a = 1)", "FOR SHARE", ""],
+    ["after a comment's line", "SELECT 1 -- don't wait\n", "FOR SHARE", ""],
+    ["after a comment in brackets", "SELECT 1 /* it's */ ", "FOR SHARE", ""],
+    [
+      "after a value that looks like a comment",
+      "SELECT '# -- ' ",
+      "FOR SHARE",
+      "",
+    ],
+    ["after a value over two lines", "SELECT 'a\n# b' ", "FOR SHARE", ""],
+    ["after two minus signs", "SELECT 5--1 ", "FOR SHARE", ""],
+  ])("has its lock changed %s", (_case, before, lock, after) => {
+    expect(withSharedLock(before + lock + after, "FOR UPDATE")).toBe(
+      `${before}FOR UPDATE${after}`
     );
+  });
+
+  it("is read once however long it is", () => {
+    const text = `SELECT 1 FOR SHARE${" ".repeat(200_000)}x`;
+    const started = performance.now();
+    expect(withSharedLock(text, "FOR UPDATE")).toBe(text);
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
