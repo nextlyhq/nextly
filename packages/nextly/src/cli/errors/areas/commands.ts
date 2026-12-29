@@ -122,7 +122,7 @@ export const COMMAND_CODES = defineCodes({
   },
   MEDIA_REINDEX_UNDECLARED_CONTENT: {
     cause:
-      "The database holds a collection or Single with a `json` field, or media used in a language, that the project's code does not declare, so `nextly media reindex-usage` changed nothing.",
+      "The database holds a collection or Single with a `json` field that the project's code does not declare, so `nextly media reindex-usage` changed nothing.",
   },
   MEDIA_REINDEX_OVERTAKEN: {
     cause:
@@ -528,12 +528,10 @@ export function codeDiffersFromDatabase(
 
 /**
  * `nextly media reindex-usage` found content only the database holds: `types`
- * names each type with its `json` fields, and `languages` those media is used
- * in that the code does not list.
+ * names each type with its `json` fields.
  */
 export function mediaReindexUndeclaredContent(
-  types: readonly string[],
-  languages: readonly string[]
+  types: readonly string[]
 ): CliError {
   return new CliError("MEDIA_REINDEX_UNDECLARED_CONTENT", {
     what: "Nothing was changed: the database holds content this project's code does not declare.",
@@ -542,11 +540,6 @@ export function mediaReindexUndeclaredContent(
       ...types.map(
         type => `only code says which media these \`json\` fields use: ${type}`
       ),
-      ...(languages.length === 0
-        ? []
-        : [
-            `media is used in languages this code does not list: ${languages.map(code => `\`${code}\``).join(", ")}`,
-          ]),
     ].join("\n"),
     next: "If your deployed code has removed them, run this again with `--accept-removed`; if not, run it from the deployed code.",
   });
