@@ -72,7 +72,7 @@ export function createMediaCommand(): Command {
         )
         .option(
           "--accept-removed",
-          "Go on where the database holds a collection or Single with a json field, or media used in a language, that the deployed code has removed",
+          "Go on where the database holds a collection or Single with a json field that the deployed code has removed",
           false
         )
     ).action(

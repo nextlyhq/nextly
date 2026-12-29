@@ -9,6 +9,9 @@
  * one: the text of a translated field, which has always been read in every
  * language its rows hold, beside a field group's, whose instances are read one
  * language at a time.
+ *
+ * The site has one database connection, which a save's transaction holds: a read
+ * the record makes anywhere but on that transaction waits for it, and fails.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -44,6 +47,9 @@ import { reindexMediaUsage } from "../usage/reindex-usage";
 import { fieldGroupLanguages } from "../usage/stored-languages";
 
 perLanguageStorageSuite();
+
+/** How long a read waits for the one connection before it fails. */
+const POOL_WAIT_MS = 5_000;
 
 const POSTS = "leftlangposts";
 const HOME = "leftlanghome";
@@ -110,9 +116,11 @@ describe.each(getConfiguredTestDialects())(
     /** The site on this test's database, its configuration listing `locales`. */
     async function start(locales: string[]): Promise<TestNextly> {
       await site?.destroy();
-      const adapter = await createAdapter({ type: dialect, url } as Parameters<
-        typeof createAdapter
-      >[0]);
+      const adapter = await createAdapter({
+        type: dialect,
+        url,
+        pool: { min: 0, max: 1, connectionTimeoutMs: POOL_WAIT_MS },
+      } as Parameters<typeof createAdapter>[0]);
       site = await createTestNextly({
         adapter,
         localization: { locales, defaultLocale: "en", fallback: false },

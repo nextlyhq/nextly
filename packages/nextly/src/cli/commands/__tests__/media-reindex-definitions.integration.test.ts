@@ -5,6 +5,7 @@
  * - the project's code as deployed: every use the saves recorded is found again, in an entry, a
  *   Single, a field group and a `json` field code names media for, and no other table changes;
  * - other code: refused with exit 1, naming each field that differs, and nothing changes;
+ * - code that lists fewer languages than the content is stored in: what they use is found too;
  * - without the site's secret: the same, since no plugin starts;
  * - a run stopped part way leaves the record unfinished, and the next run completes it;
  * - of two runs at once, the one that began last completes it, and the other never empties the
@@ -79,6 +80,7 @@ import {
   defineSingle,
   fieldGroup,
   json,
+  richText,
   text,
   upload,
 } from "../../../config";
@@ -188,11 +190,14 @@ const config = defineConfig({
 });
 
 /**
- * Run `work` on the application, then stop it: through the Direct API as
+ * Run `work` on the application, started from `site`'s code, then stop it: through the Direct API as
  * trusted code, as the test's own setup and checks are, never as a person.
  */
-async function onTheSite<T>(work: (nextly: Nextly) => Promise<T>): Promise<T> {
-  const started = await getNextly({ config } as never);
+async function onTheSite<T>(
+  work: (nextly: Nextly) => Promise<T>,
+  site: ReturnType<typeof defineConfig> = config
+): Promise<T> {
+  const started = await getNextly({ config: site } as never);
   try {
     return await work(new Nextly({ overrideAccess: true }));
   } finally {
@@ -242,28 +247,10 @@ describeEachDialect(
       vi.stubEnv("DATABASE_URL", url);
       _resetEnvCache();
       vi.spyOn(process, "cwd").mockReturnValue(dir);
-      loaded.appConfig = config;
       loaded.projectRoot = dir;
       writeFileSync(join(dir, "nextly.config.ts"), "export default {};\n");
       vi.spyOn(process, "chdir").mockImplementation(() => {});
-      // As the loader folds it: the plugin's collection already among the
-      // collections, which a boot must not fold a second time.
-      loaded.config = {
-        ...config,
-        collections: [...(config.collections ?? []), notesCollection],
-      };
-      // The collection's table, as `nextly db:sync` makes it on a development
-      // database, before the application starts on it: its own run, as the
-      // program begins one, so no earlier test's run is held at its connection.
-      beginLocalOwnerRun(commandAt(createProgram(), ["db:sync"]), {});
-      await runDbSync(
-        { cwd: dir, autoSync: true } as Parameters<typeof runDbSync>[0],
-        {
-          logger: createLogger({ quiet: true }),
-          options: {},
-          cwd: dir,
-        } as CommandContext
-      );
+      await sync(config);
       // The first administrator, whom the command line acts as unless another
       // person is chosen for this project and database.
       await onTheSite(async nextly => {
@@ -285,6 +272,30 @@ describeEachDialect(
       }
     }, 60_000);
 
+    /**
+     * The tables of `site`'s code, as `nextly db:sync` makes them on a
+     * development database, before the application starts on it: its own run,
+     * as the program begins one, so no earlier run is held at its connection.
+     */
+    async function sync(site: ReturnType<typeof defineConfig>): Promise<void> {
+      loaded.appConfig = site;
+      // As the loader folds it: the plugin's collection already among the
+      // collections, which a boot must not fold a second time.
+      loaded.config = {
+        ...site,
+        collections: [...(site.collections ?? []), notesCollection],
+      };
+      beginLocalOwnerRun(commandAt(createProgram(), ["db:sync"]), {});
+      await runDbSync(
+        { cwd: dir, autoSync: true } as Parameters<typeof runDbSync>[0],
+        {
+          logger: createLogger({ quiet: true }),
+          options: {},
+          cwd: dir,
+        } as CommandContext
+      );
+    }
+
     /** Runs the command from `code`, and answers how it ended and which tables changed. */
     async function reindex(
       code: ReturnType<typeof defineConfig>,
@@ -292,10 +303,16 @@ describeEachDialect(
         dryRun = false,
         acceptRemoved = false,
         secret,
-      }: { dryRun?: boolean; acceptRemoved?: boolean; secret?: string } = {}
+        site = config,
+      }: {
+        dryRun?: boolean;
+        acceptRemoved?: boolean;
+        secret?: string;
+        site?: ReturnType<typeof defineConfig>;
+      } = {}
     ) {
       // Started once more on the site's own code, so a first start's writes are not counted.
-      await onTheSite(async () => {});
+      await onTheSite(async () => {}, site);
       const before = await wholeDatabase(dialect);
       loaded.appConfig = code;
       loaded.config = {
@@ -449,47 +466,80 @@ describeEachDialect(
       expect(accepted.changed).toEqual(["nextly_meta"]);
     }, 180_000);
 
-    it("stops where media is used in a language the code does not list, and goes on with --accept-removed", async () => {
-      const code = defineConfig({
-        ...config,
-        localization: { locales: ["en"], defaultLocale: "en" },
-      });
-      await onTheSite(async () => {
-        const id = randomUUID();
-        await getService("adapter").insert("media", {
-          id,
-          filename: "fr.png",
-          originalFilename: "fr.png",
-          mimeType: "image/png",
-          size: 1,
-          url: "/uploads/fr.png",
-          uploadedAt: new Date(),
-          updatedAt: new Date(),
+    it("finds media used in a language this code does not list, and keeps it recorded", async () => {
+      const listing = (locales: string[]) =>
+        defineConfig({
+          ...config,
+          fieldGroups: [
+            defineFieldGroup({
+              slug: "reindex_hero",
+              localized: true,
+              fields: [richText({ name: "story" })],
+            }),
+          ],
+          localization: { locales, defaultLocale: "en", fallback: false },
         });
-        await getService("adapter").insert(MEDIA_USAGE_TABLE, {
-          id: randomUUID(),
-          mediaId: id,
-          subjectKind: "collection",
-          subjectSlug: POSTS,
-          documentId: randomUUID(),
-          fieldPath: "hero.image",
+      const site = listing(["en", "fr"]);
+      await sync(site);
+      const recorded = () =>
+        onTheSite(
+          async () =>
+            (
+              await getService("adapter").select<Record<string, unknown>>(
+                MEDIA_USAGE_TABLE,
+                {}
+              )
+            )
+              .map(row => `${String(row.fieldPath)} ${String(row.locale)}`)
+              .sort(),
+          site
+        );
+      await onTheSite(async nextly => {
+        const story = async (name: string) => {
+          const url = `/uploads/${name}.png`;
+          await getService("adapter").insert("media", {
+            id: randomUUID(),
+            filename: `${name}.png`,
+            originalFilename: `${name}.png`,
+            mimeType: "image/png",
+            size: 1,
+            url,
+            uploadedAt: new Date(),
+            updatedAt: new Date(),
+          });
+          const image = { type: "image", version: 1, src: url, altText: "" };
+          return { root: { type: "root", version: 1, children: [image] } };
+        };
+        const { item } = await nextly.create({
+          collection: POSTS,
+          locale: "en",
+          data: { title: "One", hero: { story: await story("english") } },
+        });
+        await nextly.update({
+          collection: POSTS,
+          id: String((item as { id: unknown }).id),
           locale: "fr",
+          data: {
+            title: "Un",
+            hero: { story: await story("french") },
+            _overwrite: true,
+          },
         });
-      });
-      const refused = await reindex(code);
-      expect(refused.code).toBe(1);
-      expect(refused.printed).toContain(
-        "media is used in languages this code does not list: `fr`"
-      );
-      expect(refused.printed).toContain("(MEDIA_REINDEX_UNDECLARED_CONTENT)");
-      expect(refused.changed).toEqual([]);
+      }, site);
+      const uses = ["hero.story en", "hero.story fr"];
+      expect(await recorded()).toEqual(uses);
 
-      const accepted = await reindex(code, {
-        dryRun: true,
-        acceptRemoved: true,
-      });
-      expect(accepted.code, accepted.printed).toBe(0);
-      expect(accepted.changed).toEqual([]);
+      await onTheSite(
+        () =>
+          getService("adapter").delete(MEDIA_USAGE_TABLE, {
+            and: [{ column: "id", op: "IS NOT NULL" }],
+          }),
+        site
+      );
+      const run = await reindex(listing(["en"]), { site });
+      expect(run.code, run.printed).toBe(0);
+      expect(run.printed).toContain("the record holds 2 use(s)");
+      expect(await recorded()).toEqual(uses);
     }, 180_000);
 
     it("shows the same refusal in a dry run, and changes nothing", async () => {
