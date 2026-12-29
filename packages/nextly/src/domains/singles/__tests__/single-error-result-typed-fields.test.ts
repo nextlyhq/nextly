@@ -61,6 +61,7 @@ describe("buildSingleErrorResult records the typed fields", () => {
   it.each([
     ["postgresql", { code: "23505" }, "DUPLICATE", 409],
     ["postgresql", { code: "40P01" }, "CONFLICT", 409],
+    ["postgresql", { code: "08006" }, "DATABASE_ERROR", 500],
     ["mysql", { code: "ER_DUP_ENTRY", errno: 1062 }, "DUPLICATE", 409],
     ["mysql", { code: "ER_LOCK_DEADLOCK", errno: 1213 }, "CONFLICT", 409],
     ["sqlite", { code: "SQLITE_CONSTRAINT_UNIQUE" }, "DUPLICATE", 409],
