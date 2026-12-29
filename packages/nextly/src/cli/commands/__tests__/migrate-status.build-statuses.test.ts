@@ -53,6 +53,31 @@ describe("buildMigrationStatuses", () => {
   });
 });
 
+describe("a plugin's migration whose part the configuration leaves off", () => {
+  const record = (name: string) => ({
+    id: name,
+    filename: `plugin:@acme/door/${name}`,
+    sha256: null,
+    status: "applied" as const,
+    appliedBy: null,
+    durationMs: 1,
+    errorJson: null,
+    appliedAt: new Date("2026-01-01T00:00:00Z"),
+  });
+
+  it("is told apart from one the plugin no longer ships", () => {
+    const statuses = buildMigrationStatuses(
+      [],
+      [record("0001_apps"), record("0002_gone")],
+      new Set(["plugin:@acme/door/0001_apps"])
+    );
+    expect(statuses.map(({ status }) => status)).toEqual([
+      "applied (part off)",
+      "applied (file missing)",
+    ]);
+  });
+});
+
 describe("an applied file's checksum", () => {
   const SUM = "a".repeat(64);
   const file = {

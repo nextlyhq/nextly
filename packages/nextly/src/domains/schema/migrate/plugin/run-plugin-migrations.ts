@@ -69,6 +69,7 @@ import {
   type PluginMigration,
   type PluginMigrationSnapshot,
 } from "./plugin-migration";
+import { leftOutModulesOf } from "../../../../plugins/part-states";
 import type { PluginDefinition } from "../../../../plugins/plugin-context";
 import {
   assertNoForeignDrops,
@@ -124,6 +125,11 @@ export interface RunPluginMigrationsDeps {
    * judged.
    */
   declaredPlugins?: ReadonlySet<string>;
+  /**
+   * The modules of each plugin's optional part that is left out, by plugin
+   * (`leftOutModulesOf`), which the ledger may record applied. Absent, none.
+   */
+  leftOutModules?: ReadonlyMap<string, readonly string[]>;
   /** The live tables for a set of names, as a snapshot. */
   /**
    * The live tables for a set of names, as THIS stream should see them:
@@ -276,6 +282,7 @@ export async function pluginMigrationArgs(
   pluginMigrationSets: PluginMigrationSet[];
   pluginsWithMigrations: Set<string>;
   declaredPlugins: ReadonlySet<string>;
+  leftOutModules: ReadonlyMap<string, readonly string[]>;
   entitySources: PluginEntitySources;
 }> {
   const sets = await pluginMigrationSetsFrom(plugins);
@@ -286,6 +293,9 @@ export async function pluginMigrationArgs(
     // check finds a module the ledger records applied for a plugin whose
     // list has since emptied, which the sets above leave out.
     declaredPlugins: configuredPluginNames(plugins),
+    // The modules of each plugin's optional part the app does not list it for:
+    // not run, and not missing where the ledger records them applied.
+    leftOutModules: leftOutModulesOf(plugins),
     // Who contributed each plugin entity, for a registry row the run
     // creates: from the same plugin list, so the command and the boot agree.
     entitySources: pluginEntitySources(plugins),
@@ -311,6 +321,7 @@ export async function runPluginMigrations(
     lists: sets,
     appliedShas: deps.appliedShas,
     declaredPlugins: deps.declaredPlugins,
+    leftOutModules: deps.leftOutModules,
   });
   // The same whole-history discipline for the chain's own order: a module's
   // key may not reach a table only one of the plugin's LATER modules
@@ -557,6 +568,8 @@ export async function previewPluginMigrations(
     limit?: number;
     /** As a run is handed it (`RunPluginMigrationsDeps.declaredPlugins`). */
     declaredPlugins?: ReadonlySet<string>;
+    /** As a run is handed it (`RunPluginMigrationsDeps.leftOutModules`). */
+    leftOutModules?: ReadonlyMap<string, readonly string[]>;
     /** Server construct capabilities, judged identically to execution. */
     serverConstructs?: ServerConstructCapabilities;
     /** As a run is handed it (`RunPluginMigrationsDeps.existingTables`). */
@@ -569,6 +582,7 @@ export async function previewPluginMigrations(
     lists: sets,
     appliedShas,
     declaredPlugins: args.declaredPlugins,
+    leftOutModules: args.leftOutModules,
   });
   await assertStreamKeysResolve(
     sets,

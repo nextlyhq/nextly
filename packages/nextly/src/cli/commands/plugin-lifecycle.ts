@@ -88,6 +88,11 @@ export interface LifecyclePlugin {
    * read, so a full uninstall refuses while any remain.
    */
   unshippedModules: string[];
+  /**
+   * The `nextly.config.ts` line that turns on the part that ships them, where
+   * every one belongs to a part of the plugin that is off (`partStatesOf`).
+   */
+  unshippedUntil?: string;
 }
 
 /**
@@ -948,6 +953,9 @@ async function planUninstallDecision(
     dependents,
     modules: plugin.modules,
     unshipped: plugin.unshippedModules,
+    ...(plugin.unshippedUntil === undefined
+      ? {}
+      : { unshippedUntil: plugin.unshippedUntil }),
     keepData: opts.keepData,
   };
 

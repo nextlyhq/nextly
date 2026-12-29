@@ -127,6 +127,97 @@ To actually remove a plugin's tables and data, run `nextly plugins uninstall <na
 while it is still in the config, then remove it — see
 [Schema & data lifecycle](/docs/plugins/schema#uninstalling--data-cleanup).
 
+## A part that comes only where the app lists you (`@experimental`)
+
+Three capabilities need the app's own line in `nextly.config.ts`: `db.rawSql`
+(`db.rawSqlPlugins`), `auth.login` (`auth.loginPlugins`) and `auth.aiAppPasses`
+(`auth.aiAppPassPlugins`). A plugin that asks for one outright does not start until the app lists
+it. When your plugin is useful without the capability, put what needs it in a part under
+`whenAllowed`, keyed by the capability:
+
+```ts
+import { definePlugin } from "@nextlyhq/plugin-sdk";
+import { col, defineTable } from "@nextlyhq/plugin-sdk/schema";
+import { authorize, status, token } from "./routes";
+import { migrations } from "./migrations";
+
+export const aiDoor = definePlugin({
+  name: "@acme/ai-door",
+  version: "1.0.0",
+  nextly: ">=0.0.2-alpha.107",
+  contributes: { routes: [status] },
+  whenAllowed: {
+    aiAppPasses: {
+      schemaVersion: 1,
+      capabilities: { auth: { aiAppPasses: true } },
+      contributes: {
+        schema: {
+          prefix: "door",
+          tables: [
+            defineTable("apps", { id: col.id(), name: col.shortText() }),
+          ],
+          migrations,
+        },
+        routes: [authorize, token],
+      },
+      init: ctx => {
+        ctx.auth.aiAppPasses?.registerAudience("/mcp");
+      },
+    },
+  },
+});
+```
+
+- **Where the app lists the plugin**, the part is merged into it before anything is checked, and
+  the plugin starts as if it had always declared it: the part's routes, jobs and other lists come
+  after your own, and a limit, service or auth hook under a name you already use is refused.
+- **Where it doesn't**, the part is left out and the plugin starts as if it had never declared it.
+  Nothing of the part runs.
+- **`init` runs once at each start**: your plugin's own first, then the part's. A throw in either
+  fails the start.
+- **A part added or changed by a `setup` transformer is left out**, whatever the listing says.
+
+`nextly plugins info <name>` shows each part, whether it is on, and the line that turns it on. In
+your own code, ask for what the capability gives: `ctx.auth.aiAppPasses` is `undefined` while that
+part is off.
+
+### What a part may hold
+
+A part holds `schemaVersion`, `capabilities`, `contributes` and `init`. Its `capabilities` name the
+one it is keyed by and no other. It may contribute `schema` (`prefix`, `tables` and `migrations`),
+`routes`, `jobs`, `schedules`, `services`, `limits`, `audit`, and the `hooks` and `challenges` of
+`auth`. Anything else is refused as the configuration loads, whether or not the app lists the
+plugin, naming the plugin, the part and what stands there.
+
+**Nothing the site's own migrations or roles carry can stand in a part**: no collection, Single,
+field group, permission or role, and no field or column on other content. The site writes
+migrations for those from its configuration, so taking the line out would read as deleting them.
+Declare them in the plugin itself.
+
+**Tables come from one place**, the plugin itself or one part. A plugin's migrations run in the
+order of their names, and one that joins later could not keep it.
+
+### When the line goes in, and when it comes out
+
+A part with tables needs the database step once. After adding the line, run `nextly migrate`
+**before** the next production start:
+
+```bash
+nextly migrate
+```
+
+Until it has run, a production start is refused, and that is the whole site, not only your plugin.
+The refusal names the command.
+
+Taking the line out drops nothing. The part's tables and their rows stay, `nextly migrate:create`
+writes no migration for them, and `nextly migrate` says in one line that the part is off and its
+tables are kept. When the line comes back the plugin finds its rows, and `nextly migrate` runs only
+the migrations your plugin shipped meanwhile.
+
+While the part is off, `nextly migrate:status --plugin <name>` lists its migrations as
+`applied (part off)`. Rolling them back, or a full `nextly plugins uninstall`, needs the line in,
+since only the part can undo them; `--keep-data` does not.
+
 ## Install and uninstall hooks
 
 `onInstall` and `onUninstall` (`@experimental`) are for work that belongs to installing

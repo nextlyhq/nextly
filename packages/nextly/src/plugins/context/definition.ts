@@ -6,8 +6,10 @@
 import type { CollectionConfig } from "../../collections/config/define-collection";
 import type { NextlyServiceConfig } from "../../di/register";
 import type { AnyWidget } from "../../domains/widgets/declaration/define-widget";
+import type { PluginAuthContributions } from "../auth-contributions";
 import type { PluginContributions } from "../contributions";
 import type { PluginCategory } from "../plugin-categories";
+import type { ConsentKey } from "../plugin-consent";
 
 import type { PluginAdminConfig } from "./admin";
 import type { PluginContext } from "./surface";
@@ -187,6 +189,43 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
   contributes?: PluginContributions<W>;
 
   /**
+   * @experimental Parts of the plugin that come only where the app lists it.
+   *
+   * Each key is one of the capabilities the app lists plugins for, `rawSql`
+   * (`db.rawSqlPlugins`), `login` (`auth.loginPlugins`) or `aiAppPasses`
+   * (`auth.aiAppPassPlugins`), and its part holds what the plugin does with
+   * that capability. Core merges the part into the plugin where the app lists
+   * it. Where it doesn't, the part is left out and the plugin starts as if it
+   * had never declared it, so one package serves a site that wants the
+   * capability and one that doesn't, and `nextly.config.ts` decides.
+   * `nextly plugins info` names each part and the line that turns it on.
+   *
+   * A part may hold its own tables and their migrations, routes, jobs,
+   * schedules, services, limits, audit kinds and auth hooks
+   * ({@link PluginAllowedPart}); everything else belongs in the plugin itself,
+   * and a part that brings it is refused. See {@link PluginAllowedPart} for
+   * why nothing the site's own migrations carry can stand in one.
+   *
+   * @example
+   * ```ts
+   * definePlugin({
+   *   name: "@acme/ai-door",
+   *   version: "1.0.0",
+   *   nextly: ">=1.0.0",
+   *   contributes: { routes: [status] },
+   *   whenAllowed: {
+   *     aiAppPasses: {
+   *       capabilities: { auth: { aiAppPasses: true } },
+   *       contributes: { routes: [authorize, token] },
+   *       init: ctx => ctx.auth.aiAppPasses?.registerAudience("/mcp"),
+   *     },
+   *   },
+   * });
+   * ```
+   */
+  whenAllowed?: PluginAllowedParts;
+
+  /**
    * Collections provided by this plugin.
    *
    * @deprecated Prefer `contributes.collections` (wired by the schema pipeline in
@@ -309,6 +348,64 @@ export interface PluginDefinition<W extends AnyWidget = AnyWidget> {
    * plugin authors to set directly.
    */
   renameMap?: Record<string, string>;
+}
+
+/** @experimental A plugin's optional parts, by the capability each is for: `PluginDefinition.whenAllowed`. */
+export type PluginAllowedParts = { [K in ConsentKey]?: PluginAllowedPart };
+
+/**
+ * @experimental One optional part of a plugin (`PluginDefinition.whenAllowed`),
+ * merged into the plugin where the app lists it for the part's capability.
+ *
+ * Its `contributes` are added after the plugin's own. A name the plugin itself
+ * already uses, for a limit, a service or an auth hook, is refused rather than
+ * replaced.
+ */
+export interface PluginAllowedPart {
+  /**
+   * The version of the part's own tables, as `PluginDefinition.schemaVersion`.
+   * The site needs `nextly migrate` once after the line is added: a production
+   * start waits for it, naming the command.
+   */
+  schemaVersion?: number;
+  /** The capability the part is named for, and no other. */
+  capabilities?: PluginCapabilities;
+  /** What the part brings. */
+  contributes?: PluginAllowedPartContributions;
+  /**
+   * Runs once at each start, right after the plugin's own `init`. A throw
+   * fails the start, as one from the plugin's own `init` does.
+   */
+  init?: (context: PluginContext) => Promise<void> | void;
+}
+
+/**
+ * @experimental What a part may contribute (`PluginAllowedPart.contributes`).
+ *
+ * Nothing here enters the site's own migrations or its roles, which can't
+ * follow a line in `nextly.config.ts` that comes and goes: a collection, a
+ * Single, a field group, a permission, a role, or a field or column on other
+ * content belongs in the plugin itself. The part's own tables stand apart from
+ * the site's migrations, so taking the line out leaves them and their rows in
+ * place, and putting it back finds them.
+ */
+export interface PluginAllowedPartContributions {
+  /**
+   * The part's own tables and the modules that make them. Only one place in a
+   * plugin may bring tables, the plugin itself or one part: modules run in the
+   * order of their names, which two lists could not keep.
+   */
+  schema?: Pick<
+    NonNullable<PluginContributions["schema"]>,
+    "prefix" | "tables" | "migrations"
+  >;
+  routes?: PluginContributions["routes"];
+  jobs?: PluginContributions["jobs"];
+  schedules?: PluginContributions["schedules"];
+  services?: PluginContributions["services"];
+  limits?: PluginContributions["limits"];
+  audit?: PluginContributions["audit"];
+  auth?: Pick<PluginAuthContributions, "hooks" | "challenges">;
 }
 
 /**

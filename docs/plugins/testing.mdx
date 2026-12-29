@@ -64,6 +64,9 @@ const t = await createTestNextly({
 Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
 `capability-not-listed`) names the option and the value to pass.
 
+A part under `whenAllowed` follows the same option: list the plugin in `pluginConsent` to test it
+with the part, and leave it out to test the plugin every other site gets.
+
 ## What to assert
 
 - **Schema:** your contributed collections/fields exist; `extend` added the fields it
@@ -83,6 +86,7 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
     expect(undeclaredPluginRoutes(myPlugin())).toEqual([]);
   });
   ```
+
 - **Icons:** every icon your plugin names for the admin's sidebar and menus (its own
   `appearance.icon`, its menu items' and their children's, its person's-menu item's) is
   one the admin draws. The admin carries a curated set of Lucide icons, and a name
@@ -99,6 +103,7 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
     expect(iconsTheAdminCannotDraw(myPlugin())).toEqual([]);
   });
   ```
+
 - **Uninstall:** removing the plugin orphans its tables and `nextly prune` would drop
   only `plugin:*` provenance (see [Schema & data lifecycle](/docs/plugins/schema)).
 

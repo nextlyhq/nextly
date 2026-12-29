@@ -103,7 +103,9 @@ import {
 } from "./middleware/rest-limit-gate";
 import { createRestLimits, restLimitCounts } from "./middleware/rest-limits";
 import { createSecurityHeadersMiddleware } from "./middleware/security-headers";
+import { pluginsBeforeBoot } from "./plugins/allowed-parts";
 import { assertDocumentSurfaces } from "./plugins/document-surfaces";
+import { pluginConsentFromConfig } from "./plugins/plugin-consent";
 import { rewrittenRequest } from "./plugins/proxy/rewritten-request";
 import { assertNoRemovedWidgetKeys } from "./plugins/removed-widget-keys";
 import { assertClientConfigs } from "./plugins/validate-client-config";
@@ -1117,17 +1119,25 @@ export function createDynamicHandlers(options?: {
     // happened yet, and the failure would land on the branding response
     // instead of at startup. This module runs when the route file is imported,
     // which is the earliest deterministic point the config exists.
-    assertClientConfigs(options.config.plugins ?? []);
+    //
+    // Read, as every reader before a boot reads them, with the optional parts
+    // the app lists each plugin for: a route of such a part must be found by
+    // the first request for it, which is what boots the app to serve it.
+    const plugins = pluginsBeforeBoot(
+      options.config.plugins ?? [],
+      pluginConsentFromConfig(options.config)
+    );
+    assertClientConfigs(plugins);
     // And a plugin still adding widgets through a key Nextly no longer reads,
     // refused at the same point and for the same reason.
-    assertNoRemovedWidgetKeys(options.config.plugins ?? []);
+    assertNoRemovedWidgetKeys(plugins);
     // And the document views: two screens claiming one address on one
     // document would leave the admin drawing whichever it reached first.
-    assertDocumentViews(options.config.plugins ?? []);
+    assertDocumentViews(plugins);
     // And the document actions and panel sections, refused here for the
     // same reason.
-    assertDocumentSurfaces(options.config.plugins ?? []);
-    setHandlerConfig(options.config);
+    assertDocumentSurfaces(plugins);
+    setHandlerConfig(options.config, plugins);
   }
 
   // Enable Next cache-tag revalidation: every content write now busts the tags

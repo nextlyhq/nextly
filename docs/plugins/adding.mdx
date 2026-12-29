@@ -221,6 +221,12 @@ asking for this access whose definition names it otherwise is refused once insta
 file put back ([`PLUGIN_ADD_CONSENT_NAME_DIFFERS`](/docs/cli/errors/plugin-add-consent-name-differs)):
 the line you added grants it nothing, so take it out again.
 
+A plugin may also keep part of itself for sites that add such a line, and work without it
+([a part that comes only where the app lists you](/docs/plugins/lifecycle#a-part-that-comes-only-where-the-app-lists-you-experimental)).
+`nextly plugins info <name>` shows whether it has one and the line that turns it on. When the part
+brings tables, run `nextly migrate` after adding the line and before the next production start: until
+then the whole site does not start.
+
 ### Install scripts
 
 A plugin never runs its own install scripts. A plugin whose own `package.json` declares a

@@ -598,6 +598,16 @@ export const PLUGIN_CONFIG_CODES = defineCodes({
         ),
         why: "A capability that reaches this far is granted only to the plugins the app lists for it by name.",
       })),
+      ...resolved("invalid-allowed-part", error => ({
+        what: `Plugin "${field(error, "plugin")}": \`${field(error, "path")}\` ${field(error, "problem")}.`,
+        why: "A plugin's optional part is merged into it where `nextly.config.ts` lists the plugin, so it may hold only what can come and go with that line.",
+        next: field(error, "next"),
+      })),
+      ...resolved("plugin-definition-unreadable", error => ({
+        what: detail(error),
+        why: "Each plugin's definition is read once, before anything starts, and an error thrown by the definition itself stops there.",
+        next: "Correct the plugin's definition, or install a release of the plugin whose definition can be read.",
+      })),
       ...resolved("plugin-code-replaced-by-setup", error => {
         const head = cut(detail(error), " That capability grants ");
         const tail =

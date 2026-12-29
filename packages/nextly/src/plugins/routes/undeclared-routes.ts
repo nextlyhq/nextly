@@ -16,7 +16,9 @@ import { routeDeclaresAccess } from "./route-options";
 
 /**
  * Each undeclared route of `plugin`, as `METHOD /path`, in declaration order;
- * empty when every route declares what it takes.
+ * empty when every route declares what it takes. The routes of its optional
+ * parts (`whenAllowed`) are read too, since a site that lists the plugin
+ * serves them.
  *
  * @example
  * ```ts
@@ -24,7 +26,9 @@ import { routeDeclaresAccess } from "./route-options";
  * ```
  */
 export function undeclaredPluginRoutes(plugin: PluginDefinition): string[] {
-  return (plugin.contributes?.routes ?? [])
+  const parts = Object.values(plugin.whenAllowed ?? {});
+  return [plugin, ...parts]
+    .flatMap(({ contributes }) => contributes?.routes ?? [])
     .filter(route => !routeDeclaresAccess(route))
     .map(route => `${route.method} ${route.path}`);
 }
