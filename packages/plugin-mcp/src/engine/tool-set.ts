@@ -28,6 +28,8 @@ import {
   type Server,
   type Tool,
 } from "@modelcontextprotocol/server";
+// Which operations a door serves is core's one rule, which `nextly agents setup` also reads.
+import { servedOnDoor } from "nextly/agent-tools";
 import { NextlyError } from "nextly/errors";
 import { z } from "nextly/zod";
 
@@ -169,19 +171,6 @@ export interface ToolSet<Caller> {
    * before the server connects; it declares the tools capability.
    */
   serve(server: Server, binding: ToolBinding<Caller>): void;
-}
-
-/**
- * Whether `operation` is marked for agents, runs on `door`, and takes no
- * secret input: a secret given in a chat stays in the chat's history, and in
- * whatever the chat app keeps of it.
- */
-function servedOn(operation: AgentOperation, door: Door): boolean {
-  return (
-    operation.chatExposed &&
-    operation.doors.includes(door) &&
-    (operation.secretInputs ?? []).length === 0
-  );
 }
 
 /** The operation's summary without a closing full stop, as a title. */
@@ -816,7 +805,7 @@ function splitWithheld<Caller>(
   const withheld = new Map<string, AgentOperation>();
   const passedOver: string[] = [];
   for (const operation of source.operations) {
-    if (!servedOn(operation, door)) continue;
+    if (!servedOnDoor(operation, door)) continue;
     const name = source.toolNameOf(operation);
     const row = curatingRow(rows, name, operation);
     if (row === undefined) {

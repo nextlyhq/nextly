@@ -13,9 +13,12 @@ import { ROUTES } from "@admin/constants/routes";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 
 import {
+  AI_TURNED_OFF_LINE,
   SETTINGS_NAV,
   isSettingsNavItemActive,
   isSettingsNavItemVisible,
+  settingsNavFor,
+  settingsOpenToEveryone,
   settingsPanelSlugs,
   visibleSettingsNav,
   type SettingsNavAccess,
@@ -69,10 +72,11 @@ const shape = (access: SettingsNavAccess) =>
   visibleSettingsNav(access).map(g => [g.label, g.items.map(i => i.label)]);
 
 describe("settings nav table", () => {
-  it("orders the groups Site, People, Developers", () => {
+  it("orders the groups Site, People, AI, Developers", () => {
     expect(visibleSettingsNav(superuser).map(g => g.label)).toEqual([
       "Site",
       "People",
+      "AI",
       "Developers",
     ]);
   });
@@ -92,6 +96,7 @@ describe("settings nav table", () => {
         ],
       ],
       ["People", ["Users", "Roles"]],
+      ["AI", ["Access"]],
       ["Developers", ["API Keys", "Webhooks", "Background Jobs"]],
     ]);
   });
@@ -127,13 +132,14 @@ describe("settings nav table", () => {
 });
 
 describe("visibility", () => {
-  it("shows nothing to a reader with no permissions, except a plugin slot", () => {
+  it("shows a reader with no permissions AI access alone, beside a plugin slot", () => {
     const groups = visibleSettingsNav(nobody);
 
     // The People group survives with zero of its OWN items because it carries
     // the slot for plugins placed beside users, whose contents this table does
     // not gate. It draws no heading without destinations of its own.
-    expect(groups.map(g => g.id)).toEqual(["people"]);
+    expect(groups.map(g => g.id)).toEqual(["people", "ai"]);
+    expect(groups[1].items.map(i => i.id)).toEqual(["ai-access"]);
     expect(groups[0].items).toHaveLength(0);
     expect(groups[0].pluginPlacement).toBe("users");
   });
@@ -159,7 +165,8 @@ describe("visibility", () => {
       // The People group's plugin slot is left aside here: it is kept for its
       // plugin contents, and shows no heading or destination of its own.
       const withDestinations = shape(holding(permission)).filter(
-        ([, items]) => items.length > 0
+        // Every reader is offered AI access, whatever they hold.
+        ([label, items]) => items.length > 0 && label !== "AI"
       );
       expect(withDestinations).toEqual(expected);
     }
@@ -201,7 +208,7 @@ describe("visibility", () => {
 
   it("drops the Developers group for a reader who can open none of it", () => {
     const groups = visibleSettingsNav(holding("read-settings", "read-users"));
-    expect(groups.map(g => g.id)).toEqual(["site", "people"]);
+    expect(groups.map(g => g.id)).toEqual(["site", "people", "ai"]);
   });
 
   it("never presents a group heading with no destinations under it", () => {
@@ -249,8 +256,8 @@ describe("visibility", () => {
       ).toBe(true);
       expect(
         isSettingsNavItemVisible(item, nobody),
-        `${item.id} shown to a reader who may see nothing`
-      ).toBe(false);
+        `${item.id} to a reader who holds nothing`
+      ).toBe(item.id === "ai-access");
     }
   });
 
@@ -278,6 +285,31 @@ describe("visibility", () => {
     const before = SETTINGS_NAV.map(g => g.items.length);
     visibleSettingsNav(nobody);
     expect(SETTINGS_NAV.map(g => g.items.length)).toEqual(before);
+  });
+});
+
+describe("the AI group, by whether AI is on", () => {
+  const ids = (aiTurnedOff: boolean | undefined) =>
+    settingsNavFor(aiTurnedOff).map(group => group.id);
+
+  it("holds Access while AI is on, for a reader who holds nothing too", () => {
+    expect(ids(false)).toEqual(["site", "people", "ai", "developers"]);
+    expect(settingsOpenToEveryone(settingsNavFor(false))).toBe(true);
+    const ai = visibleSettingsNav(nobody, settingsNavFor(false)).at(-1);
+    expect(ai?.items.map(i => i.href)).toEqual(["/admin/settings/ai/access"]);
+  });
+
+  it("is one line after People while AI is turned off, holding no destination", () => {
+    const nav = visibleSettingsNav(superuser, settingsNavFor(true));
+    expect(nav.map(g => g.id)).toEqual(["site", "people", "ai", "developers"]);
+    expect(nav[2]).toMatchObject({ items: [], absent: AI_TURNED_OFF_LINE });
+    // Nothing to open there, so it brings nobody into Settings.
+    expect(settingsOpenToEveryone(settingsNavFor(true))).toBe(false);
+  });
+
+  it("is neither while the server has not said", () => {
+    expect(ids(undefined)).toEqual(["site", "people", "developers"]);
+    expect(settingsOpenToEveryone(settingsNavFor(undefined))).toBe(false);
   });
 });
 

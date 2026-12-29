@@ -106,6 +106,26 @@ describe("withErrorHandler and a write made with the session", () => {
     }
   );
 
+  it("runs a handler that reads no session for the same write, and only one that says so", async () => {
+    let reached = 0;
+    const sessionless = withErrorHandler(
+      async (_request: Request) => {
+        reached += 1;
+        return new Response(null, { status: 401 });
+      },
+      { readsNoSession: true }
+    );
+    const write = async () =>
+      new Request(`${OWN_ORIGIN}/admin/api/anything`, {
+        method: "POST",
+        headers: { cookie: await sessionCookie(), origin: OTHER_ORIGIN },
+      });
+    expect((await sessionless(await write())).status).toBe(401);
+    expect(reached).toBe(1);
+    expect((await handler(await write())).status).toBe(403);
+    expect(ran).toBe(0);
+  });
+
   it("runs the handler for the same write from the app's own origin", async () => {
     const response = await send("POST", {
       cookie: await sessionCookie(),

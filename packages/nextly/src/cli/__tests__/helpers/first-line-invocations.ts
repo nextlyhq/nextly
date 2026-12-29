@@ -26,6 +26,9 @@ import { commandAt, commandPaths } from "./answer-only-invocations";
 export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
+    agents: [],
+    // A dry run: stopped at its first line before anything is read, and it would change nothing.
+    "agents setup": ["--tools", "claude-code", "--dry-run"],
     build: [],
     ai: [],
     "ai setup": ["--provider", "openai", "--yes", "--dry-run"],

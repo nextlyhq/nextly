@@ -48,6 +48,25 @@ import { copyTemplate } from "../utils/template";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const templatesRoot = path.resolve(here, "../../../../templates");
 
+/**
+ * The spellings of `nextly` the coding tools' allow rules name, read from the table core writes
+ * them from (`LOCAL_RUNNER` in `rule-spellings.ts`): this package can't import core, which a new
+ * project installs only after it is made. A table this can't find fails the test that asks.
+ */
+async function allowedSpellings(): Promise<string[]> {
+  const source = await readFile(
+    path.resolve(
+      here,
+      "../../../nextly/src/cli/agents-setup/rule-spellings.ts"
+    ),
+    "utf8"
+  );
+  const table = /const LOCAL_RUNNER[^{]*\{([^}]*)\}/.exec(source)?.[1] ?? "";
+  return [...table.matchAll(/^\s*\w+: "([^"]+)",?$/gm)].map(
+    match => match[1] ?? ""
+  );
+}
+
 const exists = (p: string): Promise<boolean> =>
   stat(p).then(
     () => true,
@@ -187,7 +206,7 @@ describe("a scaffolded project arrives with the guide", () => {
         const v = (declared ?? "").replace(/\./g, "\\.");
         expect(guide).toMatch(
           new RegExp(
-            `installs skills\\s+written for \`${v}\`[\\s\\S]*?\`metadata\\.nextly-version\`\\s+is exactly \`${v}\`, and \`npx nextly --version\` prints\\s+exactly \`${v}\`[\\s\\S]*?Otherwise[\\s\\S]*?do not run the command above[\\s\\S]*?nextlyhq\\.com/docs/guides/coding-agents`
+            `installs skills\\s+written for \`${v}\`[\\s\\S]*?\`metadata\\.nextly-version\`\\s+is exactly \`${v}\`, and \`npx --no nextly --version\` prints\\s+exactly \`${v}\`[\\s\\S]*?Otherwise[\\s\\S]*?do not run the command above[\\s\\S]*?nextlyhq\\.com/docs/guides/coding-agents`
           )
         );
       }
@@ -979,15 +998,26 @@ describe("guide commands match the package manager in use", () => {
   // Under Yarn's default PnP linker there is no `node_modules/.bin`, so an `npm run dev` printed
   // into a Yarn project cannot resolve `next` and simply fails. The guide has to speak the
   // manager the project was scaffolded with.
+  // Each spelling is one the coding tools' permission rules allow (`nextly agents setup`), read
+  // from the list those rules are written from, so an agent following the guide runs a read
+  // without being asked; and no spelling that fetches from the registry is in the guide at all.
   it.each([
-    { packageManager: "npm" as const, run: "npm run dev", exec: "npx nextly" },
+    {
+      packageManager: "npm" as const,
+      run: "npm run dev",
+      exec: "npx --no nextly",
+    },
     { packageManager: "yarn" as const, run: "yarn dev", exec: "yarn nextly" },
     {
       packageManager: "pnpm" as const,
       run: "pnpm dev",
       exec: "pnpm exec nextly",
     },
-    { packageManager: "bun" as const, run: "bun run dev", exec: "bunx nextly" },
+    {
+      packageManager: "bun" as const,
+      run: "bun run dev",
+      exec: "bun run nextly",
+    },
   ])(
     "$packageManager",
     async ({ packageManager, run, exec }) => {
@@ -1010,6 +1040,8 @@ describe("guide commands match the package manager in use", () => {
       expect(guide).toContain(run);
       expect(guide).toContain(exec);
       expect(guide).not.toMatch(/\{\{\s*\w+\s*\}\}/);
+      expect(await allowedSpellings()).toContain(exec);
+      expect(guide).not.toMatch(/\b(?:npx|bunx|pnpm dlx|yarn dlx) nextly\b/);
     },
     30_000
   );

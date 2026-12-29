@@ -38,8 +38,10 @@ import {
 } from "vitest";
 
 import {
+  askedBy,
   CLIENT as AI_APP_CLIENT,
   EXCHANGE as AI_APP_EXCHANGE,
+  PLUGIN,
 } from "../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../auth/cli-credentials/service";
 import {
@@ -186,6 +188,7 @@ for (const dialect of getConfiguredTestDialects()) {
         appName: "An AI app",
         audience: `${SITE}/admin/api/mcp`,
         ...AI_APP_CLIENT,
+        issuedBy: PLUGIN,
         // The person's epoch as it stands, as their admin session carries it.
         sessionEpoch: (await credentials.sessionEpochOf(rootId)) ?? -1,
       });
@@ -193,15 +196,15 @@ for (const dialect of getConfiguredTestDialects()) {
       const aiApp = await credentials.issueAiAppPass(
         consent.grantCode,
         AI_APP_EXCHANGE,
-        [`${SITE}/admin/api/mcp`]
+        askedBy(`${SITE}/admin/api/mcp`)
       );
       if (!aiApp.ok) throw new Error(`AI-app pass refused: ${aiApp.reason}`);
       aiAppPass = aiApp.accessToken;
       // The control for the refusals below: the AI apps' door takes it.
-      const atItsDoor = await credentials.verifyAiAppPass(
-        aiAppPass,
-        `${SITE}/admin/api/mcp`
-      );
+      const atItsDoor = await credentials.verifyAiAppPass(aiAppPass, {
+        audience: `${SITE}/admin/api/mcp`,
+        plugin: PLUGIN,
+      });
       if (!atItsDoor.ok) {
         throw new Error(`AI-app pass unverified: ${atItsDoor.reason}`);
       }
@@ -247,6 +250,23 @@ for (const dialect of getConfiguredTestDialects()) {
       );
     });
 
+    it("answers a session cookie 404 like any other request while it is shut", async () => {
+      const cookie = { cookie: `nextly_session=${session}` };
+      const refusal = async (headers: Record<string, string>) => {
+        const response = await call("POST", headers);
+        return { status: response.status, message: await messageOf(response) };
+      };
+      const shut = { status: 404, message: "Not found." };
+      // Off, as a fresh site is.
+      expect(await refusal(bearer(signIn))).toEqual(shut);
+      expect(await refusal(cookie)).toEqual(shut);
+      expect(await refusal({ ...bearer(signIn), ...cookie })).toEqual(shut);
+      // Locked off, whatever is stored.
+      await storeLevel("full");
+      bootWith("off");
+      expect(await refusal(cookie)).toEqual(shut);
+    });
+
     it("takes a CLI sign-in and an agent pass by bearer, and refuses a session cookie", async () => {
       await storeLevel("read-only");
       for (const token of [signIn, pass]) {
@@ -262,6 +282,22 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(cookieOnly.status).toBe(401);
       expect(cookieOnly.headers.get("www-authenticate")).toBe("Bearer");
       expect(cookieOnly.headers.get("cache-control")).toBe("no-store");
+      // Beside a token the cookie changes nothing: the token's caller is answered.
+      const both = await call("POST", {
+        ...bearer(signIn),
+        cookie: `nextly_session=${session}`,
+      });
+      expect(both.status).toBe(404);
+      expect(await messageOf(both)).toBe(
+        "No operation by that ID runs through this door."
+      );
+      // Another site's browser is refused by the door itself.
+      const elsewhere = await call("POST", {
+        ...bearer(signIn),
+        cookie: `nextly_session=${session}`,
+        origin: "https://elsewhere.example",
+      });
+      expect(elsewhere.status).toBe(403);
     });
 
     it("refuses an AI-app pass by bearer", async () => {
