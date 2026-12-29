@@ -347,7 +347,7 @@ function readTag(node: Html, reading: Reading, line: Line): RichTextNode[] {
       reading,
       node,
       "tag",
-      `HTML can't be stored: ${quoted(node.value)} Write Markdown, or a backslash before the \`<\` to show the tag as text.`
+      `HTML can't be stored, and this is a tag: \`${quoted(node.value)}\`. Write Markdown, or a backslash before the \`<\` to show the tag as text.`
     );
     return [];
   }
@@ -395,7 +395,7 @@ function placeholderAt(
       reading,
       node,
       "placeholder",
-      `There is no stored block for ${quoted(node.value)} A placeholder stands for a block the text already has; it can't make a new one.`
+      `There is no stored block for \`${quoted(node.value)}\`. A placeholder stands for a block the text already has; it can't make a new one.`
     );
     return undefined;
   }
@@ -699,7 +699,7 @@ function readTable(source: Table, reading: Reading): RichTextNode {
         reading,
         row,
         "unsupported",
-        `This row has ${row.children.length} cells and the table's first row has ${width}.`
+        `This row has ${row.children.length} cells and the table's first row has ${width}. Give the first row as many, or take cells out here.`
       );
     }
   }
