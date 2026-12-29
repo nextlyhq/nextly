@@ -3,7 +3,10 @@
  * it, however many there are, or its slug where the site gave it none; and that
  * nobody is told their role can't write drafts where that couldn't be read.
  */
-import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import type {
+  PluginRouteCaller,
+  PluginRouteContext,
+} from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
 import { labelled, offerTo } from "../sign-in/offer";
@@ -77,7 +80,7 @@ describe("the names the consent page shows", () => {
 });
 
 describe("whether drafts may be allowed", () => {
-  const askedBy = (can: () => Promise<boolean>) =>
+  const askedBy = (can: PluginRouteCaller["can"]) =>
     ({
       user: { id: "ada" },
       caller: { can },
@@ -106,7 +109,9 @@ describe("whether drafts may be allowed", () => {
   });
 
   it("is never said to be their role's no where it couldn't be read", async () => {
-    const unread = askedBy(async () => {
+    // As core answers: a no, unless it is asked to say that it couldn't read.
+    const unread = askedBy(async (_action, _resource, options) => {
+      if (options?.orThrow !== true) return false;
       throw new Error("the database went away");
     });
     await expect(offerTo(unread, "draft")).rejects.toMatchObject({
