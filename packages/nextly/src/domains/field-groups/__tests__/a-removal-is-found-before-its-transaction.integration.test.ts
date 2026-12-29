@@ -157,7 +157,9 @@ describe.each(getConfiguredTestDialects())(
       };
       // A clear's discovery reads the field's instances with no transaction.
       record("instancesHeldBy", args => args[2] === undefined);
-      // A list's or a zone's discovery reads its stored rows, always pooled.
+      // A list's or a zone's discovery reads its stored rows a level at a
+      // time, always pooled; a pooled save's own read of them too.
+      record("levelRowsOf", () => true);
       record("getExistingInstances", () => true);
     }
 
@@ -210,7 +212,7 @@ describe.each(getConfiguredTestDialects())(
       } as never);
 
       expect(poolReads).toContainEqual({
-        method: "getExistingInstances",
+        method: "levelRowsOf",
         inside: false,
       });
       expect(poolReads.filter(r => r.inside)).toEqual([]);
@@ -872,6 +874,167 @@ describe.each(getConfiguredTestDialects())(
           "a2",
           "b2",
           "c2",
+        ]);
+      }
+    );
+  }
+);
+
+/**
+ * A list update keeping every stored instance, each sending its own list or
+ * zone of a field group a level down: the discovery before the transaction
+ * reads the rows each kept instance holds there, and reads them once for the
+ * whole level, not once per kept instance, though nothing is removed.
+ */
+describe.each(getConfiguredTestDialects())(
+  "a level's kept instances' rows, found together before the transaction (%s)",
+  (dialect: TestDialect) => {
+    let t: TestNextly | undefined;
+    const LEAVES = "fg_leafnote";
+
+    afterEach(async () => {
+      vi.restoreAllMocks();
+      await t?.destroy();
+      t = undefined;
+    });
+
+    /**
+     * The reads of the field group a level down asked while the discovery
+     * before the transaction runs (`warmRemovalReadiness`), on the adapter.
+     */
+    async function discoveryReadsOf(
+      handle: TestNextly,
+      write: () => Promise<unknown>
+    ): Promise<number> {
+      let reads = 0;
+      let discovering = false;
+      const proto = FieldGroupMutationService.prototype as unknown as Record<
+        string,
+        Method
+      >;
+      const warm = proto.warmRemovalReadiness;
+      vi.spyOn(proto, "warmRemovalReadiness").mockImplementation(
+        async function (this: unknown, ...args: unknown[]) {
+          discovering = true;
+          try {
+            return await warm.apply(this, args);
+          } finally {
+            discovering = false;
+          }
+        }
+      );
+      const adapter = handle.adapter as unknown as Record<string, Method>;
+      const select = adapter.select.bind(handle.adapter);
+      vi.spyOn(adapter, "select").mockImplementation((...args: unknown[]) => {
+        if (discovering && args[0] === LEAVES) reads++;
+        return select(...args);
+      });
+      await write();
+      return reads;
+    }
+
+    it.each(["leaves", "stems"])(
+      "reads what every kept instance holds in %s in one read",
+      async (inner: string) => {
+        t = await createTestNextly({
+          ...(dialect === "sqlite" ? {} : { dialect }),
+          localization: { locales: ["en", "de"], defaultLocale: "en" },
+          fieldGroups: [
+            defineFieldGroup({
+              slug: "leafnote",
+              localized: true,
+              fields: [text({ name: "heading" })],
+            }),
+            defineFieldGroup({
+              slug: "branchnote",
+              fields: [
+                text({ name: "label" }),
+                fieldGroup({
+                  name: "leaves",
+                  component: "leafnote",
+                  repeatable: true,
+                }),
+                fieldGroup({
+                  name: "stems",
+                  components: ["leafnote"],
+                  repeatable: true,
+                }),
+              ],
+            }),
+          ],
+          collections: [
+            defineCollection({
+              slug: "branchpages",
+              fields: [
+                text({ name: "title" }),
+                fieldGroup({
+                  name: "many",
+                  component: "branchnote",
+                  repeatable: true,
+                }),
+              ],
+            }),
+          ],
+        } as never);
+        const trusted = new Nextly({ overrideAccess: true });
+        const leaf = (heading: string) => {
+          const instance: Doc = { heading };
+          if (inner === "stems") writeFieldGroupType(instance, "leafnote");
+          return instance;
+        };
+        const branch = (label: string) => ({
+          label,
+          [inner]: [leaf(`${label}1`), leaf(`${label}2`)],
+        });
+        const { item } = await trusted.create({
+          collection: "branchpages",
+          data: {
+            title: "Home",
+            many: [branch("a"), branch("b"), branch("c")],
+          },
+        } as never);
+        const id = String((item as Doc).id);
+        const before = (await trusted.findByID({
+          collection: "branchpages",
+          id,
+          depth: 2,
+        } as never)) as Doc;
+        const kept = before.many as Doc[];
+        expect(kept).toHaveLength(3);
+        expect((kept[0]![inner] as Doc[]).length).toBe(2);
+
+        const reads = await discoveryReadsOf(t, () =>
+          trusted.update({
+            collection: "branchpages",
+            id,
+            data: {
+              // Every branch kept, each keeping every leaf: nothing removed.
+              many: kept.map(each => ({
+                ...each,
+                [inner]: (each[inner] as Doc[]).map(one => ({
+                  ...one,
+                  heading: `${String(one.heading)}x`,
+                })),
+              })),
+              _overwrite: true,
+            },
+          } as never)
+        );
+
+        expect(reads).toBe(1);
+        const after = (await trusted.findByID({
+          collection: "branchpages",
+          id,
+          depth: 2,
+        } as never)) as Doc;
+        expect(
+          (after.many as Doc[]).map(each =>
+            (each[inner] as Doc[]).map(one => one.heading)
+          )
+        ).toEqual([
+          ["a1x", "a2x"],
+          ["b1x", "b2x"],
+          ["c1x", "c2x"],
         ]);
       }
     );
