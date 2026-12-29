@@ -6,8 +6,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, within } from "@admin/__tests__/utils";
+import { fireEvent, render, screen, within } from "@admin/__tests__/utils";
 
+const signOut = vi.hoisted(() => vi.fn(async () => undefined));
 const person = vi.hoisted(() => ({
   user: undefined as { name: string; email: string } | undefined,
 }));
@@ -15,6 +16,7 @@ const person = vi.hoisted(() => ({
 vi.mock("@admin/hooks/useDashboardUser", () => ({
   useDashboardUser: () => person,
 }));
+vi.mock("@admin/hooks/useLogout", () => ({ useLogout: () => signOut }));
 vi.mock("@admin/context/providers/BrandingProvider", async importActual => ({
   ...(await importActual<
     typeof import("@admin/context/providers/BrandingProvider")
@@ -26,6 +28,7 @@ import { ApprovalFrame } from "../ApprovalFrame";
 
 beforeEach(() => {
   person.user = { name: "Sara Malik", email: "sara@example.test" };
+  signOut.mockClear();
 });
 
 const open = () =>
@@ -62,6 +65,52 @@ describe("the approval frame", () => {
     expect(
       screen.getByRole("img", { name: "Signed in as sara@example.test" })
     ).toBeInTheDocument();
+  });
+
+  it("tells its page the site's name and the person's, and never their email", () => {
+    const told = vi.fn(() => <h1>Allow this app?</h1>);
+    const drawn = render(<ApprovalFrame>{told}</ApprovalFrame>);
+    expect(told).toHaveBeenLastCalledWith({
+      site: "Harbor Cafe",
+      personName: "Sara Malik",
+    });
+    drawn.unmount();
+    person.user = { name: "", email: "sara@example.test" };
+    render(<ApprovalFrame>{told}</ApprovalFrame>);
+    expect(told).toHaveBeenLastCalledWith({
+      site: "Harbor Cafe",
+      personName: null,
+    });
+  });
+
+  it.each([
+    [{ name: "Sara Malik", email: "sara@example.test" }, "Not Sara?"],
+    [{ name: "", email: "sara@example.test" }, "Not you?"],
+    [
+      {
+        name: "Wolfeschlegelsteinhausenbergerdorff B.",
+        email: "w@example.test",
+      },
+      "Not Wolfeschlegelsteinhausenbergerdorff?",
+    ],
+  ])("lets another person begin, in %o's place", (user, words) => {
+    person.user = user;
+    render(
+      <ApprovalFrame nextPersonOpens="/admin/api/begin?as=new">
+        <h1>Allow this app?</h1>
+      </ApprovalFrame>
+    );
+    const bar = within(screen.getByRole("banner"));
+    const button = bar.getByRole("button", { name: words });
+    // Never wider than its share, whatever the name: a phone has no more room.
+    expect(button).toHaveClass("max-w-[45%]", "truncate");
+    fireEvent.click(button);
+    expect(signOut).toHaveBeenCalledWith({ opens: "/admin/api/begin?as=new" });
+  });
+
+  it("asks nobody whether they are someone else on a page that has no place for it", () => {
+    open();
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("names nobody until it is known who is signed in", () => {

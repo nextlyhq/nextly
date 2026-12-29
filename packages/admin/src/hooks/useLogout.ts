@@ -1,6 +1,7 @@
 "use client";
 
 import { useQueryClient } from "@tanstack/react-query";
+import { DEFAULT_ADMIN_PATH, sanitizeAdminPath } from "nextly/admin-path";
 
 import { toast } from "@admin/components/ui/toaster";
 import { getCsrfToken } from "@admin/lib/api/csrf";
@@ -22,12 +23,20 @@ import { useApi } from "./useApi";
  *
  * `message` replaces the toast's text, for a sign-out the user did not ask for
  * directly — one that follows a change which ended their own sessions.
+ *
+ * `opens` is a path inside the admin to load once they are signed out, instead
+ * of the login page and its toast: where the next person at the browser
+ * begins. It is held to the rule a sign-in's own destination is, and anything
+ * else leads to the login page.
  */
-export function useLogout(): (opts?: { message?: string }) => Promise<void> {
+export function useLogout(): (opts?: {
+  message?: string;
+  opens?: string;
+}) => Promise<void> {
   const { api } = useApi();
   const queryClient = useQueryClient();
 
-  const logout = async (opts?: { message?: string }) => {
+  const logout = async (opts?: { message?: string; opens?: string }) => {
     try {
       // Use the shared CSRF helper so the wire-shape contract lives in
       // one place (lib/api/csrf.ts). Pre-Phase-4 this hook duplicated the
@@ -49,6 +58,11 @@ export function useLogout(): (opts?: { message?: string }) => Promise<void> {
       // branding stays, so the sign-in page keeps its look.
       forgetPerson();
       announceSignedOut();
+      const opens = sanitizeAdminPath(opts?.opens);
+      if (opens !== DEFAULT_ADMIN_PATH) {
+        window.location.assign(opens);
+        return;
+      }
       // Show success message and redirect
       toast.success(opts?.message ?? "You have been logged out successfully.");
       // Redirect to login page
