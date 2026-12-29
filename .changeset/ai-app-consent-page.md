@@ -35,3 +35,5 @@ The MCP plugin gains the page an AI app's sign-in opens, `@nextlyhq/plugin-mcp/a
 - **What it may do and see.** A person chooses both, and allows the app or doesn't. Read only is chosen until they choose otherwise, and an app can be given only what they can read themselves. If what was offered has changed meanwhile, the page asks again.
 - **"Allow" only where nobody can frame the page.** It is offered where the headers the page is sent with keep every other site from showing it in a frame. Where they don't, the page says why and links to what the site has to send.
 - **How it went.** The page says so, then goes back to the app after a moment or on a click. A request that can't go on is told in words of its own: it expired or was used, the app asked to return to an address it didn't register, the site doesn't know, can't check, can't work with or blocks the app, the person's role may not connect apps, AI access is off, or agents are paused. Someone who holds "Manage AI access" gets a link to the page where the last two are changed.
+
+A plugin's page drawn on its own (`frame: "solo"`) takes the whole height of the window.

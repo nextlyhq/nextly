@@ -769,6 +769,8 @@ describe("how it went", () => {
     });
     expect(access).toHaveAttribute("href", "/admin/settings/ai/access");
     expect(access).toHaveAttribute("target", "_blank");
+    // Underlined are the words alone: no space before the full stop.
+    expect(access.textContent).toBe("Settings › AI › Access");
   });
 
   it("is said after Don't allow", async () => {

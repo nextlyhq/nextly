@@ -136,7 +136,7 @@ export const takingYouBack = (app: string): string =>
   `Taking you back to ${app}…`;
 export const backTo = (app: string): string => `Back to ${app}`;
 export const MANAGE = "Manage or disconnect it any time in";
-/** Said to a screen reader after that link. */
+/** Said to a screen reader with that link, after its words. */
 export const NEW_TAB = "(opens in a new tab)";
 
 /** What a person allowed an app. */

@@ -147,9 +147,10 @@ export function Answered({
             href={words.ACCESS_PAGE}
             target="_blank"
             rel="noopener"
+            aria-label={`${words.ACCESS} ${words.NEW_TAB}`}
             className="underline underline-offset-2"
           >
-            {words.ACCESS} <span className="sr-only">{words.NEW_TAB}</span>
+            {words.ACCESS}
           </a>
           .
         </p>
