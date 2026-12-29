@@ -194,11 +194,13 @@ export function bootedPlugins(): NonNullable<SanitizedNextlyConfig["plugins"]> {
  */
 export function setHandlerConfig(
   config: SanitizedNextlyConfig | null,
-  declaredPlugins: SanitizedNextlyConfig["plugins"] = config?.plugins
+  declaredPlugins?: SanitizedNextlyConfig["plugins"]
 ): void {
   _storedConfig = config;
   _declaredConfig =
-    config === null || declaredPlugins === config.plugins
+    config === null ||
+    declaredPlugins === undefined ||
+    declaredPlugins === config.plugins
       ? config
       : { ...config, plugins: declaredPlugins };
 }
