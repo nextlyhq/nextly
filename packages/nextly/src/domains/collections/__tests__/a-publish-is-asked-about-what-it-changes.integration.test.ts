@@ -190,8 +190,26 @@ async function read(t: TestNextly, id: string, draft = false): Promise<Doc> {
 
 /** "published", or the fields a refusal names. */
 type Outcome = "published" | string[];
-const named = (errors: unknown): string[] =>
-  ((errors ?? []) as { path: string }[]).map(({ path }) => path).sort();
+
+/**
+ * The fields a publish was refused for by their rules. Anything else that stopped it is a fault of
+ * the publish, not a refusal, and fails the row that asked: it would leave live and what waits
+ * alone too.
+ */
+function named(errors: unknown, answer: unknown): string[] {
+  const refused = Array.isArray(errors)
+    ? (errors as { path?: unknown; code?: unknown }[])
+    : [];
+  const byRule = refused.every(
+    ({ path, code }) => typeof path === "string" && code === "FORBIDDEN"
+  );
+  if (refused.length === 0 || !byRule) {
+    throw new Error(
+      `not a refusal by a field's rule: ${answer instanceof Error ? answer.stack : JSON.stringify(answer)}`
+    );
+  }
+  return refused.map(({ path }) => path as string).sort();
+}
 
 async function rest(
   method: "PATCH" | "POST",
@@ -235,7 +253,8 @@ const outcomeOf = (answer: { status: number; body: Doc }): Outcome =>
     ? "published"
     : named(
         ((answer.body.error as Doc | undefined)?.data as Doc | undefined)
-          ?.errors
+          ?.errors,
+        answer
       );
 
 const entries = ["collections", PAGES, "entries"];
@@ -253,7 +272,7 @@ const WAYS: Record<string, (t: TestNextly, id: string) => Promise<Outcome>> = {
       .then(
         () => "published" as const,
         (error: { publicData?: { errors?: unknown } }) =>
-          named(error.publicData?.errors)
+          named(error.publicData?.errors, error)
       ),
   "REST, the status alone": async (_t, id) =>
     outcomeOf(
@@ -288,11 +307,14 @@ const WAYS: Record<string, (t: TestNextly, id: string) => Promise<Outcome>> = {
       data: { status: "published", _overwrite: true },
     });
     const failures = (body.errors ?? body.failures ?? []) as Doc[];
-    return failures.length === 0
-      ? "published"
-      : named(
-          (failures[0]!.data as Doc | undefined)?.errors ?? failures[0]!.errors
-        );
+    if (failures.length === 0) return "published";
+    // A bulk answer says why in words and names no field.
+    expect(failures).toHaveLength(1);
+    expect(failures[0]!.code).toBe("VALIDATION_ERROR");
+    expect(failures[0]!.message).toContain(
+      "you do not have permission to write it, so it cannot be published"
+    );
+    return [];
   },
 };
 
@@ -317,7 +339,7 @@ const publishAs = (
     .then(
       () => "published" as const,
       (error: { publicData?: { errors?: unknown } }) =>
-        named(error.publicData?.errors)
+        named(error.publicData?.errors, error)
     );
 
 /** The editor's release of the page, scheduled and carried out: what it leaves live. */
