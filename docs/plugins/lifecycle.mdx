@@ -209,6 +209,9 @@ nextly migrate
 Until it has run, a production start is refused, and that is the whole site, not only your plugin.
 The refusal names the command.
 
+In development, restart the dev server after adding the line or taking it out: a start creates the
+part's tables itself, and it is a start that runs the part's `init` and gives the capability.
+
 Taking the line out drops nothing. The part's tables and their rows stay, `nextly migrate:create`
 writes no migration for them, and `nextly migrate` says in one line that the part is off and its
 tables are kept. When the line comes back the plugin finds its rows, and `nextly migrate` runs only
