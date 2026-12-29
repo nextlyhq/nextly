@@ -405,6 +405,24 @@ export function savesLive(save: SaveAboutToWrite): boolean {
   );
 }
 
+/**
+ * The status the row is stored with, of what a save's last hook left: a key that names the status
+ * column under another spelling (`Status`) is stored there too, so where any of them is public, that.
+ */
+export function statusToStore(
+  data: Readonly<Record<string, unknown>>
+): unknown {
+  const named = Object.entries(data)
+    .filter(
+      ([key, value]) => value !== undefined && toSnakeCase(key) === "status"
+    )
+    .map(([, value]) => value);
+  return (
+    named.find(value => typeof value === "string" && isPublicState(value)) ??
+    named.at(-1)
+  );
+}
+
 /** Refuse a save that may only leave a draft where it would change what visitors see. */
 export function refuseSaveGoingLive(
   save: SaveAboutToWrite,

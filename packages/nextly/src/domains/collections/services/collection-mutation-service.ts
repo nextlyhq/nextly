@@ -532,6 +532,7 @@ import {
   mayChangeShared,
   namedFieldShapes,
   refuseSaveGoingLive,
+  statusToStore,
   resolveDraftHold,
   sharedEditCannotWaitRefusal,
   sharedEditTakingLanguageDownRefusal,
@@ -10847,7 +10848,7 @@ export class CollectionMutationService extends BaseService {
         createValidation,
         finalData
       );
-      this.refuseCreateGoingLive(params, collection, finalData.status);
+      this.refuseCreateGoingLive(params, collection, statusToStore(finalData));
 
       // What the hooks left, before it is shaped for its columns: the fields
       // the hold compares with the definition it finds.
@@ -21480,6 +21481,7 @@ export class CollectionMutationService extends BaseService {
       // (it moves into the companion `_status`). Post-hook value, not the raw
       // body — see the create path.
       const intendedStatus = finalData.status;
+      const statusOfRow = statusToStore(finalData);
 
       // A wildcard that no longer carries a status after hooks has nothing to
       // move, and must say so rather than commit an ordinary write.
@@ -22699,7 +22701,7 @@ export class CollectionMutationService extends BaseService {
                   perLanguageStatus: keepsOwnStatus,
                   mainRevealed: shownByRelease,
                 },
-                writtenStatus: languageStatusWritten ?? intendedStatus,
+                writtenStatus: statusOfRow,
                 changesLiveShared,
               },
               { collection: params.collectionName, entryId: params.entryId }
@@ -27461,7 +27463,7 @@ export class CollectionMutationService extends BaseService {
         createValidation,
         finalData
       );
-      this.refuseCreateGoingLive(params, collection, finalData.status);
+      this.refuseCreateGoingLive(params, collection, statusToStore(finalData));
 
       const { manyToManyFields, manyToManyData, componentFieldData } =
         await this.prepareCreateWritePayload(

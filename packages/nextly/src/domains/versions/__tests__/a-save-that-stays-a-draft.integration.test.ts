@@ -58,10 +58,12 @@ const open = { access: { read: () => true } };
 
 /** The status the last hook of a save sets, where a test asks for one. */
 let hookSets: string | undefined;
+/** The key it sets it under. */
+let hookKey = "status";
 const hooks = {
   beforeChange: [
     ({ data }: { data?: Doc }) =>
-      hookSets === undefined ? data : { ...data, status: hookSets },
+      hookSets === undefined ? data : { ...data, [hookKey]: hookSets },
   ],
 };
 
@@ -112,6 +114,7 @@ describeEachDialect("a save that stays a draft", dialect => {
           localized: true,
           status: true,
           ...open,
+          hooks,
           fields: [
             text({ name: "title", localized: true }),
             number({ name: "price" }),
@@ -128,6 +131,7 @@ describeEachDialect("a save that stays a draft", dialect => {
   }, 300_000);
   afterEach(() => {
     hookSets = undefined;
+    hookKey = "status";
   });
   afterAll(async () => {
     await t?.destroy();
@@ -272,6 +276,20 @@ describeEachDialect("a save that stays a draft", dialect => {
         hookSets = "published";
         await isRefused(update(collection, id, { title: "Next", card }));
         expect(await shown(collection, id)).toBe("Next");
+      }
+    );
+
+    it.each(["Status", "_status"])(
+      "is refused where a hook publishes it as %s, in the default language and another",
+      async key => {
+        const id = await make(STATES, { title: "Draft" });
+        const translated = await make(WORDS, { title: "Draft", price: 1 });
+        hookKey = key;
+        hookSets = "published";
+        await isRefused(update(STATES, id, { title: "Next" }));
+        expect(await shown(STATES, id)).toBe("Next");
+        await isRefused(update(WORDS, translated, { title: "Neu" }, "de"));
+        expect(await shown(WORDS, translated)).toBe("Draft");
       }
     );
 

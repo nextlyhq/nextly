@@ -13,6 +13,7 @@ import {
   type DraftHoldInput,
   type SaveAboutToWrite,
   savesLive,
+  statusToStore,
   wholeChangeSharedEdits,
 } from "../draft-hold";
 
@@ -374,5 +375,20 @@ describe("savesLive", () => {
     ],
   ])("is yes for a save %s", (_, change) => {
     expect(savesLive({ ...save, ...change })).toBe(true);
+  });
+});
+
+describe("statusToStore", () => {
+  it.each<[string, Record<string, unknown>, unknown]>([
+    ["the status named", { title: "A", status: "draft" }, "draft"],
+    ["none where none is named", { title: "A", status: undefined }, undefined],
+    ["one under another spelling", { Status: "published" }, "published"],
+    [
+      "the public one of two, whichever comes last",
+      { _status: "published", status: "draft" },
+      "published",
+    ],
+  ])("is %s", (_, data, status) => {
+    expect(statusToStore(data)).toBe(status);
   });
 });
