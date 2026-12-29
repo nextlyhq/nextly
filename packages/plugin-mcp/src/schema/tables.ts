@@ -1,6 +1,7 @@
 /**
  * The MCP plugin's own tables: the AI apps the site knows, one row per app
- * identity, and the connections people made with them.
+ * identity, the connections people made with them, and the apps the site
+ * blocks.
  *
  * An app is known in one of two ways. It publishes a client metadata
  * document at an https address, which is its client ID, and the site keeps
@@ -9,9 +10,9 @@
  * that publishes no document, and the site gave it an opaque client ID to
  * paste into the app.
  *
- * Created as `mcp__apps` and `mcp__connections` on every dialect. No REST
- * route of core's or Direct API path reads them: only this plugin does,
- * through `ctx.db`.
+ * Created as `mcp__apps`, `mcp__connections` and `mcp__blocked_apps` on every
+ * dialect. No REST route of core's or Direct API path reads them: only this
+ * plugin does, through `ctx.db`.
  *
  * @module schema/tables
  */
@@ -29,12 +30,12 @@ export const SCHEMA_PREFIX = "mcp";
  * The schema version the database must have applied before the plugin starts.
  * It moves with every migration module.
  */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** A person's id, as core stores it. */
 const PERSON_ID = 36;
 
-/** The width of core's own account id, which {@link connections} is keyed to. */
+/** The width of core's own account id, for a column keyed to it. */
 const ACCOUNT_ID = 191;
 
 /** The columns of {@link apps}, as `defineTable` checks and publishes them. */
@@ -135,6 +136,7 @@ type ConnectionsColumns = {
   readonly pickedUpAt: ColumnBuilder<Date, true, false>;
   readonly endsAt: ColumnBuilder<Date, true, false>;
   readonly endedAt: ColumnBuilder<Date, true, false>;
+  readonly endedByBlock: ColumnBuilder<string, true, false>;
 };
 
 /**
@@ -159,6 +161,8 @@ type ConnectionsColumns = {
  * - `pickedUpAt` is when the app got its first tokens, and `endsAt` when they
  *   end whatever their use. Both null until then.
  * - `endedAt` is when this site ended it; null while it stands.
+ * - `endedByBlock` is the `mcp__blocked_apps` row that ended it; null when
+ *   something else did. No key: unblocking the app deletes that row.
  */
 export const connections: TableDefinition<"connections", ConnectionsColumns> =
   defineTable<"connections", ConnectionsColumns>(
@@ -179,6 +183,7 @@ export const connections: TableDefinition<"connections", ConnectionsColumns> =
       pickedUpAt: col.timestamp({ nullable: true }),
       endsAt: col.timestamp({ nullable: true }),
       endedAt: col.timestamp({ nullable: true }),
+      endedByBlock: col.varchar(36, { nullable: true }),
     },
     {
       indexes: [
@@ -187,6 +192,8 @@ export const connections: TableDefinition<"connections", ConnectionsColumns> =
         { columns: ["userId", "clientKey"] },
         // An app's connections, whoever's they are.
         { columns: ["clientKey"] },
+        // The people a block disconnected, counted from the index alone.
+        { columns: ["endedByBlock", "userId"] },
       ],
       foreignKeys: [
         {
@@ -198,8 +205,63 @@ export const connections: TableDefinition<"connections", ConnectionsColumns> =
     }
   );
 
+/** The columns of {@link blockedApps}. */
+type BlockedAppsColumns = {
+  readonly id: ColumnBuilder<string, false, false> & {
+    readonly generated: "uuidv7";
+  };
+  readonly clientId: ColumnBuilder<string, false, false>;
+  readonly clientKey: ColumnBuilder<string, false, false>;
+  readonly name: ColumnBuilder<string, false, false>;
+  readonly host: ColumnBuilder<string, true, false>;
+  readonly blockedBy: ColumnBuilder<string, true, false>;
+  readonly blockedAt: ColumnBuilder<Date, false, false>;
+};
+
+/**
+ * One row per app nobody may connect. Unblocking an app deletes its row; the
+ * audit log keeps the history.
+ *
+ * - `clientId` and `clientKey` are the app's, as `mcp__apps` has them, and are
+ *   what is blocked. No row there is pointed at, so a block and the name it
+ *   is shown by stand whatever becomes of the app's own row.
+ * - `name` and `host` are the app's as they were when it was blocked.
+ * - `blockedBy` is who blocked it; null once their account is deleted.
+ *
+ * How many people lost a connection by it isn't kept here: it is counted from
+ * the connections that name it.
+ */
+export const blockedApps: TableDefinition<"blocked_apps", BlockedAppsColumns> =
+  defineTable<"blocked_apps", BlockedAppsColumns>(
+    "blocked_apps",
+    {
+      id: col.id(),
+      clientId: col.longText(),
+      clientKey: col.char(64),
+      name: col.varchar(200),
+      host: col.varchar(255, { nullable: true }),
+      blockedBy: col.varchar(ACCOUNT_ID, { nullable: true }),
+      blockedAt: col.timestamp(),
+    },
+    {
+      indexes: [
+        { columns: ["clientKey"], unique: true },
+        // The list reads newest first.
+        { columns: ["blockedAt"] },
+      ],
+      foreignKeys: [
+        {
+          columns: ["blockedBy"],
+          references: { table: "users", columns: ["id"] },
+          onDelete: "set null",
+        },
+      ],
+    }
+  );
+
 /** Every table this plugin declares, in the order its migrations create them. */
-export const MCP_TABLES: readonly [typeof apps, typeof connections] = [
-  apps,
-  connections,
-];
+export const MCP_TABLES: readonly [
+  typeof apps,
+  typeof connections,
+  typeof blockedApps,
+] = [apps, connections, blockedApps];

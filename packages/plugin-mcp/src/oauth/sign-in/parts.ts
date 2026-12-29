@@ -75,8 +75,15 @@ export interface ConnectionRecorder {
     connectionId: string,
     endsAt: Date
   ): Promise<void>;
-  /** Note that a connection's pass has been ended. */
-  ended(ctx: PluginRouteContext, connectionId: string): Promise<void>;
+  /**
+   * Note that a connection's pass has been ended, and by which block of its
+   * app, where one did. What is noted first stands.
+   */
+  ended(
+    ctx: PluginRouteContext,
+    connectionId: string,
+    blockId?: string
+  ): Promise<void>;
   /** Take back the record of a connection that was not made after all. */
   discard(ctx: PluginRouteContext, connectionId: string): Promise<void>;
   /**
@@ -86,6 +93,17 @@ export interface ConnectionRecorder {
   connectionsOf(
     ctx: PluginRouteContext,
     clientId: string
+  ): Promise<readonly string[]>;
+  /**
+   * The ids of the connections that still stand of the app this block blocks;
+   * none once the block is lifted. The block and the connections are read in
+   * one statement, and that is what makes them its own: while a block stands
+   * nobody connects its app, so none of them was made after it was lifted,
+   * whenever they are then ended.
+   */
+  connectionsUnder(
+    ctx: PluginRouteContext,
+    blockId: string
   ): Promise<readonly string[]>;
 }
 

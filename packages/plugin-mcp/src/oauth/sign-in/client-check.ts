@@ -1,6 +1,6 @@
 /**
- * Checking the app behind a sign-in request, once a person is signed in: who
- * it is, whether it may return where it asked to, and what consent shows
+ * Checking the app behind a sign-in request, once a person is signed in:
+ * whether the site blocks it, who it is, whether it may return where it asked to, and what consent shows
  * about both. Until this has passed, nothing is sent to the return address.
  *
  * An app must not be able to look like the site itself:
@@ -18,6 +18,8 @@
  *
  * @module oauth/sign-in/client-check
  */
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
+
 import { consentFacts, type ConsentFacts } from "../consent-facts";
 import type { ClientDocumentFetcher } from "../document-fetch";
 import { readRedirectUri } from "../redirect-uri";
@@ -29,6 +31,7 @@ import {
 } from "../registry";
 
 import type { AuthorizeRequest } from "./authorize-request";
+import { refuseBlocked } from "./blocked";
 import { signInError } from "./errors";
 
 /** What the check needs. */
@@ -64,11 +67,13 @@ export interface CheckedClient {
  * @throws a sign-in error in the site's own words, its reason in the log
  */
 export async function checkClient(
-  ctx: ClientResolverDeps["ctx"],
+  ctx: ClientResolverDeps["ctx"] & Pick<PluginContext, "logger">,
   deps: ClientCheckDeps,
   request: AuthorizeRequest,
   userId: string
 ): Promise<CheckedClient> {
+  // Asked first, so nothing is fetched for a blocked app.
+  await refuseBlocked(ctx, request.clientId);
   const resolved = await resolveClient(
     { ctx, fetchDocument: deps.fetchDocument, siteHosts: deps.siteHosts },
     request.clientId,

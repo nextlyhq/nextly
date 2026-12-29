@@ -12,8 +12,8 @@
  * Spending it is one write only one answer can win, and it comes before
  * anything is made. An allowed app is then recorded first and given its pass
  * second, so no pass stands without a record. What may have changed while the
- * pass was being made is asked once it stands: an app removed then, or
- * connected again, found no pass to end. The connections it replaces end last.
+ * pass was being made is asked once it stands: an app removed or blocked then,
+ * or connected again, found no pass to end. The connections it replaces end last.
  * Whatever stops this part way takes the pass and its record back, since the
  * app is never given the code.
  *
@@ -36,6 +36,7 @@ import { PASSING_REFUSAL } from "./access";
 import type { SignInAddress } from "./address";
 import { returnToApp } from "./answers";
 import type { AuthorizeRequest } from "./authorize-request";
+import { refuseBlocked } from "./blocked";
 import {
   CEILING_SCHEMA,
   isWithinLevel,
@@ -210,10 +211,10 @@ async function connect(
 
 /**
  * End the connections the new one replaces, once it is still the one to keep.
- * Removing an app, and connecting it again, each end the connections they find
- * recorded, and one whose pass isn't made yet has nothing to end. Asked now
- * that the pass stands, either of them came before and is seen here, or comes
- * after and ends this connection itself.
+ * Removing an app, blocking it and connecting it again each end the
+ * connections they find recorded, and one whose pass isn't made yet has
+ * nothing to end. Asked now that the pass stands, any of them came before and
+ * is seen here, or comes after and ends this connection itself.
  */
 async function replaceEarlier(
   ctx: PluginRouteContext,
@@ -221,6 +222,7 @@ async function replaceEarlier(
   clientId: string,
   connectionId: string
 ): Promise<void> {
+  await refuseBlocked(ctx, clientId);
   if ((await knownClient(ctx.db, clientId)) === null) {
     throw signInError("MCP_SIGN_IN_APP_UNKNOWN", "client-removed-meanwhile");
   }

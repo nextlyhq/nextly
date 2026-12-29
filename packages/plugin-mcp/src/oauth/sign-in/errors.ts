@@ -12,6 +12,8 @@ import { NextlyError } from "@nextlyhq/plugin-sdk";
 export type SignInErrorCode =
   | "MCP_SIGN_IN_EXPIRED"
   | "MCP_SIGN_IN_APP_UNKNOWN"
+  | "MCP_SIGN_IN_APP_BLOCKED"
+  | "MCP_SIGN_IN_TRY_AGAIN"
   | "MCP_SIGN_IN_APP_NOT_CHECKED"
   | "MCP_SIGN_IN_RETURN_REFUSED"
   | "MCP_SIGN_IN_DETAILS_CHANGED"
@@ -28,6 +30,15 @@ const CODES: Readonly<Record<SignInErrorCode, readonly [number, string]>> = {
   MCP_SIGN_IN_APP_UNKNOWN: [
     400,
     "This site doesn't know the app. Someone who manages AI access can add it.",
+  ],
+  /** `data.name` is the app's name as it was when it was blocked. */
+  MCP_SIGN_IN_APP_BLOCKED: [
+    403,
+    "This site doesn't let anyone connect this app.",
+  ],
+  MCP_SIGN_IN_TRY_AGAIN: [
+    503,
+    "This site can't connect an app right now. Try again in a few minutes.",
   ],
   /** Whatever went wrong while fetching or reading the app's details. */
   MCP_SIGN_IN_APP_NOT_CHECKED: [

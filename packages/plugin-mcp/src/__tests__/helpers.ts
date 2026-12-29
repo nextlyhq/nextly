@@ -259,7 +259,7 @@ export async function ownerOf(handle: TestNextly): Promise<string> {
 /**
  * The id of the permission spelled `slug` (`read-posts`, `sign-off-posts`), created when the
  * install has not seeded it: a workflow's named action, such as `sign-off`, has no seeded row.
- * The resource is the part after the last `-`, which holds for the one-word slugs used here.
+ * The resource is the part after the last `-`, or `ai-access`, the one of two words used here.
  */
 export async function permissionId(
   handle: TestNextly,
@@ -270,7 +270,9 @@ export async function permissionId(
     permission => permission.slug === slug
   );
   if (found) return found.id;
-  const cut = slug.lastIndexOf("-");
+  const cut = slug.endsWith("-ai-access")
+    ? slug.length - "-ai-access".length
+    : slug.lastIndexOf("-");
   expect(cut, `${slug} must read <action>-<resource>`).toBeGreaterThan(0);
   const action = slug.slice(0, cut);
   const resource = slug.slice(cut + 1);
