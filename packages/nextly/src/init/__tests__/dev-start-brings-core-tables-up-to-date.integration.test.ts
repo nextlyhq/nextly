@@ -27,11 +27,12 @@ import {
   earlierRows,
   expectColumnsOfOthersKept,
   laterOnesMissing,
+  quoted,
   limitedAccess,
   rowsOfBefore,
   setBack,
   stampAs,
-  withoutDraftKeyIndex,
+  withoutVersionsIndex,
   writeColumnsOfOthers,
   writeEarlierRows,
   writeRowsOfBefore,
@@ -665,7 +666,9 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
         mkdirSync(join(project, DEFAULT_MIGRATIONS_DIR), { recursive: true });
       }
       await stampAs(beside, "production");
-      await withoutDraftKeyIndex(beside);
+      await withoutVersionsIndex(beside, "nextly_versions_working_draft_uidx");
+      // Over some rows only on PostgreSQL, so no comparison of the tables carries it there.
+      await withoutVersionsIndex(beside, "nextly_versions_seq_uidx");
 
       const t = await start();
 
@@ -674,7 +677,9 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       expect(
         coreWarnings().filter(line => line.includes("left them as they are"))
       ).toEqual([
-        expect.stringContaining("nextly_versions (draft_key becomes unique)"),
+        expect.stringMatching(
+          /nextly_versions \([^)]*version_no becomes unique\)[^]*nextly_versions \(draft_key becomes unique\)/
+        ),
       ]);
       const posts = (await t.nextly.find({
         collection: "posts" as never,
@@ -742,9 +747,14 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
     await silent.disconnect();
   }, 60_000);
 
-  it.skipIf(dialect === "sqlite")(
-    "stops waiting for the stamp of a database whose stamp another session holds, and serves",
-    async () => {
+  it.skipIf(dialect === "sqlite").each([
+    ["whose stamp another session holds", "nextly_meta"],
+    ["whose column to change another session holds", "api_keys"],
+  ])(
+    "stops waiting for a database %s, and serves",
+    async (_name, table) => {
+      const waitsToChange = dialect === "mysql" && table === "api_keys";
+      await asEarlierDeclared(beside, "description");
       vi.stubEnv("NEXTLY_LOCK_TIMEOUT", "1");
       vi.stubEnv("NEXTLY_LOCK_TIMEOUT_TOTAL", "2");
       let free = () => {};
@@ -756,8 +766,8 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
       const holding = beside.transaction(async tx => {
         await tx.execute(
           dialect === "mysql"
-            ? `LOCK TABLES nextly_meta WRITE`
-            : `LOCK TABLE nextly_meta IN ACCESS EXCLUSIVE MODE`
+            ? `LOCK TABLES ${table} WRITE`
+            : `LOCK TABLE ${table} IN ACCESS EXCLUSIVE MODE`
         );
         held();
         await freed;
@@ -771,25 +781,84 @@ describe.each(LOCK_DIALECTS)("a development start on %s", dialect => {
         const said = await firstRunOn(adapter);
         expect(Date.now() - began).toBeLessThan(15_000);
         expect(said.infos).toEqual([]);
-        expect(said.warnings).toEqual([
-          expect.stringMatching(
-            dialect === "mysql"
-              ? /could not be brought up to date: .*which environment it is stamped with/
-              : // PostgreSQL reads a held table's columns no more than its rows.
-                /could not be brought up to date: .*what its tables hold/
-          ),
-        ]);
-        // Asked while the other session still holds the table.
+        expect(said.warnings).toEqual(
+          // PostgreSQL reads a held table's columns no more than its rows; MySQL reads them, and
+          // waits where it needs the table itself.
+          dialect === "postgresql"
+            ? [
+                expect.stringMatching(
+                  /could not be brought up to date: .*what its tables hold/
+                ),
+              ]
+            : waitsToChange
+              ? [
+                  expect.stringContaining("api_keys.description (type changes"),
+                  expect.stringMatching(
+                    /could not be brought up to date: .*NEXTLY_TABLE_BUSY/
+                  ),
+                ]
+              : [
+                  expect.stringMatching(
+                    /could not be brought up to date: .*which environment it is stamped with/
+                  ),
+                ]
+        );
+        // Asked while the other session still holds the table, of nothing it holds.
         const asked = Date.now();
-        expect(await laterOnesMissing(adapter)).toEqual(ALL_LATER_ONES);
+        await adapter.executeQuery(`SELECT 1 AS one`);
         expect(Date.now() - asked).toBeLessThan(2_000);
       } finally {
         free();
         await holding;
         await adapter.disconnect();
       }
+      // MySQL keeps each statement as it runs: the new tables, made before the wait, stay.
+      expect(await laterOnesMissing(beside)).toEqual(
+        waitsToChange
+          ? ALL_LATER_ONES.filter(one => one.includes("."))
+          : ALL_LATER_ONES
+      );
     },
     60_000
+  );
+
+  it("names an index whose name stands on other columns, and leaves it", async () => {
+    await stampAs(beside, "production");
+    await withoutVersionsIndex(beside, "nextly_versions_seq_uidx");
+    const name = quoted(beside, "nextly_versions_seq_uidx");
+    await beside.executeQuery(
+      `CREATE UNIQUE INDEX ${name} ON nextly_versions (id)`
+    );
+
+    const said = await firstRunOn(beside);
+
+    expect(said.warnings).toEqual([
+      expect.stringMatching(
+        /left them as they are[^]*nextly_versions \([^)]*version_no becomes unique\)/
+      ),
+    ]);
+    expect(await laterOnesMissing(beside)).toEqual(ALL_LATER_ONES);
+  }, 120_000);
+
+  it.runIf(dialect === "postgresql")(
+    "leaves an index over some rows alone where its condition differs",
+    async () => {
+      await stampAs(beside, "production");
+      await withoutVersionsIndex(beside, "nextly_versions_seq_uidx");
+      await beside.executeQuery(
+        `CREATE UNIQUE INDEX nextly_versions_seq_uidx ON nextly_versions (scope_kind, scope_slug, entry_id, version_no) WHERE version_no > 5`
+      );
+      const definition = async () =>
+        beside.executeQuery(
+          `SELECT indexdef FROM pg_indexes WHERE indexname = 'nextly_versions_seq_uidx'`
+        );
+      const before = await definition();
+
+      await firstRunOn(beside);
+
+      expect(await definition()).toEqual(before);
+    },
+    120_000
   );
 
   // SQLite holds the whole database, which the test above covers.

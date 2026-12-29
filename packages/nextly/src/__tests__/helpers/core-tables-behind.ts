@@ -399,11 +399,15 @@ export async function stampAs(
   );
 }
 
-/** Take away a unique index over a column every release since had, as before it was declared. */
-export async function withoutDraftKeyIndex(
-  adapter: DrizzleAdapter
+/**
+ * Take away a unique index of the versions over columns every release since had, as before it was
+ * declared: the one over the working draft's key, or the one over a document's version numbers.
+ */
+export async function withoutVersionsIndex(
+  adapter: DrizzleAdapter,
+  name: "nextly_versions_working_draft_uidx" | "nextly_versions_seq_uidx"
 ): Promise<void> {
-  const index = quoted(adapter, "nextly_versions_working_draft_uidx");
+  const index = quoted(adapter, name);
   await adapter.executeQuery(
     adapter.dialect === "mysql"
       ? `DROP INDEX ${index} ON ${quoted(adapter, "nextly_versions")}`

@@ -125,14 +125,20 @@ export async function freshPushSchema(
   // refuses) leaves nothing behind: a table rebuild stopped between its steps
   // would otherwise leave its `__new_` table for the next run to trip on.
   const passes = async (open?: () => void): Promise<FreshPushResult> => {
-    const first = await planForDialect(dialect, db, schema, options);
+    const plan = () =>
+      options.inPlanRead === undefined
+        ? planForDialect(dialect, db, schema, options)
+        : options.inPlanRead(on =>
+            planForDialect(dialect, on, schema, options)
+          );
+    const first = await plan();
     const { runStatements } = options;
     const apply = (result: typeof first) =>
       applyPushResult(dialect, db, schema, result, open, runStatements);
     const firstPass = await apply(first);
     if (!isDegraded(first)) return firstPass;
 
-    const second = await planForDialect(dialect, db, schema, options);
+    const second = await plan();
     // A second pass that degrades again adds no column either: on a push
     // that must not report success with columns missing, that is a refusal,
     // and SQLite's transaction undoes the first pass with it.
@@ -176,6 +182,11 @@ export interface FreshPushOptions {
    * unset, so its warnings stay, one for a leftover `dc_` table nobody registers included.
    */
   ignoreSiteTables?: boolean;
+  /**
+   * Runs each planning, given the handle it reads the database on, for a caller that bounds how
+   * long a read may take. Absent, it reads on the push's own handle.
+   */
+  inPlanRead?: <T>(read: (db: unknown) => Promise<T>) => Promise<T>;
   /**
    * Runs the statements on PostgreSQL and MySQL in place of the push, for a caller that bounds
    * their wait for a busy table. `passOver` says which failures the push lets go. SQLite's run in

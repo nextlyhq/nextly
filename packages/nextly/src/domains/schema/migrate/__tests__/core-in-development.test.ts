@@ -8,8 +8,10 @@
  */
 import { describe, expect, it } from "vitest";
 
+import type { DeclaredUnique } from "../../../../schemas/_internal/drizzle-to-tablespec";
 import type {
   ColumnSpec,
+  IndexSpec,
   NextlySchemaSnapshot,
 } from "../../pipeline/diff/types";
 import { startBusyTableBounds } from "../core-in-development";
@@ -55,24 +57,39 @@ describe("columnChangesBetween", () => {
 
 describe("riskyChangesBetween", () => {
   const id = { name: "id", type: "text", nullable: false, primaryKey: true };
+  const slug = { name: "slug", type: "text", nullable: true };
+  const kind = { name: "kind", type: "text", nullable: true };
+  /** The table with `columns`, and the unique indexes the database holds on it. */
   const shaped = (
     columns: ColumnSpec[],
-    unique: string[][] = []
+    held: Partial<IndexSpec>[] = []
   ): NextlySchemaSnapshot => ({
     tables: [
       {
         name: "nextly_jobs",
         columns: [id, ...columns],
-        indexes: unique.map(of => ({
-          name: `uq_${of.join("_")}`,
-          columns: of,
+        indexes: held.map(index => ({
+          name: "held",
+          columns: [],
           unique: true,
+          ...index,
         })),
       },
     ],
   });
-  const slug = { name: "slug", type: "text", nullable: true };
-  const kind = { name: "kind", type: "text", nullable: true };
+  const declares = (...uniques: Partial<DeclaredUnique>[]) =>
+    new Map([
+      [
+        "nextly_jobs",
+        uniques.map(unique => ({
+          name: undefined,
+          columns: [],
+          partial: false,
+          ...unique,
+        })),
+      ],
+    ]);
+  const nothing = declares();
 
   it.each<[string, ColumnSpec, string[]]>([
     ["starts empty", kind, []],
@@ -83,39 +100,104 @@ describe("riskyChangesBetween", () => {
       ["nextly_jobs.kind (new, and required without a default)"],
     ],
   ])("judges a new column that %s", (_name, added, risky) => {
-    expect(riskyChangesBetween(shaped([slug]), shaped([slug, added]))).toEqual(
-      risky
-    );
+    expect(
+      riskyChangesBetween(shaped([slug]), shaped([slug, added]), nothing)
+    ).toEqual(risky);
   });
 
-  it("names a unique index over columns that are there, and none over a new one that starts empty", () => {
+  it("names what becomes unique over columns that are there, and nothing over a new one that starts empty", () => {
     expect(
-      riskyChangesBetween(shaped([slug]), shaped([slug], [["slug"]]))
+      riskyChangesBetween(
+        shaped([slug]),
+        shaped([slug]),
+        declares({ columns: ["slug"] })
+      )
     ).toEqual(["nextly_jobs (slug becomes unique)"]);
+    const onKind = declares({ columns: ["kind"] });
     expect(
-      riskyChangesBetween(shaped([slug]), shaped([slug, kind], [["kind"]]))
+      riskyChangesBetween(shaped([slug]), shaped([slug, kind]), onKind)
     ).toEqual([]);
     // A default gives every old row the same value, whether or not the column may be empty.
     for (const nullable of [false, true]) {
       expect(
         riskyChangesBetween(
           shaped([slug]),
-          shaped([slug, { ...kind, nullable, default: "'a'" }], [["kind"]])
+          shaped([slug, { ...kind, nullable, default: "'a'" }]),
+          onKind
         ),
         `nullable: ${nullable}`
       ).toEqual(["nextly_jobs (kind becomes unique)"]);
     }
   });
 
+  it("takes a constraint for held where any index over its columns is, whatever its name", () => {
+    const both = declares({ name: "uq_slug_kind", columns: ["slug", "kind"] });
+    const table = shaped([slug, kind]);
+    expect(
+      riskyChangesBetween(
+        shaped([slug, kind], [{ columns: ["kind", "slug"] }]),
+        table,
+        both
+      )
+    ).toEqual([]);
+    expect(
+      riskyChangesBetween(
+        shaped([slug, kind], [{ columns: ["slug"] }]),
+        table,
+        both
+      )
+    ).toEqual(["nextly_jobs (slug, kind becomes unique)"]);
+  });
+
+  it("tells an index over some rows by its name, and not by its name alone", () => {
+    const some = declares({
+      name: "uq_open_slug",
+      columns: ["slug"],
+      partial: true,
+    });
+    const other = { name: "uq_done_slug", columns: ["slug"], where: "done" };
+    expect(
+      riskyChangesBetween(shaped([slug], [other]), shaped([slug]), some)
+    ).toEqual(["nextly_jobs (slug becomes unique)"]);
+    expect(
+      riskyChangesBetween(
+        shaped([slug], [other, { ...other, name: "uq_open_slug" }]),
+        shaped([slug]),
+        some
+      )
+    ).toEqual([]);
+    // Its name on other columns, or on every row, is another index, which the push replaces.
+    for (const another of [
+      { ...other, name: "uq_open_slug", columns: ["id"] },
+      { name: "uq_open_slug", columns: ["slug"] },
+    ]) {
+      expect(
+        riskyChangesBetween(shaped([slug], [another]), shaped([slug]), some),
+        JSON.stringify(another)
+      ).toEqual(["nextly_jobs (slug becomes unique)"]);
+    }
+    // Nor does an index over some rows hold what covers them all.
+    expect(
+      riskyChangesBetween(
+        shaped([slug], [other]),
+        shaped([slug]),
+        declares({ columns: ["slug"] })
+      )
+    ).toEqual(["nextly_jobs (slug becomes unique)"]);
+  });
+
   it("names a change of type too, and nothing for a new table", () => {
     const later = { ...slug, type: "json" };
-    const fresh: NextlySchemaSnapshot = {
-      tables: [{ name: "nextly_later", columns: [id], indexes: [] }],
-    };
-    expect(riskyChangesBetween(shaped([slug]), shaped([later]))).toEqual([
-      "nextly_jobs.slug (type changes from text to json)",
-    ]);
-    expect(riskyChangesBetween({ tables: [] }, fresh)).toEqual([]);
+    expect(
+      riskyChangesBetween(shaped([slug]), shaped([later]), nothing)
+    ).toEqual(["nextly_jobs.slug (type changes from text to json)"]);
+    expect(
+      riskyChangesBetween(
+        { tables: [] },
+        shaped([slug]),
+        declares({ columns: ["slug"] })
+      )
+    ).toEqual([]);
   });
 });
 

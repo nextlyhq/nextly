@@ -39,6 +39,7 @@ import { readKeptPluginElements } from "../ownership/recorded-plugins";
 import {
   introspectLiveColumns,
   introspectLiveSnapshot,
+  introspectSqliteRebuildLosses,
 } from "../pipeline/diff/introspect-live";
 import type { NextlySchemaSnapshot } from "../pipeline/diff/types";
 import { freshPushSchema } from "../pipeline/fresh-push";
@@ -50,6 +51,7 @@ import {
 } from "./bounded-database-work";
 import {
   columnChangesBetween,
+  declaredCoreUniques,
   reconcileCore,
   riskyChangesBetween,
 } from "./core-reconcile";
@@ -109,6 +111,8 @@ export function boundedReconcileCore(
         return await freshPushSchema(...push, {
           refuseUnplannable: true,
           ignoreSiteTables: true,
+          inPlanRead: read =>
+            readWithin(adapter, bounds.totalMs, "what its tables hold", read),
           runStatements: (statements, passOver) =>
             runUnitInTries(
               adapter,
@@ -132,6 +136,8 @@ export function boundedReconcileCore(
           : {
               leaveRows: found => sayRowsLeft(adapter, because, found, notify),
             }),
+        inCatalogRead: read =>
+          readWithin(adapter, bounds.totalMs, "what its tables hold", read),
         inDataTransaction: work =>
           inBoundedTransaction(adapter, bounds.tryMs, work),
       });
@@ -174,7 +180,11 @@ async function readCore(
   adapter: DrizzleAdapter,
   read: typeof introspectLiveColumns,
   deadlineMs?: number
-): Promise<{ live: NextlySchemaSnapshot; desired: NextlySchemaSnapshot }> {
+): Promise<{
+  live: NextlySchemaSnapshot;
+  desired: NextlySchemaSnapshot;
+  fieldGroupRegistryTable: string;
+}> {
   const what = "what its tables hold";
   const naming = resolveRegistryNameFromCatalog(adapter);
   const options = {
@@ -185,6 +195,7 @@ async function readCore(
   const live = (db: unknown) =>
     read(db, adapter.dialect, getCoreTableNames(options));
   return {
+    ...options,
     desired: getCoreSchema(adapter.dialect, options),
     live: await (deadlineMs === undefined
       ? live(adapter.getDrizzle())
@@ -229,6 +240,35 @@ async function keptByItsStamp(
 }
 
 /**
+ * The live tables with everything unique on them. The snapshot leaves out the indexes SQLite makes
+ * itself for a UNIQUE in a table's own statement; a column those cover is unique already.
+ */
+async function introspectWithEveryUnique(
+  ...[db, dialect, tableNames]: Parameters<typeof introspectLiveSnapshot>
+): Promise<NextlySchemaSnapshot> {
+  const live = await introspectLiveSnapshot(db, dialect, tableNames);
+  if (dialect !== "sqlite") return live;
+  const held = await introspectSqliteRebuildLosses(
+    db,
+    live.tables.map(table => table.name)
+  );
+  return {
+    ...live,
+    tables: live.tables.map(table => ({
+      ...table,
+      indexes: [
+        ...(table.indexes ?? []),
+        ...(held.get(table.name.toLowerCase())?.unique ?? []).map(columns => ({
+          name: `unique (${columns.join(", ")})`,
+          columns,
+          unique: true,
+        })),
+      ],
+    })),
+  };
+}
+
+/**
  * What keeps the core tables of such a database as they are: a change that could break a site
  * still running an earlier version on it (`riskyChangesBetween`). Then nothing is changed, the
  * harmless part included, so the tables are never left between two versions. Nothing where every
@@ -240,12 +280,16 @@ export async function coreLeftAlone(
   because: string,
   deadlineMs?: number
 ): Promise<CoreLeftAlone | undefined> {
-  const { live, desired } = await readCore(
+  const { live, desired, fieldGroupRegistryTable } = await readCore(
     adapter,
-    introspectLiveSnapshot,
+    introspectWithEveryUnique,
     deadlineMs
   );
-  const changes = riskyChangesBetween(live, desired);
+  const changes = riskyChangesBetween(
+    live,
+    desired,
+    declaredCoreUniques(adapter.dialect, { fieldGroupRegistryTable })
+  );
   return changes.length > 0 ? { because, changes } : undefined;
 }
 

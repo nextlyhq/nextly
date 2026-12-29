@@ -22,6 +22,10 @@ import {
   findCoreSchemaDrift,
   findMissingCoreTables,
 } from "../../../init/core-schema-drift";
+import {
+  declaredUniquesOf,
+  type DeclaredUnique,
+} from "../../../schemas/_internal/drizzle-to-tablespec";
 import { getCoreSchema, getCoreTableNames } from "../../../schemas/core-schema";
 import {
   bindIssuedTokens,
@@ -133,6 +137,11 @@ export interface ReconcileCoreDeps {
    * runs on `db`.
    */
   inDataTransaction?: <T>(work: (db: unknown) => Promise<T>) => Promise<T>;
+  /**
+   * Runs each reading of the catalog, given the handle to read on, for a caller that bounds how
+   * long one may take. Absent, it runs on `db`.
+   */
+  inCatalogRead?: <T>(read: (db: unknown) => Promise<T>) => Promise<T>;
   /**
    * NEXTLY_DROP_RETIRED_AUTH_TABLES=1: drop the retired `accounts`,
    * `sessions` and `user_permission_cache` tables. Its own flag rather than `allowDestructive`, which
@@ -464,11 +473,14 @@ export function columnChangesBetween(
  * must fill, and a new unique index that can refuse a row that version writes. An index over a new
  * column that starts empty refuses none: empty values never meet in it.
  *
- * `live` read with its indexes (`introspectLiveSnapshot`); without them, no index is compared.
+ * `live` holds everything unique on each table, a constraint's own index included. `declared` is everything each table
+ * declares unique, by table, read from the declarations the push is given: `desired` leaves out a
+ * partial index and a column's own `.unique()`, which the push adds all the same.
  */
 export function riskyChangesBetween(
   live: NextlySchemaSnapshot,
-  desired: NextlySchemaSnapshot
+  desired: NextlySchemaSnapshot,
+  declared: ReadonlyMap<string, readonly DeclaredUnique[]>
 ): string[] {
   const ops = diffSnapshots(live, desired);
   const startsEmpty = new Set<string>();
@@ -484,16 +496,58 @@ export function riskyChangesBetween(
       );
     }
   }
-  for (const op of ops) {
-    if (op.type !== "add_index" || !op.index.unique) continue;
-    if (op.index.columns.some(c => startsEmpty.has(`${op.tableName}.${c}`))) {
-      continue;
+  for (const table of live.tables) {
+    for (const unique of declared.get(table.name) ?? []) {
+      if (heldUnique(table, unique)) continue;
+      if (unique.columns.some(c => startsEmpty.has(`${table.name}.${c}`))) {
+        continue;
+      }
+      risky.push(
+        `${table.name} (${unique.columns.join(", ") || unique.name} becomes unique)`
+      );
     }
-    risky.push(
-      `${op.tableName} (${op.index.columns.join(", ") || op.index.name} becomes unique)`
-    );
   }
   return [...columnChangesBetween(live, desired), ...risky];
+}
+
+/**
+ * Whether `table` holds `unique` already: a unique index over the same columns that covers every
+ * row, or only some, as `unique` does. One over some rows also has to carry its name, which tells
+ * two over the same columns apart; its condition is not compared, since each database spells it
+ * its own way. The name alone is never enough: under it may stand an index over other columns,
+ * which the push replaces.
+ */
+function heldUnique(table: TableSpec, unique: DeclaredUnique): boolean {
+  const same = (columns: readonly string[]) =>
+    [...columns].sort().join("\u0000");
+  return (table.indexes ?? []).some(
+    index =>
+      index.unique &&
+      (index.where !== undefined) === unique.partial &&
+      (!unique.partial || index.name === unique.name) &&
+      (unique.columns.length === 0
+        ? index.name === unique.name
+        : same(index.columns) === same(unique.columns))
+  );
+}
+
+/** Everything each core table declares unique, from the declarations the core push is given. */
+export function declaredCoreUniques(
+  dialect: Dialect,
+  options: { fieldGroupRegistryTable?: string }
+): ReadonlyMap<string, readonly DeclaredUnique[]> {
+  return new Map(
+    Object.values(getDialectTablesForPush(dialect, options)).flatMap(table =>
+      isTable(table)
+        ? [
+            [
+              getTableName(table),
+              declaredUniquesOf(table, dialect)?.uniques ?? [],
+            ] as const,
+          ]
+        : []
+    )
+  );
 }
 
 /**
@@ -553,22 +607,24 @@ async function decideDeletions(
   deps: ReconcileCoreDeps,
   ops: Operation[]
 ): Promise<Operation[]> {
-  const { destructive, deletions } = await coreDeletionsAmong(deps, ops);
-  if (destructive.length === 0) return [];
-  const drops = destructive.filter(isCoreDrop);
-
+  const drops = ops.filter(isCoreDrop);
   const judge =
     deps.judgeDeletions ??
     (deps.consent === undefined
       ? undefined
       : (list: readonly Deletion[]) => judgeWithoutAsking(deps, list));
+  if (judge === undefined && deps.allowDestructive === true) {
+    // Nobody is shown the deletions, so none of the site's rows is counted for them.
+    if (drops.length > 0) deps.logger?.warn?.(leftInPlaceMessage(drops));
+    return [];
+  }
+  const { destructive, deletions } = await coreDeletionsAmong(deps, ops);
+  if (destructive.length === 0) return [];
   if (judge !== undefined) {
     await judge(deletions);
     return drops;
   }
-  if (!deps.allowDestructive) throw coreDestructiveRefused(deletions);
-  if (drops.length > 0) deps.logger?.warn?.(leftInPlaceMessage(drops));
-  return [];
+  throw coreDestructiveRefused(deletions);
 }
 
 /** The consent of `deps`, judged with nobody to ask. */
@@ -667,10 +723,8 @@ async function assertCoreComplete(deps: ReconcileCoreDeps): Promise<void> {
   };
   const desired = getCoreSchema(deps.dialect, coreOptions);
   const introspect = deps.introspect ?? introspectLiveSnapshot;
-  const live = await introspect(
-    deps.db,
-    deps.dialect,
-    getCoreTableNames(coreOptions)
+  const live = await readingCatalog(deps, db =>
+    introspect(db, deps.dialect, getCoreTableNames(coreOptions))
   );
   const missingTables = findMissingCoreTables(live, desired);
   const missingColumns = findCoreSchemaDrift(live, desired);
@@ -743,6 +797,16 @@ async function runCoreStatement(
   );
 }
 
+/** `read` on the handle `inCatalogRead` gives, or on `deps.db`. */
+function readingCatalog<T>(
+  deps: Pick<ReconcileCoreDeps, "db" | "inCatalogRead">,
+  read: (db: unknown) => Promise<T>
+): Promise<T> {
+  return deps.inCatalogRead === undefined
+    ? read(deps.db)
+    : deps.inCatalogRead(read);
+}
+
 /**
  * The core tables as the database has them, set against the core schema this
  * version declares, and the operations that bring the one to the other. Reads
@@ -750,7 +814,7 @@ async function runCoreStatement(
  * them.
  */
 async function diffCore(deps: ReconcileCoreDeps) {
-  const { db, dialect } = deps;
+  const { dialect } = deps;
   const introspect = deps.introspect ?? introspectLiveSnapshot;
   // The registry name travels with every one of the three: the shape to compare
   // against, the list of tables to ask the database about, and the bundle the
@@ -765,10 +829,8 @@ async function diffCore(deps: ReconcileCoreDeps) {
   // core tables on Nextly's own elements only: a contributed column is not a
   // column the core declaration lost, and reading it as one proposed dropping
   // it on every run after the app's migration added it.
-  const introspected = await introspect(
-    db,
-    dialect,
-    getCoreTableNames(coreOptions)
+  const introspected = await readingCatalog(deps, db =>
+    introspect(db, dialect, getCoreTableNames(coreOptions))
   );
   // The retired `sizes` column, while the database has it, is carried as if
   // contributed to the media table: set aside from the comparison, so the
