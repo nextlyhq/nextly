@@ -304,6 +304,24 @@ describe("the environment mark", () => {
     ).toBeVisible();
   });
 
+  it("names the details it controls while they are open, and none before or after", async () => {
+    drawMark(calm("staging", "QA"));
+    await waitFor(() => expect(strip()).not.toBeNull());
+    const button = within(strip() as HTMLElement).getByRole("button");
+    expect(button).not.toHaveAttribute("aria-controls");
+
+    await userEvent.click(button);
+    const details = await screen.findByRole("dialog", {
+      name: "This site's environment",
+    });
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(button).toHaveAttribute("aria-controls", details.id);
+
+    await userEvent.keyboard("{Escape}");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).not.toHaveAttribute("aria-controls");
+  });
+
   it.each([
     [
       "with a test inbox",

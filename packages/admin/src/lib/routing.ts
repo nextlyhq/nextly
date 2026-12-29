@@ -58,6 +58,8 @@ export interface PageProps {
 export interface RouteResult {
   Component: React.ComponentType<PageProps>;
   params: Record<string, string | string[]>;
+  /** The dynamic route (`ROUTES`) the address matched; absent for an exact one. */
+  pattern?: string;
   searchParams: Record<string, string | string[] | undefined>;
   routeType?: "public" | "private";
   requiredPermission?: string | string[];
@@ -440,6 +442,7 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
     return {
       Component: dynamic.component,
       params: dynamic.params,
+      pattern: dynamic.pattern,
       searchParams: parseSearchParams(rawSearch),
       routeType: dynamic.routeType,
       requiredPermission:
@@ -459,10 +462,12 @@ export function resolveRoute(pathname: string, rawSearch: string): RouteResult {
   // missing, as a plugin page's address is, with the same error and retry should admin-meta fail.
   // Never the editor meanwhile: drawn with no view, it would show the plain form and take the
   // document's lock. Once views are known, an address no plugin declared is not found.
+  // The address names its document either way, so the menu can hold the document's row.
   if (dynamic && !arePluginPagesKnown()) {
     return {
       Component: () => React.createElement(PluginPageHold),
-      params: {},
+      params: dynamic.params,
+      pattern: dynamic.pattern,
       searchParams: parseSearchParams(rawSearch),
       routeType: "private",
       section: dynamic.section,
