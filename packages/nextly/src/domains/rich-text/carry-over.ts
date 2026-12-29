@@ -35,6 +35,7 @@ import {
   nodeLooks,
   textLooks,
 } from "./looks";
+import { imageKey, imagesIn, placeImages } from "./place-images";
 
 /** What one change keeps between its blocks. */
 interface Carrying {
@@ -49,6 +50,8 @@ interface Carrying {
    * reader could have written for them.
    */
   readonly unchanged: ReadonlyMap<RichTextNode, RichTextNode>;
+  /** Stored images whose settings a new one has. */
+  readonly placed: Set<unknown>;
 }
 
 /** A block, or the line of loose content between two blocks. */
@@ -474,6 +477,7 @@ function carryNode(
     carrying.losses.add(before, blockLooks(before));
     return after;
   }
+  if (before.type === "image") carrying.placed.add(before);
   const node = withWritten(before, after);
   if (!Array.isArray(after.children)) return node;
   node.children =
@@ -594,10 +598,7 @@ function unitsOf(
       );
     }
     if (node.type === "linebreak") return single("break");
-    const { src, altText, title, caption } = node;
-    return single(
-      `${node.type} ${JSON.stringify([src, altText || "", title || "", caption || ""])}`
-    );
+    return single(`${node.type} ${imageKey(node)}`);
   });
 }
 
@@ -917,5 +918,18 @@ export function carryOver(
 ): RichTextNode[] {
   const names = new Map<unknown, number>();
   for (const node of known.kept) names.set(node, names.size);
-  return carryChildren(before, after, ROOT, { ...known, losses, names });
+  const placed = new Set<unknown>();
+  const images = {
+    stored: imagesIn(before, known.kept),
+    read: imagesIn(after, known.kept),
+    placed,
+  };
+  const children = carryChildren(before, after, ROOT, {
+    ...known,
+    losses,
+    names,
+    placed,
+  });
+  placeImages(children, images, known.kept, withWritten, losses);
+  return children;
 }

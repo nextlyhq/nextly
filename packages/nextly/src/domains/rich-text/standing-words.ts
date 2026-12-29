@@ -76,6 +76,8 @@ const WORDS = new RegExp(
 const HAS_LETTER = new RegExp(LETTER, "u");
 
 const IMAGE = "\u0000image ";
+const isImage = ({ text }: { readonly text: string }): boolean =>
+  text.startsWith(IMAGE);
 
 /** Tables and rows have settings of their own, which are not a word's look. */
 const NOT_WORN: ReadonlySet<string> = new Set(["table", "tablerow"]);
@@ -365,10 +367,10 @@ function lossesAmong(
 // In words
 // ============================================================
 
-/** Words that stand side by side and lost the same look. */
+/** Words that stand side by side and lost the same look. An image among them is named only alone. */
 interface Phrase {
   readonly look: Worn;
-  readonly first: Word;
+  first: Word;
   last: Word;
 }
 
@@ -384,6 +386,7 @@ function phrasesOf(losses: readonly Loss[]): Phrase[] {
       phrase.last.row === now.row &&
       now.place - phrase.last.place <= 1
     ) {
+      if (isImage(phrase.first) && !isImage(now)) phrase.first = now;
       phrase.last = now;
     } else {
       const next = { look, first: now, last: now };
@@ -400,7 +403,7 @@ const MAX_WORDS = 80;
 export const MAX_NAMED = 50;
 
 function wordsOf({ first, last }: Phrase): string {
-  if (first.text.startsWith(IMAGE)) return first.text.slice(IMAGE.length);
+  if (isImage(first)) return first.text.slice(IMAGE.length);
   const { text } = first.row;
   const words = text.slice(first.start, last.end).replace(/\s+/g, " ").trim();
   return words.length > MAX_WORDS
@@ -412,10 +415,11 @@ function wordsOf({ first, last }: Phrase): string {
 const ADDRESS =
   /\]\((?:<[^<>]*>|(?:\\.|\([^()\s]*\)|[^()\s\\])*)(?:\s+"(?:\\.|[^"\\])*")?\)/g;
 
-/** A line of Markdown as the words a reader sees in it. */
+/** A line of Markdown as the words a reader sees in it, without an image's caption: no row has that. */
 const seen = (line: string): string[] =>
   line
     .replace(ADDRESS, "]")
+    .replace(/<figcaption>[^<]*<\/figcaption>/g, "")
     .replace(/<\/?[a-z][^>]*>/gi, "")
     .replace(/\\(?=[^\s\w])|[*~]/g, "")
     .match(WORDS)

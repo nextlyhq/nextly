@@ -768,6 +768,101 @@ describe("links and images", () => {
     expect(inLine?.[1]).toEqual({ ...image, altText: "b" });
   });
 
+  const beside = { ...image, src: "/b.png", altText: "b", width: 7 };
+  const captioned = { ...image, caption: "Our house" };
+  const CAPTIONED = "![a](/a.png)<figcaption>Our house</figcaption>";
+
+  it.each<[string, RichTextValue, string, unknown[]]>([
+    [
+      "words beside one that stood alone",
+      document(image),
+      "See ![a](/a.png) here",
+      [paragraph([text("See "), image, text(" here")])],
+    ],
+    [
+      "words beside one that stood alone, taken away again",
+      document(paragraph([text("See "), image, text(" here")])),
+      "![a](/a.png)",
+      [paragraph([image])],
+    ],
+    [
+      "words beside one with a caption",
+      document(captioned),
+      `See ${CAPTIONED}`,
+      [paragraph([text("See "), captioned])],
+    ],
+    [
+      "a new caption and words beside one that stood alone",
+      document(image),
+      `See ${CAPTIONED}`,
+      [paragraph([text("See "), captioned])],
+    ],
+    [
+      "another image beside one that stood alone",
+      document(image),
+      "![c](/c.png) ![a](/a.png)",
+      [
+        paragraph([
+          expect.not.objectContaining({ width: expect.anything() as unknown }),
+          text(" "),
+          image,
+        ]),
+      ],
+    ],
+    [
+      "two that stood alone in one line",
+      document(image, beside),
+      "![a](/a.png) ![b](/b.png)",
+      [paragraph([image, text(" "), beside])],
+    ],
+    [
+      "two of one line, each alone",
+      document(paragraph([image, text(" "), beside])),
+      "![a](/a.png)\n\n![b](/b.png)",
+      [paragraph([image]), paragraph([beside])],
+    ],
+    [
+      "one that stood alone joined to the line above it",
+      document(paragraph([text("See")]), image),
+      "See ![a](/a.png)",
+      [paragraph([text("See "), image])],
+    ],
+    [
+      "one that went into a list",
+      document(paragraph([text("See "), image]), paragraph([text("x")])),
+      "See\n\nx\n\n- ![a](/a.png)",
+      [
+        paragraph([text("See")]),
+        paragraph([text("x")]),
+        expect.objectContaining({
+          children: [expect.objectContaining({ children: [image] })],
+        }),
+      ],
+    ],
+  ])("an image keeps its size with %s", async (_, stored, markdown, blocks) => {
+    const change = made(await replaceRichText(stored, markdown));
+    expect(change.lost).toEqual([]);
+    expect(change.value.root.children).toMatchObject(blocks);
+  });
+
+  it("each of two images with one address keeps its own size", async () => {
+    const large = { ...image, altText: "large", width: 90 };
+    const change = made(
+      await replaceRichText(
+        document(image, large),
+        "x ![large](/a.png) ![a](/a.png) ![new](/a.png)"
+      )
+    );
+    expect(change.lost).toEqual([]);
+    const line = change.value.root.children[0]?.children ?? [];
+    const images = line.filter(({ type }) => type === "image");
+    expect(images.map(({ altText, width }) => [altText, width])).toEqual([
+      ["large", 90],
+      ["a", 5],
+      ["new", undefined],
+    ]);
+  });
+
   it("the size of another image is not taken over", async () => {
     for (const old of [
       document(image),

@@ -33,6 +33,7 @@ export interface Look {
 /** What one change loses, as its parts are carried over. */
 export class LossCount {
   readonly #lost: { node: unknown; formatting: string; places: number }[] = [];
+  readonly #found = new Set<unknown>();
   /** Paragraphs whose alignment the new Markdown says, as a table's column can. */
   readonly saidAlignment = new Set<unknown>();
 
@@ -41,6 +42,11 @@ export class LossCount {
     for (const formatting of new Set(looks.map(look => look.formatting))) {
       this.#lost.push({ node, formatting, places: 1 });
     }
+  }
+
+  /** Forgets what was lost of a stored node that has a place after all. */
+  takeBack(node: RichTextNode): void {
+    this.#found.add(node);
   }
 
   addPlaces(formatting: string, places: number): void {
@@ -53,7 +59,7 @@ export class LossCount {
   ): FormattingLoss[] {
     const counts = new Map<string, number>();
     for (const { node, formatting, places } of this.#lost) {
-      if (isNamed(node, formatting)) continue;
+      if (this.#found.has(node) || isNamed(node, formatting)) continue;
       counts.set(formatting, (counts.get(formatting) ?? 0) + places);
     }
     return [...counts].map(([formatting, count]) => ({ formatting, count }));

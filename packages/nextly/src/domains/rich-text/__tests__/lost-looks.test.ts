@@ -5,7 +5,8 @@
  * have is named with those words and the line they stand on, for as long as
  * they are in the text. Checked over thousands of random edits of documents
  * in which no word is written twice, so that every word can be followed from
- * the stored document to the new one without the code under test.
+ * the stored document to the new one without the code under test. An image that
+ * is still in the text keeps its size, wherever an edit put it.
  */
 import type { RichTextNode, RichTextValue } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
@@ -102,7 +103,7 @@ describe("a look whose words are still in the text", () => {
     ).toEqual([loss("text colour", "three", 5)]);
   });
 
-  it("follows a part of a word, a sign, a script without spaces and an image", async () => {
+  it("follows a part of a word, a sign and a script without spaces, and leaves an image its size", async () => {
     const image = { type: "image", src: "/a.png", altText: "a", width: 5 };
     const stored = document(
       paragraph([red("un"), text("told "), red("!!"), text(" x")]),
@@ -119,7 +120,37 @@ describe("a look whose words are still in the text", () => {
       loss("text colour", "untold", 7),
       loss("text colour", "!!", 8),
       loss("text colour", "晴れ", 9),
-      loss("image size", "/a.png", 10),
+    ]);
+  });
+
+  it("is named by the words beside an image, and by the image where it has none", async () => {
+    const image = { type: "image", src: "/a.png", altText: "a" };
+    const centred = { format: "center" };
+    for (const line of [
+      [image, text(" one two")],
+      [text("one two "), image],
+    ]) {
+      const stored = document(paragraph(line, centred));
+      const [words] = await lostBy(stored, "- one two ![a](/a.png)");
+      expect(words).toEqual(loss("alignment", "one two", 1));
+    }
+    expect(
+      await lostBy(document(paragraph([image], centred)), "- ![a](/a.png)")
+    ).toEqual([loss("alignment", "/a.png", 1)]);
+  });
+
+  it("says the line of words beside an image with a caption", async () => {
+    const image = {
+      type: "image",
+      src: "/a.png",
+      altText: "a",
+      caption: "Our house",
+    };
+    const stored = document(paragraph([image, red(" one two")]));
+    const markdown =
+      "- x\n- ![a](/a.png)<figcaption>Our house</figcaption> one";
+    expect(await lostBy(stored, `${markdown} y`)).toEqual([
+      loss("text colour", "one", 2),
     ]);
   });
 
@@ -240,15 +271,28 @@ function documents({ below, one }: ReturnType<typeof random>) {
       format: one([0, 0, 0, 1, 2]),
       style: one(["", "", "color: red", "color: blue"]),
     });
+  const image = () => {
+    const name = `i${count++}`;
+    return {
+      type: "image",
+      version: 1,
+      src: `/${name}.png`,
+      altText: name,
+      width: 1 + below(900),
+      ...(below(3) > 0 ? {} : { caption: `about-${name}` }),
+    };
+  };
   const line = () =>
     Array.from({ length: 1 + below(4) }, (_, i) => [
       ...(i > 0 ? [text(" ")] : []),
-      below(6) > 0
-        ? styled()
-        : node("link", [styled()], {
-            url: `https://e.x/${count}`,
-            target: one([null, "_blank"]),
-          }),
+      below(8) === 0
+        ? image()
+        : below(6) > 0
+          ? styled()
+          : node("link", [styled()], {
+              url: `https://e.x/${count}`,
+              target: one([null, "_blank"]),
+            }),
     ]).flat();
   const cell = (headerState: number) =>
     node("tablecell", [paragraph([styled()])], {
@@ -257,7 +301,8 @@ function documents({ below, one }: ReturnType<typeof random>) {
     });
   const block = () => {
     const settings = { format: one(["", "", "center"]), indent: 0 };
-    const kind = below(8);
+    const kind = below(9);
+    if (kind === 8) return image();
     if (kind === 4) return node("heading", line(), { tag: "h2", ...settings });
     if (kind === 5) return node("quote", line(), settings);
     if (kind === 6) {
@@ -285,6 +330,9 @@ function documents({ below, one }: ReturnType<typeof random>) {
   };
 }
 
+/** An image as Markdown writes it, with its caption. */
+const IMAGE = /!\[[^\]]*\]\([^)]*\)(?:<figcaption>[^<]*<\/figcaption>)?/;
+
 /** One edit such as people make, on a random place of the Markdown. */
 function edited(
   markdown: string,
@@ -295,7 +343,15 @@ function edited(
   const at = below(blocks.length);
   const block = blocks[at] ?? "";
   const parts = block.split(" ");
-  switch (one(["split", "join", "swap", "word", "move", "remove"])) {
+  const kinds = ["split", "join", "swap", "word", "move", "remove"];
+  const [image] = IMAGE.exec(block) ?? [];
+  switch (one(image ? [...kinds, "beside", "alone"] : kinds)) {
+    case "beside":
+      blocks[at] = block.replace("![", `${word()} ![`);
+      break;
+    case "alone":
+      blocks.splice(at, 1, block.replace(IMAGE, "").trim(), image ?? "");
+      break;
     case "split": {
       const cut = 1 + below(parts.length);
       blocks[at] =
@@ -346,6 +402,24 @@ function looksByWord(root: unknown): Map<string, Map<string, string>> {
   return found;
 }
 
+/** The width of each image, and how many siblings it stands beside. */
+function imagesByAddress(
+  root: unknown
+): Map<string, { width: unknown; beside: number }> {
+  const found = new Map<string, { width: unknown; beside: number }>();
+  const read = (children: Fields[]): void => {
+    for (const child of children) {
+      if (child.type === "image") {
+        const { src, width } = child;
+        found.set(String(src), { width, beside: children.length - 1 });
+      } else read((child.children ?? []) as Fields[]);
+    }
+  };
+  // One alone at the top stands beside nothing, however many blocks there are.
+  for (const block of (root as { children: Fields[] }).children) read([block]);
+  return found;
+}
+
 /** Whether a loss is told of so that the word can be found by it. */
 const tells = (
   { formatting, words, line }: FormattingLoss,
@@ -373,6 +447,8 @@ describe("random edits", () => {
     const wrong: unknown[] = [];
     let made = 0;
     let lost = 0;
+    const shrunk: unknown[] = [];
+    const moved = { intoLine: 0, outOfLine: 0 };
     for (let i = 0; i < 4000; i += 1) {
       const stored = next();
       const written = writeRichTextMarkdown(stored);
@@ -396,6 +472,13 @@ describe("random edits", () => {
           }
         }
       }
+      const images = imagesByAddress(stored.root);
+      for (const [src, now] of imagesByAddress(result.value.root)) {
+        const was = images.get(src);
+        if (now.width !== was?.width) shrunk.push({ src, was, now, markdown });
+        if (was?.beside === 0 && now.beside > 0) moved.intoLine += 1;
+        if (was && was.beside > 0 && now.beside === 0) moved.outOfLine += 1;
+      }
       for (const told of result.lost) {
         for (const name of told.words?.match(/w\d+\b(?!\.\.\.)/g) ?? []) {
           const had = before.get(name)?.get(told.formatting);
@@ -408,8 +491,11 @@ describe("random edits", () => {
     }
     expect(silent.slice(0, 3)).toEqual([]);
     expect(wrong.slice(0, 3)).toEqual([]);
+    expect(shrunk.slice(0, 3)).toEqual([]);
     // The edits do what they are here for.
     expect(made).toBeGreaterThan(3900);
     expect(lost).toBeGreaterThan(1000);
+    expect(moved.intoLine).toBeGreaterThan(100);
+    expect(moved.outOfLine).toBeGreaterThan(100);
   });
 });
