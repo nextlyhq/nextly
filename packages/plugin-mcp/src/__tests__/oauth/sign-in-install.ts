@@ -21,6 +21,7 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
+  type CreateTestNextlyOptions,
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
@@ -59,22 +60,23 @@ export const CHALLENGE: string = createHash("sha256")
 const CSRF = "c".repeat(64);
 
 /** What the site holds: what a person may let an app into. */
-const CONTENT = {
-  collections: ["posts", "pages"].map(slug =>
-    defineCollection({
-      slug,
-      labels: { singular: slug, plural: `All ${slug}` },
-      fields: [text({ name: "title" })],
-    })
-  ),
-  singles: [
-    defineSingle({
-      slug: "homepage",
-      label: { singular: "Home page" },
-      fields: [text({ name: "title" })],
-    }),
-  ],
-};
+export const CONTENT: Pick<CreateTestNextlyOptions, "collections" | "singles"> =
+  {
+    collections: ["posts", "pages"].map(slug =>
+      defineCollection({
+        slug,
+        labels: { singular: slug, plural: `All ${slug}` },
+        fields: [text({ name: "title" })],
+      })
+    ),
+    singles: [
+      defineSingle({
+        slug: "homepage",
+        label: { singular: "Home page" },
+        fields: [text({ name: "title" })],
+      }),
+    ],
+  };
 
 /** The least a person can allow: to read one collection. */
 export const READ_POSTS: { level: "read"; collections: string[] } = {
@@ -199,14 +201,22 @@ export async function endInstall(): Promise<void> {
   vi.unstubAllEnvs();
 }
 
+/** A database that outlives a start, and where the start writes its files. */
+export type KeptSite = Required<
+  Pick<CreateTestNextlyOptions, "adapter" | "basePath">
+>;
+
 /**
  * Boot an install with every sign-in part, `parts` in place of the usual
- * ones, on a site configured at `address`, or with no address when null.
+ * ones, on a site configured at `address`, or with no address when null. On a
+ * database of its own, or on `kept`: as it was left by a start whose owner
+ * `ownerId` names, or empty.
  */
 export async function bootSignIn(
   dialect: TestDialect,
   parts: Partial<SignInParts> = {},
-  address: string | null = ISSUER
+  address: string | null = ISSUER,
+  { kept, ownerId: known }: { kept?: KeptSite; ownerId?: string } = {}
 ): Promise<SignInInstall> {
   vi.stubEnv("NEXT_PUBLIC_APP_URL", address ?? undefined);
   const recorder = new WatchedRecorder();
@@ -243,6 +253,7 @@ export async function bootSignIn(
   let captured: PluginContext | undefined;
   const handle = await createTestNextly({
     dialect,
+    ...kept,
     ...CONTENT,
     pluginConsent: { rawSql: [], aiAppPasses: [PLUGIN] },
     plugins: [
@@ -260,10 +271,12 @@ export async function bootSignIn(
   if (captured === undefined || passes === undefined) {
     throw new Error("the plugin did not start with its passes");
   }
-  const ownerId = await ownerOf(handle);
+  const ownerId = known ?? (await ownerOf(handle));
   const handlers = createDynamicHandlers();
   const owner = await sessionOf(ownerId, "owner@example.com");
-  await siteOpens({ handlers, owner }, "off", "drafts");
+  if (known === undefined) {
+    await siteOpens({ handlers, owner }, "off", "drafts");
+  }
   return {
     handle,
     ctx: captured,
