@@ -149,3 +149,46 @@ describe("validatePluginMenus", () => {
     }
   );
 });
+
+describe("a page nobody may frame", () => {
+  const plugin = (admin: unknown) =>
+    ({ ...base, contributes: { admin } }) as unknown as PluginDefinition;
+  const allow = { path: "allow", component: "@acme/p/admin#Allow" };
+
+  /** What a refused start says, as its operator reads it. */
+  function refusal(admin: unknown): string {
+    try {
+      validatePluginMenus([plugin(admin)]);
+    } catch (error) {
+      return inspect(error);
+    }
+    return "";
+  }
+
+  it("is accepted among a plugin's own pages", () => {
+    expect(
+      refusal({ pages: [{ ...allow, forbidsFraming: true }, allow] })
+    ).toBe("");
+  });
+
+  it("is refused among the pages hosted in Settings, where the headers aren't sent, naming both", () => {
+    const said = refusal({
+      settingsGroups: [{ id: "acme", label: "Acme" }],
+      settingsPages: [
+        { ...allow, group: "acme", label: "Allow", forbidsFraming: true },
+      ],
+    });
+    expect(said).toContain("admin-page-framing-unkept");
+    expect(said).toContain("@acme/p");
+    expect(said).toContain('a settings page ("allow")');
+  });
+
+  it.each([false, "yes", 1, null])(
+    "is refused where it is declared as %j, which would promise nothing",
+    forbidsFraming => {
+      expect(refusal({ pages: [{ ...allow, forbidsFraming }] })).toContain(
+        "admin-page-framing-unkept"
+      );
+    }
+  );
+});

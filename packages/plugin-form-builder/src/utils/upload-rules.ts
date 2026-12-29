@@ -115,12 +115,16 @@ export function safeUploadName(raw: string): string {
   return named.slice(0, MAX_NAME_LENGTH - extension.length) + extension;
 }
 
-/** A byte count as a person reads it: `5 MB`, `512 KB`. */
+/**
+ * A limit in bytes as a person reads it: `5 MB`, `4.7 MB`, `512 KB`. Rounded
+ * down at the precision shown, so it never names more than the limit takes:
+ * 5,000,000 bytes is 4.77 MB, and "4.8 MB" would promise a file it refuses.
+ */
 export function readableBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`;
-  }
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  const MB = 1024 * 1024;
+  // Exact for whole bytes: each divisor is a power of two.
+  if (bytes >= MB) return `${Math.floor((bytes * 10) / MB) / 10} MB`;
+  if (bytes >= 1024) return `${Math.floor(bytes / 1024)} KB`;
   return `${bytes} bytes`;
 }
 

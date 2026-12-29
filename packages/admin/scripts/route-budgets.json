@@ -70,6 +70,7 @@
     "page.dashboard.roles.edit": 49890,
     "page.dashboard.schema-changes.index": 9765,
     "page.dashboard.settings.activity-log.index": 31272,
+    "page.dashboard.settings.ai.access.index": 9065,
     "page.dashboard.settings.api-keys.create": 32563,
     "page.dashboard.settings.api-keys.edit._id_": 31276,
     "page.dashboard.settings.api-keys.index": 24122,

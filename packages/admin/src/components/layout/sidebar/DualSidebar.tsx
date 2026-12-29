@@ -26,7 +26,7 @@ import {
 } from "@admin/hooks/queries/useSingles";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
-import { useHostedSettings, useSettingsNav } from "@admin/hooks/useSettingsNav";
+import { useSettingsNav } from "@admin/hooks/useSettingsNav";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
 import { contentAddressFrom } from "@admin/lib/content-address";
 import {
@@ -70,6 +70,7 @@ import { resolveItemHref as resolveItemHrefHelper } from "./lib/resolve-item-hre
 import { resolveActiveSection } from "./lib/resolve-section";
 import { resolveSettingsEntry } from "./lib/resolve-settings-landing";
 import { resolveStandaloneLabel } from "./lib/resolve-standalone-label";
+import { settingsOpenToEveryone } from "./lib/settings-nav";
 import {
   railAnswersIn,
   railAnswersPending,
@@ -247,7 +248,6 @@ export function DualSidebar({
     content,
   } = useCurrentUserPermissions();
   const branding = useBranding();
-  const hostedSettings = useHostedSettings();
   const settingsNav = useSettingsNav();
   const { isPending: isWorkspacePending } = useBrandingStatus();
   const showBuilder = branding?.showBuilder ?? true;
@@ -386,7 +386,6 @@ export function DualSidebar({
   const settingsEntry = resolveSettingsEntry({
     access: navAccess,
     nav: settingsNav,
-    hosted: hostedSettings,
     coreReachable: coreSettingsReachable,
     pluginItems: settingsPluginItems,
   });
@@ -394,6 +393,7 @@ export function DualSidebar({
     isPending: hasPermissionDataPending,
     hasPermission,
     hasPluginItem: settingsEntry.pluginReachable,
+    openToEveryone: settingsOpenToEveryone(settingsNav),
   });
   const hasBuildersSection = builders.shown;
 

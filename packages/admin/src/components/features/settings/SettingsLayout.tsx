@@ -28,6 +28,12 @@ interface SettingsLayoutProps {
    * and this page's own crumb.
    */
   parentCrumb?: { label: string; href: string };
+  /**
+   * The heading of the Settings group the trail names before this page, for a
+   * core page in a group plugins host pages in, so the trail reads as theirs
+   * does (`HostedSettingsTrail`).
+   */
+  group?: string;
   actions?: React.ReactNode;
   children: React.ReactNode;
 }
@@ -57,9 +63,10 @@ function settingsTrailItems(
 }
 
 /**
- * The trail of a page a plugin hosts in Settings, drawn by its host: Settings,
- * the heading of the group the menu lists it under, then the page, by the one
- * trail model core's settings pages are drawn by.
+ * The trail of a page in a group plugins host pages in: a plugin's, drawn by
+ * its host, or core's own there. Settings, the heading of the group the menu
+ * lists it under, then the page, by the one trail model core's settings pages
+ * are drawn by.
  *
  * Its Settings step leads where the rail's Settings entry lands this reader
  * (`useSettingsLanding`): a reader whose only grant is a hosted page's would
@@ -109,6 +116,7 @@ export function SettingsLayout({
   description,
   crumb,
   parentCrumb,
+  group,
   actions,
   children,
 }: SettingsLayoutProps): React.JSX.Element {
@@ -119,7 +127,11 @@ export function SettingsLayout({
         description={description}
         actions={actions}
         breadcrumbs={
-          <Breadcrumbs items={settingsTrailItems(crumb, parentCrumb)} />
+          group !== undefined && crumb !== undefined ? (
+            <HostedSettingsTrail group={group} label={crumb} />
+          ) : (
+            <Breadcrumbs items={settingsTrailItems(crumb, parentCrumb)} />
+          )
         }
       />
 

@@ -2,11 +2,12 @@
  * The Content panel, top to bottom: one box, "Search or jump to…", that opens
  * the command palette and never filters the panel (`PaletteSearchBox`); the
  * person's Recent items (`RecentItems`), hidden when they have none and are
- * opening none; the
- * Views' place, which today holds "Waiting for my review" where reviews can
+ * opening none; the Views' place, which today holds "Waiting for my review" where reviews can
  * wait for the reader; then the Content menu's headings as the server arranges
- * them for the reader (`ContentCollections`). Pinned takes its place between
- * the Views and the headings as it arrives. Each
+ * them for the reader (`ContentCollections`). Pinned (`PinnedItems`), the
+ * collections and Singles the person pinned, in pin order, sits after Recent
+ * and before the headings, and a pinned item is not drawn again in its group.
+ * Each
  * of the site's groups holds its collections and Singles together; the types
  * that name none sit under Collections and then Singles; a plugin placed in
  * the menu has a folded group of its own.
@@ -24,6 +25,7 @@ import { SectionErrorFallback } from "@admin/components/shared/error-fallbacks/S
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
 import { useContentMenuGroups } from "@admin/hooks/queries/useContentMenu";
+import { useDashboardPins } from "@admin/hooks/queries/useDashboardPins";
 import {
   useKeepLastListOf,
   useMyPreferences,
@@ -38,6 +40,7 @@ import {
 import { ContentCollections } from "./ContentCollections";
 import { useContentFolds } from "./lib/content-folds";
 import { useOpenedRecent } from "./lib/recent-rows";
+import { PinnedItems, pinnedKey, usePinnedItems } from "./PinnedItems";
 import { PanelGhostRows } from "./RailColumn";
 import { RecentItems } from "./RecentItems";
 import { PaletteSearchBox } from "./SidebarSearch";
@@ -77,20 +80,23 @@ interface ContentPanelProps {
  * arrangement so the panel draws the link and the headings in one go: a link
  * arriving after the headings pushed every one of them down. The person's
  * folds are read beside them too, so a folded heading is drawn folded the
- * first time, never open and then closed. `arranging` holds while any of the
- * answers is on its way; a preferences read that failed draws the folds this
- * device last had.
+ * first time, never open and then closed; and so are their pins, which lead
+ * the headings and leave them a row shorter. `arranging` holds while any of
+ * the answers is on its way; a preferences read that failed draws the folds
+ * this device last had, and a pins read that failed draws no Pinned.
  */
 function usePanelArrangement() {
   const groups = useContentMenuGroups();
   const waitingScope = useWaitingScope();
   const preferences = useMyPreferences();
+  const pins = useDashboardPins();
   return {
     groups,
     arranging:
       (groups.isPending && !groups.isError) ||
       waitingScope.isPending === true ||
-      (preferences.isPending && !preferences.isError),
+      (preferences.isPending && !preferences.isError) ||
+      (pins.isPending && !pins.isError),
     leadsWithReviews: waitingScope.data?.reviews === true,
   };
 }
@@ -145,6 +151,13 @@ export function ContentPanel({
 
   // How many plugin menu items each heading lists, beside its types.
   const pluginTotals = usePluginMatchCounts("");
+  // The person's pins the panel lists, oldest pin first, and their keys,
+  // which their groups leave out.
+  const pinnedItems = usePinnedItems({
+    collections: collections.items,
+    singles: singles.items,
+  });
+  const pinnedKeys = new Set(pinnedItems.map(pinnedKey));
 
   return (
     <div className="space-y-4 px-4 py-6">
@@ -163,10 +176,11 @@ export function ContentPanel({
       >
         {waiting ? (
           // Neutral rows where the headings will be, while the arrangement,
-          // the review scope or the recent items are on their way.
+          // the review scope, the pins or the recent items are on their way.
           <PanelGhostRows />
         ) : (
           <>
+            <PinnedItems items={pinnedItems} isActive={isActive} />
             {leadsWithReviews ? (
               <WaitingForReviewLink isActive={isActive} />
             ) : null}
@@ -186,6 +200,7 @@ export function ContentPanel({
               }}
               isActive={isActive}
               folds={folds}
+              pinned={pinnedKeys}
             />
           </>
         )}

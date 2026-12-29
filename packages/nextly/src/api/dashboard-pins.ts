@@ -1,11 +1,15 @@
 /**
- * `/api/dashboard/pins` — the signed-in person's pinned entries and Singles.
+ * `/api/dashboard/pins` — the signed-in person's pins: entries and Singles,
+ * which the dashboard shows, and whole collections (`collection-list`), which
+ * the Content panel shows beside the Singles. One limit over every kind.
  *
  *   GET    /api/dashboard/pins   their pins they may read, newest first, titled,
  *                                 and `unreadableCount`: how many of their pins
  *                                 name documents they may no longer read (a
  *                                 count alone; no target of one is answered)
- *   POST   /api/dashboard/pins   pin `{ targetType, targetSlug, entryId? }`
+ *   POST   /api/dashboard/pins   pin `{ targetType, targetSlug, entryId? }`;
+ *                                 pinning what is already pinned keeps the one
+ *                                 pin
  *   DELETE /api/dashboard/pins   unpin the same body
  *   DELETE /api/dashboard/pins?unreadable=1
  *                                 remove their pins of documents they may not
@@ -34,7 +38,10 @@ import { withErrorHandler } from "./with-error-handler";
 /** A pin body names one target; nothing larger is a real one. */
 const MAX_PIN_BODY_BYTES = 4 * 1024;
 
-/** What a pin or an unpin names: an entry of a collection, or a Single. */
+/**
+ * What a pin or an unpin names: an entry of a collection, a Single, or a
+ * whole collection.
+ */
 const pinTarget = z.discriminatedUnion("targetType", [
   z
     .object({
@@ -46,6 +53,12 @@ const pinTarget = z.discriminatedUnion("targetType", [
   z
     .object({
       targetType: z.literal("single"),
+      targetSlug: z.string().min(1).max(191),
+    })
+    .strict(),
+  z
+    .object({
+      targetType: z.literal("collection-list"),
       targetSlug: z.string().min(1).max(191),
     })
     .strict(),
@@ -61,7 +74,7 @@ async function targetOf(req: Request): Promise<PinTarget> {
   if (!parsed.success) {
     throw NextlyError.invalidInput({
       message:
-        'The body must be `{ targetType: "collection", targetSlug, entryId }` or `{ targetType: "single", targetSlug }`.',
+        'The body must be `{ targetType: "collection", targetSlug, entryId }`, `{ targetType: "single", targetSlug }` or `{ targetType: "collection-list", targetSlug }`.',
     });
   }
   return parsed.data;

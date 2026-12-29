@@ -8,7 +8,10 @@ import { fileURLToPath } from "node:url";
 
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { AI_ACCESS_LEVEL_LABELS } from "nextly/ai-contract";
+import {
+  AI_ACCESS_LEVEL_LABELS,
+  AI_APP_CONNECTORS_LABELS,
+} from "nextly/ai-contract";
 
 import type { ActivityLogTarget } from "../activity-log-types";
 import { sentenceOf, sentenceText, type Sentence } from "../activity-sentences";
@@ -311,6 +314,34 @@ describe("a phrase for every kind core declares", () => {
         `changed AI access from ${label} to ${label}`
       );
     }
+  });
+
+  it("says a change of who may connect AI apps by core's own labels, an unknown choice left out", () => {
+    const changed = (from: string, to: string) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "agents", label: "Agents and AI access" },
+            kind: { id: "ai-access", label: "AI access" },
+            what: { action: "update" },
+            target: { kind: "settings", slug: "ai-access" },
+            facts: { setting: "who-may-connect", from, to },
+          }),
+          names
+        )
+      );
+    const labels = Object.entries(AI_APP_CONNECTORS_LABELS);
+    expect(labels.length).toBe(3);
+    for (const [id, label] of labels) {
+      expect(changed(id, id), id).toBe(
+        `changed who may connect AI apps from ${label} to ${label}`
+      );
+    }
+    expect(changed("unreadable", "super-admins")).toBe(
+      "changed who may connect AI apps to Super admins only"
+    );
+    // A level's id is no choice, though the two share an area.
+    expect(changed("off", "full")).toBe("changed who may connect AI apps");
   });
 
   it("says a change of AI access with the two levels, by their names", () => {

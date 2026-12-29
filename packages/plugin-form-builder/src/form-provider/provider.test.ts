@@ -450,7 +450,7 @@ describe("the forms plugin as a provider", () => {
     expect(described.script).toEqual({
       module: `/admin/api/plugins/@nextlyhq/plugin-form-builder${BOT_CHECK_SCRIPT_PATH}`,
       reason:
-        "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
+        "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, fills hidden fields from the page, and shows, hides and requires its conditional fields as they are answered.",
     });
     expect(described.fields.at(-1)).toEqual({
       name: "cf-turnstile-response",
@@ -551,6 +551,24 @@ describe("the forms plugin as a provider", () => {
     };
     expect(described.fields[0]?.provider?.["forms-size-message"]).toBe(
       "Ce fichier est trop volumineux. Veuillez choisir un fichier de 4 MB maximum."
+    );
+  });
+
+  it("names the page's language on a file field's upload address, so a refusal there is in it too", async () => {
+    const { forms } = provider([
+      {
+        ...CONTACT,
+        fields: [{ type: "file", name: "cv", label: "CV" }],
+      },
+    ]);
+    const described = (await forms.describe("f1", {
+      ...PUBLIC,
+      locale: "fr-CA",
+    })) as unknown as {
+      fields: { name: string; provider?: Record<string, string> }[];
+    };
+    expect(described.fields[0]?.provider?.["forms-upload"]).toBe(
+      "/admin/api/forms/contact/upload?locale=fr-CA"
     );
   });
 

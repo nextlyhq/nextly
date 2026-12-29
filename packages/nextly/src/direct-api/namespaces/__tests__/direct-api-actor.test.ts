@@ -9,7 +9,13 @@
 
 import { describe, expect, it } from "vitest";
 
-import { directApiActor } from "../helpers";
+import { grantsNamed } from "../../../auth/__tests__/helpers/grants-named";
+import {
+  apiKeyScopeFrom,
+  narrowScope,
+} from "../../../auth/authenticated-scope";
+import { runWithCallerScope } from "../../../auth/caller-scope";
+import { directApiActor, directApiSecurityActor } from "../helpers";
 
 describe("the actor a Direct API call carries", () => {
   it("is the user named on the operation", () => {
@@ -53,6 +59,48 @@ describe("the actor a Direct API call carries", () => {
     const key = { actorType: "apiKey" as const, permissions: [] };
     expect(directApiActor({ user: { id: "owner" }, actor: key }, {})).toEqual({
       type: "apiKey",
+    });
+  });
+
+  describe("for a key authentication made", () => {
+    const key = apiKeyScopeFrom({
+      grants: grantsNamed(["read-posts", "create-posts"]),
+      apiKeyId: "key-1",
+      userId: "owner",
+    });
+    const user = { id: "owner" };
+    const recorded = (defaults: object, args: object) => [
+      directApiActor(defaults, args),
+      directApiSecurityActor(defaults, args),
+    ];
+    const byKey = [
+      { type: "apiKey", id: "key-1" },
+      { userId: "owner", actor: { type: "apiKey", id: "key-1" } },
+    ];
+
+    it("is that key, by its id, whether the call or the request names it", () => {
+      expect(recorded({}, { user, actor: key })).toEqual(byKey);
+      expect(runWithCallerScope(key, () => recorded({}, { user }))).toEqual(
+        byKey
+      );
+    });
+
+    it("is that key for a narrowed scope too", () => {
+      const narrowed = narrowScope(key, grant => grant.action === "read");
+      expect(recorded({}, { user, actor: narrowed })).toEqual(byKey);
+    });
+
+    it("is the instance's key for a call that forwards an actor it has none for", () => {
+      for (const actor of [undefined, null]) {
+        expect(recorded({ user, actor: key }, { actor })).toEqual(byKey);
+      }
+    });
+
+    it("is the request's key for a call whose actor is no key", () => {
+      const actor = { actorType: "user", permissions: [] };
+      expect(
+        runWithCallerScope(key, () => recorded({}, { user, actor }))
+      ).toEqual(byKey);
     });
   });
 

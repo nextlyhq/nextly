@@ -7,6 +7,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import { overriddenColumns } from "../../../domains/schema/extension/entity-contributions";
 import { addDocumentColumns } from "../../../domains/schema/migrate/document-columns";
+import { rowBroughtInLine } from "../../../domains/schema/migrate/registry-consistency";
 import { ENTITY_HEADER_GUIDANCE } from "../../../domains/schema/migrate-create/format-file";
 import {
   assertSchemaLockHeld,
@@ -56,6 +57,15 @@ export function reportMetadataOutcome(
   if (metadata.rowsNotWritten.length > 0) {
     logger.warn(
       `${formatCount(metadata.rowsNotWritten.length, "registry row")} not brought to the newest applied snapshot: ${metadata.rowsNotWritten.join(", ")}. Re-run \`nextly migrate\` once the cause is fixed.`
+    );
+  }
+
+  // Rows something other than a migration had changed, now as the newest applied one records
+  // them: each named with how it differed, since what it held is gone.
+  const setBack = metadata.rowsSetBack ?? [];
+  if (setBack.length > 0) {
+    logger.success(
+      `${formatCount(setBack.length, "stored definition")} brought in line with the newest applied migration: ${setBack.map(rowBroughtInLine).join("; ")}.`
     );
   }
 

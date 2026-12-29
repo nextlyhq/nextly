@@ -2343,9 +2343,9 @@ export class CollectionBulkService extends BaseService {
    * Useful when bulk updates need to be part of a larger transaction.
    *
    * The caller's transaction decides what each entry is read as once it is
-   * locked. On MySQL, opened at its default REPEATABLE READ, a later entry's
-   * components and relationships are read as they stood at the
-   * transaction's first read, not as committed when its lock is taken; open
+   * locked. On MySQL at REPEATABLE READ, which a site or its server may keep,
+   * a later entry's components and relationships are read as they stood at
+   * the transaction's first read, not as committed when its lock is taken; open
    * it with `{ isolationLevel: "read committed" }`, as updateEntries does,
    * to judge each entry on what is stored.
    *

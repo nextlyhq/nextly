@@ -876,6 +876,30 @@ describe("signing out and the person's list", () => {
   });
 });
 
+describe("a person's own command line sign-in while AI access is Off", () => {
+  it("is made, renewed, let in at the command door and signed out as at any level", async () => {
+    aiState = { level: "off", lockedBy: null };
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    const renewed = await call(
+      "renewCliSignIn",
+      {},
+      { body: { refreshToken: signedIn.refreshToken } }
+    );
+    expect(renewed.status).toBe(200);
+    const { accessToken } = await json(renewed);
+    expect(
+      await credentials.verify(String(accessToken), "command")
+    ).toMatchObject({
+      ok: true,
+      credential: { purpose: "cli-sign-in", userId: "user-1" },
+    });
+    expect(
+      (await call("signOutCli", {}, { bearer: String(accessToken) })).status
+    ).toBe(200);
+    expect(await credentials.listFor("user-1")).toEqual([]);
+  });
+});
+
 describe("an agent pass made from the command line's sign-in", () => {
   /** Ask for a pass with `bearer`, for an agent the body describes. */
   const askForPass = (bearer: string | undefined, body: unknown = {}) =>
@@ -960,6 +984,19 @@ describe("an agent pass made from the command line's sign-in", () => {
       expect(await credentials.listFor("user-1")).toEqual(before);
     }
   );
+
+  it("made before AI access was turned Off, is still the credential its token names", async () => {
+    const signedIn = await signedInThroughTheBrowser("user-1");
+    const pass = await issuedPass(await askForPass(signedIn.accessToken));
+    aiState = { level: "off", lockedBy: null };
+    // The command door judges the level on each call; the credential stands.
+    expect(
+      await credentials.verify(String(pass.accessToken), "command")
+    ).toMatchObject({ ok: true, credential: { purpose: "agent-pass" } });
+    expect(
+      (await credentials.listFor("user-1")).map(held => held.credentialId)
+    ).toContain(pass.credentialId);
+  });
 
   it("is refused to a pass, to no token, and to a token that is not one", async () => {
     const signedIn = await signedInThroughTheBrowser("user-1");

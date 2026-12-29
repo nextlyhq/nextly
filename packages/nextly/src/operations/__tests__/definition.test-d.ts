@@ -63,6 +63,7 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "plan"
   | "text"
   | "secretInputs"
+  | "showsSiteData"
 >();
 
 // Each effect is required too.

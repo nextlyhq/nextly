@@ -80,7 +80,8 @@ export interface RouteResult {
   superAdminOnly?: boolean;
   /**
    * `solo` for a private screen drawn outside the admin's frame, as the
-   * route table declares it (`RouteConfig`); absent for every other.
+   * route table (`RouteConfig`) or a plugin's page declares it; absent for
+   * every other.
    */
   frame?: "solo";
   /** Set when the route resolves to a plugin-contributed page (D21). */
@@ -321,6 +322,7 @@ function pluginPageRoute(
     // Registered with the section its place lights; a page placed nowhere
     // lights none.
     section: pluginPage.section ?? NO_RAIL_SECTION,
+    ...(pluginPage.frame === undefined ? {} : { frame: pluginPage.frame }),
     // A plugin declares no name for its other pages; the host names one from
     // what it already holds, the plugin's menu label for it or its address.
     screenName: settings ? settings.label : pluginPageScreen,

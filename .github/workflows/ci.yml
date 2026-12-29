@@ -2245,6 +2245,21 @@ jobs:
         env:
           E2E_FOLDED_BLOCKS_ONLY: "1"
 
+      # The specs of a site where AI is turned off, and of one with no AI
+      # package, each on a playground started so: the runs above leave them out
+      # (see AI_SITE_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser tests of a site with AI turned off
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_AI_SITE: turned-off
+
+      - name: Run the browser tests of a site with no AI package
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_AI_SITE: no-package
+
       # The spec of the site default's first fill, by itself, on a site where
       # that fill is still to come: every run above spends it as it starts
       # (see FIRST_FILL_SPECS in e2e/playwright.config.ts).

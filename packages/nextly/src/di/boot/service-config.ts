@@ -168,6 +168,12 @@ export interface NextlyServiceConfig {
      */
     postgres?: { schema?: string };
     /**
+     * Forwarded for the same reason as `postgres`: the MySQL adapter is built
+     * here and applies `transactionIsolation`, which comes from
+     * `nextly.config.ts` (`database/mysql-transaction-isolation`).
+     */
+    mysql?: { transactionIsolation?: "read committed" | "repeatable read" };
+    /**
      * Forwarded with the whole block: what every transaction opened through
      * REST, the admin, plugin routes and the Direct API is held to
      * (`database/transaction-bounds`).
@@ -461,6 +467,15 @@ export interface RegisterServicesOptions {
    * @experimental
    */
   forPluginHooks?: boolean;
+  /**
+   * `false` starts no plugin: their entities and fields are the configuration's
+   * as ever, and no `init` runs. For a command that reads the site's content
+   * and calls nothing of a plugin's, so it needs nothing a plugin opens at its
+   * start, such as a key sealed under the site's secret.
+   *
+   * @experimental
+   */
+  startPlugins?: boolean;
   /**
    * Whether the plugins' `onReady` waits for the development start's schema
    * apply (`runBootTimeApplyIfDev`), which the caller runs right after this
