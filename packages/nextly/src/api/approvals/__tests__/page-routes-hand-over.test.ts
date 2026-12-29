@@ -191,6 +191,7 @@ function handlers() {
       Promise.resolve({
         runs: () => Promise.resolve(run),
         holds: () => () => Promise.resolve(true),
+        mayPerform: () => () => Promise.resolve(true),
         aiAccess: async () => ({ level: "full", lockedBy: null }),
         placeSources: { vercel: false, cloudflare: false },
       }),
