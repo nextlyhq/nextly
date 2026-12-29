@@ -91,13 +91,21 @@ export async function keepRolesInStep(
   container: ServiceContainer,
   kept: readonly KeptRole[],
   logger: Logger,
-  options: { releaseUndeclared: boolean }
+  options: {
+    releaseUndeclared: boolean;
+    /** Slugs that name no one permission (`seedPluginRoles`): none is granted by one. */
+    ambiguous?: ReadonlySet<string>;
+  }
 ): Promise<void> {
   const meta = new MetaService(adapter, logger);
   if (kept.length > 0) {
     // One bulk read: every stored permission, slug to id.
     const all = await container.permissions.listPermissions({ limit: 100000 });
-    const stored = new Map(all.data.map(p => [p.slug, p.id]));
+    const stored = new Map(
+      all.data
+        .filter(p => options.ambiguous?.has(p.slug) !== true)
+        .map(p => [p.slug, p.id])
+    );
     for (const role of kept) {
       try {
         await keepOne(container, meta, role, stored, logger);
