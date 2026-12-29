@@ -13,6 +13,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it } from "vitest";
 
+import { deepFrozen } from "../../../shared/lib/__tests__/deep-frozen";
 import { EVERY_NODE } from "../../../shared/lib/__tests__/rich-text-html.fixture";
 import {
   createMarkdownBudget,
@@ -28,14 +29,6 @@ import {
 } from "../change-rich-text";
 
 type Fields = Record<string, unknown>;
-
-function frozen<T>(value: T): T {
-  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
-    Object.freeze(value);
-    Object.values(value).forEach(frozen);
-  }
-  return value;
-}
 
 const node = (type: string, children: unknown[], fields: Fields = {}) =>
   ({ type, version: 1, ...fields, children }) as unknown as RichTextNode;
@@ -54,7 +47,7 @@ const red = (value: string) => text(value, { style: "color: red" });
 const paragraph = (children: unknown[], fields: Fields = {}) =>
   node("paragraph", children, { format: "", ...fields });
 const document = (...children: unknown[]): RichTextValue =>
-  frozen({
+  deepFrozen({
     root: { type: "root", version: 1, direction: "ltr", children },
   }) as unknown as RichTextValue;
 const video = {
@@ -309,7 +302,7 @@ describe("an edit that can't be made", () => {
 
 describe("the whole text", () => {
   it("written as it is stays every stored node", async () => {
-    for (const stored of [LAUNCH, frozen(EVERY_NODE)]) {
+    for (const stored of [LAUNCH, deepFrozen(EVERY_NODE)]) {
       const markdown = convertRichTextToMarkdown(stored) ?? "";
       const change = await replaceRichText(stored, markdown);
       expect(change).toMatchObject({ isChanged: false, lost: [] });

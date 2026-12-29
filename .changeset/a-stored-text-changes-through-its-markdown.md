@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-nextly can change a stored rich text through its Markdown, the whole of it or one part found by its exact words. Everything the change doesn't touch stays as it is stored, with its colours, alignment and sizes, and a block such as a video goes only when it is named.
+nextly can change a stored rich text through its Markdown, the whole of it or one part found by its exact words. Everything the change doesn't touch stays as it is stored, with its colours, alignment and sizes, and a block such as a video goes only when it is named. It is a step for commands that change content; none uses it yet.
