@@ -57,7 +57,24 @@ export type AiAppPassRefusal = CliCredentialRefusal | AiAppPassHold;
  */
 export type AiAppPassResult<T> =
   | ({ ok: true } & T)
-  | { ok: false; reason: AiAppPassRefusal };
+  | {
+      ok: false;
+      reason: AiAppPassRefusal;
+      /**
+       * From `issue` and `rotate` alone: the connection of the code or refresh
+       * token presented, where this site issued it and its connection is over,
+       * for a plugin that keeps a record of its own. `userId` is the person
+       * the pass acted for, `clientId` the client it was issued to, whichever
+       * presented it, and `endedNow` whether presenting it is what ended the
+       * connection.
+       */
+      over?: {
+        connectionId: string;
+        userId: string;
+        clientId: string;
+        endedNow: boolean;
+      };
+    };
 
 /**
  * An AI-app pass an access token was accepted for: the connection it was
@@ -117,8 +134,10 @@ export interface AiAppPasses {
    * Whether the person signed in to the admin on `request` may connect AI
    * apps, as the site's setting has it now, so a consent page can say so
    * before anything is fetched. It answers only who: not whether AI access is
-   * off, which `ctx.auth.aiAccess` answers. False with nobody signed in, and
-   * when it cannot be read. `beginConsent` decides again by itself.
+   * off, which `ctx.auth.aiAccess` answers. False with nobody signed in.
+   * Throws `SERVICE_UNAVAILABLE` when it cannot be read, so that nobody is
+   * told their role may not. `beginConsent` decides again by itself, and
+   * begins nothing then.
    */
   mayConnect(request: Request): Promise<boolean>;
   /**
@@ -470,7 +489,18 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
 
     async mayConnect(request) {
       const person = await deps.currentSession(request);
-      return person !== null && mayConnect(person.id);
+      if (person === null) return false;
+      try {
+        return await deps.mayConnect(person.id);
+      } catch (error) {
+        throw NextlyError.serviceUnavailable({
+          logContext: {
+            reason: "who-may-connect-unreadable",
+            plugin: deps.plugin,
+            error: error instanceof Error ? error.message : String(error),
+          },
+        });
+      }
     },
 
     async beginConsent(request, input) {

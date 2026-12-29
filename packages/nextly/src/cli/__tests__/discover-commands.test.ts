@@ -540,7 +540,7 @@ describe("a bare nextly", () => {
 
         Content
           authors                          get | list | describe
-          content                          Read the entries of a collection, or a Single (experimental)
+          content                          Read the entries of a collection or a Single, and see its fields (experimental)
           posts                            get | list | describe
           site-settings                    get | describe
 
@@ -573,7 +573,7 @@ describe("a bare nextly", () => {
         "No Nextly project in <empty>: core's commands only. Content and plugin commands appear inside a project.
 
         Content
-          content                          Read the entries of a collection, or a Single (experimental)
+          content                          Read the entries of a collection or a Single, and see its fields (experimental)
 
         Core
           commands                         List every command, show one in full, or find commands by words

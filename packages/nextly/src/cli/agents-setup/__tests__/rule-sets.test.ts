@@ -168,6 +168,8 @@ describe("the rules' sets, from the operation list", () => {
       "content.list",
       "jobs.get",
       "jobs.list",
+      "media.get",
+      "media.list",
       "workflows.get",
       "workflows.status",
       "workflows.waiting",

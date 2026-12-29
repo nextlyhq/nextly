@@ -5,27 +5,45 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 export default {
-  name: "20261228_140301_434_create_connections",
-  schemaVersion: 2,
-  checksum: "2299ea2918a02a8ba2b00eb36b2667bd32ab0df99ce4043f984626c92c57a359",
+  name: "20261229_110419_116_create_ai_app_tables",
+  schemaVersion: 1,
+  checksum: "b5c7a4899583b2d5a00ac03111d576a10619713cb39fe94a0d093bf8be24cf55",
   dialects: {
     postgresql: {
       up: [
-        'CREATE TABLE "mcp__connections" (\n  "id" serial PRIMARY KEY,\n  "connection_id" text NOT NULL,\n  "user_id" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "app_name" text NOT NULL,\n  "app_host" text,\n  "details_hash" bpchar(64),\n  "level" text NOT NULL,\n  "collections" text,\n  "resource" text NOT NULL,\n  "created_at" timestamp NOT NULL,\n  "picked_up_at" timestamp,\n  "ends_at" timestamp,\n  "ended_at" timestamp,\n  CONSTRAINT "fk_mcp__connections_user_id" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__connections_connection_id" ON "mcp__connections" ("connection_id");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_user_id_client_key_0weqhwt" ON "mcp__connections" ("user_id", "client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_client_key" ON "mcp__connections" ("client_key")',
+        'CREATE TABLE "mcp__apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "kind" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "name_key" bpchar(64),\n  "name" text NOT NULL,\n  "host" text,\n  "redirect_uris" text NOT NULL,\n  "metadata_hash" bpchar(64),\n  "metadata_fetched_at" timestamp,\n  "metadata_expires_at" timestamp,\n  "created_by" text,\n  "created_at" timestamp NOT NULL,\n  "removed_at" timestamp,\n  "last_connected_at" timestamp\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_client_key" ON "mcp__apps" ("client_key");\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_name_key" ON "mcp__apps" ("name_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__apps_kind_created_at_1tb7lnh" ON "mcp__apps" ("kind", "created_at")',
+        'CREATE TABLE "mcp__blocked_apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "blocked_by" text,\n  "blocked_at" timestamp NOT NULL,\n  CONSTRAINT "fk_mcp__blocked_apps_blocked_by" FOREIGN KEY ("blocked_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__blocked_apps_client_key" ON "mcp__blocked_apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__blocked_apps_blocked_at" ON "mcp__blocked_apps" ("blocked_at")',
+        'CREATE TABLE "mcp__connections" (\n  "id" serial PRIMARY KEY,\n  "connection_id" text NOT NULL,\n  "user_id" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" bpchar(64) NOT NULL,\n  "app_name" text NOT NULL,\n  "app_host" text,\n  "details_hash" bpchar(64),\n  "level" text NOT NULL,\n  "collections" text,\n  "resource" text NOT NULL,\n  "on_this_computer" bool,\n  "created_at" timestamp NOT NULL,\n  "picked_up_at" timestamp,\n  "renewed_at" timestamp,\n  "unused_ends_at" timestamp,\n  "ends_at" timestamp,\n  "ended_at" timestamp,\n  "ended_because" text,\n  "ended_by_block" text,\n  CONSTRAINT "fk_mcp__connections_user_id" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__connections_connection_id" ON "mcp__connections" ("connection_id");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_user_id_client_key_0weqhwt" ON "mcp__connections" ("user_id", "client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_client_key_ended_at_1fkgane" ON "mcp__connections" ("client_key", "ended_at");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_ended_by_block_user_id_1hxryu2" ON "mcp__connections" ("ended_by_block", "user_id")',
       ],
-      down: ['DROP TABLE "mcp__connections" CASCADE'],
+      down: [
+        'DROP TABLE "mcp__connections" CASCADE',
+        'DROP TABLE "mcp__blocked_apps" CASCADE',
+        'DROP TABLE "mcp__apps" CASCADE',
+      ],
     },
     mysql: {
       up: [
-        "CREATE TABLE `mcp__connections` (\n  `id` int NOT NULL AUTO_INCREMENT PRIMARY KEY,\n  `connection_id` varchar(36) NOT NULL,\n  `user_id` varchar(191) NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `app_name` varchar(200) NOT NULL,\n  `app_host` varchar(255),\n  `details_hash` char(64),\n  `level` varchar(32) NOT NULL,\n  `collections` text,\n  `resource` varchar(512) NOT NULL,\n  `created_at` timestamp NOT NULL,\n  `picked_up_at` timestamp,\n  `ends_at` timestamp,\n  `ended_at` timestamp,\n  CONSTRAINT `fk_mcp__connections_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX `uq_mcp__connections_connection_id` ON `mcp__connections` (`connection_id`);\nCREATE INDEX `idx_mcp__connections_user_id_client_key_0weqhwt` ON `mcp__connections` (`user_id`, `client_key`);\nCREATE INDEX `idx_mcp__connections_client_key` ON `mcp__connections` (`client_key`)",
+        "CREATE TABLE `mcp__apps` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `kind` varchar(32) NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `name_key` char(64),\n  `name` varchar(200) NOT NULL,\n  `host` varchar(255),\n  `redirect_uris` text NOT NULL,\n  `metadata_hash` char(64),\n  `metadata_fetched_at` timestamp,\n  `metadata_expires_at` timestamp,\n  `created_by` varchar(36),\n  `created_at` timestamp NOT NULL,\n  `removed_at` timestamp,\n  `last_connected_at` timestamp\n);\nCREATE UNIQUE INDEX `uq_mcp__apps_client_key` ON `mcp__apps` (`client_key`);\nCREATE UNIQUE INDEX `uq_mcp__apps_name_key` ON `mcp__apps` (`name_key`);\nCREATE INDEX `idx_mcp__apps_kind_created_at_1tb7lnh` ON `mcp__apps` (`kind`, `created_at`)",
+        "CREATE TABLE `mcp__blocked_apps` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `name` varchar(200) NOT NULL,\n  `host` varchar(255),\n  `blocked_by` varchar(191),\n  `blocked_at` timestamp NOT NULL,\n  CONSTRAINT `fk_mcp__blocked_apps_blocked_by` FOREIGN KEY (`blocked_by`) REFERENCES `users` (`id`) ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX `uq_mcp__blocked_apps_client_key` ON `mcp__blocked_apps` (`client_key`);\nCREATE INDEX `idx_mcp__blocked_apps_blocked_at` ON `mcp__blocked_apps` (`blocked_at`)",
+        "CREATE TABLE `mcp__connections` (\n  `id` int NOT NULL AUTO_INCREMENT PRIMARY KEY,\n  `connection_id` varchar(36) NOT NULL,\n  `user_id` varchar(191) NOT NULL,\n  `client_id` text NOT NULL,\n  `client_key` char(64) NOT NULL,\n  `app_name` varchar(200) NOT NULL,\n  `app_host` varchar(255),\n  `details_hash` char(64),\n  `level` varchar(32) NOT NULL,\n  `collections` text,\n  `resource` varchar(512) NOT NULL,\n  `on_this_computer` tinyint(1),\n  `created_at` timestamp NOT NULL,\n  `picked_up_at` timestamp,\n  `renewed_at` timestamp,\n  `unused_ends_at` timestamp,\n  `ends_at` timestamp,\n  `ended_at` timestamp,\n  `ended_because` varchar(32),\n  `ended_by_block` varchar(36),\n  CONSTRAINT `fk_mcp__connections_user_id` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX `uq_mcp__connections_connection_id` ON `mcp__connections` (`connection_id`);\nCREATE INDEX `idx_mcp__connections_user_id_client_key_0weqhwt` ON `mcp__connections` (`user_id`, `client_key`);\nCREATE INDEX `idx_mcp__connections_client_key_ended_at_1fkgane` ON `mcp__connections` (`client_key`, `ended_at`);\nCREATE INDEX `idx_mcp__connections_ended_by_block_user_id_1hxryu2` ON `mcp__connections` (`ended_by_block`, `user_id`)",
       ],
-      down: ["DROP TABLE `mcp__connections`"],
+      down: [
+        "DROP TABLE `mcp__connections`",
+        "DROP TABLE `mcp__blocked_apps`",
+        "DROP TABLE `mcp__apps`",
+      ],
     },
     sqlite: {
       up: [
-        'CREATE TABLE "mcp__connections" (\n  "id" integer PRIMARY KEY NOT NULL,\n  "connection_id" text NOT NULL,\n  "user_id" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "app_name" text NOT NULL,\n  "app_host" text,\n  "details_hash" text,\n  "level" text NOT NULL,\n  "collections" text,\n  "resource" text NOT NULL,\n  "created_at" integer NOT NULL,\n  "picked_up_at" integer,\n  "ends_at" integer,\n  "ended_at" integer,\n  CONSTRAINT "fk_mcp__connections_user_id" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__connections_connection_id" ON "mcp__connections" ("connection_id");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_user_id_client_key_0weqhwt" ON "mcp__connections" ("user_id", "client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_client_key" ON "mcp__connections" ("client_key")',
+        'CREATE TABLE "mcp__apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "kind" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "name_key" text,\n  "name" text NOT NULL,\n  "host" text,\n  "redirect_uris" text NOT NULL,\n  "metadata_hash" text,\n  "metadata_fetched_at" integer,\n  "metadata_expires_at" integer,\n  "created_by" text,\n  "created_at" integer NOT NULL,\n  "removed_at" integer,\n  "last_connected_at" integer\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_client_key" ON "mcp__apps" ("client_key");\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__apps_name_key" ON "mcp__apps" ("name_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__apps_kind_created_at_1tb7lnh" ON "mcp__apps" ("kind", "created_at")',
+        'CREATE TABLE "mcp__blocked_apps" (\n  "id" text PRIMARY KEY NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "name" text NOT NULL,\n  "host" text,\n  "blocked_by" text,\n  "blocked_at" integer NOT NULL,\n  CONSTRAINT "fk_mcp__blocked_apps_blocked_by" FOREIGN KEY ("blocked_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__blocked_apps_client_key" ON "mcp__blocked_apps" ("client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__blocked_apps_blocked_at" ON "mcp__blocked_apps" ("blocked_at")',
+        'CREATE TABLE "mcp__connections" (\n  "id" integer PRIMARY KEY NOT NULL,\n  "connection_id" text NOT NULL,\n  "user_id" text NOT NULL,\n  "client_id" text NOT NULL,\n  "client_key" text NOT NULL,\n  "app_name" text NOT NULL,\n  "app_host" text,\n  "details_hash" text,\n  "level" text NOT NULL,\n  "collections" text,\n  "resource" text NOT NULL,\n  "on_this_computer" integer,\n  "created_at" integer NOT NULL,\n  "picked_up_at" integer,\n  "renewed_at" integer,\n  "unused_ends_at" integer,\n  "ends_at" integer,\n  "ended_at" integer,\n  "ended_because" text,\n  "ended_by_block" text,\n  CONSTRAINT "fk_mcp__connections_user_id" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE NO ACTION\n);\nCREATE UNIQUE INDEX IF NOT EXISTS "uq_mcp__connections_connection_id" ON "mcp__connections" ("connection_id");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_user_id_client_key_0weqhwt" ON "mcp__connections" ("user_id", "client_key");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_client_key_ended_at_1fkgane" ON "mcp__connections" ("client_key", "ended_at");\nCREATE INDEX IF NOT EXISTS "idx_mcp__connections_ended_by_block_user_id_1hxryu2" ON "mcp__connections" ("ended_by_block", "user_id")',
       ],
-      down: ['DROP TABLE "mcp__connections"'],
+      down: [
+        'DROP TABLE "mcp__connections"',
+        'DROP TABLE "mcp__blocked_apps"',
+        'DROP TABLE "mcp__apps"',
+      ],
     },
   },
   snapshot: {
@@ -105,6 +123,11 @@ export default {
             },
             {
               name: "removed_at",
+              type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "last_connected_at",
               type: "timestamp",
               nullable: true,
             },
@@ -192,12 +215,27 @@ export default {
               nullable: false,
             },
             {
+              name: "on_this_computer",
+              type: "bool",
+              nullable: true,
+            },
+            {
               name: "created_at",
               type: "timestamp",
               nullable: false,
             },
             {
               name: "picked_up_at",
+              type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "renewed_at",
+              type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "unused_ends_at",
               type: "timestamp",
               nullable: true,
             },
@@ -209,6 +247,16 @@ export default {
             {
               name: "ended_at",
               type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "ended_because",
+              type: "text",
+              nullable: true,
+            },
+            {
+              name: "ended_by_block",
+              type: "text",
               nullable: true,
             },
           ],
@@ -224,8 +272,13 @@ export default {
               unique: false,
             },
             {
-              name: "idx_mcp__connections_client_key",
-              columns: ["client_key"],
+              name: "idx_mcp__connections_client_key_ended_at_1fkgane",
+              columns: ["client_key", "ended_at"],
+              unique: false,
+            },
+            {
+              name: "idx_mcp__connections_ended_by_block_user_id_1hxryu2",
+              columns: ["ended_by_block", "user_id"],
               unique: false,
             },
           ],
@@ -236,6 +289,71 @@ export default {
               referencesTable: "users",
               referencesColumns: ["id"],
               onDelete: "cascade",
+              onUpdate: "no action",
+            },
+          ],
+          checks: [],
+        },
+        {
+          name: "mcp__blocked_apps",
+          columns: [
+            {
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
+            },
+            {
+              name: "client_id",
+              type: "text",
+              nullable: false,
+            },
+            {
+              name: "client_key",
+              type: "bpchar",
+              typeModifier: "64",
+              nullable: false,
+            },
+            {
+              name: "name",
+              type: "text",
+              nullable: false,
+            },
+            {
+              name: "host",
+              type: "text",
+              nullable: true,
+            },
+            {
+              name: "blocked_by",
+              type: "text",
+              nullable: true,
+            },
+            {
+              name: "blocked_at",
+              type: "timestamp",
+              nullable: false,
+            },
+          ],
+          indexes: [
+            {
+              name: "uq_mcp__blocked_apps_client_key",
+              columns: ["client_key"],
+              unique: true,
+            },
+            {
+              name: "idx_mcp__blocked_apps_blocked_at",
+              columns: ["blocked_at"],
+              unique: false,
+            },
+          ],
+          foreignKeys: [
+            {
+              name: "fk_mcp__blocked_apps_blocked_by",
+              columns: ["blocked_by"],
+              referencesTable: "users",
+              referencesColumns: ["id"],
+              onDelete: "set null",
               onUpdate: "no action",
             },
           ],
@@ -316,6 +434,11 @@ export default {
             },
             {
               name: "removed_at",
+              type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "last_connected_at",
               type: "timestamp",
               nullable: true,
             },
@@ -401,12 +524,27 @@ export default {
               nullable: false,
             },
             {
+              name: "on_this_computer",
+              type: "tinyint(1)",
+              nullable: true,
+            },
+            {
               name: "created_at",
               type: "timestamp",
               nullable: false,
             },
             {
               name: "picked_up_at",
+              type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "renewed_at",
+              type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "unused_ends_at",
               type: "timestamp",
               nullable: true,
             },
@@ -418,6 +556,16 @@ export default {
             {
               name: "ended_at",
               type: "timestamp",
+              nullable: true,
+            },
+            {
+              name: "ended_because",
+              type: "varchar(32)",
+              nullable: true,
+            },
+            {
+              name: "ended_by_block",
+              type: "varchar(36)",
               nullable: true,
             },
           ],
@@ -433,8 +581,13 @@ export default {
               unique: false,
             },
             {
-              name: "idx_mcp__connections_client_key",
-              columns: ["client_key"],
+              name: "idx_mcp__connections_client_key_ended_at_1fkgane",
+              columns: ["client_key", "ended_at"],
+              unique: false,
+            },
+            {
+              name: "idx_mcp__connections_ended_by_block_user_id_1hxryu2",
+              columns: ["ended_by_block", "user_id"],
               unique: false,
             },
           ],
@@ -445,6 +598,70 @@ export default {
               referencesTable: "users",
               referencesColumns: ["id"],
               onDelete: "cascade",
+              onUpdate: "no action",
+            },
+          ],
+          checks: [],
+        },
+        {
+          name: "mcp__blocked_apps",
+          columns: [
+            {
+              name: "id",
+              type: "varchar(36)",
+              nullable: false,
+              primaryKey: true,
+            },
+            {
+              name: "client_id",
+              type: "text",
+              nullable: false,
+            },
+            {
+              name: "client_key",
+              type: "char(64)",
+              nullable: false,
+            },
+            {
+              name: "name",
+              type: "varchar(200)",
+              nullable: false,
+            },
+            {
+              name: "host",
+              type: "varchar(255)",
+              nullable: true,
+            },
+            {
+              name: "blocked_by",
+              type: "varchar(191)",
+              nullable: true,
+            },
+            {
+              name: "blocked_at",
+              type: "timestamp",
+              nullable: false,
+            },
+          ],
+          indexes: [
+            {
+              name: "uq_mcp__blocked_apps_client_key",
+              columns: ["client_key"],
+              unique: true,
+            },
+            {
+              name: "idx_mcp__blocked_apps_blocked_at",
+              columns: ["blocked_at"],
+              unique: false,
+            },
+          ],
+          foreignKeys: [
+            {
+              name: "fk_mcp__blocked_apps_blocked_by",
+              columns: ["blocked_by"],
+              referencesTable: "users",
+              referencesColumns: ["id"],
+              onDelete: "set null",
               onUpdate: "no action",
             },
           ],
@@ -525,6 +742,11 @@ export default {
             },
             {
               name: "removed_at",
+              type: "integer",
+              nullable: true,
+            },
+            {
+              name: "last_connected_at",
               type: "integer",
               nullable: true,
             },
@@ -610,12 +832,27 @@ export default {
               nullable: false,
             },
             {
+              name: "on_this_computer",
+              type: "integer",
+              nullable: true,
+            },
+            {
               name: "created_at",
               type: "integer",
               nullable: false,
             },
             {
               name: "picked_up_at",
+              type: "integer",
+              nullable: true,
+            },
+            {
+              name: "renewed_at",
+              type: "integer",
+              nullable: true,
+            },
+            {
+              name: "unused_ends_at",
               type: "integer",
               nullable: true,
             },
@@ -627,6 +864,16 @@ export default {
             {
               name: "ended_at",
               type: "integer",
+              nullable: true,
+            },
+            {
+              name: "ended_because",
+              type: "text",
+              nullable: true,
+            },
+            {
+              name: "ended_by_block",
+              type: "text",
               nullable: true,
             },
           ],
@@ -642,8 +889,13 @@ export default {
               unique: false,
             },
             {
-              name: "idx_mcp__connections_client_key",
-              columns: ["client_key"],
+              name: "idx_mcp__connections_client_key_ended_at_1fkgane",
+              columns: ["client_key", "ended_at"],
+              unique: false,
+            },
+            {
+              name: "idx_mcp__connections_ended_by_block_user_id_1hxryu2",
+              columns: ["ended_by_block", "user_id"],
               unique: false,
             },
           ],
@@ -659,309 +911,82 @@ export default {
           ],
           checks: [],
         },
+        {
+          name: "mcp__blocked_apps",
+          columns: [
+            {
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
+            },
+            {
+              name: "client_id",
+              type: "text",
+              nullable: false,
+            },
+            {
+              name: "client_key",
+              type: "text",
+              nullable: false,
+            },
+            {
+              name: "name",
+              type: "text",
+              nullable: false,
+            },
+            {
+              name: "host",
+              type: "text",
+              nullable: true,
+            },
+            {
+              name: "blocked_by",
+              type: "text",
+              nullable: true,
+            },
+            {
+              name: "blocked_at",
+              type: "integer",
+              nullable: false,
+            },
+          ],
+          indexes: [
+            {
+              name: "uq_mcp__blocked_apps_client_key",
+              columns: ["client_key"],
+              unique: true,
+            },
+            {
+              name: "idx_mcp__blocked_apps_blocked_at",
+              columns: ["blocked_at"],
+              unique: false,
+            },
+          ],
+          foreignKeys: [
+            {
+              name: "fk_mcp__blocked_apps_blocked_by",
+              columns: ["blocked_by"],
+              referencesTable: "users",
+              referencesColumns: ["id"],
+              onDelete: "set null",
+              onUpdate: "no action",
+            },
+          ],
+          checks: [],
+        },
       ],
     },
   },
   before: {
     postgresql: {
-      tables: [
-        {
-          name: "mcp__apps",
-          columns: [
-            {
-              name: "id",
-              type: "text",
-              nullable: false,
-              primaryKey: true,
-            },
-            {
-              name: "kind",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "client_id",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "client_key",
-              type: "bpchar",
-              typeModifier: "64",
-              nullable: false,
-            },
-            {
-              name: "name_key",
-              type: "bpchar",
-              typeModifier: "64",
-              nullable: true,
-            },
-            {
-              name: "name",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "host",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "redirect_uris",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "metadata_hash",
-              type: "bpchar",
-              typeModifier: "64",
-              nullable: true,
-            },
-            {
-              name: "metadata_fetched_at",
-              type: "timestamp",
-              nullable: true,
-            },
-            {
-              name: "metadata_expires_at",
-              type: "timestamp",
-              nullable: true,
-            },
-            {
-              name: "created_by",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "created_at",
-              type: "timestamp",
-              nullable: false,
-            },
-            {
-              name: "removed_at",
-              type: "timestamp",
-              nullable: true,
-            },
-          ],
-          indexes: [
-            {
-              name: "uq_mcp__apps_client_key",
-              columns: ["client_key"],
-              unique: true,
-            },
-            {
-              name: "uq_mcp__apps_name_key",
-              columns: ["name_key"],
-              unique: true,
-            },
-            {
-              name: "idx_mcp__apps_kind_created_at_1tb7lnh",
-              columns: ["kind", "created_at"],
-              unique: false,
-            },
-          ],
-          foreignKeys: [],
-          checks: [],
-        },
-      ],
+      tables: [],
     },
     mysql: {
-      tables: [
-        {
-          name: "mcp__apps",
-          columns: [
-            {
-              name: "id",
-              type: "varchar(36)",
-              nullable: false,
-              primaryKey: true,
-            },
-            {
-              name: "kind",
-              type: "varchar(32)",
-              nullable: false,
-            },
-            {
-              name: "client_id",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "client_key",
-              type: "char(64)",
-              nullable: false,
-            },
-            {
-              name: "name_key",
-              type: "char(64)",
-              nullable: true,
-            },
-            {
-              name: "name",
-              type: "varchar(200)",
-              nullable: false,
-            },
-            {
-              name: "host",
-              type: "varchar(255)",
-              nullable: true,
-            },
-            {
-              name: "redirect_uris",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "metadata_hash",
-              type: "char(64)",
-              nullable: true,
-            },
-            {
-              name: "metadata_fetched_at",
-              type: "timestamp",
-              nullable: true,
-            },
-            {
-              name: "metadata_expires_at",
-              type: "timestamp",
-              nullable: true,
-            },
-            {
-              name: "created_by",
-              type: "varchar(36)",
-              nullable: true,
-            },
-            {
-              name: "created_at",
-              type: "timestamp",
-              nullable: false,
-            },
-            {
-              name: "removed_at",
-              type: "timestamp",
-              nullable: true,
-            },
-          ],
-          indexes: [
-            {
-              name: "uq_mcp__apps_client_key",
-              columns: ["client_key"],
-              unique: true,
-            },
-            {
-              name: "uq_mcp__apps_name_key",
-              columns: ["name_key"],
-              unique: true,
-            },
-            {
-              name: "idx_mcp__apps_kind_created_at_1tb7lnh",
-              columns: ["kind", "created_at"],
-              unique: false,
-            },
-          ],
-          foreignKeys: [],
-          checks: [],
-        },
-      ],
+      tables: [],
     },
     sqlite: {
-      tables: [
-        {
-          name: "mcp__apps",
-          columns: [
-            {
-              name: "id",
-              type: "text",
-              nullable: false,
-              primaryKey: true,
-            },
-            {
-              name: "kind",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "client_id",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "client_key",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "name_key",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "name",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "host",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "redirect_uris",
-              type: "text",
-              nullable: false,
-            },
-            {
-              name: "metadata_hash",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "metadata_fetched_at",
-              type: "integer",
-              nullable: true,
-            },
-            {
-              name: "metadata_expires_at",
-              type: "integer",
-              nullable: true,
-            },
-            {
-              name: "created_by",
-              type: "text",
-              nullable: true,
-            },
-            {
-              name: "created_at",
-              type: "integer",
-              nullable: false,
-            },
-            {
-              name: "removed_at",
-              type: "integer",
-              nullable: true,
-            },
-          ],
-          indexes: [
-            {
-              name: "uq_mcp__apps_client_key",
-              columns: ["client_key"],
-              unique: true,
-            },
-            {
-              name: "uq_mcp__apps_name_key",
-              columns: ["name_key"],
-              unique: true,
-            },
-            {
-              name: "idx_mcp__apps_kind_created_at_1tb7lnh",
-              columns: ["kind", "created_at"],
-              unique: false,
-            },
-          ],
-          foreignKeys: [],
-          checks: [],
-        },
-      ],
+      tables: [],
     },
   },
   contributed: {

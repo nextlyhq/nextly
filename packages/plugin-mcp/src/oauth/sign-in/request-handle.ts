@@ -21,6 +21,7 @@ import { z } from "zod";
 import { REQUEST_ERRORS, type AuthorizeRequest } from "./authorize-request";
 import { LEVELS } from "./ceiling";
 import { signInError } from "./errors";
+import { keptRequest } from "./kept-request";
 
 /** What core lends to keep a request with. */
 type Keeping = Pick<PluginContext["security"], "secrets" | "digests">;
@@ -49,23 +50,6 @@ const KEPT = z.union([
     error: z.enum(REQUEST_ERRORS),
   }),
 ]);
-
-/** What is kept for `request`, begun by the person `userId`: one flat record. */
-export function keptRequest(
-  request: AuthorizeRequest,
-  userId: string
-): Record<string, string> {
-  const { asked } = request;
-  return {
-    clientId: request.clientId,
-    redirectUri: request.redirectUri,
-    ...(request.state === null ? {} : { state: request.state }),
-    userId,
-    ...(asked.ok
-      ? { codeChallenge: asked.codeChallenge, level: asked.level }
-      : { error: asked.error }),
-  };
-}
 
 /** The tag that says `token` was given to the person `userId`. */
 const tagOf = ({ digests }: Keeping, token: string, userId: string) =>
