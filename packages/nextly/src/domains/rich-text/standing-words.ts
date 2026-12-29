@@ -20,6 +20,7 @@ import { isPlainRecord } from "@nextlyhq/blocks-engine/format";
 
 import type { RichTextMarkdown } from "../../shared/lib/rich-text-markdown";
 
+import { childrenOf } from "./carrying";
 import {
   blockLooks,
   type FormattingLoss,
@@ -27,13 +28,17 @@ import {
   type LossCount,
   textLooks,
 } from "./looks";
+import { placesIn } from "./places-in";
+import { cutShort, hasLetter, wordsAndSigns, wordsOf } from "./words";
 
 /** A look on a word, and the stored node that gives it. */
 interface Worn extends Look {
   readonly node: RichTextNode;
-  /** Which of the word's characters wear it: `1` or `0` each, `""` for all. */
-  readonly on: string;
+  /** Which of the word's characters wear it, from one to before another; left out for all. */
+  readonly on?: readonly Range[];
 }
+
+type Range = readonly [from: number, to: number];
 
 /** One line of a document's content: what stands between two breaks. */
 interface Row {
@@ -65,17 +70,9 @@ interface Loss {
 // The words of a document
 // ============================================================
 
-/** Scripts written without spaces: each character is compared by itself. */
-const UNSPACED =
-  "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Thai}\\p{sc=Lao}\\p{sc=Khmer}\\p{sc=Myanmar}";
-const LETTER = "[\\p{L}\\p{N}\\p{M}_]";
-const WORDS = new RegExp(
-  `[${UNSPACED}]\\p{M}*|(?:(?![${UNSPACED}])${LETTER})+|[^\\s\\p{L}\\p{N}\\p{M}_]+`,
-  "gu"
-);
-const HAS_LETTER = new RegExp(LETTER, "u");
-
 const IMAGE = "\u0000image ";
+const isImage = ({ text }: { readonly text: string }): boolean =>
+  text.startsWith(IMAGE);
 
 /** Tables and rows have settings of their own, which are not a word's look. */
 const NOT_WORN: ReadonlySet<string> = new Set(["table", "tablerow"]);
@@ -83,14 +80,19 @@ const NOT_WORN: ReadonlySet<string> = new Set(["table", "tablerow"]);
 const stringOf = (value: unknown): string =>
   typeof value === "string" ? value : "";
 
+/** A look that is on everything in a node. */
+type NodeLook = Omit<Worn, "on">;
+
 /** What one text or image of a row adds to it. */
 interface Piece {
   readonly start: number;
   readonly end: number;
-  readonly looks: readonly Omit<Worn, "on">[];
+  readonly looks: readonly NodeLook[];
   readonly hasLetter: boolean;
   readonly image?: string;
 }
+
+const isText = ({ text }: RichTextNode): boolean => typeof text === "string";
 
 class Words {
   readonly list: Word[] = [];
@@ -115,7 +117,7 @@ class Words {
   #read(
     node: RichTextNode,
     block: number,
-    around: readonly Omit<Worn, "on">[],
+    around: readonly NodeLook[],
     says: boolean
   ): void {
     if (!isPlainRecord(node) || this.kept.has(node)) return;
@@ -123,34 +125,42 @@ class Words {
       this.#endRow(block, says);
       return;
     }
-    const isText = typeof node.text === "string";
-    const own = isText ? textLooks(node) : blockLooks(node);
+    const own = isText(node) ? textLooks(node) : blockLooks(node);
     const looks = NOT_WORN.has(node.type)
       ? around
       : [...around, ...own.map(look => ({ ...look, node }))];
-    if (isText || node.type === "image") {
-      const text = isText ? stringOf(node.text) : ` ${stringOf(node.altText)} `;
-      if (text === "") return;
-      const start = this.#row.text.length;
-      this.#row.text += text;
-      this.#pieces.push({
-        start,
-        end: start + text.length,
-        looks,
-        hasLetter: HAS_LETTER.test(text),
-        ...(isText ? {} : { image: stringOf(node.src) }),
-      });
-      return;
-    }
+    if (isText(node) || node.type === "image") this.#addPiece(node, looks);
+    else this.#readChildren(node, block, looks, says);
+  }
+
+  #readChildren(
+    node: RichTextNode,
+    block: number,
+    looks: readonly NodeLook[],
+    says: boolean
+  ): void {
     const isBlock = node.type !== "link" && node.type !== "autolink";
     const saysNow = says || this.saidAlignment.has(node);
     if (isBlock) this.#endRow(block, says);
-    if (Array.isArray(node.children)) {
-      for (const child of node.children) {
-        this.#read(child, block, looks, saysNow);
-      }
+    for (const child of childrenOf(node)) {
+      this.#read(child, block, looks, saysNow);
     }
     if (isBlock) this.#endRow(block, saysNow);
+  }
+
+  #addPiece(node: RichTextNode, looks: readonly NodeLook[]): void {
+    const isWords = isText(node);
+    const text = isWords ? stringOf(node.text) : ` ${stringOf(node.altText)} `;
+    if (text === "") return;
+    const start = this.#row.text.length;
+    this.#row.text += text;
+    this.#pieces.push({
+      start,
+      end: start + text.length,
+      looks,
+      hasLetter: hasLetter(text),
+      ...(isWords ? {} : { image: stringOf(node.src) }),
+    });
   }
 
   /** Reads the words of the row that ends, and starts the next. */
@@ -159,90 +169,104 @@ class Words {
     const pieces = this.#pieces;
     this.#row = { block, text: "" };
     this.#pieces = [];
-    if (pieces.length > 0) this.rows.push(row);
+    if (pieces.length === 0) return;
+    this.rows.push(row);
+    this.#addImages(pieces, row, saysAlignment);
     let first = 0;
-    const add = (text: string, start: number, worn: readonly Worn[]): void => {
-      const isWord = text.startsWith(IMAGE) || HAS_LETTER.test(text);
-      if (isWord) this.#place = Math.floor(this.#place) + 1;
-      this.list.push({
-        text,
-        row,
-        start,
-        end: start + (text.startsWith(IMAGE) ? 0 : text.length),
-        place: isWord ? this.#place : this.#place + 0.5,
-        worn,
-        saysAlignment,
-      });
-    };
-    for (const { image, start, looks } of pieces) {
-      if (image === undefined) continue;
-      add(
-        IMAGE + image,
-        start,
-        looks.map(look => ({ ...look, on: "" }))
-      );
-    }
-    for (const { 0: text, index } of row.text.matchAll(WORDS)) {
+    for (const { 0: text, index } of wordsAndSigns(row.text)) {
       const end = index + text.length;
       while ((pieces[first]?.end ?? Infinity) <= index) first += 1;
-      const under: Piece[] = [];
-      for (let i = first; (pieces[i]?.start ?? Infinity) < end; i += 1) {
-        const piece = pieces[i];
-        if (piece) under.push(piece);
-      }
+      const under = piecesUnder(pieces, first, end);
       // The words of an image are the image's, which is one word already.
       if (under.some(({ image }) => image !== undefined)) continue;
-      const isWord = HAS_LETTER.test(text);
-      add(
-        text,
-        index,
-        // A sign beside words goes with them; one that is all its text is looked at.
-        isWord || !under.some(({ hasLetter }) => hasLetter)
-          ? wornBy(under, index, end)
-          : []
-      );
+      const isWord = hasLetter(text);
+      // A sign beside words goes with them; one that is all its text is looked at.
+      const isLookedAt = isWord || !under.some(piece => piece.hasLetter);
+      const worn = isLookedAt ? wornBy(under, index, end) : [];
+      this.#add({ text, row, start: index, end, worn, saysAlignment }, isWord);
     }
+  }
+
+  /** Each image of a row is one word, whatever its own words are. */
+  #addImages(pieces: readonly Piece[], row: Row, saysAlignment: boolean): void {
+    for (const { image, start, looks } of pieces) {
+      if (image === undefined) continue;
+      const word = { text: IMAGE + image, row, start, end: start };
+      this.#add({ ...word, worn: looks, saysAlignment }, true);
+    }
+  }
+
+  #add(word: Omit<Word, "place">, isWord: boolean): void {
+    if (isWord) this.#place = Math.floor(this.#place) + 1;
+    const place = isWord ? this.#place : this.#place + 0.5;
+    this.list.push({ ...word, place });
   }
 }
 
+/** The pieces from one on that start before a place. */
+function piecesUnder(
+  pieces: readonly Piece[],
+  first: number,
+  end: number
+): Piece[] {
+  let last = first;
+  while ((pieces[last]?.start ?? Infinity) < end) last += 1;
+  return pieces.slice(first, last);
+}
+
 /** The looks of the pieces a word is made of, each with the characters it is on. */
-function wornBy(under: readonly Piece[], start: number, end: number): Worn[] {
+function wornBy(
+  under: readonly Piece[],
+  start: number,
+  end: number
+): readonly Worn[] {
   const [only, ...others] = under;
-  if (only && others.length === 0) {
-    return only.looks.map(look => ({ ...look, on: "" }));
-  }
-  const worn = new Map<string, { look: Omit<Worn, "on">; on: string[] }>();
+  if (only && others.length === 0) return only.looks;
+  const worn = new Map<string, { look: NodeLook; on: [number, number][] }>();
   for (const piece of under) {
+    const from = Math.max(start, piece.start) - start;
+    const to = Math.min(end, piece.end) - start;
     for (const look of piece.looks) {
       const key = keyOf(look);
-      const found = worn.get(key) ?? {
-        look,
-        on: Array.from({ length: end - start }, () => "0"),
-      };
+      const found = worn.get(key) ?? { look, on: [] };
       worn.set(key, found);
-      const to = Math.min(end, piece.end) - start;
-      found.on.fill("1", Math.max(start, piece.start) - start, to);
+      const last = found.on.at(-1);
+      // Beside the last, or that one again where a piece has a look twice.
+      if (last && last[1] >= from) last[1] = to;
+      else found.on.push([from, to]);
     }
   }
-  return [...worn.values()].map(({ look, on }) => ({
-    ...look,
-    on: on.includes("0") ? on.join("") : "",
-  }));
+  return [...worn.values()].map(({ look, on }) => {
+    const [[from, to] = [0, 0], ...more] = on;
+    const isWhole = more.length === 0 && from === 0 && to === end - start;
+    return isWhole ? look : { ...look, on };
+  });
 }
 
 const keyOf = ({ formatting, setting }: Look): string =>
   `${formatting}\n${setting}`;
 
-/** Whether a word wears a look wherever a stored one did. */
-function wears(word: Word, look: Worn): boolean {
-  return word.worn.some(
-    worn =>
-      worn.formatting === look.formatting &&
-      worn.setting === look.setting &&
-      (worn.on === "" ||
-        (look.on !== "" &&
-          [...look.on].every((on, i) => on === "0" || worn.on[i] === "1")))
-  );
+/** Whether all of some characters are among others, both in their order. */
+function covers(
+  worn: readonly Range[],
+  asked: readonly Range[] | undefined
+): boolean {
+  if (!asked) return false;
+  let at = 0;
+  return asked.every(([from, to]) => {
+    while ((worn[at]?.[1] ?? Infinity) < to) at += 1;
+    const found = worn[at];
+    return found !== undefined && found[0] <= from;
+  });
+}
+
+/** The looks of a stored word that the new one doesn't wear wherever the stored one did. */
+function notWorn(word: Word, now: Word): Worn[] {
+  const wornNow = new Map(now.worn.map(look => [keyOf(look), look]));
+  return word.worn.filter(look => {
+    const worn = wornNow.get(keyOf(look));
+    return !worn || (worn.on !== undefined && !covers(worn.on, look.on));
+  });
 }
 
 // ============================================================
@@ -336,7 +360,7 @@ function marksOf(words: readonly Word[]): Map<Word, Marks> {
       word,
       {
         looks: word.worn
-          .map(look => `${keyOf(look)}\n${look.on}`)
+          .map(look => `${keyOf(look)}\n${look.on?.join(" ") ?? ""}`)
           .sort()
           .join("\n"),
         before: words[i - 1]?.text ?? "",
@@ -351,11 +375,9 @@ function lossesAmong(
   marks: ReadonlyMap<Word, Marks>
 ): Loss[] {
   return [...pairWords(standing, marks)].flatMap(([word, now]) =>
-    word.worn
+    notWorn(word, now)
       .filter(
-        look =>
-          !wears(now, look) &&
-          !(look.formatting === "alignment" && now.saysAlignment)
+        ({ formatting }) => formatting !== "alignment" || !now.saysAlignment
       )
       .map(look => ({ look, now }))
   );
@@ -365,10 +387,10 @@ function lossesAmong(
 // In words
 // ============================================================
 
-/** Words that stand side by side and lost the same look. */
+/** Words that stand side by side and lost the same look. An image among them is named only alone. */
 interface Phrase {
   readonly look: Worn;
-  readonly first: Word;
+  first: Word;
   last: Word;
 }
 
@@ -384,6 +406,7 @@ function phrasesOf(losses: readonly Loss[]): Phrase[] {
       phrase.last.row === now.row &&
       now.place - phrase.last.place <= 1
     ) {
+      if (isImage(phrase.first) && !isImage(now)) phrase.first = now;
       phrase.last = now;
     } else {
       const next = { look, first: now, last: now };
@@ -399,27 +422,30 @@ const MAX_WORDS = 80;
 /** This many losses are named one by one, and the rest counted. */
 export const MAX_NAMED = 50;
 
-function wordsOf({ first, last }: Phrase): string {
-  if (first.text.startsWith(IMAGE)) return first.text.slice(IMAGE.length);
+function spoken({ first, last }: Phrase): string {
+  if (isImage(first)) return first.text.slice(IMAGE.length);
   const { text } = first.row;
   const words = text.slice(first.start, last.end).replace(/\s+/g, " ").trim();
-  return words.length > MAX_WORDS
-    ? `${words.slice(0, MAX_WORDS - 3)}...`
-    : words;
+  return cutShort(words, MAX_WORDS);
 }
 
 /** Where a link goes, as the Markdown of one says it after its words. */
 const ADDRESS =
   /\]\((?:<[^<>]*>|(?:\\.|\([^()\s]*\)|[^()\s\\])*)(?:\s+"(?:\\.|[^"\\])*")?\)/g;
 
-/** A line of Markdown as the words a reader sees in it. */
-const seen = (line: string): string[] =>
-  line
-    .replace(ADDRESS, "]")
-    .replace(/<\/?[a-z][^>]*>/gi, "")
-    .replace(/\\(?=[^\s\w])|[*~]/g, "")
-    .match(WORDS)
-    ?.filter(word => HAS_LETTER.test(word)) ?? [];
+/** A line of Markdown as the words a reader sees in it, without an image's caption: no row has that. */
+const seen = (line: string): readonly string[] =>
+  // A character beside emphasis can be written by its number.
+  wordsOf(
+    line
+      .replace(ADDRESS, "]")
+      .replace(/<figcaption>[^<]*<\/figcaption>/g, "")
+      .replace(/<\/?[a-z][^<>]*>/gi, "")
+      .replace(/\\(?=[^\s\w]|_)|[*~_]/g, "")
+      .replace(/&#(\d{1,7});/g, (written, code: string) =>
+        Number(code) <= 0x10ffff ? String.fromCodePoint(Number(code)) : written
+      )
+  );
 
 /** Rows of a block that aren't found in its Markdown before no more are looked for. */
 const MAX_MISSES = 20;
@@ -444,50 +470,62 @@ function linesOf(
     else byBlock.set(row.block, [row]);
   }
   const lines = new Map<Row, number>();
-  for (const [block, inIt] of byBlock) {
-    const place = blocks.find(({ from, to }) => from <= block && block < to);
+  for (const [at, inIt] of byBlock) {
+    const place = blocks.find(({ from, to }) => from <= at && at < to);
     if (!place) continue;
-    const first = markdown.slice(0, place.start).split("\n").length;
-    const texts = markdown.slice(place.start, place.end).split("\n");
-    const words = texts.flatMap((text, i) =>
-      seen(text).map(word => ({ word, line: first + i }))
-    );
-    let at = 0;
-    let line = first;
-    let misses = 0;
-    for (const row of inIt) {
-      const wanted = seen(row.text);
-      if (wanted.length === 0) {
-        // Signs alone: the next line that has them.
-        const sign = row.text.trim();
-        const on = texts.findIndex(
-          (text, i) => first + i >= line && text.includes(sign)
-        );
-        if (on !== -1) line = first + on;
-      } else if (misses < MAX_MISSES) {
-        const found = placeOf(words, wanted, at);
-        if (found === -1) misses += 1;
-        else {
-          line = words[found]?.line ?? line;
-          at = found + wanted.length;
-        }
-      }
-      lines.set(row, line);
-    }
+    const before = markdown.slice(0, place.start).split("\n").length - 1;
+    const block = new BlockLines(markdown.slice(place.start, place.end));
+    for (const row of inIt) lines.set(row, before + block.lineOf(row.text));
   }
   return lines;
 }
 
-/** Where some words stand side by side, from a place on, or -1. */
-function placeOf(
-  words: readonly { readonly word: string }[],
-  wanted: readonly string[],
-  from: number
-): number {
-  for (let at = from; at + wanted.length <= words.length; at += 1) {
-    if (wanted.every((word, i) => words[at + i]?.word === word)) return at;
+/** The lines of one block's Markdown, which its rows are looked for in, one after another. */
+class BlockLines {
+  readonly #lines: readonly string[];
+  readonly #words: string[] = [];
+  /** The line each word is on, counted from 1. */
+  readonly #on: number[] = [];
+  #at = 0;
+  #line = 1;
+  #misses = 0;
+
+  constructor(markdown: string) {
+    this.#lines = markdown.split("\n");
+    this.#lines.forEach((line, i) => {
+      for (const word of seen(line)) {
+        this.#words.push(word);
+        this.#on.push(i + 1);
+      }
+    });
   }
-  return -1;
+
+  /** The line a row starts on, looked for from where the one before it ended. */
+  lineOf(row: string): number {
+    const wanted = seen(row);
+    if (wanted.length === 0) this.#goToSign(row.trim());
+    else if (this.#misses < MAX_MISSES) this.#goToWords(wanted);
+    return this.#line;
+  }
+
+  /** Signs alone: the next line that has them. */
+  #goToSign(sign: string): void {
+    const on = this.#lines.findIndex(
+      (line, i) => i + 1 >= this.#line && line.includes(sign)
+    );
+    if (on !== -1) this.#line = on + 1;
+  }
+
+  #goToWords(wanted: readonly string[]): void {
+    const from = this.#at;
+    const [found] = placesIn(this.#words, wanted, { from, most: 1 });
+    if (found === undefined) {
+      this.#misses += 1;
+      return;
+    }
+    this.#line = this.#on[found] ?? this.#line;
+    this.#at = found + wanted.length;
+  }
 }
 
 /**
@@ -508,40 +546,39 @@ export function lossesOf(
   counted: LossCount
 ): FormattingLoss[] {
   const old = new Words(before, kept, new Set()).list;
+  const words = new Words(after, kept, counted.saidAlignment);
+  const losses = now ? lossesBetween(old, words.list) : [];
   const named = new Map<unknown, Set<string>>();
-  const result: FormattingLoss[] = [];
-  if (now && old.some(({ worn }) => worn.length > 0)) {
-    const words = new Words(after, kept, counted.saidAlignment);
-    const current = words.list;
-    const marks = new Map([...marksOf(old), ...marksOf(current)]);
-    const losses: Loss[] = [];
-    for (const standing of byText(old, current).values()) {
-      if (standing.after.length > 0) {
-        for (const loss of lossesAmong(standing, marks)) losses.push(loss);
-      }
-    }
-    for (const { look } of losses) {
-      const names = named.get(look.node) ?? new Set();
-      named.set(look.node, names.add(look.formatting));
-    }
-    const phrases = phrasesOf(losses);
-    const told = phrases.slice(0, MAX_NAMED);
-    const blocks = new Set(told.map(({ first }) => first.row.block));
-    const lines = linesOf(words.rows, blocks, now);
-    for (const phrase of told) {
-      result.push({
-        formatting: phrase.look.formatting,
-        count: 1,
-        words: wordsOf(phrase),
-        line: lines.get(phrase.first.row),
-      });
-    }
-    for (const { look } of phrases.slice(MAX_NAMED)) {
-      counted.addPlaces(look.formatting, 1);
-    }
+  for (const { look } of losses) {
+    const names = named.get(look.node) ?? new Set();
+    named.set(look.node, names.add(look.formatting));
   }
+  const phrases = phrasesOf(losses);
+  const told = phrases.slice(0, MAX_NAMED);
+  for (const { look } of phrases.slice(MAX_NAMED)) {
+    counted.addPlaces(look.formatting, 1);
+  }
+  const blocks = new Set(told.map(({ first }) => first.row.block));
+  const lines = now ? linesOf(words.rows, blocks, now) : new Map<Row, number>();
+  const result = told.map(
+    (phrase): FormattingLoss => ({
+      formatting: phrase.look.formatting,
+      count: 1,
+      words: spoken(phrase),
+      line: lines.get(phrase.first.row),
+    })
+  );
   const rest = counted.list(
     (node, formatting) => named.get(node)?.has(formatting) === true
   );
   return [...result, ...rest];
+}
+
+/** Every look that went from a word which stands in both documents. */
+function lossesBetween(old: readonly Word[], current: readonly Word[]): Loss[] {
+  if (!old.some(({ worn }) => worn.length > 0)) return [];
+  const marks = new Map([...marksOf(old), ...marksOf(current)]);
+  return [...byText(old, current).values()].flatMap(standing =>
+    standing.after.length > 0 ? lossesAmong(standing, marks) : []
+  );
 }

@@ -199,6 +199,13 @@ describe("an edit that can't be made", () => {
     expect(change.ok || change.problems[0]?.message).toContain("3 times");
   });
 
+  it("says how often they stand there, those that overlap included", async () => {
+    const change = await edit(document(paragraph([text("aaaa")])), "aa", "x");
+    expect(change).toMatchObject({
+      problems: [{ message: expect.stringContaining("3 times") as unknown }],
+    });
+  });
+
   it("is refused when it looks for nothing", async () => {
     expect(codesOf(await edit(LAUNCH, "", "x"))).toEqual(["find"]);
   });
@@ -584,6 +591,133 @@ describe("the looks of words", () => {
   });
 });
 
+describe("words of a script without spaces", () => {
+  it.each<[string, RichTextNode[], string, string, Fields[]]>([
+    [
+      "Chinese",
+      [red("你好"), text("世界")],
+      "世界",
+      "中国",
+      [red("你好"), text("中国")],
+    ],
+    [
+      "Japanese",
+      [red("今日は"), text("晴れです")],
+      "晴れ",
+      "雨",
+      [red("今日は"), text("雨です")],
+    ],
+    [
+      "Thai, with its marks",
+      [red("สวัสดี"), text("ชาวโลก")],
+      "ชาวโลก",
+      "ทุกคน",
+      [red("สวัสดี"), text("ทุกคน")],
+    ],
+    [
+      "Latin letters beside it",
+      [red("你好"), text("world"), red("再见")],
+      "world",
+      "earth",
+      [red("你好"), text("earth"), red("再见")],
+    ],
+    [
+      "words put between two looks",
+      [red("你好"), text("世界")],
+      "你好世",
+      "你好大世",
+      [red("你好"), text("大世界")],
+    ],
+  ] as never)("%s", async (_, line, find, replace, expected) => {
+    const stored = document(paragraph(line as never));
+    const change = made(await edit(stored, find, replace));
+    const [block] = change.value.root.children;
+    expect(block?.children).toEqual(expected);
+    expect(change.lost).toEqual([]);
+    const whole = await replaceRichText(stored, change.markdown);
+    expect(made(whole).value).toEqual(change.value);
+  });
+
+  it("finds the closest line by them", async () => {
+    const stored = document(
+      paragraph([text("你好世界")]),
+      paragraph([text("今天天气很好")])
+    );
+    expect(await edit(stored, "今天天气不好", "x")).toMatchObject({
+      problems: [{ code: "find", line: 3 }],
+    });
+  });
+});
+
+describe("a character that is more than one sign", () => {
+  it.each([
+    ["an accent of its own", "cafe\u0301", "cafe\u0300"],
+    ["a skin colour", "\u{1F44D}\u{1F3FD}", "\u{1F44D}\u{1F3FF}"],
+    [
+      "people in one picture",
+      "\u{1F469}\u200D\u{1F4BB}",
+      "\u{1F469}\u200D\u{1F52C}",
+    ],
+    ["a flag", "\u{1F1F5}\u{1F1F0}", "\u{1F1F5}\u{1F1F9}"],
+  ])("changes whole: %s", async (_, old, now) => {
+    // Beside words of another look, so that a part left over would stand by itself.
+    const stored = document(paragraph([red(old), text(" and "), red("x")]));
+    const change = made(await edit(stored, old, now));
+    expect(change.value.root.children[0]?.children).toEqual([
+      red(now),
+      text(" and "),
+      red("x"),
+    ]);
+  });
+});
+
+describe("a line that stands in the document by itself", () => {
+  const hello = paragraph([red("Hello")]);
+
+  it("is told from others by all that is in it", async () => {
+    const stored = document(text("Hello"), text(" Alice"), hello);
+    const change = made(await replaceRichText(stored, "Hello"));
+    expect(change.value.root.children).toEqual([hello]);
+    expect(change.lost).toEqual([]);
+  });
+
+  it("stays the stored nodes beside a change, and moves whole", async () => {
+    const stored = document(
+      text("Hello"),
+      red(" Alice"),
+      hello,
+      paragraph([text("Last")])
+    );
+    const beside = made(await edit(stored, "Last", "The end"));
+    expect(beside.value.root.children.slice(0, 3)).toEqual(
+      stored.root.children.slice(0, 3)
+    );
+    const moved = made(
+      await replaceRichText(stored, "Hello\n\nLast\n\nHello Alice")
+    );
+    expect(moved.lost).toEqual([]);
+    expect(moved.value.root.children.slice(-2)).toEqual([
+      text("Hello"),
+      red(" Alice"),
+    ]);
+  });
+
+  it("doesn't run on with the next when what stood between them goes", async () => {
+    const stored = document(red("One"), hello, text("Two"), red(" three"));
+    for (const change of [
+      await edit(stored, "\n\nHello", ""),
+      await replaceRichText(stored, "One\n\nTwo three"),
+    ]) {
+      expect(made(change).markdown).toBe("One\n\nTwo three");
+      expect(made(change).lost).toEqual([]);
+      expect(childrenOf(change)).toMatchObject([
+        red("One"),
+        { type: "paragraph", children: [text("Two"), red(" three")] },
+      ]);
+    }
+  });
+});
+
 describe("the settings of blocks", () => {
   it("stay with the paragraph most of whose words they had", async () => {
     const stored = document(
@@ -767,6 +901,249 @@ describe("links and images", () => {
     );
     expect(inLine?.[1]).toEqual({ ...image, altText: "b" });
   });
+
+  const beside = { ...image, src: "/b.png", altText: "b", width: 7 };
+  const captioned = { ...image, caption: "Our house" };
+  const CAPTIONED = "![a](/a.png)<figcaption>Our house</figcaption>";
+
+  it.each<[string, RichTextValue, string, unknown[]]>([
+    [
+      "words beside one that stood alone",
+      document(image),
+      "See ![a](/a.png) here",
+      [paragraph([text("See "), image, text(" here")])],
+    ],
+    [
+      "words beside one that stood alone, taken away again",
+      document(paragraph([text("See "), image, text(" here")])),
+      "![a](/a.png)",
+      [paragraph([image])],
+    ],
+    [
+      "words beside one with a caption",
+      document(captioned),
+      `See ${CAPTIONED}`,
+      [paragraph([text("See "), captioned])],
+    ],
+    [
+      "a new caption and words beside one that stood alone",
+      document(image),
+      `See ${CAPTIONED}`,
+      [paragraph([text("See "), captioned])],
+    ],
+    [
+      "another image beside one that stood alone",
+      document(image),
+      "![c](/c.png) ![a](/a.png)",
+      [
+        paragraph([
+          expect.not.objectContaining({ width: expect.anything() as unknown }),
+          text(" "),
+          image,
+        ]),
+      ],
+    ],
+    [
+      "two that stood alone in one line",
+      document(image, beside),
+      "![a](/a.png) ![b](/b.png)",
+      [paragraph([image, text(" "), beside])],
+    ],
+    [
+      "two of one line, each alone",
+      document(paragraph([image, text(" "), beside])),
+      "![a](/a.png)\n\n![b](/b.png)",
+      [paragraph([image]), paragraph([beside])],
+    ],
+    [
+      "one that stood alone joined to the line above it",
+      document(paragraph([text("See")]), image),
+      "See ![a](/a.png)",
+      [paragraph([text("See "), image])],
+    ],
+    [
+      "one that went into a list",
+      document(paragraph([text("See "), image]), paragraph([text("x")])),
+      "See\n\nx\n\n- ![a](/a.png)",
+      [
+        paragraph([text("See")]),
+        paragraph([text("x")]),
+        expect.objectContaining({
+          children: [expect.objectContaining({ children: [image] })],
+        }),
+      ],
+    ],
+  ])("an image keeps its size with %s", async (_, stored, markdown, blocks) => {
+    const change = made(await replaceRichText(stored, markdown));
+    expect(change.lost).toEqual([]);
+    expect(change.value.root.children).toMatchObject(blocks);
+  });
+
+  it("each of two images with one address keeps its own size", async () => {
+    const large = { ...image, altText: "large", width: 90 };
+    const change = made(
+      await replaceRichText(
+        document(image, large),
+        "x ![large](/a.png) ![a](/a.png) ![new](/a.png)"
+      )
+    );
+    expect(change.lost).toEqual([]);
+    const line = change.value.root.children[0]?.children ?? [];
+    const images = line.filter(({ type }) => type === "image");
+    expect(images.map(({ altText, width }) => [altText, width])).toEqual([
+      ["large", 90],
+      ["a", 5],
+      ["new", undefined],
+    ]);
+  });
+
+  describe("moved by two edits, across a block neither touches", () => {
+    const centred = paragraph([text("Come and "), red("see us")], {
+      format: "center",
+    });
+    const cells = node(
+      "table",
+      [
+        node("tablerow", [
+          node("tablecell", [paragraph([text("c")])], { headerState: 1 }),
+        ]),
+      ],
+      { colWidths: [90] }
+    );
+    const items = node(
+      "list",
+      [node("listitem", [red("one")], { value: 1, indent: 0 })],
+      { listType: "bullet", start: 1, tag: "ul" }
+    );
+    const opened = paragraph([
+      node("link", [text("our page")], { url: "/p", target: "_blank" }),
+    ]);
+    const between = paragraph([text("Between")], { format: "right" });
+
+    it.each<[string, RichTextNode]>([
+      ["an image alone", image as unknown as RichTextNode],
+      ["an image with a caption", captioned as unknown as RichTextNode],
+      ["a centred paragraph with red words", centred],
+      [
+        "a paragraph with an image among its words",
+        paragraph([text("See "), image]),
+      ],
+      ["a link that opens in a new tab", opened],
+      ["a list", items],
+      ["a table", cells],
+    ])("%s is the one that was stored", async (_, moving) => {
+      const stored = document(
+        paragraph([text("First")]),
+        moving,
+        between,
+        paragraph([text("Last")])
+      );
+      const words = convertRichTextToMarkdown(document(moving)) ?? "";
+      for (const edits of [
+        [
+          { find: `First\n\n${words}`, replace: "First" },
+          { find: "Last", replace: `Last\n\n${words}` },
+        ],
+        // Written there first: it stands in the text twice for a while.
+        [
+          { find: "Last", replace: `Last\n\n${words}` },
+          { find: `First\n\n${words}`, replace: "First" },
+        ],
+      ]) {
+        const change = made(await editRichText(stored, edits));
+        expect(change.lost).toEqual([]);
+        const [first, second, last, moved] = change.value.root.children;
+        expect(first).toMatchObject({ children: [{ text: "First" }] });
+        expect(second).toBe(stored.root.children[2]);
+        expect(last).toMatchObject({ children: [{ text: "Last" }] });
+        expect(moved).toEqual(
+          moving.type === "image" ? moving : stored.root.children[1]
+        );
+        // As the whole text says it, too.
+        const whole = await replaceRichText(stored, change.markdown);
+        expect(made(whole).value).toEqual(change.value);
+      }
+    });
+
+    it("a block is told from an untouched one that says the same", async () => {
+      const stored = document(
+        paragraph([red("Same")], { format: "center" }),
+        paragraph([text("Between")]),
+        paragraph([text("Same")]),
+        paragraph([text("Last")])
+      );
+      const change = made(
+        await editRichText(stored, [
+          { find: "Same\n\nBetween", replace: "Between" },
+          { find: "Last", replace: "Last\n\nSame" },
+        ])
+      );
+      expect(change.lost).toEqual([]);
+      expect(change.value.root.children[1]).toBe(stored.root.children[2]);
+      expect(change.value.root.children[3]).toEqual(stored.root.children[0]);
+    });
+
+    it("an image goes from the words of one block to those of another", async () => {
+      const stored = document(
+        paragraph([text("See "), image, text(" here")]),
+        between,
+        paragraph([text("Last")])
+      );
+      const change = made(
+        await editRichText(stored, [
+          { find: "See ![a](/a.png) here", replace: "See here" },
+          { find: "Last", replace: "Last ![a](/a.png)" },
+        ])
+      );
+      expect(change.lost).toEqual([]);
+      expect(change.value.root.children[2]?.children).toEqual([
+        text("Last "),
+        image,
+      ]);
+    });
+  });
+
+  it.each([
+    [
+      "beside the stored one",
+      "![a](/a.png)\n\nBetween\n\nLast ![a](/a.png)",
+      [5, undefined],
+    ],
+    [
+      "in place of it, twice",
+      "Between\n\n![a](/a.png)\n\nLast ![a](/a.png)",
+      [5, undefined],
+    ],
+  ])(
+    "an image that is copied keeps its size once: %s",
+    async (_, markdown, widths) => {
+      const stored = document(
+        image,
+        paragraph([text("Between")]),
+        paragraph([text("Last")])
+      );
+      const isMoved = markdown.startsWith("Between");
+      const edits = isMoved
+        ? [
+            { find: "![a](/a.png)\n\nBetween", replace: "Between" },
+            { find: "Last", replace: "![a](/a.png)\n\nLast ![a](/a.png)" },
+          ]
+        : [{ find: "Last", replace: "Last ![a](/a.png)" }];
+      for (const change of [
+        made(await replaceRichText(stored, markdown)),
+        made(await editRichText(stored, edits)),
+      ]) {
+        expect(change.markdown).toBe(markdown);
+        const images = change.value.root.children
+          .flatMap(block =>
+            block.type === "image" ? [block] : (block.children ?? [])
+          )
+          .filter(({ type }) => type === "image");
+        expect(images.map(({ width }) => width)).toEqual(widths);
+        if (!isMoved) expect(images[0]).toBe(stored.root.children[0]);
+      }
+    }
+  );
 
   it("the size of another image is not taken over", async () => {
     for (const old of [

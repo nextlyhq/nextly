@@ -35,6 +35,7 @@ import {
 } from "../di/register";
 import { getService } from "../di/service-access";
 import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
+import { clearConnectionSources } from "../domains/connected/plugin-sources";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
 import { forgetSiteEnvironmentDecisions } from "../domains/environments/current";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
@@ -851,6 +852,7 @@ export async function createTestNextly(
   resetEventBus();
   clearPluginSubscriptions();
   clearPluginServices();
+  clearConnectionSources();
   resetEmailProviderRegistry();
   clearFieldTypes();
   resetFilterRegistry();
@@ -1225,6 +1227,7 @@ async function bootServices(
       resetEventBus();
       clearPluginSubscriptions();
       clearPluginServices();
+      clearConnectionSources();
       resetEmailProviderRegistry();
       clearFieldTypes();
       resetFilterRegistry();

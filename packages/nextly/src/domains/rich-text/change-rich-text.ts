@@ -30,9 +30,11 @@ import {
 } from "../../shared/lib/rich-text-markdown";
 import type { StoredPlaceholder } from "../../shared/lib/rich-text-markdown-inline";
 
-import { carryOver } from "./carry-over";
+import { carryOver, type UntouchedBlock } from "./carry-over";
 import { type FormattingLoss, LossCount } from "./looks";
+import { codesOf, placesIn } from "./places-in";
 import { lossesOf } from "./standing-words";
+import { cutShort, wordSet } from "./words";
 
 /** One part of a text to change. */
 export interface RichTextEdit {
@@ -124,13 +126,8 @@ export async function replaceRichText(
     budget: options.budget,
   });
   if (!reading.ok) return refused(...reading.problems);
-  const known = {
-    kept: keptIn(written),
-    unchanged: unchangedIn(before, written, markdown, reading),
-  };
-  return finish(before, written, reading, options, losses =>
-    carryOver(before.root.children, reading.value.root.children, known, losses)
-  );
+  const unchanged = unchangedIn(before, written, markdown, reading);
+  return finish(before, written, reading, options, { unchanged });
 }
 
 const keptIn = ({ placeholders }: RichTextMarkdown): ReadonlySet<unknown> =>
@@ -226,12 +223,14 @@ export async function editRichText(
       message: `The change would alter how the text from here on is read, though it doesn't touch it: "${excerpt(markdown.slice(places.start, places.end))}". Close what the change opens, and leave an empty line after it.`,
     });
   }
-  const known = { kept: keptIn(written), unchanged: new Map() };
-  return finish(stored, written, reading, options, losses =>
-    between(stored, reading, untouched, places.indexes, (before, after) =>
-      carryOver(before, after, known, losses)
-    )
-  );
+  return finish(stored, written, reading, options, {
+    unchanged: unchangedIn(stored, written, markdown, reading),
+    untouched: untouched.map(({ from, to }, i) => ({
+      from,
+      to,
+      at: places.indexes[i] ?? 0,
+    })),
+  });
 }
 
 /** How many edits one change may have. */
@@ -256,9 +255,13 @@ function applyEdits(
   for (const [index, edit] of edits.entries()) {
     const find = edit.find.replace(/\r\n?/g, "\n");
     const replace = edit.replace.replace(/\r\n?/g, "\n");
-    const start = text.indexOf(find);
-    const wasThere = start === -1 && index > 0 && markdown.includes(find);
-    const problem = findProblem(text, find, start, wasThere);
+    const places = placesIn(codesOf(text), codesOf(find));
+    const [start = -1] = places;
+    const wasThere =
+      start === -1 &&
+      index > 0 &&
+      placesIn(codesOf(markdown), codesOf(find), { most: 1 }).length > 0;
+    const problem = findProblem(text, find, places, wasThere);
     if (problem) return { problem: { ...problem, edit: index + 1 } };
     const end = start + find.length;
     // Asked before the text is made, so that no edit makes one too long to
@@ -288,9 +291,10 @@ function applyEdits(
 function findProblem(
   text: string,
   find: string,
-  start: number,
+  places: readonly number[],
   wasThere: boolean
 ): ChangeProblem | undefined {
+  const [start = -1] = places;
   if (find === "") {
     return { code: "find", message: "An edit needs the words to replace." };
   }
@@ -312,42 +316,24 @@ function findProblem(
       ...(nearest ? { line: nearest.line } : {}),
     };
   }
-  const count = timesIn(text, find);
-  if (count === 1) return undefined;
+  if (places.length === 1) return undefined;
   return {
     line: lineAt(text, start),
     code: "find",
-    message: `"${excerpt(find)}" stands in the text ${count} times. Take more of the words around the one you mean.`,
+    message: `"${excerpt(find)}" stands in the text ${places.length} times. Take more of the words around the one you mean.`,
   };
 }
-
-/**
- * How often words stand in a text, those that overlap included. It goes over
- * the text once whatever it looks for: each place is one after the last.
- */
-function timesIn(text: string, find: string): number {
-  let count = 0;
-  let at = text.indexOf(find);
-  while (at !== -1 && at < text.length) {
-    count += 1;
-    at = text.indexOf(find, at + 1);
-  }
-  return count;
-}
-
-const lettersOf = (text: string): string[] =>
-  text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 
 /** The line that shares the most words with what an edit looked for. */
 function nearestLine(
   text: string,
   find: string
 ): { line: number; text: string } | undefined {
-  const wanted = new Set(lettersOf(find));
+  const wanted = wordSet(find);
   let best: { line: number; text: string } | undefined;
   let score = 0;
   for (const [index, line] of text.split("\n").entries()) {
-    const words = new Set(lettersOf(line));
+    const words = wordSet(line);
     let shared = 0;
     for (const word of words) if (wanted.has(word)) shared += 1;
     const found = (2 * shared) / (words.size + wanted.size || 1);
@@ -363,10 +349,8 @@ function nearestLine(
 const lineAt = (text: string, offset: number): number =>
   text.slice(0, offset).split("\n").length;
 
-function excerpt(text: string, length = 80): string {
-  const line = text.replace(/\s+/g, " ").trim();
-  return line.length > length ? `${line.slice(0, length - 3)}...` : line;
-}
+const excerpt = (text: string, length = 80): string =>
+  cutShort(text.replace(/\s+/g, " ").trim(), length);
 
 /**
  * Which child of the new document each untouched block is, or the first of
@@ -384,36 +368,6 @@ function placesOf(
     indexes.push(index);
   }
   return { indexes };
-}
-
-/** The stored children, with what stands between the untouched ones new. */
-function between(
-  stored: RichTextValue,
-  { value }: Read,
-  untouched: readonly Untouched[],
-  indexes: readonly number[],
-  carry: (
-    before: readonly RichTextNode[],
-    after: readonly RichTextNode[]
-  ) => RichTextNode[]
-): RichTextNode[] {
-  const before = stored.root.children;
-  const after = value.root.children;
-  const out: RichTextNode[] = [];
-  let from = 0;
-  let start = 0;
-  const change = (to: number, end: number): void => {
-    out.push(...carry(before.slice(from, to), after.slice(start, end)));
-  };
-  untouched.forEach((block, i) => {
-    const index = indexes[i] ?? 0;
-    change(block.from, index);
-    out.push(...before.slice(block.from, block.to));
-    from = block.to;
-    start = index + 1;
-  });
-  change(before.length, after.length);
-  return out;
 }
 
 // ============================================================
@@ -454,13 +408,20 @@ function finish(
   written: RichTextMarkdown,
   reading: Read,
   { removeBlocks = [] }: ChangeOptions,
-  carry: (losses: LossCount) => RichTextNode[]
+  same: {
+    readonly unchanged: ReadonlyMap<RichTextNode, RichTextNode>;
+    readonly untouched?: readonly UntouchedBlock[];
+  }
 ): RichTextChange {
   const problems = removalProblems(written, reading, removeBlocks);
   if (problems.length > 0) return refused(...problems);
   const losses = new LossCount();
-  const children = carry(losses);
+  const kept = keptIn(written);
   const before = stored.root.children;
+  // Over the whole document for a part of it too: what one edit takes away
+  // another may put back somewhere else.
+  const after = reading.value.root.children;
+  const children = carryOver(before, after, { kept, ...same }, losses);
   const value: RichTextValue = {
     ...stored,
     root: { ...stored.root, children },
@@ -478,6 +439,6 @@ function finish(
       kind,
       words,
     })),
-    lost: lossesOf(before, children, now, keptIn(written), losses),
+    lost: lossesOf(before, children, now, kept, losses),
   };
 }

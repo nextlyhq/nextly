@@ -244,6 +244,9 @@ export type { PluginContext } from "./context/surface";
 
 export type {
   PluginDefinition,
+  PluginAllowedPart,
+  PluginAllowedPartContributions,
+  PluginAllowedParts,
   PluginCapabilities,
 } from "./context/definition";
 

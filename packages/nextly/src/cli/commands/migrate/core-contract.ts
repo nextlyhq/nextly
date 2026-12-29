@@ -72,6 +72,12 @@ export interface MigrateCoreDeps {
    */
   declaredPlugins?: ReadonlySet<string>;
   /**
+   * The migration modules of each plugin's optional part that the app does not
+   * list it for, by plugin (`pluginMigrationArgs`): recorded applied where the
+   * part was on before, and not missing.
+   */
+  leftOutModules?: ReadonlyMap<string, readonly string[]>;
+  /**
    * Record "removed from code, data kept" for each plugin the database records and
    * `declaredPlugins` no longer lists (`recorded-plugins.ts`), once the run has applied. Set by the
    * `nextly migrate` command; a start's migrations leave the record to it.

@@ -149,6 +149,14 @@ describe("the plugin is published and inert", () => {
       forgetJob(() => null).slug,
     ]);
     expect(on.contributes?.schedules).toEqual([FORGET_SCHEDULE]);
+    expect(on.contributes?.connections).toMatchObject([
+      {
+        name: "ai-apps",
+        title: "Connected by web address",
+        about: expect.stringContaining("MCP plugin"),
+        kinds: { app: { one: "AI app", many: "AI apps" } },
+      },
+    ]);
     expect(on.contributes?.limits).toEqual({
       ...CLIENT_DOCUMENT_LIMIT_RULES,
       ...TOKEN_LIMIT_RULES,

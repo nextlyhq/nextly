@@ -39,6 +39,18 @@ describe("parsing the AI access routes", () => {
     });
   });
 
+  it.each([
+    [["@acme", "apps:connections", "app_1"]],
+    [["@acme/apps:connections", "app_1"]],
+  ])("reads a scoped plugin's source as one name: %j", segments => {
+    expect(
+      parseRestRoute(["ai-access", "connected", ...segments], "DELETE")
+    ).toMatchObject({
+      method: "endConnection",
+      routeParams: { source: "@acme/apps:connections", connectionId: "app_1" },
+    });
+  });
+
   it("takes the source and the id from the path, never from the query", () => {
     expect(
       parseRestRoute(

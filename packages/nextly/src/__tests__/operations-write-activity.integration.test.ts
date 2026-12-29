@@ -840,6 +840,17 @@ const LEDGER: Record<string, Entry> = {
     "The key it makes writes its `api-key-created` security row, naming the person, the agent that asked and the request; the run itself writes its `operation-runs` row naming the approval.",
     "src/api/__tests__/api-key-requests.integration.test.ts"
   ),
+  // The media library written from the command line.
+  "media.upload": exempt(
+    "own-suite",
+    "The run writes its `operation-runs` row, naming the person and the door, in the site's Activity log.",
+    "src/operations/core/media/__tests__/media-operations.integration.test.ts"
+  ),
+  "media.delete": exempt(
+    "own-suite",
+    "As `media.upload`.",
+    "src/operations/core/media/__tests__/media-operations.integration.test.ts"
+  ),
   // The sites a project knows, kept in its own file.
   "sites.add": exempt(
     "machine-only",
