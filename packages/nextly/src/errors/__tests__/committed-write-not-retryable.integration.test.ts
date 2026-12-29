@@ -366,6 +366,89 @@ describe.each(getConfiguredTestDialects())(
       expect((await titles()).sort()).toEqual(["Made once", "Saved once"]);
     });
 
+    it("after the commit, the service's own result names no reason either", async () => {
+      const { create, titles } = await boot();
+      const id = String((await create("First")).item.id);
+      const service = handle!.getService("collectionsHandler") as unknown as {
+        updateEntry(p: object, data: object): Promise<Record<string, unknown>>;
+        createEntry(p: object, data: object): Promise<Record<string, unknown>>;
+      };
+      const by = { collectionName: "notes", overrideAccess: true };
+
+      answerFailsOnce();
+      const updated = await service.updateEntry(
+        { ...by, entryId: id },
+        { title: "Saved once", _overwrite: true }
+      );
+      answerFailsOnce();
+      const created = await service.createEntry(by, { title: "Made once" });
+
+      for (const result of [updated, created]) {
+        expect([result.committed, result.statusCode, result.code]).toEqual([
+          true,
+          500,
+          undefined,
+        ]);
+        expect(String(result.message)).not.toContain("driver's own");
+      }
+      expect((await titles()).sort()).toEqual(["Made once", "Saved once"]);
+    });
+
+    it.each([
+      ["ECONNRESET", { code: "ECONNRESET" }],
+      ["ETIMEDOUT", { code: "ETIMEDOUT" }],
+      [
+        "the driver's own code",
+        {
+          postgresql: { code: "57P01" },
+          mysql: { code: "PROTOCOL_CONNECTION_LOST" },
+          sqlite: { code: "ECONNRESET" },
+        }[dialect],
+      ],
+    ])(
+      "where the connection is lost while the database commits (%s), never asks to send the change again",
+      async (_name, driver) => {
+        const { adapter, create, update, titles } = await boot();
+        const id = String((await create("First")).item.id);
+        const transaction = adapter.transaction.bind(adapter);
+        /** The next transaction commits, and its answer never arrives. */
+        const answerLost = () =>
+          vi
+            .spyOn(adapter, "transaction")
+            .mockImplementationOnce(async (work, options) => {
+              await transaction(work, options);
+              throw Object.assign(new Error("the driver's own text"), driver);
+            });
+
+        const told: NextlyError[] = [];
+        answerLost();
+        told.push(await rejection(update(id, "Changed")));
+        expect(await titles()).toEqual(["Changed"]);
+        answerLost();
+        told.push(await rejection(create("Made")));
+        expect((await titles()).sort()).toEqual(["Changed", "Made"]);
+        answerLost();
+        told.push(
+          await rejection(
+            handle!.nextly.delete({
+              collection: "notes",
+              id,
+              overrideAccess: true,
+            })
+          )
+        );
+        expect(await titles()).toEqual(["Made"]);
+
+        for (const error of told) {
+          expect([error.code, error.statusCode]).toEqual([
+            "INTERNAL_ERROR",
+            500,
+          ]);
+          expect(error.publicMessage).not.toMatch(/again|retry|driver's own/i);
+        }
+      }
+    );
+
     it("before the commit, answers the database's reason", async () => {
       const { adapter, create, update, titles } = await boot();
       const id = String((await create("First")).item.id);
