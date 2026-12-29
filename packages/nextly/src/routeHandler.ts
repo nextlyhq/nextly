@@ -62,7 +62,11 @@ import {
 import { handleWorkflowRequest } from "./api/workflows";
 import { runWithAccessMemo } from "./auth/access/request-memo";
 import { apiKeyScopeFrom } from "./auth/authenticated-scope";
-import { runWithCallerScope, runWithRequestCaller } from "./auth/caller-scope";
+import {
+  runForRequest,
+  runWithCallerScope,
+  runWithRequestCaller,
+} from "./auth/caller-scope";
 import { readAccessTokenCookie } from "./auth/cookies/access-token-cookie";
 import { hasAuthRateLimit } from "./auth/handlers/router";
 import type { SanitizedNextlyConfig } from "./collections/config/define-config";
@@ -1261,9 +1265,12 @@ export function createDynamicHandlers(options?: {
         // once rather than each time.
         // And every transaction it opens held to the request bounds, so a
         // save whose process stops part way never keeps its locks for good.
-        return await runWithAccessMemo(() =>
-          withTransactionBoundsDefault(() =>
-            runWithRestLimitGate(gate, handler)
+        // And the key it authenticates with, the caller scope of all it runs.
+        return await runForRequest(req, () =>
+          runWithAccessMemo(() =>
+            withTransactionBoundsDefault(() =>
+              runWithRestLimitGate(gate, handler)
+            )
           )
         );
       } finally {

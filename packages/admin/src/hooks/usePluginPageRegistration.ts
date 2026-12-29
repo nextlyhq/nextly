@@ -85,7 +85,11 @@ function registerHostedSettings(
   const hosted = hostedSettings(plugins, SETTINGS_NAV);
   registerPluginSettingsPages(
     hosted,
-    SETTINGS_NAV.map(group => group.id)
+    // Core's AI group is left out: the pages in it but core's own are
+    // plugins', so an address there still says which plugin it needs.
+    SETTINGS_NAV.filter(group => group.otherPagesArePlugins !== true).map(
+      group => group.id
+    )
   );
   return [
     ...hosted.groups.map(group => JSON.stringify(["settings-group", group.id])),
