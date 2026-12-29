@@ -64,6 +64,9 @@ const t = await createTestNextly({
 Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
 `capability-not-listed`) names the option and the value to pass.
 
+A part under `whenAllowed` follows the same option: list the plugin in `pluginConsent` to test it
+with the part, and leave it out to test the plugin every other site gets.
+
 ## What to assert
 
 - **Schema:** your contributed collections/fields exist; `extend` added the fields it

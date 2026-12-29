@@ -84,7 +84,10 @@ const run = vi.hoisted(() => ({
 vi.mock("../../utils/config-loader", async importOriginal => ({
   ...(await importOriginal<typeof import("../../utils/config-loader")>()),
   loadConfig: async () => {
-    const written = run.config as { plugins: PluginDefinition[] };
+    const written = run.config as {
+      plugins: PluginDefinition[];
+      ai?: unknown;
+    };
     const config = {
       ...written,
       plugins: aiPluginsForStart(written.plugins, aiLockSnapshot(written)),

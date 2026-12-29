@@ -15,6 +15,10 @@ import {
 } from "../../auth/handlers/deps-bridge";
 import { resolveRelations } from "../../database/resolve-relations";
 import {
+  clearConnectionSources,
+  registerConnectionSources,
+} from "../../domains/connected/plugin-sources";
+import {
   getEmailProviderRegistry,
   resetEmailProviderRegistry,
 } from "../../domains/email/services/email-provider-registry";
@@ -321,6 +325,7 @@ export async function initializePlugins(
   // clear-and-rebuild posture as subscriptions/routes, so HMR never leaks stale
   // service instances.
   clearPluginServices();
+  clearConnectionSources();
   // Reset the email provider registry to built-ins, then re-register plugin
   // providers below (C2/D65) — clear-and-rebuild so HMR can't double-register.
   resetEmailProviderRegistry();
@@ -414,6 +419,14 @@ export async function initializePlugins(
         return factory(pluginContext);
       });
     }
+
+    // The kinds of connection it keeps, asked with this context by the list
+    // of what is connected to the site.
+    registerConnectionSources(
+      plugin.name,
+      plugin.contributes?.connections,
+      pluginContext
+    );
 
     // Register contributed email providers (C2/D65) — fail-fast on type collision.
     for (const provider of plugin.contributes?.emailProviders ?? []) {

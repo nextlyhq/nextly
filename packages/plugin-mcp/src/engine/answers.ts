@@ -57,6 +57,9 @@ const IDENTIFYING_KEYS: ReadonlySet<string> = new Set([
   "single",
   "adminPath",
   "items",
+  // What a read says of an entry's draft: which words these are is part of what they are.
+  "_draft",
+  "_note",
 ]);
 
 /** The fields an item's name is read from, in order of preference. */

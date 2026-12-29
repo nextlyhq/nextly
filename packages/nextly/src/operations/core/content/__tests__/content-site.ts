@@ -3,6 +3,7 @@
  * fields differ in the ways the reads must respect, the people and API keys that read them, and
  * each door they read through.
  */
+import { grantPublic } from "../../../../__tests__/helpers/public-role";
 import { siteActorFor } from "../../../../api/command-door/site-actor";
 import { requireApiKeyAuth } from "../../../../auth/middleware";
 import {
@@ -73,7 +74,13 @@ export const UNDATED = "cr-undated";
 export const SEALED = "cr-sealed";
 /** Closed to super-admins, whom no permission on it is given. */
 export const CLOSED = "cr-closed";
+/** In two languages, and keeps a change of a published entry as a draft. */
+export const NEWS = "cr-news";
+/** Keeps drafts too: read by anybody, and by a user their own entries alone. */
+export const LETTERS = "cr-letters";
 export const SETTINGS = "cr-settings";
+/** A Single that keeps a change as a draft. */
+export const BANNER = "cr-banner";
 /** A Single nobody has opened, so it has no document. */
 export const UNOPENED = "cr-unopened";
 
@@ -259,6 +266,35 @@ const collections = [
     fields: [text({ name: "title" })],
   }),
   defineCollection({
+    slug: NEWS,
+    dbName: "cr_news",
+    status: true,
+    localized: true,
+    versions: { drafts: true },
+    fields: [
+      text({ name: "title", localized: true }),
+      richText({ name: "body", localized: true }),
+      number({ name: "stars" }),
+      text({
+        name: "secret",
+        access: { read: ({ user }) => user?.id === "ada" },
+      }),
+    ],
+  }),
+  defineCollection({
+    slug: LETTERS,
+    dbName: "cr_letters",
+    status: true,
+    versions: { drafts: true },
+    access: {
+      read: ({ user }: Asker) =>
+        user === null || user === undefined
+          ? true
+          : { author: { equals: user.id } },
+    },
+    fields: [text({ name: "title" }), text({ name: "author" })],
+  }),
+  defineCollection({
     slug: TAGS,
     dbName: "cr_tags",
     fields: [text({ name: "title" })],
@@ -273,6 +309,12 @@ const singles = [
       secret(),
       text({ name: "internal", admin: { hidden: true } }),
     ],
+  }),
+  defineSingle({
+    slug: BANNER,
+    status: true,
+    versions: { drafts: true },
+    fields: [text({ name: "headline" })],
   }),
   defineSingle({ slug: UNOPENED, fields: [text({ name: "siteName" })] }),
 ];
@@ -325,6 +367,9 @@ const READS: [string, string][] = [
   ["read", TURNED],
   ["read", ADDED],
   ["read", NOTED],
+  ["read", NEWS],
+  ["read", LETTERS],
+  ["read", BANNER],
   ["read", SETTINGS],
   ["read", UNOPENED],
 ];
@@ -333,6 +378,8 @@ const READS: [string, string][] = [
 export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
   const t = await createTestNextly({
     dialect,
+    // The Public role, whose right to read is what a visitor reads by.
+    seedPublic: true,
     localization: { locales: ["en", "de"], defaultLocale: "en" },
     collections,
     singles,
@@ -344,17 +391,22 @@ export async function contentSite(dialect: TestDialect): Promise<ContentSite> {
   await giveRole(
     t,
     "ed",
-    await role(t, "editor", [
+    await role(t, "content-editor", [
       ...READS,
       // Held, and refused all the same by the collection's own rule.
       ["read", SEALED],
       ["update", POSTS],
       ["create", POSTS],
       ["publish", POSTS],
+      ["update", NEWS],
+      ["publish", NEWS],
+      ["update", LETTERS],
+      ["update", BANNER],
     ])
   );
   await account(t, "vi", NAMES.vi, minute(3));
-  await giveRole(t, "vi", await role(t, "viewer", READS));
+  await giveRole(t, "vi", await role(t, "content-viewer", READS));
+  await grantPublic(t, [`read-${LETTERS}`]);
   const actorFor = siteActorFor(adapterOf(t));
 
   return {

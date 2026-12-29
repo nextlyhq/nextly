@@ -98,9 +98,23 @@ export const GET_INPUT = z
     single: SLUG.optional().describe("The Single, by its slug"),
     id: ENTRY_ID.optional().describe("The entry's ID, for a collection"),
     ...SHOWN,
+    draft: z
+      .boolean()
+      .optional()
+      .describe(
+        "Show the draft that waits to be published, where there is one"
+      ),
   })
   .strict()
   .superRefine((input, issues) => {
+    if (input.draft === true && input.status !== undefined) {
+      issues.addIssue({
+        code: "custom",
+        path: ["status"],
+        message:
+          "can't be given with draft, which shows the waiting draft, or the entry as it is saved where none is waiting; leave one of the two out",
+      });
+    }
     // Which of the two is named, and that exactly one is, is judged with the permission.
     if (input.collection !== undefined && input.id === undefined) {
       issues.addIssue({
@@ -207,7 +221,11 @@ export const DESCRIBE_OUTPUT = z.object({
 
 export type DescribeOutput = z.infer<typeof DESCRIBE_OUTPUT>;
 
-/** An entry or a Single's document: each field by its name, as the person may read it. */
+/**
+ * An entry or a Single's document: each field by its name, as the person may read it. Beside them
+ * `_draft` and `_note` say where a draft is waiting that the person could read, and `_rev` is then
+ * left out.
+ */
 export const CONTENT_ITEM = z.record(z.string(), z.unknown());
 
 /** @experimental */
@@ -216,6 +234,10 @@ export type ContentItem = z.infer<typeof CONTENT_ITEM>;
 export const LIST_OUTPUT = z.object({
   items: z.array(CONTENT_ITEM),
   meta: LIST_PAGE_META,
+  _note: z
+    .string()
+    .optional()
+    .describe("What to know of the entries that have a draft waiting"),
 });
 
 export type ListOutput = z.infer<typeof LIST_OUTPUT>;

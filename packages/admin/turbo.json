@@ -17,7 +17,9 @@
         "$TURBO_ROOT$/packages/plugin-page-builder/src/admin/**",
         "$TURBO_ROOT$/packages/plugin-seo/src/admin/**",
         "$TURBO_ROOT$/packages/plugin-ai/src/admin/**",
-        "$TURBO_ROOT$/packages/plugin-mcp/src/admin/**"
+        "$TURBO_ROOT$/packages/plugin-mcp/src/admin/**",
+        // Writes the licences of what this build bundles.
+        "$TURBO_ROOT$/scripts/third-party-notices.mjs"
       ],
       // ANALYZE only turns on the size report the build prints; the files it
       // writes are the same either way, so it reaches the build without
@@ -50,7 +52,8 @@
       // the reader that composes them, none of which this package depends on.
       "inputs": [
         "$TURBO_EXTENDS$",
-        "$TURBO_ROOT$/packages/builder/src/styles/**"
+        "$TURBO_ROOT$/packages/builder/src/styles/**",
+        "$TURBO_ROOT$/scripts/third-party-notices.mjs"
       ]
     },
     "test:coverage": {
