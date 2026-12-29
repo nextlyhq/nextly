@@ -558,6 +558,9 @@ function EditorBody<TFieldValues extends FieldValues>({
     otherUnsavedWork: regionEditing.dirty,
     // A tab's text still being typed, made before the document is stored.
     ...(settingsPlace === null ? {} : { flushHeld: settingsPlace.flushHeld }),
+    // The components the page places, for the publish question's reading of
+    // the shared styles it draws with.
+    components: () => mount.componentLibrary.definitions,
   });
 
   const page = usePageFacts(control);
