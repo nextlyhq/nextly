@@ -63,29 +63,28 @@ export function wordsOf(node: unknown): string {
   const stack: unknown[] = [node];
   while (stack.length > 0) {
     const item = stack.pop();
-    if (!isPlainRecord(item)) {
-      if (Array.isArray(item)) pushAll(stack, item as unknown[]);
-      else words.push(textOf(item) ?? "");
-      continue;
-    }
-    const type = typeOf(item);
-    const apart = !RUNNING_TEXT.has(type);
-    const fields = apart ? WORD_FIELDS : (["text"] as const);
-    if (apart) words.push(" ");
-    words.push(
-      fields
-        .map(field => textOf(item[field]) ?? "")
-        .filter(Boolean)
-        .join(" ")
-    );
-    if (apart) stack.push(" ");
-    for (const field of [...WORD_LISTS].reverse()) {
-      const list = item[field];
-      if (Array.isArray(list)) pushAll(stack, list as unknown[]);
-      else if (list !== undefined && list !== null) stack.push(list);
-    }
+    if (isPlainRecord(item)) takeWords(item, words, stack);
+    else if (Array.isArray(item)) pushAll(stack, item as unknown[]);
+    else words.push(textOf(item) ?? "");
   }
   return words.join("").replace(/\s+/g, " ").trim();
+}
+
+/** Takes the words of one node, and puts what it holds on the stack. */
+function takeWords(node: StoredNode, words: string[], stack: unknown[]): void {
+  const runsOn = RUNNING_TEXT.has(typeOf(node));
+  const fields = runsOn ? (["text"] as const) : WORD_FIELDS;
+  const own = fields
+    .map(field => textOf(node[field]) ?? "")
+    .filter(Boolean)
+    .join(" ");
+  // A node that does not run on is set apart from the words on both sides.
+  words.push(runsOn ? own : ` ${own}`);
+  if (!runsOn) stack.push(" ");
+  pushAll(
+    stack,
+    WORD_LISTS.map(field => node[field])
+  );
 }
 
 /** Puts `items` on the stack so that the first of them is taken next. */
@@ -149,20 +148,29 @@ function isSyntax(text: string, at: number, inLabel: boolean): boolean {
       return after === "" || /[A-Za-z/!?]/.test(after);
     case "&":
       return startsReference(text, at);
-    // GitHub's readers link a bare address, except inside a link.
+    default:
+      // GitHub's readers link a bare address, except inside a link.
+      return !inLabel && isInBareAddress(text, at);
+  }
+}
+
+/**
+ * Whether a character makes the text around it a bare address: the `@` of an
+ * email, the `:` of a web address, or the first dot of one from `www`.
+ */
+function isInBareAddress(text: string, at: number): boolean {
+  switch (text[at]) {
     case "@":
-      return !inLabel && /[\w.+-]/.test(before) && /[\w-]/.test(after);
+      return (
+        /[\w.+-]/.test(text[at - 1] ?? "") && /[\w-]/.test(text[at + 1] ?? "")
+      );
     case ":":
       return (
-        !inLabel &&
         text.startsWith("//", at + 1) &&
         /(?:https?|ftp)$/i.test(text.slice(Math.max(0, at - 5), at))
       );
     case ".":
-      return (
-        !inLabel &&
-        /(?:^|[^A-Za-z\d])www$/i.test(text.slice(Math.max(0, at - 4), at))
-      );
+      return /(?:^|[^A-Za-z\d])www$/i.test(text.slice(Math.max(0, at - 4), at));
     default:
       return false;
   }
