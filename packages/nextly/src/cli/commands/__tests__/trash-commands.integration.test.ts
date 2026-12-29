@@ -108,6 +108,7 @@ vi.mock("../media-reindex-definitions", async importOriginal => {
 });
 
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
+import type { FieldConfig } from "../../../collections/fields/types";
 import {
   defineCollection,
   defineConfig,
@@ -195,7 +196,7 @@ const POST_FIELDS = [
  * The project's code: the posts with `posts`, and each field group named in
  * `extra` with one more field than the site's.
  */
-function projectWith(posts: typeof POST_FIELDS, extra: readonly string[] = []) {
+function projectWith(posts: FieldConfig[], extra: readonly string[] = []) {
   const more = (slug: string) =>
     extra.includes(slug) ? [text({ name: "laptop_only" })] : [];
   return defineConfig({
