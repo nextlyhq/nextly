@@ -102,7 +102,10 @@ import {
 import type { PluginEntitySources } from "./plugin/plugin-collection-sources";
 import { anySlugs, droppedEntities } from "./registry-history";
 import { readRegistrySource, type RegistrySource } from "./registry-source";
-import { writeRegistryFromSource } from "./registry-writer";
+import {
+  writeRegistryFromSource,
+  type RowBehindSource,
+} from "./registry-writer";
 import {
   capturesWait,
   recordRetiredDocumentEvents,
@@ -209,6 +212,12 @@ export interface ReconcileMetadataResult {
   rowsNotWritten: string[];
   /** Rows of entities an applied migration dropped, removed this run, as `<kind> <slug>`. */
   rowsRemoved: string[];
+  /**
+   * Rows written though no migration newer than the stored schema version changed their entity:
+   * something else had changed or deleted them, and this run set them back to the newest applied
+   * migration. Each as it differed before. Absent where the rows weren't written from it.
+   */
+  rowsSetBack?: RowBehindSource[];
   /**
    * What dropped entities left in the tables every entity shares, removed this
    * run once their rows were gone: one line each, naming the entity and what
@@ -1050,7 +1059,11 @@ async function registerRows(
   const writeFrom = async (
     source: Extract<RegistrySource, { kind: "snapshot" }>,
     rewrites?: (kind: SettingsEntityKind, slug: string) => boolean
-  ): Promise<{ rows: RegisteredRows; complete: boolean }> => {
+  ): Promise<{
+    rows: RegisteredRows;
+    complete: boolean;
+    brought: RowBehindSource[];
+  }> => {
     const written = await (deps.writeRegistryFn ?? writeRegistryFromSource)(
       source,
       {
@@ -1071,6 +1084,7 @@ async function registerRows(
         rowsRemoved: written.removed,
       },
       complete: written.failed.length === 0,
+      brought: written.brought,
     };
   };
   // A first run with no migration carrying the metadata takes its rows from
@@ -1151,7 +1165,23 @@ async function registerRows(
     }
     return insertMissing();
   }
-  return writeFrom(source);
+  const { rows, complete, brought } = await writeFrom(source);
+  if (brought.length === 0) return { rows, complete };
+  // The version the registry stores is still the one from before this write, which it is
+  // committed with, so what the migrations since it changed is theirs to write, and anything
+  // else had been changed by something other than a migration.
+  const owed = await outstandingEntityChanges({
+    migrationsDir,
+    isApplied,
+    writtenThrough: await writtenThrough(),
+  });
+  return {
+    rows: {
+      ...rows,
+      rowsSetBack: brought.filter(({ kind, slug }) => !owed[kind].has(slug)),
+    },
+    complete,
+  };
 }
 
 /** What step 1 wrote, as the pass reports it. */
@@ -1162,6 +1192,7 @@ type RegisteredRows = Pick<
   | "fieldGroupsRegistered"
   | "rowsNotWritten"
   | "rowsRemoved"
+  | "rowsSetBack"
 >;
 
 /**

@@ -64,7 +64,6 @@ function oneReleaseBehind(raw: unknown): Promise<unknown> {
     return Promise.resolve(undefined);
   }
   args.log("Moving every Nextly package to 1.1.0:");
-  args.log("Every Nextly package is at 1.1.0.");
   return Promise.resolve(MOVED);
 }
 
@@ -128,8 +127,36 @@ describe("nextly upgrade", () => {
       { version: undefined, dryRun: false },
     ]);
     expect(run.stderr).toContain("Starting the upgrade...");
-    expect(run.stdout).toContain("Moving every Nextly package to 1.1.0:");
-    expect(run.stdout).toContain("Every Nextly package is at 1.1.0.");
+    // Standard output is no terminal here: the moves are said beside it, the result stands on it.
+    expect(run.stderr).toContain("Moving every Nextly package to 1.1.0:");
+    expect(run.stdout.split("\n")).toEqual([
+      "Every Nextly package is at 1.1.0.",
+      "Release notes: https://github.com/nextlyhq/nextly/releases/tag/v1.1.0",
+      expect.stringMatching(/^Next: run `nextly migrate:create`/),
+      "",
+    ]);
+  });
+
+  it("says why where there was nothing to move: exit 0", async () => {
+    work.answer = raw => {
+      const args = raw as UpgradePackagesArgs;
+      if (args.dryRun) args.report({ changes: [] });
+      return Promise.resolve(
+        args.dryRun
+          ? undefined
+          : {
+              moved: false,
+              version: "1.1.0",
+              packages: [],
+              notes: ["Every Nextly package is at 1.1.0 already."],
+              releaseNotes: null,
+            }
+      );
+    };
+    const run = await runProgram(["upgrade"]);
+
+    expect(run.code, run.stderr).toBe(0);
+    expect(run.stdout).toBe("Every Nextly package is at 1.1.0 already.\n");
   });
 
   it("hands over the release typed after it", async () => {
