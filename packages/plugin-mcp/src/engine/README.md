@@ -71,7 +71,8 @@ A row can also say what its tool takes away from the operation: inputs it
 doesn't offer (`leftOut`), inputs it sets itself on every call (`fixed`), and
 the property of a list's result that states its page a second time
 (`pageStatedIn`). A call sending such an input is refused, and a row naming one
-the operation doesn't have stops the door.
+the operation doesn't have stops the door. `holdsWrittenText` says that a tool's
+answers hold text people wrote though its operation isn't one on content.
 
 Curating is opt-in: an operation marked for agents with no row naming it
 gets no tool, and the door still starts. `__tests__/core-operations.test.ts`

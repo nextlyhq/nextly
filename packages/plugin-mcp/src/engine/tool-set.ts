@@ -595,6 +595,13 @@ async function answerData(
   };
 }
 
+/** Whether `tool`'s answers hold text people wrote: a site's content, or what its row says. */
+function holdsWrittenText(tool: ServedTool): boolean {
+  return (
+    tool.operation.content !== undefined || tool.row.holdsWrittenText === true
+  );
+}
+
 /** What the Markdown answer needs besides the data. */
 function answerContext(
   tool: ServedTool,
@@ -616,9 +623,7 @@ function answerContext(
     paged: tool.paged,
     ...(adminOrigin === undefined ? {} : { adminOrigin }),
     ...(renamed ? { renamed } : {}),
-    ...(tool.operation.content === undefined
-      ? {}
-      : { lead: [VALUES_ARE_DATA_LINE] }),
+    ...(holdsWrittenText(tool) ? { lead: [VALUES_ARE_DATA_LINE] } : {}),
   };
 }
 

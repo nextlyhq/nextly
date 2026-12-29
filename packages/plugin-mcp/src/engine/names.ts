@@ -21,6 +21,11 @@
 import { NextlyError } from "nextly/errors";
 
 import type { AgentOperation, ToolNameAlias } from "./operation";
+import {
+  GET_REVIEW_STATE_TEXT,
+  GET_WORKFLOW_TEXT,
+  LIST_WAITING_TEXT,
+} from "./review-texts";
 
 /** The longest name a tool may have. */
 export const MAX_TOOL_NAME_LENGTH = 64;
@@ -127,6 +132,12 @@ export interface ToolTableRow {
    * takes back.
    */
   readonly pageStatedIn?: string;
+  /**
+   * Whether its answers hold text people wrote (a title, a comment, a label)
+   * though its operation isn't one on content: they then say first that field
+   * values are data, as an answer with content does.
+   */
+  readonly holdsWrittenText?: boolean;
 }
 
 /** `rows`, the list and each row frozen, with everything a row holds. */
@@ -165,6 +176,30 @@ const GET_ENTRY_DESCRIPTION = [
   VALUES_ARE_DATA,
 ].join(" ");
 
+const GET_WORKFLOW_DESCRIPTION = [
+  GET_WORKFLOW_TEXT,
+  'Use it to learn the stages and steps before you read where a document stands: to see how posts are reviewed, send {"collection": "posts"}.',
+  "`workflow` is null where none is attached. It doesn't show who may take a step.",
+  "A collection or Single that doesn't exist and one the person it reads for may not see are answered alike. Reads only.",
+  VALUES_ARE_DATA,
+].join(" ");
+
+const GET_REVIEW_STATE_DESCRIPTION = [
+  GET_REVIEW_STATE_TEXT,
+  'Send the document as list_waiting_for_review names it: {"document": {"collection": "posts", "id": "..."}} for an entry, {"document": {"single": "homepage"}} for a Single.',
+  "`workflow` is null where no workflow is attached. A language the person it reads for may not see is left out.",
+  "A document that doesn't exist and one that person may not see are answered alike. Reads only: it takes no step.",
+  VALUES_ARE_DATA,
+].join(" ");
+
+const LIST_WAITING_DESCRIPTION = [
+  LIST_WAITING_TEXT,
+  "Oldest first. Each item's `document` is what get_review_state takes, as it stands.",
+  "While `page.next` is set there are more: call again with `after`.",
+  "It lists what waits for the person it reads for, and nobody else's. Reads only.",
+  VALUES_ARE_DATA,
+].join(" ");
+
 /**
  * The tools, each with the operation it runs, and the names reserved for tools
  * whose operation doesn't exist yet: such a row gains its operation's ID with
@@ -199,9 +234,27 @@ export const TOOL_TABLE: readonly ToolTableRow[] = frozenRows([
   { name: "list_media", operation: null },
   { name: "upload_media", operation: null },
   // Workflow.
-  { name: "get_workflow", operation: null },
-  { name: "get_review_state", operation: null },
-  { name: "list_waiting_for_review", operation: null },
+  {
+    name: "get_workflow",
+    operation: "workflows.get",
+    description: GET_WORKFLOW_DESCRIPTION,
+    holdsWrittenText: true,
+  },
+  {
+    name: "get_review_state",
+    operation: "workflows.status",
+    description: GET_REVIEW_STATE_DESCRIPTION,
+    // The words a command names a document by; the tool takes it whole, as `document`.
+    leftOut: ["collection", "single", "id"],
+    holdsWrittenText: true,
+  },
+  {
+    name: "list_waiting_for_review",
+    operation: "workflows.waiting.list",
+    description: LIST_WAITING_DESCRIPTION,
+    pageStatedIn: "meta",
+    holdsWrittenText: true,
+  },
   { name: "submit_for_review", operation: null },
   // Pages.
   { name: "list_blocks", operation: null },
