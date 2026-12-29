@@ -557,3 +557,129 @@ describe("revoking all", () => {
     ).toBeDisabled();
   });
 });
+
+describe("when the list can't be read again", () => {
+  const down = () => refusal(503, "down");
+  const retry = async (words: string) => {
+    const failed = await screen.findByText(words);
+    fireEvent.click(
+      within(failed.parentElement as HTMLElement).getByRole("button", {
+        name: CONNECTED_WORDS.retry,
+      })
+    );
+  };
+  /** Revokes the API key of a page that has more, after which nothing can be read. */
+  async function revokeTheKey(): Promise<void> {
+    sources.mockResolvedValue({ everybody: true, sources: [KEYS] });
+    const other = { ...KEY, id: "other", name: "Stock sync" };
+    list.mockResolvedValue(pageOf([KEY, other], { page: 1, hasNext: true }));
+    end.mockImplementation(async () => {
+      list.mockRejectedValue(down());
+      return "Revoked.";
+    });
+    show();
+    fireEvent.click(await button("Revoke Menu sync"));
+    await confirm(CONNECTED_WORDS.revoke);
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalled());
+  }
+
+  it("doesn't show the one just revoked, and asks for all it shows, not for the next page", async () => {
+    await revokeTheKey();
+    await screen.findByText(CONNECTED_WORDS.failed);
+    expect(screen.queryByText("Menu sync")).toBeNull();
+    expect(screen.getByText("Stock sync")).toBeVisible();
+
+    list.mockClear();
+    list.mockResolvedValue(all([{ ...KEY, id: "new", name: "Read anew" }]));
+    await retry(CONNECTED_WORDS.failed);
+    expect(await screen.findByText("Read anew")).toBeVisible();
+    expect(screen.queryByText("Stock sync")).toBeNull();
+    expect(list.mock.calls.map(call => call[1])).toEqual([1]);
+  });
+
+  it("asks for the next page again where that is what failed", async () => {
+    sources.mockResolvedValue({ everybody: true, sources: [KEYS] });
+    list.mockImplementation(async (_source: string, page: number) => {
+      if (page === 2) throw down();
+      return pageOf([KEY], { page: 1, hasNext: true });
+    });
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.more));
+    await screen.findByText(CONNECTED_WORDS.failed);
+    list.mockClear();
+    list.mockResolvedValue(
+      pageOf([{ ...KEY, id: "second", name: "Stock sync" }], {
+        page: 2,
+        hasNext: false,
+      })
+    );
+    await retry(CONNECTED_WORDS.failed);
+    expect(await screen.findByText("Stock sync")).toBeVisible();
+    expect(screen.getByText("Menu sync")).toBeVisible();
+    expect(list.mock.calls.map(call => call[1])).toEqual([2]);
+  });
+
+  it("takes an agent just revoked from under its sign-in, which stands", async () => {
+    end.mockImplementation(async () => {
+      list.mockRejectedValue(down());
+      return "Revoked.";
+    });
+    show();
+    fireEvent.click(await button("Revoke Claude Code"));
+    await confirm(CONNECTED_WORDS.revoke);
+    await waitFor(() => expect(screen.queryByText("Claude Code")).toBeNull());
+    expect(screen.getByText("Sara's MacBook")).toBeVisible();
+  });
+
+  it("keeps the list that is there when its parts can't be read again", async () => {
+    end.mockImplementation(async () => {
+      sources.mockRejectedValue(down());
+      return "Revoked.";
+    });
+    show();
+    fireEvent.click(await button("Revoke Claude Code"));
+    await confirm(CONNECTED_WORDS.revoke);
+    expect(await screen.findByText(CONNECTED_WORDS.allFailed)).toBeVisible();
+    expect(screen.getByText("Sara's MacBook")).toBeVisible();
+    sources.mockResolvedValue({ everybody: true, sources: [SIGN_INS, KEYS] });
+    await retry(CONNECTED_WORDS.allFailed);
+    await waitFor(() =>
+      expect(screen.queryByText(CONNECTED_WORDS.allFailed)).toBeNull()
+    );
+  });
+
+  it("shows nothing it read before everything was revoked", async () => {
+    endAll.mockImplementation(async () => {
+      list.mockRejectedValue(down());
+      return "Revoked: 4.";
+    });
+    show();
+    await screen.findByText("Menu sync");
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    await confirm(CONNECTED_WORDS.revokeAll);
+    await waitFor(() =>
+      expect(screen.getAllByText(CONNECTED_WORDS.failed)).toHaveLength(2)
+    );
+    expect(screen.queryByText("Menu sync")).toBeNull();
+    expect(screen.queryByText("Sara's MacBook")).toBeNull();
+  });
+
+  it("shows no old number when counting again fails, and confirms none", async () => {
+    endAll.mockImplementation(async () => {
+      ending.mockRejectedValue(refusal(503, "It can't be counted now."));
+      throw refusal(409, "What is connected has changed.");
+    });
+    show();
+    fireEvent.click(await button(CONNECTED_WORDS.revokeAll));
+    const asked = await screen.findByRole("alertdialog");
+    await waitFor(() => expect(asked).toHaveTextContent("of 3 people"));
+    await confirm(CONNECTED_WORDS.revokeAll);
+    expect(
+      await within(asked).findByText(/It can't be counted now\./)
+    ).toBeVisible();
+    expect(asked).not.toHaveTextContent("of 3 people");
+    expect(
+      within(asked).getByRole("button", { name: CONNECTED_WORDS.revokeAll })
+    ).toBeDisabled();
+  });
+});

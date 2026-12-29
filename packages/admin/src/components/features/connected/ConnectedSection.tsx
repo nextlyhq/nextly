@@ -149,10 +149,13 @@ export function ConnectedSection({
           words={CONNECTED_WORDS.allFailed}
           onRetry={() => void parts.refetch()}
         />
-      ) : parts.data === undefined ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {CONNECTED_WORDS.loading}
-        </p>
+      ) : null}
+      {parts.data === undefined ? (
+        parts.isError ? null : (
+          <p role="status" className="text-sm text-muted-foreground">
+            {CONNECTED_WORDS.loading}
+          </p>
+        )
       ) : (
         <div className="overflow-hidden rounded-lg border border-border bg-card">
           {partsOf(parts.data.sources).map((part, at) => (
@@ -319,7 +322,13 @@ function SourceRows({
         <div className="border-t border-border px-4 py-3">
           <Failed
             words={CONNECTED_WORDS.failed}
-            onRetry={() => void rows.fetchNextPage()}
+            // What failed is what is asked again: the next page, or all that
+            // is shown, which may hold what stands no more.
+            onRetry={() =>
+              void (rows.isFetchNextPageError
+                ? rows.fetchNextPage()
+                : rows.refetch())
+            }
           />
         </div>
       ) : rows.hasNextPage ? (

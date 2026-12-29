@@ -13,6 +13,7 @@ import {
   useQuery,
   useQueryClient,
   type InfiniteData,
+  type QueryClient,
   type UseInfiniteQueryResult,
   type UseMutationResult,
   type UseQueryResult,
@@ -31,9 +32,12 @@ import {
   type ConnectionSources,
 } from "@admin/services/connectedApi";
 
+type Pages = InfiniteData<ListResponse<Connection>>;
+
 const connectedKeys = {
   all: () => ["connected"] as const,
   sources: () => ["connected", "sources"] as const,
+  lists: () => ["connected", "list"] as const,
   list: (source: string) => ["connected", "list", source] as const,
   ending: () => ["connected", "ending"] as const,
 };
@@ -55,7 +59,7 @@ export function useConnectionSources(): UseQueryResult<
 /** One part's connections, a page at a time. */
 export function useConnections(
   source: string
-): UseInfiniteQueryResult<InfiniteData<ListResponse<Connection>>, Error> {
+): UseInfiniteQueryResult<Pages, Error> {
   return useInfiniteQuery({
     queryKey: connectedKeys.list(source),
     queryFn: ({ pageParam }) => getConnections(source, pageParam),
@@ -80,17 +84,41 @@ export function useConnectionsEnding(): UseQueryResult<
 
 /**
  * An end, after which the list is read again whether it was made or refused:
- * what the page shows may be what was wrong.
+ * what the page shows may be what was wrong. One that was made is first taken
+ * out of what the page holds (`forget`), so it is not shown as standing where
+ * the list can't be read again.
  */
 function useEnd<Ask>(
-  mutationFn: (ask: Ask) => Promise<string>
+  mutationFn: (ask: Ask) => Promise<string>,
+  forget: (queryClient: QueryClient, ask: Ask) => void
 ): UseMutationResult<string, Error, Ask> {
   const queryClient = useQueryClient();
   return useMutation<string, Error, Ask>({
     mutationFn,
+    onSuccess: (_message, ask) => forget(queryClient, ask),
     onSettled: () =>
       queryClient.invalidateQueries({ queryKey: connectedKeys.all() }),
   });
+}
+
+/** `pages` without the connection `id`, whether it stands alone or under another. */
+function without(pages: Pages, id: string): Pages {
+  const alone = pages.pages.some(page =>
+    page.items.some(item => item.id === id)
+  );
+  return {
+    ...pages,
+    pages: pages.pages.map(({ items, meta }) => ({
+      items: items
+        .filter(item => item.id !== id)
+        .map(item =>
+          item.through === undefined
+            ? item
+            : { ...item, through: item.through.filter(each => each.id !== id) }
+        ),
+      meta: alone ? { ...meta, total: meta.total - 1 } : meta,
+    })),
+  };
 }
 
 /** End one connection. Answers the sentence the server says it in. */
@@ -98,11 +126,24 @@ export const useEndConnection = (): UseMutationResult<
   string,
   Error,
   Pick<Connection, "source" | "id">
-> => useEnd(endConnection);
+> =>
+  useEnd(endConnection, (queryClient, { source, id }) =>
+    queryClient.setQueryData<Pages>(connectedKeys.list(source), pages =>
+      pages === undefined ? undefined : without(pages, id)
+    )
+  );
 
-/** End all of what was counted. */
+/**
+ * End all of what was counted. What of it stands after that is the server's
+ * to say, so nothing read before it is shown.
+ */
 export const useEndAllConnections = (): UseMutationResult<
   string,
   Error,
   Pick<ConnectionsEnding, "of" | "version">
-> => useEnd(endAllConnections);
+> =>
+  useEnd(
+    endAllConnections,
+    queryClient =>
+      void queryClient.resetQueries({ queryKey: connectedKeys.lists() })
+  );

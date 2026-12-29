@@ -158,8 +158,9 @@ export function RevokeAllDialog({
 }): JSX.Element {
   const ending = useConnectionsEnding();
   const end = useEndAllConnections();
-  // Counted for this question: an answer kept from the one before is not it.
-  const counted = ending.isFetching ? undefined : ending.data;
+  // Counted for this question: an answer kept from the one before is not it,
+  // nor is one kept because counting again failed.
+  const counted = ending.isFetching || ending.isError ? undefined : ending.data;
   const lines = counted === undefined ? [] : endingLines(sources, counted);
   const some = counted !== undefined && counted.ends.length > 0;
   return (
@@ -170,7 +171,8 @@ export function RevokeAllDialog({
       confirm={
         everybody ? CONNECTED_WORDS.revokeAll : CONNECTED_WORDS.revokeAllMine
       }
-      error={end.error ?? ending.error}
+      // With no new numbers, why there are none is what there is to say.
+      error={ending.error ?? end.error}
       busy={end.isPending}
       ready={some}
       onConfirm={() => {
