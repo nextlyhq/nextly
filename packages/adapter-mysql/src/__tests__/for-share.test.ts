@@ -237,56 +237,80 @@ describe.each([
   });
 });
 
+/**
+ * An adapter that is connecting to a server of this `version`, and the Drizzle handle it gave as the
+ * version was read, with a read begun on it there and then.
+ */
+function connecting(version: string) {
+  server.version = version;
+  const adapter = createMySqlAdapter({ url: "mysql://localhost:3306/test" });
+  const early: { handle?: MySql2Database; read?: Promise<unknown> } = {};
+  server.beforeVersion = () => {
+    server.beforeVersion = undefined;
+    early.handle = adapter.getDrizzle<MySql2Database>();
+    early.read = early.handle.select().from(posts).execute();
+  };
+  return { adapter, early };
+}
+
+const readShared = (handle: MySql2Database) =>
+  handle.select().from(posts).for("share");
+
+describe.each([
+  ["MySQL 8", "8.0.40"],
+  ["Aurora MySQL", "8.0.mysql_aurora.3.08.0"],
+  ["Vitess", "8.0.32-PlanetScale-Vitess-v18.0.0"],
+])(
+  "a Drizzle handle taken while the adapter connects to %s",
+  (_server, version) => {
+    it("is given at once, works from then on, and is the one handed out afterwards", async () => {
+      const { adapter, early } = connecting(version);
+      await adapter.connect();
+      await expect(early.read).resolves.toEqual([]);
+      server.sent.length = 0;
+      await readShared(early.handle!);
+      expect(lockSent()).toBe("FOR SHARE");
+      expect(adapter.getDrizzle<MySql2Database>()).toBe(early.handle);
+    });
+  }
+);
+
+describe.each([
+  ["MariaDB", "11.4.13-MariaDB-ubu2404", "LOCK IN SHARE MODE"],
+  ["TiDB", "8.0.11-TiDB-v8.5.1", "FOR UPDATE"],
+])(
+  "a Drizzle handle taken while the adapter connects to %s",
+  (_server, version, clause) => {
+    it("is not handed out again, and the next asks in the server's words", async () => {
+      const { adapter, early } = connecting(version);
+      await adapter.connect();
+      await expect(early.read).resolves.toEqual([]);
+      server.sent.length = 0;
+      const next = adapter.getDrizzle<MySql2Database>();
+      expect(next).not.toBe(early.handle);
+      await readShared(next);
+      expect(lockSent()).toBe(clause);
+    });
+  }
+);
+
 describe.each([
   ["MySQL 8", "8.0.40", "FOR SHARE"],
   ["MariaDB", "11.4.13-MariaDB-ubu2404", "LOCK IN SHARE MODE"],
-])("an adapter used while it connects to %s", (_server, version, clause) => {
-  /** An adapter, and what asking it for a Drizzle handle as the version is read answered. */
-  function connecting(as: string) {
-    server.version = as;
-    const adapter = createMySqlAdapter({ url: "mysql://localhost:3306/test" });
-    const early: { handle?: MySql2Database; error?: unknown } = {};
-    server.beforeVersion = () => {
-      server.beforeVersion = undefined;
-      try {
-        early.handle = adapter.getDrizzle<MySql2Database>();
-      } catch (error) {
-        early.error = error;
-      }
-    };
-    return { adapter, early };
-  }
-
-  it("gives no handle that would ask for a lock in other words than the server's", async () => {
-    const { adapter, early } = connecting(version);
-    await adapter.connect();
-    expect(early.handle).toBeUndefined();
-    expect(early.error).toMatchObject({ kind: "connection" });
-    server.sent.length = 0;
-    await adapter
-      .getDrizzle<MySql2Database>()
-      .select()
-      .from(posts)
-      .for("share");
-    expect(lockSent()).toBe(clause);
-  });
-
-  it("gives a handle on its new pool once a connect that failed is made again", async () => {
-    const { adapter } = connecting("no version at all");
+])("a connect to %s that does not come through", (_server, version, clause) => {
+  it("leaves no handle on its closed pool to the connect made after it", async () => {
+    const { adapter, early } = connecting("no version at all");
     await expect(adapter.connect()).rejects.toThrow();
+    expect(early.handle).toBeDefined();
     expect(server.ended).toBe(1);
-    expect(adapter.isConnected()).toBe(false);
     server.version = version;
     await adapter.connect();
-    await adapter
-      .getDrizzle<MySql2Database>()
-      .select()
-      .from(posts)
-      .for("share");
+    server.sent.length = 0;
+    await readShared(adapter.getDrizzle<MySql2Database>());
     expect(lockSent()).toBe(clause);
   });
 
-  it("closes the pool it was opening where it is disconnected meanwhile", async () => {
+  it("has its pool closed by a disconnect made meanwhile", async () => {
     server.version = version;
     const adapter = createMySqlAdapter({ url: "mysql://localhost:3306/test" });
     let closed: Promise<void> | undefined;
