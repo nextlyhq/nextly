@@ -219,6 +219,26 @@ describe("the rules' sets, from the operation list", () => {
     expect(sets.reads).not.toContain("forms entries");
   });
 
+  it("allows no read whose words start the older name of one that shows what the site holds", async () => {
+    const { sets } = await setsOf([
+      quietRead({ id: "forms.list", command: ["forms", "list"] }),
+      readOperation({
+        id: "entries.list",
+        command: ["entries", "list"],
+        aliases: [
+          {
+            command: ["forms", "list", "entries"],
+            addedIn: "0.1.0",
+            removableFrom: "0.2.0",
+          },
+        ],
+      }),
+      quietRead({ id: "forms.fields", command: ["forms", "fields"] }),
+    ]);
+    expect(sets.reads).not.toContain("forms list");
+    expect(sets.reads).toContain("forms fields");
+  });
+
   it("asks before every command that changes a live site, in both spellings, and leaves out changes on this machine", async () => {
     const { sets } = await setsOf();
     expect(sets.siteChanges).toEqual(

@@ -10,9 +10,10 @@
  *
  * Each file is written whole to a new file beside it, then put in its place in one step, so a run
  * stopped part way never leaves a file cut short: an existing file is replaced by the rename, with
- * its permission bits kept (a file kept private, holding a server's secrets, stays private), and a
- * new one is linked into place only while nothing is there yet; a file made there meanwhile is
- * left alone, as one changed since the plan read it is.
+ * its permission bits kept (a file kept private, holding a server's secrets, stays private, and
+ * what it held is only its owner's to read while it is written), and a new one is linked into
+ * place only while nothing is there yet; a file made there meanwhile is left alone, as one changed
+ * since the plan read it is.
  *
  * Nextly's record is written last, for every file the run wrote or found already as planned. Where
  * the system refuses a write part way, the record is still written for the files written before
@@ -24,10 +25,12 @@
 import { randomBytes } from "node:crypto";
 import {
   chmodSync,
+  closeSync,
   existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -113,12 +116,24 @@ const MADE_MEANWHILE =
 /**
  * Puts `text` at `path` in one step: written whole to a new file beside it, then renamed over an
  * existing file, with that file's permission bits, or linked into place where there was none.
- * Answers false where a file was made at `path` meanwhile, which is then left as it is.
+ * Answers false where a file was made at `path` meanwhile, which is then left as it is. A write
+ * that fails, on a disk that fills up part way through the text too, leaves nothing beside `path`.
+ *
+ * A replacement carries the file's own text, a server's token perhaps, so the new file is its
+ * owner's alone from the moment it exists, and takes the replaced file's bits once it is whole. A
+ * file made where there was none holds only Nextly's entries and takes the process's default bits.
+ * Windows keeps no such bits: there both files take the access their folder gives.
  */
 function writeWhole(path: string, text: string, created: boolean): boolean {
   const temporary = `${path}.${randomBytes(6).toString("hex")}.nextly-tmp`;
-  writeFileSync(temporary, text, { flag: "wx" });
+  // Made before the clean-up below covers it, so only a file this run made is ever removed.
+  const opened = openSync(temporary, "wx", created ? 0o666 : 0o600);
   try {
+    try {
+      writeFileSync(opened, text);
+    } finally {
+      closeSync(opened);
+    }
     if (created) return placeNew(temporary, path);
     // Set after the write: the mode a write is given passes through the process's umask.
     chmodSync(temporary, statSync(path).mode & 0o7777);

@@ -2,7 +2,9 @@
  * Carrying out a setup's plan on disk: how each file is put in place, and what Nextly's record
  * says when a write doesn't go as planned.
  *
- * - an existing file is replaced with its permission bits kept: a file kept private stays private;
+ * - an existing file is replaced with its permission bits kept: a file kept private stays private,
+ *   and what it held is never in a file others may read, not even while it is being written;
+ * - a write that fails part way, as on a full disk, leaves the file as it was and nothing beside it;
  * - a file made where the plan found none, between the plan and the write, is left alone and the
  *   run says so, rather than failing;
  * - where the system refuses a write part way, the record still names the files written before it,
@@ -10,13 +12,14 @@
  *   up to date rather than skipping them as not Nextly's.
  *
  * What separates a correct writer from a plausible broken one: a replacement that takes the
- * process's default mode, a file made meanwhile that ends the run as a failure (or is overwritten),
+ * process's default mode, at the end or until the end, a clean-up that starts after the write, a file made meanwhile that ends the run as a failure (or is overwritten),
  * and a refusal that leaves the files already written off the record, which a run again then finds
  * unchanged and never records.
  */
 import {
   chmodSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -36,10 +39,22 @@ const disk = vi.hoisted(() => ({
   madeBeforeLink: undefined as string | undefined,
   /** A part of a path whose writes the system refuses, as a folder without write access does. */
   refusedUnder: undefined as string | undefined,
+  /** Whether the disk fills up half way through what Nextly writes to a file it opened. */
+  fillsUp: false,
+  /** The permission bits of each file Nextly wrote to while it held the text. */
+  bitsWhileWritten: [] as number[],
 }));
 
 vi.mock("node:fs", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs")>();
+  const refuseUnder = (path: unknown) => {
+    if (
+      disk.refusedUnder !== undefined &&
+      String(path).includes(disk.refusedUnder)
+    ) {
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+    }
+  };
   return {
     ...fs,
     linkSync: (existing: string, target: string) => {
@@ -48,18 +63,32 @@ vi.mock("node:fs", async importOriginal => {
       }
       fs.linkSync(existing, target);
     },
+    openSync: (...args: Parameters<typeof fs.openSync>) => {
+      refuseUnder(args[0]);
+      return fs.openSync(...args);
+    },
     writeFileSync: (...args: Parameters<typeof fs.writeFileSync>) => {
-      const [path] = args;
-      if (
-        disk.refusedUnder !== undefined &&
-        typeof path === "string" &&
-        path.includes(disk.refusedUnder)
-      ) {
-        throw Object.assign(new Error("permission denied"), {
-          code: "EACCES",
+      const [file, text] = args;
+      if (typeof file !== "number") refuseUnder(file);
+      // The file Nextly writes beside the one it replaces, by its name or as it opened it; the
+      // test's own writes go to a file by its own name.
+      const beside =
+        typeof file === "number" || String(file).endsWith(".nextly-tmp");
+      if (!beside) return fs.writeFileSync(...args);
+      const whole = String(text);
+      fs.writeFileSync(
+        file,
+        disk.fillsUp ? whole.slice(0, whole.length / 2) : whole,
+        args[2]
+      );
+      const { mode } =
+        typeof file === "number" ? fs.fstatSync(file) : fs.statSync(file);
+      disk.bitsWhileWritten.push(mode & 0o777);
+      if (disk.fillsUp) {
+        throw Object.assign(new Error("no space left on device"), {
+          code: "ENOSPC",
         });
       }
-      fs.writeFileSync(...args);
     },
   };
 });
@@ -71,6 +100,8 @@ beforeEach(() => {
   project = mkdtempSync(join(tmpdir(), "nextly-agents-apply-"));
   disk.madeBeforeLink = undefined;
   disk.refusedUnder = undefined;
+  disk.fillsUp = false;
+  disk.bitsWhileWritten = [];
 });
 
 afterEach(() => {
@@ -92,6 +123,11 @@ function plan(overrides: Partial<PlanInput> = {}) {
   });
 }
 
+/** A tool's file holding a server's token. */
+const WITH_A_TOKEN = JSON.stringify({
+  mcpServers: { github: { env: { TOKEN: "secret" } } },
+});
+
 const NO_INSTALL = { install: async () => ({ code: 0 }) };
 
 /** Nextly's record in the project. */
@@ -105,21 +141,39 @@ function record(): {
 }
 
 describe("carrying out a setup's plan", () => {
-  it("keeps an existing file's permission bits when it replaces it", async () => {
+  it.each([
+    ["private", 0o600],
+    ["shared", 0o644],
+  ])(
+    "keeps a %s file's permission bits when it replaces it, and writes what it held where only its owner reads",
+    async (_kind, bits) => {
+      const file = join(project, ".mcp.json");
+      writeFileSync(file, WITH_A_TOKEN);
+      chmodSync(file, bits);
+      const applied = await applySetup(
+        plan({ rules: false }),
+        project,
+        NO_INSTALL
+      );
+      expect(applied.written).toContain(".mcp.json");
+      expect(statSync(file).mode & 0o777).toBe(bits);
+      expect(readFileSync(file, "utf8")).toContain("nextly@0.0.2-alpha.105");
+      // The replaced file's text, first of the run's writes.
+      expect(disk.bitsWhileWritten[0]).toBe(0o600);
+    }
+  );
+
+  it("leaves the file as it was and nothing beside it when the disk fills up part way", async () => {
     const file = join(project, ".mcp.json");
-    writeFileSync(
-      file,
-      JSON.stringify({ mcpServers: { github: { env: { TOKEN: "secret" } } } })
-    );
+    writeFileSync(file, WITH_A_TOKEN);
     chmodSync(file, 0o600);
-    const applied = await applySetup(
-      plan({ rules: false }),
-      project,
-      NO_INSTALL
-    );
-    expect(applied.written).toContain(".mcp.json");
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(readFileSync(file, "utf8")).toContain("nextly@0.0.2-alpha.105");
+    disk.fillsUp = true;
+    await expect(
+      applySetup(plan({ rules: false }), project, NO_INSTALL)
+    ).rejects.toMatchObject({ code: "AGENTS_FILE_NOT_WRITTEN" });
+    expect(disk.bitsWhileWritten).toEqual([0o600]);
+    expect(readdirSync(project)).toEqual([".mcp.json"]);
+    expect(readFileSync(file, "utf8")).toBe(WITH_A_TOKEN);
   });
 
   it("records a server already exactly as Nextly writes it, as a change to make", async () => {

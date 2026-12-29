@@ -8,8 +8,8 @@
  *   tool runs it without asking. A read that shows content, media, people, settings or a run's
  *   result gets none: the tool asks its person first, since what it reads goes to its model's
  *   provider. A tool's rules match by prefix, so a quiet read whose words start any other command
- *   (a read `forms` beside a change `forms delete`, beside a change's older name, an alias the CLI
- *   still answers, or beside a read that shows what the site holds) is left out: its allow rule
+ *   (a read `forms` beside a change `forms delete`, beside a read that shows what the site holds,
+ *   or beside an older name of either, an alias the CLI still answers) is left out: its allow rule
  *   would allow the other command too.
  * - Changes on a live site: every command whose operation may write and runs on a saved site's
  *   door gets an ask rule, its aliases too, so the coding tool asks its person first whichever
@@ -59,6 +59,16 @@ function startsCommand(words: string, other: string): boolean {
   return other.startsWith(`${words} `);
 }
 
+/** Every name the CLI runs `operation`'s command by: its words, then each alias's. */
+function typedAs(
+  operation: Pick<ListedOperation, "command" | "aliases">
+): string[] {
+  return [
+    operation.command.join(" "),
+    ...operation.aliases.map(alias => alias.command.join(" ")),
+  ];
+}
+
 /**
  * The rule sets of `operations`, the whole assembled list; `handCommands` are the words of every
  * command still registered by hand, which a read's allow rule must not reach either.
@@ -82,18 +92,16 @@ export function ruleSetsOf(
       riskyTools.push(names[i] ?? operation.id);
     }
     if (!onCommandLine(operation)) return;
-    const words = operation.command.join(" ");
-    if (!mayWrite(operation)) {
-      (showsWhatTheSiteHolds(operation) ? siteReads : reads).push(words);
-      return;
+    if (mayWrite(operation)) {
+      writes.push(...typedAs(operation));
+      if (operation.doors.includes("site")) {
+        siteChanges.push(...typedAs(operation));
+      }
+    } else if (showsWhatTheSiteHolds(operation)) {
+      siteReads.push(...typedAs(operation));
+    } else {
+      reads.push(operation.command.join(" "));
     }
-    // Every name the CLI runs the command by: its words, then each alias's.
-    const typedAs = [
-      words,
-      ...operation.aliases.map(alias => alias.command.join(" ")),
-    ];
-    writes.push(...typedAs);
-    if (operation.doors.includes("site")) siteChanges.push(...typedAs);
   });
   // Every command a read's prefix rule could reach that a coding tool asks before: the list's
   // writers, its reads of what the site holds, and the commands registered by hand, which carry no
