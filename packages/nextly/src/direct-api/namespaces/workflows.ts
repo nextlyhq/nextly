@@ -8,8 +8,8 @@
  * through either door. A trusted call (`overrideAccess: true`) takes a step as the system, which
  * may not approve or request changes, and no read check holds it back. A checked call (the
  * default) names who it is for, as a REST request is signed in, one naming nobody is refused,
- * and is held to the same read check and step rules as that request; one made for an API key
- * names the key, by `apiKeyId`.
+ * and is held to the same read check and step rules as that request. One made for an API key is
+ * made as the key its scope names, or, beside a scope built by hand, the one `apiKeyId` names.
  *
  * @module direct-api/namespaces/workflows
  */
@@ -48,8 +48,8 @@ import {
 /** Who a call is made for, beyond the Direct API's own options. */
 export interface WorkflowCallArgs extends DirectAPIConfig, RunAsPrincipal {
   /**
-   * The API key a checked call is made for, by its id, where it is made for one. A scope
-   * authentication made for a key already says which key it is; one built by hand needs this.
+   * The API key a checked call is made for, by its id, beside a scope built by hand. A scope
+   * authentication made for a key says which key it is, and the id given with it is not read.
    */
   apiKeyId?: string;
 }
@@ -233,12 +233,13 @@ export function createWorkflowsNamespace(
         ? null
         : await operations.workflowAskerOf(
             auth,
-            // Where the request's own key decides, the asker is that key,
-            // whatever id the call gives. A scope authentication made for a
-            // key, as an instance made for that key holds, names it itself.
+            // Where the request's own key decides, the asker is that key. A
+            // scope authentication made for a key names it itself, so the
+            // call is recorded as the key it is judged by, whatever id is
+            // given beside it: the id is for a scope built by hand.
             requestsKeyIdFor(defaultConfig, args) ??
-              args.apiKeyId ??
-              keyOfScope(access.authenticatedScope)?.keyId,
+              keyOfScope(access.authenticatedScope)?.keyId ??
+              args.apiKeyId,
             access.user
           );
     return { operations: operations.workflowOperations, asker };

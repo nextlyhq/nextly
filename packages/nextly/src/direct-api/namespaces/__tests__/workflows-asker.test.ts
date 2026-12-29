@@ -85,6 +85,24 @@ describe("the key a workflow call is recorded under", () => {
     expect(seen.keyIds).toEqual(["key-2"]);
   });
 
+  it("is the one the passed key's own scope names, whatever id a call gives beside it", async () => {
+    await workflows.list({
+      user: { id: "owner" },
+      actor: anotherKey,
+      apiKeyId: "key-3",
+    });
+    expect(seen.keyIds).toEqual(["key-2"]);
+  });
+
+  it("is the one a call gives beside a scope built by hand", async () => {
+    await workflows.list({
+      user: { id: "owner" },
+      actor: apiKeyScope(grants),
+      apiKeyId: "key-3",
+    });
+    expect(seen.keyIds).toEqual(["key-3"]);
+  });
+
   it("is the instance's own key, for an instance made for one", async () => {
     const forKey = createWorkflowsNamespace({
       defaultConfig: { user: { id: "owner" }, actor: anotherKey },
