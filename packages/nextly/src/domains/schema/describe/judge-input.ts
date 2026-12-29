@@ -32,6 +32,7 @@ import {
 } from "../../../shared/lib/entry-validation";
 import {
   applyFieldWriteAccess,
+  callerAccessGrants,
   fieldWritesRefused,
   type EntityKind,
 } from "../../../shared/lib/field-level-registry";
@@ -44,6 +45,7 @@ import {
   readableAt,
   type Asked,
   type DescribedField,
+  type Inside,
   type Level,
   type Told,
 } from "./describe-source";
@@ -52,7 +54,7 @@ type Item = Record<string, unknown>;
 
 /** One thing wrong with what was given, and what is needed in its place. */
 export interface InputProblem {
-  /** Where, as `seo.title` or `rows[0].word`. */
+  /** Where, as `seo.title` or `rows[0].word`; `removeRows[0]` for a removal that was asked for. */
   readonly path: string;
   readonly code: string;
   readonly message: string;
@@ -111,14 +113,25 @@ interface Place {
   readonly steps: Steps;
 }
 
+/** What is asked of a field once, however many rows give it. */
+interface KnownField {
+  readonly told: DescribedField;
+  readonly needs: string;
+  readonly inside: Inside;
+}
+
 /** One judgement under way. */
 interface Judging {
   readonly asked: Asked;
+  /** The writer's grants, looked up once for every rule that asks. */
+  readonly grants: ReturnType<typeof callerAccessGrants>;
+  readonly levels: Map<Level, Promise<readonly Told[]>>;
+  readonly fields: Map<Told, Promise<KnownField>>;
   readonly operation: "create" | "update";
   readonly entryId: string | undefined;
   readonly locale: string | undefined;
   /** The rows whose removal was asked for, by ID, and those of them that were found. */
-  readonly remove: ReadonlySet<string>;
+  readonly remove: readonly string[];
   readonly removed: Set<string>;
   readonly problems: InputProblem[];
   readonly links: LinkGiven[];
@@ -238,6 +251,32 @@ function problem(
   });
 }
 
+/** The fields of `level` the writer is told of. */
+function fieldsOf(
+  level: Level,
+  { asked, levels }: Judging
+): Promise<readonly Told[]> {
+  const known = levels.get(level) ?? readableAt(level, asked.readable);
+  levels.set(level, known);
+  return known;
+}
+
+/** What the writer is told of `each`, and what is inside it. */
+function knownField(
+  each: Told,
+  { asked, fields }: Judging
+): Promise<KnownField> {
+  const known =
+    fields.get(each) ??
+    described(each, asked).then(told => ({
+      told,
+      needs: needsOf(told),
+      inside: insideOf(each),
+    }));
+  fields.set(each, known);
+  return known;
+}
+
 /** What was given under `each`, judged and completed: undefined where it can't be used at all. */
 async function judgedValue(
   each: Told,
@@ -267,9 +306,7 @@ async function judgedValue(
     );
     return undefined;
   }
-  const told = await described(each, judging.asked);
-  const needs = needsOf(told);
-  const inside = insideOf(each);
+  const { told, needs, inside } = await knownField(each, judging);
   if (inside.kind !== "nothing") {
     place.scope.named.push({ steps: place.steps, whole: false, needs });
     const levelFor = (item: Item): Level | undefined => {
@@ -517,7 +554,7 @@ async function judgedRows(
   const leftOut: string[] = [];
   for (const [id, row] of seenById) {
     if (id === undefined) continue;
-    if (!judging.remove.has(id)) {
+    if (!judging.remove.includes(id)) {
       if (!kept.has(id)) leftOut.push(id);
       continue;
     }
@@ -560,7 +597,7 @@ async function judgedLevel(
   const top = place.scope.kind !== "fieldGroup" && place.steps.length === 0;
   const seen = isItem(held.seen) ? held.seen : undefined;
   const stored = isItem(held.stored) ? held.stored : undefined;
-  const fields = await readableAt(level, judging.asked.readable);
+  const fields = await fieldsOf(level, judging);
   // An entry's own fields are saved one by one; what is inside one of them is saved whole.
   const judged: Item = top ? {} : { ...seen };
   for (const [name, value] of Object.entries(given)) {
@@ -606,16 +643,12 @@ async function judgedLevel(
   return judged;
 }
 
-/** Whether `steps` go through the place `each` stands for, or end there. */
-const leadsTo = (each: Steps, steps: Steps): boolean =>
-  each.every((step, at) => step === steps[at]);
-
 /** What the field rules of an entity are asked with: a copy of `data`, which they take from. */
 function ruled(
   { kind, slug }: Pick<Scope, "kind" | "slug">,
   data: Item,
   stored: unknown,
-  { operation, entryId, asked: { caller } }: Judging
+  { operation, entryId, grants, asked: { caller } }: Judging
 ) {
   const top = kind !== "fieldGroup";
   return {
@@ -623,6 +656,7 @@ function ruled(
     slug,
     data: detachData(data),
     operation,
+    grants,
     ...(caller === undefined
       ? {}
       : {
@@ -715,12 +749,14 @@ async function askTheRules(
       Promise.resolve(isItem(seen) ? seen : "none")
     )
   );
-  const refused: Steps[] = [];
+  const refused = new Set(places.map(pathOf));
   for (const { steps } of scope.named) {
-    // A field named before those inside it, which its own refusal covers.
-    if (refused.some(each => leadsTo(each, steps))) continue;
-    if (!places.some(place => pathOf(place) === pathOf(steps))) continue;
-    refused.push(steps);
+    if (!refused.has(pathOf(steps))) continue;
+    // Told of by the refusal of the field it is in, which was named as well.
+    if (
+      steps.some((_, at) => at > 0 && refused.has(pathOf(steps.slice(0, at))))
+    )
+      continue;
     problem(
       judging,
       pathOf([...scope.at, ...steps]),
@@ -735,13 +771,9 @@ async function askTheRules(
     scope.fields as ValidatableField[],
     { mode: "update", draft: true, write: NOT_AN_ENTRY_WRITE }
   );
+  const byPath = new Map(scope.named.map(each => [pathOf(each.steps), each]));
   for (const issue of issues) {
-    const named = scope.named.find(({ steps, whole }) => {
-      const path = pathOf(steps);
-      return (
-        issue.path === path || (whole && issue.path.startsWith(`${path}[`))
-      );
-    });
+    const named = namedAt(byPath, issue.path);
     if (named === undefined) continue;
     problem(
       judging,
@@ -753,6 +785,24 @@ async function askTheRules(
       named.needs
     );
   }
+}
+
+/** What the writer named at `path`, or the value that holds it in a list of its own. */
+function namedAt(
+  byPath: ReadonlyMap<string, Named>,
+  path: string
+): Named | undefined {
+  const own = byPath.get(path);
+  if (own !== undefined) return own;
+  for (
+    let at = path.lastIndexOf("[");
+    at > 0;
+    at = path.lastIndexOf("[", at - 1)
+  ) {
+    const holder = byPath.get(path.slice(0, at));
+    if (holder?.whole === true) return holder;
+  }
+  return undefined;
 }
 
 /** What there is to judge. */
@@ -781,10 +831,16 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
   const { kind, slug, top, asked, given, entry } = input;
   const judging: Judging = {
     asked,
+    grants: callerAccessGrants(
+      asked.caller?.user,
+      asked.caller?.authenticatedScope
+    ),
+    levels: new Map(),
+    fields: new Map(),
     operation: entry === undefined ? "create" : "update",
     entryId: entry?.id,
     locale: input.locale,
-    remove: new Set(input.removeRows),
+    remove: input.removeRows,
     removed: new Set(),
     problems: [],
     links: [],
@@ -805,11 +861,11 @@ export async function judgeInput(input: InputToJudge): Promise<JudgedInput> {
     judging
   );
   await askTheRules(scope, data, held, judging);
-  for (const id of judging.remove) {
+  for (const [at, id] of judging.remove.entries()) {
     if (judging.removed.has(id)) continue;
     problem(
       judging,
-      "",
+      `removeRows[${at}]`,
       "UNKNOWN_ROW",
       `No list that was given has a row with the ID ${id} to remove. Give the list too, with the rows it keeps.`
     );

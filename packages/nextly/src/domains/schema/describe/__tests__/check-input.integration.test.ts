@@ -13,7 +13,8 @@
  *   a link or a date, for rows that moved too;
  * - a row left out is a problem until its removal is asked for by its ID;
  * - a change in one language takes no words from another;
- * - it is made from the waiting draft, and writes nothing.
+ * - it is made from the waiting draft, and writes nothing;
+ * - many rows ask the database no more than one does.
  *
  * What separates a correct check from a plausible broken one: a group completed only from what is
  * shown clears its hidden field; one completed with another language's words writes them; and a
@@ -21,6 +22,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { recordStatements } from "../../../../__tests__/helpers/record-statements";
 import { perLanguageStorageSuite } from "../../../../__tests__/storage-layout";
 import {
   apiKeyScopeFrom,
@@ -29,6 +31,7 @@ import {
 import { requireApiKeyAuth } from "../../../../auth/middleware";
 import {
   account,
+  adapterOf,
   makeSuperAdmin,
   minute,
 } from "../../../../cli/__tests__/helpers/local-people";
@@ -984,8 +987,50 @@ describe.each(getConfiguredTestDialects())(
         // A removal names a row of a list that is given.
         expect(
           await told({ ...target, data: { other: "x" }, removeRows: [c] })
-        ).toEqual([["", "UNKNOWN_ROW"]]);
+        ).toEqual([["removeRows[0]", "UNKNOWN_ROW"]]);
       });
+    });
+
+    it("asks the database as much for many rows as for one", async () => {
+      const rows = (count: number) =>
+        Array.from({ length: count }, (_, at) => deepValues(String(at)));
+      const targetWith = async (count: number) => ({
+        collection: PLAIN,
+        id: await made(PLAIN, {
+          title: "T",
+          parts: rows(count),
+          zone: rows(count).map(row => ({ _componentType: CARD, ...row })),
+        }),
+      });
+      const asked = async (count: number) => {
+        const target = await targetWith(count);
+        const seen = await read(ed(), target);
+        // A field she may not change in every row, a link and a group beside it.
+        const change = ({ id }: Item) => ({
+          id,
+          shown: "x",
+          locked: "x",
+          tag,
+          tags: [tag, other],
+          nested: { locked: "x" },
+        });
+        const data = {
+          parts: rowsIn(seen, "parts").map(change),
+          zone: rowsIn(seen, "zone").map(change),
+        };
+        // The first run fills what is kept between runs.
+        await checked({ ...target, data });
+        const recorder = await recordStatements(adapterOf(t), dialect);
+        try {
+          const { problems } = await checked({ ...target, data });
+          expect(problems).toHaveLength(count * 4);
+          return recorder.statements.length;
+        } finally {
+          recorder.uninstall();
+        }
+      };
+      const one = await asked(1);
+      expect(await asked(30)).toBe(one);
     });
 
     it("checks a new entry too, which waits for its required fields until it is published", async () => {

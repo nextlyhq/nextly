@@ -171,8 +171,9 @@ function sentAsShown(sent: unknown, shown: unknown): boolean {
 
 /**
  * What is told of each row of the container `name` (`nestedRows`), by places from the container's
- * level: a list's row by where it stands in the list, a group's one row by the group's name. The rows are paired with those shown once for them all, where the first is asked for, and
- * as they were sent: the rows being judged lose what is refused, an id among it.
+ * level: a list's row by where it stands in the list, a group's one row by the group's name. The
+ * rows are paired with those shown once for them all, where the first is asked for, and as they
+ * were sent: the rows being judged lose what is refused, an id among it.
  */
 function toldOfRows(told: RefusedWrites, name: string): RefusedWrites[] {
   const value = told.sent[name];
