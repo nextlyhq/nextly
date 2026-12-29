@@ -47,6 +47,7 @@ const HOME = "sad_home";
 const FRESH = "sad_fresh";
 const ALWAYS = "sad_always";
 const CARD = "sad_card";
+const BANNER = "sad_banner";
 
 type Doc = Record<string, unknown>;
 type Outcome = "saved" | { status: number; message: string };
@@ -81,6 +82,12 @@ describeEachDialect("a save that stays a draft", dialect => {
       localization: { locales: ["en", "de"], defaultLocale: "en" },
       fieldGroups: [
         defineFieldGroup({ slug: CARD, fields: [text({ name: "note" })] }),
+        // Its text is each language's own.
+        defineFieldGroup({
+          slug: BANNER,
+          localized: true,
+          fields: [text({ name: "note" })],
+        }),
       ],
       collections: [
         defineCollection({
@@ -118,6 +125,7 @@ describeEachDialect("a save that stays a draft", dialect => {
           fields: [
             text({ name: "title", localized: true }),
             number({ name: "price" }),
+            fieldGroup({ name: "banner", component: BANNER }),
           ],
         }),
       ],
@@ -166,6 +174,8 @@ describeEachDialect("a save that stays a draft", dialect => {
       ]),
       `fg_${CARD}`,
       `fg_${CARD}_locales`,
+      `fg_${BANNER}`,
+      `fg_${BANNER}_locales`,
       "nextly_versions",
       "nextly_content_events",
     ]) {
@@ -174,7 +184,9 @@ describeEachDialect("a save that stays a draft", dialect => {
         .map(row => JSON.stringify(row))
         .sort();
     }
-    expect(Object.keys(kept)).toContain("nextly_versions");
+    expect(Object.keys(kept)).toEqual(
+      expect.arrayContaining(["nextly_versions", `fg_${BANNER}_locales`])
+    );
     return JSON.stringify(kept);
   };
 
@@ -321,6 +333,38 @@ describeEachDialect("a save that stays a draft", dialect => {
 
       await isRefused(update(WORDS, id, { price: 2 }, "de"));
       await isRefused(update(WORDS, id, { title: "Next" }));
+    });
+
+    it("shows no visitor a field group's text in a language that isn't live, and writes none where it is", async () => {
+      const id = await make(WORDS, {
+        title: "Live",
+        banner: { note: "Live note" },
+        status: "published",
+      });
+      const german = (data: Doc) => update(WORDS, id, data, "de");
+      const note = async (locale: string, over: Doc = {}) => {
+        const { items } = await t.nextly.find({
+          collection: WORDS,
+          where: { id: { equals: id } },
+          locale,
+          overrideAccess: false,
+          ...over,
+        } as never);
+        return ((items[0] as Doc).banner as Doc | null)?.note;
+      };
+
+      const begun = { title: "Neu", banner: { note: "Neue Notiz" } };
+      await german(begun)(stayingDraft);
+      expect(await note("de")).toBe("Live note");
+      expect(await note("de", { ...trusted, status: "all" })).toBe(
+        "Neue Notiz"
+      );
+
+      await german({ status: "published" })(plainly);
+      expect(await note("de")).toBe("Neue Notiz");
+      await isRefused(german({ banner: { note: "Andere Notiz" } }));
+      expect(await note("de")).toBe("Andere Notiz");
+      expect(await note("en")).toBe("Live note");
     });
 
     it("is refused over a draft that a due release shows already", async () => {
