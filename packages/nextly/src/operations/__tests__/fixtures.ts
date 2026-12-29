@@ -27,6 +27,8 @@ export function readOperation(
       input: z.object({ limit: z.number().int().min(1).max(100).optional() }),
       output: z.object({ items: z.array(z.object({ id: z.string() })) }),
       level: "read",
+      // The posts it lists are what the site holds.
+      showsSiteData: true,
       effects: {
         destroys: false,
         idempotent: true,

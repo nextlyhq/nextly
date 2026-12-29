@@ -13,8 +13,8 @@
  */
 import type { AuthContext } from "../auth/middleware";
 import {
+  authorizeCallerForAny,
   isErrorResponse,
-  requireAnyPermission,
   requireAuthentication,
 } from "../auth/middleware";
 import { toNextlyAuthError } from "../auth/middleware/to-nextly-error";
@@ -51,7 +51,22 @@ export async function signedInPersonWith(
   permissions: ReadonlyArray<{ action: string; resource: string }>,
   refusal: { doing: string; route: string }
 ): Promise<AuthContext> {
-  const auth = await requireAnyPermission(req, [...permissions]);
+  const caller = await requireAuthentication(req);
+  if (isErrorResponse(caller)) throw toNextlyAuthError(caller);
+  return personHolding(caller, permissions, refusal);
+}
+
+/**
+ * {@link signedInPersonWith}'s answer for a caller already authenticated, for
+ * a route that asks something else of them first: the request is authenticated,
+ * and an API key's use counted, once.
+ */
+export async function personHolding(
+  caller: AuthContext,
+  permissions: ReadonlyArray<{ action: string; resource: string }>,
+  refusal: { doing: string; route: string }
+): Promise<AuthContext> {
+  const auth = await authorizeCallerForAny(caller, [...permissions]);
   if (isErrorResponse(auth)) throw toNextlyAuthError(auth);
   if (auth.authMethod !== "session") {
     throw NextlyError.personOnly({

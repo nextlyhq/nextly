@@ -65,6 +65,7 @@ import { pluginLookAlike } from "../../plugins/catalogue/look-alike";
 import { pluginTierOf } from "../../plugins/catalogue/tier";
 import type { PluginSiteFacts } from "../../plugins/declaration/fits-site";
 import type { PluginPackageDeclaration } from "../../plugins/declaration/format";
+import { setUpBefore } from "../agents-setup/plan";
 import {
   createContext,
   type CommandContext,
@@ -140,6 +141,10 @@ export {
   touchedPaths,
   installedPackages,
 } from "./add/apply";
+
+/** The plan's line where Nextly set up the coding tools: the refresh that follows the apply. */
+const CODING_TOOLS_REFRESH_NOTE =
+  "Once it is added, the coding tools Nextly set up are brought up to date (`nextly agents setup --refresh`), so the plugin's commands get their permission rules: an allow rule for each that changes nothing, an ask rule for each that changes a live site.";
 
 /**
  * What the command reads the world through, so a test can stand in for the
@@ -219,6 +224,9 @@ export async function planAdd(
     planOnly,
     notes
   );
+  // Coding tools Nextly set up get the plugin's commands' rules once it is added: said in the plan
+  // the person approves, as the refresh that adds them follows the apply.
+  if (setUpBefore(cwd)) notes.push(CODING_TOOLS_REFRESH_NOTE);
   // The env vars and project files as the project has them now.
   const declared: Partial<PluginPackageDeclaration> =
     check.reading.kind === "declared" ? check.reading.declaration : {};
@@ -365,7 +373,42 @@ export async function runAdd(
           });
     return { plan, exitCode: exitCodeOf(failed), error: failed };
   }
-  return { plan, exitCode };
+  return {
+    plan: await withCodingToolsRefreshed(plan, cwd, options, print, context),
+    exitCode,
+  };
+}
+
+/**
+ * `plan`, where its apply is done, with the coding tools' entries Nextly wrote brought up to date
+ * with the plugin in the config, so its commands get their rules: one that writes never sits under
+ * an older read's allow rule. Says what changed through `print`; the document carries how it ended.
+ */
+async function withCodingToolsRefreshed(
+  plan: PluginAddPlan,
+  cwd: string,
+  options: ResolvedAddOptions,
+  print: (lines: string[]) => void,
+  context: CommandContext
+): Promise<PluginAddPlan> {
+  if (plan.applied?.status !== "done") return plan;
+  const { refreshCodingTools, nodeRunner } = await import(
+    "./upgrade-coding-tools"
+  );
+  const codingTools = await refreshCodingTools(
+    {
+      projectDir: cwd,
+      dryRun: false,
+      after: "plugin",
+      ...(options.config === undefined ? {} : { configPath: options.config }),
+    },
+    {
+      runNode: nodeRunner(),
+      log: line => print([line]),
+      warn: line => context.logger.warn(line),
+    }
+  );
+  return { ...plan, codingTools };
 }
 
 /**

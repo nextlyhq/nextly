@@ -1,0 +1,24 @@
+---
+title: MEDIA_REINDEX_OVERTAKEN
+description: "Another run of `nextly media reindex-usage` began while this one was reading, so this one did not mark the record complete."
+---
+
+## Cause
+
+Another run of `nextly media reindex-usage` began while this one was reading, so this one did not mark the record complete.
+
+Each run empties the record of where each media item is used and writes it again. When two run at once, the one that began last empties what the other had written, so only that one can complete the record. Until it ends, the media library treats the record as unfinished and lists nothing as unused.
+
+## Fix
+
+- Let the other run end; it completes the record.
+- If the other run was stopped, run `nextly media reindex-usage` again.
+
+## Example
+
+```text
+✗ The record was not marked complete: another run of `nextly media reindex-usage` began while this one was reading.
+  Why:  The run that began last emptied the record this one was filling, so only that one can complete it.
+  Next: Let the other run end. If it was stopped, run `nextly media reindex-usage` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/media-reindex-overtaken  (MEDIA_REINDEX_OVERTAKEN)
+```

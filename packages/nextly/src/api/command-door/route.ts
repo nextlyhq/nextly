@@ -400,7 +400,10 @@ export function createCommandDoor(
       if (unserved) throw unserved;
       const caller = await admittedCaller(req, site);
       return answerAdmitted(req, params, caller, access, site);
-    }
+    },
+    // A bearer token alone is read (`./authenticate`), and check 2 refuses
+    // another site's browser itself.
+    { readsNoSession: true }
   );
   return async (req, params) => finished(req, await handled(req, params));
 }

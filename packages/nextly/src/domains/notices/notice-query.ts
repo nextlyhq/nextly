@@ -47,12 +47,9 @@ import type { NoticeIntent } from "./notice-kinds";
 /**
  * The Inbox's tabs: "For you", what people did that involves the person, and
  * "Alerts", what on the site needs fixing.
- *
- * @experimental
  */
 export const NOTICE_TABS = ["for-you", "alerts"] as const;
 
-/** @experimental */
 export type NoticeTab = (typeof NOTICE_TABS)[number];
 
 /** The intent each tab lists. */
@@ -75,8 +72,6 @@ const EVERY_INTENT_HAS_A_TAB: [
  * The tab an intent's notices are listed in: {@link INTENT_OF} read the
  * other way, so the tab a kind is offered under and the tab that lists its
  * notices are one mapping.
- *
- * @experimental
  */
 export function tabOfIntent(intent: NoticeIntent): NoticeTab {
   const tab = NOTICE_TABS.find(each => INTENT_OF[each] === intent);

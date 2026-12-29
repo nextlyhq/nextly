@@ -13,14 +13,11 @@
 import type { JSX } from "react";
 
 import { timesOf } from "@admin/components/features/approvals/approval-words";
-import {
-  ApprovalCard,
-  ApprovalFrame,
-} from "@admin/components/features/approvals/ApprovalScreen";
+import { ApprovalFrame } from "@admin/components/features/approvals/ApprovalFrame";
+import { ApprovalCard } from "@admin/components/features/approvals/ApprovalScreen";
 import { useApprovalRequest } from "@admin/components/features/approvals/useApprovalRequest";
 import { useAppName } from "@admin/context/providers/BrandingProvider";
 import { useAdminDateFormatter } from "@admin/hooks/useAdminDateFormatter";
-import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 
 interface ApprovalPageProps {
   params?: Record<string, string | string[]>;
@@ -33,7 +30,6 @@ export default function ApprovalPage({
   const { state, busy, answered, decide, retry } = useApprovalRequest(id);
   const { formatDate } = useAdminDateFormatter();
   const site = useAppName();
-  const { user } = useDashboardUser();
 
   // Hours and minutes in the site's clock: a request lasts one hour.
   const times =
@@ -44,7 +40,7 @@ export default function ApprovalPage({
       : null;
 
   return (
-    <ApprovalFrame site={site} signedInAs={user?.name || user?.email || null}>
+    <ApprovalFrame>
       <ApprovalCard
         state={state}
         busy={busy}
