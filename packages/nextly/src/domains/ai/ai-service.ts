@@ -909,6 +909,13 @@ function providerRequest(
           draft: Object.freeze({
             entry: draft.entry,
             save: async (answer: unknown) => {
+              // A probe is told of the place, as its run would be, and
+              // writes nothing.
+              if (kind !== "run") {
+                throw NextlyError.internal({
+                  logContext: { reason: "ai-draft-saved-outside-a-run" },
+                });
+              }
               await recheckAsked();
               const { value } =
                 checked.get(answer) ??
@@ -1417,7 +1424,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
     const admission: Admission = { providerFailed: false };
     try {
       const asked = askedCaller(caller);
-      const admitted = await admitTask(caller, args, admission);
+      const admitted = await admitTask(caller, args, admission, asked);
       if (asked !== null) await recheck(asked.captured);
       const outcome = readAnswer(
         runOutcomeSchema,

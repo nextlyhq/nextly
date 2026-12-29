@@ -70,7 +70,7 @@ const provider: AIProvider = {
     await meanwhile?.();
     const output = { value: answer };
     if (saves) await request.draft?.save(output);
-    return { output, usage };
+    return { output: request.probe ? { cached: true } : output, usage };
   },
   stream: () => Promise.reject(new Error("not used here")),
   embed: () => Promise.reject(new Error("not used here")),
@@ -574,6 +574,38 @@ describeEachDialect("an AI result kept as a draft", dialect => {
           } as never)
         )
       ).toMatchObject({ code: "INVALID_INPUT" });
+    });
+  });
+
+  describe("asked only whether an answer is kept", () => {
+    it("is judged as its run is, told of the entry, and writes nothing", async () => {
+      const id = await make(POSTS, { title: "Old" });
+      answer = "From AI";
+      saves = false;
+      const target = { collection: POSTS, id, field: "title" };
+      const before = await everything();
+      expect(await run(target, { probe: true })).toMatchObject({
+        output: { cached: true },
+      });
+      expect(asked?.draft?.entry).toMatchObject({ id, title: "Old" });
+      expect(await everything()).toBe(before);
+
+      asked = undefined;
+      expect(
+        await refusedRun(() =>
+          run({ ...target, field: "card" }, { probe: true })
+        )
+      ).toMatchObject({ code: "INVALID_INPUT", paid: false });
+    });
+
+    it("saves nothing where the provider tries to", async () => {
+      const id = await make(POSTS, { title: "Old" });
+      answer = "From AI";
+      expect(
+        await refusedRun(() =>
+          run({ collection: POSTS, id, field: "title" }, { probe: true })
+        )
+      ).toMatchObject({ code: "INTERNAL_ERROR", paid: true });
     });
   });
 
