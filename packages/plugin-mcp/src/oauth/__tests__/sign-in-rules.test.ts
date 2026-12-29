@@ -54,6 +54,7 @@ const everyPart: SignInParts = {
     othersOf: async () => ({ earlier: [], later: false }),
     pickedUp: async () => undefined,
     ended: async () => undefined,
+    lastShown: async () => null,
     discard: async () => undefined,
     connectionsOf: async () => [],
     connectionsUnder: async () => [],
@@ -448,7 +449,6 @@ describe("what a person allows", () => {
     Array.from({ length: count }, (_, index) => `c${index}`);
 
   it.each([
-    [{ level: "read" }],
     [{ level: "draft", collections: ["posts", "site-settings", "a_b"] }],
     [{ level: "read", collections: slugs(MAX_CEILING_COLLECTIONS) }],
     [{ level: "read", collections: ["a".repeat(50)] }],
@@ -458,7 +458,8 @@ describe("what a person allows", () => {
 
   it.each([
     ["no level", { collections: ["posts"] }],
-    ["another level", { level: "full" }],
+    ["another level", { level: "full", collections: ["posts"] }],
+    ["no word on which collections", { level: "read" }],
     ["no collection at all", { level: "read", collections: [] }],
     ["one named twice", { level: "read", collections: ["posts", "posts"] }],
     ["one that is no slug", { level: "read", collections: ["Posts"] }],
@@ -467,7 +468,10 @@ describe("what a person allows", () => {
       "one more than the most",
       { level: "read", collections: slugs(MAX_CEILING_COLLECTIONS + 1) },
     ],
-    ["anything beside the two", { level: "read", operations: ["x"] }],
+    [
+      "anything beside the two",
+      { level: "read", collections: ["posts"], operations: ["x"] },
+    ],
   ])("refuses %s", (_what, ceiling) => {
     expect(CEILING_SCHEMA.safeParse(ceiling).success).toBe(false);
   });

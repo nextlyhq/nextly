@@ -161,7 +161,7 @@ type ConnectionsColumns = {
  * - `appName`, `appHost` and `detailsHash` are the app's details as the
  *   person was shown them.
  * - `level` and `collections` are what the person allowed, `collections` a
- *   JSON list of slugs, or null for everything they can read.
+ *   JSON list of slugs: all of them are named too.
  * - `resource` is the door the connection is for, as its tokens name it.
  * - `pickedUpAt` is when the app got its first tokens, and `endsAt` when they
  *   end whatever their use. Both null until then.

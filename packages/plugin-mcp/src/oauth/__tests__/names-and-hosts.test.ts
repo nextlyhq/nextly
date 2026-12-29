@@ -134,9 +134,18 @@ describe("what consent leads with", () => {
         host: "login.chat.example.co.uk",
       },
       returnsTo: { domain: "example.co.uk", host: "app.chat.example.co.uk" },
+      // Two hosts of one owner.
+      hostsDiffer: true,
       domainsDiffer: false,
       returnsToThisComputer: false,
     });
+  });
+
+  it("says a return to the host its details are on, on any port, is the same", () => {
+    const port = "https://login.chat.example.co.uk:8443/cb";
+    expect(
+      consentFacts({ ...documentApp, redirectUris: [port] }, port)
+    ).toMatchObject({ hostsDiffer: false, domainsDiffer: false });
   });
 
   it("counts a shared hosting suffix as many domains, and flags one that differs", () => {
@@ -149,6 +158,7 @@ describe("what consent leads with", () => {
         domain: "chat-helper.vercel.app",
         host: "chat-helper.vercel.app",
       },
+      hostsDiffer: true,
       domainsDiffer: true,
     });
   });
@@ -227,6 +237,7 @@ describe("what consent leads with", () => {
       name: "Gemini CLI",
       publishedBy: null,
       returnsTo: { domain: "127.0.0.1", host: "127.0.0.1:40000" },
+      hostsDiffer: false,
       domainsDiffer: false,
       returnsToThisComputer: true,
     });

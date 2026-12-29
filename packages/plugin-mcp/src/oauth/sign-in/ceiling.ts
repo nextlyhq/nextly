@@ -3,10 +3,11 @@
  * Singles it covers.
  *
  * The shape is the one core keeps with a pass: `level` is `read`, or `draft`
- * for reading and writing drafts, and `collections`, when present, names 1 to
- * 500 of them once each; absent, it is everything the person can read. It is
- * fixed at consent, and carried unchanged from the grant step to the
- * connection's record.
+ * for reading and writing drafts, and `collections` names 1 to 500 of them
+ * once each. All of them is said by naming each: core would read a ceiling
+ * without names as everything, what is added later included, which nobody was
+ * shown. It is fixed at consent, and carried unchanged from the grant step to
+ * the connection's record.
  *
  * @module oauth/sign-in/ceiling
  */
@@ -21,8 +22,7 @@ export type AccessLevel = (typeof LEVELS)[number];
 /** What a person allowed, as core keeps it with a pass. */
 export interface AccessCeiling {
   readonly level: AccessLevel;
-  /** Absent means every collection and Single the person can read. */
-  readonly collections?: readonly string[];
+  readonly collections: readonly string[];
 }
 
 /** The most collections and Singles one answer may name. */
@@ -41,8 +41,7 @@ export const CEILING_SCHEMA: z.ZodType<AccessCeiling> = z.strictObject({
     .array(SLUG)
     .min(1)
     .max(MAX_CEILING_COLLECTIONS)
-    .refine(slugs => new Set(slugs).size === slugs.length)
-    .optional(),
+    .refine(slugs => new Set(slugs).size === slugs.length),
 });
 
 /** Whether `level` allows no more than `highest` does. */

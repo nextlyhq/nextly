@@ -41,6 +41,7 @@ import {
   tokenRequest,
   type SignInInstall,
   VERIFIER,
+  READ_POSTS,
 } from "./sign-in-install";
 
 const MINUTE = 60_000;
@@ -190,7 +191,7 @@ describe.each(getConfiguredTestDialects())(
           const allowed = await decide(install, {
             request: handle,
             decision: "allow",
-            ceiling: { level: "read" },
+            ceiling: READ_POSTS,
             details: await detailsOf(install),
           });
           expect(appAnswer(allowed)).toMatchObject({ error });
@@ -206,11 +207,17 @@ describe.each(getConfiguredTestDialects())(
         const again = await decide(install, {
           request: handle,
           decision: "allow",
-          ceiling: { level: "draft" },
+          ceiling: { ...READ_POSTS, level: "draft" },
           details: await detailsOf(install),
         });
         expect(again.status).toBe(410);
-        expect(codeOf(again)).toBe("MCP_SIGN_IN_EXPIRED");
+        expect(codeOf(again)).toBe("MCP_SIGN_IN_USED");
+        expect(codeOf(await look(install, handle))).toBe("MCP_SIGN_IN_USED");
+        // Said to nobody else, who learns no more than of one that ran out.
+        const { credential: second } = await anotherPerson(install);
+        expect(codeOf(await look(install, handle, second))).toBe(
+          "MCP_SIGN_IN_EXPIRED"
+        );
         expect(install.recorder.connections.size).toBe(1);
       });
 
@@ -243,7 +250,7 @@ describe.each(getConfiguredTestDialects())(
         const body = {
           request: handle,
           decision: "allow",
-          ceiling: { level: "read" },
+          ceiling: READ_POSTS,
           details,
         };
         const answers = await Promise.all([
@@ -252,6 +259,7 @@ describe.each(getConfiguredTestDialects())(
         ]);
         expect(arrived).toBe(2);
         expect(answers.map(answer => answer.status).sort()).toEqual([200, 410]);
+        expect(answers.map(codeOf)).toContain("MCP_SIGN_IN_USED");
         expect(install.recorder.connections.size).toBe(1);
       });
 
@@ -284,7 +292,7 @@ describe.each(getConfiguredTestDialects())(
         const late = await decide(install, {
           request: handle,
           decision: "allow",
-          ceiling: { level: "read" },
+          ceiling: READ_POSTS,
           details: shown.json.details,
         });
         expect(codeOf(late)).toBe("MCP_SIGN_IN_EXPIRED");
@@ -336,18 +344,18 @@ describe.each(getConfiguredTestDialects())(
         install.site.mayNotConnect.add(id);
         const answer = await look(install, handle, second);
         expect(answer.status).toBe(403);
-        expect(codeOf(answer)).toBe("FORBIDDEN");
+        expect(codeOf(answer)).toBe("MCP_SIGN_IN_NOT_ALLOWED");
         const allowed = await decide(
           install,
           {
             request: handle,
             decision: "allow",
-            ceiling: { level: "read" },
+            ceiling: READ_POSTS,
             details: null,
           },
           second
         );
-        expect(codeOf(allowed)).toBe("FORBIDDEN");
+        expect(codeOf(allowed)).toBe("MCP_SIGN_IN_NOT_ALLOWED");
         expect(install.fetchDocument).not.toHaveBeenCalled();
         // The control: the same person and request, once they may.
         install.site.mayNotConnect.delete(id);
@@ -361,12 +369,14 @@ describe.each(getConfiguredTestDialects())(
           },
         });
         const handle = await begin(install);
-        expect(codeOf(await look(install, handle))).toBe("FORBIDDEN");
+        expect(codeOf(await look(install, handle))).toBe(
+          "MCP_SIGN_IN_NOT_ALLOWED"
+        );
         expect(install.fetchDocument).not.toHaveBeenCalled();
       });
 
       it.each([
-        ["person-not-allowed", 403, { code: "FORBIDDEN" }],
+        ["person-not-allowed", 403, { code: "MCP_SIGN_IN_NOT_ALLOWED" }],
         [
           "ai-access-off",
           403,
@@ -439,7 +449,10 @@ describe.each(getConfiguredTestDialects())(
           asked: { level: "draft" },
           levels: ["read"],
         });
-        const tooMuch = await allow(install, handle, { level: "draft" });
+        const tooMuch = await allow(install, handle, {
+          ...READ_POSTS,
+          level: "draft",
+        });
         expect(codeOf(tooMuch)).toBe("MCP_SIGN_IN_LEVEL_NOT_OFFERED");
         expect(install.recorder.connections.size).toBe(0);
         // The request stands, to be answered with less.
@@ -458,7 +471,7 @@ describe.each(getConfiguredTestDialects())(
         const answer = {
           request: handle,
           decision: "allow",
-          ceiling: { level: "read" },
+          ceiling: READ_POSTS,
         };
         const stale = await decide(install, {
           ...answer,
@@ -478,8 +491,10 @@ describe.each(getConfiguredTestDialects())(
         const install = await bootSignIn(dialect);
         const handle = await begin(install);
         for (const ceiling of [
-          { level: "full" },
+          { ...READ_POSTS, level: "full" },
           { level: "read", collections: [] },
+          // All of them is said by naming each.
+          { level: "read" },
         ]) {
           const answer = await allow(install, handle, ceiling);
           expect(codeOf(answer)).toBe("VALIDATION_ERROR");
@@ -502,7 +517,7 @@ describe.each(getConfiguredTestDialects())(
         const answer = await decide(install, {
           request: handle,
           decision: "allow",
-          ceiling: { level: "read" },
+          ceiling: READ_POSTS,
           details: shown.json.details,
         });
         expect(answer.status, JSON.stringify(answer.json)).toBe(401);
@@ -763,7 +778,7 @@ describe.each(getConfiguredTestDialects())(
 
       it("asking for a scope there is none of, which leaves it to be used; and never gets more than was allowed", async () => {
         const install = await bootSignIn(dialect);
-        const { refreshToken } = await connected(install, { level: "read" });
+        const { refreshToken } = await connected(install, READ_POSTS);
         expect(
           await refresh(install, refreshToken, { scope: "read publish" })
         ).toMatchObject({ status: 400, json: { error: "invalid_scope" } });

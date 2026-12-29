@@ -260,7 +260,7 @@ describe.each(getConfiguredTestDialects())(
       });
       expect(install.recorder.connections.size).toBe(0);
       // Answered once: it can't be allowed after.
-      expect(codeOf(await look(install, handle))).toBe("MCP_SIGN_IN_EXPIRED");
+      expect(codeOf(await look(install, handle))).toBe("MCP_SIGN_IN_USED");
     });
 
     it("added by hand signs in with its client ID", async () => {

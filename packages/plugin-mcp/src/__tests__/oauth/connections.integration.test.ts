@@ -31,6 +31,7 @@ import {
   RESOURCE,
   standing,
   type SignInInstall,
+  READ_POSTS,
 } from "./sign-in-install";
 
 const DAY = 24 * 60 * 60_000;
@@ -62,7 +63,7 @@ function connectionOf(
       host: "chat.example.net",
       detailsHash: "a".repeat(64),
     },
-    ceiling: { level: "read" },
+    ceiling: READ_POSTS,
     resource: RESOURCE,
   };
 }
@@ -119,14 +120,6 @@ describe.each(getConfiguredTestDialects())(
       // Core's own end of the pass, 90 days on; a second for the rounding.
       const end = picked?.endsAt?.getTime() ?? 0;
       expect(Math.abs(end - before - 90 * DAY)).toBeLessThan(60_000);
-    });
-
-    it("says null for everything the person can read", async () => {
-      const install = await bootSignIn(dialect);
-      await connected(install, { level: "read" });
-      expect(await rowsOf(install)).toMatchObject([
-        { level: "read", collections: null },
-      ]);
     });
 
     it("gives the app its tokens when the pick-up can't be noted, and notes it at the next renewal", async () => {
