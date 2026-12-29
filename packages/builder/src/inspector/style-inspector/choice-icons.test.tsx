@@ -34,6 +34,7 @@ import * as React from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { useEditorState, type EditorState } from "../../store/editor-state";
+import { findSettingField } from "../find-a-setting.fixture";
 import { InspectorPanel } from "../inspector-panel";
 
 beforeAll(() => {
@@ -298,7 +299,7 @@ describe.each(CASES)("$row's choices", spec => {
 
   it('is found by "Find a setting" by its options\' words', () => {
     mount(spec.page(), spec.select, spec.section);
-    const search = screen.getByRole("searchbox", { name: "Find a setting" });
+    const search = findSettingField();
     // Control: a word the row does not hold hides it, so the search reaches it.
     fireEvent.change(search, { target: { value: "Opacity" } });
     expect(shownGroup(spec)).toBeUndefined();

@@ -144,6 +144,7 @@ import {
   stripServerOnlyColumns,
 } from "../../../shared/lib/password-fields";
 import { lockedForRead } from "../../../shared/lib/read-transaction-scope";
+import { sortedByKeys } from "../../../shared/lib/sorted-by-keys";
 import {
   buildPaginatedResponse,
   clampLimit,
@@ -3922,7 +3923,13 @@ export class CollectionQueryService extends BaseService {
           : hookedWhere;
 
       // Build base query using Drizzle (via BaseService db compatibility layer)
-      let query = this.db.select().from(schema);
+      // The entries of a sort are found by their keys, so that an entry of any
+      // size is sorted; led by the id, the sort is the order of the key.
+      const plain = this.db.select().from(schema);
+      let query =
+        (sortKeys[0]?.field ?? "id") === "id"
+          ? plain
+          : sortedByKeys(plain, this.db, schema, this.adapter);
 
       // ONE instant for this read. Each release lookup taking its own
       // `new Date()` let a release become due between the row query and a
