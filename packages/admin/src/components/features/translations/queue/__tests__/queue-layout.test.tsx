@@ -267,10 +267,11 @@ describe("the queue's list, row by row", () => {
     expect(current).not.toHaveAttribute("aria-pressed");
     expect(other).not.toHaveAttribute("aria-pressed");
     // Drawn in the admin's selected look, not the hover fill every row has:
-    // the accent surface, with a line at its left edge.
-    expect(current.className).toMatch(/\bbg-accent\b/);
-    expect(current.className).toMatch(/inset_2px_0_0_var\(--nx-foreground\)/);
-    expect(other.className).not.toMatch(/\bbg-accent\b/);
+    // the accent surface at rest (the class itself, not its hover variant),
+    // with a line at its left edge.
+    expect(current).toHaveClass("bg-accent");
+    expect(current).toHaveClass("shadow-[inset_2px_0_0_var(--nx-foreground)]");
+    expect(other).not.toHaveClass("bg-accent");
     expect(title.field).toBe("title");
   });
 
